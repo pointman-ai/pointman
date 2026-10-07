@@ -14,6 +14,7 @@ mod jobs;
 mod proto;
 mod questions;
 mod relay;
+mod reports;
 mod runs;
 mod secrets;
 mod sessions;
@@ -331,6 +332,10 @@ struct RunArgs {
     /// Seconds without a frame before a terminal is closed
     #[arg(long, default_value_t = terminals::IDLE.as_secs(), hide = true)]
     terminal_idle_secs: u64,
+    /// Send the machine's heartbeat, its open Claude Code sessions and its metrics, as the Python node
+    /// did (reports.rs): on once this is the machine's only node
+    #[arg(long)]
+    reports: bool,
 }
 
 #[derive(Args)]
@@ -411,7 +416,9 @@ fn main() -> Result<()> {
             let code = cli::vault::run(&board.core(None)?, &board.name, &key, &ticket, &file_var, &command)?;
             std::process::exit(code)
         }
-        Cmd::Vault(VaultArgs { cmd: VaultCmd::Other(rest) }) => cli::python(&[vec!["secrets".to_string()], rest].concat()),
+        Cmd::Vault(VaultArgs { cmd: VaultCmd::Other(rest) }) => {
+            cli::python(&[vec!["secrets".to_string()], rest].concat())
+        }
         Cmd::Nodes => cli::admin::nodes(&cli::board()?.as_person()?),
         // MB-238: what `pointman list --all` shows, read with the node's own token
         Cmd::Integrations => cli::admin::integrations(&cli::board()?.core(None)?),
@@ -588,13 +595,25 @@ async fn run(a: RunArgs) -> Result<()> {
             },
             relay: wakes::Relay { exe: std::env::current_exe()?, socket: socket_path.clone(), machine },
             state_dir: socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home),
-            extensions_dir,
+            extensions_dir: extensions_dir.clone(),
             poll: Duration::from_millis(a.wake_poll_ms.max(50)),
         },
         sessions.clone(),
         stream.clone(),
     );
     tokio::spawn(waker.clone().monitor());
+    if a.reports {
+        reports::Reports {
+            stream: stream.clone(),
+            machine: machine_name.clone(),
+            claude_json: config::home().join(".claude.json"),
+            registry: config::home().join(".claude/sessions"),
+            skip: reports::Reports::default_skip(&extensions_dir),
+            runs: waker.runs.clone(),
+            extensions: None,
+        }
+        .start();
+    }
     let nonces = std::sync::Arc::new(signed::Nonces::default());
     let terminals = terminals::Terminals::new(
         terminals::Options {

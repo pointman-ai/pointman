@@ -224,6 +224,12 @@ impl Runs {
         *self.hooks.lock().unwrap() = Some(hooks);
     }
 
+    /// The runs going on, for the heartbeat: `[{handle, run_id, thread}]`.
+    pub fn running(&self) -> Value {
+        let live = self.live.lock().unwrap();
+        Value::Array(live.iter().map(|(id, l)| json!({"handle": l.handle, "run_id": id, "thread": l.thread})).collect())
+    }
+
     /// Whether this agent has a run going for this thread.
     pub fn has(&self, handle: &str, thread: u64) -> Option<i64> {
         self.live.lock().unwrap().iter().find(|(_, l)| l.handle == handle && l.thread == thread).map(|(id, _)| *id)

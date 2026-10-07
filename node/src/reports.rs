@@ -1,0 +1,338 @@
+//! What a machine's node tells core on its own, as the Python node did (James, thread 649 [4328]:
+//! Rust-only): on with `run --reports`, which the switch sets once the Python node is gone, so two nodes
+//! on one machine never send these over each other.
+//!
+//! - **Heartbeat** (`/v1/node/agent/heartbeat`, every 10 s): that this machine's node is up ("online" is
+//!   seen in the last 90 s), with its version, its extensions (the host's status) and its runs.
+//! - **Sessions** (`/v1/node/agent/sessions`, within seconds of a change, else each minute): the Claude
+//!   Code sessions open here, from Claude Code's own registry (~/.claude/sessions/<pid>.json), each
+//!   with the hash of the board token it's set up with, so core knows whose it is without the token.
+//! - **Metrics** (`/v1/node/agent/metrics`, each minute): CPU, memory, GPU, temperature and load, for the
+//!   telemetry board, from the tools the system ships (agent/machine.py's readings).
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use tracing::{debug, warn};
+
+use crate::stream::Stream;
+
+/// The extensions' status for the heartbeat (the extension host's, when it's there).
+pub type Status = Arc<dyn Fn() -> Value + Send + Sync>;
+
+fn now() -> f64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
+}
+
+async fn post(stream: &Stream, path: &str, body: &Value) -> Result<u16, String> {
+    let raw = serde_json::value::to_raw_value(body).map_err(|e| e.to_string())?;
+    stream
+        .call("POST", path, &Map::new(), &BTreeMap::new(), Some(&raw))
+        .await
+        .map(|r| r.status)
+        .map_err(|e| format!("{e:?}"))
+}
+
+// ------------------------------------------------------------------------------- sessions
+
+fn alive(pid: i64) -> bool {
+    if pid <= 0 || pid > i32::MAX as i64 {
+        return false;
+    }
+    let r = unsafe { libc::kill(pid as i32, 0) };
+    r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+fn token_hash(server: &Value) -> Option<String> {
+    crate::wakes::token_of(server).map(|t| format!("{:x}", Sha256::digest(t.as_bytes())))
+}
+
+fn board_entry(servers: &Value) -> Option<&Value> {
+    crate::wakes::BOARD_NAMES.iter().find_map(|n| servers.get(*n))
+}
+
+/// Whether an open session is one for the board to know about: not one in a temporary folder (a test's
+/// scratch board) or an extension's own (wake.py's `_board_session`).
+pub fn board_session(cwd: &str, skip: &[PathBuf]) -> bool {
+    let p = Path::new(cwd);
+    let real = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    !skip.iter().any(|s| {
+        let s = s.canonicalize().unwrap_or_else(|_| s.clone());
+        real.starts_with(&s)
+    })
+}
+
+/// The open sessions in Claude Code's registry, each with its board token's hash (sessions.py's
+/// `live_sessions`), sorted by session id.
+pub fn live_sessions(registry: &Path, claude_json: &Path, skip: &[PathBuf]) -> Vec<Value> {
+    let d: Value = std::fs::read(claude_json).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+    let user = board_entry(&d["mcpServers"]).and_then(token_hash);
+    let mut out: Vec<Value> = Vec::new();
+    for entry in std::fs::read_dir(registry).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Some(s) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else {
+            continue;
+        };
+        let (Some(pid), Some(sid)) = (s["pid"].as_i64(), s["sessionId"].as_str()) else { continue };
+        if sid.is_empty() || !alive(pid) {
+            continue;
+        }
+        let cwd = s["cwd"].as_str().unwrap_or_default();
+        if !cwd.is_empty() && !board_session(cwd, skip) {
+            continue;
+        }
+        let local = d["projects"].get(cwd).and_then(|p| board_entry(&p["mcpServers"])).and_then(token_hash);
+        let started = s["startedAt"].as_f64().map(|ms| ms / 1000.0).filter(|t| *t > 0.0);
+        out.push(json!({"session_id": sid, "name": s["name"], "cwd": s["cwd"], "pid": pid, "status": s["status"],
+                        "kind": s["kind"], "version": s["version"], "started_at": started,
+                        "token_hash": local.or_else(|| user.clone())}));
+    }
+    out.sort_by(|a, b| a["session_id"].as_str().cmp(&b["session_id"].as_str()));
+    out
+}
+
+// ------------------------------------------------------------------------------- metrics
+
+fn run(cmd: &str, args: &[&str]) -> String {
+    std::process::Command::new(cmd)
+        .args(args)
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
+}
+
+fn find_f64(text: &str, before: &str, after: &str) -> Option<f64> {
+    let i = text.find(before)? + before.len();
+    let rest = &text[i..];
+    let rest = rest.trim_start_matches(after);
+    let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(rest.len());
+    rest[..end].parse().ok()
+}
+
+/// A Mac's: CPU over a second (top's second sample), memory as Activity Monitor counts it (active,
+/// wired and compressed pages), GPU use, the battery's temperature, and the load.
+pub fn mac_sample() -> Value {
+    let top = run("top", &["-l", "2", "-n", "0", "-s", "1"]);
+    let cpu = top
+        .lines()
+        .filter(|l| l.starts_with("CPU usage:"))
+        .next_back()
+        .and_then(|l| l.split(", ").find(|p| p.ends_with("idle")))
+        .and_then(|p| p.trim().trim_end_matches("% idle").trim().parse::<f64>().ok())
+        .map(|idle| ((100.0 - idle) * 10.0).round() / 10.0);
+    let total: Option<f64> = run("sysctl", &["-n", "hw.memsize"]).trim().parse().ok();
+    let vm = run("vm_stat", &[]);
+    let page = find_f64(&vm, "page size of ", "");
+    let pages: f64 = ["Pages active:", "Pages wired down:", "Pages occupied by compressor:"]
+        .iter()
+        .filter_map(|k| find_f64(&vm, k, " ").map(|v| v.max(0.0)))
+        .sum();
+    let gb = 1024f64.powi(3);
+    let used = page.filter(|_| pages > 0.0).map(|p| (pages * p / gb * 100.0).round() / 100.0);
+    let gpu = find_f64(&run("ioreg", &["-r", "-d", "1", "-c", "IOAccelerator"]), "\"Device Utilization %\"=", "");
+    let temp = find_f64(&run("ioreg", &["-r", "-n", "AppleSmartBattery"]), "\"Temperature\" = ", "")
+        .map(|t| (t / 10.0).round() / 10.0);
+    let load = find_f64(&run("sysctl", &["-n", "vm.loadavg"]), "{ ", "");
+    json!({"t": now(), "cpu": cpu, "mem_used": used, "mem_total": total.map(|t| (t / gb * 10.0).round() / 10.0),
+           "gpu": gpu, "temp": temp, "thermal": Value::Null, "load": load})
+}
+
+fn cpu_times() -> Option<(u64, u64)> {
+    let stat = std::fs::read_to_string("/proc/stat").ok()?;
+    let line: Vec<u64> =
+        stat.lines().next()?.split_whitespace().skip(1).take(8).filter_map(|x| x.parse().ok()).collect();
+    if line.len() < 5 {
+        return None;
+    }
+    let total: u64 = line.iter().sum();
+    Some((total - line[3] - line[4], total))
+}
+
+/// A Linux machine's: /proc for CPU, memory and load, nvidia-smi for an NVIDIA GPU.
+pub fn linux_sample() -> Value {
+    let first = cpu_times();
+    std::thread::sleep(Duration::from_secs(1));
+    let second = cpu_times();
+    let cpu = match (first, second) {
+        (Some(a), Some(b)) if b.1 > a.1 => Some(((b.0 - a.0) as f64 * 1000.0 / (b.1 - a.1) as f64).round() / 10.0),
+        _ => None,
+    };
+    let mem = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let kb = |k: &str| find_f64(&mem, k, " ");
+    let gb = 1024f64.powi(2);
+    let total = kb("MemTotal:");
+    let used = total.zip(kb("MemAvailable:")).map(|(t, a)| ((t - a) / gb * 100.0).round() / 100.0);
+    let smi = run("nvidia-smi", &["--query-gpu=utilization.gpu,temperature.gpu", "--format=csv,noheader,nounits"]);
+    let rows: Vec<(f64, f64)> = smi
+        .lines()
+        .filter_map(|l| {
+            let mut it = l.split(',').map(|x| x.trim().parse::<f64>());
+            Some((it.next()?.ok()?, it.next()?.ok()?))
+        })
+        .collect();
+    let gpu =
+        (!rows.is_empty()).then(|| (rows.iter().map(|r| r.0).sum::<f64>() / rows.len() as f64 * 10.0).round() / 10.0);
+    let temp = rows.iter().map(|r| r.1).fold(None, |m: Option<f64>, t| Some(m.map_or(t, |m| m.max(t))));
+    let load =
+        std::fs::read_to_string("/proc/loadavg").ok().and_then(|l| l.split_whitespace().next()?.parse::<f64>().ok());
+    json!({"t": now(), "cpu": cpu, "mem_used": used, "mem_total": total.map(|t| (t / gb * 10.0).round() / 10.0),
+           "gpu": gpu, "temp": temp, "thermal": Value::Null, "load": load})
+}
+
+// ------------------------------------------------------------------------------- the loops
+
+pub struct Reports {
+    pub stream: Arc<Stream>,
+    pub machine: String,
+    pub claude_json: PathBuf,
+    pub registry: PathBuf,
+    /// Folders whose sessions aren't the board's: temporary ones and the extensions' own.
+    pub skip: Vec<PathBuf>,
+    pub runs: Arc<crate::runs::Runs>,
+    pub extensions: Option<Status>,
+}
+
+impl Reports {
+    pub fn default_skip(extensions_dir: &Path) -> Vec<PathBuf> {
+        vec![std::env::temp_dir(), PathBuf::from("/tmp"), PathBuf::from("/var/tmp"), extensions_dir.to_path_buf()]
+    }
+
+    pub fn start(self) {
+        let me = Arc::new(self);
+        let (a, b, c) = (me.clone(), me.clone(), me);
+        tokio::spawn(async move { a.heartbeat().await });
+        tokio::spawn(async move { b.sessions().await });
+        tokio::spawn(async move { c.metrics().await });
+    }
+
+    async fn heartbeat(self: Arc<Self>) {
+        loop {
+            let info = json!({"hostname": self.machine, "version": crate::proto::VERSION, "node": "rust",
+                              "platform": std::env::consts::OS,
+                              "extensions": self.extensions.as_ref().map(|s| s()).unwrap_or_else(|| json!([])),
+                              "wake": {"running": self.runs.running()}});
+            if let Err(e) = post(&self.stream, "/v1/node/agent/heartbeat", &json!({"info": info})).await {
+                warn!("heartbeat: {e}");
+            }
+            tokio::time::sleep(Duration::from_secs(10)).await;
+        }
+    }
+
+    async fn sessions(self: Arc<Self>) {
+        let (mut last, mut sent) = (String::new(), 0.0);
+        loop {
+            let (registry, claude_json, skip) = (self.registry.clone(), self.claude_json.clone(), self.skip.clone());
+            let live = tokio::task::spawn_blocking(move || live_sessions(&registry, &claude_json, &skip))
+                .await
+                .unwrap_or_default();
+            let key = serde_json::to_string(
+                &live
+                    .iter()
+                    .map(|s| (&s["session_id"], &s["status"], &s["name"], &s["token_hash"]))
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap_or_default();
+            if key != last || now() - sent > 60.0 {
+                let body = json!({"machine": self.machine, "sessions": live});
+                match post(&self.stream, "/v1/node/agent/sessions", &body).await {
+                    Ok(s) if s < 300 => (last, sent) = (key, now()),
+                    Ok(s) => debug!("sessions: core answered {s}"),
+                    Err(e) => warn!("sessions: {e}"),
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+    }
+
+    async fn metrics(self: Arc<Self>) {
+        loop {
+            let sample =
+                tokio::task::spawn_blocking(|| if cfg!(target_os = "macos") { mac_sample() } else { linux_sample() })
+                    .await
+                    .unwrap_or(Value::Null);
+            if sample.is_object() {
+                let body = json!({"machine": self.machine, "samples": [sample]});
+                if let Err(e) = post(&self.stream, "/v1/node/agent/metrics", &body).await {
+                    warn!("metrics: {e}");
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("mbn-reports-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn open_sessions_come_from_the_registry_with_their_tokens_hash() {
+        let d = scratch("sessions");
+        let reg = d.join("sessions");
+        std::fs::create_dir_all(&reg).unwrap();
+        let me = std::process::id();
+        let project = "/Users/x/Documents/scene";
+        std::fs::write(
+            reg.join("1.json"),
+            json!({"pid": me, "sessionId": "b-2", "name": "scene", "cwd": project,
+                                                  "status": "busy", "startedAt": 1_700_000_000_000u64})
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            reg.join("2.json"),
+            json!({"pid": me, "sessionId": "a-1", "cwd": "/Users/x/Documents"}).to_string(),
+        )
+        .unwrap();
+        std::fs::write(reg.join("3.json"), json!({"pid": 999_999_999, "sessionId": "gone"}).to_string()).unwrap();
+        std::fs::write(
+            reg.join("4.json"),
+            json!({"pid": me, "sessionId": "scratch", "cwd": d.to_string_lossy()}).to_string(),
+        )
+        .unwrap();
+        let cj = d.join("claude.json");
+        std::fs::write(
+            &cj,
+            json!({"mcpServers": {"pointman": {"env": {"MB_BOARD_TOKEN": "user-token"}}},
+                   "projects": {project: {"mcpServers": {"message-board": {"env": {"MB_BOARD_TOKEN": "scene-token"}}}}}})
+            .to_string(),
+        )
+        .unwrap();
+        let got = live_sessions(&reg, &cj, std::slice::from_ref(&d));
+        let ids: Vec<&str> = got.iter().map(|s| s["session_id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["a-1", "b-2"], "a dead pid and a temporary folder's session are left out");
+        let hash = |t: &str| format!("{:x}", Sha256::digest(t.as_bytes()));
+        assert_eq!(got[0]["token_hash"], hash("user-token"));
+        assert_eq!(got[1]["token_hash"], hash("scene-token"));
+        assert_eq!(got[1]["started_at"], 1_700_000_000.0);
+        assert_eq!(got[1]["status"], "busy");
+    }
+
+    #[test]
+    fn a_macs_readings_parse_from_its_tools_output() {
+        assert_eq!(
+            find_f64("Mach Virtual Memory Statistics: (page size of 16384 bytes)", "page size of ", ""),
+            Some(16384.0)
+        );
+        assert_eq!(find_f64("Pages active:                            123456.", "Pages active:", " "), Some(123456.0));
+        assert_eq!(find_f64("{ 2.53 2.10 1.98 }", "{ ", ""), Some(2.53));
+        assert_eq!(find_f64(r#""Device Utilization %"=37,"#, "\"Device Utilization %\"=", ""), Some(37.0));
+        let s = if cfg!(target_os = "macos") { mac_sample() } else { linux_sample() };
+        assert!(s["t"].as_f64().is_some() && s.get("cpu").is_some() && s.get("mem_total").is_some());
+    }
+}

@@ -39,7 +39,11 @@ async fn a_run_that_isnt_resident_is_claude_p_with_live_posts_and_its_end() {
     std::fs::write(&claude, STANDIN).unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let allow = dir.path("node-allow.toml");
-    std::fs::write(&allow, format!("folders = [{:?}]\nclients = [\"claude\"]\n", folder.canonicalize().unwrap().to_string_lossy())).unwrap();
+    std::fs::write(
+        &allow,
+        format!("folders = [{:?}]\nclients = [\"claude\"]\n", folder.canonicalize().unwrap().to_string_lossy()),
+    )
+    .unwrap();
     let agents = dir.path("agents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
@@ -90,7 +94,8 @@ async fn a_run_that_isnt_resident_is_claude_p_with_live_posts_and_its_end() {
     assert_eq!(report["body"]["status"], "done", "{report}");
 
     // its result ends its turn: done, with what it said and its cost
-    let end = core.call(10.0, |f| f["path"] == "/v1/node/runs/5" && body_of(f)["status"].is_string()).await.expect("its end");
+    let end =
+        core.call(10.0, |f| f["path"] == "/v1/node/runs/5" && body_of(f)["status"].is_string()).await.expect("its end");
     assert_eq!(body_of(&end)["status"], "done");
     assert_eq!(body_of(&end)["summary"], "Answered both.");
     assert_eq!(body_of(&end)["cost_usd"], 0.25);
@@ -120,7 +125,11 @@ async fn a_stopped_run_is_cancelled() {
     std::fs::write(&claude, "#!/bin/sh\nwhile IFS= read -r l; do sleep 30; done\n").unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let allow = dir.path("node-allow.toml");
-    std::fs::write(&allow, format!("folders = [{:?}]\nclients = [\"claude\"]\n", folder.canonicalize().unwrap().to_string_lossy())).unwrap();
+    std::fs::write(
+        &allow,
+        format!("folders = [{:?}]\nclients = [\"claude\"]\n", folder.canonicalize().unwrap().to_string_lossy()),
+    )
+    .unwrap();
     let agents = dir.path("agents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
@@ -150,9 +159,55 @@ async fn a_stopped_run_is_cancelled() {
                       "how": "new"}, "prompt": "Work slowly.", "resident": false});
     ctl.send(Ctl::Send(json!({"t": "command", "id": 81, "kind": "agent.wake", "params": wake}))).unwrap();
     core.call(10.0, |f| f["path"] == "/v1/node/requests/81").await.expect("the wake's report");
-    ctl.send(Ctl::Send(json!({"t": "command", "id": 82, "kind": "agent.stop", "params": {"handle": "scene", "thread": 9}})))
-        .unwrap();
-    let end = core.call(15.0, |f| f["path"] == "/v1/node/runs/6" && body_of(f)["status"].is_string()).await.expect("its end");
+    ctl.send(Ctl::Send(
+        json!({"t": "command", "id": 82, "kind": "agent.stop", "params": {"handle": "scene", "thread": 9}}),
+    ))
+    .unwrap();
+    let end =
+        core.call(15.0, |f| f["path"] == "/v1/node/runs/6" && body_of(f)["status"].is_string()).await.expect("its end");
     assert_eq!(body_of(&end)["status"], "cancelled");
     tokio::time::sleep(Duration::from_millis(50)).await;
+}
+
+#[tokio::test]
+async fn with_reports_the_node_sends_its_heartbeat_sessions_and_metrics() {
+    let dir = Scratch::new("reports");
+    let home = dir.path("home");
+    std::fs::create_dir_all(home.join(".claude/sessions")).unwrap();
+    let me = std::process::id();
+    std::fs::write(
+        home.join(".claude/sessions/1.json"),
+        json!({"pid": me, "sessionId": "s-1", "name": "scene", "cwd": "/Users/x/Documents/scene", "status": "idle"})
+            .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        home.join(".claude.json"),
+        json!({"mcpServers": {"pointman": {"env": {"MB_BOARD_TOKEN": "t"}}}}).to_string(),
+    )
+    .unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let _node = Node::start_with_env(&dir, &core.url(), TOKEN, &["--reports"], &[("HOME", home.as_path())]);
+    core.hello(5.0).await.expect("hello");
+    // seen, not call: they come in any order, and call consumes what it passes over
+    let beat = core.seen(0, 10.0, |f| f["path"] == "/v1/node/agent/heartbeat").await.expect("a heartbeat");
+    assert_eq!(beat["body"]["info"]["node"], "rust");
+    assert_eq!(beat["body"]["info"]["wake"]["running"], json!([]));
+    let sessions = core.seen(0, 10.0, |f| f["path"] == "/v1/node/agent/sessions").await.expect("the sessions");
+    assert_eq!(sessions["body"]["sessions"][0]["session_id"], "s-1");
+    assert!(sessions["body"]["sessions"][0]["token_hash"].as_str().is_some_and(|h| h.len() == 64));
+    let metrics = core.seen(0, 15.0, |f| f["path"] == "/v1/node/agent/metrics").await.expect("metrics");
+    assert!(metrics["body"]["samples"][0]["t"].as_f64().is_some());
+}
+
+#[tokio::test]
+async fn without_reports_it_sends_none() {
+    let dir = Scratch::new("no-reports");
+    let mut core = Mock::start(Opts::default()).await;
+    let _node = Node::start(&dir, &core.url(), TOKEN, &[]);
+    core.hello(5.0).await.expect("hello");
+    assert!(
+        core.seen(0, 3.0, |f| f["path"] == "/v1/node/agent/heartbeat").await.is_none(),
+        "the Python node's job until the switch"
+    );
 }
