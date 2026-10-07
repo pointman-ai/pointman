@@ -1,0 +1,117 @@
+"""Device keys (docs/dev/terminals-signing.md, MB-269; core's part MB-272): each app makes a P-256 key in
+its Secure Enclave that signs only after Face ID or Touch ID, and registers the public half here. A node
+pins the devices allowed to drive it, by fingerprint, on the machine itself (`pointman-node allow
+--device`); core lists keys for that and can't pin one, nor sign.
+
+Terminal opens and answers carry the device's signature over what they ask (`signed`). Core checks it
+before relaying, so a mistake shows at once in the app, and passes it to the node unchanged: the node's
+check is the one that counts.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import json
+import re
+import time
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+
+from . import db
+
+PREFIX = b"pointman-sig-v1\n"       # what every signature covers, before the payload
+CLOCK_SECONDS = 60                  # a signature's `ts` within this of core's clock
+MAX_DEVICES = 20                    # per person
+NONCE = re.compile(r"[0-9a-f]{32}")
+
+
+class Refused(Exception):
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.message, self.status = message, status
+
+
+def public_key(key: str) -> ec.EllipticCurvePublicKey:
+    """A device's key as the apps send it: base64 of the P-256 point in X9.63 form (65 bytes, 04‖X‖Y)."""
+    try:
+        raw = base64.b64decode(key, validate=True)
+        if len(raw) != 65 or raw[0] != 4:
+            raise ValueError
+        return ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), raw)
+    except (binascii.Error, ValueError):
+        raise Refused("key: a P-256 public key, base64 of its 65-byte X9.63 form") from None
+
+
+def fingerprint(key: str) -> str:
+    """The first 16 hex of SHA-256 over the 65 raw bytes, grouped as machine keys are shown."""
+    h = hashlib.sha256(base64.b64decode(key)).hexdigest()[:16].upper()
+    return "-".join(h[i:i + 4] for i in range(0, 16, 4))
+
+
+def add(conn, member_id: int, token_id: int | None, name: str, key: str) -> tuple[dict, bool]:
+    """A person's device: (it, whether it's new). The same key again is the same device."""
+    public_key(key)
+    fp = fingerprint(key)
+    row = conn.execute("SELECT * FROM devices WHERE member_id = ? AND fingerprint = ?", (member_id, fp)).fetchone()
+    if row is not None:
+        return dict(row), False
+    if conn.execute("SELECT COUNT(*) FROM devices WHERE member_id = ?", (member_id,)).fetchone()[0] >= MAX_DEVICES:
+        raise Refused(f"at most {MAX_DEVICES} devices: remove one first", 409)
+    row = conn.execute("""INSERT INTO devices (member_id, token_id, name, public_key, fingerprint, created_at)
+                          VALUES (?, ?, ?, ?, ?, ?) RETURNING *""",
+                       (member_id, token_id, name, key, fp, db.now())).fetchone()
+    return dict(row), True
+
+
+def of(conn, member_ids: list[int]) -> list[dict]:
+    if not member_ids:
+        return []
+    return [dict(r) for r in conn.execute(
+        f"""SELECT d.*, m.handle FROM devices d JOIN members m ON m.id = d.member_id
+            WHERE d.member_id IN ({','.join('?' * len(member_ids))}) ORDER BY d.id""", member_ids)]
+
+
+def check(conn, member_id: int, signed, expected: dict) -> str:
+    """A signed request from one of this person's devices, saying exactly what it asks: its device's
+    fingerprint. Refused (400) with why otherwise."""
+    row = conn.execute("SELECT public_key FROM devices WHERE member_id = ? AND fingerprint = ?",
+                       (member_id, signed.device.upper())).fetchone()
+    if row is None:
+        raise Refused("signed.device: not one of your devices (POST /v1/me/devices registers it)")
+    try:
+        sig = base64.b64decode(signed.signature, validate=True)
+    except (binascii.Error, ValueError):
+        sig = b""
+    if len(sig) != 64:
+        raise Refused("signed.signature: base64 of the raw r‖s, 64 bytes")
+    try:
+        public_key(row["public_key"]).verify(
+            encode_dss_signature(int.from_bytes(sig[:32], "big"), int.from_bytes(sig[32:], "big")),
+            PREFIX + signed.payload.encode(), ec.ECDSA(hashes.SHA256()))
+    except InvalidSignature:
+        raise Refused("signed.signature: doesn't verify against that device's key") from None
+    try:
+        data = json.loads(signed.payload)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise Refused("signed.payload: a JSON object")
+    for k, v in expected.items():
+        if data.get(k) != v:
+            raise Refused(f"signed.payload: {k} isn't what's asked ({v!r})")
+    ts = data.get("ts")
+    if type(ts) is not int or abs(time.time() - ts) > CLOCK_SECONDS:
+        raise Refused(f"signed.payload: ts, in unix seconds, within {CLOCK_SECONDS} s of now")
+    if not isinstance(data.get("nonce"), str) or not NONCE.fullmatch(data["nonce"]):
+        raise Refused("signed.payload: nonce, 32 hex characters")
+    return signed.device.upper()
+
+
+def sealed_key_sha256(sealed_key: str) -> str:
+    """What a signed open names its sealed key by: SHA-256 of its 92 bytes, lowercase hex."""
+    return hashlib.sha256(base64.b64decode(sealed_key)).hexdigest()

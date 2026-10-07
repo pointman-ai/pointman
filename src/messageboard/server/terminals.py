@@ -168,7 +168,7 @@ def gone(conn, q) -> None:
                      (db.now(), q["id"]))
 
 
-def answer(conn, q, key: str, p, workspace_id: int) -> int:
+def answer(conn, q, key: str, p, workspace_id: int, signed: dict | None = None, device: str | None = None) -> int:
     """An owner's answer: the question is answered and its node is sent `session.answer`, which types the
     key into the pane. Returns the command's request id."""
     if key not in {o["key"] for o in db.loads(q["options"], [])}:
@@ -182,11 +182,12 @@ def answer(conn, q, key: str, p, workspace_id: int) -> int:
                             (key, p.member_id, t, t, q["id"])).rowcount:
             raise Refused(409, "conflict", "that question isn't open any more")
         rid = queue(conn, ANSWER_KIND, {"question": f"q_{q['id']}", "handle": q["handle"], "thread": q["thread"],
-                                        "pane": q["pane"], "key": key}, q["machine"], p, workspace_id)
+                                        "pane": q["pane"], "key": key, "signed": signed}, q["machine"], p,
+                    workspace_id)
         conn.execute("UPDATE questions SET request_id = ? WHERE id = ?", (rid, q["id"]))
         audit.by(conn, p, "question.answered", f"q_{q['id']}",
                  {"machine": q["machine"], "kind": q["kind"], "target": f"@{q['handle']} in thr_{q['thread']}",
-                  "key": key}, workspace_id)
+                  "key": key, "device": device}, workspace_id)
     return rid
 
 
@@ -229,7 +230,8 @@ def target_of(kind: str, handle: str | None, thread: int | None, folder: str | N
 
 
 def open_terminal(conn, *, p, workspace_id: int, machine: str, kind: str, handle: str | None, thread: int | None,
-                  folder: str | None, cols: int, rows: int, sealed_key: str) -> tuple[int, int, float]:
+                  folder: str | None, cols: int, rows: int, sealed_key: str, open_id: str | None = None,
+                  signed: dict | None = None, device: str | None = None) -> tuple[int, int, float]:
     """The record and the node's command: (terminal id, request id, opened at). At most OPEN_PER_PERSON
     open at once, counted under the transaction's writer lock, so two opens at once can't both pass."""
     t = db.now()
@@ -243,10 +245,12 @@ def open_terminal(conn, *, p, workspace_id: int, machine: str, kind: str, handle
                              folder, t)).fetchone()
         rid = queue(conn, OPEN_KIND, {"terminal": f"term_{tid}", "kind": kind, "handle": handle, "thread": thread,
                                       "folder": folder, "cols": cols, "rows": rows, "sealed_key": sealed_key,
-                                      "keys": kind == "shell"}, machine, p, workspace_id)
+                                      "keys": kind == "shell", "open_id": open_id, "signed": signed}, machine, p,
+                    workspace_id)
         conn.execute("UPDATE terminals SET request_id = ? WHERE id = ?", (rid, tid))
         audit.by(conn, p, "terminal.opened", f"term_{tid}",
-                 {"machine": machine, "kind": kind, "target": target_of(kind, handle, thread, folder)}, workspace_id)
+                 {"machine": machine, "kind": kind, "target": target_of(kind, handle, thread, folder), "device": device},
+                 workspace_id)
     return tid, rid, t
 
 
@@ -295,6 +299,7 @@ class Live:
     up: int = 0                       # bytes app → node
     down: int = 0                     # bytes node → app
     apps_left: float | None = None    # when the opening app left the stream
+    signed: bool = False              # opened with a device's signature: its keys go sealed, never in plaintext
 
 
 def _bytes(data: str) -> int:
@@ -352,11 +357,12 @@ class Relay:
         self.lock = threading.Lock()
         self.loop: asyncio.AbstractEventLoop | None = None
 
-    def add(self, tid: int, member_id: int, token_id: int | None, machine: str, request_id: int) -> None:
+    def add(self, tid: int, member_id: int, token_id: int | None, machine: str, request_id: int,
+            signed: bool = False) -> None:
         now = time.monotonic()
         with self.lock:
             self.live[tid] = Live(tid, member_id, token_id, machine, request_id, now, now,
-                                  node=self.taken.pop(tid, None))
+                                  node=self.taken.pop(tid, None), signed=signed)
 
     def took(self, params: dict, conn_id: str) -> None:
         """A node stream was sent terminal.open: that node holds the terminal now."""
@@ -388,6 +394,8 @@ class Relay:
         if t is None or t.token_id is None or app.token_id != t.token_id:
             return                        # not a terminal this app opened: dropped
         out = got[1]
+        if t.signed and out.get("op") == "keys":
+            return                        # a signed terminal's keys go inside its sealed frames (MB-269)
         t.seen = time.monotonic()
         if out["t"] == "term":
             t.up += _bytes(out["data"])

@@ -195,6 +195,49 @@ running there can read it (review B2), so being a person's app isn't enough.
 - This is a stopgap. Anything that can run commands where core runs can still mark a device, and
   that's what device-signed requests (MB-269) fix.
 
+## Signed by a device (MB-269; core's part MB-272)
+
+The plan is [terminals-signing.md](terminals-signing.md). Core's part: device keys, and checking and
+passing on signatures. The node's check is the one that counts (MB-273), and the apps sign (MB-271, MB-274).
+
+**Device keys.** Each app makes a P-256 key in its Secure Enclave that signs only after Face ID or
+Touch ID, and registers the public half:
+
+- `POST /v1/me/devices {name, key}` → `DeviceOut {id: "dev_3", name, key, fingerprint, created_at,
+  current}`: 201, or 200 for a key already registered (the same device).
+- `key` is base64 of the 65-byte X9.63 point (`04‖X‖Y`, CryptoKit's `x963Representation`), checked to be
+  on P-256. `fingerprint` is the first 16 hex characters (uppercase) of SHA-256 over those 65 bytes, as
+  `XXXX-XXXX-XXXX-XXXX`.
+- `GET /v1/me/devices` lists yours. `DELETE /v1/me/devices/{id}` forgets one here; nodes that pinned it
+  keep it until it's unpinned there.
+- Only a device's app (above) registers or removes one. Both are audited (`device.added`,
+  `device.removed`), and a person has at most 20.
+- **Nodes:** `GET /v1/node/devices` → `{ws: "ws_1", devices: [{fingerprint, key, name, handle}]}`, the
+  workspace owners' devices. `pointman-node allow --device <fingerprint>` pins the one the person names
+  on the machine. Core can't pin one.
+
+**Signed requests.** `POST …/terminals` and `POST …/questions/{id}/answer` take
+`signed: {device, payload, signature}`:
+
+- `payload` is JSON with sorted keys and no spaces. `signature` is ECDSA P-256 over SHA-256 of
+  `"pointman-sig-v1\n" + payload`, as base64 of the raw `r‖s` (64 bytes).
+- Every payload has `ws` (`"ws_1"`), `machine`, `ts` (unix seconds) and `nonce` (32 hex characters).
+- **An open** adds `op: "terminal.open"`, `kind`, `handle` (no @), `thread` (its number, or null),
+  `folder` (null for a session, or when not given), `open_id` and `sealed_key_sha256` (SHA-256 of the
+  92 decoded bytes, lowercase hex). Its body carries the same `open_id` (16 to 64 of `[A-Za-z0-9_-]`).
+- **An answer** adds `op: "session.answer"`, `question` (`"q_12"`), `pane` and `key`. A question's
+  `machine` and `pane` are in QuestionOut, for this.
+- **Core checks before relaying:** the device must be one of the caller's, the signature must verify,
+  every field must be what the request asks, `ts` must be within 60 s and `nonce` well formed. Anything
+  else is 400 with why. Core doesn't remember nonces; the node does, for 10 minutes.
+- **Passed on unchanged:** `terminal.open` gets `open_id` and `signed`, `session.answer` gets `signed`,
+  and the audit names the device. An unsigned request still goes through: the node decides, with
+  `require_signed`.
+- **Keys go sealed:** for a terminal opened with a valid signature, core drops an app's plaintext
+  `term_ctl keys`. Keys, resize and close then ride inside its `term` frames: a tag byte `0x00` before
+  keystrokes, `0x01` before a control's JSON. Core keeps relaying plaintext `resize` and `close`, which
+  are harmless, and unsigned terminals keep plaintext `keys` until the apps sign (MB-274).
+
 ## Safety
 
 - **Owners only, from a device:** answering and opening are refused (403) for anyone but the
