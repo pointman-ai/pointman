@@ -143,6 +143,34 @@ def test_a_woken_run_starts_on_the_account_and_its_limits_go_back(world, monkeyp
     settle(waker)
     assert (tmp / "calls.log.token").read_text().split() == ["tok-work"]
     assert hooks.prepared[0]["handle"] == "scene" and hooks.prepared[0]["client"] == "claude"
+    assert hooks.prepared[0]["connectors"] == []          # none granted: rota may put it on any account
     done = hooks.ended[0]
     assert (done["account"], done["status"]) == ("work", "done")
     assert done["limits"]["unifiedWindows"]["seven_day"]["utilization"] == 0.37
+
+
+def test_the_hooks_hear_of_a_runs_claude_ai_connectors():
+    """Only the machine's own login loads claude.ai connectors, so a run granted one says so to the hooks,
+    and rota keeps it on that login (thread 1018 [4263])."""
+    granted = ["claude.ai Google Drive", "spacesheep", "claude.ai Gmail", 3, None]
+    assert wake.run_connectors(granted) == ["claude.ai Google Drive", "claude.ai Gmail"]
+    assert wake.run_connectors(None) == [] and wake.run_connectors([]) == []
+
+
+def test_a_run_granted_a_connector_tells_the_hooks(world, monkeypatch):  # noqa: F811
+    http, james, waker, tmp = world["http"], world["james"], world["waker"], world["tmp"]
+    fake = tmp / "claude-accounts"
+    fake.write_text(FAKE.replace("LIMITS", json.dumps(LIMITS)))
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    waker.cfg.claude, waker.cfg.live_runs = str(fake), True
+    waker.run_hooks = hooks = Hooks()
+    from messageboard.server import db, mcp_access
+    conn = db.connect(tmp / "server" / "board.db")         # granted as a person's tap does it
+    ids = {r["handle"]: r["id"] for r in conn.execute("SELECT id, handle FROM members WHERE handle IN ('scene', 'james')")}
+    with db.transaction(conn):
+        mcp_access.grant(conn, ids["scene"], "claude.ai Google Drive", ids["james"], "test")
+    http.post(f"/api/channels/{general(http, james)}/messages", json={"body": "@scene file the contracts"},
+              headers=james)
+    waker.tick()
+    settle(waker)
+    assert hooks.prepared[0]["connectors"] == ["claude.ai Google Drive"]

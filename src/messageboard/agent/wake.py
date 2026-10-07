@@ -470,6 +470,13 @@ def machine_servers(agent: WakeAgent, claude_json: Path | None = None) -> list[s
     return list(dict.fromkeys(names))
 
 
+def run_connectors(granted) -> list[str]:
+    """The claude.ai connectors a run was granted, by name. Only the machine's own login loads them (a
+    setup token loads none), so the session hooks hear of them: rota keeps such a run on the own login
+    while it can take runs (thread 1018 [4263])."""
+    return [n for n in granted or [] if isinstance(n, str) and n.startswith("claude.ai ")]
+
+
 def run_mcp_flags(agent: WakeAgent, mcp: Path, granted, claude: str | None) -> list[str]:
     """The run's MCP flags: its own config, kept to by settings rather than --strict-mcp-config, which
     also drops the claude.ai connectors it's been granted (connectors.py; James, thread 1018 [4229])."""
@@ -1068,15 +1075,16 @@ class Waker:
             return
         account = None
         base_env = dict(environ)
+        granted = run.get("mcp_servers") if isinstance(run.get("mcp_servers"), list) else agent.mcp_servers
         if self.run_hooks is not None:
             got = self.run_hooks.prepare_session({"run": run["id"], "handle": agent.handle, "client": agent.type,
-                                                 "folder": str(agent.dir), "model": model})
+                                                 "folder": str(agent.dir), "model": model,
+                                                 "connectors": run_connectors(granted)})
             environ.update(got["env"])
             account = got["account"]
             if agent.type == "claude":          # a granted connector this account can't load: the run hears why
                 from . import connectors
-                text += connectors.off_note(run.get("mcp_servers") if isinstance(run.get("mcp_servers"), list)
-                                            else agent.mcp_servers, got["env"])
+                text += connectors.off_note(granted, got["env"])
         launch = None
         if agent.type == "codex":
             cmd = codex_command(self.cfg.codex or "codex", agent, text, session_id, self.machine, model)
@@ -1097,7 +1105,6 @@ class Waker:
             cmd += ["--allowedTools", *session_tools(self.cfg.allowed_tools)]
             via = self.cfg.board_mcp
             local = via in ("local", "node")
-            granted = run.get("mcp_servers") if isinstance(run.get("mcp_servers"), list) else agent.mcp_servers
             if agent.mcp != "all" and (mcp := board_mcp_config(agent, session_id=session_id, machine=self.machine,
                                                                 local=local, via=via, granted=granted)):
                 cmd += run_mcp_flags(agent, mcp, granted, self.cfg.claude)
@@ -1106,7 +1113,8 @@ class Waker:
                 cmd += ["--mcp-config", str(mcp)]
             tail = ["--model", model] if model else []
             launch = {"head": cmd + add_dirs, "tail": tail, "prompt_at": None if self.cfg.live_runs else 2,
-                      "env": {**base_env, "CLAUDE_CODE_DISABLE_CRON": "1"}, "folder": str(agent.dir), "model": model}
+                      "env": {**base_env, "CLAUDE_CODE_DISABLE_CRON": "1"}, "folder": str(agent.dir), "model": model,
+                      "connectors": run_connectors(granted)}
             cmd += add_dirs + how + tail
         out = RUN_LOGS / f"run-{run['id']}.json"
         err = RUN_LOGS / f"run-{run['id']}.log"
@@ -1170,7 +1178,8 @@ class Waker:
                 # session can't change its login. The node passes env in an owner-only launch file
                 if self.run_hooks is not None:
                     got = self.run_hooks.prepare_session({"run": run["id"], "handle": agent.handle, "client": "claude",
-                                                         "folder": str(agent.dir), "model": model})
+                                                         "folder": str(agent.dir), "model": model,
+                                                         "connectors": run_connectors(agent.mcp_servers)})
                     env.update(got["env"])
                     account = got["account"]
                 node_op("session.start", handle=agent.handle, thread=root, folder=str(agent.dir), argv=argv,
@@ -1314,7 +1323,8 @@ class Waker:
         self.run_hooks.session_ended({"run": r.run_id, "handle": r.handle, "client": r.type, "account": r.account,
                                      "status": "limited", "error": error, "limits": limits})
         got = self.run_hooks.prepare_session({"run": r.run_id, "handle": r.handle, "client": r.type,
-                                              "folder": r.launch["folder"], "model": r.launch["model"]})
+                                              "folder": r.launch["folder"], "model": r.launch["model"],
+                                              "connectors": r.launch.get("connectors") or []})
         if not got.get("account") or got["account"] == r.account:
             return False                     # nowhere else to go: it fails as it would have
         cmd = list(r.launch["head"])
