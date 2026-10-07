@@ -31,8 +31,9 @@ class SignInError(Exception):
 
 
 class SignIns:
-    def __init__(self, ext_jobs, client, machine: str, finish):
+    def __init__(self, ext_jobs, client, machine: str, finish, counted=None):
         self.ext_jobs, self.client, self.machine, self._finish = ext_jobs, client, machine, finish
+        self._counted = counted      # health reports again: the form's alert goes once the account's there
 
     def handle(self, req: dict) -> None:
         p = req.get("params") or {}
@@ -94,7 +95,10 @@ class SignIns:
             raise SignInError("no machine to seal it to: approve one on Machines first")
         self.client.sign_in_seals(str(made["id"]), seals)
         try:
-            self.ext_jobs.refresh_credentials()      # health stops asking for it at once
+            # health stops asking for it at once, not at its next report (James, thread 2921 [3894]: the
+            # Machines pane still said "No Claude account yet" after his sign-in)
+            if self.ext_jobs.refresh_credentials() and self._counted is not None:
+                self._counted()
         except Exception:  # noqa: BLE001 - only a count
             pass
         return f"{item} is in the vault, version {made.get('version')}", {"item": item, "version": made.get("version")}

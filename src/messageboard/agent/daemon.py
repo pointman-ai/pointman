@@ -140,7 +140,8 @@ class Agent:
                                        roots=lambda: [a.dir for a in wake.load(self.waker.path).agents])
         self._credentials_at = 0.0
         self.waker.run_hooks = self.ext_jobs       # rota and the like pick each run's account ([sessions])
-        self.sign_ins = sign_in.SignIns(self.ext_jobs, self.client, cfg.name, self._finish)
+        self.sign_ins = sign_in.SignIns(self.ext_jobs, self.client, cfg.name, self._finish,
+                                        counted=lambda: self.health.now.set())
         # node health: what this node runs and what each part needs; fixes when asked (thread 2255)
         self.health = Health(cfg, self.client, ext_jobs=self.ext_jobs, integrations=self.integrations,
                              state_dir=STATE_DIR, folders=lambda: [a.dir for a in wake.load(self.waker.path).agents],
