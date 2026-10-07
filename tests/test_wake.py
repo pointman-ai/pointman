@@ -230,7 +230,7 @@ def test_the_cli_is_allowed_whatever_wake_toml_says():
     tools = wake.session_tools([])
     for cmd in ("post", "secrets run", "vault run", "node", "projects", "push", "machine fingerprint", "wake", "run",
                 "restart", "agents", "list"):
-        assert f"Bash(pointman {cmd}:*)" in tools and f"Bash(mb {cmd}:*)" in tools
+        assert f"Bash(pointman {cmd}:*)" in tools and f"Bash(mb {cmd}:*)" not in tools      # `mb` is gone (MB-232)
     # those that act with the admin token, and core's own, still ask ([3151]): adding a secret is a person's
     for cmd in ("member", "nodes", "integrations", "health", "machine", "token", "pair", "core", "serve", "launchd",
                 "secrets", "vault", "secrets add", "vault add", "secrets remove", "agent", "init", "add",

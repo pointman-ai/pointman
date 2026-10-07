@@ -495,7 +495,7 @@ pub fn board_tools() -> Vec<String> {
 }
 
 pub fn cli_tools() -> Vec<String> {
-    ["pointman", "mb"].iter().flat_map(|cli| CLI_COMMANDS.iter().map(move |c| format!("Bash({cli} {c}:*)"))).collect()
+    CLI_COMMANDS.iter().map(|c| format!("Bash(pointman {c}:*)")).collect()       // `mb` is gone (MB-232)
 }
 
 pub fn argv(claude: &Path, wake: &Wake, mcp_file: &Path, strict: bool) -> Vec<String> {
@@ -1032,12 +1032,12 @@ mod tests {
         let t = cli_tools();
         for c in ["post", "secrets run", "vault run", "node", "projects", "machine fingerprint", "wake", "run", "restart",
                   "agents", "list"] {
-            assert!(t.contains(&format!("Bash(pointman {c}:*)")) && t.contains(&format!("Bash(mb {c}:*)")));
+            assert!(t.contains(&format!("Bash(pointman {c}:*)")) && !t.contains(&format!("Bash(mb {c}:*)")));
         }
         for c in ["member", "nodes", "integrations", "health", "machine", "token", "pair", "core", "serve", "launchd",
                   "secrets", "vault", "secrets add", "vault add", "secrets remove", "agent", "init", "add",
                   "upgrade", "remove"] {
-            assert!(!t.contains(&format!("Bash(pointman {c}:*)")) && !t.contains(&format!("Bash(mb {c}:*)")));
+            assert!(!t.contains(&format!("Bash(pointman {c}:*)")));
         }
         assert!(!t.iter().any(|x| x == "Bash(pointman:*)" || x == "Bash(mb:*)"));
     }

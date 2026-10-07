@@ -91,12 +91,11 @@ fn find_python_cli() -> Option<PathBuf> {
     }
     let me = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
     let path = std::env::var_os("PATH")?;
-    for name in ["pointman", "mb"] {
-        let found =
-            std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file() && p.canonicalize().ok() != me);
-        if found.is_some() {
-            return found;
-        }
+    // `mb` is gone (MB-232): only `pointman`
+    if let Some(found) =
+        std::env::split_paths(&path).map(|d| d.join("pointman")).find(|p| p.is_file() && p.canonicalize().ok() != me)
+    {
+        return Some(found);
     }
     None
 }

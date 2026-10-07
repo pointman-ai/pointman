@@ -58,7 +58,7 @@ cat > "$PLIST" <<PLIST
   </array>
   <key>EnvironmentVariables</key><dict>
     <key>MB_NODE_LOG</key><string>info</string>
-    <!-- a herdr server the node starts hands this PATH to its panes: claude, mb and mb-node must be on it -->
+    <!-- a herdr server the node starts hands this PATH to its panes: claude, pointman and pointman-node must be on it -->
     <key>PATH</key><string>$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
   </dict>
   <key>RunAtLoad</key><true/>

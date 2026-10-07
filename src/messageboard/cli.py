@@ -1,4 +1,4 @@
-"""Pointman's command line: `pointman` (`mb` and `dailies` still work, MB-114).
+"""Pointman's command line: `pointman` (`mb` and `dailies` are gone: MB-232; James, thread 2318 [3240]).
 
     pointman add <name>[==0.3.0]    an extension: on this node (or --node's), or in core; versions as uv's
     pointman upgrade [<name>]       to the newest within each one's range
@@ -1941,7 +1941,7 @@ OLD_NAMES = {"wake": "pointman agents", "vault": "pointman secrets", "serve": "p
              "storage": "pointman core storage", "setup-local": "pointman core setup-local", "ext": "pointman add"}
 
 
-PROG = Path(sys.argv[0]).name if Path(sys.argv[0]).name in ("pointman", "mb", "dailies") else "pointman"
+PROG = "pointman"
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -1978,10 +1978,6 @@ def main(argv: list[str] | None = None) -> None:
         argv = NEW_HOMES[argv[0]][argv[1]][0] + argv[2:]          # the old command, under its new name
     elif argv and argv[0] in OLD_NAMES and sys.stderr.isatty():
         print(f"(`{PROG} {argv[0]}` is now `{OLD_NAMES[argv[0]]}`; the old name keeps working)", file=sys.stderr)
-    elif PROG in ("mb", "dailies") and sys.stderr.isatty():
-        # MB-114 (James, thread 2318 [3217]): `mb` keeps working until MB-232 removes it; people are told
-        print(f"(`{PROG}` is now `pointman`: `pointman {' '.join(argv[:2])}`. `{PROG}` keeps working for now)",
-              file=sys.stderr)
     p = argparse.ArgumentParser(prog="pointman", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="command", required=True)
@@ -2189,7 +2185,7 @@ def main(argv: list[str] | None = None) -> None:
     co = sub.add_parser("core", help="the server, for its admins: serve, tokens, backups (pointman core --help)")
     cosub = co.add_subparsers(dest="action", required=True)
     for verb, (old, what) in NEW_HOMES["core"].items():
-        cosub.add_parser(verb, help=f"{what} (mb {' '.join(old)})", add_help=False)
+        cosub.add_parser(verb, help=f"{what} (was `{' '.join(old)}`)", add_help=False)
     ce = cosub.add_parser("ext", help="the workspace's catalogue of extensions: those from their own repos")
     cesub = ce.add_subparsers(dest="ext_action", required=True)
     cea = cesub.add_parser("add", help="add a repo's release: core fetches it through the GitHub App, and its "

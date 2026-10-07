@@ -41,11 +41,7 @@ fn mb_node_cli_tools() -> String {
         "agent",
         "ext",
     ];
-    ["pointman", "mb"]
-        .iter()
-        .flat_map(|cli| commands.iter().map(move |c| format!("Bash({cli} {c}:*)")))
-        .collect::<Vec<_>>()
-        .join(",")
+    commands.iter().map(|c| format!("Bash(pointman {c}:*)")).collect::<Vec<_>>().join(",")
 }
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;

@@ -42,8 +42,6 @@ local = [
 
 [project.scripts]
 pointman = "messageboard.cli:main"
-mb = "messageboard.cli:main"
-dailies = "messageboard.cli:main"
 
 [build-system]
 requires = ["hatchling"]
