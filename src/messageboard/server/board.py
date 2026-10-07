@@ -1006,12 +1006,13 @@ def thread_context(conn, root_id: int, before_id: int, limit: int = 6) -> list[d
     return [dict(r) for r in reversed(rows)]
 
 
-def wake_item(conn, row, why: str) -> dict | None:
-    """An inbox message as something that wakes an agent (or reaches its session live), with
-    its thread so far; None if it shouldn't. A person answering in an agent's thread wakes it, unless
-    it @mentions someone, when it wakes only those it names (James, thread 1018 [2908]; until routing
-    decides, MB-189); another agent's post there doesn't (to ask an agent something, @mention it). It's
-    still in the inbox for check_inbox."""
+def wake_item(conn, row, why: str, handle: str | None = None) -> dict | None:
+    """An inbox message as something that wakes agent `handle` (or reaches its session live), with
+    its thread so far; None if it shouldn't. A person answering in an agent's thread wakes the agent
+    routing picks (MB-189; James, thread 868 [3843]: the rules, or every agent there when they find no
+    one), unless it @mentions someone, when it wakes only those it names (thread 1018 [2908]); another
+    agent's post there doesn't (to ask an agent something, @mention it). It's still in the inbox for
+    check_inbox."""
     author = conn.execute("SELECT handle, kind FROM members WHERE id = ?", (row["author_id"],)).fetchone()
     if why == "reply" and author["kind"] != "human":
         return None
@@ -1019,6 +1020,12 @@ def wake_item(conn, row, why: str) -> dict | None:
         return None         # it names someone else: it's for them (one naming this agent is a "mention")
     if why == "reply" and "answer" in (db.loads(row["meta"], {}) or {}):
         return None         # an answer to a decision wakes the agent that asked (its @mention), no one else
+    if why == "reply" and handle:
+        from . import routing
+
+        picked = routing.wakes(conn, row["id"])
+        if picked is not None and handle not in picked:
+            return None     # routing picked another agent in the thread
     ch = channel(conn, row["channel_id"])
     root = row["thread_id"] or row["id"]
     return {"id": row["id"], "channel_id": row["channel_id"], "thread_id": row["thread_id"],
@@ -1037,7 +1044,8 @@ def pending_wakes(conn) -> dict[str, list[dict]]:
     wakes the long polls that call this, and most of the hundreds of agents (every session ever
     named) have nothing new, so one query finds those that might, and only they get a full look."""
     maybe = _maybe_inbox(conn)
-    return {m["handle"]: [i for row, why in inbox(conn, m["id"], limit=50) if (i := wake_item(conn, row, why))]
+    return {m["handle"]: [i for row, why in inbox(conn, m["id"], limit=50)
+                          if (i := wake_item(conn, row, why, m["handle"]))]
                          if m["id"] in maybe else []
             for m in conn.execute("SELECT id, handle FROM members WHERE wake = 1 AND kind = 'agent'").fetchall()}
 
@@ -1067,8 +1075,9 @@ def channel_take(conn, member_id: int, after: int) -> tuple[int, list[dict]]:
     gets the same messages again."""
     rows = inbox(conn, member_id, since=after, limit=50)
     daemons = {r[0] for r in conn.execute("SELECT member_id FROM tokens WHERE role = 'daemon'")}
+    handle = member(conn, member_id)["handle"]
     items = [i for row, why in rows
-             if row["author_id"] not in daemons and (i := wake_item(conn, row, why)) and not i["thanks"]]
+             if row["author_id"] not in daemons and (i := wake_item(conn, row, why, handle)) and not i["thanks"]]
     if items:
         with db.transaction(conn):
             advance_inbox(conn, member_id, max(i["id"] for i in items))

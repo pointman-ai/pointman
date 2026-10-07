@@ -23,5 +23,6 @@ def test_a_mention_wakes_only_who_it_names(env):
     assert pending(c, mac) == {"editor": ["@editor the cut is late"]}
     c.post(f"/api/threads/{root}/posts", json={"body": "anyone free to look at this?"}, headers=james)
     got = pending(c, mac)
-    assert got["scene"] == ["anyone free to look at this?"]
+    # with no @mention, the rules decide (James, thread 868 [3843]): it carries on James's post to @editor
+    assert got.get("scene", []) == []
     assert got["editor"] == ["@editor the cut is late", "anyone free to look at this?"]

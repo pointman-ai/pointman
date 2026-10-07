@@ -46,6 +46,16 @@ def _no_real_services(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _fresh_routing():
+    """routing.wakes keeps each post's answer for the process (one core, one database); each test's
+    board is a new database whose post ids start again, so it starts empty."""
+    from messageboard.server import routing
+
+    routing._DECIDED.clear()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _drop_test_databases():
     """A test's boards' databases go when it ends (they'd fill the disk: ~8 MB each)."""
     yield

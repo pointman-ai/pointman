@@ -1,9 +1,12 @@
-"""Which agent a person's post with no @mention should wake (thread 868). In shadow for now.
+"""Which agent a person's post with no @mention wakes (thread 868). The rules decide since 7 Oct
+(James, [3843], after a week in shadow, [3838]): continuing your own post that @mentioned agents,
+them; otherwise the last agent to post in the thread. When they find no one, every agent in the
+thread wakes, as before (`wakes`).
 
 For each such post (not a DM: those go to the other member; not a /command), routing_log records,
-side by side:
-- today: what wakes now, every agent that has posted in the thread;
-- rules: continuing your own post that @mentioned agents, them; otherwise the last agent to post;
+side by side, the data for the "who answers" benchmark:
+- today: every agent that has posted in the thread (who woke before the rules);
+- rules: what wakes now;
 - model: GLiNER2.5-Decide's pick from the thread's agents (or the channel's, in a thread with none),
   by their profile descriptions, with every candidate's score (the router service, deploy/router).
 Nothing logged here changes who wakes. On the board's own history the rules, with the model only
@@ -77,6 +80,22 @@ def plan(conn, message_id: int) -> dict | None:
     lines.append(f"New post, by @{author['handle']}: {' '.join((m['body'] or '').split())[:700]}")
     return {"message_id": message_id, "today": participants, "rules": rules, "candidates": candidates,
             "state": "\n".join(lines), "labels": {h: describe(wake[h]) for h in candidates}}
+
+
+_DECIDED: dict[int, tuple[str, ...] | None] = {}
+
+
+def wakes(conn, message_id: int) -> tuple[str, ...] | None:
+    """Who a person's reply with no @mention wakes: the rules' agents, or None for every agent in the
+    thread (a post routing doesn't decide, or one the rules find no one for). A post's answer never
+    changes, so it's kept (per process: a core has one database): this runs for every agent's inbox
+    on every commit."""
+    if message_id not in _DECIDED:
+        if len(_DECIDED) > 5000:
+            _DECIDED.clear()
+        p = plan(conn, message_id)
+        _DECIDED[message_id] = tuple(p["rules"]) if p and p["rules"] else None
+    return _DECIDED[message_id]
 
 
 def ask_model(url: str, state: str, labels: dict[str, str], http: httpx.Client) -> tuple[str | None, dict, float]:
