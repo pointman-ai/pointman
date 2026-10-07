@@ -55,7 +55,13 @@ pub fn listed(claude: &Path) -> Option<Vec<String>> {
 }
 
 /// What a session may load, as Claude Code's settings (connectors.py's `run_settings`).
-pub fn settings(own: &[String], granted: &[String], connectors: Option<&[String]>, machine: &[String]) -> Value {
+pub fn settings(
+    own: &[String],
+    granted: &[String],
+    connectors: Option<&[String]>,
+    machine: &[String],
+    own_urls: &[String],
+) -> Value {
     let mut allowed: Vec<Value> = Vec::new();
     for n in own {
         let v = json!({"serverName": n});
@@ -68,6 +74,14 @@ pub fn settings(own: &[String], granted: &[String], connectors: Option<&[String]
         return json!({"allowedMcpServers": allowed});
     };
     allowed.push(json!({"serverUrl": "https://*"}));
+    // with a URL rule, remote servers match by URL alone: the session's own each by its own (an
+    // http://localhost one isn't https://*), so none of them is lost (thread 4175 [4258])
+    for u in own_urls.iter().filter(|u| !u.starts_with("https://")) {
+        let v = json!({"serverUrl": u});
+        if !allowed.contains(&v) {
+            allowed.push(v);
+        }
+    }
     let mut denied: Vec<String> = Vec::new();
     for n in connectors.iter().filter(|c| !wanted.contains(c)).chain(machine.iter().filter(|m| !own.contains(m))) {
         if !denied.contains(n) {
@@ -96,16 +110,23 @@ mod tests {
         let (own, machine) = (s(&["pointman", "blender"]), s(&["pointman", "spacesheep", "blender"]));
         let account = s(&["claude.ai Claude Docs", "claude.ai Google Drive"]);
         assert_eq!(
-            settings(&own, &[], Some(&account), &machine),
+            settings(&own, &[], Some(&account), &machine, &[]),
             json!({"allowedMcpServers": [{"serverName": "pointman"}, {"serverName": "blender"}]})
         );
-        let got = settings(&own, &s(&["claude.ai Google Drive"]), Some(&account), &machine);
+        let got = settings(
+            &own,
+            &s(&["claude.ai Google Drive"]),
+            Some(&account),
+            &machine,
+            &s(&["http://localhost:9000/mcp"]),
+        );
+        assert_eq!(got["allowedMcpServers"][3], json!({"serverUrl": "http://localhost:9000/mcp"}));
         assert_eq!(got["allowedMcpServers"][2], json!({"serverUrl": "https://*"}));
         assert_eq!(
             got["deniedMcpServers"],
             json!([{"serverName": "claude.ai Claude Docs"}, {"serverName": "spacesheep"}])
         );
         // the account's list unknown: no connector rather than all of them
-        assert!(settings(&own, &s(&["claude.ai Google Drive"]), None, &machine).get("deniedMcpServers").is_none());
+        assert!(settings(&own, &s(&["claude.ai Google Drive"]), None, &machine, &[]).get("deniedMcpServers").is_none());
     }
 }

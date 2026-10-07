@@ -8,6 +8,9 @@ own servers (the board, its project's, those granted), which alone admits no con
 granted a connector, every remote server is allowed by URL (connectors only match that way) and each one
 it wasn't granted is denied by name, along with the machine's other servers. Tested on the Mac, 7 Oct
 (thread 1018 [4233]). An agent asks for one with request_access("claude.ai Google Drive").
+
+Connectors come only with the machine's own Claude login: a run rota puts on another account signs in with
+that account's setup token (`CLAUDE_CODE_OAUTH_TOKEN`), which loads none (thread 4175 [4258]).
 """
 
 from __future__ import annotations
@@ -89,7 +92,19 @@ def forget() -> None:
         _cache.update(at=0.0, names=None)
 
 
-def run_settings(own: list[str], granted: list[str], connectors: list[str] | None, machine_servers: list[str]) -> dict:
+def off_note(granted, env: dict | None) -> str:
+    """A line for a run's prompt when the connectors it was granted can't load: rota put the run on another
+    account, whose setup token (`CLAUDE_CODE_OAUTH_TOKEN`) loads none (thread 4175 [4262]). Empty otherwise."""
+    names = [g[len(PREFIX):] for g in granted or () if is_connector(g)]
+    if not names or not (env or {}).get("CLAUDE_CODE_OAUTH_TOKEN"):
+        return ""
+    return (f"\n\n(From your node: {', '.join(names)} isn't in this run. It's a claude.ai connector, which only this "
+            "machine's own Claude login loads, and this run is on another account. Your runs get it again when they "
+            "start on that login. If you need it now, say so in the thread; don't ask anyone to set it up.)")
+
+
+def run_settings(own: list[str], granted: list[str], connectors: list[str] | None, machine_servers: list[str],
+                 own_urls: list[str] = ()) -> dict:
     """What a run may load, as Claude Code's settings: its own servers by name (those in its --mcp-config),
     and the connectors it was granted. `connectors` is the account's (None if unknown: then a granted
     connector can't be told from the rest, so none is let in); `machine_servers` are the names in this
@@ -102,7 +117,10 @@ def run_settings(own: list[str], granted: list[str], connectors: list[str] | Non
                         ", ".join(wanted))
         return {"allowedMcpServers": allowed}
     denied = [c for c in connectors if c not in wanted] + [n for n in dict.fromkeys(machine_servers) if n not in own]
-    return {"allowedMcpServers": allowed + [{"serverUrl": "https://*"}],
+    # with a URL rule, Claude Code matches remote servers by URL alone: the run's own each by its own (one on
+    # http://localhost, like spark-local, isn't https://*), so none of them is lost (thread 4175 [4258])
+    urls = [{"serverUrl": u} for u in dict.fromkeys(own_urls) if not u.startswith("https://")]
+    return {"allowedMcpServers": allowed + [{"serverUrl": "https://*"}] + urls,
             "deniedMcpServers": [{"serverName": n} for n in dict.fromkeys(denied)]}
 
 
@@ -110,9 +128,11 @@ def run_flags(mcp: Path, granted: list[str], claude: str | None, machine_servers
     """In place of `--strict-mcp-config --mcp-config <mcp>`: the same config, and settings that keep
     the run to it and its granted connectors."""
     try:
-        own = list((json.loads(Path(mcp).read_text(encoding="utf-8")).get("mcpServers") or {}).keys())
+        servers = json.loads(Path(mcp).read_text(encoding="utf-8")).get("mcpServers") or {}
     except (OSError, ValueError):
-        own = []
+        servers = {}
+    own = list(servers)
+    urls = [s["url"] for s in servers.values() if isinstance(s, dict) and isinstance(s.get("url"), str)]
     needs_list = any(is_connector(c) for c in granted)
-    settings = run_settings(own, granted, _listed(claude) if needs_list else [], machine_servers)
+    settings = run_settings(own, granted, _listed(claude) if needs_list else [], machine_servers, urls)
     return ["--mcp-config", str(mcp), "--settings", json.dumps(settings, separators=(",", ":"))]

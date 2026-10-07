@@ -46,6 +46,10 @@ def test_a_run_keeps_to_its_servers_and_gets_only_its_granted_connectors():
     assert got["allowedMcpServers"][-1] == {"serverUrl": "https://*"}
     assert got["deniedMcpServers"] == [{"serverName": "claude.ai Claude Docs"}, {"serverName": "pointman-channel"},
                                        {"serverName": "spacesheep"}]
+    # the run's own remote servers stay in by their URLs, an http://localhost one too
+    got = connectors.run_settings(own, ["claude.ai Google Drive"], account, machine,
+                                  ["http://localhost:9000/mcp", "https://mcp.linear.app/mcp"])
+    assert got["allowedMcpServers"][-2:] == [{"serverUrl": "https://*"}, {"serverUrl": "http://localhost:9000/mcp"}]
     # the account's list unknown: no connector gets in rather than all of them
     assert connectors.run_settings(own, ["claude.ai Google Drive"], None, machine) == {
         "allowedMcpServers": [{"serverName": "pointman"}, {"serverName": "figma"}]}
@@ -74,3 +78,11 @@ def test_a_woken_run_has_no_strict_flag_and_settings_instead(tmp_path, monkeypat
     monkeypatch.setattr(connectors, "listed", lambda *a, **k: (_ for _ in ()).throw(AssertionError("listed")))
     assert json.loads(wake.run_mcp_flags(agent, mcp, [], "/c/claude")[3]) == {
         "allowedMcpServers": [{"serverName": "pointman"}, {"serverName": "blender"}]}
+
+
+def test_a_run_on_another_account_hears_why_its_connector_is_missing():
+    granted = ["figma", "claude.ai Google Drive"]
+    assert connectors.off_note(granted, {}) == ""                                  # this machine's own login
+    note = connectors.off_note(granted, {"CLAUDE_CODE_OAUTH_TOKEN": "x"})
+    assert "Google Drive isn't in this run" in note and "don't ask anyone to set it up" in note
+    assert connectors.off_note(["figma"], {"CLAUDE_CODE_OAUTH_TOKEN": "x"}) == ""   # no connector granted

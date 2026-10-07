@@ -1073,6 +1073,10 @@ class Waker:
                                                  "folder": str(agent.dir), "model": model})
             environ.update(got["env"])
             account = got["account"]
+            if agent.type == "claude":          # a granted connector this account can't load: the run hears why
+                from . import connectors
+                text += connectors.off_note(run.get("mcp_servers") if isinstance(run.get("mcp_servers"), list)
+                                            else agent.mcp_servers, got["env"])
         launch = None
         if agent.type == "codex":
             cmd = codex_command(self.cfg.codex or "codex", agent, text, session_id, self.machine, model)

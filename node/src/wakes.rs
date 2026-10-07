@@ -928,7 +928,11 @@ impl Waker {
             let own: Vec<String> = config["mcpServers"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
             let wants = wake.mcp_servers.iter().any(|g| crate::connectors::is_connector(g));
             let account = if wants { crate::connectors::listed(&claude) } else { Some(Vec::new()) };
-            crate::connectors::settings(&own, &wake.mcp_servers, account.as_deref(), &machine)
+            let urls: Vec<String> = config["mcpServers"]
+                .as_object()
+                .map(|m| m.values().filter_map(|v| v["url"].as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+            crate::connectors::settings(&own, &wake.mcp_servers, account.as_deref(), &machine, &urls)
         });
         let argv = argv(&claude, &wake, &file, settings.as_ref());
         let env =
