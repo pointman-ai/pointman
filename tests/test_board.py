@@ -210,8 +210,12 @@ def test_mcp_tools(env):
     init = mcp(c, scene, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                         "clientInfo": {"name": "test", "version": "0"}})
     assert init["result"]["serverInfo"]["name"] == "message-board"
-    tools = {t["name"] for t in mcp(c, scene, "tools/list")["result"]["tools"]}
+    listed = mcp(c, scene, "tools/list")["result"]["tools"]
+    tools = {t["name"] for t in listed}
     assert {"check_inbox", "post_message", "share_file", "read_channel", "wait_for_inbox"} <= tools
+    # what a woken run answers with comes with the session, not behind Claude Code's tool search (MB-203)
+    loaded = {t["name"] for t in listed if (t.get("_meta") or {}).get("anthropic/alwaysLoad") is True}
+    assert loaded == {"check_inbox", "wait_for_inbox", "read_thread", "get_message", "post_message", "react"}
 
     text, err = call(c, scene, "whoami")
     assert not err and "@scene" in text
@@ -1219,6 +1223,7 @@ def test_mb_mcp_survives_a_board_it_cant_reach(tmp_path, monkeypatch):
     assert m.answer({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"][0]["name"] == "post_message"
     http.mode = "refused"     # core unreachable: the last good list
     assert m.answer({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"][0]["name"] == "post_message"
+    m.refreshing.join(5)
     calls.clear(); http.mode = "flaky"   # refused twice, then through: the call still happens, once
     out = m.answer({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "post_message"}})
     assert out["result"]["content"][0]["text"] == "ok post_message" and len(calls) == 3
@@ -1240,6 +1245,45 @@ def test_mb_mcp_survives_a_board_it_cant_reach(tmp_path, monkeypatch):
     assert '"id": 11' in got[0]
     gate.set(); t.join(5)
     assert '"id": 10' in got[1]
+
+
+def test_mb_mcp_lists_its_tools_without_waiting_for_core(tmp_path):
+    """A session's tool list comes at once from the last copy (a woken run's turn waits for it, MB-203),
+    and core's behind it: when that differs, it's kept and the session is told to ask again."""
+    from messageboard.agent import mcp_local
+
+    tools, asked = [{"name": "post_message"}], []
+
+    class Http:
+        def post(self, path, headers, json, **kw):
+            asked.append(json["method"])
+
+            class R:
+                status_code, text = 200, ""
+
+                @staticmethod
+                def json():
+                    return {"result": {"tools": list(tools)}}
+            return R()
+
+    sent = []
+    out = type("O", (), {"write": lambda self, s: sent.append(_json.loads(s)), "flush": lambda self: None})()
+    m = mcp_local.LocalMCP(("https://b.test", "t"), None, None, out=out, http=Http(), session="S1",
+                           cache=tmp_path / "cache")
+    listed = lambda i: m.answer({"jsonrpc": "2.0", "id": i, "method": "tools/list"})["result"]["tools"]  # noqa: E731
+    assert listed(1) == [{"name": "post_message"}] and asked == ["tools/list"] and m.refreshing is None
+    # kept: the next session has it at once, and core's the same, so nothing more is said
+    assert listed(2) == [{"name": "post_message"}]
+    m.refreshing.join(5)
+    assert asked == ["tools/list"] * 2 and sent == []
+    # a deploy added a tool: the kept list goes out first, then the session hears it changed
+    tools.append({"name": "share_file"})
+    assert listed(3) == [{"name": "post_message"}]
+    m.refreshing.join(5)
+    assert sent == [{"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}]
+    assert [t["name"] for t in listed(4)] == ["post_message", "share_file"]
+    m.refreshing.join(5)
+    assert len(sent) == 1
 
 
 def test_a_woken_runs_own_session_never_becomes_a_member(env):

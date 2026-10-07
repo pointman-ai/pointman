@@ -649,6 +649,19 @@ def test_woken_runs_reach_the_board_through_mb_mcp(tmp_path, monkeypatch):
     assert oct(over.stat().st_mode)[-3:] == "600"
 
 
+def test_the_rust_node_is_found_by_its_new_name(tmp_path, monkeypatch):
+    """node_update installs the Rust node as `pointman-node`; `mb-node` is from before the rename."""
+    bin_ = tmp_path / ".local/bin"
+    bin_.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert wake.node_command() is None
+    (bin_ / "mb-node").write_text("")
+    assert wake.node_command() == str(bin_ / "mb-node")
+    (bin_ / "pointman-node").write_text("")
+    assert wake.node_command() == str(bin_ / "pointman-node")
+
+
 def test_woken_runs_can_reach_the_board_through_the_rust_node(tmp_path, monkeypatch):
     """board_mcp = "node": runs use `mb-node mcp` (one stream for every session) when the node is
     running here, and fall back to `mb mcp` when it isn't."""

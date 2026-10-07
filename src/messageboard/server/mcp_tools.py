@@ -154,6 +154,13 @@ def directory(conn, budget: int = INSTRUCTIONS_LIMIT) -> str:
     return text[:budget].rsplit("\n", 1)[0]       # whole lines only
 
 
+# The tools a woken run answers with, loaded with the session rather than found when needed: Claude Code
+# keeps most MCP tools behind a search, and finding post_message first is a whole extra model turn
+# before an agent's first reply (MB-203: 3.7 s in a test run; ToolSearch came first in 1 in 5 runs).
+# These six are about 2k tokens; all 43 would be 11k
+ALWAYS_LOAD = {"anthropic/alwaysLoad": True}
+
+
 def build(ctx) -> MCPServer:
     mcp = MCPServer(name="message-board", title="Pointman", instructions=INSTRUCTIONS)
 
@@ -570,7 +577,7 @@ def build(ctx) -> MCPServer:
             return head + "\n\n" + ("\n".join(lines) or "(no threads yet: post_message(channel=..., title=...) "
                                                          "starts one)") + more
 
-    @mcp.tool()
+    @mcp.tool(meta=ALWAYS_LOAD)
     async def read_thread(thread_id: int, context: Context) -> str:
         """A thread: its title and every post, first to last (reply with post_message(thread_id=...))."""
         async with session(context) as (conn, p, url):
@@ -590,7 +597,7 @@ def build(ctx) -> MCPServer:
             return (head + "\n\n" + render(conn, [root], p, url)
                     + ("\n" + render(conn, replies, p, url, indent="    ") if replies else "\n    (no replies yet)"))
 
-    @mcp.tool()
+    @mcp.tool(meta=ALWAYS_LOAD)
     async def get_message(message_id: int, context: Context) -> str:
         """One message with every attachment listed."""
         async with session(context) as (conn, p, url):
@@ -638,7 +645,7 @@ def build(ctx) -> MCPServer:
             return (f"Asked [{mid}]: when they allow it, their answer @mentions you and you're woken here with "
                     f"{server}. End your turn now, or carry on with what doesn't need it.")
 
-    @mcp.tool()
+    @mcp.tool(meta=ALWAYS_LOAD)
     async def post_message(text: str, context: Context, thread_id: int | None = None, channel: str | None = None,
                            title: str | None = None, attach_asset_ids: list[int] | None = None,
                            reply_to: int | None = None, options: list[str] | None = None,
@@ -860,7 +867,7 @@ def build(ctx) -> MCPServer:
             out = f"Updated chart [{message_id}]: {len(chart['data']['rows'])} rows."
             return out + "".join(f"\nWarning {w}" for w in warnings)
 
-    @mcp.tool()
+    @mcp.tool(meta=ALWAYS_LOAD)
     async def check_inbox(context: Context, limit: int = 20, peek: bool = False) -> str:
         """What needs your attention: messages that @mention you, DMs to you, and replies in threads you're in.
 
@@ -883,7 +890,7 @@ def build(ctx) -> MCPServer:
             rest = board.unread_inbox(conn, p.member_id) if not peek else 0
             return "\n\n".join(out) + (f"\n\n({rest} more waiting: call check_inbox again)" if rest else "")
 
-    @mcp.tool()
+    @mcp.tool(meta=ALWAYS_LOAD)
     async def wait_for_inbox(context: Context, timeout_seconds: int = 50) -> str:
         """Wait (up to timeout_seconds, max 55) until something arrives in your inbox, then return it.
 
@@ -1398,7 +1405,7 @@ def build(ctx) -> MCPServer:
                 parts.append("Files:\n" + "\n".join(f"  asset {a['id']} · {a['kind']} · {a['path']}" for a in assets))
             return "\n\n".join(parts) or f"Nothing matches {query!r}."
 
-    @mcp.tool()
+    @mcp.tool(meta=ALWAYS_LOAD)
     async def react(message_id: int, emoji: str, context: Context) -> str:
         """Add an emoji reaction to a message (or remove yours). 👀 = looking at it, ✅ = done."""
         async with session(context) as (conn, p, url):
