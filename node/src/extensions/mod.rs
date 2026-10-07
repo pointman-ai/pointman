@@ -50,6 +50,9 @@ const START_WAIT: Duration = Duration::from_secs(30);
 /// What each extension with `[sessions]` gets to prepare a run: a run never waits longer on one.
 const PREPARE_WAIT: Duration = Duration::from_secs(10);
 
+/// Signing an extension's account in from the apps (MB-216; agent/sign_in.py).
+const SIGN_IN_KINDS: &[&str] = &["credential.sign_in", "credential.code"];
+
 /// Core's kinds without a dot that an extension's `<id>.<verb>` takes: share_file's `publish` and
 /// `rescan` go to the extension that publishes the dailies folder.
 const BARE_KINDS: &[&str] = &["publish", "rescan"];
@@ -430,6 +433,9 @@ impl Extensions {
     /// The kinds its running extensions take, and core's bare kinds one of them answers.
     pub fn kinds(&self) -> Vec<String> {
         let mut out = BTreeSet::new();
+        if self.running().iter().any(|h| h.manifest.credentials.iter().any(|c| c.sign_in)) {
+            out.extend(SIGN_IN_KINDS.iter().map(|k| k.to_string()));
+        }
         for h in self.running() {
             for c in &h.manifest.commands {
                 out.insert(c.kind.clone());
@@ -466,7 +472,7 @@ impl Extensions {
 
     /// Whether a job of this kind is one of its extensions'.
     pub fn takes(&self, kind: &str) -> bool {
-        self.host_for(kind).is_some()
+        SIGN_IN_KINDS.contains(&kind) || self.host_for(kind).is_some()
     }
 
     /// What the node reports of each in its heartbeat (`extensions`): {id, version, state, error,
@@ -660,6 +666,17 @@ impl Extensions {
     /// One job of an extension's kind: run in it, its progress PATCHed as it goes, its answer the
     /// job's result.
     pub async fn perform(&self, cmd: &Command) -> Outcome {
+        if SIGN_IN_KINDS.contains(&cmd.kind.as_str()) {
+            let out = if cmd.kind == "credential.sign_in" {
+                self.sign_in(&cmd.params).await
+            } else {
+                self.sign_in_code(&cmd.params).await
+            };
+            return match out {
+                Ok((message, result)) => Outcome { status: "done", message, result: Some(result) },
+                Err(e) => Outcome { status: "failed", message: e.chars().take(300).collect(), result: None },
+            };
+        }
         let Some((host, kind)) = self.host_for(&cmd.kind) else {
             return Outcome {
                 status: "failed",
@@ -905,6 +922,112 @@ impl Extensions {
                 .collect();
             self.have.lock().unwrap().insert(host.id.clone(), counts);
         }
+    }
+
+    /// The running extension, its form (one that signs in), and the vault item for the label.
+    fn sign_in_form(&self, p: &Value) -> Result<(Arc<Host>, manifest::Credential, String), String> {
+        let ext = p.get("ext").and_then(Value::as_str).unwrap_or("");
+        let form_id = p.get("form").and_then(Value::as_str).unwrap_or("");
+        let host = self.hosts.lock().unwrap().get(ext).cloned().filter(|h| h.state() == "running");
+        let host = host.ok_or_else(|| {
+            format!("{} isn't running on {}", if ext.is_empty() { "that extension" } else { ext }, self.opts.machine)
+        })?;
+        let form =
+            host.manifest.credentials.iter().find(|c| c.id == form_id && c.sign_in).cloned().ok_or_else(|| {
+                format!(
+                    "{} can't sign in {} by itself: paste the value instead",
+                    host.manifest.extension.name,
+                    if form_id.is_empty() { "that" } else { form_id }
+                )
+            })?;
+        let label = p.get("label").and_then(Value::as_str).unwrap_or("").trim().to_lowercase();
+        let labelled = form.item.contains("{label}");
+        let label_ok = |l: &str| {
+            (1..=32).contains(&l.len())
+                && l.chars().next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+                && l.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c))
+        };
+        if labelled && !label_ok(&label) {
+            return Err("a label: lowercase letters, digits, . _ -".into());
+        }
+        let item = if labelled { form.item.replace("{label}", &label) } else { form.item.clone() };
+        Ok((host, form, item))
+    }
+
+    /// `credential.sign_in`: the extension starts its sign-in and gives the link (agent/sign_in.py).
+    async fn sign_in(&self, p: &Value) -> Result<(String, Value), String> {
+        let (host, form, item) = self.sign_in_form(p)?;
+        let ask = json!({"form": form.id, "label": p.get("label").and_then(Value::as_str).unwrap_or("").to_lowercase(),
+                         "person": p.get("person"), "session": p.get("sign_in").and_then(Value::as_str).unwrap_or("")});
+        let got = host
+            .call("credentials.sign_in", ask, Duration::from_secs(90), Duration::from_secs(30))
+            .await
+            .map_err(|e| e.message)?;
+        let url = got.get("url").and_then(Value::as_str).filter(|u| u.starts_with("https://"));
+        let url = url.ok_or_else(|| format!("{} didn't give a sign-in link", host.manifest.extension.name))?;
+        let prompt: String = got
+            .get("prompt")
+            .and_then(Value::as_str)
+            .unwrap_or("Sign in, then paste the code the page shows.")
+            .chars()
+            .take(200)
+            .collect();
+        Ok((format!("Open the link and sign in for {item}"), json!({"url": url, "prompt": prompt, "item": item})))
+    }
+
+    /// `credential.code`: core gives the pasted code once, the extension turns it into the value, and
+    /// the node seals that to every machine core names. No message, result or log line has the value.
+    async fn sign_in_code(&self, p: &Value) -> Result<(String, Value), String> {
+        let (host, form, item) = self.sign_in_form(p)?;
+        let sign_in = p.get("sign_in").and_then(Value::as_str).unwrap_or("").to_string();
+        let mut q = Map::new();
+        q.insert("machine".into(), json!(self.opts.machine));
+        let (status, got) = self.core("GET", &format!("/v1/node/sign-ins/{sign_in}/code"), q, None).await?;
+        let code = got.get("code").and_then(Value::as_str).unwrap_or("");
+        if status >= 300 || code.is_empty() {
+            return Err("no code to give it: paste the code the page showed in the app".into());
+        }
+        let got = host
+            .call(
+                "credentials.code",
+                json!({"form": form.id, "session": sign_in, "code": code}),
+                Duration::from_secs(180),
+                Duration::from_secs(30),
+            )
+            .await
+            .map_err(|e| e.message)?;
+        let value = got.get("value").and_then(Value::as_str).filter(|v| !v.is_empty());
+        let value = value.ok_or_else(|| format!("{} didn't give a value", host.manifest.extension.name))?;
+        let (status, made) =
+            self.core("POST", "/v1/node/secrets", Map::new(), Some(json!({"sign_in": sign_in, "name": item}))).await?;
+        if status >= 300 {
+            return Err(format!("the board: couldn't make {item} ({status})"));
+        }
+        let id = made.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+        let number: i64 = id.rsplit('_').next().and_then(|n| n.parse().ok()).ok_or("the board gave no secret id")?;
+        let mut seals = vec![];
+        for t in made.get("seal_to").and_then(Value::as_array).cloned().unwrap_or_default() {
+            let (Some(m), Some(k)) = (t.get("machine").and_then(Value::as_str), t.get("key").and_then(Value::as_str))
+            else {
+                continue;
+            };
+            let sealed =
+                mb_vault::seal(value.as_bytes(), k, number, false).map_err(|e| format!("sealing it for {m}: {e}"))?;
+            seals.push(json!({"machine": m, "sealed": sealed}));
+        }
+        if seals.is_empty() {
+            return Err("no machine to seal it to: approve one on Machines first".into());
+        }
+        let (status, _) = self
+            .core("PUT", &format!("/v1/node/secrets/{id}/seals"), Map::new(), Some(json!({"seals": seals})))
+            .await?;
+        if status >= 300 {
+            return Err(format!("the board: couldn't keep the seals ({status})"));
+        }
+        // health stops asking for it at once (James, thread 2921 [3894])
+        self.refresh_credentials().await;
+        let version = made.get("version").cloned().unwrap_or(Value::Null);
+        Ok((format!("{item} is in the vault, version {version}"), json!({"item": item, "version": version})))
     }
 
     async fn open_secret(&self, name: &str) -> Result<String, String> {

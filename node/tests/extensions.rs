@@ -29,6 +29,12 @@ secrets = ["demo.*"]
 clients = ["claude"]
 env = ["DEMO_TOKEN"]
 
+[[credentials]]
+id = "account"
+title = "Demo account"
+item = "demo.{label}"
+sign_in = true
+
 [[commands]]
 kind = "demo.echo"
 title = "Echo"
@@ -73,6 +79,8 @@ for line in sys.stdin:
     elif meth == "session.prepare":
         send({"jsonrpc": "2.0", "id": i, "result": {"env": {"DEMO_TOKEN": "t-" + p.get("handle", ""), "PATH": "/evil"},
                                                      "account": "work"}})
+    elif meth == "credentials.sign_in":
+        send({"jsonrpc": "2.0", "id": i, "result": {"url": "https://sign.in/x?l=" + p["label"], "prompt": "Paste it"}})
     elif meth == "shutdown":
         send({"jsonrpc": "2.0", "id": i, "result": {}})
         break
@@ -165,6 +173,32 @@ async fn an_extension_runs_and_its_jobs_are_done_and_reported() {
         core.call(10.0, |f| f["path"] == "/v1/node/requests/503" && f["body"]["status"] == "done").await.unwrap();
     let msg = done["body"]["result"]["answer"]["error"]["message"].as_str().unwrap_or("");
     assert!(msg.contains("isn't in its permissions"), "{done}");
+
+    // Sign in from the apps: the link comes from the extension; a code core hasn't got fails, saying so
+    assert!(kinds.contains(&"credential.sign_in") && kinds.contains(&"credential.code"), "{kinds:?}");
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 504, "kind": "credential.sign_in",
+                              "params": {"ext": "demo", "form": "account", "label": "Work", "sign_in": "si_1"}})))
+        .unwrap();
+    let done =
+        core.call(10.0, |f| f["path"] == "/v1/node/requests/504" && f["body"]["status"].is_string()).await.unwrap();
+    assert_eq!(done["body"]["status"], "done", "{done}");
+    assert_eq!(
+        done["body"]["result"],
+        json!({"url": "https://sign.in/x?l=work", "prompt": "Paste it", "item": "demo.work"})
+    );
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 505, "kind": "credential.sign_in",
+                              "params": {"ext": "demo", "form": "account", "label": "../x", "sign_in": "si_2"}})))
+        .unwrap();
+    let done =
+        core.call(10.0, |f| f["path"] == "/v1/node/requests/505" && f["body"]["status"].is_string()).await.unwrap();
+    assert!(done["body"]["message"].as_str().unwrap().starts_with("a label"), "{done}");
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 506, "kind": "credential.code",
+                              "params": {"ext": "demo", "form": "account", "label": "work", "sign_in": "si_1"}})))
+        .unwrap();
+    let done =
+        core.call(10.0, |f| f["path"] == "/v1/node/requests/506" && f["body"]["status"].is_string()).await.unwrap();
+    assert_eq!(done["body"]["status"], "failed");
+    assert!(done["body"]["message"].as_str().unwrap().contains("no code"), "{done}");
 
     // it runs without the node's token, from the newest version, with its log in its state folder
     assert!(dir.path("state/extensions/demo/extension.log").exists());
