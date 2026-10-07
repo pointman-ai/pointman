@@ -100,7 +100,14 @@ def list_tokens(conn) -> list[dict]:
 
 
 def revoke_token(conn, name: str) -> int:
-    return conn.execute("DELETE FROM tokens WHERE name = ?", (name,)).rowcount
+    """Every token called `name`, with what's bound to it: a node token's machine binding (node_machines,
+    which refused the delete before: the Mac's old node token, 2026-10-07)."""
+    ids = [r[0] for r in conn.execute("SELECT id FROM tokens WHERE name = ?", (name,))]
+    if not ids:
+        return 0
+    marks = ",".join("?" * len(ids))
+    conn.execute(f"DELETE FROM node_machines WHERE token_id IN ({marks})", ids)
+    return conn.execute(f"DELETE FROM tokens WHERE id IN ({marks})", ids).rowcount
 
 
 def list_machines(conn) -> list[dict]:

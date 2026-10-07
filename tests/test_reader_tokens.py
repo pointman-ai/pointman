@@ -37,3 +37,15 @@ def test_a_reader_token_reads_and_nothing_else(env):  # noqa: F811
     made = c.post("/v1/workspaces/ws_1/commands/run", json={"text": "/token create bench2 reader @james"},
                   headers=james).json()["reply"]
     assert "Token bench2 (reader, @james)" in made and "`mbr_" in made
+
+
+def test_revoking_a_bound_node_token_takes_its_binding_with_it(env):  # noqa: F811
+    # the Mac's old node token couldn't be revoked: its machine binding referred to it (2026-10-07)
+    conn = db.connect(env["data"] / "board.db")
+    token = admin.create_token(conn, "old-node", "daemon")
+    tid = conn.execute("SELECT id FROM tokens WHERE name = 'old-node'").fetchone()[0]
+    conn.execute("INSERT INTO node_machines (token_id, machine, bound_at) VALUES (?, 'studio', 0)", (tid,))
+    assert admin.revoke_token(conn, "old-node") == 1
+    assert conn.execute("SELECT COUNT(*) FROM node_machines WHERE token_id = ?", (tid,)).fetchone()[0] == 0
+    assert env["client"].get("/v1/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+    conn.close()
