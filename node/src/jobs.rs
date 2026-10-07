@@ -11,6 +11,7 @@ use tokio::task::AbortHandle;
 use tokio::time::Instant;
 use tracing::{info, warn};
 
+use crate::extensions::Extensions;
 use crate::proto::{Command, Order, VERSION};
 use crate::questions::{is_question_kind, Questions};
 use crate::secrets::{is_secret_kind, Vault};
@@ -68,6 +69,8 @@ pub struct Ctx {
     pub terminals: Option<Arc<Terminals>>,
     /// Agents' questions answered from the apps (`session.answer`).
     pub questions: Option<Arc<Questions>>,
+    /// Extensions' commands (`rota.status`, `opendesign.make`, …) and core's `publish`/`rescan`.
+    pub extensions: Option<Arc<Extensions>>,
 }
 
 /// What a job ended as: PATCHed to core as is.
@@ -85,6 +88,9 @@ pub struct Outcome {
 /// asked (at most ten minutes), so a job can be seen running and cancelled end to end. The vault's
 /// kinds are mb-vault's (secrets.rs).
 pub async fn perform(ctx: &Ctx, cmd: &Command) -> Outcome {
+    if let Some(x) = ctx.extensions.as_ref().filter(|x| x.takes(&cmd.kind)) {
+        return x.perform(cmd).await;
+    }
     if is_secret_kind(&cmd.kind) {
         return ctx.vault.run(&ctx.stream, cmd).await;
     }
@@ -278,6 +284,7 @@ mod tests {
             waker: None,
             terminals: None,
             questions: None,
+            extensions: None,
         }
     }
 

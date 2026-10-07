@@ -1,0 +1,1128 @@
+//! The node's extensions (docs/dev/extensions.md; MB-191, the Rust node taking over from the Python
+//! one): which run here, their processes, the jobs core sends them, what they add to agents' runs,
+//! and what the node reports of them.
+//!
+//! - **The Python node's files, as they are:** agent.toml's `extensions` and `[extension_settings]`,
+//!   node-allow.toml's `extensions`, and in the node's state folder `extensions/enabled.json`,
+//!   `requirements.json` and `failed.json`, and each extension's own folder (its state, log and
+//!   checkpoints). So the switch from one node to the other changes nothing an extension keeps.
+//! - **Which version:** the newest in `<extensions_dir>/<id>/<version>` within its range that hasn't
+//!   failed to start here (a development copy, `<extensions_dir>/<id>/extension.toml`, wins).
+//! - **Kept up with:** every 10 s, as the Python node's `follow()`: one added starts, one turned off
+//!   stops, one with a newer version moves to it (the new one starts beside the old, which stops
+//!   once the new one runs; one that doesn't start is marked failed and the old goes on).
+//! - **Jobs:** each running extension's command kinds are offered to core; a job is run in its
+//!   extension, its progress PATCHed, and its answer is the job's result (a slash command's or a
+//!   panel's `{text, blocks}` as is).
+//! - **Agents' runs:** [`Extensions::prepare_session`] and [`Extensions::session_ended`] call the
+//!   extensions with `[sessions]` (rota) around every run the waker starts.
+
+pub mod host;
+pub mod manifest;
+pub mod version;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, value::to_raw_value, Map, Value};
+use tokio::sync::{mpsc, watch};
+use tracing::{info, warn};
+
+use crate::jobs::Outcome;
+use crate::proto::{Command, Extension, OfferChange};
+use crate::secrets::Vault;
+use crate::stream::Stream;
+use host::{Host, Launch, NodeMethods};
+use manifest::Manifest;
+
+type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// How often the node looks at what's installed and turned on (MB-105's 10 s).
+const FOLLOW_EVERY: Duration = Duration::from_secs(10);
+/// How often each extension's credentials are counted from the vault (MB-154's minute).
+const CREDENTIALS_EVERY: Duration = Duration::from_secs(60);
+/// How long a new version gets to start beside the old one before it's given up (START_WAIT).
+const START_WAIT: Duration = Duration::from_secs(30);
+/// What each extension with `[sessions]` gets to prepare a run: a run never waits longer on one.
+const PREPARE_WAIT: Duration = Duration::from_secs(10);
+
+/// Core's kinds without a dot that an extension's `<id>.<verb>` takes: share_file's `publish` and
+/// `rescan` go to the extension that publishes the dailies folder.
+const BARE_KINDS: &[&str] = &["publish", "rescan"];
+
+/// Core's calls an extension may make through `core.call`, by method and path prefix: what the
+/// dailies publisher needs (its syncs, the folder index), and nothing that names a person or a
+/// secret.
+const CORE_CALLS: &[(&str, &str)] = &[];
+
+/// Uploads and publishing, for commands' outputs and extensions' `files.publish` (files.rs).
+pub trait Files: Send + Sync {
+    /// `/v1/node/publish`'s payload with `file` (a local path) in place of `sha256`; every `file`
+    /// inside one of `roots`. Core's answer as is.
+    fn publish<'a>(&'a self, body: Value, roots: &'a [PathBuf]) -> BoxFuture<'a, anyhow::Result<Value>>;
+    /// A JSON body sent gzipped (`PUT /v1/node/agent/index`), over HTTPS: (status, body).
+    fn put_gzip<'a>(&'a self, path: &'a str, body: &'a Value) -> BoxFuture<'a, anyhow::Result<(u16, Value)>>;
+}
+
+/// Where the node finds its extensions and their state.
+#[derive(Clone)]
+pub struct Options {
+    pub extensions_dir: PathBuf,
+    /// the Python node's state folder (STATE_DIR): `extensions/…` in it
+    pub state_dir: PathBuf,
+    pub agent_config: PathBuf,
+    pub allow_file: PathBuf,
+    pub node: String,
+    pub machine: String,
+    /// what the node takes besides its extensions' kinds (`--kinds`)
+    pub base_kinds: Vec<String>,
+    pub python: Option<PathBuf>,
+    pub sdk: Option<PathBuf>,
+}
+
+pub struct Extensions {
+    opts: Options,
+    stream: Arc<Stream>,
+    vault: Arc<Vault>,
+    files: Mutex<Option<Arc<dyn Files>>>,
+    hosts: Mutex<BTreeMap<String, Arc<Host>>>,
+    /// the version folder each was last tried from, so a version that won't start is tried once
+    tried: Mutex<HashMap<String, PathBuf>>,
+    /// each extension's credentials this machine holds, by form (MB-154); None until counted
+    have: Mutex<HashMap<String, HashMap<String, u32>>>,
+    moving: tokio::sync::Mutex<()>,
+    events: Mutex<Option<mpsc::UnboundedSender<(String, String)>>>,
+}
+
+fn read_json(path: &Path) -> Value {
+    std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null)
+}
+
+fn write_json(path: &Path, v: &Value) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let tmp = path.with_extension("tmp");
+    let ok =
+        std::fs::write(&tmp, serde_json::to_string(v).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, path));
+    if let Err(e) = ok {
+        warn!("writing {}: {e}", path.display());
+    }
+}
+
+fn strings(v: Option<&Value>) -> Vec<String> {
+    v.and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+        .unwrap_or_default()
+}
+
+/// The Python that runs `runtime = "python3.x"` extensions, and the SDK (`pointman_extension`) they
+/// import: `$POINTMAN_EXTENSIONS_PYTHON` and `$POINTMAN_EXTENSIONS_SDK`, else the Python package's own
+/// (the uv tool `pointman` or `message-board`), which has both.
+pub fn python_runtime() -> (Option<PathBuf>, Option<PathBuf>) {
+    let python = crate::config::env("EXTENSIONS_PYTHON").map(PathBuf::from);
+    let sdk = crate::config::env("EXTENSIONS_SDK").map(PathBuf::from);
+    if python.is_some() && sdk.is_some() {
+        return (python, sdk);
+    }
+    let tools = crate::config::home().join(".local/share/uv/tools");
+    for tool in ["pointman", "message-board"] {
+        let venv = tools.join(tool);
+        let py = venv.join("bin/python3");
+        if !py.exists() {
+            continue;
+        }
+        let found = std::fs::read_dir(venv.join("lib")).ok().and_then(|d| {
+            d.filter_map(Result::ok)
+                .map(|e| e.path().join("site-packages/messageboard/extensions/sdk"))
+                .find(|p| p.exists())
+        });
+        return (python.or(Some(py)), sdk.or(found));
+    }
+    (python, sdk)
+}
+
+/// The Python node's state folder (config.py's STATE_DIR), where extensions keep theirs.
+pub fn default_state_dir() -> PathBuf {
+    match crate::config::env("AGENT_STATE") {
+        Some(p) => crate::config::expand(Path::new(&p)),
+        None if cfg!(target_os = "macos") => {
+            crate::config::home().join("Library/Application Support/message-board/agent")
+        }
+        None => crate::config::home().join(".local/state/message-board/agent"),
+    }
+}
+
+/// `~/x` as the home folder's.
+fn expand(p: &str) -> PathBuf {
+    crate::config::expand(Path::new(p))
+}
+
+impl Extensions {
+    pub fn new(opts: Options, stream: Arc<Stream>, vault: Arc<Vault>) -> Arc<Extensions> {
+        Arc::new(Extensions {
+            opts,
+            stream,
+            vault,
+            files: Mutex::new(None),
+            hosts: Mutex::new(BTreeMap::new()),
+            tried: Mutex::new(HashMap::new()),
+            have: Mutex::new(HashMap::new()),
+            moving: tokio::sync::Mutex::new(()),
+            events: Mutex::new(None),
+        })
+    }
+
+    pub fn set_files(&self, files: Arc<dyn Files>) {
+        *self.files.lock().unwrap() = Some(files);
+    }
+
+    fn ext_state(&self) -> PathBuf {
+        self.opts.state_dir.join("extensions")
+    }
+
+    // ------------------------------------------------------------ which run here
+
+    fn agent_toml(&self) -> toml::Table {
+        std::fs::read_to_string(&self.opts.agent_config)
+            .ok()
+            .and_then(|t| t.parse::<toml::Table>().ok())
+            .unwrap_or_default()
+    }
+
+    /// node-allow.toml's `extensions`: what core may install here. Missing or unreadable allows none.
+    fn allowed(&self) -> Vec<String> {
+        std::fs::read_to_string(&self.opts.allow_file)
+            .ok()
+            .and_then(|t| t.parse::<toml::Table>().ok())
+            .and_then(|t| t.get("extensions").and_then(|e| e.as_array()).cloned())
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+            .unwrap_or_default()
+    }
+
+    /// The extensions this node runs: agent.toml's `extensions`, plus those added since that are
+    /// still allowed, less those turned off (extensions.py's `wanted`).
+    pub fn wanted(&self) -> Vec<String> {
+        let turned = read_json(&self.ext_state().join("enabled.json"));
+        let off = strings(turned.get("off"));
+        let configured: Vec<String> = self
+            .agent_toml()
+            .get("extensions")
+            .and_then(|e| e.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+            .unwrap_or_default();
+        let mut out: Vec<String> = configured.into_iter().filter(|e| !off.contains(e)).collect();
+        let ok = self.allowed();
+        for e in strings(turned.get("on")) {
+            if !out.contains(&e) && ok.contains(&e) {
+                out.push(e);
+            }
+        }
+        out.retain(|e| crate::behaviors::valid_id(e) && e != "resolve");
+        out
+    }
+
+    fn settings(&self, id: &str) -> Value {
+        self.agent_toml()
+            .get("extension_settings")
+            .and_then(|s| s.get(id))
+            .and_then(|s| serde_json::to_value(s).ok())
+            .unwrap_or_else(|| json!({}))
+    }
+
+    fn failed(&self) -> Map<String, Value> {
+        read_json(&self.ext_state().join("failed.json")).as_object().cloned().unwrap_or_default()
+    }
+
+    fn mark_failed(&self, id: &str, version: &str, why: &str) {
+        let mut all = self.failed();
+        let entry = all.entry(id.to_string()).or_insert_with(|| json!({}));
+        if let Some(m) = entry.as_object_mut() {
+            m.insert(version.to_string(), json!(why.chars().take(300).collect::<String>()));
+        }
+        write_json(&self.ext_state().join("failed.json"), &Value::Object(all));
+    }
+
+    /// The folder it runs from: a development copy, else the newest installed version within its
+    /// range that hasn't failed to start here.
+    pub fn root_for(&self, id: &str) -> Option<PathBuf> {
+        let base = self.opts.extensions_dir.join(id);
+        if base.join("extension.toml").exists() {
+            return Some(base);
+        }
+        let failed = self.failed();
+        let skip: Vec<String> =
+            failed.get(id).and_then(Value::as_object).map(|m| m.keys().cloned().collect()).unwrap_or_default();
+        let want =
+            read_json(&self.ext_state().join("requirements.json")).get(id).and_then(Value::as_str).map(str::to_string);
+        let mut versions: Vec<String> = std::fs::read_dir(&base)
+            .ok()?
+            .filter_map(Result::ok)
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|v| !v.starts_with('.') && version::valid(v) && base.join(v).join("extension.toml").exists())
+            .filter(|v| !skip.contains(v))
+            .filter(|v| want.as_deref().is_none_or(|w| version::in_range(v, w).unwrap_or(true)))
+            .collect();
+        versions.sort_by(|a, b| version::cmp(a, b));
+        versions.pop().map(|v| base.join(v))
+    }
+
+    fn make(self: &Arc<Self>, id: &str, root: &Path) -> Option<Arc<Host>> {
+        let manifest = match Manifest::load(root) {
+            Ok(m) => m,
+            Err(e) => {
+                warn!("extension {id} can't start: {e:#}");
+                return None;
+            }
+        };
+        if manifest.id() != id || !manifest.runs_here() {
+            return None; // a behaviour, an MCP server (the relay's), or a service
+        }
+        let mut roots: Vec<PathBuf> = manifest.permissions.folders.iter().map(|f| expand(f)).collect();
+        if let Some(dailies) = self.agent_toml().get("root").and_then(|r| r.as_str()) {
+            roots.push(expand(dailies));
+        }
+        let launch = Launch {
+            node: self.opts.node.clone(),
+            machine: self.opts.machine.clone(),
+            settings: self.settings(id),
+            roots,
+            env: vec![],
+            python: self.opts.python.clone(),
+            sdk: self.opts.sdk.clone(),
+        };
+        let methods: Arc<dyn NodeMethods> = self.clone();
+        let events = self.events.lock().unwrap().clone();
+        Some(Host::new(root.to_path_buf(), manifest, &self.ext_state(), launch, methods, events))
+    }
+
+    /// Starts what's wanted, and keeps up with it every 10 s; counts credentials every minute.
+    pub fn start(self: &Arc<Self>) {
+        let (tx, mut rx) = mpsc::unbounded_channel::<(String, String)>();
+        *self.events.lock().unwrap() = Some(tx);
+        let me = self.clone();
+        tokio::spawn(async move {
+            let mut counted = Instant::now() - CREDENTIALS_EVERY;
+            loop {
+                let done = me.follow().await;
+                if !done.is_empty() {
+                    info!("extensions: {}", done.join(", "));
+                }
+                if counted.elapsed() >= CREDENTIALS_EVERY {
+                    counted = Instant::now();
+                    me.refresh_credentials().await;
+                }
+                tokio::time::sleep(FOLLOW_EVERY).await;
+            }
+        });
+        let me = self.clone();
+        tokio::spawn(async move {
+            // a state change (running, failed) changes what the node takes: say so
+            let mut last: Vec<Extension> = vec![];
+            loop {
+                tokio::select! {
+                    _ = rx.recv() => {}
+                    _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                }
+                let now = me.offered();
+                if now != last {
+                    me.offer();
+                    last = now;
+                }
+            }
+        });
+    }
+
+    /// Keeps up with what's installed and turned on (extensions.py's `follow`). What it did.
+    pub async fn follow(self: &Arc<Self>) -> Vec<String> {
+        let Ok(_moving) = self.moving.try_lock() else { return vec![] };
+        let want = self.wanted();
+        let mut done = vec![];
+        let current: Vec<(String, Arc<Host>)> =
+            self.hosts.lock().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        for (id, host) in &current {
+            if !want.contains(id) {
+                host.stop();
+                self.hosts.lock().unwrap().remove(id);
+                done.push(format!("stopped {id}"));
+            }
+        }
+        for id in &want {
+            let Some(root) = self.root_for(id) else { continue };
+            if self.tried.lock().unwrap().get(id) == Some(&root) {
+                continue;
+            }
+            self.tried.lock().unwrap().insert(id.clone(), root.clone());
+            let Some(new) = self.make(id, &root) else { continue };
+            let old = self.hosts.lock().unwrap().get(id).cloned();
+            new.start();
+            match old {
+                None => {
+                    self.hosts.lock().unwrap().insert(id.clone(), new.clone());
+                    done.push(format!("started {id} {}", new.manifest.version()));
+                }
+                Some(old) => {
+                    if new.started(START_WAIT).await {
+                        self.hosts.lock().unwrap().insert(id.clone(), new.clone());
+                        old.stop();
+                        done.push(format!("moved {id} to {}", new.manifest.version()));
+                    } else {
+                        let why = new.error().unwrap_or_else(|| "it didn't start".into());
+                        new.stop();
+                        self.mark_failed(id, new.manifest.version(), &why);
+                        done.push(format!(
+                            "{id} {} didn't start ({why}); {} goes on",
+                            new.manifest.version(),
+                            old.manifest.version()
+                        ));
+                    }
+                }
+            }
+        }
+        if !done.is_empty() {
+            self.offer();
+        }
+        done
+    }
+
+    /// Stops every extension (the node is stopping).
+    pub fn stop(&self) {
+        for host in self.hosts.lock().unwrap().values() {
+            host.stop();
+        }
+    }
+
+    // ------------------------------------------------------------ what the node takes and reports
+
+    fn running(&self) -> Vec<Arc<Host>> {
+        self.hosts.lock().unwrap().values().filter(|h| h.state() == "running").cloned().collect()
+    }
+
+    fn offered(&self) -> Vec<Extension> {
+        self.hosts
+            .lock()
+            .unwrap()
+            .values()
+            .map(|h| Extension { id: h.id.clone(), version: h.manifest.version().into(), state: h.state().into() })
+            .collect()
+    }
+
+    /// The kinds its running extensions take, and core's bare kinds one of them answers.
+    pub fn kinds(&self) -> Vec<String> {
+        let mut out = BTreeSet::new();
+        for h in self.running() {
+            for c in &h.manifest.commands {
+                out.insert(c.kind.clone());
+                if let Some((_, verb)) = c.kind.split_once('.') {
+                    if BARE_KINDS.contains(&verb) {
+                        out.insert(verb.to_string());
+                    }
+                }
+            }
+        }
+        out.into_iter().collect()
+    }
+
+    /// Tells core what the node takes now: its own kinds and its extensions'.
+    pub fn offer(&self) {
+        let mut kinds = self.opts.base_kinds.clone();
+        kinds.extend(self.kinds());
+        self.stream.change_offer(OfferChange { kinds: Some(kinds), extensions: Some(self.offered()) });
+    }
+
+    fn host_for(&self, kind: &str) -> Option<(Arc<Host>, String)> {
+        let hosts = self.hosts.lock().unwrap();
+        if let Some(h) = hosts.values().find(|h| h.manifest.command(kind).is_some()) {
+            return Some((h.clone(), kind.to_string()));
+        }
+        if BARE_KINDS.contains(&kind) {
+            return hosts.values().find_map(|h| {
+                let full = format!("{}.{kind}", h.id);
+                h.manifest.command(&full).map(|_| (h.clone(), full))
+            });
+        }
+        None
+    }
+
+    /// Whether a job of this kind is one of its extensions'.
+    pub fn takes(&self, kind: &str) -> bool {
+        self.host_for(kind).is_some()
+    }
+
+    /// What the node reports of each in its heartbeat (`extensions`): {id, version, state, error,
+    /// events, credentials}, as the Python node's.
+    pub fn status(&self) -> Value {
+        let have = self.have.lock().unwrap().clone();
+        let hosts: Vec<Arc<Host>> = self.hosts.lock().unwrap().values().cloned().collect();
+        Value::Array(
+            hosts
+                .iter()
+                .map(|h| {
+                    let mut s = h.status();
+                    let forms: Vec<Value> = h
+                        .manifest
+                        .credential_forms()
+                        .into_iter()
+                        .map(|mut f| {
+                            let id = f["id"].as_str().unwrap_or("").to_string();
+                            f["have"] =
+                                have.get(&h.id).map(|m| json!(m.get(&id).copied().unwrap_or(0))).unwrap_or(Value::Null);
+                            f
+                        })
+                        .collect();
+                    if !forms.is_empty() {
+                        s["credentials"] = Value::Array(forms);
+                    }
+                    s
+                })
+                .collect(),
+        )
+    }
+
+    /// Its parts for node health (health.py's extension_parts): each wanted extension, what each
+    /// reports under itself (`health.check`), and the credentials it still needs (MB-154). The vault
+    /// opens an extension's items only once the node's health report lists `extension/<id>`.
+    pub async fn health_parts(&self) -> Vec<Value> {
+        fn part(
+            id: &str,
+            kind: &str,
+            name: &str,
+            version: Option<&str>,
+            state: &str,
+            needs: &[&str],
+            why: Option<String>,
+        ) -> Value {
+            let needs: Vec<&str> = ["update", "auth", "restart"].into_iter().filter(|a| needs.contains(a)).collect();
+            json!({"id": id, "kind": kind, "name": name, "parent": null, "version": version, "latest": null,
+                   "state": state, "needs": needs, "why": why, "for": null})
+        }
+        let hosts: BTreeMap<String, Arc<Host>> = self.hosts.lock().unwrap().clone();
+        let mut ids: BTreeSet<String> = hosts.keys().cloned().collect();
+        for id in self.wanted() {
+            let installed = self.root_for(&id).and_then(|r| Manifest::load(&r).ok());
+            // a behaviour or an MCP server isn't this host's: their own parts say how they are
+            if installed.as_ref().is_none_or(|m| m.runs_here()) {
+                ids.insert(id);
+            }
+        }
+        let failed = self.failed();
+        let wants = read_json(&self.ext_state().join("requirements.json"));
+        let have = self.have.lock().unwrap().clone();
+        let mut out = vec![];
+        for id in ids {
+            let pid = format!("extension/{id}");
+            let Some(host) = hosts.get(&id) else {
+                out.push(part(
+                    &pid,
+                    "extension",
+                    &id,
+                    None,
+                    "failing",
+                    &["update"],
+                    Some(format!(
+                        "not installed on {}, or it can't start (the node's log says why)",
+                        self.opts.machine
+                    )),
+                ));
+                continue;
+            };
+            let state = match host.state() {
+                "running" | "starting" => "ok",
+                "failed" => "failing",
+                "off" => "stopped",
+                _ => "unknown",
+            };
+            let version = host.manifest.version();
+            let held: Vec<String> = failed
+                .get(&id)
+                .and_then(Value::as_object)
+                .map(|m| {
+                    m.iter()
+                        .filter(|(v, _)| version::cmp(v, version) == std::cmp::Ordering::Greater)
+                        .map(|(v, why)| {
+                            format!("{v} didn't start ({}), so {version} goes on", why.as_str().unwrap_or(""))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let why = if state != "ok" {
+                host.error()
+            } else if held.is_empty() {
+                None
+            } else {
+                Some(held.join("; "))
+            };
+            let name =
+                if host.manifest.extension.name.is_empty() { id.clone() } else { host.manifest.extension.name.clone() };
+            let mut p = part(
+                &pid,
+                "extension",
+                &name,
+                Some(version),
+                state,
+                if matches!(state, "failing" | "stopped") { &["restart"] } else { &[] },
+                why,
+            );
+            if let Some(w) = wants.get(&id).and_then(Value::as_str) {
+                p["want"] = json!(w);
+            }
+            out.push(p);
+            let mut taken = BTreeSet::new();
+            if state == "ok" {
+                if let Ok(Value::Array(own)) =
+                    host.call("health.check", json!({}), Duration::from_secs(120), Duration::from_secs(1)).await
+                {
+                    for o in own.into_iter().take(50) {
+                        let Some(oid) = o.get("id").and_then(Value::as_str).filter(|x| {
+                            (1..=64).contains(&x.len()) && x.chars().all(|c| c.is_alphanumeric() || "_.@+-".contains(c))
+                        }) else {
+                            continue;
+                        };
+                        let st = o
+                            .get("state")
+                            .and_then(Value::as_str)
+                            .filter(|x| ["ok", "failing", "stopped", "unknown"].contains(x))
+                            .unwrap_or("unknown");
+                        let needs: Vec<&str> = o
+                            .get("needs")
+                            .and_then(Value::as_array)
+                            .map(|a| a.iter().filter_map(Value::as_str).collect())
+                            .unwrap_or_default();
+                        let short = |k: &str, n: usize| {
+                            o.get(k).and_then(|v| match v {
+                                Value::String(s) if !s.is_empty() => Some(s.chars().take(n).collect::<String>()),
+                                Value::Number(x) => Some(x.to_string()),
+                                _ => None,
+                            })
+                        };
+                        let kind: String =
+                            o.get("kind").and_then(Value::as_str).unwrap_or("item").chars().take(24).collect();
+                        let pname = short("name", 80).unwrap_or_else(|| format!("{name} {oid}"));
+                        let mut q = part(&format!("{pid}/{oid}"), &kind, &pname, None, st, &needs, short("why", 200));
+                        q["parent"] = json!(pid);
+                        q["version"] = json!(short("version", 40));
+                        q["latest"] = json!(short("latest", 40));
+                        q["for"] = json!(o
+                            .get("for")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                            .map(|s| s.chars().take(64).collect::<String>()));
+                        taken.insert(format!("{pid}/{oid}"));
+                        out.push(q);
+                    }
+                }
+            }
+            let counts = have.get(&id);
+            for c in &host.manifest.credentials {
+                let cid = format!("{pid}/{}", c.id);
+                let Some(n) = counts.and_then(|m| m.get(&c.id)) else { continue };
+                if *n >= c.needed || taken.contains(&cid) {
+                    continue;
+                }
+                let mut q = part(
+                    &cid,
+                    "credential",
+                    &format!("{name}: {}", c.title),
+                    None,
+                    "stopped",
+                    &["auth"],
+                    Some(format!("No {} yet: /{id} add in any thread", c.title)),
+                );
+                q["parent"] = json!(pid);
+                out.push(q);
+            }
+        }
+        out
+    }
+
+    // ------------------------------------------------------------ jobs
+
+    /// One job of an extension's kind: run in it, its progress PATCHed as it goes, its answer the
+    /// job's result.
+    pub async fn perform(&self, cmd: &Command) -> Outcome {
+        let Some((host, kind)) = self.host_for(&cmd.kind) else {
+            return Outcome {
+                status: "failed",
+                message: format!("no extension here takes {} jobs", cmd.kind),
+                result: None,
+            };
+        };
+        let name = if host.manifest.extension.name.is_empty() {
+            host.id.clone()
+        } else {
+            host.manifest.extension.name.clone()
+        };
+        let path = format!("/v1/node/requests/{}", cmd.id);
+        self.patch(&path, json!({"message": format!("starting in {name}")})).await;
+        let (progress_tx, mut progress_rx) = mpsc::unbounded_channel::<Value>();
+        let progress = move |fraction: Option<f64>, stage: Option<String>, detail: Value| {
+            let pct = ((fraction.unwrap_or(0.0) * 1000.0).round() / 10.0).clamp(0.0, 100.0);
+            let _ = progress_tx.send(json!({"progress": pct, "message": describe(stage.as_deref(), &detail)}));
+        };
+        // the board hears progress at most every 2 s, off the job's own task
+        let stream = self.stream.clone();
+        let reporter = tokio::spawn(async move {
+            let mut last = Instant::now() - Duration::from_secs(5);
+            while let Some(body) = progress_rx.recv().await {
+                if last.elapsed() >= Duration::from_secs(2) {
+                    last = Instant::now();
+                    let body = to_raw_value(&body).expect("encodes");
+                    let _ = stream.call("PATCH", &path, &Map::new(), &BTreeMap::new(), Some(&body)).await;
+                }
+            }
+        });
+        // the job's task is aborted when it's cancelled: the guard tells the extension to stop
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+        let guard = CancelOnDrop { host: host.clone(), cid: format!("req-{}", cmd.id), armed: true };
+        let out = host.run(&kind, cmd.params.clone(), &guard.cid, &progress, cancel_rx, Duration::from_secs(30)).await;
+        let mut guard = guard;
+        guard.armed = false;
+        drop(cancel_tx);
+        reporter.abort();
+        match out {
+            Ok(done) => {
+                let mut result = done.result.clone();
+                let mains: Vec<&host::Output> = done.outputs.iter().filter(|o| o.role == "main").collect();
+                if !mains.is_empty() {
+                    match self.publish_outputs(&host, cmd, &done).await {
+                        Ok(Some(published)) => result = published,
+                        Ok(None) => {}
+                        Err(e) => {
+                            return Outcome {
+                                status: "failed",
+                                message: format!("made it, but couldn't publish it: {e:#}"),
+                                result: None,
+                            }
+                        }
+                    }
+                }
+                Outcome {
+                    status: "done",
+                    message: summary(&kind, &done.result),
+                    result: (!result.is_null()).then_some(result),
+                }
+            }
+            Err(e) if e.cancelled => Outcome { status: "cancelled", message: "cancelled".into(), result: None },
+            Err(e) => Outcome { status: "failed", message: e.message, result: None },
+        }
+    }
+
+    /// A command's main outputs, published where the job was asked (opendesign's page and still).
+    async fn publish_outputs(
+        &self,
+        host: &Arc<Host>,
+        cmd: &Command,
+        done: &host::Finished,
+    ) -> anyhow::Result<Option<Value>> {
+        let Some(files) = self.files.lock().unwrap().clone() else {
+            anyhow::bail!("this node can't publish files yet");
+        };
+        let mut last = None;
+        for o in done.outputs.iter().filter(|o| o.role == "main") {
+            let extras: Vec<Value> = done
+                .outputs
+                .iter()
+                .filter(|x| x.role != "main")
+                .map(|x| json!({"file": x.path, "role": x.role, "mime": x.meta.get("mime")}))
+                .collect();
+            let name = o.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let mut files_in =
+                vec![json!({"file": o.path, "role": if o.kind == "page" { "page" } else { "main" }, "name": name})];
+            files_in.extend(extras);
+            let body = json!({
+                "project": {"slug": host.id, "name": host.manifest.extension.name},
+                "asset": {"path": format!("{}/{}", host.id, name), "kind": o.kind, "title": o.meta.get("title")},
+                "files": files_in,
+                "meta": o.meta,
+                "caption": summary(&cmd.kind, &done.result),
+                "post": {"request_id": cmd.id, "thread_id": cmd.params.get("thread_id")},
+            });
+            last = Some(files.publish(body, std::slice::from_ref(&host.state_dir)).await?);
+        }
+        Ok(last)
+    }
+
+    async fn patch(&self, path: &str, body: Value) {
+        let body = to_raw_value(&body).expect("encodes");
+        if let Err(e) = self.stream.call("PATCH", path, &Map::new(), &BTreeMap::new(), Some(&body)).await {
+            warn!("PATCH {path}: {e:?}");
+        }
+    }
+
+    async fn core(
+        &self,
+        method: &str,
+        path: &str,
+        query: Map<String, Value>,
+        body: Option<Value>,
+    ) -> Result<(u16, Value), String> {
+        let raw = body.map(|b| to_raw_value(&b).expect("encodes"));
+        let reply = self
+            .stream
+            .call(method, path, &query, &BTreeMap::new(), raw.as_deref())
+            .await
+            .map_err(|e| format!("core didn't answer {method} {path}: {e:?}"))?;
+        let body = reply.body.and_then(|b| serde_json::from_str(b.get()).ok()).unwrap_or(Value::Null);
+        Ok((reply.status, body))
+    }
+
+    // ------------------------------------------------------------ agents' runs ([sessions]: rota)
+
+    fn session_hosts(&self, client: &str) -> Vec<Arc<Host>> {
+        self.running()
+            .into_iter()
+            .filter(|h| h.manifest.sessions.as_ref().is_some_and(|s| s.clients.iter().any(|c| c == client)))
+            .collect()
+    }
+
+    /// What the extensions with `[sessions]` add to a run before it starts: {env, account}. Only the
+    /// variables each one's manifest names are kept, and one that fails or is slow changes nothing.
+    pub async fn prepare_session(&self, info: Value) -> crate::runs::Prepared {
+        let client = info.get("client").and_then(Value::as_str).unwrap_or("").to_string();
+        let mut out_env: BTreeMap<String, String> = BTreeMap::new();
+        let mut account = None;
+        for host in self.session_hosts(&client) {
+            let got = match host.call("session.prepare", info.clone(), PREPARE_WAIT, Duration::from_secs(1)).await {
+                Ok(v) => v,
+                Err(e) => {
+                    warn!(
+                        "{} couldn't prepare run {}: {e}",
+                        host.id,
+                        info.get("run").unwrap_or(&serde_json::Value::Null)
+                    );
+                    continue;
+                }
+            };
+            let allowed = host.manifest.sessions.as_ref().map(|s| s.env.clone()).unwrap_or_default();
+            if let Some(env) = got.get("env").and_then(Value::as_object) {
+                for (k, v) in env {
+                    if let (true, Some(v)) = (allowed.contains(k), v.as_str()) {
+                        out_env.insert(k.clone(), v.to_string());
+                    }
+                }
+            }
+            if let Some(a) = got.get("account").and_then(Value::as_str) {
+                account = Some(a.chars().take(64).collect());
+            }
+        }
+        crate::runs::Prepared { env: out_env.into_iter().collect(), account }
+    }
+
+    /// Tells them how a run ended, with its account's limits as Claude Code last reported them.
+    pub fn session_ended(&self, info: Value) {
+        let client = info.get("client").and_then(Value::as_str).unwrap_or("").to_string();
+        for host in self.session_hosts(&client) {
+            let info = info.clone();
+            tokio::spawn(async move {
+                if let Err(e) =
+                    host.call("session.ended", info.clone(), Duration::from_secs(30), Duration::from_secs(1)).await
+                {
+                    warn!(
+                        "{} wasn't told run {} ended: {e}",
+                        host.id,
+                        info.get("run").unwrap_or(&serde_json::Value::Null)
+                    );
+                }
+            });
+        }
+    }
+
+    // ------------------------------------------------------------ credentials and the vault
+
+    /// The vault's names this machine holds under an extension's prefix (`rota.`).
+    async fn vault_names(&self, prefix: &str) -> Result<Vec<String>, String> {
+        let mut q = Map::new();
+        q.insert("prefix".into(), json!(prefix));
+        q.insert("machine".into(), json!(self.opts.machine));
+        let (status, body) = self.core("GET", "/v1/node/vault", q, None).await?;
+        if status >= 300 {
+            return Err(format!("core answered {status} for the vault's names under {prefix}"));
+        }
+        let items = body.get("items").cloned().unwrap_or(body);
+        Ok(items
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|i| {
+                        i.as_str()
+                            .map(str::to_string)
+                            .or_else(|| i.get("name").and_then(Value::as_str).map(str::to_string))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    /// Counts each extension's credentials (MB-154): how many of the vault's items this machine
+    /// holds match each form's `item`.
+    pub async fn refresh_credentials(&self) {
+        for host in self.running() {
+            if host.manifest.credentials.is_empty() {
+                continue;
+            }
+            let Ok(names) = self.vault_names(&format!("{}.", host.id)).await else { continue };
+            let counts: HashMap<String, u32> = host
+                .manifest
+                .credentials
+                .iter()
+                .map(|c| {
+                    let n = match c.item.strip_suffix("{label}") {
+                        Some(prefix) => {
+                            names.iter().filter(|n| n.starts_with(prefix) && n.len() > prefix.len()).count()
+                        }
+                        None => names.iter().filter(|n| **n == c.item).count(),
+                    };
+                    (c.id.clone(), n as u32)
+                })
+                .collect();
+            self.have.lock().unwrap().insert(host.id.clone(), counts);
+        }
+    }
+
+    async fn open_secret(&self, name: &str) -> Result<String, String> {
+        let key = self.vault.key().map_err(|e| format!("{}'s key for secrets: {e}", self.opts.machine))?;
+        let mut q = Map::new();
+        q.insert("machine".into(), json!(self.opts.machine));
+        let path = format!("/v1/node/vault/{}", name);
+        let (status, got) = self.core("GET", &path, q, None).await?;
+        if status == 404 {
+            return Err(format!(
+                "{} has no seal of {name}: store it in the vault, for this machine",
+                self.opts.machine
+            ));
+        }
+        if status >= 300 {
+            return Err(format!("core answered {status} for {name}"));
+        }
+        let secret = got
+            .get("secret")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| format!("core didn't say which version of {name} its seal is for"))?;
+        let sealed = got.get("sealed").and_then(Value::as_str).ok_or_else(|| format!("core gave no seal of {name}"))?;
+        let bytes = mb_vault::unseal(sealed, &key, secret).map_err(|e| format!("couldn't open {name}: {e}"))?;
+        String::from_utf8(bytes).map_err(|_| format!("{name} isn't text"))
+    }
+}
+
+/// Tells the extension to stop a command whose job was aborted (cancelled from the board).
+struct CancelOnDrop {
+    host: Arc<Host>,
+    cid: String,
+    armed: bool,
+}
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        if self.armed {
+            let (host, cid) = (self.host.clone(), self.cid.clone());
+            tokio::spawn(async move {
+                let _ = host.request("command.cancel", json!({"id": cid}), Duration::from_secs(10)).await;
+            });
+        }
+    }
+}
+
+impl crate::runs::Hooks for Extensions {
+    fn prepare(&self, info: Value) -> BoxFuture<'_, crate::runs::Prepared> {
+        Box::pin(self.prepare_session(info))
+    }
+    fn ended(&self, info: Value) -> BoxFuture<'_, ()> {
+        Box::pin(async move { self.session_ended(info) })
+    }
+}
+
+impl NodeMethods for Extensions {
+    fn answer<'a>(&'a self, manifest: &'a Manifest, method: &'a str, p: Value) -> BoxFuture<'a, Result<Value, String>> {
+        Box::pin(async move {
+            let id = manifest.id();
+            match method {
+                "secret.list" => {
+                    // only its own prefix, and only the names its permissions cover
+                    let prefix = p.get("prefix").and_then(Value::as_str).unwrap_or("").to_string();
+                    if prefix != format!("{id}.") {
+                        return Err(format!("secret.list takes {id}'s own prefix, \"{id}.\""));
+                    }
+                    let mut names: Vec<String> =
+                        self.vault_names(&prefix).await?.into_iter().filter(|n| manifest.allows_secret(n)).collect();
+                    names.sort();
+                    names.dedup();
+                    Ok(json!({"names": names}))
+                }
+                "secret.get" => {
+                    let name = p.get("name").and_then(Value::as_str).unwrap_or("");
+                    if !manifest.allows_secret(name) {
+                        return Err(format!("{id} may not use the secret {name:?}: it isn't in its permissions"));
+                    }
+                    let value = self.open_secret(name).await?;
+                    info!("extension {id} used the secret {name}");
+                    Ok(json!({"value": value}))
+                }
+                "files.publish" => {
+                    let files = self.files.lock().unwrap().clone().ok_or("this node can't publish files yet")?;
+                    let mut roots: Vec<PathBuf> = manifest.permissions.folders.iter().map(|f| expand(f)).collect();
+                    roots.push(self.ext_state().join(id));
+                    let body = p.get("body").cloned().unwrap_or(p);
+                    files.publish(body, &roots).await.map_err(|e| format!("{e:#}"))
+                }
+                "core.call" => {
+                    let m = p.get("method").and_then(Value::as_str).unwrap_or("GET").to_uppercase();
+                    let path = p.get("path").and_then(Value::as_str).unwrap_or("");
+                    let ok = CORE_CALLS.iter().any(|(cm, prefix)| *cm == m && path.starts_with(prefix))
+                        && !path.contains("..");
+                    if !ok {
+                        return Err(format!("{id} may not call {m} {path} on core"));
+                    }
+                    let body = p.get("body").cloned();
+                    let (status, body) = if p.get("gzip").and_then(Value::as_bool) == Some(true) {
+                        let files =
+                            self.files.lock().unwrap().clone().ok_or("this node can't send gzipped calls yet")?;
+                        files
+                            .put_gzip(path, body.as_ref().unwrap_or(&Value::Null))
+                            .await
+                            .map_err(|e| format!("{e:#}"))?
+                    } else {
+                        let query = p.get("query").and_then(Value::as_object).cloned().unwrap_or_default();
+                        self.core(&m, path, query, body).await?
+                    };
+                    Ok(json!({"status": status, "body": body}))
+                }
+                other => Err(format!("no method {other}")),
+            }
+        })
+    }
+}
+
+/// A job's progress in a line, for the board (extensions.py's `describe`).
+pub fn describe(stage: Option<&str>, d: &Value) -> String {
+    if let Some(total) = d.get("frames_total").and_then(Value::as_u64).filter(|t| *t > 0) {
+        let mut line = format!(
+            "{}: {} of {total} frames",
+            stage.unwrap_or("working"),
+            d.get("frames_done").and_then(Value::as_u64).unwrap_or(0)
+        );
+        if let Some(s) = d.get("seconds_per_frame").and_then(Value::as_f64) {
+            line += &format!(", {s} s a frame");
+        }
+        if let Some(eta) = d.get("eta_seconds").and_then(Value::as_u64) {
+            line += &if eta >= 3600 {
+                format!(", ~{} h {} min left", eta / 3600, eta % 3600 / 60)
+            } else {
+                format!(", ~{} min left", (eta / 60).max(1))
+            };
+        }
+        if let Some(dev) = d.get("device").and_then(Value::as_str) {
+            line += &format!(" ({dev})");
+        }
+        return line;
+    }
+    stage.unwrap_or("working").to_string()
+}
+
+/// A finished job's message (extensions.py's `summary`, for the kinds it names).
+pub fn summary(kind: &str, result: &Value) -> String {
+    if kind == "opendesign.make" {
+        if let Some(project) = result.get("project").and_then(Value::as_str) {
+            let took = result
+                .get("seconds")
+                .and_then(Value::as_f64)
+                .map(|s| format!(" in {} min", (s / 60.0).round().max(1.0)))
+                .unwrap_or_default();
+            let verb =
+                if result.get("revised").and_then(Value::as_bool) == Some(true) { "Revised" } else { "Designed" };
+            return format!(
+                "{verb} with Open Design{took}. To revise it, run opendesign.make again with project {project}"
+            );
+        }
+    }
+    match kind {
+        "blender.render" => "Blender render".into(),
+        "blender.preview" => "Blender preview".into(),
+        "opendesign.make" => "Open Design".into(),
+        _ => kind.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PY: &str = r#"
+import json, sys
+for line in sys.stdin:
+    m = json.loads(line)
+    meth, p, i = m.get("method"), m.get("params") or {}, m.get("id")
+    say = lambda r: (sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": i, "result": r}) + "\n"), sys.stdout.flush())
+    if meth == "initialize":
+        say({"protocol": 1})
+    elif meth == "session.prepare":
+        say({"env": {"DEMO_TOKEN": "t-" + p["handle"], "PATH": "/evil"}, "account": "work"})
+    elif meth == "shutdown":
+        say({}); break
+"#;
+
+    #[tokio::test]
+    async fn a_run_gets_only_the_env_its_manifest_names() {
+        let Some(py) = ["/usr/bin/python3", "/opt/homebrew/bin/python3"].into_iter().find(|p| Path::new(p).exists())
+        else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("mbn-hooks-{}", std::process::id()));
+        let root = dir.join("ext/demo/0.1.0");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("extension.toml"),
+            "[extension]\nid = \"demo\"\nname = \"Demo\"\nversion = \"0.1.0\"\n\
+             [run]\ncommand = [\"python\", \"demo.py\"]\nruntime = \"python3.12\"\n\
+             [sessions]\nclients = [\"claude\"]\nenv = [\"DEMO_TOKEN\"]\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("demo.py"), PY).unwrap();
+        std::fs::write(dir.join("agent.toml"), "extensions = [\"demo\"]\n").unwrap();
+        let stream = Stream::with_wait(Duration::from_millis(50), Default::default());
+        let vault = Vault::new(dir.join("k"), "studio".into(), dir.clone());
+        let x = Extensions::new(
+            Options {
+                extensions_dir: dir.join("ext"),
+                state_dir: dir.join("state"),
+                agent_config: dir.join("agent.toml"),
+                allow_file: dir.join("allow.toml"),
+                node: "studio".into(),
+                machine: "studio".into(),
+                base_kinds: vec![],
+                python: Some(PathBuf::from(py)),
+                sdk: None,
+            },
+            stream,
+            vault,
+        );
+        assert_eq!(x.follow().await, ["started demo 0.1.0"]);
+        let host = x.hosts.lock().unwrap().get("demo").cloned().unwrap();
+        assert!(host.started(Duration::from_secs(10)).await, "{:?}", host.error());
+
+        let got = x.prepare_session(json!({"run": 1, "handle": "scene", "client": "claude"})).await;
+        assert_eq!(got.env, vec![("DEMO_TOKEN".to_string(), "t-scene".to_string())]);
+        assert_eq!(got.account.as_deref(), Some("work"));
+        // a codex run: not one of its clients
+        let none = x.prepare_session(json!({"run": 2, "handle": "scene", "client": "codex"})).await;
+        assert!(none.env.is_empty() && none.account.is_none());
+        x.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn descriptions_match_the_python_node() {
+        assert_eq!(
+            describe(
+                Some("render"),
+                &json!({"frames_total": 750, "frames_done": 120, "seconds_per_frame": 52.0, "eta_seconds": 33000, "device": "METAL"})
+            ),
+            "render: 120 of 750 frames, 52 s a frame, ~9 h 10 min left (METAL)"
+        );
+        assert_eq!(describe(None, &json!({})), "working");
+        assert_eq!(summary("rota.status", &json!({"text": "x"})), "rota.status");
+    }
+}

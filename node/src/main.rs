@@ -9,6 +9,7 @@ mod bench;
 mod cli;
 mod config;
 mod connectors;
+mod extensions;
 mod health;
 mod jobs;
 mod proto;
@@ -295,6 +296,10 @@ struct RunArgs {
     /// The job kinds this node takes from core
     #[arg(long, value_delimiter = ',', default_value = "node_ping")]
     kinds: Vec<String>,
+    /// Run this machine's extensions (rota, opendesign, …) and take their jobs: the Python node's
+    /// extensions, moved here (MB-191). Off while the Python node still runs them.
+    #[arg(long)]
+    extensions: bool,
     /// The local socket for sessions [default: ~/.local/state/message-board/node.sock]
     #[arg(long)]
     socket: Option<PathBuf>,
@@ -538,6 +543,7 @@ fn allow(a: AllowArgs) -> Result<()> {
 
 async fn run(a: RunArgs) -> Result<()> {
     let extensions_dir = config::extensions_dir(a.config.as_deref());
+    let agent_config = a.config.as_ref().map(|p| config::expand(p)).unwrap_or_else(config::default_config_path);
     let cfg = config::load(&config::Overrides {
         config: a.config,
         server: a.server,
@@ -545,7 +551,8 @@ async fn run(a: RunArgs) -> Result<()> {
         name: a.name,
         machine: a.machine,
     })?;
-    let offer = proto::Offer { kinds: stream::clean_kinds(a.kinds), extensions: vec![] };
+    let base_kinds = stream::clean_kinds(a.kinds);
+    let offer = proto::Offer { kinds: base_kinds.clone(), extensions: vec![] };
     let url = config::stream_url(&cfg.server)?;
     let tls = if url.starts_with("wss://") { Some(stream::tls_config()?) } else { None };
     let link = stream::Link { url, tls, token: cfg.token, name: cfg.name.clone(), machine: cfg.machine };
@@ -639,6 +646,28 @@ async fn run(a: RunArgs) -> Result<()> {
         Duration::from_millis(700),
     );
     tokio::spawn(questions.clone().watch());
+    let extensions = a.extensions.then(|| {
+        let (python, sdk) = extensions::python_runtime();
+        let x = extensions::Extensions::new(
+            extensions::Options {
+                extensions_dir: extensions_dir.clone(),
+                state_dir: extensions::default_state_dir(),
+                agent_config: agent_config.clone(),
+                allow_file: allow_file.clone(),
+                node: cfg.name.clone(),
+                machine: machine_name.clone(),
+                base_kinds: base_kinds.clone(),
+                python,
+                sdk,
+            },
+            stream.clone(),
+            vault.clone(),
+        );
+        x.start();
+        // rota picks each woken run's account (the waker's session hooks)
+        waker.runs.set_hooks(x.clone());
+        x
+    });
     let ctx = jobs::Ctx {
         name: cfg.name.into(),
         stream: stream.clone(),
@@ -646,6 +675,7 @@ async fn run(a: RunArgs) -> Result<()> {
         waker: Some(waker),
         terminals: Some(terminals),
         questions: Some(questions),
+        extensions: extensions.clone(),
     };
     tokio::spawn(jobs::run(ctx, cmd_rx));
     if takes_secrets {
@@ -661,6 +691,9 @@ async fn run(a: RunArgs) -> Result<()> {
 
     stopped().await;
     info!("stopping");
+    if let Some(x) = &extensions {
+        x.stop();
+    }
     shutdown_tx.send_replace(true);
     let _ = tokio::time::timeout(Duration::from_secs(2), connection).await;
     if let Err(e) = std::fs::remove_file(&socket_path) {

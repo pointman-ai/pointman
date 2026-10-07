@@ -1,0 +1,624 @@
+//! One extension's process (docs/dev/extensions.md, "Running an extension"): started, spoken to in
+//! JSON-RPC over stdio, and started again if it dies. The same protocol as the Python node's
+//! extensions/host.py, so the same extensions run on either node.
+//!
+//! - **Node to extension:** `initialize`, `command.start`, `command.cancel`, `settings.changed`,
+//!   `shutdown`, and an extension's own methods (`session.prepare`, `credentials.sign_in`, …).
+//! - **Extension to node:** notifications `progress`, `output`, `done`, `failed` (a command's),
+//!   `checkpoint` and `event`; requests the node answers (`secret.get`, `secret.list`, `files.publish`,
+//!   `core.call`) through [`NodeMethods`], which checks the extension's permissions first.
+//! - **It never holds a token:** its environment is a short list (ENV_KEEP) plus what its manifest
+//!   is given, and files reach core through the node.
+
+use std::collections::HashMap;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Map, Value};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::{mpsc, oneshot, watch};
+use tracing::{info, warn};
+
+use super::manifest::Manifest;
+
+/// The protocol both nodes speak to extensions.
+pub const PROTOCOL: u64 = 1;
+
+/// What an extension's process inherits from the node: never the board's tokens.
+const ENV_KEEP: &[&str] = &["PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "PYTHONUTF8"];
+
+const LOG_MAX: u64 = 5 << 20;
+
+/// Why a call to an extension didn't give an answer.
+#[derive(Debug, Clone)]
+pub struct HostError {
+    pub message: String,
+    /// worth asking again: it wasn't running, or stopped mid-way
+    pub retry: bool,
+    pub cancelled: bool,
+}
+
+impl HostError {
+    pub fn new(message: impl Into<String>) -> Self {
+        HostError { message: message.into(), retry: false, cancelled: false }
+    }
+    fn retry(message: impl Into<String>) -> Self {
+        HostError { message: message.into(), retry: true, cancelled: false }
+    }
+}
+
+impl std::fmt::Display for HostError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+/// What the node answers when an extension asks it something: given the manifest, so each answer
+/// can check the extension's permissions.
+pub trait NodeMethods: Send + Sync {
+    fn answer<'a>(
+        &'a self,
+        manifest: &'a Manifest,
+        method: &'a str,
+        params: Value,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, String>> + Send + 'a>>;
+}
+
+/// A file a command made: published by the node when it's the main one (host.py's Output).
+#[derive(Debug, Clone)]
+pub struct Output {
+    pub path: PathBuf,
+    pub kind: String,
+    pub role: String,
+    pub meta: Value,
+}
+
+/// A finished command: its outputs and what it answered.
+#[derive(Debug, Clone, Default)]
+pub struct Finished {
+    pub outputs: Vec<Output>,
+    pub result: Value,
+}
+
+/// What a running command hears from the extension.
+enum RunMsg {
+    Progress(Option<f64>, Option<String>, Value),
+    Output(Output),
+    Done(Value),
+    Failed(HostError),
+}
+
+struct Inner {
+    state: &'static str,
+    error: Option<String>,
+    events: Map<String, Value>,
+    tx: Option<mpsc::UnboundedSender<String>>,
+    pending: HashMap<u64, oneshot::Sender<Result<Value, HostError>>>,
+    runs: HashMap<String, mpsc::UnboundedSender<RunMsg>>,
+    pid: Option<u32>,
+}
+
+/// How the process is started: what `initialize` says, and where Python extensions find Python.
+#[derive(Clone)]
+pub struct Launch {
+    pub node: String,
+    pub machine: String,
+    pub settings: Value,
+    /// folders it may read and write beyond its own (the dailies folder, agents' folders)
+    pub roots: Vec<PathBuf>,
+    pub env: Vec<(String, String)>,
+    /// the Python that runs `runtime = "python3.x"` extensions, and the SDK it imports
+    pub python: Option<PathBuf>,
+    pub sdk: Option<PathBuf>,
+}
+
+pub struct Host {
+    pub id: String,
+    pub root: PathBuf,
+    pub manifest: Manifest,
+    pub state_dir: PathBuf,
+    pub work_dir: PathBuf,
+    launch: Launch,
+    methods: Arc<dyn NodeMethods>,
+    inner: Mutex<Inner>,
+    ids: AtomicU64,
+    ready: watch::Sender<bool>,
+    stop: watch::Sender<bool>,
+    /// the event changes the node reports at once (an account moved): sent here
+    on_event: Option<mpsc::UnboundedSender<(String, String)>>,
+}
+
+impl Host {
+    pub fn new(
+        root: PathBuf,
+        manifest: Manifest,
+        extensions_state: &Path,
+        launch: Launch,
+        methods: Arc<dyn NodeMethods>,
+        on_event: Option<mpsc::UnboundedSender<(String, String)>>,
+    ) -> Arc<Host> {
+        let id = manifest.id().to_string();
+        let state_dir = extensions_state.join(&id);
+        let work_dir = state_dir.join("work");
+        Arc::new(Host {
+            id,
+            root,
+            manifest,
+            state_dir,
+            work_dir,
+            launch,
+            methods,
+            inner: Mutex::new(Inner {
+                state: "off",
+                error: None,
+                events: Map::new(),
+                tx: None,
+                pending: HashMap::new(),
+                runs: HashMap::new(),
+                pid: None,
+            }),
+            ids: AtomicU64::new(1),
+            ready: watch::channel(false).0,
+            stop: watch::channel(false).0,
+            on_event,
+        })
+    }
+
+    pub fn state(&self) -> &'static str {
+        self.inner.lock().unwrap().state
+    }
+
+    pub fn error(&self) -> Option<String> {
+        self.inner.lock().unwrap().error.clone()
+    }
+
+    /// What the node reports for it, in its heartbeat and under the machine in the apps.
+    pub fn status(&self) -> Value {
+        let i = self.inner.lock().unwrap();
+        json!({"id": self.id, "version": self.manifest.version(), "state": i.state, "error": i.error,
+               "events": i.events})
+    }
+
+    // ------------------------------------------------------------ the process
+
+    fn argv(&self) -> Result<Vec<String>, HostError> {
+        let run = self.manifest.run.as_ref().ok_or_else(|| HostError::new(format!("{} has no process", self.id)))?;
+        let mut argv = run.command.clone();
+        if argv.is_empty() {
+            return Err(HostError::new(format!("{}'s run.command is empty", self.id)));
+        }
+        if self.manifest.binary() {
+            // bin/<id>, the package's own build, never one on PATH
+            argv[0] = self.root.join(&argv[0]).to_string_lossy().into_owned();
+        } else if run.runtime.starts_with("python") && (argv[0] == "python" || argv[0] == "python3") {
+            let py = self.launch.python.as_ref().ok_or_else(|| {
+                HostError::new(format!("{} runs on Python, and this node hasn't one for extensions", self.id))
+            })?;
+            argv[0] = py.to_string_lossy().into_owned();
+        }
+        Ok(argv)
+    }
+
+    fn env(&self) -> Vec<(String, String)> {
+        let mut env: Vec<(String, String)> =
+            ENV_KEEP.iter().filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v))).collect();
+        env.push(("PYTHONUNBUFFERED".into(), "1".into()));
+        let mut path = vec![self.root.to_string_lossy().into_owned()];
+        if let Some(sdk) = &self.launch.sdk {
+            path.push(sdk.to_string_lossy().into_owned());
+        }
+        env.push(("PYTHONPATH".into(), path.join(":")));
+        env.extend(self.launch.env.iter().cloned());
+        env
+    }
+
+    fn log_file(&self) -> std::io::Result<std::fs::File> {
+        let path = self.state_dir.join("extension.log");
+        if std::fs::metadata(&path).map(|m| m.len() > LOG_MAX).unwrap_or(false) {
+            let _ = std::fs::rename(&path, path.with_extension("log.1"));
+        }
+        std::fs::OpenOptions::new().create(true).append(true).open(path)
+    }
+
+    /// Start it, and keep it running until [`Host::stop`].
+    pub fn start(self: &Arc<Self>) {
+        let me = self.clone();
+        tokio::spawn(async move { me.supervise().await });
+    }
+
+    pub async fn wait_ready(&self, timeout: Duration) -> bool {
+        let mut rx = self.ready.subscribe();
+        tokio::time::timeout(timeout, rx.wait_for(|r| *r)).await.is_ok_and(|r| r.is_ok())
+    }
+
+    /// Ready, or given up on: false as soon as it fails once, not after every retry (extensions.py's
+    /// `_ready`).
+    pub async fn started(&self, timeout: Duration) -> bool {
+        let end = Instant::now() + timeout;
+        loop {
+            if self.wait_ready(Duration::from_millis(200)).await {
+                return true;
+            }
+            if self.error().is_some() || Instant::now() > end {
+                return false;
+            }
+        }
+    }
+
+    async fn supervise(self: Arc<Self>) {
+        let mut delay = Duration::from_secs(1);
+        let mut stop = self.stop.subscribe();
+        loop {
+            if *stop.borrow() {
+                break;
+            }
+            let started = Instant::now();
+            let error = match self.spawn().await {
+                Ok(mut child) => {
+                    tokio::select! {
+                        status = child.wait() => match status {
+                            Ok(s) => format!("exited with {s}"),
+                            Err(e) => format!("waiting on it: {e}"),
+                        },
+                        _ = async { let _ = stop.wait_for(|s| *s).await; } => {
+                            self.shut(&mut child).await;
+                            break;
+                        }
+                    }
+                }
+                Err(e) => e.message,
+            };
+            self.ready.send_replace(false);
+            self.fail_all(HostError::retry(format!("{} stopped: {error}", self.id)));
+            {
+                let mut i = self.inner.lock().unwrap();
+                i.state = "failed";
+                i.error = Some(error.clone());
+                i.tx = None;
+                i.pid = None;
+            }
+            warn!("extension {} stopped ({error}); starting it again in {} s", self.id, delay.as_secs());
+            delay = if started.elapsed() > Duration::from_secs(60) {
+                Duration::from_secs(1)
+            } else {
+                (delay * 2).min(Duration::from_secs(60))
+            };
+            tokio::select! {
+                _ = tokio::time::sleep(delay) => {}
+                _ = async { let _ = stop.wait_for(|s| *s).await; } => break,
+            }
+        }
+        self.ready.send_replace(false);
+        self.fail_all(HostError::retry(format!("{} was stopped", self.id)));
+        let mut i = self.inner.lock().unwrap();
+        i.state = "off";
+        i.tx = None;
+        i.pid = None;
+    }
+
+    async fn spawn(self: &Arc<Self>) -> Result<tokio::process::Child, HostError> {
+        self.inner.lock().unwrap().state = "starting";
+        std::fs::create_dir_all(&self.work_dir).map_err(|e| HostError::new(format!("its state folder: {e}")))?;
+        let argv = self.argv()?;
+        let log = self.log_file().map_err(|e| HostError::new(format!("its log: {e}")))?;
+        let mut child = tokio::process::Command::new(&argv[0])
+            .args(&argv[1..])
+            .current_dir(&self.root)
+            .env_clear()
+            .envs(self.env())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::from(log))
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|e| HostError::new(format!("couldn't start {}: {e}", argv[0])))?;
+        let stdin = child.stdin.take().expect("piped");
+        let stdout = child.stdout.take().expect("piped");
+        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+        {
+            let mut i = self.inner.lock().unwrap();
+            i.tx = Some(tx);
+            i.pid = child.id();
+        }
+        tokio::spawn(async move {
+            let mut stdin = stdin;
+            while let Some(line) = rx.recv().await {
+                if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+                    break;
+                }
+            }
+        });
+        let me = self.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                me.read(&line);
+            }
+        });
+        let init = json!({
+            "protocol": PROTOCOL, "node": self.launch.node, "machine": self.launch.machine,
+            "settings": self.launch.settings, "work_dir": self.work_dir, "state_dir": self.state_dir,
+            "roots": self.launch.roots,
+        });
+        let info = match self.request("initialize", init, Duration::from_secs(20)).await {
+            Ok(info) => info,
+            Err(e) => {
+                let _ = child.start_kill();
+                return Err(e);
+            }
+        };
+        if info.get("protocol").and_then(Value::as_u64) != Some(PROTOCOL) {
+            let _ = child.start_kill();
+            return Err(HostError::new(format!(
+                "{} speaks protocol {}, the node {PROTOCOL}",
+                self.id,
+                info.get("protocol").unwrap_or(&Value::Null)
+            )));
+        }
+        {
+            let mut i = self.inner.lock().unwrap();
+            i.state = "running";
+            i.error = None;
+        }
+        self.ready.send_replace(true);
+        info!("extension {} {} running (pid {:?})", self.id, self.manifest.version(), child.id());
+        Ok(child)
+    }
+
+    async fn shut(&self, child: &mut tokio::process::Child) {
+        let _ = self.request("shutdown", json!({}), Duration::from_secs(2)).await;
+        self.inner.lock().unwrap().tx = None; // closes its stdin
+        if tokio::time::timeout(Duration::from_secs(5), child.wait()).await.is_err() {
+            let _ = child.kill().await;
+        }
+    }
+
+    /// Stop it for good (removed, turned off, or the node is stopping).
+    pub fn stop(&self) {
+        self.stop.send_replace(true);
+    }
+
+    // ------------------------------------------------------------ JSON-RPC
+
+    fn send(&self, msg: &Value) -> Result<(), HostError> {
+        let line = format!("{}\n", serde_json::to_string(msg).expect("JSON always encodes"));
+        let i = self.inner.lock().unwrap();
+        match &i.tx {
+            Some(tx) if tx.send(line).is_ok() => Ok(()),
+            _ => Err(HostError::retry(format!("{} isn't running", self.id))),
+        }
+    }
+
+    pub async fn request(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, HostError> {
+        let id = self.ids.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        self.inner.lock().unwrap().pending.insert(id, tx);
+        if let Err(e) = self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})) {
+            self.inner.lock().unwrap().pending.remove(&id);
+            return Err(e);
+        }
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(_)) => Err(HostError::retry(format!("{} stopped before answering {method}", self.id))),
+            Err(_) => {
+                self.inner.lock().unwrap().pending.remove(&id);
+                Err(HostError::retry(format!("{} didn't answer {method} in {} s", self.id, timeout.as_secs())))
+            }
+        }
+    }
+
+    fn read(self: &Arc<Self>, line: &str) {
+        let Ok(msg) = serde_json::from_str::<Value>(line) else {
+            warn!("extension {}: a line that isn't JSON on its stdout", self.id);
+            return;
+        };
+        let method = msg.get("method").and_then(Value::as_str).map(str::to_string);
+        match (method, msg.get("id").cloned()) {
+            (None, Some(id)) => {
+                // an answer to one of ours
+                let Some(id) = id.as_u64() else { return };
+                let Some(tx) = self.inner.lock().unwrap().pending.remove(&id) else { return };
+                let answer = match msg.get("error") {
+                    Some(e) => Err(HostError::new(
+                        e.get("message").and_then(Value::as_str).unwrap_or("the extension failed").to_string(),
+                    )),
+                    None => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
+                };
+                let _ = tx.send(answer);
+            }
+            (Some(method), Some(id)) => {
+                // it asks the node something: answered off the reading task
+                let me = self.clone();
+                let params = msg.get("params").cloned().unwrap_or_else(|| json!({}));
+                tokio::spawn(async move {
+                    let reply = match me.methods.answer(&me.manifest, &method, params).await {
+                        Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+                        Err(e) => json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": e}}),
+                    };
+                    let _ = me.send(&reply);
+                });
+            }
+            (Some(method), None) => self.notification(&method, msg.get("params").cloned().unwrap_or_else(|| json!({}))),
+            (None, None) => {}
+        }
+    }
+
+    fn notification(&self, method: &str, p: Value) {
+        if method == "event" {
+            let name = p.get("name").and_then(Value::as_str).unwrap_or("");
+            if !name.starts_with(&format!("{}.", self.id)) {
+                return;
+            }
+            let data = p.get("data").cloned().unwrap_or_else(|| json!({}));
+            self.inner.lock().unwrap().events.insert(name.to_string(), data);
+            if let Some(tx) = &self.on_event {
+                let _ = tx.send((self.id.clone(), name.to_string()));
+            }
+            return;
+        }
+        let cid = match p.get("id") {
+            Some(Value::String(s)) => s.clone(),
+            Some(other) => other.to_string(),
+            None => return,
+        };
+        if method == "checkpoint" {
+            // kept even if no one's waiting: the command resumes from it
+            self.save_checkpoint(&cid, p.get("state").cloned().unwrap_or(Value::Null));
+            return;
+        }
+        let msg = match method {
+            "progress" => RunMsg::Progress(
+                p.get("fraction").and_then(Value::as_f64),
+                p.get("stage").and_then(Value::as_str).map(str::to_string),
+                p.get("detail").cloned().unwrap_or_else(|| json!({})),
+            ),
+            "output" => RunMsg::Output(Output {
+                path: PathBuf::from(p.get("path").and_then(Value::as_str).unwrap_or("")),
+                kind: p.get("kind").and_then(Value::as_str).unwrap_or("").to_string(),
+                role: p.get("role").and_then(Value::as_str).unwrap_or("main").to_string(),
+                meta: p.get("meta").cloned().unwrap_or_else(|| json!({})),
+            }),
+            "done" => RunMsg::Done(p.get("result").cloned().unwrap_or(Value::Null)),
+            "failed" => RunMsg::Failed(HostError {
+                message: p.get("error").and_then(Value::as_str).unwrap_or("failed").to_string(),
+                retry: p.get("retry").and_then(Value::as_bool).unwrap_or(false),
+                cancelled: p.get("cancelled").and_then(Value::as_bool).unwrap_or(false),
+            }),
+            _ => return,
+        };
+        if let Some(tx) = self.inner.lock().unwrap().runs.get(&cid) {
+            let _ = tx.send(msg);
+        }
+    }
+
+    fn fail_all(&self, error: HostError) {
+        let mut i = self.inner.lock().unwrap();
+        for (_, tx) in i.pending.drain() {
+            let _ = tx.send(Err(error.clone()));
+        }
+        for (_, tx) in i.runs.iter() {
+            let _ = tx.send(RunMsg::Failed(error.clone()));
+        }
+    }
+
+    fn checkpoints_path(&self) -> PathBuf {
+        self.state_dir.join("checkpoints.json")
+    }
+
+    fn checkpoints(&self) -> Map<String, Value> {
+        std::fs::read_to_string(self.checkpoints_path())
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default()
+    }
+
+    fn save_checkpoint(&self, cid: &str, state: Value) {
+        let mut all = self.checkpoints();
+        if state.is_null() {
+            if all.remove(cid).is_none() {
+                return;
+            }
+        } else {
+            all.insert(cid.to_string(), state);
+        }
+        let path = self.checkpoints_path();
+        let tmp = path.with_extension("tmp");
+        let ok = std::fs::File::create(&tmp)
+            .and_then(|mut f| f.write_all(serde_json::to_string(&all).unwrap_or_default().as_bytes()))
+            .and_then(|_| std::fs::rename(&tmp, &path));
+        if let Err(e) = ok {
+            warn!("extension {}: keeping a checkpoint: {e}", self.id);
+        }
+    }
+
+    // ------------------------------------------------------------ commands and calls
+
+    /// One of its commands, waited for. `progress` hears its progress; a true on `cancel` asks it
+    /// to stop. An error with `retry` is worth asking again later; `cancelled`, it stopped as asked.
+    pub async fn run(
+        &self,
+        kind: &str,
+        params: Value,
+        cid: &str,
+        progress: &(dyn Fn(Option<f64>, Option<String>, Value) + Send + Sync),
+        mut cancel: watch::Receiver<bool>,
+        start_timeout: Duration,
+    ) -> Result<Finished, HostError> {
+        if self.manifest.command(kind).is_none() {
+            return Err(HostError::new(format!("{kind} isn't a command of {}", self.id)));
+        }
+        if !self.wait_ready(start_timeout).await {
+            let why = self.error().unwrap_or_else(|| "starting".into());
+            return Err(HostError::retry(format!("{} isn't running: {why}", self.id)));
+        }
+        let work = self.work_dir.join(cid);
+        let mut start = json!({"id": cid, "kind": kind, "params": params, "work": work,
+                               "checkpoint": self.checkpoints().get(cid).cloned()});
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        self.inner.lock().unwrap().runs.insert(cid.to_string(), tx.clone());
+        let out = async {
+            if let Err(e) = self.request("command.start", start.clone(), Duration::from_secs(30)).await {
+                // it died before saying it had the command: once it's back, ask again from its
+                // checkpoint (the id makes a repeat harmless)
+                if !e.retry || !self.wait_ready(start_timeout).await {
+                    return Err(e);
+                }
+                while rx.try_recv().is_ok() {}
+                self.inner.lock().unwrap().runs.insert(cid.to_string(), tx.clone());
+                start["checkpoint"] = self.checkpoints().get(cid).cloned().unwrap_or(Value::Null);
+                self.request("command.start", start.clone(), Duration::from_secs(30)).await?;
+            }
+            let mut outputs = Vec::new();
+            let mut asked_cancel = false;
+            let mut last_progress = Instant::now() - Duration::from_secs(10);
+            loop {
+                tokio::select! {
+                    msg = rx.recv() => match msg {
+                        Some(RunMsg::Progress(f, stage, detail)) => {
+                            if last_progress.elapsed() >= Duration::from_secs(1) {
+                                last_progress = Instant::now();
+                                progress(f, stage, detail);
+                            }
+                        }
+                        Some(RunMsg::Output(o)) => outputs.push(o),
+                        Some(RunMsg::Done(result)) => return Ok(Finished { outputs, result }),
+                        Some(RunMsg::Failed(e)) => return Err(e),
+                        None => return Err(HostError::retry(format!("{} stopped", self.id))),
+                    },
+                    changed = cancel.changed(), if !asked_cancel => {
+                        if changed.is_err() || *cancel.borrow() {
+                            asked_cancel = true;
+                            let _ = self.request("command.cancel", json!({"id": cid}), Duration::from_secs(10)).await;
+                        }
+                    }
+                }
+            }
+        }
+        .await;
+        self.inner.lock().unwrap().runs.remove(cid);
+        if !matches!(&out, Err(e) if e.retry) {
+            self.save_checkpoint(cid, Value::Null);
+        }
+        out
+    }
+
+    /// One of its own methods beyond commands (`session.prepare`, `credentials.sign_in`).
+    pub async fn call(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+        start_timeout: Duration,
+    ) -> Result<Value, HostError> {
+        if !self.wait_ready(start_timeout).await {
+            let why = self.error().unwrap_or_else(|| "starting".into());
+            return Err(HostError::retry(format!("{} isn't running: {why}", self.id)));
+        }
+        self.request(method, params, timeout).await
+    }
+}
