@@ -410,6 +410,8 @@ pub struct Wake {
     pub behaviors: Vec<String>,
     /// Folders the session may read: behaviours' files (`--add-dir`).
     pub add_dirs: Vec<PathBuf>,
+    /// MCP servers granted to the agent (mcp_access.py): here, the claude.ai connectors it may load.
+    pub mcp_servers: Vec<String>,
 }
 
 pub fn valid_uuid(s: &str) -> bool {
@@ -488,6 +490,11 @@ pub fn parse_wake(p: &Value) -> Result<Wake, String> {
         Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
         Some(_) => return Err("behaviors: a list of extension ids".into()),
     };
+    let mcp_servers: Vec<String> = match p.get("mcp_servers") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+        Some(_) => return Err("mcp_servers: a list of server names".into()),
+    };
     Ok(Wake {
         run_id,
         handle,
@@ -503,6 +510,7 @@ pub fn parse_wake(p: &Value) -> Result<Wake, String> {
         prompt,
         behaviors,
         add_dirs: Vec::new(),
+        mcp_servers,
     })
 }
 
@@ -588,6 +596,24 @@ pub fn mcp_config(
     }
 }
 
+/// The MCP servers this machine's own config gives a session in `folder`: user scope, the folder's local
+/// scope and its `.mcp.json` (wake.py's `machine_servers`). A session is denied those it wasn't given.
+pub fn machine_servers(claude_json: &Path, folder: &Path) -> Vec<String> {
+    let d: Value = std::fs::read(claude_json).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |m: Option<&serde_json::Map<String, Value>>| {
+        for k in m.map(|m| m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default() {
+            if !out.contains(&k) {
+                out.push(k);
+            }
+        }
+    };
+    add(d["mcpServers"].as_object());
+    add(d["projects"][folder.to_string_lossy().as_ref()]["mcpServers"].as_object());
+    add(Some(&dot_mcp(folder)));
+    out
+}
+
 /// The project's `.mcp.json` servers.
 pub fn dot_mcp(folder: &Path) -> Map<String, Value> {
     std::fs::read(folder.join(".mcp.json"))
@@ -659,7 +685,9 @@ pub fn cli_tools() -> Vec<String> {
     CLI_COMMANDS.iter().map(|c| format!("Bash(pointman {c}:*)")).collect()       // `mb` is gone (MB-232)
 }
 
-pub fn argv(claude: &Path, wake: &Wake, mcp_file: &Path, strict: bool) -> Vec<String> {
+/// `settings`, when a session's servers are kept to its config: Claude Code's settings that do it in place
+/// of `--strict-mcp-config`, which would drop its granted claude.ai connectors too (connectors.rs).
+pub fn argv(claude: &Path, wake: &Wake, mcp_file: &Path, settings: Option<&Value>) -> Vec<String> {
     // a prompt is never read as a flag
     let prompt = if wake.prompt.starts_with('-') { format!(" {}", wake.prompt) } else { wake.prompt.clone() };
     let mut a = vec![
@@ -679,11 +707,12 @@ pub fn argv(claude: &Path, wake: &Wake, mcp_file: &Path, strict: bool) -> Vec<St
         }
     }
     a.push(format!("--allowedTools={}", tools.join(",")));
-    if strict {
-        a.push("--strict-mcp-config".into());
-    }
     a.push("--mcp-config".into());
     a.push(mcp_file.to_string_lossy().into_owned());
+    if let Some(s) = settings {
+        a.push("--settings".into());
+        a.push(s.to_string());
+    }
     for d in &wake.add_dirs {
         // one argument each: --add-dir takes several values and would swallow what follows
         a.push(format!("--add-dir={}", d.display()));
@@ -892,9 +921,16 @@ impl Waker {
                 self.opts.board.claude_json.display()
             )
         })?;
+        let machine = machine_servers(&self.opts.board.claude_json, &folder);
         let (config, strict) = mcp_config(&wake, &token, &self.opts.relay, dot_mcp(&folder), local);
         let file = write_mcp_config(&self.opts.state_dir.join("mcp"), &wake.handle, wake.thread, &config)?;
-        let argv = argv(&claude, &wake, &file, strict);
+        let settings = strict.then(|| {
+            let own: Vec<String> = config["mcpServers"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
+            let wants = wake.mcp_servers.iter().any(|g| crate::connectors::is_connector(g));
+            let account = if wants { crate::connectors::listed(&claude) } else { Some(Vec::new()) };
+            crate::connectors::settings(&own, &wake.mcp_servers, account.as_deref(), &machine)
+        });
+        let argv = argv(&claude, &wake, &file, settings.as_ref());
         let env =
             BTreeMap::from([("MB_RUN_ID".to_string(), wake.run_id.to_string()), ("PATH".to_string(), session_path())]);
         let req = sessions::Request {
@@ -1206,7 +1242,8 @@ mod tests {
     #[test]
     fn argv_has_the_prompt_first_and_only_built_flags() {
         let mut w = parse_wake(&with("model", json!("opus"))).unwrap();
-        let a = argv(Path::new("/opt/homebrew/bin/claude"), &w, Path::new("/s/mcp/scene-1229.json"), true);
+        let kept = json!({"allowedMcpServers": [{"serverName": "pointman"}]});
+        let a = argv(Path::new("/opt/homebrew/bin/claude"), &w, Path::new("/s/mcp/scene-1229.json"), Some(&kept));
         assert_eq!(
             a,
             [
@@ -1217,9 +1254,10 @@ mod tests {
                 "--name",
                 "board @scene thread 1229",
                 format!("--allowedTools=mcp__message-board,mcp__pointman,{}", cli_tools().join(",")).as_str(),
-                "--strict-mcp-config",
                 "--mcp-config",
                 "/s/mcp/scene-1229.json",
+                "--settings",
+                r#"{"allowedMcpServers":[{"serverName":"pointman"}]}"#,
                 "--session-id",
                 "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c",
                 "--model",
@@ -1229,14 +1267,14 @@ mod tests {
         w.resume = true;
         w.prompt = "--dangerously-skip-permissions".into();
         w.allowed_tools.clear();
-        let a = argv(Path::new("claude"), &w, Path::new("/m.json"), false);
+        let a = argv(Path::new("claude"), &w, Path::new("/m.json"), None);
         assert_eq!(a[1], " --dangerously-skip-permissions", "a prompt never reads as a flag");
         // with none configured, the board (under either name, MB-115) and Pointman's CLI are still allowed;
         // and only once when they're configured too
         assert!(a.contains(&format!("--allowedTools=mcp__pointman,mcp__message-board,{}", cli_tools().join(","))));
-        assert!(!a.contains(&"--strict-mcp-config".to_string()));
+        assert!(!a.contains(&"--strict-mcp-config".to_string()) && !a.contains(&"--settings".to_string()));
         w.allowed_tools = vec!["mcp__message-board".into(), "Read".into(), "Bash(mb post:*)".into()];
-        let a = argv(Path::new("claude"), &w, Path::new("/m.json"), false);
+        let a = argv(Path::new("claude"), &w, Path::new("/m.json"), None);
         let tools = a.iter().find_map(|x| x.strip_prefix("--allowedTools=")).unwrap();
         assert!(tools.starts_with("mcp__message-board,Read,Bash(mb post:*),mcp__pointman,Bash(pointman post:*),"));
         assert_eq!(tools.matches("mcp__message-board,").count(), 1);
@@ -1244,9 +1282,26 @@ mod tests {
         assert!(a.windows(2).any(|p| p[0] == "--resume" && p[1] == w.session_id));
         // a behaviour's files: one argument each, so --add-dir can't take in the flags after it
         w.add_dirs = vec![PathBuf::from("/x/ext/youtube/0.1.0")];
-        let a = argv(Path::new("claude"), &w, Path::new("/m.json"), false);
+        let a = argv(Path::new("claude"), &w, Path::new("/m.json"), None);
         let at = a.iter().position(|x| x == "--add-dir=/x/ext/youtube/0.1.0").unwrap();
         assert_eq!(a[at + 1], "--resume");
+    }
+
+    #[test]
+    fn a_wake_carries_its_granted_servers_and_the_machines_are_found() {
+        assert!(parse_wake(&wake_params()).unwrap().mcp_servers.is_empty());
+        let w = parse_wake(&with("mcp_servers", json!(["claude.ai Google Drive"]))).unwrap();
+        assert_eq!(w.mcp_servers, vec!["claude.ai Google Drive"]);
+        assert!(parse_wake(&with("mcp_servers", json!("x"))).is_err());
+        let d = scratch("machine-servers");
+        let folder = d.join("scene");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(".mcp.json"), r#"{"mcpServers": {"blender": {}}}"#).unwrap();
+        let cj = d.join("claude.json");
+        let body = json!({"mcpServers": {"pointman": {}, "spacesheep": {}},
+                          "projects": {folder.to_string_lossy(): {"mcpServers": {"figma": {}}}}});
+        std::fs::write(&cj, body.to_string()).unwrap();
+        assert_eq!(machine_servers(&cj, &folder), vec!["pointman", "spacesheep", "figma", "blender"]);
     }
 
     #[test]

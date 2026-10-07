@@ -613,6 +613,26 @@ so it goes in stages, the visible one on an evening James is around, with boards
 A resumed session sees the new names on its next wake and carries on. Agents' memories that name old
 tools go stale, which is harmless: the old names are gone from their tool lists.
 
+## 12. claude.ai connectors in agents' runs
+
+James, thread 1018 [4229]: @search couldn't use Google Drive, which James had connected on claude.ai, and
+was left handing him `claude mcp add` steps and an OAuth client to make. Two causes, both fixed:
+
+- **Strict mode dropped every connector.** Runs used `--strict-mcp-config` so they'd get only the board and
+  their granted servers, but that also drops claude.ai connectors, and no setting brings them back. Runs now
+  pass `--settings` instead (`agent/connectors.py`, the Rust node's `connectors.rs`):
+  - `allowedMcpServers` names the run's own servers (its `--mcp-config`'s), which admits no connector.
+  - Granted a connector, a run also allows `{"serverUrl": "https://*"}` (connectors match only by URL), and
+    denies by name each connector it wasn't granted (`claude.ai <Name>`, from `claude mcp list`, kept 5 min)
+    and each of the machine's own servers it doesn't have.
+  - The run's `pointman` in `--mcp-config` takes the place of the machine's entry of that name.
+  Tested on the Mac with real connectors: a run granted Drive had Drive's 11 tools, and Claude Docs, spacesheep
+  and a hand-added server stayed out (thread 1018 [4233]).
+- **Asking took terminal steps.** `request_access` takes a connector (`"claude.ai Google Drive"`, or just
+  `"Google Drive"` when the machine lists it): one card, Allow, and the agent's next run has it. One that isn't
+  connected yet gets a link to claude.ai's connectors page on the card. Node health reports each connector as
+  `mcp/claude.ai <Name>`, so core knows them. The tool tells agents never to hand a person setup steps.
+
 ## Caveats and known gaps
 
 - **The 2,048-character limit** comes from the code and the bench README, not from Claude

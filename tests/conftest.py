@@ -52,6 +52,9 @@ def _no_real_services(monkeypatch):
     from messageboard.agent import keychain
 
     monkeypatch.setattr(keychain, "available", lambda: False)
+    from messageboard.agent import connectors
+
+    connectors.forget()                 # the claude.ai connectors' list is kept a while: never across tests
     # nor this machine's Claude Code and Codex config (MB-232, MB-115): a test passes its own files
     from messageboard.agent import drop_mb, mcp_rename
 

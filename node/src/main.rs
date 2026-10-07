@@ -8,6 +8,7 @@ mod behaviors;
 mod bench;
 mod cli;
 mod config;
+mod connectors;
 mod health;
 mod jobs;
 mod proto;

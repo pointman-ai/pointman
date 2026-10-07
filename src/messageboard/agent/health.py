@@ -625,7 +625,18 @@ class Health:
                 out += list(pool.map(lambda s: self._server_part(claude, s), servers))
         out += [self._codex_part(s) for s in self.codex_servers()]
         out += [self._config_part(s, "unknown", [], None) for s in self.gemini_servers()]
+        out += self.connector_parts(claude)
         return out
+
+    def connector_parts(self, claude: str | None) -> list[dict]:
+        """The person's claude.ai connectors, as Claude Code lists them here (connectors.py): core then
+        knows them when an agent asks for one, and the apps show one that needs connecting again."""
+        from . import connectors
+
+        got = connectors.states(claude if claude and Path(claude).exists() else None, run=self.run) or {}
+        return [part(f"mcp/{name}", "mcp", name=name, state="ok" if ok else "failing", needs=[] if ok else ["auth"],
+                     why=None if ok else "connect it again on claude.ai: Settings › Connectors")
+                for name, ok in got.items()]
 
     def _codex_part(self, s: dict) -> dict:
         if not s["enabled"]:

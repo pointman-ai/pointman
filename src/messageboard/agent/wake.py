@@ -457,6 +457,27 @@ def _read_claude_json(claude_json: Path | None) -> dict | None:
         return None
 
 
+def machine_servers(agent: WakeAgent, claude_json: Path | None = None) -> list[str]:
+    """The MCP servers this machine's own config gives a session in the agent's folder: user scope, the
+    folder's local scope, and its .mcp.json. A run is denied those it wasn't given (connectors.py)."""
+    d = _read_claude_json(claude_json) or {}
+    names = list((d.get("mcpServers") or {}).keys())
+    names += list(((d.get("projects") or {}).get(str(agent.dir)) or {}).get("mcpServers") or {})
+    try:
+        names += list(json.loads((agent.dir / ".mcp.json").read_text(encoding="utf-8")).get("mcpServers") or {})
+    except (OSError, ValueError, AttributeError):
+        pass
+    return list(dict.fromkeys(names))
+
+
+def run_mcp_flags(agent: WakeAgent, mcp: Path, granted, claude: str | None) -> list[str]:
+    """The run's MCP flags: its own config, kept to by settings rather than --strict-mcp-config, which
+    also drops the claude.ai connectors it's been granted (connectors.py; James, thread 1018 [4229])."""
+    from . import connectors
+
+    return connectors.run_flags(mcp, list(granted or []), claude, machine_servers(agent))
+
+
 def board_override(agent: WakeAgent, claude_json: Path | None = None, session_id: str | None = None,
                    machine: str | None = None, via: str = "local") -> Path | None:
     """For a run with every MCP server (mcp = "all"): an --mcp-config with just the board as `mb mcp`,
@@ -495,6 +516,8 @@ def board_mcp_config(agent: WakeAgent, claude_json: Path | None = None, session_
     found = board_of(board)
     served = SERVED()
     for name in granted:                 # a granted server missing from the config is left out (logged)
+        if name.startswith("claude.ai "):
+            continue                     # a claude.ai connector: Claude Code loads it, run settings let it in
         if name in served and found and name not in BOARD_NAMES:
             # through the node, as this agent: its person's sign-in, or a sign-in tool until there is one
             servers[name] = {"type": "stdio", "command": mb_command(), "args": ["mcp", "--server", name],
@@ -507,7 +530,8 @@ def board_mcp_config(agent: WakeAgent, claude_json: Path | None = None, session_
     extra = run_headers(session_id, machine)
     remote = {"type": "http", "url": f"{found[0]}/mcp", "headers": {"Authorization": f"Bearer {found[1]}", **extra}} \
         if found and found[0] else board
-    # `pointman` (MB-115): this config is the session's only one (--strict-mcp-config), so its name is ours
+    # `pointman` (MB-115): a server here takes the place of one of the same name in the machine's config, and the
+    # run's settings allow only these (run_mcp_flags), so the name is ours
     servers["pointman"] = (local and local_board(board, session_id, machine, via)) or remote
     MCP_DIR.mkdir(parents=True, exist_ok=True)
     path = MCP_DIR / f"{agent.handle}.json"
@@ -544,7 +568,8 @@ def open_command(handle: str, *, machine: str | None, extensions_dir: str | Path
         # its own copy: a woken run of the same agent rewrites the shared one with its own session
         own = MCP_DIR / f"{handle}-open-{session_id[:8]}.json"
         write_private(own, Path(mcp).read_text(encoding="utf-8"))
-        argv += (["--strict-mcp-config"] if agent.mcp != "all" else []) + ["--mcp-config", str(own)]
+        argv += run_mcp_flags(agent, own, agent.mcp_servers, cfg.claude) if agent.mcp != "all" else \
+            ["--mcp-config", str(own)]
     if guidance.strip():
         argv += ["--append-system-prompt", guidance.strip()]
     for d in read:
@@ -1071,7 +1096,7 @@ class Waker:
             granted = run.get("mcp_servers") if isinstance(run.get("mcp_servers"), list) else agent.mcp_servers
             if agent.mcp != "all" and (mcp := board_mcp_config(agent, session_id=session_id, machine=self.machine,
                                                                 local=local, via=via, granted=granted)):
-                cmd += ["--strict-mcp-config", "--mcp-config", str(mcp)]
+                cmd += run_mcp_flags(agent, mcp, granted, self.cfg.claude)
             elif agent.mcp == "all" and local and (mcp := board_override(agent, session_id=session_id,
                                                                          machine=self.machine, via=via)):
                 cmd += ["--mcp-config", str(mcp)]
@@ -1126,8 +1151,8 @@ class Waker:
                     argv += ["--append-system-prompt", guidance]
                 argv += ["--allowedTools", *session_tools(self.cfg.allowed_tools)]
                 if agent.mcp != "all" and (mcp := board_mcp_config(agent, session_id=session_id, machine=self.machine,
-                                                                    local=True, via="node")):
-                    argv += ["--strict-mcp-config", "--mcp-config", str(mcp)]
+                                                                    local=True, via="node", granted=agent.mcp_servers)):
+                    argv += run_mcp_flags(agent, mcp, agent.mcp_servers, self.cfg.claude)
                 elif agent.mcp == "all" and (mcp := board_override(agent, session_id=session_id, machine=self.machine,
                                                                    via="node")):
                     argv += ["--mcp-config", str(mcp)]

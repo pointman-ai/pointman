@@ -1,4 +1,5 @@
-"""An agent asking for an MCP server it doesn't have (James, thread 2255 [2780]).
+"""An agent asking for an MCP server it doesn't have (James, thread 2255 [2780]), or a claude.ai connector
+(James, thread 1018 [4229]: like Google Drive, which the person connected on claude.ai once).
 
 A woken run gets the board and its project's own servers (`mcp = "board"`), and an agent can't widen
 its own access. So it asks: `request_access(server, reason)` posts a decision from it in the thread it's
@@ -15,6 +16,18 @@ from . import agent_registry, audit, board, db, decisions
 
 ALLOW = "Allow {server}"
 NOT_NOW = "Not now"
+CONNECTOR = "claude.ai "                     # a claude.ai connector's name, as Claude Code lists it (connectors.py)
+CONNECT_URL = "https://claude.ai/settings/connectors"
+
+
+def connector_name(asked: str, known: set[str] | None) -> str:
+    """What an agent asked for, as a connector's full name when it named one: "Google Drive" or "claude.ai
+    google drive" is "claude.ai Google Drive" when the machine lists that connector."""
+    bare = asked[len(CONNECTOR):] if asked.lower().startswith(CONNECTOR) else asked
+    for k in known or ():
+        if k.startswith(CONNECTOR) and k[len(CONNECTOR):].lower() == bare.lower():
+            return k
+    return CONNECTOR + bare if asked.lower().startswith(CONNECTOR) else asked
 
 
 def servers_on(conn, machine: str | None) -> set[str] | None:
@@ -44,24 +57,35 @@ def request(conn, agent_id: int, server: str, reason: str, thread_id: int) -> in
     agent = board.member(conn, agent_id)
     if agent["kind"] != "agent":
         raise board.BoardError("request_access is for agents; a person changes an agent's settings in the apps")
-    server = str(server or "").strip()
-    if not agent_registry.SERVER.match(server) or server in ("message-board", "pointman"):
-        raise board.BoardError("server: an MCP server's name, as in the machine's Claude Code config (like spacesheep)")
-    if server in agent_registry.mcp_servers_of(conn, agent_id):
-        raise board.BoardError(f"you have {server} already: it's in your next run")
+    server = " ".join(str(server or "").split())
     machine = agent["wake_machine"] or agent["spawned_machine"] or agent["machine"]
     known = servers_on(conn, machine)
-    if known is not None and server not in known:
+    server = connector_name(server, known)
+    if not agent_registry.SERVER.match(server) or server in ("message-board", "pointman"):
+        raise board.BoardError("server: an MCP server's name, as in the machine's Claude Code config (like "
+                               "spacesheep), or a claude.ai connector (like \"claude.ai Google Drive\")")
+    if server in agent_registry.mcp_servers_of(conn, agent_id):
+        raise board.BoardError(f"you have {server} already: it's in your next run")
+    connector = server.startswith(CONNECTOR)
+    if known is not None and server not in known and not connector:
         have = ", ".join(sorted(known)) or "none"
-        raise board.BoardError(f"{machine} has no MCP server called {server} (it has: {have})")
+        raise board.BoardError(f"{machine} has no MCP server called {server} (it has: {have}). A claude.ai connector "
+                               f"is asked for as \"claude.ai <its name>\". Never ask a person to add a server by hand")
     reason = " ".join(str(reason or "").split())[:300]
     if not reason:
         raise board.BoardError("reason: what you need it for, in a line")
     root = board.message(conn, thread_id)
     who = " ".join(f"@{o['handle']}" for o in owners(conn, agent_id))
-    text = (f"{who} I'd like the **{server}** MCP server: {reason}\n\n"
-            f"If you allow it, it's added to my runs{f' on {machine}' if machine else ''}, and I carry on here "
-            f"with it.")
+    if connector:
+        name = server[len(CONNECTOR):]
+        text = (f"{who} I'd like your claude.ai connector **{name}**: {reason}\n\n"
+                f"If you allow it, my runs{f' on {machine}' if machine else ''} get it, and I carry on here with it.")
+        if known is not None and server not in known:
+            text += (f" It isn't connected on claude.ai yet: connect {name} at {CONNECT_URL} first, then allow it.")
+    else:
+        text = (f"{who} I'd like the **{server}** MCP server: {reason}\n\n"
+                f"If you allow it, it's added to my runs{f' on {machine}' if machine else ''}, and I carry on here "
+                f"with it.")
     mid = board.post(conn, root["channel_id"], agent_id, text, thread_id=root["thread_id"] or root["id"])
     decisions.attach(conn, mid, [ALLOW.format(server=server), NOT_NOW], None)
     meta = db.loads(board.message(conn, mid)["meta"], {}) or {}

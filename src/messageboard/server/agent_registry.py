@@ -30,7 +30,9 @@ MODEL = re.compile(r"^[A-Za-z0-9._:\[\]/-]{1,100}$")
 MACHINE = re.compile(r"^[^\x00-\x1f/]{1,64}$")
 BEHAVIOR = re.compile(r"^[a-z][a-z0-9_]{1,31}$")    # an extension's id (extensions/manifest.py)
 MAX_BEHAVIORS = 16
-SERVER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")   # an MCP server's name in a Claude Code config
+# an MCP server's name in a Claude Code config, or a claude.ai connector as Claude Code lists it ("claude.ai Google
+# Drive", agent/connectors.py; James, thread 1018 [4229])
+SERVER = re.compile(r"^(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}|claude\.ai [A-Za-z0-9][A-Za-z0-9 ._-]{0,60})$")
 MAX_SERVERS = 20
 
 class Invalid(ValueError):

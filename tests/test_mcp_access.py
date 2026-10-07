@@ -47,6 +47,30 @@ def test_an_agent_asks_a_person_allows_and_its_next_run_has_it(env):
     assert err and "already" in text
 
 
+def test_an_agent_asks_for_a_claude_ai_connector_by_its_name(env):
+    # James, thread 1018 [4229]: Drive is a connector he connected on claude.ai; one tap gives it to the agent
+    c, james, mac, scene, conn, root = setup(env)
+    c.post("/v1/node/health", json={"machine": "studio", "parts": [
+        {"id": "mcp/spacesheep", "kind": "mcp", "state": "ok"},
+        {"id": "mcp/claude.ai Google Drive", "kind": "mcp", "state": "ok"}]}, headers=mac)
+    text, err = call(c, scene, "request_access", server="Google Drive", reason="to read the contract templates",
+                     thread_id=root)
+    assert not err, text
+    ask = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
+    assert "your claude.ai connector **Google Drive**" in ask["body"] and "isn't connected" not in ask["body"]
+    assert ask["meta"]["decision"]["options"] == ["Allow claude.ai Google Drive", "Not now"]
+    c.post(f"/v1/workspaces/ws_1/posts/post_{ask['id']}/answer", json={"choice": 1}, headers=james)
+    assert c.get("/v1/workspaces/ws_1/agents/scene", headers=james).json()["mcp_servers"] == ["claude.ai Google Drive"]
+    # one not connected yet: asked for all the same, and the card says where to connect it
+    text, err = call(c, scene, "request_access", server="claude.ai Notion", reason="the specs", thread_id=root)
+    assert not err, text
+    ask = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
+    assert "connect Notion at https://claude.ai/settings/connectors first" in ask["body"]
+    # an unknown server's error says how to name a connector, and that people never add servers by hand
+    text, err = call(c, scene, "request_access", server="gdrive", reason="x", thread_id=root)
+    assert err and '"claude.ai <its name>"' in text and "Never ask a person" in text
+
+
 def test_not_now_or_an_agent_answering_grants_nothing(env):
     c, james, mac, scene, conn, root = setup(env)
     call(c, scene, "request_access", server="spacesheep", reason="to publish", thread_id=root)

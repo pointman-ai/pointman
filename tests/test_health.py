@@ -67,6 +67,9 @@ class Machine:
             return done(argv, "Logged in", 0)
         if argv[1:3] == ["mcp", "get"]:
             return done(argv, f"{argv[3]}:\n  Scope: User config\n  Status: {self.status[argv[3]]}\n  Type: http\n")
+        if name == "claude" and argv[1:] == ["mcp", "list"]:          # the claude.ai connectors (connectors.py)
+            return done(argv, "".join(f"{c}: https://x/mcp - {'✓ Connected' if ok else '! Needs authentication'}\n"
+                                      for c, ok in getattr(self, "connectors", {}).items()))
         if name == "codex" and argv[1:] == ["mcp", "list", "--json"]:
             return done(argv, json.dumps(self.codex_mcp))
         if name == "claude" and argv[1:3] in (["mcp", "remove"], ["mcp", "add-json"]):
@@ -182,12 +185,21 @@ def test_helpers():
 
 
 def test_a_check_lists_every_part_and_what_it_needs(node):
+    from messageboard.agent import connectors
+
+    connectors.forget()
+    node.machine_.connectors = {"claude.ai Google Drive": True, "claude.ai Notion": False}
     parts = node.report()
+    connectors.forget()
     assert node.board.reports == [("studio", parts)]
     got = by_id(parts)
     assert set(got) == {"node", "client/claude", "client/codex", "client/gemini", "extension/blender",
                         "extension/swap", "extension/swap/work", "extension/gone", "mcp/github",
-                        "mcp/notion@" + health._tilde(node.folders()[0]), "mcp/spark@" + health._tilde(node.folders()[0])}
+                        "mcp/notion@" + health._tilde(node.folders()[0]), "mcp/spark@" + health._tilde(node.folders()[0]),
+                        "mcp/claude.ai Google Drive", "mcp/claude.ai Notion"}          # the person's claude.ai connectors
+    assert got["mcp/claude.ai Google Drive"]["state"] == "ok"
+    assert (got["mcp/claude.ai Notion"]["needs"], got["mcp/claude.ai Notion"]["why"]) == (
+        ["auth"], "connect it again on claude.ai: Settings › Connectors")
     assert set(parts[0]) == {"id", "kind", "name", "parent", "version", "latest", "state", "needs", "why", "for"}
     assert got["node"]["version"] == "a" * 40          # its commit: core compares it with its own
     claude = got["client/claude"]

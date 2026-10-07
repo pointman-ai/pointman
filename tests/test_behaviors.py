@@ -2,6 +2,7 @@
 installed by core's package or by the owner with `mb ext add`, and applied only where node-allow.toml
 names them."""
 
+import json
 import types
 from pathlib import Path
 
@@ -203,7 +204,9 @@ def test_an_agent_opened_by_hand_goes_through_the_node(node, tmp_path, monkeypat
     assert argv[-2:] == ["--model", "opus"]
     # the board as @scene, bound to this session, in a config of its own (a woken run rewrites the shared one)
     mcp = Path(argv[argv.index("--mcp-config") + 1])
-    assert "--strict-mcp-config" in argv and mcp.name == f"scene-open-{session[:8]}.json"
+    assert "--strict-mcp-config" not in argv and mcp.name == f"scene-open-{session[:8]}.json"
+    settings = json.loads(argv[argv.index("--settings") + 1])                  # only its own servers (connectors.py)
+    assert {"serverName": "pointman"} in settings["allowedMcpServers"] and "deniedMcpServers" not in settings
     assert oct(mcp.stat().st_mode & 0o777) == "0o600" and "scene-token" in mcp.read_text()
     assert not any(folder.iterdir())                                       # nothing written in the folder
 
