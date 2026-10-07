@@ -41,6 +41,11 @@ node/packaging/install-macos.sh --with-wakes --with-terminals
 - Terminals are this machine's call: `--with-terminals` writes `terminals = ["session", "shell"]` into
   the allowlist. `~/.local/bin/mb-node allow --terminals off` (or `shell`, `session`) changes it at
   once, with no restart.
+- **On Linux** (nixos): `node/packaging/install-linux.sh`, with the same flags, makes it a systemd user
+  service (`pointman-rust-node`) running core's build, which `pointman node update` puts at
+  `~/.local/bin/pointman-node` (`--build` builds the checkout instead). For a shell from the apps
+  alone: `node/packaging/install-linux.sh --with-terminals node_ping`. Log: `journalctl --user -u
+  pointman-rust-node -f`. Undo: `--uninstall`.
 - Undo: `node/packaging/install-macos.sh --uninstall`; the Python node takes every job back at once.
 - The allowlist is `~/.config/message-board/node-allow.toml`: the folders agents may run in, the
   clients, and (optionally) `permission_mode` and `allowed_tools`, which only this file sets.

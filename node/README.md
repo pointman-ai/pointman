@@ -311,7 +311,8 @@ The node's half of PRD step 2 (docs/dev/sessions.md, "Next: core wakes resident 
 ### Terminals and agents' questions from the apps (MB-259): `terminal.open`, `session.answer`
 
 Core's half and the whole interface are in docs/dev/terminals.md. The node's half (`terminals.rs`,
-`questions.rs`) runs while it takes these kinds (the install's `--with-terminals`).
+`questions.rs`) runs while it takes these kinds (`--with-terminals` on `packaging/install-macos.sh`, or
+on `packaging/install-linux.sh`, which runs it as a systemd user service).
 
 - **Off unless this machine says so.** `terminal.open` is refused unless `node-allow.toml` lists the
   kind: `terminals = ["session", "shell"]` (or one of them). `mb-node allow --terminals session,shell`
