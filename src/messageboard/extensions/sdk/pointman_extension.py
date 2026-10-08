@@ -18,6 +18,25 @@ extension's own environment never needs the board's packages.
 Commands in the same lane run one at a time, on the lane's own thread, with its periodic tasks
 between them (Resolve's API must only ever be driven from one thread). A command with no lane gets
 a thread of its own.
+
+Panes (docs/dev/panes.md): an extension answers `pane.open` for each of its manifest's [[panes]],
+then keeps the pane up to date. Each pane's open, inputs, context and close run in order on a thread
+of its own.
+
+    @ext.pane("counter")
+    def counter(pane):
+        n = 0
+
+        @pane.on_input
+        def tap(event):
+            nonlocal n
+            if event["block"] != "plus":
+                raise Refused("only + works")
+            n += 1
+            pane.update("count", value=n)          # a patch: /b/count/value
+
+        return {"title": "Counter", "blocks": [{"type": "stat", "id": "count", "label": "Taps", "value": 0},
+                                               {"type": "actions", "id": "plus", "buttons": [...]}]}
 """
 
 from __future__ import annotations
@@ -75,6 +94,94 @@ class Job:
         self._ext.notify("output", id=self.id, path=str(path), kind=kind, role=role, meta=meta or {})
 
 
+class Refused(Exception):
+    """Turn down a pane's input: the app undoes what it showed early (a card snaps back) and shows
+    why, as `raise Refused("Linear decides when parents close")`."""
+
+
+def pointer(*parts) -> str:
+    """A patch path from its parts, each escaped (RFC 6901): pointer("b", "files", 2) is /b/files/2."""
+    return "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in parts)
+
+
+class Pane:
+    """One open pane: what opened it, and the line to the person's apps showing it. Given to the
+    extension's @ext.pane handler, which returns its first content; set and patch change it after."""
+
+    def __init__(self, ext: Extension, pid: str, params: dict):
+        self._ext = ext
+        self.id = pid
+        self.open = str(params.get("open") or "")     # which of the manifest's [[panes]]
+        self.target = params.get("target") or {}       # what to show: {"url": …}, {"item": "MB-286"}
+        self.context = params.get("context") or {}     # what the person is looking at: thread, item, agent, post, file
+        self.viewer = params.get("viewer") or {}       # who: {person, device}
+        self.closed: str | None = None                 # why it closed, once it has
+        self._input: Callable[[dict], Any] | None = None
+        self._on_context: list[Callable[[dict], Any]] = []
+        self._on_close: list[Callable[[str], Any]] = []
+        self._q: queue.Queue = queue.Queue()
+        self._lock = threading.Lock()
+        self._held: list[dict] | None = []             # what it sent before its open was answered
+
+    def set(self, blocks: list | None = None, *, board: dict | None = None) -> None:
+        """All of its content: blocks (v2) for a `blocks` pane, or a `board`."""
+        if (blocks is None) == (board is None):
+            raise ValueError("set takes blocks or a board")
+        if board is None:
+            self._notify("pane.set", blocks=blocks)
+        else:
+            self._notify("pane.set", board=board)
+
+    def patch(self, ops: list[dict]) -> None:
+        """RFC 6902 operations on its content. Paths go through ids, /b/<block>/… or /i/<item>/…,
+        so a patch still lands when a list above it grows."""
+        if ops:
+            self._notify("pane.patch", patch=ops)
+
+    def update(self, block: str, **fields) -> None:
+        """Set some of one block's fields, there before or not: pane.update("count", value=3, tone="good")."""
+        self.patch([{"op": "add", "path": pointer("b", block, k), "value": v} for k, v in fields.items()])
+
+    def update_item(self, item: str, **fields) -> None:
+        """Set some of one board item's fields: pane.update_item("lin_9f2", state="Done", category="done")."""
+        self.patch([{"op": "add", "path": pointer("i", item, k), "value": v} for k, v in fields.items()])
+
+    def set_title(self, title: str) -> None:
+        self._notify("pane.title", title=title)
+
+    def close(self, reason: str = "closed") -> None:
+        """Close it from the extension's side: what it showed is gone, say."""
+        if self._ext._drop_pane(self, reason):
+            self._ext.notify("pane.closed", pane=self.id, reason=reason)
+
+    def on_input(self, fn: Callable[[dict], Any]):
+        """fn(event) for each tap, submit, select, scroll_end, resize or board gesture
+        ({kind, block, value} or {kind, item, to}). Change the pane to answer it; raise Refused to
+        turn it down. A pane with no handler refuses every input."""
+        self._input = fn
+        return fn
+
+    def on_context(self, fn: Callable[[dict], Any]):
+        """fn(context) when what the person is looking at changes (pane.context has it too)."""
+        self._on_context.append(fn)
+        return fn
+
+    def on_close(self, fn: Callable[[str], Any]):
+        """fn(reason) once it's closed, by either side: stop what feeds it."""
+        self._on_close.append(fn)
+        return fn
+
+    def _notify(self, method: str, **params) -> None:
+        msg = {"jsonrpc": "2.0", "method": method, "params": {"pane": self.id, **params}}
+        with self._lock:
+            if self.closed is not None:
+                return
+            if self._held is not None:
+                self._held.append(msg)
+                return
+            self._ext._send(msg)
+
+
 class Extension:
     def __init__(self, manifest: str | Path | None = None):
         root = Path(manifest) if manifest else Path(sys.modules["__main__"].__file__).resolve().parents[1]
@@ -83,6 +190,7 @@ class Extension:
         self.manifest = tomllib.loads(root.read_text(encoding="utf-8"))
         self.id = self.manifest["extension"]["id"]
         self.lanes = {c["kind"]: c.get("lane") for c in self.manifest.get("commands", [])}
+        self.pane_formats = {p["id"]: p.get("format") for p in self.manifest.get("panes", [])}
         self.settings: dict = {}
         self.node: dict = {}
         self._handlers: dict[str, Callable[[Job], Any]] = {}
@@ -97,6 +205,9 @@ class Extension:
         self._stop = threading.Event()
         self._calls = itertools.count(1)
         self._answers: dict[str, list] = {}       # our request id -> [Event, result, error]
+        self._openers: dict[str, Callable[[Pane], dict]] = {}
+        self._panes: dict[str, Pane] = {}
+        self._panes_lock = threading.Lock()
 
     # ------------------------------------------------------------ declaring
 
@@ -116,6 +227,23 @@ class Extension:
             self._methods[name] = fn
             return fn
         return register
+
+    def pane(self, open_id: str):
+        """Open one of the manifest's [[panes]]: fn(pane) returns its first content, {"title": …,
+        "blocks": […]} (or "board": {…}, or a page's "path"), and the format comes from the manifest.
+        An error is the node's answer, and the pane doesn't open."""
+        if open_id not in self.pane_formats:
+            raise ValueError(f"{open_id} isn't a pane in extension.toml")
+
+        def register(fn):
+            self._openers[open_id] = fn
+            return fn
+        return register
+
+    def panes(self, open_id: str | None = None) -> list[Pane]:
+        """The panes open now (only one [[panes]] id's, if given), for a task that keeps them current."""
+        with self._panes_lock:
+            return [p for p in self._panes.values() if open_id is None or p.open == open_id]
 
     def on_start(self, fn):
         """Called once, after the node has said hello and given the settings."""
@@ -291,6 +419,110 @@ class Extension:
             if rid is not None:
                 self._send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": str(e)}})
 
+    # ------------------------------------------------------------ panes
+
+    def _pane_message(self, method: str, p: dict, rid) -> None:
+        pid = str(p.get("pane") or "")
+        if method == "pane.open":
+            opener = self._openers.get(str(p.get("open") or ""))
+            with self._panes_lock:
+                if opener is None:
+                    why = f"{p.get('open')} isn't a pane of {self.id}"
+                elif not pid or pid in self._panes:
+                    why = f"pane {pid!r} is already open" if pid else "pane.open has no pane"
+                else:
+                    why = None
+                    pane = self._panes[pid] = Pane(self, pid, p)
+            if why:
+                self._reply_error(rid, why)
+                return
+            threading.Thread(target=self._pane_loop, args=(pane, opener, rid), name=f"pane-{pid}",
+                             daemon=True).start()
+            return
+        with self._panes_lock:
+            pane = self._panes.get(pid)
+        if pane is None:
+            self._reply_error(rid, f"no pane {pid} is open")
+        elif method == "pane.close":
+            self._drop_pane(pane, str(p.get("reason") or "closed"))
+        elif method == "pane.context":
+            pane._q.put(("context", p.get("context") or {}, rid))
+        else:
+            pane._q.put(("input", p.get("event") or {}, rid))
+
+    def _pane_loop(self, pane: Pane, opener: Callable[[Pane], dict], rid) -> None:
+        try:
+            answer = self._opened(pane, opener(pane))
+        except Exception as e:  # noqa: BLE001 - the node's answer says why it didn't open
+            self.log(traceback.format_exc())
+            self._drop_pane(pane, "failed")
+            self._reply_error(rid, str(e) or type(e).__name__)
+            return
+        with pane._lock:                     # the answer first, then what it sent while opening
+            self._send({"jsonrpc": "2.0", "id": rid, "result": answer})
+            held, pane._held = pane._held or [], None
+            for msg in held:
+                self._send(msg)
+        while True:
+            kind, value, rid = pane._q.get()
+            if kind == "close":
+                for fn in pane._on_close:
+                    self._guarded(fn, value)
+                return
+            if kind == "context":
+                pane.context = value
+                for fn in pane._on_context:
+                    self._guarded(fn, value)
+                continue
+            try:
+                if pane._input is None:
+                    raise Refused("this pane takes no input")
+                pane._input(value)
+                result = {"jsonrpc": "2.0", "id": rid, "result": {}}
+            except Refused as e:
+                result = {"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": str(e) or "refused"}}
+            except Exception as e:  # noqa: BLE001 - an input that broke is refused, with why
+                self.log(traceback.format_exc())
+                result = {"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": str(e) or type(e).__name__}}
+            if rid is not None:
+                self._send(result)
+
+    def _opened(self, pane: Pane, answer: Any) -> dict:
+        if not isinstance(answer, dict):
+            raise TypeError(f"the {pane.open} pane's handler must return a dict, not {type(answer).__name__}")
+        answer = {"format": self.pane_formats.get(pane.open), **answer}
+        fmt = answer["format"]
+        need = {"blocks": ("blocks", list, "an array"), "board": ("board", dict, "an object"),
+                "page": ("path", str, "a string")}.get(fmt)
+        if need is None:
+            raise ValueError(f"the {pane.open} pane has no format (blocks, board or page) in extension.toml")
+        if not isinstance(answer.get(need[0]), need[1]):
+            raise TypeError(f"a {fmt} pane opens with its {need[0]}, {need[2]}")
+        return answer
+
+    def _drop_pane(self, pane: Pane, reason: str) -> bool:
+        """It's closed: no more sending, and its on_close handlers run after what's queued. False if
+        it already was."""
+        with pane._lock:
+            if pane.closed is not None:
+                return False
+            pane.closed = reason
+        with self._panes_lock:
+            if self._panes.get(pane.id) is pane:
+                del self._panes[pane.id]
+        pane._q.put(("close", reason, None))
+        return True
+
+    def _guarded(self, fn: Callable, *args) -> None:
+        try:
+            fn(*args)
+        except Exception:  # noqa: BLE001 - one handler mustn't stop the pane
+            self.log(traceback.format_exc())
+
+    def _reply_error(self, rid, message: str) -> None:
+        if rid is not None:
+            self._send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": message}})
+
     def run(self) -> None:
         """Answer the node until it says shutdown or closes stdin."""
         methods = {"initialize": self._initialize, "command.start": self._start, "command.cancel": self._cancel,
@@ -315,6 +547,9 @@ class Extension:
             if method in self._methods:
                 threading.Thread(target=self._answer, args=(self._methods[method], msg.get("params") or {}, rid),
                                  name=f"method-{method}", daemon=True).start()
+                continue
+            if method in ("pane.open", "pane.input", "pane.context", "pane.close"):
+                self._pane_message(method, msg.get("params") or {}, rid)
                 continue
             fn = methods.get(method)
             if fn is None:

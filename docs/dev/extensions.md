@@ -271,6 +271,17 @@ ext.run()
 `ext.event(name, data)` (sent only when it changed) and `ext.secret(name)` (`secret.get`; the host
 refuses names not in `permissions.secrets`, and logs each use) are the rest.
 
+**Panes** ([panes.md](panes.md), MB-341): `@ext.pane(id)` opens one of the manifest's `[[panes]]`.
+The handler gets a `Pane` (`pane.target`, `pane.context`, `pane.viewer`) and returns the first
+content, `{"title": …, "blocks": […]}` (or `"board"`, or a page's `"path"`), and the format comes from
+the manifest. After that, `pane.set(blocks)` or `pane.set(board=…)` sends all of it,
+`pane.patch(ops)` sends RFC 6902 operations by id (`pointer("b", id, field)`), `pane.update(block,
+value=3)` and `pane.update_item(item, state="Done")` set fields, and `pane.set_title` and
+`pane.close(reason)` do what they say. `@pane.on_input` takes each input; raising `Refused("why")`
+turns it down and the app snaps back. `@pane.on_context` and `@pane.on_close` get the rest. A pane's
+open, inputs, context and close run in order on its own thread, and `ext.panes(id)` lists the open
+ones for a periodic task to keep current.
+
 ### An extension in its own repo
 
 **Compiled first** (James, thread 2255 [3563]): a new extension is a Rust binary on the
@@ -295,6 +306,9 @@ with StandInNode(".", settings={"greeting": "Hi"}, secrets={"hello.key": "k"}) a
     done = node.run("hello.greet", {"name": "James"})   # .result, .progress, .outputs, .checkpoints
     node.events["hello.last"]                           # each event's latest data
     node.call("hello.ask", {...})                       # one of its @ext.method requests
+    view = node.open_pane("view", {"url": "…"})         # .format .title .blocks .board .block(id) .item(id)
+    view.input("tap", block="approve")                  # InputRefused if it said no; its patch is in by then
+    view.look_at({"thread": "thr_1"}); view.close()     # also .wait(test), .frames, .problems
 ```
 
 It starts the extension as a node does (its `[run]` command, from its folder, `pointman_extension` on
