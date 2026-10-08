@@ -253,6 +253,20 @@ fn resume_argv(argv: &[String]) -> Option<Vec<String>> {
     a.windows(2).any(|w| w[0] == "--resume" && !w[1].starts_with('-')).then_some(a)
 }
 
+/// The argv for a new session under the same id, where it said `--resume`: a session whose first run never
+/// started (stuck, 8 Oct) was never saved, and resuming it fails every time (patchbay, 5179 [5342]).
+fn fresh_argv(argv: &[String]) -> Option<Vec<String>> {
+    let mut a = argv.to_vec();
+    let i = a.iter().position(|x| x == "--resume")?;
+    a[i] = "--session-id".into();
+    Some(a)
+}
+
+/// Claude Code's answer to a `--resume` of a session it never saved.
+fn no_conversation(said: &str) -> bool {
+    said.contains("No conversation found with session ID")
+}
+
 /// What a run was started with, kept in memory (never on disk: its environment can hold tokens) so it can
 /// carry on on another account. A run a previous node started has none, and fails at a limit as before.
 #[derive(Clone)]
@@ -566,6 +580,7 @@ impl Runs {
             let p = |ext: &str| file(&me.logs, run_id, ext);
             let mut moves = 0u32;
             let mut retried = false;
+            let mut fresh = false;
             let mut told: Option<(String, u64)> = None;
             let ending = loop {
                 let seen = me.part(run_id, &mut keeper, &open, &mut told).await;
@@ -577,10 +592,21 @@ impl Runs {
                 let stopped = stop.load(std::sync::atomic::Ordering::Relaxed);
                 let (status, summary, error, cost) = seen.ending(stopped, &tail.join(" | "));
                 let limits = last_limits(&p("json"));
+                let unsaved = !fresh
+                    && (no_conversation(&tail.join(" | ")) || error.as_deref().is_some_and(no_conversation));
+                if status == "failed" && !stopped && unsaved {
+                    // a resume of a session that was never saved: a new one, under the same id, once
+                    fresh = true;
+                    if let Some(next) = me.start_again(&mut meta, launch.as_ref(), true).await {
+                        keeper = Keeper::Child(next);
+                        open.store(true, std::sync::atomic::Ordering::Relaxed);
+                        continue;
+                    }
+                }
                 if status == "failed" && !stopped && !retried && p("stuck").exists() {
                     // it never started (its keeper stopped it): once more, from the top
                     retried = true;
-                    if let Some(next) = me.start_again(&mut meta, launch.as_ref()).await {
+                    if let Some(next) = me.start_again(&mut meta, launch.as_ref(), false).await {
                         keeper = Keeper::Child(next);
                         open.store(true, std::sync::atomic::Ordering::Relaxed);
                         continue;
@@ -680,10 +706,12 @@ impl Runs {
     /// A run that hit its account's limit: the hooks hear it ended limited, then pick an account again;
     /// on another one the same session carries on there (`--resume`, told why first). None: it can't
     /// (no hooks, no launch kept, nowhere else to go), and it fails as it would have.
-    /// A run whose session never started (stuck at start): its keeper started again, with the same prompt,
-    /// on the account the hooks pick now.
-    async fn start_again(&self, meta: &mut Meta, launch: Option<&Launch>) -> Option<tokio::process::Child> {
+    /// A run whose session never started (stuck at start), or whose `--resume` found nothing to resume
+    /// (`fresh`: a new session under the same id): its keeper started again, with the same prompt, on the
+    /// account the hooks pick now.
+    async fn start_again(&self, meta: &mut Meta, launch: Option<&Launch>, fresh: bool) -> Option<tokio::process::Child> {
         let launch = launch?;
+        let argv = if fresh { fresh_argv(&launch.argv)? } else { launch.argv.clone() };
         let run_id = meta.run_id;
         let hooks = self.hooks.lock().unwrap().clone();
         let got = match hooks {
@@ -700,16 +728,18 @@ impl Runs {
         for ext in ["exit", "stuck"] {
             let _ = std::fs::remove_file(p(ext));
         }
-        let child = match off_runtime(|| {
-            self.spawn_keeper(run_id, &launch.argv, &launch.env, &got.env, &launch.folder)
-        }) {
+        let child = match off_runtime(|| self.spawn_keeper(run_id, &argv, &launch.env, &got.env, &launch.folder)) {
             Ok(c) => c,
             Err(e) => {
                 warn!("run {run_id}: couldn't start it again: {e}");
                 return None;
             }
         };
-        warn!("run {run_id}: its session never started; starting it again");
+        if fresh {
+            warn!("run {run_id}: its session was never saved, so it starts as a new one");
+        } else {
+            warn!("run {run_id}: its session never started; starting it again");
+        }
         if got.account.is_some() {
             meta.account = got.account;
         }

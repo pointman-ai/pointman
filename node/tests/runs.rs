@@ -554,7 +554,7 @@ async fn a_run_that_never_starts_is_stopped_and_started_again() {
             "--agents-dir",
             agents.to_str().unwrap(),
         ],
-        &[("POINTMAN_RUN_START_GRACE", std::path::Path::new("1"))],
+        &[("POINTMAN_RUN_START_GRACE", std::path::Path::new("3"))],
     );
     let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
     let wake = json!({"run_id": 6, "handle": "scene", "thread": 9, "folder": folder.to_string_lossy(),
@@ -573,4 +573,76 @@ async fn a_run_that_never_starts_is_stopped_and_started_again() {
     let log = std::fs::read_to_string(dir.path("runs/run-6.log")).unwrap_or_default();
     assert!(log.contains("stuck at start"), "{log}");
     assert!(dir.path("runs/run-6-stuck.json").exists(), "the stuck start's output is kept beside");
+}
+
+/// Claude Code on a `--resume` of a session it never saved (its first run stuck at start, 8 Oct).
+const STANDIN_NOTHING_TO_RESUME: &str = r#"#!/bin/sh
+here="$(dirname "$0")"
+printf '%s\n' "$@" >> "$here/args"
+for a in "$@"; do
+  if [ "$a" = "--resume" ]; then
+    echo "No conversation found with session ID: 5d86c3e4-2f6a-4b7c-8d9e-0f1a2b3c4d5e" >&2
+    exit 1
+  fi
+done
+while IFS= read -r line; do
+  echo '{"type":"result","is_error":false,"result":"A new session, the same id.","total_cost_usd":0.01}'
+done
+"#;
+
+#[tokio::test]
+async fn a_resume_of_a_session_never_saved_starts_it_afresh() {
+    let dir = Scratch::new("runs-unsaved");
+    let folder = dir.path("scene");
+    std::fs::create_dir_all(&folder).unwrap();
+    let claude = dir.path("bin/claude");
+    std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    std::fs::write(&claude, STANDIN_NOTHING_TO_RESUME).unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let allow = dir.path("node-allow.toml");
+    std::fs::write(
+        &allow,
+        format!("folders = [{:?}]\nclients = [\"claude\"]\n", folder.canonicalize().unwrap().to_string_lossy()),
+    )
+    .unwrap();
+    let agents = dir.path("agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
+    let claude_json = dir.path("claude.json");
+    std::fs::write(&claude_json, "{}").unwrap();
+
+    let mut core = Mock::start(Opts::default()).await;
+    let _node = Node::start(
+        &dir,
+        &core.url(),
+        TOKEN,
+        &[
+            "--kinds",
+            "agent.wake,agent.prompt,agent.stop,agent.run",
+            "--allow-file",
+            allow.to_str().unwrap(),
+            "--claude-bin",
+            claude.to_str().unwrap(),
+            "--claude-json",
+            claude_json.to_str().unwrap(),
+            "--agents-dir",
+            agents.to_str().unwrap(),
+        ],
+    );
+    let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
+    let wake = json!({"run_id": 7, "handle": "scene", "thread": 9, "folder": folder.to_string_lossy(),
+                      "client": "claude", "mcp": "board", "permission_mode": "auto",
+                      "session": {"id": "5d86c3e4-2f6a-4b7c-8d9e-0f1a2b3c4d5e", "how": "resume"},
+                      "prompt": "You are @scene. Carry on.", "resident": false});
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 91, "kind": "agent.wake", "params": wake, "machine": null})))
+        .unwrap();
+    let end =
+        core.call(30.0, |f| f["path"] == "/v1/node/runs/7" && body_of(f)["status"].is_string()).await.expect("its end");
+    assert_eq!(body_of(&end)["status"], "done", "{end}");
+    assert_eq!(body_of(&end)["summary"], "A new session, the same id.");
+    let args = std::fs::read_to_string(claude.parent().unwrap().join("args")).unwrap();
+    let args: Vec<&str> = args.lines().collect();
+    let resumes = args.windows(2).filter(|w| w[0] == "--resume").count();
+    let fresh = args.windows(2).filter(|w| w[0] == "--session-id" && w[1] == "5d86c3e4-2f6a-4b7c-8d9e-0f1a2b3c4d5e");
+    assert_eq!((resumes, fresh.count()), (1, 1), "{args:?}");
 }
