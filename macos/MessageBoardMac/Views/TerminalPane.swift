@@ -28,11 +28,15 @@ struct TerminalPane: View {
                 }
             }
             ZStack {
-                MacTerminalCanvas(session: session)
+                if let app = session.outsideApp, session.isOpen {
+                    OutsideTerminalPlaceholder(session: session, app: app)        // P9: it's in your own app
+                } else {
+                    MacTerminalCanvas(session: session)
+                }
                 overlay
             }
             .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-            keysBar
+            if session.outsideApp == nil { keysBar }
         }
         .padding(Space.m)
     }
@@ -40,11 +44,7 @@ struct TerminalPane: View {
     @ViewBuilder private var overlay: some View {
         switch session.phase {
         case .connecting, .opening:
-            VStack(spacing: Space.s) {
-                ProgressView().controlSize(.small)
-                Text(session.phase == .connecting ? "Connecting to the board…" : "Opening on \(session.target.machine)…")
-                    .font(.callout).foregroundStyle(.white.opacity(0.8))
-            }
+            if session.outsideApp == nil { connecting }             // your own app's placeholder says it itself
         case .closed(let why):
             VStack(spacing: Space.m) {
                 Image(systemName: "apple.terminal").font(.largeTitle).foregroundStyle(.white.opacity(0.6))
@@ -63,6 +63,14 @@ struct TerminalPane: View {
             .background(.black.opacity(0.55))
         case .live:
             EmptyView()
+        }
+    }
+
+    private var connecting: some View {
+        VStack(spacing: Space.s) {
+            ProgressView().controlSize(.small)
+            Text(session.phase == .connecting ? "Connecting to the board…" : "Opening on \(session.target.machine)…")
+                .font(.callout).foregroundStyle(.white.opacity(0.8))
         }
     }
 
@@ -270,5 +278,34 @@ struct MacTerminalBanner: View {
                 .padding(.horizontal, Space.m).padding(.vertical, Space.xs)
                 .transition(.move(edge: .top).combined(with: .opacity))
         }
+    }
+}
+
+/// A terminal open in your own terminal app (P9): this pane keeps its place and says where it is;
+/// "In Ghostty ↗" brings that window forward, and Close closes both.
+private struct OutsideTerminalPlaceholder: View {
+    let session: TerminalSession
+    let app: String
+
+    private var terminalApp: TerminalApp? { TerminalApp.allCases.first { $0.name == app } }
+
+    var body: some View {
+        VStack(spacing: Space.m) {
+            Image(systemName: "macwindow.on.rectangle").font(.largeTitle).foregroundStyle(.white.opacity(0.7))
+            Text(session.outsideLinked ? session.target.title : "Opening \(app)…")
+                .font(.callout).foregroundStyle(.white.opacity(0.85))
+                .multilineTextAlignment(.center)
+            HStack(spacing: Space.m) {
+                Button { terminalApp?.bringForward() } label: { Label("In \(app)", systemImage: "arrow.up.forward.app") }
+                    .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
+                    .disabled(!session.outsideLinked)
+                    .accessibilityIdentifier("terminal-outside")
+                Button("Close") { session.close() }
+            }
+        }
+        .padding(Space.xl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black.opacity(0.9))
+        .animation(.smooth(duration: 0.25), value: session.outsideLinked)
     }
 }

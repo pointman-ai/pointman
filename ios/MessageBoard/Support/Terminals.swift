@@ -317,6 +317,13 @@ enum TermFrame {
     }
 }
 
+/// Where a terminal's frames go when it's open in your own terminal app: the app's end of
+/// `pointman attach`'s socket (the Mac's AttachRelay), or a test's fake.
+protocol OutsideLink: AnyObject {
+    func send(_ frame: [String: Any])
+    func close()
+}
+
 /// The stream as a terminal uses it: a WebSocket to `/v1/stream` with the app's token, `hello` as an
 /// app, then JSON frames both ways. Events also come on it; the terminal leaves them be. `send`
 /// queues: frames leave in the order they're sent, which the seq each side checks depends on.
@@ -475,6 +482,18 @@ final class TerminalSession: Identifiable {
     /// resize, close) go sealed inside them, where core can't forge them (thread 2800 [4007], [4047])
     let signed: Bool
 
+    /// Opened for your own terminal app (docs/dev/panes.md, "Terminals: built in, or your own"; pm-cli
+    /// and loupe, thread 5179 [5194]/[5206]): its name ("Ghostty"). The app then only relays: the node's
+    /// frames go unopened to `pointman attach` there (kept here until it connects), and attach's go to
+    /// the stream as they come. attach holds the key and does the sealing; core and the node don't change.
+    var outsideApp: String?
+    /// attach is connected
+    private(set) var outsideLinked = false
+    @ObservationIgnored private var outside: OutsideLink?
+    @ObservationIgnored private var forOutside: [[String: Any]] = []
+    /// the highest seq attach sent: the app's own close for it goes after
+    @ObservationIgnored private var outsideSeq: UInt64?
+
     init(_ target: TerminalTarget, cipher: TermCipher = TermCipher(), signed: Bool = false) {
         self.target = target
         self.cipher = cipher
@@ -571,6 +590,11 @@ final class TerminalSession: Identifiable {
     /// Closes it from the app: the node and core hear, then the stream goes.
     func close() {
         guard phase.isOpen else { return }
+        if outsideApp != nil {                           // attach sealed with the counts after ours
+            if let last = outsideSeq { sendSeq = max(sendSeq, last + 1) }
+            outside?.close()
+            outside = nil
+        }
         if let id = terminalID, let socket {
             if signed, isLive { control("close", ["reason": "app"]) }          // the node's, sealed
             socket.send(TermFrame.control(id, "close", ["reason": "app"]))    // and core's, so it records it
@@ -650,6 +674,10 @@ final class TerminalSession: Identifiable {
 
     private func take(_ frame: [String: Any]) async {
         guard phase.isOpen else { return }
+        if outsideApp != nil {
+            relay(frame)
+            return
+        }
         if frame["t"] as? String == "term" {
             guard let seq = TermFrame.seq(frame), let data = frame["data"] as? String else { return }
             guard seq == lastSeq.map({ $0 + 1 }) ?? 0 else {         // exactly the next, from 0 (thread 2800 [3951])
@@ -692,7 +720,7 @@ final class TerminalSession: Identifiable {
                 while !Task.isCancelled {
                     try? await Task.sleep(for: Self.beat)
                     guard let self, !Task.isCancelled else { return }
-                    if self.onScreen { self.seal(Data()) }
+                    if self.onScreen, self.outsideApp == nil { self.seal(Data()) }
                 }
             }
         }
@@ -717,6 +745,74 @@ final class TerminalSession: Identifiable {
         } else {
             socket?.send(TermFrame.control(id, op, fields))
         }
+    }
+
+    // MARK: - your own terminal app
+
+    /// A frame from the node, for attach: as it came, or kept until attach connects.
+    private func relay(_ frame: [String: Any]) {
+        let op = frame["op"] as? String
+        if frame["t"] as? String == "term" || op == "opened" { if phase != .live { opened(nil) } }
+        if let outside { outside.send(frame) } else if forOutside.count < 4096 { forOutside.append(frame) }
+        if frame["t"] as? String == "term_ctl", op == "closed" || op == "close" {
+            let reason: String? = TermFrame.field(frame, "reason")
+            socket?.close()
+            outside?.close()
+            finish(TermFrame.reason(reason))
+        }
+    }
+
+    /// The line attach gets first: the terminal, its key, and where the counts are.
+    func handoff(cols: Int = 120, rows: Int = 40) -> [String: Any]? {
+        guard let id = terminalID else { return nil }
+        return ["v": 1, "terminal": id, "key": cipher.raw.base64EncodedString(), "signed": signed,
+                "seq_up": sendSeq, "cols": cols, "rows": rows]
+    }
+
+    /// attach connected: it gets the key line, then what the node sent so far, then the rest live.
+    func link(_ outside: OutsideLink, cols: Int = 120, rows: Int = 40) {
+        guard phase.isOpen, outsideApp != nil, let first = handoff(cols: cols, rows: rows) else {
+            outside.close()
+            return
+        }
+        self.outside = outside
+        outsideLinked = true
+        outside.send(first)
+        let waiting = forOutside
+        forOutside = []
+        waiting.forEach(outside.send)
+    }
+
+    /// A frame from attach, for the node through core: this terminal's only, `term` and `term_ctl`.
+    func fromOutside(_ frame: [String: Any]) {
+        guard phase.isOpen, outside != nil, let id = terminalID, frame["id"] as? String == id else { return }
+        switch frame["t"] as? String {
+        case "term":
+            if let seq = TermFrame.seq(frame) { outsideSeq = max(outsideSeq ?? seq, seq) }
+            socket?.send(frame)
+        case "term_ctl":
+            socket?.send(frame)
+            if frame["op"] as? String == "close" { outside?.close(); finish("Closed in \(outsideApp ?? "your terminal").") }
+        default:
+            break
+        }
+    }
+
+    /// attach went (its window closed, or it quit): the terminal closes too, sealed after attach's last
+    /// frame for a signed one, so the node takes it.
+    func outsideGone() {
+        guard phase.isOpen else { return }
+        outside = nil
+        outsideLinked = false
+        if let id = terminalID, let socket {
+            if signed, isLive {
+                sendSeq = (outsideSeq.map { $0 + 1 }) ?? sendSeq
+                control("close", ["reason": "app"])
+            }
+            socket.send(TermFrame.control(id, "close", ["reason": "app"]))
+            Task { try? await Task.sleep(for: .milliseconds(300)); socket.close() }
+        }
+        finish("Closed in \(outsideApp ?? "your terminal").")
     }
 
     private func finish(_ why: String) {
@@ -761,6 +857,10 @@ extension AppModel {
             let context = try await TerminalGate.unlock(target.unlockReason)
             let signing = DeviceKey.available
             let session = TerminalSession(target, signed: signing)
+            #if os(macOS)
+            let outside = TerminalApp.chosen                   // Settings › Terminals: your own app, relayed (P9)
+            if outside != .pointman { session.outsideApp = outside.name }
+            #endif
             let sealed = try session.sealedKey(to: key)
             let openID = signing ? TerminalSigning.openID() : nil
             let signature = try openID.map {
@@ -780,6 +880,7 @@ extension AppModel {
             let app = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
             #else
             let app = "Mac"
+            if outside != .pointman { Task { await relayOutside(session, to: outside) } }
             #endif
             await session.start(socket: { try await StreamSocket.connect(api, app: app) },
                                 open: { try await v1.openTerminal($0, in: ws) },

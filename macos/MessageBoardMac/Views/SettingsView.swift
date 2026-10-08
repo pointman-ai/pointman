@@ -43,6 +43,7 @@ struct SettingsView: View {
             SignedInAppsSection()
             ThisDeviceSection()                // MB-271: what signs shells, keys and answers
             ExtensionsSection()
+            TerminalAppSection()               // P9: terminals in Pointman or your own app
             PanesSection()                     // MB-345: may agents arrange your panes
             VaultSection()
             Section("Notifications") {
