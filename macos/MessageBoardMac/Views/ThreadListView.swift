@@ -386,6 +386,12 @@ struct MachinesListView: View {
                         MachinePartsList(machine: m.machine)
                     }
                     .font(.callout)
+                    if model.canOpenTerminals {
+                        DisclosureGroup("Permissions") {          // MB-337: its settings.json rules, owners only
+                            MachinePermissionsList(machine: m.machine)
+                        }
+                        .font(.callout)
+                    }
                 }
             }
             NewAgentsSection { nav.show(thread: $0) }

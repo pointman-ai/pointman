@@ -1128,6 +1128,10 @@
       "$ref": "#/components/schemas/MoveOut",
       "description": "item.moved: the move"
      },
+     "permission": {
+      "$ref": "#/components/schemas/Permission",
+      "description": "permission.updated: the request as it is now (also in `post`)"
+     },
      "post": {
       "$ref": "#/components/schemas/PostOut"
      },
@@ -1170,7 +1174,7 @@
       "type": "string"
      },
      "type": {
-      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone)",
+      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined)",
       "examples": [
        "post.created"
       ],
@@ -3823,6 +3827,66 @@
     "title": "NewPairing",
     "type": "object"
    },
+   "NewPermission": {
+    "description": "A permission rule for a machine's ~/.claude/settings.json: a card in the thread for its owners.",
+    "properties": {
+     "list": {
+      "description": "which list in the settings file, by its full name",
+      "enum": [
+       "permissions.allow",
+       "permissions.ask",
+       "permissions.deny",
+       "autoMode.allow",
+       "autoMode.environment"
+      ],
+      "title": "List",
+      "type": "string"
+     },
+     "machine": {
+      "description": "whose settings: default, where the agent asking runs (a person names one)",
+      "maxLength": 64,
+      "title": "Machine",
+      "type": "string"
+     },
+     "rule": {
+      "description": "a Claude Code permission rule; an autoMode list's in words",
+      "examples": [
+       "Bash(gh pr merge:*)"
+      ],
+      "maxLength": 1000,
+      "minLength": 1,
+      "title": "Rule",
+      "type": "string"
+     },
+     "thread": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ],
+      "description": "the thread the card goes in: its number, or thr_\u2026",
+      "title": "Thread"
+     },
+     "why": {
+      "description": "what it's for, in a line",
+      "maxLength": 2000,
+      "minLength": 1,
+      "title": "Why",
+      "type": "string"
+     }
+    },
+    "required": [
+     "rule",
+     "list",
+     "why",
+     "thread"
+    ],
+    "title": "NewPermission",
+    "type": "object"
+   },
    "NewPost": {
     "properties": {
      "files": {
@@ -4714,6 +4778,133 @@
     "title": "PairingOut",
     "type": "object"
    },
+   "Permission": {
+    "description": "A permission rule asked for in a machine's ~/.claude/settings.json (permissions.py,\ndocs/dev/permissions.md; MB-335): an owner approves it signed by their device (POST\n\u2026/permissions/{id}/approve), and the machine's node adds it.",
+    "properties": {
+     "asked_by": {
+      "description": "who asked (handle)",
+      "title": "Asked By",
+      "type": "string"
+     },
+     "decided_by": {
+      "description": "who approved or declined it (handle)",
+      "title": "Decided By",
+      "type": "string"
+     },
+     "device": {
+      "description": "the device that signed the approval (its fingerprint)",
+      "title": "Device",
+      "type": "string"
+     },
+     "file": {
+      "examples": [
+       "~/.claude/settings.json"
+      ],
+      "title": "File",
+      "type": "string"
+     },
+     "id": {
+      "description": "a signed approval names it as `request`",
+      "examples": [
+       "perm_12"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "list": {
+      "description": "permissions.allow | permissions.ask | permissions.deny | autoMode.allow | autoMode.environment",
+      "examples": [
+       "permissions.allow"
+      ],
+      "title": "List",
+      "type": "string"
+     },
+     "machine": {
+      "description": "whose settings file: a signed approval names it",
+      "title": "Machine",
+      "type": "string"
+     },
+     "result": {
+      "description": "what the node said: added, or why it couldn't",
+      "title": "Result",
+      "type": "string"
+     },
+     "rule": {
+      "examples": [
+       "Edit(//**/ios/MessageBoard/Support/DeviceKey.swift)"
+      ],
+      "title": "Rule",
+      "type": "string"
+     },
+     "state": {
+      "description": "open | approved (its node is adding it) | added | failed | declined",
+      "title": "State",
+      "type": "string"
+     },
+     "why": {
+      "title": "Why",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "rule",
+     "list",
+     "machine",
+     "file",
+     "why",
+     "state"
+    ],
+    "title": "Permission",
+    "type": "object"
+   },
+   "PermissionApproval": {
+    "properties": {
+     "signed": {
+      "$ref": "#/components/schemas/Signed",
+      "description": "op \"permission.add\", request, rule, list, machine and file, as on the card"
+     }
+    },
+    "required": [
+     "signed"
+    ],
+    "title": "PermissionApproval",
+    "type": "object"
+   },
+   "PermissionLists": {
+    "description": "The rules in a machine's ~/.claude/settings.json, as its node read them just now: only these five\nlists, never anything else in the file.",
+    "properties": {
+     "file": {
+      "examples": [
+       "~/.claude/settings.json"
+      ],
+      "title": "File",
+      "type": "string"
+     },
+     "lists": {
+      "additionalProperties": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "description": "permissions.allow, permissions.ask, permissions.deny, autoMode.allow and autoMode.environment: always all five",
+      "title": "Lists",
+      "type": "object"
+     },
+     "machine": {
+      "title": "Machine",
+      "type": "string"
+     }
+    },
+    "required": [
+     "machine",
+     "file",
+     "lists"
+    ],
+    "title": "PermissionLists",
+    "type": "object"
+   },
    "PinOut": {
     "properties": {
      "pinned_at": {
@@ -4839,6 +5030,10 @@
       },
       "title": "Mentions",
       "type": "array"
+     },
+     "permission": {
+      "$ref": "#/components/schemas/Permission",
+      "description": "a permission rule asked for in a machine's settings (kind permission): the apps draw it as a card an owner approves, signed"
      },
      "question": {
       "$ref": "#/components/schemas/QuestionOut",
@@ -12480,6 +12675,63 @@
     ]
    }
   },
+  "/workspaces/{ws}/machines/{machine}/permissions": {
+   "get": {
+    "description": "The rules in a machine's ~/.claude/settings.json: its node reads the five lists now (never anything\nelse in the file). Owners only, through an app. 409 while its node isn't on the stream taking it.",
+    "operationId": "listPermissions",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "machine",
+      "required": true,
+      "schema": {
+       "title": "Machine",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PermissionLists"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Permissions",
+    "tags": [
+     "permissions"
+    ]
+   }
+  },
   "/workspaces/{ws}/machines/{machine}/reject": {
    "post": {
     "description": "Refuse a machine's key: nothing is sealed to it. Owners and admins; audited.",
@@ -13163,6 +13415,245 @@
     "summary": "Edit Note",
     "tags": [
      "files"
+    ]
+   }
+  },
+  "/workspaces/{ws}/permissions": {
+   "post": {
+    "description": "Ask for a permission rule in a machine's ~/.claude/settings.json: a card by you in the thread,\nmentioning the workspace's owners. Nothing changes until one approves it. An agent's machine is where it\nruns, unless it names one; a person names one. The same rule asked again while it's open is that\ncard (200).",
+    "operationId": "requestPermission",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewPermission"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Permission"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Request Permission",
+    "tags": [
+     "permissions"
+    ]
+   }
+  },
+  "/workspaces/{ws}/permissions/{perm}": {
+   "get": {
+    "description": "A permission request as it is now (the same as its card's `permission`).",
+    "operationId": "getPermission",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "perm",
+      "required": true,
+      "schema": {
+       "title": "Perm",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Permission"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Permission",
+    "tags": [
+     "permissions"
+    ]
+   }
+  },
+  "/workspaces/{ws}/permissions/{perm}/approve": {
+   "post": {
+    "description": "Approve it, signed by your device: its machine's node is sent `permission.add` with the signature,\nchecks it against the devices pinned there, and adds the rule. Owners only, through a device's app;\naudited. 409 once it isn't open, or while the machine's node isn't on the stream taking it.",
+    "operationId": "approvePermission",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "perm",
+      "required": true,
+      "schema": {
+       "title": "Perm",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PermissionApproval"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Permission"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Approve Permission",
+    "tags": [
+     "permissions"
+    ]
+   }
+  },
+  "/workspaces/{ws}/permissions/{perm}/decline": {
+   "post": {
+    "description": "Not now: it's declined, and your reply in the thread tells whoever asked. Owners only, unsigned;\naudited. 409 once it isn't open.",
+    "operationId": "declinePermission",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "perm",
+      "required": true,
+      "schema": {
+       "title": "Perm",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Permission"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Decline Permission",
+    "tags": [
+     "permissions"
     ]
    }
   },

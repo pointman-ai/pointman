@@ -501,9 +501,10 @@ final class AppModel {
                 if threadPresent[thread] != here { threadPresent[thread] = here }
             case "thread.created", "post.created":
                 threadRevs[thread] = e.cursor
-            case "post.edited", "reaction.changed", "question.updated":   // a session's question card follows its pane
+            case "post.edited", "reaction.changed", "question.updated", "permission.updated":   // cards follow their pane, or their node
                 guard let post = e.post, var m = V1Models.message(post) else { break }
                 if let q = e.question { m.question = V1Models.question(q) }
+                if let p = e.permission { m.permission = V1Models.permission(p) }
                 var list = edited[thread] ?? []
                 list.removeAll { $0.id == m.id }
                 list.append(m)
@@ -548,7 +549,7 @@ final class AppModel {
             }
         }
         if ask { reloadBoardSoon() }
-        else if told || events.contains(where: { $0._type == "question.updated" }) { needsYouSoon() }
+        else if told || events.contains(where: { $0._type == "question.updated" || $0._type == "permission.updated" }) { needsYouSoon() }
     }
 
     /// Something you did may have moved the badges (read a thread, came back to the front): when core's

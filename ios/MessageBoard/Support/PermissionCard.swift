@@ -1,0 +1,243 @@
+import SwiftUI
+
+// A permission rule asked for in ~/.claude/settings.json, as a card (MB-336; docs/dev/permissions.md,
+// James in thread 4841 [5113]). An agent (or `pointman permissions request`) names one rule; core
+// posts it with `permission` on the post. Approve signs `permission.add` with this device's key, as a
+// terminal's open is signed, and core hands the signature to the machine's node unchanged, which checks
+// it against the devices pinned there before it writes the rule. Not now declines it, unsigned. The card
+// follows `permission.updated`: approved, then added (or failed, with the node's message), or declined.
+// Owners decide (core refuses anyone else). Shared with the Mac (SwiftUI only).
+
+/// `permission` on a post: the rule, where it goes, who asked and why, and how it stands.
+struct PermissionRequest: Codable, Hashable {
+    let id: String                   // perm_12
+    let rule: String
+    let list: String                 // permissions.allow | permissions.ask | permissions.deny | autoMode.allow | autoMode.environment
+    let machine: String
+    let file: String                 // ~/.claude/settings.json
+    var why: String? = nil
+    var askedBy: String? = nil       // a handle
+    var state: String                // open | approved | added | failed | declined
+    var decidedBy: String? = nil     // a handle
+    var device: String? = nil        // the fingerprint that signed it
+    var result: String? = nil        // the node's message
+
+    var isOpen: Bool { state == "open" }
+    /// approved and on its way to the node
+    var isAdding: Bool { state == "approved" }
+    var isAdded: Bool { state == "added" }
+    var isFailed: Bool { state == "failed" }
+    var isDeclined: Bool { state == "declined" }
+
+    /// "Allow", "Ask first", "Deny"…: what the rule will do, said plainly
+    var listName: String {
+        switch list {
+        case "permissions.allow": return "Allow"
+        case "permissions.ask": return "Ask first"
+        case "permissions.deny": return "Deny"
+        case "autoMode.allow": return "Auto mode: allow"
+        case "autoMode.environment": return "Auto mode: trusted"
+        default: return list
+        }
+    }
+}
+
+enum PermissionSigning {
+    /// What Approve signs (permissions.md, "What's signed"): the card's request, rule, list and file,
+    /// with the workspace, machine, time and a fresh nonce SignedPayload adds.
+    static func addPayload(_ p: PermissionRequest, ws: String, now: Date = Date(),
+                           nonce: String = SignedPayload.nonce()) throws -> String {
+        try SignedPayload.make(ws: ws, machine: p.machine,
+                               ["op": "permission.add", "request": p.id, "rule": p.rule, "list": p.list, "file": p.file],
+                               now: now, nonce: nonce)
+    }
+}
+
+struct PermissionCard: View {
+    @Environment(AppModel.self) private var model
+    let message: Message
+    let permission: PermissionRequest
+    /// the card as core answered the tap, before the event or the thread's reload has it
+    @State private var answered: PermissionRequest?
+    @State private var sending: Bool = false
+    @State private var late: String?
+
+    /// the newest of what came with the post and what the tap's answer said: a card only moves on
+    private var p: PermissionRequest {
+        guard let answered else { return permission }
+        return Self.rank(answered) >= Self.rank(permission) ? answered : permission
+    }
+
+    static func rank(_ p: PermissionRequest) -> Int {
+        switch p.state { case "open": return 0; case "approved": return 1; default: return 2 }
+    }
+
+    var body: some View {
+        let canDecide = p.isOpen && model.canOpenTerminals
+        VStack(alignment: .leading, spacing: 6) {
+            header(canDecide: canDecide)
+            Text(p.rule)
+                .font(.callout.monospaced())
+                .foregroundStyle(p.isOpen || p.isAdding ? .primary : .secondary)
+                .lineLimit(6)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8).padding(.vertical, 6)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+                .accessibilityIdentifier("permission-rule")
+            Text("\(p.listName) · \(p.file) on \(p.machine)")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let why = p.why, !why.isEmpty {
+                Text(why).font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+            if p.isFailed, let result = p.result, !result.isEmpty {
+                Text(result).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            if let late {
+                Text(late).font(.caption).foregroundStyle(.secondary)
+            }
+            if canDecide { buttons }
+        }
+        .padding(10)
+        .frame(maxWidth: 520, alignment: .leading)
+        .statusCard(tone, quiet: !(p.isOpen || p.isAdding))
+        .animation(.easeInOut(duration: 0.2), value: p)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("permission-card")
+        .task(id: p.state) { if p.isAdding { await follow() } }
+    }
+
+    private var tone: Color { p.isOpen || p.isAdding ? Tone.warm : p.isAdded ? Tone.done : Color.primary }
+
+    @ViewBuilder
+    private func header(canDecide: Bool) -> some View {
+        Group {
+            if p.isAdded {
+                Label("\(who) approved it: added on \(p.machine)", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(Tone.done)
+            } else if p.isAdding {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("\(who) approved it: adding on \(p.machine)…")
+                }
+                .foregroundStyle(Tone.warm)
+            } else if p.isFailed {
+                Label("\(who) approved it, but \(p.machine) couldn't add it", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary)
+            } else if p.isDeclined {
+                Label("\(who) said not now", systemImage: "xmark.circle").foregroundStyle(.secondary)
+            } else if canDecide {
+                Label("\(asker) asks for a permission rule", systemImage: "lock.shield").foregroundStyle(Tone.warm)
+            } else {
+                Label("Waiting on a workspace owner", systemImage: "hourglass").foregroundStyle(.secondary)
+            }
+        }
+        .font(.caption.weight(.semibold))
+    }
+
+    /// "You", "@james", "Someone"
+    private var who: String {
+        guard let by = p.decidedBy else { return "Someone" }
+        return by == model.me?.handle ? "You" : "@\(by)"
+    }
+
+    private var asker: String { (p.askedBy ?? message.author?.handle).map { "@\($0)" } ?? "An agent" }
+
+    /// Approve (signed, behind Touch ID or Face ID) and Not now. A device with no key can't sign, so it
+    /// says where to approve instead of offering a button that can't work.
+    @ViewBuilder
+    private var buttons: some View {
+        if DeviceKey.available {
+            HStack(spacing: Space.m) {
+                Button { Task { await approve() } } label: {
+                    HStack(spacing: 6) {
+                        if sending { ProgressView().controlSize(.small) }
+                        Text("Approve")
+                    }
+                    #if os(iOS)
+                    .frame(minHeight: 32)
+                    #endif
+                }
+                .buttonStyle(.borderedProminent).tint(Tone.warm)
+                .disabled(sending)
+                .accessibilityHint("Signs it with this device's key. Asks for \(TerminalGate.name) first")
+                .accessibilityIdentifier("permission-approve")
+                Button("Not now") { Task { await decline() } }
+                    .buttonStyle(.bordered)
+                    .disabled(sending)
+                    .accessibilityIdentifier("permission-decline")
+            }
+            #if os(iOS)
+            .controlSize(.large)
+            #endif
+            .clickable()
+            .padding(.top, 2)
+        } else {
+            Text("This device has no key to sign with: approve it from a paired iPhone, iPad or Mac.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func approve() async {
+        guard let api = model.api, !sending else { return }
+        sending = true
+        defer { sending = false }
+        let v1 = BoardV1(api)
+        do {
+            guard let ws = try await model.workspaceID(v1) else { return }
+            // signed by this device (as a terminal's open), so the node writes it for a device pinned there
+            let context = try await TerminalGate.unlock("Add \(p.listName.lowercased()) rule on \(p.machine): \(p.rule)")
+            let signed = try TerminalSigning.sign(try PermissionSigning.addPayload(p, ws: ws), context: context)
+            answered = try await v1.approvePermission(p.id, signed: signed, in: ws)
+            late = nil
+        } catch is CancellationError {
+            return                                               // Touch ID cancelled: nothing sent
+        } catch let e as BoardV1.Failure where e.status == 409 {
+            await settled(v1)
+        } catch {
+            model.notice = "Couldn't approve it: \(LoadFailure(error).message)"
+        }
+    }
+
+    private func decline() async {
+        guard let api = model.api, !sending else { return }
+        sending = true
+        defer { sending = false }
+        let v1 = BoardV1(api)
+        do {
+            guard let ws = try await model.workspaceID(v1) else { return }
+            answered = try await v1.declinePermission(p.id, in: ws)
+            late = nil
+        } catch let e as BoardV1.Failure where e.status == 409 {
+            await settled(v1)
+        } catch {
+            model.notice = "Couldn't decline it: \(LoadFailure(error).message)"
+        }
+    }
+
+    /// 409: decided by someone else before the tap, or its machine's node isn't taking it: show what it is now.
+    private func settled(_ v1: BoardV1) async {
+        guard let ws = try? await model.workspaceID(v1), let now = try? await v1.permission(p.id, in: ws) else {
+            late = "\(p.machine) isn't taking permission rules right now."
+            return
+        }
+        answered = now
+        late = now.isOpen ? "\(p.machine) isn't taking permission rules right now." : "It was already decided before your tap."
+    }
+
+    /// Approved: the node adds it at once, and `permission.updated` says so. Ask a few times as well, in
+    /// case the event doesn't reach this app (a backgrounded phone).
+    private func follow() async {
+        guard let api = model.api else { return }
+        let v1 = BoardV1(api)
+        for wait in [1, 2, 3, 5, 8] {
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled, p.isAdding else { return }
+            if let ws = try? await model.workspaceID(v1), let now = try? await v1.permission(p.id, in: ws), !now.isAdding {
+                answered = now
+                return
+            }
+        }
+    }
+}
