@@ -4,8 +4,8 @@ import SwiftUI
 // Where terminals open (P9, MB-346; docs/dev/panes.md, "Terminals: built in, or your own"; James, in
 // review): in Pointman's own pane, or in the terminal app you already use, beside Pointman and linked
 // to it. The app opens the terminal as always and relays it (AttachRelay); the chosen app runs
-// `pointman attach --socket <path>` through a login, interactive zsh, so the user's own PATH finds
-// `pointman` (pm-cli, thread 5179 [5215]: `~/.local/bin` is added in ~/.zshrc). The key never goes on
+// `pointman-node attach --socket <path>` (else `pointman attach`) through a login, interactive zsh, so
+// the user's own PATH finds it (pm-cli, thread 5179 [5215]: `~/.local/bin` is added in ~/.zshrc). The key never goes on
 // a command line: attach gets it over the socket.
 
 enum TerminalApp: String, CaseIterable, Identifiable {
@@ -50,7 +50,8 @@ enum TerminalApp: String, CaseIterable, Identifiable {
     /// quoted. Nothing secret is in it.
     static func attachLine(socket: String) -> String {
         let quoted = "'" + socket.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        return #"exec "${commands[pointman]:-$HOME/.local/bin/pointman}" attach --socket "# + quoted
+        // the Rust node's binary has attach today (c9495df); `pointman` hands on to it once it's the Rust CLI
+        return #"exec "${commands[pointman-node]:-${commands[pointman]:-$HOME/.local/bin/pointman}}" attach --socket "# + quoted
     }
 
     /// How it starts attach: its own arguments (Ghostty, WezTerm, kitty: a new instance running the

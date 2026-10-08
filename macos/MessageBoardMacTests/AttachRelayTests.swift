@@ -151,8 +151,8 @@ final class AttachRelayTests: XCTestCase {
     func testTheLaunchLines() {
         let sock = "/Users/x/Library/Containers/ai.aurelio.messageboard.mac/Data/tmp/pm-ab12cd34/a"
         XCTAssertEqual(TerminalApp.attachLine(socket: sock),
-                       #"exec "${commands[pointman]:-$HOME/.local/bin/pointman}" attach --socket '"# + sock + "'")
-        XCTAssertEqual(TerminalApp.attachLine(socket: "/tmp/it's"), #"exec "${commands[pointman]:-$HOME/.local/bin/pointman}" attach --socket '/tmp/it'\''s'"#)
+                       #"exec "${commands[pointman-node]:-${commands[pointman]:-$HOME/.local/bin/pointman}}" attach --socket '"# + sock + "'")
+        XCTAssertEqual(TerminalApp.attachLine(socket: "/tmp/it's"), #"exec "${commands[pointman-node]:-${commands[pointman]:-$HOME/.local/bin/pointman}}" attach --socket '/tmp/it'\''s'"#)
         guard case .arguments(let g)? = TerminalApp.ghostty.launch(socket: sock) else { return XCTFail("ghostty") }
         XCTAssertEqual(Array(g.prefix(3)), ["-e", "/bin/zsh", "-lic"])
         guard case .commandFile(let script)? = TerminalApp.terminal.launch(socket: sock) else { return XCTFail("terminal") }
