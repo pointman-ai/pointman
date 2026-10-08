@@ -618,8 +618,8 @@ pub fn behavior_parts(
     machine: &str,
     missing: &BTreeMap<String, Vec<String>>,
 ) -> Vec<Part> {
-    let allowed = Allow::load(&allow_file).map(|a| a.extensions).unwrap_or_default();
-    let mut ids: Vec<String> = std::fs::read_dir(&extensions_dir)
+    let allowed = Allow::load(allow_file).map(|a| a.extensions).unwrap_or_default();
+    let mut ids: Vec<String> = std::fs::read_dir(extensions_dir)
         .into_iter()
         .flatten()
         .flatten()
@@ -630,7 +630,7 @@ pub fn behavior_parts(
     ids.sort();
     let (mut out, mut have) = (vec![], BTreeSet::new());
     for id in ids {
-        let Some(root) = crate::behaviors::find(&extensions_dir, &id) else { continue };
+        let Some(root) = crate::behaviors::find(extensions_dir, &id) else { continue };
         let Ok(m) = crate::extensions::manifest::Manifest::load(&root) else { continue };
         if m.behavior.is_none() || m.id() != id {
             continue;

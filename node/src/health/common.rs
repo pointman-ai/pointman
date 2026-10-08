@@ -192,10 +192,16 @@ pub fn argv(path: &Path, rest: &[&str]) -> Vec<String> {
 /// A JSON GET (200's body, else None): the web, or a test's table.
 pub type Get = Arc<dyn Fn(&str) -> Option<Value> + Send + Sync>;
 
+/// When a registry was asked, and what it said.
+type Kept = (Instant, Option<String>);
+
+/// Finds a program by name (find_cli, or a test's table).
+pub type Find = Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
+
 /// The newest version of a package, from npm, PyPI or Homebrew, kept a few hours (health.py's Registry).
 pub struct Registry {
     get: Get,
-    kept: Mutex<HashMap<(String, String), (Instant, Option<String>)>>,
+    kept: Mutex<HashMap<(String, String), Kept>>,
 }
 
 impl Registry {
@@ -325,7 +331,7 @@ pub struct Env {
     /// This machine's claude (wakes::find_claude); None when it has none.
     pub claude: Option<PathBuf>,
     /// Finds codex, gemini, brew, npm (find_cli); a test's own table.
-    pub cli: Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>,
+    pub cli: Find,
     /// ~/.claude.json
     pub claude_json: PathBuf,
     /// $CODEX_HOME/config.toml, else ~/.codex/config.toml
