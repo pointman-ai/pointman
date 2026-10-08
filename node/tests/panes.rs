@@ -80,7 +80,10 @@ for line in sys.stdin:
                 "items": [{"id": "lin_1", "ref": "ALA-1", "title": "One", "state": "In Progress", "category": "active"},
                           {"id": "lin_parent", "ref": "ALA-2", "title": "Parent", "state": "In Progress", "category": "active"}]}})
         else:
-            ok({"format": "page", "title": "A page", "path": "pages/index.html"})
+            answer = {"format": "page", "title": "A page", "path": t.get("path", "pages/index.html")}
+            if t.get("folder"):
+                answer["folder"] = state_dir if t["folder"] == "state" else t["folder"]
+            ok(answer)
     elif meth == "pane.input":
         pid, ev = p["pane"], p["event"]
         block = ev.get("block")
@@ -140,6 +143,8 @@ fn setup(dir: &Scratch) {
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("extension.toml"), MANIFEST).unwrap();
     std::fs::write(root.join("demo.py"), SCRIPT).unwrap();
+    std::fs::create_dir_all(root.join("pages")).unwrap();
+    std::fs::write(root.join("pages/index.html"), "<h1>Hi</h1>").unwrap();
     std::fs::write(
         dir.path("agent.toml"),
         format!("extensions = [\"demo\"]\nextensions_dir = \"{}\"\n", dir.path("ext").display()),
@@ -485,4 +490,69 @@ async fn the_sdk_example_runs_here() {
     pane_ctl(&ctl, p, "close", json!({"reason": "closed in the app"}));
     let done = core.call(10.0, |f| f["path"] == "/v1/node/requests/901" && f["body"]["status"].is_string()).await;
     assert_eq!(done.unwrap()["body"]["status"], "done");
+}
+
+/// A page's files over the stream: `get` → `file` frames, in parts, only from the pane's folder.
+#[tokio::test]
+async fn a_page_serves_its_files_in_parts() {
+    use base64::Engine;
+    let dir = Scratch::new("panep");
+    let (mut core, node, ctl) = ready(&dir).await;
+    let root = dir.path("ext/demo/0.3.0");
+    let big: Vec<u8> = (0..(2u32 << 20) + 7).map(|i| (i * 31 % 251) as u8).collect();
+    std::fs::write(root.join("pages/big.bin"), &big).unwrap();
+    std::os::unix::fs::symlink(dir.path("agent.toml"), root.join("pages/out")).unwrap();
+    std::fs::File::create(root.join("pages/huge.bin")).unwrap().set_len((64 << 20) + 1).unwrap();
+    let p = "pane_20";
+    open(&ctl, 820, p, "page", json!({}));
+    assert_eq!(next(&mut core, &node, p).await["path"], "pages/index.html");
+
+    let get = |req: u64, path: &str| pane_ctl(&ctl, p, "get", json!({"req": req, "path": path}));
+    get(1, "pages/index.html");
+    let f = next(&mut core, &node, p).await;
+    assert_eq!(
+        (f["op"].as_str(), f["req"].as_u64(), f["status"].as_u64(), f["type"].as_str(), f["part"].as_u64()),
+        (Some("file"), Some(1), Some(200), Some("text/html; charset=utf-8"), Some(0)),
+        "{f}"
+    );
+    assert_eq!(f["last"], true);
+    assert_eq!(base64::engine::general_purpose::STANDARD.decode(f["data"].as_str().unwrap()).unwrap(), b"<h1>Hi</h1>");
+
+    // a big one in parts, each under the frame limit, that make the file again
+    get(2, "/pages/big.bin");
+    let mut got = vec![];
+    for part in 0..3u64 {
+        let f = next(&mut core, &node, p).await;
+        assert_eq!(
+            (f["req"].as_u64(), f["part"].as_u64(), f["last"].as_bool()),
+            (Some(2), Some(part), Some(part == 2))
+        );
+        assert!(f.to_string().len() < 1 << 20);
+        got.extend(base64::engine::general_purpose::STANDARD.decode(f["data"].as_str().unwrap()).unwrap());
+    }
+    assert_eq!(got, big);
+
+    // nothing outside the folder, through .. or a symlink; nothing that isn't a file; nothing too big
+    for (req, path, status) in [
+        (3, "../../../agent.toml", 404),
+        (4, "pages/out", 404),
+        (5, "pages/nope.html", 404),
+        (6, "pages", 404),
+        (7, "pages/huge.bin", 413),
+    ] {
+        get(req, path);
+        let f = next(&mut core, &node, p).await;
+        assert_eq!((f["req"].as_u64(), f["status"].as_u64()), (Some(req), Some(status)), "{path}: {f}");
+        assert_eq!((f["last"].as_bool(), f["data"].as_str()), (Some(true), Some("")));
+    }
+
+    // a folder of its own (its state folder) is fine; one that isn't its own isn't
+    std::fs::write(dir.path("state/extensions/demo/live.html"), "live").unwrap();
+    open(&ctl, 821, "pane_21", "page", json!({"folder": "state", "path": "live.html"}));
+    assert_eq!(next(&mut core, &node, "pane_21").await["op"], "opened");
+    pane_ctl(&ctl, "pane_21", "get", json!({"req": 1, "path": "live.html"}));
+    assert_eq!(next(&mut core, &node, "pane_21").await["status"], 200);
+    open(&ctl, 822, "pane_22", "page", json!({"folder": "/etc"}));
+    let closed = next(&mut core, &node, "pane_22").await;
+    assert!(closed["reason"].as_str().unwrap().contains("isn't one of its own"), "{closed}");
 }

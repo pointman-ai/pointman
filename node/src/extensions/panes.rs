@@ -16,15 +16,25 @@
 //!   seq isn't above the last one taken is dropped.
 //! - **Fast** (James, 5179 [5216]): nothing on a frame's path touches the disk or waits on another
 //!   pane, and a patch goes out as soon as it has applied.
+//! - **Pages** (shipwright, 5179 [5267], [5271]): the app asks for each file with `pane_ctl {op: "get",
+//!   path, req}`; the node answers with `pane {op: "file", req, path, status, type, part, last, data}`,
+//!   `data` base64 in parts of at most [`PART`] bytes. Only regular files under the pane's folder (the
+//!   `folder` its open answered, inside the extension's package, state folder or permitted folders;
+//!   the package when it gave none), symlinks resolved before that's checked; 404 for anything else,
+//!   413 for a file over [`MAX_FILE`]. Files are read off the frame path, and a big one waits while the
+//!   stream is backed up, so the pane's patches never queue behind it.
 //! - **Closing:** when either side says so, when the extension stops, or when the stream drops (core
 //!   closes the pane then too). The job lasts as long as the pane, as `terminal.open`'s does. Logs say
 //!   which pane and how many frames, never what's in them.
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
 use serde_json::{json, Map, Value};
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
@@ -41,6 +51,11 @@ pub const OPEN_KIND: &str = "pane.open";
 pub const MAX_CONTENT: usize = MAX_FRAME - 1024;
 /// At most this many panes open on a node at once.
 pub const MAX_OPEN: usize = 64;
+/// A page's file, at most; and the most of one a `file` frame carries (its base64 under the frame limit).
+pub const MAX_FILE: u64 = 64 << 20;
+pub const PART: usize = 704 << 10;
+/// While this much waits to go to core, a page's file waits to send its next part.
+const BACKLOG: usize = 4 << 20;
 /// How long an extension has to answer `pane.open`, and an input.
 const OPEN_WAIT: Duration = Duration::from_secs(30);
 const INPUT_WAIT: Duration = Duration::from_secs(60);
@@ -642,6 +657,8 @@ struct Live {
     last_in: Mutex<Option<u64>>,
     closed: watch::Sender<bool>,
     reason: Mutex<Option<String>>,
+    /// A page's folder, resolved: the only place its files come from.
+    folder: OnceLock<PathBuf>,
     opened: Instant,
     inputs: AtomicU64,
     sent: AtomicU64,
@@ -652,6 +669,75 @@ pub struct Panes {
     stream: Arc<Stream>,
     machine: String,
     open: Mutex<HashMap<String, Arc<Live>>>,
+}
+
+/// A page's folder: the one its extension named (absolute, or under its package), or its package. It
+/// has to be inside the package, the extension's state folder or a folder its permissions list.
+fn page_folder(host: &Host, named: Option<&str>) -> Result<PathBuf, String> {
+    let named = named.filter(|f| !f.is_empty()).map(|f| host.root.join(crate::config::expand(Path::new(f))));
+    let folder = named.unwrap_or_else(|| host.root.clone());
+    let real = folder.canonicalize().ok().filter(|f| f.is_dir());
+    let real = real.ok_or_else(|| format!("{}'s page folder {} isn't a folder", host.id, folder.display()))?;
+    let mut homes = vec![host.root.clone(), host.state_dir.clone()];
+    homes.extend(host.manifest.permissions.folders.iter().map(|f| crate::config::expand(Path::new(f))));
+    if homes.iter().filter_map(|h| h.canonicalize().ok()).any(|h| real.starts_with(h)) {
+        Ok(real)
+    } else {
+        Err(format!("{}'s page folder {} isn't one of its own", host.id, folder.display()))
+    }
+}
+
+/// One of a page's files: its bytes and type, or the status to answer (404, 413).
+fn read_page_file(folder: &Path, path: &str) -> Result<(Vec<u8>, &'static str), u16> {
+    let rel = path.trim_start_matches('/');
+    if !valid_page_path(rel) {
+        return Err(404);
+    }
+    // symlinks resolved first, so none leads out of the folder
+    let real = folder.join(rel).canonicalize().map_err(|_| 404u16)?;
+    if !real.starts_with(folder) {
+        return Err(404);
+    }
+    let meta = std::fs::metadata(&real).map_err(|_| 404u16)?;
+    if !meta.is_file() {
+        return Err(404);
+    }
+    if meta.len() > MAX_FILE {
+        return Err(413);
+    }
+    let bytes = std::fs::read(&real).map_err(|_| 404u16)?;
+    Ok((bytes, mime_of(&real)))
+}
+
+/// A file's type from its extension, for the web view.
+pub fn mime_of(path: &Path) -> &'static str {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+    match ext.as_str() {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" | "map" => "application/json",
+        "txt" | "md" => "text/plain; charset=utf-8",
+        "xml" => "application/xml",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "ico" => "image/x-icon",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "wasm" => "application/wasm",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "pdf" => "application/pdf",
+        _ => "application/octet-stream",
+    }
 }
 
 /// A `pane` frame around content already JSON.
@@ -782,6 +868,50 @@ impl Panes {
         self.emit(live, &mut out, |seq| pane_frame(&live.id, seq, "set", key, &raw));
     }
 
+    /// A page's file for the app's `get`, read off the frame path and sent in parts.
+    fn serve(self: &Arc<Self>, live: Arc<Live>, req: u64, path: String) {
+        let me = self.clone();
+        tokio::spawn(async move {
+            let got = match live.folder.get().cloned() {
+                None => Err(404),
+                Some(folder) => {
+                    let rel = path.clone();
+                    tokio::task::spawn_blocking(move || read_page_file(&folder, &rel)).await.unwrap_or(Err(500))
+                }
+            };
+            let (bytes, mime) = match got {
+                Ok(file) => file,
+                Err(status) => {
+                    debug!("pane {}: get {path:?}: {status}", live.id);
+                    let mut out = live.out.lock().unwrap();
+                    return me.emit(&live, &mut out, |seq| {
+                        json!({"t": "pane", "id": live.id, "seq": seq, "op": "file", "req": req, "path": path,
+                               "status": status, "type": "text/plain; charset=utf-8", "part": 0, "last": true,
+                               "data": ""})
+                        .to_string()
+                    });
+                }
+            };
+            let parts = bytes.len().div_ceil(PART).max(1);
+            for part in 0..parts {
+                // a big file waits for the stream, so the pane's patches don't queue behind it
+                while me.stream.backlog() > BACKLOG && !*live.closed.borrow() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                if *live.closed.borrow() {
+                    return;
+                }
+                let data = B64.encode(&bytes[(part * PART).min(bytes.len())..((part + 1) * PART).min(bytes.len())]);
+                let mut out = live.out.lock().unwrap();
+                me.emit(&live, &mut out, |seq| {
+                    json!({"t": "pane", "id": live.id, "seq": seq, "op": "file", "req": req, "path": path,
+                           "status": 200, "type": mime, "part": part, "last": part + 1 == parts, "data": data})
+                    .to_string()
+                });
+            }
+        });
+    }
+
     fn refused(&self, live: &Live, input: u64, reason: &str) {
         if *live.closed.borrow() {
             return;
@@ -861,6 +991,13 @@ impl Panes {
                 let _ = live.host.notify("pane.context", json!({"pane": id, "context": context}));
             }
             "resend" => self.resend(&live),
+            "get" => {
+                let (Some(req), Some(path)) = (f["req"].as_u64(), f["path"].as_str()) else {
+                    debug!("pane {id}: a get without req or path");
+                    return;
+                };
+                self.serve(live, req, path.to_string());
+            }
             "close" => {
                 let reason = f["reason"].as_str().filter(|r| !r.is_empty()).unwrap_or("closed").to_string();
                 self.close(&id, &reason, false, true);
@@ -965,6 +1102,7 @@ impl Panes {
             last_in: Mutex::new(None),
             closed: watch::channel(false).0,
             reason: Mutex::new(None),
+            folder: OnceLock::new(),
             opened: Instant::now(),
             inputs: AtomicU64::new(0),
             sent: AtomicU64::new(0),
@@ -997,6 +1135,8 @@ impl Panes {
             if !valid_page_path(path) {
                 return Err(format!("{} gave the page {path:?}: a file under the pane, never ..", live.ext));
             }
+            let folder = page_folder(host, answer.get("folder").and_then(Value::as_str))?;
+            let _ = live.folder.set(folder);
             self.ctl(&live.id, "opened", json!({"format": format, "title": title, "path": path}));
             return Ok(());
         }
@@ -1211,6 +1351,26 @@ mod tests {
         assert_eq!(b, before);
         apply(&mut b, Format::Board, vec![json!({"op": "remove", "path": "/i/lin_2"})]).unwrap();
         assert_eq!(b["items"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn page_files_come_only_from_the_folder() {
+        let dir = std::env::temp_dir().join(format!("mbn-pagefiles-{}", std::process::id()));
+        let folder = dir.join("pages");
+        std::fs::create_dir_all(folder.join("css")).unwrap();
+        std::fs::write(folder.join("index.html"), "<p>hi</p>").unwrap();
+        std::fs::write(folder.join("css/a.css"), "p{}").unwrap();
+        std::fs::write(dir.join("secret.txt"), "no").unwrap();
+        let _ = std::os::unix::fs::symlink(dir.join("secret.txt"), folder.join("link.txt"));
+        let folder = folder.canonicalize().unwrap();
+        assert_eq!(read_page_file(&folder, "index.html").unwrap(), (b"<p>hi</p>".to_vec(), "text/html; charset=utf-8"));
+        assert_eq!(read_page_file(&folder, "/css/a.css").unwrap().1, "text/css; charset=utf-8");
+        for bad in ["../secret.txt", "css/../../secret.txt", "link.txt", "css", "nope.js", ""] {
+            assert_eq!(read_page_file(&folder, bad), Err(404), "{bad}");
+        }
+        assert_eq!(mime_of(Path::new("a.WOFF2")), "font/woff2");
+        assert_eq!(mime_of(Path::new("a")), "application/octet-stream");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
