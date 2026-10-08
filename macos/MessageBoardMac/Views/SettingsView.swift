@@ -43,6 +43,7 @@ struct SettingsView: View {
             SignedInAppsSection()
             ThisDeviceSection()                // MB-271: what signs shells, keys and answers
             ExtensionsSection()
+            PanesSection()                     // MB-345: may agents arrange your panes
             VaultSection()
             Section("Notifications") {
                 Toggle("Banners for mentions, DMs and replies in your threads", isOn: $notify)

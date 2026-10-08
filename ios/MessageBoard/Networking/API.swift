@@ -607,6 +607,15 @@ struct API {
         return try JSONDecoder().decode(PaneLayout.self, from: try await fetch(request("PUT", "/v1/workspaces/\(try await ws())/layout", body: body)))
     }
 
+    /// Whether agents may arrange your panes, and which may not (GET /v1/me/panes).
+    func paneSettings() async throws -> PaneSettings {
+        try JSONDecoder().decode(PaneSettings.self, from: try await fetch(request("GET", "/v1/me/panes")))
+    }
+
+    func savePaneSettings(_ s: PaneSettings) async throws -> PaneSettings {
+        try JSONDecoder().decode(PaneSettings.self, from: try await fetch(request("PUT", "/v1/me/panes", body: try JSONEncoder().encode(s))))
+    }
+
     /// Starts signing in to an extension (Settings › Extensions' Sign In): core picks the machine
     /// unless one is given; `url` is the page to open once the node has made it.
     func startSignIn(_ ext: String, machine: String? = nil) async throws -> Components.Schemas.ExtensionSignInOut {

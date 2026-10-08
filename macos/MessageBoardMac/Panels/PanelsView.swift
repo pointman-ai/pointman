@@ -227,7 +227,7 @@ private struct PanelFrame: View {
                         Divider()
                     }
                     Menu("Show Here") {
-                        ForEach(PanelKind.allCases.filter { ![.file, .artifact, .page, .github].contains($0) }) { kind in
+                        ForEach(PanelKind.allCases.filter { ![.file, .artifact, .page, .github, .pane].contains($0) }) { kind in
                             Button { panels.set(panel.id, content: PanelChooser.content(kind, nav: nav)) } label: {
                                 Label(kind.title, systemImage: kind.symbol)
                             }
