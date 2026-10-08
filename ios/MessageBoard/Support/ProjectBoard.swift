@@ -6,6 +6,8 @@ import SwiftUI
 // On the iPhone you page through the columns (the next one peeks in); on the iPad and the Mac
 // they all show side by side. Beside it, the Gantt view (MB-81, Gantt*.swift): the Timeline,
 // zooming out into the Roadmap, or the Schedule on an upright iPhone. Shared with the Mac.
+// The kanban itself (KanbanView) is fed by a source: core's project here (CoreBoard), or a board
+// pane's (PaneBoard.swift; panes.md, "Boards"), so a tracker's board looks and behaves like ours.
 
 /// A project's views. The Timeline is the Schedule on an upright iPhone.
 enum ProjectView: String {
@@ -48,10 +50,8 @@ struct ProjectBoardView: View {
     /// the project on screen: the one zoomed into, else the one this opened on
     private var key: String { scope.project ?? home ?? projects.projects.first?.ref ?? "" }
 
-    /// Triage shows only while something's in it; dropped items never do.
-    private var columns: [ProjectColumn] {
-        ProjectColumn.allCases.filter { $0 != .triage || !projects.cards(key, in: .triage).isEmpty }
-    }
+    /// the kanban's source: this project's cards, its moves through core
+    private var board: CoreBoard { CoreBoard(projects: projects, key: key, opens: open, drops: drop) }
 
     private var wide: Bool {
         #if os(iOS)
@@ -88,10 +88,8 @@ struct ProjectBoardView: View {
                 }
             } else if view == .timeline {
                 gantt
-            } else if wide {
-                sideBySide
             } else {
-                paged
+                KanbanView(source: board, wide: wide, page: $page, refresh: load)
             }
         }
         .background { SkyBackground() }
@@ -204,115 +202,7 @@ struct ProjectBoardView: View {
         await projects.loadRoadmap(api, ws: ws)
     }
 
-    // MARK: layouts
-
-    /// The iPhone: the strip of column names on top, one column at a time below.
-    private var paged: some View {
-        VStack(spacing: 0) {
-            ColumnStrip(columns: columns, counts: counts, page: $page) { ids, column in drop(ids, on: column) }
-            ScrollView(.horizontal) {
-                LazyHStack(alignment: .top, spacing: Space.m) {
-                    ForEach(columns) { column in
-                        ScrollView(.vertical) {
-                            columnStack(column)
-                                .padding(.bottom, Space.xl)
-                        }
-                        .scrollIndicators(.hidden)
-                        .containerRelativeFrame(.horizontal) { width, _ in width * 0.86 }
-                        .id(column)
-                    }
-                }
-                .scrollTargetLayout()
-            }
-            .scrollIndicators(.hidden)
-            .scrollTargetBehavior(.viewAligned)
-            .scrollPosition(id: $page)
-            .contentMargins(.horizontal, Space.l, for: .scrollContent)
-            .refreshable { await load() }
-        }
-    }
-
-    /// The iPad and the Mac: every column side by side, in one scroll view both ways (a scroll view
-    /// per column took the navigation bar's inset twice). An empty column is narrower.
-    private var sideBySide: some View {
-        ScrollView([.horizontal, .vertical]) {
-            HStack(alignment: .top, spacing: Space.m) {
-                ForEach(columns) { column in
-                    columnStack(column)
-                        .frame(width: counts[column, default: 0] == 0 ? 176 : 248)
-                }
-            }
-            .padding(.horizontal, Space.l)
-            .padding(.bottom, Space.xl)
-        }
-        .refreshable { await load() }
-    }
-
-    private func columnStack(_ column: ProjectColumn) -> some View {
-        let cards = projects.cards(key, in: column)
-        return VStack(alignment: .leading, spacing: Space.s) {
-            HStack(spacing: Space.s) {
-                ColumnDot(column: column)
-                Text(column.title).font(.subheadline.weight(.semibold))
-                Text("\(cards.count)").font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-                Spacer()
-            }
-            .padding(.horizontal, Space.xs)
-            .padding(.top, Space.s)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-            ForEach(cards, id: \.id) { item in
-                Button { open(item.id) } label: { ProjectCard(item: item) }
-                    .buttonStyle(.plain)
-                    // the drag preview is drawn outside this view's environment, so it's handed the model
-                    .draggable(item.id) { ProjectCard(item: item).frame(width: 240).environment(model) }
-                    .dropDestination(for: String.self) { ids, _ in drop(ids, on: column, before: item.id) }
-                    .contextMenu { moveMenu(item) }
-                    .accessibilityActions { moveActions(item) }
-            }
-            if cards.isEmpty {
-                Text(column == .done ? "Nothing done yet" : "Drop a card here")
-                    .font(.subheadline).foregroundStyle(.tertiary)
-                    .frame(maxWidth: .infinity, minHeight: 64)
-                    .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 4])).foregroundStyle(.quaternary))
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .contentShape(Rectangle())
-        .dropDestination(for: String.self) { ids, _ in drop(ids, on: column) }
-    }
-
-    private var counts: [ProjectColumn: Int] {
-        Dictionary(uniqueKeysWithValues: ProjectColumn.allCases.map { ($0, projects.cards(key, in: $0).count) })
-    }
-
     // MARK: moving
-
-    @ViewBuilder private func moveMenu(_ item: BoardV1.Item) -> some View {
-        Menu("Move to") {
-            ForEach(ProjectColumn.allCases.filter { $0.rawValue != item.category }) { column in
-                Button(column.title) { move(item.id, to: column) }
-            }
-        }
-        if let ref = item.ref {
-            Button("Copy \(ref)") { copy(ref) }
-        }
-    }
-
-    private func copy(_ text: String) {
-        #if os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        #else
-        UIPasteboard.general.string = text
-        #endif
-    }
-
-    @ViewBuilder private func moveActions(_ item: BoardV1.Item) -> some View {
-        ForEach(ProjectColumn.allCases.filter { $0.rawValue != item.category }) { column in
-            Button("Move to \(column.title)") { move(item.id, to: column) }
-        }
-    }
 
     /// A drop: a card from another column moves there; on a card, it also goes just before it.
     private func drop(_ ids: [String], on column: ProjectColumn, before other: String? = nil) -> Bool {
@@ -328,8 +218,6 @@ struct ProjectBoardView: View {
         }
         return true
     }
-
-    private func move(_ id: String, to column: ProjectColumn) { _ = drop([id], on: column) }
 
     // MARK: Undo
 
@@ -375,10 +263,262 @@ struct ProjectBoardView: View {
     /// The first time, open where the work is: In progress, else In review, else Todo. The pager
     /// only follows a change of `page` once it's laid out, so it's set a beat later.
     private func openAtWork() async {
-        let start = [ProjectColumn.active, .review, .todo].first { counts[$0, default: 0] > 0 } ?? .todo
+        let start = board.atWork
         page = nil
         try? await Task.sleep(for: .milliseconds(80))
         page = start
+    }
+}
+
+/// One of the places "Move to" can send a card: a column on core's boards, a tool's own state
+/// (by name) on a board pane's.
+struct BoardTarget: Hashable, Identifiable {
+    let title: String
+    /// what the move names: a category, or a state
+    let to: String
+
+    var id: String { to }
+}
+
+/// What a kanban draws and where its gestures go: core's own project (CoreBoard), or a board
+/// pane's (PaneBoardSource). Both hand over core's item shape, so the cards are the same.
+@MainActor protocol BoardSource {
+    /// the columns that show, in order
+    var columns: [ProjectColumn] { get }
+    /// a column's cards, in order
+    func cards(in column: ProjectColumn) -> [BoardV1.Item]
+    /// where "Move to" can send a card
+    func targets(for item: BoardV1.Item) -> [BoardTarget]
+    /// a card's own state, shown on it when it isn't its column's name (a tool's "In QA" under In review)
+    func state(of item: BoardV1.Item) -> String?
+    /// a card's page in the tool it lives in, for its menu
+    func link(for item: BoardV1.Item) -> (title: String, url: URL)?
+    /// cards can be dragged and moved (a pane's node is there)
+    var takesInput: Bool { get }
+    /// how a move shows: nil, as it happens; a pane's glides to its place
+    var motion: Animation? { get }
+    /// a card dropped on a column, or on a card (just before it). False: it wasn't taken.
+    func drop(_ id: String, on column: ProjectColumn, before other: String?) -> Bool
+    func move(_ id: String, to target: BoardTarget)
+    func open(_ id: String)
+}
+
+extension BoardSource {
+    /// where the work is: In progress, else In review, else Todo (the iPhone opens on it)
+    var atWork: ProjectColumn {
+        [ProjectColumn.active, .review, .todo].first { !cards(in: $0).isEmpty } ?? .todo
+    }
+}
+
+/// Core's own project: its cards from ProjectsModel, its moves through core (ProjectBoardView's).
+struct CoreBoard: BoardSource {
+    let projects: ProjectsModel
+    let key: String
+    /// opens a card (ProjectBoardView's `open`)
+    let opens: (String) -> Void
+    /// a drop, made through core (ProjectBoardView's `drop`)
+    let drops: ([String], ProjectColumn, String?) -> Bool
+
+    /// Triage shows only while something's in it; dropped items never do.
+    var columns: [ProjectColumn] {
+        ProjectColumn.allCases.filter { $0 != .triage || !projects.cards(key, in: .triage).isEmpty }
+    }
+
+    func cards(in column: ProjectColumn) -> [BoardV1.Item] { projects.cards(key, in: column) }
+
+    func targets(for item: BoardV1.Item) -> [BoardTarget] {
+        ProjectColumn.allCases.filter { $0.rawValue != item.category }.map { BoardTarget(title: $0.title, to: $0.rawValue) }
+    }
+
+    func state(of item: BoardV1.Item) -> String? { nil }
+    func link(for item: BoardV1.Item) -> (title: String, url: URL)? { nil }
+    var takesInput: Bool { true }
+    var motion: Animation? { nil }
+
+    func drop(_ id: String, on column: ProjectColumn, before other: String?) -> Bool { drops([id], column, other) }
+
+    func move(_ id: String, to target: BoardTarget) {
+        if let column = ProjectColumn(rawValue: target.to) { _ = drops([id], column, nil) }
+    }
+
+    func open(_ id: String) { opens(id) }
+}
+
+/// A board's columns and cards, from a source. Drop a card on a column, or on its name in the
+/// strip, to move it there; drop it on a card to put it just before that one. On the iPhone you page
+/// through the columns (the next one peeks in); on the iPad and the Mac they all show side by side.
+/// Cards keep their ids, so a change slides them rather than drawing the board again; a source with
+/// `motion` has them glide from column to column.
+struct KanbanView<Source: BoardSource>: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
+    let source: Source
+    let wide: Bool
+    @Binding var page: ProjectColumn?
+    /// pull to refresh (nil: it's live, there's nothing to pull)
+    var refresh: (() async -> Void)?
+    @Namespace private var glide
+
+    var body: some View {
+        if wide { sideBySide } else { paged }
+    }
+
+    /// The iPhone: the strip of column names on top, one column at a time below.
+    private var paged: some View {
+        VStack(spacing: 0) {
+            ColumnStrip(columns: source.columns, counts: counts, page: $page) { ids, column in drop(ids, on: column) }
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: Space.m) {
+                    ForEach(source.columns) { column in
+                        ScrollView(.vertical) {
+                            columnStack(column)
+                                .padding(.bottom, Space.xl)
+                        }
+                        .scrollIndicators(.hidden)
+                        .containerRelativeFrame(.horizontal) { width, _ in width * 0.86 }
+                        .id(column)
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollIndicators(.hidden)
+            .scrollTargetBehavior(.viewAligned)
+            .scrollPosition(id: $page)
+            .contentMargins(.horizontal, Space.l, for: .scrollContent)
+            .refreshing(refresh)
+        }
+    }
+
+    /// The iPad and the Mac: every column side by side, in one scroll view both ways (a scroll view
+    /// per column took the navigation bar's inset twice). An empty column is narrower.
+    private var sideBySide: some View {
+        ScrollView([.horizontal, .vertical]) {
+            HStack(alignment: .top, spacing: Space.m) {
+                ForEach(source.columns) { column in
+                    columnStack(column)
+                        .frame(width: counts[column, default: 0] == 0 ? 176 : 248)
+                }
+            }
+            .padding(.horizontal, Space.l)
+            .padding(.bottom, Space.xl)
+        }
+        .defaultScrollAnchor(.topLeading, for: .alignment)      // a short board starts at the top, not mid-pane
+        .refreshing(refresh)
+    }
+
+    private func columnStack(_ column: ProjectColumn) -> some View {
+        let cards = source.cards(in: column)
+        return VStack(alignment: .leading, spacing: Space.s) {
+            HStack(spacing: Space.s) {
+                ColumnDot(column: column)
+                Text(column.title).font(.subheadline.weight(.semibold))
+                Text("\(cards.count)").font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                Spacer()
+            }
+            .padding(.horizontal, Space.xs)
+            .padding(.top, Space.s)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            ForEach(cards, id: \.id) { item in
+                Button { source.open(item.id) } label: { ProjectCard(item: item, state: source.state(of: item)) }
+                    .buttonStyle(.plain)
+                    .modifier(CardGlide(id: item.id, space: glide, on: source.motion != nil))
+                    // the drag preview is drawn outside this view's environment, so it's handed the model
+                    .modifier(CardDrag(id: item.id, on: source.takesInput) {
+                        ProjectCard(item: item, state: source.state(of: item)).frame(width: 240).environment(model)
+                    })
+                    .dropDestination(for: String.self) { ids, _ in drop(ids, on: column, before: item.id) }
+                    .contextMenu { moveMenu(item) }
+                    .accessibilityActions { moveActions(item) }
+            }
+            if cards.isEmpty {
+                Text(column == .done ? "Nothing done yet" : "Drop a card here")
+                    .font(.subheadline).foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity, minHeight: 64)
+                    .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 4])).foregroundStyle(.quaternary))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .contentShape(Rectangle())
+        .dropDestination(for: String.self) { ids, _ in drop(ids, on: column) }
+    }
+
+    private var counts: [ProjectColumn: Int] {
+        Dictionary(uniqueKeysWithValues: ProjectColumn.allCases.map { ($0, source.cards(in: $0).count) })
+    }
+
+    // MARK: moving
+
+    @ViewBuilder private func moveMenu(_ item: BoardV1.Item) -> some View {
+        Menu("Move to") {
+            ForEach(source.targets(for: item)) { target in
+                Button(target.title) { move(item.id, to: target) }
+            }
+        }
+        .disabled(!source.takesInput)
+        if let ref = item.ref {
+            Button("Copy \(ref)") { copy(ref) }
+        }
+        if let link = source.link(for: item) {
+            Button(link.title) { openURL(link.url) }
+        }
+    }
+
+    private func copy(_ text: String) {
+        #if os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #else
+        UIPasteboard.general.string = text
+        #endif
+    }
+
+    @ViewBuilder private func moveActions(_ item: BoardV1.Item) -> some View {
+        if source.takesInput {
+            ForEach(source.targets(for: item)) { target in
+                Button("Move to \(target.title)") { move(item.id, to: target) }
+            }
+        }
+    }
+
+    private func drop(_ ids: [String], on column: ProjectColumn, before other: String? = nil) -> Bool {
+        guard let id = ids.first else { return false }
+        guard let motion = source.motion else { return source.drop(id, on: column, before: other) }
+        return withAnimation(motion) { source.drop(id, on: column, before: other) }
+    }
+
+    private func move(_ id: String, to target: BoardTarget) {
+        guard let motion = source.motion else { return source.move(id, to: target) }
+        withAnimation(motion) { source.move(id, to: target) }
+    }
+}
+
+/// A card that glides from its old place to its new one, across columns too.
+private struct CardGlide: ViewModifier {
+    let id: String
+    let space: Namespace.ID
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        if on { content.matchedGeometryEffect(id: id, in: space) } else { content }
+    }
+}
+
+/// A card that can be dragged (by its id), while its board takes moves.
+private struct CardDrag<Preview: View>: ViewModifier {
+    let id: String
+    let on: Bool
+    @ViewBuilder let preview: () -> Preview
+
+    func body(content: Content) -> some View {
+        if on { content.draggable(id, preview: preview) } else { content }
+    }
+}
+
+extension View {
+    /// Pull to refresh, when there's something to pull.
+    @ViewBuilder func refreshing(_ action: (() async -> Void)?) -> some View {
+        if let action { refreshable { await action() } } else { self }
     }
 }
 
@@ -498,10 +638,13 @@ struct ColumnDot: View {
 }
 
 /// A card: its ref and kind, its people, its title, and at most one thing to know about it
-/// (ui-rules.md, rule 7: four pieces at most).
+/// (ui-rules.md, rule 7: four pieces at most). On a tracker's board, with nothing else to know,
+/// that's its own state when it isn't its column's name.
 struct ProjectCard: View {
     @Environment(AppModel.self) private var model
     let item: BoardV1.Item
+    /// the tool's own state, when it isn't the column's (BoardSource.state(of:))
+    var state: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -515,6 +658,8 @@ struct ProjectCard: View {
                 .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             if let status = CardStatus.of(item, me: model.me?.handle) {
                 StatusChip(status: status)
+            } else if let state {
+                StateChip(state: state, column: ProjectColumn(rawValue: item.category))
             }
         }
         .padding(.horizontal, Space.m).padding(.vertical, 10)
@@ -533,6 +678,23 @@ struct ProjectCard: View {
                     .overlay { if item.working?.contains(handle) == true { Circle().stroke(Tone.working, lineWidth: 2).padding(-2) } }
             }
         }
+    }
+}
+
+/// A tool's own state on a card, with its column's mark: "In QA" under In review.
+struct StateChip: View {
+    let state: String
+    let column: ProjectColumn?
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if let column { ColumnDot(column: column, size: 9) }
+            Text(state).lineLimit(1)
+        }
+        .font(.caption.weight(.medium))
+        .padding(.horizontal, 7).padding(.vertical, 4)
+        .foregroundStyle(.secondary)
+        .background(Color.secondary.opacity(Fill.chip), in: RoundedRectangle(cornerRadius: Radius.chip))
     }
 }
 

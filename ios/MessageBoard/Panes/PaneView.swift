@@ -51,11 +51,7 @@ struct PaneView: View {
                 // a patch changes what it names in place: rows slide, values move, nothing flashes
                 .animation(.snappy(duration: 0.22), value: pane.revision)
         case .board?:
-            ScrollView {
-                Text(pane.content.map { "\($0)" } ?? "")              // stand-in until paneboard's view lands
-                    .font(.caption.monospaced())
-                    .padding()
-            }
+            PaneBoardView(pane: pane)                                  // the projects board, fed by the pane
         case .terminal?:
             ContentUnavailableView("Terminals open as their own panels", systemImage: "apple.terminal")
         case nil:
