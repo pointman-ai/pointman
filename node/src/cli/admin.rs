@@ -79,7 +79,7 @@ fn node_lines(nodes: &[Value], when: &dyn Fn(Option<&str>) -> String) -> Vec<Str
 /// Each of the workspace's extensions (MB-237), where it runs (core or node) and its state, the
 /// machines running it and the agents a behaviour is on for (`pointman integrations`): ready ones
 /// first, then by name.
-fn integration_lines(items: &[Value]) -> Vec<String> {
+pub(super) fn integration_lines(items: &[Value]) -> Vec<String> {
     let mut sorted: Vec<&Value> = items.iter().collect();
     sorted.sort_by_key(|i| (i["state"] != "ready", s(&i["name"]).to_lowercase()));
     let mut out = vec![];

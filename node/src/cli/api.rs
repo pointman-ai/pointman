@@ -60,6 +60,18 @@ pub const PATHS: &[(&str, &str)] = &[
     ("POST", "/v1/admin/tokens"),
     ("GET", "/v1/node/channel/next"),
     ("DELETE", "/v1/node/channel/{session_id}"),
+    // P1: extensions (extensions.rs): core's catalogue and packages with the node's token, the node's own
+    // builds, and what only an owner asks
+    ("GET", "/v1/extensions"),
+    ("GET", "/v1/extensions/{ext}/versions"),
+    ("GET", "/v1/extensions/{ext}/package"),
+    ("GET", "/v1/node/package"),
+    ("GET", "/v1/node/binary/{platform}"),
+    ("POST", "/v1/workspaces/{ws}/extensions"),
+    ("POST", "/v1/workspaces/{ws}/extensions/{ext}/install"),
+    ("POST", "/v1/workspaces/{ws}/extensions/{ext}/uninstall"),
+    ("POST", "/v1/workspaces/{ws}/extensions/{ext}/sign-in"),
+    ("POST", "/v1/workspaces/{ws}/commands/run"),
 ];
 
 /// How many times a call is tried, and the wait before the second try (doubled each time).
@@ -234,7 +246,7 @@ pub fn error_message(text: &str) -> String {
     }
 }
 
-fn tls() -> Result<TlsConfig> {
+pub(crate) fn tls() -> Result<TlsConfig> {
     let found = rustls_native_certs::load_native_certs();
     if found.certs.is_empty() {
         bail!("no trusted root certificates on this machine");

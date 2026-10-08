@@ -5,6 +5,7 @@
 pub mod admin;
 pub mod api;
 pub mod board;
+pub mod extensions;
 pub mod health;
 pub mod machine;
 pub mod member;

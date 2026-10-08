@@ -144,6 +144,21 @@ enum Cmd {
     /// The board as a Claude Code channel (Claude Code starts it; see README)
     Channel(cli::board::ChannelArgs),
     // end P3
+    // P1 (MB-330): extensions, cli/extensions.rs
+    /// Add an extension: on this node, or --node's; one that runs in core (GitHub) signs in. Not in the
+    /// workspace's catalogue yet: an owner's add brings it in
+    Add(cli::extensions::AddArgs),
+    /// Move extensions to the newest version within their range (the old one runs until the new one has
+    /// started), then the node to the build core runs
+    Upgrade(cli::extensions::UpgradeArgs),
+    /// Stop an extension on a node and take it off its allowlist (the catalogue keeps it)
+    Remove(cli::extensions::RemoveArgs),
+    /// This node's extensions, with core's newest beside each (--node: another's)
+    List(cli::extensions::ListArgs),
+    /// agent <name> [add|remove <extension>]: an agent's own extensions (behaviours, MCP servers); agent
+    /// init|run are old names of init and run
+    Agent(cli::extensions::AgentArgs),
+    // end P1
     #[command(external_subcommand)]
     Other(Vec<String>),
 }
@@ -653,6 +668,13 @@ fn main() -> Result<()> {
         Cmd::Channel(a) => cli::board::channel(a),
         // end P3
         Cmd::Other(args) => cli::python(&args),
+        // P1 (MB-330): extensions
+        Cmd::Add(a) => cli::extensions::add(a),
+        Cmd::Upgrade(a) => cli::extensions::upgrade(a),
+        Cmd::Remove(a) => cli::extensions::remove(a),
+        Cmd::List(a) => cli::extensions::list(a),
+        Cmd::Agent(a) => cli::extensions::agent(a),
+        // end P1
         Cmd::Mcp(a) => {
             logging(LevelFilter::WARN);
             let socket = a.socket.map(|p| config::expand(&p)).unwrap_or_else(config::default_socket);
