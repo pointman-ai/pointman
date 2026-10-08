@@ -6,6 +6,7 @@
 
 import fnmatch
 import os
+import re
 import sys
 import tomllib
 from dataclasses import dataclass, field
@@ -216,6 +217,18 @@ video = {{ height = 720, bitrate = "2500k" }}
 # match = "assets/*"
 # skip = true
 """
+
+
+def set_name(path: Path, name: str) -> None:
+    """agent.toml's top-level `name` (`pointman init --node`): before its first table, where TOML reads it as
+    the file's own. Appended at the end it went under the template's `[[rules]]`, and the node kept the
+    hostname (rssetup, thread 4740 [4785])."""
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    def first_table() -> int:
+        return next((i for i, ln in enumerate(lines) if ln.lstrip().startswith("[")), len(lines))
+    lines = [ln for i, ln in enumerate(lines) if i >= first_table() or not re.match(r"\s*name\s*=", ln)]
+    lines[first_table():first_table()] = ["# this node, as `--node` names it\n", f'name = "{name}"\n', "\n"]
+    path.write_text("".join(lines), encoding="utf-8")
 
 
 def write_template(path: Path, *, server: str, token: str, root: Path) -> None:

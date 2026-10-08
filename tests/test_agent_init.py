@@ -13,6 +13,7 @@ from messageboard.agent import config
 def agent_toml(tmp_path, monkeypatch):
     path = tmp_path / "agent.toml"
     monkeypatch.setattr(config, "CONFIG_PATH", path)
+    monkeypatch.setattr(cli, "_trust_devices", lambda named, ask: None)    # its own tests: test_cli_tree
     return path
 
 
@@ -55,3 +56,21 @@ def test_setup_local_asks_before_it_makes_a_token(agent_toml, tmp_path, monkeypa
     with pytest.raises(SystemExit, match="pass --root"):
         cli.main(["setup-local", "--data", str(tmp_path / "data")])
     assert made == [] and not agent_toml.exists()
+
+
+def test_init_node_name_is_the_files_own(agent_toml, tmp_path):
+    """`init --node render-2`: the name goes before agent.toml's first table. Appended after the
+    template's `[[rules]]` it was that rule's key, and the node kept the hostname (thread 4740 [4785])."""
+    cli.main(["init", "--node", "render-2", "--server", "https://core.example", "--token", "mb_x",
+              "--root", str(tmp_path), "--no-service"])
+    assert config.load(agent_toml).name == "render-2"
+    assert "[[rules]]" in agent_toml.read_text()
+    cli.main(["init", "--node", "render-3", "--server", "https://core.example", "--token", "mb_x",
+              "--root", str(tmp_path), "--no-service", "--force"])
+    assert config.load(agent_toml).name == "render-3" and agent_toml.read_text().count("name =") == 1
+
+
+def test_init_needs_a_server_and_token(agent_toml, tmp_path):
+    with pytest.raises(SystemExit, match="needs --server"):
+        cli.main(["init", "--root", str(tmp_path), "--no-service"])
+    assert not agent_toml.exists()

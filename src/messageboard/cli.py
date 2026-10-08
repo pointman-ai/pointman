@@ -1428,6 +1428,8 @@ def cmd_agent(args) -> None:
               " (restart it, or send a rescan from the app)")
         return
     if args.action == "init":
+        if not args.server or not args.token:          # it wrote `server = "None"` (rssetup, thread 4740 [4785])
+            raise SystemExit("pointman init needs --server (your core's address) and --token (this node's token)")
         if config.CONFIG_PATH.exists() and not args.force:
             raise SystemExit(f"{config.CONFIG_PATH} exists; pass --force to overwrite")
         config.write_template(config.CONFIG_PATH, server=args.server, token=args.token,
@@ -1990,8 +1992,7 @@ def cmd_init(args) -> None:
     cmd_agent(argparse.Namespace(action="init", server=args.server, token=args.token, root=args.root,
                                  force=args.force))
     if name:
-        with config.CONFIG_PATH.open("a", encoding="utf-8") as f:
-            f.write(f'\n# this node, as `--node` names it\nname = "{name}"\n')
+        config.set_name(config.CONFIG_PATH, name)
     _trust_devices(args.trust_device, ask=sys.stdin.isatty())
     if args.no_service:
         return
