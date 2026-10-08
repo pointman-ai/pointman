@@ -70,6 +70,9 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/PostTables.swift
         group: Shared
+      # panes: one kind fed by a node, its formats and blocks v2 (docs/dev/panes.md, MB-342)
+      - path: ../ios/MessageBoard/Panes
+        group: Shared
       - path: ../ios/MessageBoard/Support/ExtensionBlocks.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/InlineVideo.swift
@@ -225,6 +228,8 @@ targets:
       - path: ../ios/MessageBoardTests/DeviceKeyTests.swift
       # the GitHub viewer's links, diffs and job (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/GitHubViewerTests.swift
+      # panes' frames, patches and blocks (shared with the iOS tests)
+      - path: ../ios/MessageBoardTests/Panes
       # the server's own output for each chart type (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/chart-specs.json
         buildPhase: resources
