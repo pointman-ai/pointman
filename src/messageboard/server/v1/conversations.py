@@ -20,7 +20,7 @@ from .models import (Answer, AnswerOut, CommandResult, CommandRun, AnswerResult,
                      CommandArgOut, CommandOut, DecisionOut, EditPost, InboxCount, InboxItem, InboxPage, InboxSeen,
                      LastPostOut, NeedsYouItem, NewChannel, NewDM, NewPost, NewThread, Page, PinOut, PostInThread,
                      PostOut, PresentOut, StatusLineOut, ProfileOut, ProfilePostOut, ProfileStatsOut, RankedHit, RankedOut,
-                     ReactionOut, ReadThrough, RenditionOut, SearchOut, Settle, SyncOut, ThreadChanges, ThreadFileOut, ThreadOut, ThreadRef)
+                     ReactionOut, ReadThrough, RenditionOut, SearchOut, Settle, SpawnOut, SyncOut, ThreadChanges, ThreadFileOut, ThreadOut, ThreadRef)
 
 router = APIRouter()
 IDEMPOTENT_SECONDS = 86400
@@ -212,8 +212,17 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
                            machine=r["machine"] or (a["machine"] if a["session_id"] else None),
                            extension=meta.get("extension"), blocks=meta.get("blocks"),
                            blocks_version=meta.get("blocks_version"),
-                           question=questions.get(r["id"]), permission=asked.get(r["id"])))
+                           question=questions.get(r["id"]), permission=asked.get(r["id"]),
+                           spawn=spawn_out(meta) if r["kind"] == "spawn" else None))
     return out
+
+
+def spawn_out(meta: dict) -> SpawnOut | None:
+    """A spawn post's card (MB-285; James, thread 649 [4406]): without it the apps drew the post's text."""
+    card = meta.get("spawn")
+    if not isinstance(card, dict) or not card.get("handle") or not card.get("status"):
+        return None
+    return SpawnOut(**{k: card.get(k) for k in SpawnOut.model_fields})
 
 
 def decision_out(r: sqlite3.Row) -> DecisionOut | None:

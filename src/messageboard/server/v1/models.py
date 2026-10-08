@@ -224,6 +224,19 @@ class QuestionOption(BaseModel):
     label: str = Field(min_length=1, max_length=200, examples=["Yes"])
 
 
+class SpawnOut(BaseModel):
+    """A /spawn or /despawn in a thread, drawn as a card (spawning.py keeps it on the post)."""
+    handle: str = Field(description="the agent")
+    type: str | None = Field(None, description="claude | codex | gemini")
+    label: str | None = Field(None, description="what the type reads as (Claude Code)")
+    machine: str | None = None
+    dir: str | None = Field(None, description="the folder it works in")
+    status: str = Field(description="spawning | ready | failed | despawned")
+    by: str | None = Field(None, description="who spawned or despawned it (handle)")
+    task: str | None = Field(None, description="what it was spawned to do, if anything")
+    note: str | None = Field(None, description="why it couldn't start")
+
+
 class QuestionOut(BaseModel):
     """What an agent's session is waiting on (terminals.py, MB-259): its words and its options. An owner
     answers with a tap (POST …/questions/{id}/answer), and the agent's node types the key into its pane."""
@@ -289,6 +302,8 @@ class PostOut(BaseModel):
     permission: Permission | None = Field(None, description="a permission rule asked for in a machine's settings "
                                                             "(kind permission): the apps draw it as a card an owner "
                                                             "approves, signed")
+    spawn: SpawnOut | None = Field(None, description="a /spawn or /despawn (kind spawn): the apps draw it as a small card "
+                                                     "that follows the agent's state (MB-285)")
 
 
 class LastPostOut(BaseModel):
