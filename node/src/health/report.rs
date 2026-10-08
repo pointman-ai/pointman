@@ -198,7 +198,6 @@ impl Health {
             codex_config: codex.join("config.toml"),
             gemini_settings: home.join(".gemini/settings.json"),
             folders,
-            extensions_dir: self.o.extensions_dir.clone(),
             runner: self.runner.clone(),
             registry: self.registry.clone(),
             home,

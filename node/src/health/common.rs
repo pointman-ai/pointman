@@ -61,11 +61,6 @@ impl Part {
         self
     }
 
-    pub fn parent(mut self, v: impl Into<String>) -> Part {
-        self.parent = Some(v.into());
-        self
-    }
-
     pub fn version(mut self, v: Option<String>) -> Part {
         self.version = v;
         self
@@ -90,16 +85,6 @@ impl Part {
 
     pub fn why(mut self, v: Option<String>) -> Part {
         self.why = v.filter(|w| !w.is_empty());
-        self
-    }
-
-    pub fn person(mut self, v: Option<String>) -> Part {
-        self.person = v.filter(|p| !p.is_empty());
-        self
-    }
-
-    pub fn want(mut self, v: Option<String>) -> Part {
-        self.want = v;
         self
     }
 
@@ -349,8 +334,6 @@ pub struct Env {
     pub gemini_settings: PathBuf,
     /// The agents' folders (wake.toml's), whose project MCP servers count too.
     pub folders: Vec<PathBuf>,
-    /// Where extensions are installed.
-    pub extensions_dir: PathBuf,
     pub runner: Arc<dyn Runner>,
     pub registry: Arc<Registry>,
 }
@@ -436,7 +419,6 @@ pub fn test_env(tag: &str, runner: Arc<dyn Runner>, tools: &[&str], latest: Valu
         codex_config: home.join(".codex/config.toml"),
         gemini_settings: home.join(".gemini/settings.json"),
         folders: vec![],
-        extensions_dir: home.join(".local/share/message-board/extensions"),
         runner,
         registry: Arc::new(Registry::new(Arc::new(move |url: &str| latest.get(url).cloned()))),
         home,
@@ -460,7 +442,9 @@ mod tests {
             json!({"id": "client/claude", "kind": "client", "name": "claude", "parent": null, "version": "2.1.4",
                    "latest": null, "state": "unknown", "needs": ["update", "auth"], "why": null, "for": null})
         );
-        assert_eq!(Part::new("extension/rota", "extension").want(Some(">=0.7".into())).value()["want"], ">=0.7");
+        let mut kept = Part::new("extension/rota", "extension");
+        kept.want = Some(">=0.7".into());
+        assert_eq!(kept.value()["want"], ">=0.7");
     }
 
     #[test]
