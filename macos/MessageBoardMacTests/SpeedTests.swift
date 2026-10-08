@@ -56,3 +56,41 @@ final class RealThreadDrawTests: XCTestCase {
         print(String(format: "DRAW all 50, lazy: %.0f ms", PostFixtures.timeToDraw(posts, lazy: true, model: model)))
     }
 }
+
+/// MB-309: a thread you've seen, from the click to its newest post drawn, as the window draws it:
+/// the whole ThreadView (title, status, posts, reply box) from the memory cache. Local only, from a
+/// copy of a thread's disk cache at /tmp/loupe-649.json.
+@MainActor
+final class CachedOpenTests: XCTestCase {
+    func testACachedThreadOpens() throws {
+        let path = ProcessInfo.processInfo.environment["MB_THREAD_JSON"] ?? "/tmp/loupe-649.json"
+        guard let data = FileManager.default.contents(atPath: path) else { throw XCTSkip("no \(path)") }
+        let whole = try JSONDecoder().decode(ThreadDetail.self, from: data)
+        let n = ProcessInfo.processInfo.environment["MB_OPEN_POSTS"].flatMap(Int.init) ?? whole.posts.count
+        let detail = ThreadDetail(thread: whole.thread, posts: Array(whole.posts.suffix(n)), present: whole.present, status: whole.status)
+        let model = AppModel(api: API(baseURL: URL(string: "https://open-\(UUID().uuidString).example")!, token: "mb_test"))
+        model.threadCache[detail.thread.id] = detail
+        let nav = Navigator()
+        var times: [Double] = []
+        let rounds = Int(ProcessInfo.processInfo.environment["MB_OPEN_ROUNDS"] ?? "4") ?? 4
+        for _ in 0..<rounds {
+            var drawn: Double?
+            Perf.onEnd = { name, ms, _ in if name == "thread" { drawn = ms } }
+            let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 760, height: 900), styleMask: [.borderless],
+                                  backing: .buffered, defer: false)
+            window.orderFront(nil)
+            Perf.start("thread-\(detail.thread.id)")
+            let seeded = ProcessInfo.processInfo.environment["MB_OPEN_UNSEEDED"] == nil      // as PanelBody makes it
+            window.contentView = NSHostingView(rootView: ThreadView(threadId: detail.thread.id, cached: seeded ? detail : nil).id(UUID())
+                .environment(model).environment(nav).frame(width: 760, height: 900))
+            let end = Date().addingTimeInterval(5)
+            while drawn == nil, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
+            window.orderOut(nil)
+            window.contentView = nil
+            if let drawn { times.append(drawn) }
+        }
+        Perf.onEnd = nil
+        print("OPEN cached thread \(detail.thread.id): " + times.map { String(format: "%.0f", $0) }.joined(separator: ", ") + " ms")
+        XCTAssertFalse(times.isEmpty)
+    }
+}

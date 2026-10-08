@@ -228,6 +228,7 @@ private struct PanelFrame: View {
 
 /// What a panel shows.
 private struct PanelBody: View {
+    @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
     @Environment(\.inPanel) private var inPanel
     let panel: Panel
@@ -246,7 +247,8 @@ private struct PanelBody: View {
         case .thread?:
             if let thread = panel.content?.thread {
                 PageSplit(thread: thread, open: nav.pages[thread], full: focused && nav.pageFull) {
-                    ThreadView(threadId: thread, focus: focused ? nav.focus : nil).id(thread)
+                    // what the app has of it, in the first frame (MB-309)
+                    ThreadView(threadId: thread, focus: focused ? nav.focus : nil, cached: model.threadCache[thread], me: model.me?.id).id(thread)
                 }
             } else {
                 ContentUnavailableView("Pick a thread", systemImage: "bubble.left",

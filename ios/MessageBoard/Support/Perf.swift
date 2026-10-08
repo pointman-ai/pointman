@@ -19,6 +19,8 @@ enum Perf {
 
     /// over this, a line ends in SLOW (a click should show its content within it; MB-306)
     static let slowMs = 100.0
+    /// each line as it's logged, for tests that time a screen (SpeedTests)
+    static var onEnd: ((String, Double, String) -> Void)?
 
     /// Something started (a click, a screen appeared, Send was tapped, the app launched).
     static func start(_ name: String) {
@@ -46,6 +48,7 @@ enum Perf {
         let slow = ms > slowMs && name != "launch" ? " SLOW" : ""
         log.notice("PERF \(name, privacy: .public) \(Int(ms)) ms \(source, privacy: .public)\(detail, privacy: .public)\(slow, privacy: .public)")
         Timings.record(name, ms: ms, from: from, detail: detail)
+        onEnd?(name, ms, detail)
         if !launched, name != "send", name != "launch" {
             launched = true
             end("launch", name)

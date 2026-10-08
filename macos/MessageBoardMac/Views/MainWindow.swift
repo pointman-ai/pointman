@@ -101,7 +101,10 @@ struct BoardSplitView: View {
             Notifier.badge(new)
             if new > old, let api = model.api { Task { await Notifier.check(api, openThread: nav.thread) } }
         }
-        .onChange(of: active) { _, now in if now == .key { Task { await model.refreshBoard() } } }
+        // back in front: with live events the counts are current, so this goes with the others (MB-311)
+        .onChange(of: active) { _, now in
+            if now == .key { if model.liveUpdates { model.reloadBoardSoon() } else { Task { await model.refreshBoard() } } }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .newThread)) { _ in newThread = true }
         .onReceive(NotificationCenter.default.publisher(for: .newChannel)) { _ in newChannel = true }
         .onReceive(NotificationCenter.default.publisher(for: .newDM)) { _ in newDM = true }

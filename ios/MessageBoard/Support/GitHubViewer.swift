@@ -21,10 +21,10 @@ enum GitHubViewer {
     /// for no one and close again. Set from the extensions list (AppModel.refreshExtensionLinks).
     nonisolated(unsafe) static var offered = false
 
-    /// Whether the extensions list has `github` running on some node (not core's GitHub App, which
-    /// can't answer the viewer).
+    /// Whether the extensions list has `github` on some node. Core's GitHub App and the extension are one
+    /// entry, which says it runs in core (patchbay, 649 [4686]); the App alone had no nodes.
     static func offered(in list: [BoardV1.Extension]) -> Bool {
-        list.contains { $0.id == "github" && $0.runsIn == "node" && !($0.nodes ?? []).isEmpty }
+        list.contains { $0.id == "github" && !($0.nodes ?? []).isEmpty }
     }
 
     /// A link the viewer opens.

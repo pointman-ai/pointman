@@ -110,7 +110,7 @@ struct ThreadListView: View {
             if threads.isEmpty, let cached = model.channelCache[channelId] { threads = cached }   // at once
             await load()
         }
-        .onChange(of: model.channelRevs[channelId]) { _, _ in Task { await load() } }
+        .reload(on: model.channelRevs[channelId]) { await load() }     // at most every 3 s while posts come (MB-311)
         .onReceive(NotificationCenter.default.publisher(for: .refresh)) { _ in Task { await load() } }
         .task {
             while !Task.isCancelled {
@@ -314,7 +314,7 @@ struct InboxListView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             if loaded, let failure { StaleBanner(failure: failure) { await load() } }
         }
-        .onChange(of: model.boardRev) { _, _ in Task { await load() } }
+        .reload(on: model.boardRev) { await load() }                    // at most every 3 s while events come (MB-311)
         .onChange(of: active) { _, now in if now == .key { Task { await load() } } }
         .onReceive(NotificationCenter.default.publisher(for: .refresh)) { _ in Task { await load() } }
         .onAppear {
@@ -341,7 +341,7 @@ struct InboxListView: View {
             // seen while the window is in front; the unread dots stay until the next load
             if active == .key, let newest = page.items.first?.message.id, page.unread > 0 {
                 try? await api.inboxSeen(upTo: newest)
-                await model.refreshBoard()
+                model.reloadBoardSoon()                   // the badges with everything else (MB-311)
             }
         } catch { failure = LoadFailure(error) }
     }
@@ -474,7 +474,7 @@ struct NeedsYouListView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             if loaded, let failure { StaleBanner(failure: failure) { await load() } }
         }
-        .onChange(of: model.boardRev) { _, _ in Task { await load() } }
+        .reload(on: model.boardRev) { await load() }                    // at most every 3 s while events come (MB-311)
         .onReceive(NotificationCenter.default.publisher(for: .refresh)) { _ in Task { await load() } }
         .onAppear {
             Perf.start("needs-you")

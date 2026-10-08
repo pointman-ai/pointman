@@ -19,6 +19,27 @@ struct ThreadView: View {
     var title: String? = nil
     @State private var thread: ForumThread?
     @State private var posts: [Message] = []
+
+    /// `cached`: what the app has of the thread, drawn in the view's first frame rather than after it
+    /// appears (MB-309: a whole render pass less). `me` places the new-posts line, as showCached does.
+    init(threadId: Int, focus: Int? = nil, lead: AnyView? = nil, events: [ThreadEvent] = [], title: String? = nil,
+         cached: ThreadDetail? = nil, me: Int? = nil) {
+        self.threadId = threadId
+        self.focus = focus
+        self.lead = lead
+        self.events = events
+        self.title = title
+        guard let t = cached, !t.posts.isEmpty else { return }
+        _thread = State(initialValue: t.thread)
+        _posts = State(initialValue: t.posts)
+        _earlier = State(initialValue: t.earlier)
+        _present = State(initialValue: t.present ?? [])
+        _status = State(initialValue: t.status ?? [])
+        _firstUnread = State(initialValue: ReadPlace.firstUnread(in: t.posts, unread: t.thread.unread, me: me))
+        _newCount = State(initialValue: t.thread.unread)
+        let start = PostEntry.start(t.posts, earliest: nil, keeping: [focus])
+        _earliest = State(initialValue: t.posts[start].id)
+    }
     @State private var text = ""
     @State private var pending: [PendingUpload] = []
     @State private var failure: LoadFailure?
@@ -310,7 +331,7 @@ struct ThreadView: View {
     /// the window is in front.
     private var livePage: some View {
         page
-            .onChange(of: model.threadRevs[threadId]) { _, _ in Task { await loadNewer() } }
+            .reload(on: model.threadRevs[threadId], every: .milliseconds(1500)) { await loadNewer() }   // a burst of posts: one load (MB-311)
             .onChange(of: model.gaps) { _, _ in Task { await load() } }
             .onChange(of: model.edited[threadId]) { _, now in
                 if let changed = ThreadPages.changed(posts, edited: now ?? [], removed: []) { posts = changed }

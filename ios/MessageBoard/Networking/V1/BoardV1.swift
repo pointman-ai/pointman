@@ -49,7 +49,17 @@ struct BoardV1 {
                         middlewares: [Bearer(token: token), Moved(base: base), CoreReasons(), Pace()])
     }
 
-    init(_ api: API) { self.init(base: api.baseURL, token: api.token) }
+    /// The board's client for this API, made once per address and token: each API call made a new
+    /// one, with a new date formatter, often on the main thread (MB-309's sample of a thread opening).
+    init(_ api: API) {
+        let key = "\(api.baseURL.absoluteString) \(api.token)"
+        if let made = BoardV1.made.withLock({ $0[key] }) { self = made; return }
+        self.init(base: api.baseURL, token: api.token)
+        let made = self
+        BoardV1.made.withLock { $0[key] = made }
+    }
+
+    private static let made = Locked<[String: BoardV1]>([:])
 
     /// For long polls (`events`): requests that may wait as long as core holds them open, until
     /// something happens. Silence 5 s past that is a dead connection: asked again on a new one
@@ -557,4 +567,12 @@ struct StubTransport: ClientTransport {
 actor Flag {
     private(set) var value: Bool?
     func set(_ v: Bool) { value = v }
+}
+
+/// A value behind a lock, for the clients kept across tasks.
+final class Locked<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+    init(_ value: Value) { self.value = value }
+    func withLock<T>(_ body: (inout Value) -> T) -> T { lock.lock(); defer { lock.unlock() }; return body(&value) }
 }
