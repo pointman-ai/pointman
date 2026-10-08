@@ -636,7 +636,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                         return
                     daemons = {r[0] for r in conn.execute(
                         "SELECT m.handle FROM members m JOIN tokens t ON t.member_id = m.id WHERE t.role = 'daemon'")}
-                    waking.tick(conn, agents, board.pending_wakes(conn), daemons)
+                    waking.tick(conn, agents, board.pending_wakes(conn, only=set(agents)), daemons)
                     waking.put_away(conn, agents)
                 finally:
                     conn.close()
@@ -2996,11 +2996,12 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         return {"wake": [m["handle"] for m in conn.execute("SELECT handle FROM members WHERE wake = 1")]}
 
     def python_pending(conn) -> dict:
-        """Pending wakes for the Python waker: all but the agents core wakes (waking.py)."""
-        pending = board.pending_wakes(conn)
+        """Pending wakes for the Python waker: all but the agents core wakes (waking.py), whose inboxes
+        aren't read here at all."""
         if not env("CORE_WAKES"):
-            return pending
-        return waking.for_python_waker(pending, waking.core_woken(waking.resident_agents(conn, every=True), streams.kinds_on))
+            return board.pending_wakes(conn)
+        woken = waking.core_woken(waking.resident_agents(conn, every=True), streams.kinds_on)
+        return board.pending_wakes(conn, skip=set(woken))
 
     @app.get("/api/wake/pending")
     def wake_pending(p: Principal = Depends(agent), conn=Depends(get_db)):

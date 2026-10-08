@@ -101,6 +101,17 @@ def test_pending_wakes_looks_only_where_something_is_waiting(env):
     assert [(i["why"], i["body"]) for i in pending["scene"]] == [("reply", "warmer, please")]
     assert [(i["why"], i["body"]) for i in pending["editor"]] == [("dm", "cut the intro")]
 
+    # each waker reads only its own agents' inboxes (MB-315): core the ones it wakes, the Python waker the rest
+    calls = []
+    real = board.inbox
+    board.inbox = lambda conn, member_id, **kw: calls.append(member_id) or real(conn, member_id, **kw)
+    try:
+        assert set(board.pending_wakes(conn, only={"scene"})) == {"scene"} and calls == [ids["scene"]]
+        calls.clear()
+        assert board.pending_wakes(conn, skip={"scene"}) == {"editor": pending["editor"]} and calls == [ids["editor"]]
+    finally:
+        board.inbox = real
+
 
 def test_handles_in_code_are_not_mentions(env):
     c, james = env["client"], env["james"]

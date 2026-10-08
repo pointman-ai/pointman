@@ -7,7 +7,7 @@ thread, `agent.prompt` to point new posts out to one that's open, `agent.stop` t
 away. The node is the last word on what runs (its own allowlist) and builds the command line itself.
 
 Only for agents whose machine has a node on the stream taking `agent.wake`: the Python waker there
-stops being given them (`for_python_waker`), so the two never both wake one. Everything else is woken
+stops being given them (`pending_wakes(skip=...)`), so the two never both wake one. Everything else is woken
 by the Python waker as before. Off unless core runs with MB_CORE_WAKES=1.
 """
 
@@ -99,11 +99,6 @@ def core_woken(agents: list[dict], kinds_on) -> dict[str, dict]:
     they're resident or that node takes RUNS too (`agents` from resident_agents(conn, every=True))."""
     return {a["handle"]: a for a in agents
             if "agent.wake" in (k := kinds_on(a.get("machine"))) and (a.get("resident", True) or RUNS in k)}
-
-
-def for_python_waker(pending: dict, woken: dict) -> dict:
-    """What the Python waker is given: everything but the agents core wakes."""
-    return {h: items for h, items in pending.items() if h not in woken}
 
 
 def create_run(conn, member_id: int, trigger: dict, session_id: str, taken_through: int | None) -> int:
