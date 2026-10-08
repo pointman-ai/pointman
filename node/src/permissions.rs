@@ -7,6 +7,8 @@
 //! machine, core relays it as a job, and the node checks it as it checks a terminal's open (signed.rs),
 //! plus that the request is the job's and hasn't been added before. Removing needs none, so it only
 //! takes rules out of the lists that allow: taking out a deny or ask rule would loosen things.
+//! `permission.list` reads the five lists for the apps (James, [5142]), and nothing else in the file:
+//! its `env` can hold secrets.
 
 use std::collections::HashSet;
 use std::io::Write;
@@ -25,6 +27,8 @@ use crate::wakes::Allow;
 
 /// The job kind: a rule added, signed by a pinned device.
 pub const KIND: &str = "permission.add";
+/// The job kind that reads the lists, for the apps; no signature, as it changes nothing.
+pub const LIST_KIND: &str = "permission.list";
 /// The only file rules go in, as the signature names it.
 pub const FILE: &str = "~/.claude/settings.json";
 /// The lists a rule may go in, as `section.key`.
@@ -38,7 +42,18 @@ pub const DEFAULTS: &str = "$defaults";
 pub const MAX_RULE: usize = 1000;
 
 pub fn is_permission_kind(kind: &str) -> bool {
-    kind == KIND
+    kind == KIND || kind == LIST_KIND
+}
+
+/// A list as typed: `allow`, `ask` and `deny` are `permissions.`'s; else its full name, one of [`LISTS`].
+pub fn full_list(name: &str) -> Result<&'static str, String> {
+    let name = name.trim();
+    let full = if name.contains('.') { name.to_string() } else { format!("permissions.{name}") };
+    LISTS
+        .iter()
+        .copied()
+        .find(|l| *l == full)
+        .ok_or_else(|| format!("list {name:?}: allow, ask, deny, autoMode.allow or autoMode.environment"))
 }
 
 /// The settings file this user's Claude Code reads.
@@ -180,6 +195,16 @@ pub fn remove(path: &Path, list: &str, rule: &str) -> Result<bool, String> {
     Ok(true)
 }
 
+/// All five lists, each by its full name (empty when it isn't there): what `permission.list` answers.
+pub fn lists(path: &Path) -> Result<Map<String, Value>, String> {
+    let settings = read(path)?;
+    let mut out = Map::new();
+    for list in LISTS {
+        out.insert(list.into(), Value::Array(list_in(&settings, list)?.cloned().unwrap_or_default()));
+    }
+    Ok(out)
+}
+
 /// Each list's rules, in [`LISTS`]' order (empty lists left out).
 pub fn rules(path: &Path) -> Result<Vec<(&'static str, Vec<String>)>, String> {
     let settings = read(path)?;
@@ -281,13 +306,25 @@ impl Permissions {
     }
 
     pub async fn perform(&self, cmd: &Command) -> Outcome {
-        match self.add(cmd) {
+        let done = if cmd.kind == LIST_KIND { self.list(cmd) } else { self.add(cmd) };
+        match done {
             Ok((message, result)) => Outcome { status: "done", message, result: Some(result) },
             Err(why) => {
                 warn!("{} refused: {why}", cmd.kind);
                 Outcome { status: "failed", message: why, result: None }
             }
         }
+    }
+
+    /// `permission.list`: the five lists, and only those.
+    fn list(&self, cmd: &Command) -> Result<(String, Value), String> {
+        let m = &self.opts.machine;
+        if let Some(other) = cmd.machine.as_deref().filter(|x| x != m) {
+            return Err(format!("this is for machine {other}; this node is on {m}"));
+        }
+        let lists = lists(&self.opts.settings)?;
+        let n: usize = lists.values().map(|l| l.as_array().map_or(0, Vec::len)).sum();
+        Ok((format!("{n} rules in {FILE} on {m}"), json!({"machine": m, "file": FILE, "lists": lists})))
     }
 
     /// `permission.add`: checked (module docs), then written.
@@ -420,6 +457,23 @@ mod tests {
         assert!(add(&f, "permissions.allow", "Edit").is_err());
         assert!(add(&f, "permissions.nope", "Edit").is_err());
         assert!(add(&f, "permissions.ask", "two\nlines").is_err());
+    }
+
+    #[test]
+    fn lists_by_short_or_full_name_and_only_the_lists() {
+        assert_eq!(full_list("allow").unwrap(), "permissions.allow");
+        assert_eq!(full_list("deny").unwrap(), "permissions.deny");
+        assert_eq!(full_list("permissions.ask").unwrap(), "permissions.ask");
+        assert_eq!(full_list("autoMode.environment").unwrap(), "autoMode.environment");
+        assert!(full_list("autoMode.soft_deny").is_err() && full_list("env").is_err() && full_list("").is_err());
+        let d = tmp("lists");
+        let f = d.join("settings.json");
+        std::fs::write(&f, r#"{"env": {"API_KEY": "sk-secret"}, "permissions": {"deny": ["C"]}}"#).unwrap();
+        let l = Value::Object(lists(&f).unwrap());
+        assert_eq!(l["permissions.deny"], json!(["C"]));
+        assert_eq!(l["autoMode.allow"], json!([]));
+        assert_eq!(l.as_object().unwrap().len(), 5);
+        assert!(!l.to_string().contains("sk-secret"));
     }
 
     #[test]
@@ -570,5 +624,27 @@ mod tests {
         let out = f.perms.perform(&job(60, sign(&f.sk, &f.fp, &payload(&n(60))), |_| {})).await;
         assert!(out.message.contains("permission_grants"), "{}", out.message);
         assert!(!settings.exists());
+    }
+
+    #[tokio::test]
+    async fn lists_without_a_signature() {
+        let f = fixture("list");
+        let settings = f.dir.join("home/.claude/settings.json");
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        std::fs::write(&settings, r#"{"env": {"TOKEN": "x"}, "permissions": {"allow": ["Read"]}}"#).unwrap();
+        let cmd = Command {
+            id: 1,
+            kind: LIST_KIND.into(),
+            params: json!({}),
+            machine: Some("studio".into()),
+            created_by: None,
+        };
+        let out = f.perms.perform(&cmd).await;
+        assert_eq!(out.status, "done", "{}", out.message);
+        let r = out.result.unwrap();
+        assert_eq!(r["lists"]["permissions.allow"], json!(["Read"]));
+        assert!(!r.to_string().contains("TOKEN"));
+        let elsewhere = Command { machine: Some("nixos".into()), ..cmd };
+        assert_eq!(f.perms.perform(&elsewhere).await.status, "failed");
     }
 }

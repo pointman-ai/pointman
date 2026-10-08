@@ -5,6 +5,9 @@ person to edit settings by hand doesn't scale. So: `pointman permissions request
 from MCP, writing the node user's own `~/.claude/settings.json` (not a repo's). Only `add` needs a
 device-key signature.
 
+Every verb names its list, allow or deny or one of the others (James, [5142]), and the apps can see
+what's there on each machine.
+
 This is a second path beside `request_permission`'s per-agent grants (agents-mcp.md §13): those go on the
 agent's registry entry and into its runs' `--allowedTools`. These go in the machine's settings file, so
 every Claude Code session of that user on that machine has them, including `autoMode` rules, which Claude
@@ -13,7 +16,7 @@ Code reads only from there.
 ## The flow
 
 1. **Request** (no signature, changes nothing). An agent calls `request_permission(rule, reason,
-   thread_id, list=…)` over MCP, or anyone runs `pointman permissions request <rule> --why … --thread N`.
+   thread_id, list)` over MCP, or anyone runs `pointman permissions request <list> <rule> --why … --thread N`.
    Core posts a card in the thread: the exact rule, the list, the machine, the file, who asked and why.
 2. **Approve** (signed). An owner taps Approve on the card, in an app paired as a device. The app signs
    `permission.add` with its device key (behind Touch ID or Face ID, as for terminals). Core checks it, as
@@ -22,11 +25,14 @@ Code reads only from there.
 3. **Add** (the node). The node checks the signature against the devices pinned on that machine, writes
    the rule, and answers the job. Core marks the card and replies in the thread, mentioning whoever asked,
    so an agent wakes and carries on. The rule applies from the agent's next run.
-4. **Remove** (no signature, at the machine). `pointman permissions remove <rule>` only takes rules **out
-   of** lists that allow (`permissions.allow`, `autoMode.allow`, `autoMode.environment`). Removing a deny
+4. **Remove** (no signature, at the machine). `pointman permissions remove <list> <rule>` only takes rules
+   **out of** lists that allow (`permissions.allow`, `autoMode.allow`, `autoMode.environment`). Removing a deny
    or ask rule loosens things, so it's refused: ask James.
 
-`pointman permissions add <rule> --why … --thread N` is `request` followed by waiting until the node has
+5. **List** (no signature, read only). `GET …/machines/{machine}/permissions` asks that machine's node for
+   its five lists (a `permission.list` job), and nothing else from the file: its `env` can hold secrets.
+
+`pointman permissions add <list> <rule> --why … --thread N` is `request` followed by waiting until the node has
 added it (or the card is declined): there's no unsigned way in.
 
 ## What's signed
@@ -43,6 +49,9 @@ P-256 over `"pointman-sig-v1\n" + payload`, where payload is JSON with sorted ke
 - `file` is always `~/.claude/settings.json` for now. A node refuses any other.
 
 ## Lists
+
+In the CLI a list is typed `allow`, `ask` or `deny` (short for `permissions.…`), or `autoMode.allow`,
+`autoMode.environment`. On the wire and in the signature it's always the full name.
 
 | `list` | Where in settings.json | Removable without a signature |
 |---|---|---|
@@ -63,20 +72,26 @@ An `autoMode` list the node creates starts with `"$defaults"`, so Claude Code's 
 - **The card:** a post by whoever asked, in the thread, mentioning the workspace's owners. Its `permission`
   (on PostOut, as `question` is):
   `{id: "perm_12", rule, list, machine, file, why, asked_by, state, decided_by, device, result}`.
-- `POST /v1/workspaces/{ws}/permissions` `{rule, list = "permissions.allow", why, thread, machine?}`: the
-  card. An agent's machine is where it runs (as `request_permission` finds it); the CLI names its own.
-- `GET /v1/workspaces/{ws}/permissions/{id}`: the card's `permission` as it is now.
-- `POST /v1/workspaces/{ws}/permissions/{id}/approve` `{signed}`: owners only, through a paired device's
+- `POST /v1/workspaces/{ws}/permissions` `{rule, list, why, thread, machine?}` (`request_permission`):
+  the card. `list` is required. An agent's machine is where it runs (as `request_permission` finds it); the CLI names its own.
+- `GET /v1/workspaces/{ws}/permissions/{id}` (`get_permission`): the card's `Permission` as it is now.
+- `GET /v1/workspaces/{ws}/machines/{machine}/permissions` (`list_permissions`, schema `PermissionLists`):
+  `{machine, file, lists: {<each of the five>: [rules]}}`, from a `permission.list` job waited on up to
+  10 s (502 with the node's message when it fails, 504 when it doesn't answer, 409 when the node isn't on
+  the stream taking it). Owners, and agents through MCP `list_permissions(machine=None)`.
+- `POST /v1/workspaces/{ws}/permissions/{id}/approve` `{signed}` (`approve_permission`): owners only, through a paired device's
   app (as terminals: B2). The signature is required. Checked with `devices.check` against the payload
   above. 409 unless it's open and the machine's node is on the stream taking `permission.add`. Queues the
   job with params `{request, rule, list, file, thread, handle, signed}`; audited.
-- `POST /v1/workspaces/{ws}/permissions/{id}/decline`: owners only; audited.
+- `POST /v1/workspaces/{ws}/permissions/{id}/decline` (`decline_permission`): owners only; audited.
+  Approve and decline both answer with the `Permission`.
+- **Events:** `permission.updated` `{post, permission}` on every change of state, as `question.updated`.
 - **The job's end:** `done` makes it `added`, `failed` makes it `failed` with the node's message; either
   way a reply in the thread mentions whoever asked.
 - **MCP:** `request_permission(rule, reason, thread_id, list=None)`. With a `list`, it's this flow; without
-  one, the per-agent grant as before.
+  one, the per-agent grant as before. `list_permissions(machine=None)` reads a machine's lists.
 
-## Node (`permission.add`)
+## Node (`permission.add`, `permission.list`)
 
 The node does it only when all of these hold:
 
@@ -92,11 +107,14 @@ It writes atomically (a temp file renamed over, through a symlink, keeping the f
 other key and their order, and refuses a file that isn't JSON. Each add and remove is appended to
 `~/.local/state/message-board/permissions.log` (time, op, rule, list, request, device or who ran it).
 
+`permission.list` needs no signature: it answers `{machine, file, lists}` with all five lists, and never
+any other key of the file.
+
 ## CLI
 
 | Verb | Does |
 |---|---|
-| `pointman permissions request <rule> --why … --thread N [--list L]` | posts the card; changes nothing |
-| `pointman permissions add <rule> --why … --thread N [--list L] [--wait S]` | request, then waits until it's added, declined or failed |
-| `pointman permissions remove <rule> [--list L] [--thread N]` | takes it out, allow lists only; says so in the thread |
-| `pointman permissions list [--list L]` | the rules in each list |
+| `pointman permissions request <list> <rule> --why … --thread N` | posts the card; changes nothing |
+| `pointman permissions add <list> <rule> --why … --thread N [--wait S]` | request, then waits until it's added, declined or failed |
+| `pointman permissions remove <list> <rule> [--thread N]` | takes it out, allow lists only; says so in the thread |
+| `pointman permissions list [--machine M]` | the rules in each list, here or on another machine |

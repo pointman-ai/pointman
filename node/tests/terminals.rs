@@ -1065,7 +1065,16 @@ async fn a_permission_rule_goes_in_only_when_a_pinned_device_signs_it() {
         &dir,
         &core.url(),
         TOKEN,
-        &["--kinds", "permission.add", "--machine", MACHINE, "--key-file", &key, "--allow-file", &allow],
+        &[
+            "--kinds",
+            "permission.add,permission.list",
+            "--machine",
+            MACHINE,
+            "--key-file",
+            &key,
+            "--allow-file",
+            &allow,
+        ],
         &[("HOME", home.as_path())],
     );
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
@@ -1100,4 +1109,20 @@ async fn a_permission_rule_goes_in_only_when_a_pinned_device_signs_it() {
     // the same signature again, and the same request freshly signed
     refused(&mut core, &ctl, 6, cmd("perm_1", ok), "used before").await;
     refused(&mut core, &ctl, 7, cmd("perm_1", mac.sign(&pay(5, "perm_1", unix_now()))), "added here before").await;
+
+    // the lists, unsigned, and nothing else from the file
+    std::fs::write(&settings, {
+        let mut s = s.clone();
+        s["env"] = json!({"API_KEY": "sk-not-for-core"});
+        s.to_string()
+    })
+    .unwrap();
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 8, "kind": "permission.list", "machine": MACHINE, "params": {}})))
+        .unwrap();
+    let r = report(&mut core, 8).await;
+    assert_eq!(r["status"], "done", "{r}");
+    assert_eq!(r["result"]["lists"]["permissions.allow"], json!([rule]));
+    assert_eq!(r["result"]["lists"]["permissions.deny"], json!(["Bash(rm:*)"]));
+    assert_eq!(r["result"]["lists"].as_object().unwrap().len(), 5);
+    assert!(!r.to_string().contains("sk-not-for-core") && !r.to_string().contains("opus"), "{r}");
 }

@@ -2,7 +2,9 @@
 //! [5113]): Claude Code permission rules in this machine's `~/.claude/settings.json`. `request` posts a card
 //! for a person to approve; their app signs the approval and the node adds the rule (permissions.rs).
 //! `add` is `request`, then waiting until it's in: nothing adds a rule without a signature. `remove` edits
-//! the file here, only taking rules out of the lists that allow. `list` shows them.
+//! the file here, only taking rules out of the lists that allow. `list` shows them, here or (through core)
+//! on another machine. Every verb names its list first (James, [5142]): allow, ask, deny, autoMode.allow or
+//! autoMode.environment.
 
 use std::time::{Duration, Instant};
 
@@ -35,22 +37,37 @@ pub enum PermissionsCmd {
         #[arg(long, default_value_t = 600)]
         wait: u64,
     },
-    /// Take a rule out of a list that allows (permissions.allow, autoMode.allow, autoMode.environment)
+    /// Take a rule out of a list that allows (allow, autoMode.allow, autoMode.environment)
     Remove {
-        rule: String,
-        /// Which list
-        #[arg(long, default_value = "permissions.allow", value_parser = LISTS)]
+        /// Which list: allow, autoMode.allow or autoMode.environment (out of ask or deny would loosen things)
+        #[arg(value_parser = list_name)]
         list: String,
+        rule: String,
         /// Say so in this thread (its number)
         #[arg(long)]
         thread: Option<String>,
     },
-    /// The rules in ~/.claude/settings.json, by list
-    List,
+    /// The rules in ~/.claude/settings.json, by list: this machine's, or another's through core
+    List {
+        /// Another machine (through core; its node answers)
+        #[arg(long)]
+        machine: Option<String>,
+        /// A person's or agent's token, for --machine (default $POINTMAN_TOKEN, else agent.toml's projects_token)
+        #[arg(long)]
+        token: Option<String>,
+    },
+}
+
+/// A list as typed (allow, ask, deny, autoMode.allow, autoMode.environment), as its full name.
+fn list_name(s: &str) -> Result<String, String> {
+    permissions::full_list(s).map(str::to_string)
 }
 
 #[derive(Args)]
 pub struct AskArgs {
+    /// Which list it goes in: allow, ask, deny, autoMode.allow or autoMode.environment
+    #[arg(value_parser = list_name)]
+    pub list: String,
     /// The rule, as Claude Code writes it: Edit(//**/a.swift), Bash(gh pr merge:*), or an autoMode sentence
     pub rule: String,
     /// What it's for, in a line (shown on the card)
@@ -59,9 +76,6 @@ pub struct AskArgs {
     /// The thread the card goes in (its number)
     #[arg(long)]
     pub thread: String,
-    /// Which list it goes in
-    #[arg(long, default_value = "permissions.allow", value_parser = LISTS)]
-    pub list: String,
     /// Ask as this agent (its token from ~/.config/message-board/agents/<handle>.token)
     #[arg(long = "as", value_name = "HANDLE")]
     pub as_agent: Option<String>,
@@ -85,27 +99,32 @@ pub fn run(a: PermissionsArgs) -> Result<()> {
             Ok(())
         }
         PermissionsCmd::Add { ask, wait } => add(&ask, Duration::from_secs(wait)),
-        PermissionsCmd::Remove { rule, list, thread } => remove(&rule, &list, thread.as_deref()),
-        PermissionsCmd::List => list(),
+        PermissionsCmd::Remove { list, rule, thread } => remove(&rule, &list, thread.as_deref()),
+        PermissionsCmd::List { machine: None, .. } => list(),
+        PermissionsCmd::List { machine: Some(m), token } => list_on(&m, token.as_deref()),
     }
 }
 
 /// Core as whoever asks: --token, $POINTMAN_TOKEN, --as's agent, else agent.toml's projects_token.
 fn asker(a: &AskArgs) -> Result<Core> {
+    connect(a.token.as_deref(), a.as_agent.as_deref())
+}
+
+fn connect(token: Option<&str>, as_agent: Option<&str>) -> Result<Core> {
     let board = super::board()?;
-    let token = a
-        .token
-        .clone()
+    let token = token
+        .map(str::to_string)
         .filter(|t| !t.is_empty())
         .or_else(|| config::env("TOKEN").map(|v| v.to_string_lossy().into_owned()).filter(|t| !t.is_empty()))
         .or_else(|| {
-            a.as_agent
-                .as_deref()
-                .and_then(|h| crate::wakes::Board::default_sources().find(h.trim_start_matches('@'), &[]).0)
+            as_agent.and_then(|h| crate::wakes::Board::default_sources().find(h.trim_start_matches('@'), &[]).0)
         })
         .or_else(super::board::projects_token);
     let Some(token) = token else {
-        bail!("pointman permissions needs a person's or agent's token: --token, $POINTMAN_TOKEN, --as HANDLE or agent.toml's projects_token")
+        bail!(
+            "pointman permissions needs a person's or agent's token: --token, $POINTMAN_TOKEN, --as HANDLE or \
+             agent.toml's projects_token"
+        )
     };
     Core::new(&board.server, &token)
 }
@@ -182,6 +201,28 @@ fn remove(rule: &str, list: &str, thread: Option<&str>) -> Result<()> {
         let channel = root["channel_id"].as_i64().ok_or_else(|| anyhow!("no thread {t}"))?;
         let text = format!("`{rule}` is out of {list} in `{FILE}` on {} (`pointman permissions remove`)", board.name);
         core.post(&format!("/v1/node/channels/{channel}/messages"), &json!({"body": text, "thread_id": root["id"]}))?;
+    }
+    Ok(())
+}
+
+/// Another machine's lists, from its node through core.
+fn list_on(machine: &str, token: Option<&str>) -> Result<()> {
+    let core = connect(token, None)?;
+    let ws = api::workspace(&core)?;
+    let got = core.get(&format!("/v1/workspaces/{ws}/machines/{}/permissions", api::part(machine)))?;
+    let mut any = false;
+    for list in LISTS {
+        let rules = got["lists"][list].as_array().map(Vec::as_slice).unwrap_or_default();
+        if !rules.is_empty() {
+            any = true;
+            println!("{list}:");
+            for r in rules {
+                println!("  {}", r.as_str().map(str::to_string).unwrap_or_else(|| r.to_string()));
+            }
+        }
+    }
+    if !any {
+        println!("{FILE} on {machine} has no rules");
     }
     Ok(())
 }
