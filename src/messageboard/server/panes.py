@@ -500,7 +500,7 @@ class Relay:
             out["seq"], p.up_next = p.up_next, p.up_next + 1   # one count for the node, whichever app sent it
         if out.get("op") == "get":            # numbered by core, so the file goes back to this app alone
             if len(p.asked) >= MAX_PENDING:
-                p.asked.pop(next(iter(p.asked)))
+                return                        # too many waiting: refused, not passed on (the app asks again)
             p.asked[p.asked_next] = (app.conn_id, out["req"])
             out["req"], p.asked_next = p.asked_next, p.asked_next + 1
         p.seen = time.monotonic()
