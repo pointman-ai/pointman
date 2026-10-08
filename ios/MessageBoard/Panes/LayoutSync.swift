@@ -94,6 +94,12 @@ final class LayoutSync {
             inCore = node
             return
         }
+        // your own change on another of your devices that only picked other threads: which thread you're
+        // reading stays per device (else the iPad would follow every click on the Mac)
+        if !quietly, let me = model.me?.handle, l.updatedBy == me, Self.shape(node) == Self.shape(here) {
+            inCore = node
+            return
+        }
         let before = panels.tree
         inCore = node
         withAnimation(.spring(duration: 0.35, bounce: 0.12)) {
@@ -101,6 +107,20 @@ final class LayoutSync {
         }
         // only once you're known: before that, your own change from another app would read as someone else's
         if !quietly, let by = l.updatedBy, let me = model.me?.handle, by != me { arranged = (by, before) }
+    }
+
+    /// The tree without which thread each thread pane shows: the same layout, whatever's being read.
+    static func shape(_ n: PaneLayout.Node) -> PaneLayout.Node {
+        switch n {
+        case .pane(let s) where s.kind == "thread":
+            var raw = s.raw
+            raw["thread"] = nil
+            return .pane(PaneLayout.Spec(raw))
+        case .pane:
+            return n
+        case .split(let axis, let ratio, let children):
+            return .split(axis: axis, ratio: ratio, children: children.map(shape))
+        }
     }
 
     /// Undo: the tiles as they were before someone else's change, saved again.
