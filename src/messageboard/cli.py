@@ -1573,6 +1573,47 @@ def _projects_token() -> str:
         return ""
 
 
+def _projects_client(args, command: str) -> ProjectsClient:
+    """A person's or agent's client for projects: --token, $POINTMAN_TOKEN or agent.toml's projects_token."""
+    token = args.token or env("TOKEN") or _projects_token()
+    if not token:
+        raise SystemExit(f"pointman {command} needs a person's or agent's token: --token, $POINTMAN_TOKEN or "
+                         "agent.toml's projects_token (the machine's own token can't read projects)")
+    server = args.server or env("SERVER")
+    if not server:
+        from .agent import config
+        server = config.load().server
+    return ProjectsClient(server, token)
+
+
+def cmd_tasks(args) -> None:
+    """Find tasks (James, thread 2141 [4470]): a number or ref as typed (286, MB-28), or words, best match
+    first and open ones first: the same search as the apps' task menu (GET /v1/.../items?q=)."""
+    import json
+
+    client = _projects_client(args, "tasks")
+    params = {"q": " ".join(args.query), "limit": args.limit}
+    if args.project:
+        params["project"] = args.project.upper()
+    if not args.all:
+        params["open"] = "true"
+    if args.mine:
+        params["mine"] = "true"
+    status, out = client.call("GET", f"/v1/workspaces/{client.ws()}/items", params=params)
+    if status != 200:
+        raise SystemExit(f"server: {out.get('message')}")
+    items = out["items"]
+    if args.json:
+        print(json.dumps(items, indent=2))
+        return
+    if not items:
+        print("no tasks match" + ("" if args.all else " (--all looks in done ones too)"))
+        return
+    for it in items:
+        owner = f"@{it['owner']}" if it.get("owner") else "-"
+        print(f"{it.get('ref') or it['id']:<9} {it['state']:<12} {owner:<12} {it['title']}")
+
+
 def cmd_projects(args) -> None:
     """Projects as TOML files (docs/dev/projects.md): export one, edit it, apply it back; check a file
     without a server (CI, pre-commit); list the projects."""
@@ -1595,15 +1636,7 @@ def cmd_projects(args) -> None:
                     print(f"{path}:{p.line + (1 if head else 0)}:{p.column}: {p.message}")
         raise SystemExit(1 if failed else 0)
 
-    token = args.token or env("TOKEN") or _projects_token()
-    if not token:
-        raise SystemExit("pointman projects needs a person's or agent's token: --token, $POINTMAN_TOKEN or "
-                         "agent.toml's projects_token (the machine's own token can't read projects)")
-    server = args.server or env("SERVER")
-    if not server:
-        from .agent import config
-        server = config.load().server
-    client = ProjectsClient(server, token)
+    client = _projects_client(args, "projects")
     if args.action == "list":
         status, out = client.call("GET", f"/v1/workspaces/{client.ws()}/items", params={"level": "project",
                                                                                        "limit": 500})
@@ -2225,6 +2258,19 @@ def main(argv: list[str] | None = None) -> None:
     pj.add_argument("--token", help="a person's or agent's token (default $MB_TOKEN)")
     pj.add_argument("--server", help="core's URL (default $MB_SERVER, else this machine's agent.toml)")
     pj.set_defaults(func=cmd_projects)
+
+    tk = sub.add_parser("tasks", help="find tasks: by number as typed (286, MB-28) or by words, best match first")
+    tk.add_argument("action", choices=["search"])
+    tk.add_argument("query", nargs="+", help="a number or ref (286, MB-286), or words")
+    tk.add_argument("--project", help="only this project (its key, MB)")
+    tk.add_argument("--all", action="store_true", help="done and cancelled ones too")
+    tk.add_argument("--mine", action="store_true", help="only ones you own or do")
+    tk.add_argument("--limit", type=int, default=20)
+    tk.add_argument("--json", action="store_true", help="the items as JSON")
+    tk.add_argument("--token", help="a person's or agent's token (default $POINTMAN_TOKEN, else agent.toml's "
+                                    "projects_token)")
+    tk.add_argument("--server", help="core's URL (default $POINTMAN_SERVER, else this machine's agent.toml)")
+    tk.set_defaults(func=cmd_tasks)
 
     # James, thread 2255 [3341]: one add, and the extension decides where it goes; versions as uv's ([3342])
     ad = sub.add_parser("add", help="add an extension: on this node, or --node's; one that runs in core (GitHub) "

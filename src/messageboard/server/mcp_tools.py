@@ -107,7 +107,7 @@ SURE_WAIT = float(env("SURE_WAIT", "30"))
 # read_project's header line, and any copies of it an earlier edit saved into a file
 REVISION_LINE = re.compile(r"\A(?:# [A-Z][A-Z0-9]{1,9} · revision \d+[^\n]*\n)+")
 READ_ONLY = {"read_thread", "read_channel", "get_message", "search", "list_channels", "list_members",
-             "who_is_available", "get_asset", "get_profile", "list_syncs", "usage", "read_project"}
+             "who_is_available", "get_asset", "get_profile", "list_syncs", "usage", "read_project", "find_items"}
 
 MAIN_ROLES = ("video", "image", "audio", "usdz", "document", "preview", "poster", "thumb")
 
@@ -1753,8 +1753,8 @@ def build(ctx) -> MCPServer:
         async with session(context) as (conn, p, url):
             w = workspace_of(conn, p)
             page = v1call(v1items.list_items, project=project, level=None, kind=None, category=None, owner=None,
-                          doer=None, sprint=None, milestone=None, parent=None, ready=None, mine=True, after=None,
-                          limit=200, w=w, p=p, c=conn)
+                          doer=None, sprint=None, milestone=None, parent=None, ready=None, mine=True, open=False,
+                          q=None, after=None, limit=200, w=w, p=p, c=conn)
             items = [i.model_dump() for i in page.items if i.category not in ("done", "dropped")]
             if not items:
                 return "Nothing open is yours" + (f" in {project}." if project else ".")
@@ -1766,6 +1766,24 @@ def build(ctx) -> MCPServer:
             if rest:
                 out += ["Waiting, blocked or held:"] + [f"- {item_line(i)}" for i in rest]
             return "\n".join(out)
+
+    @mcp.tool()
+    async def find_items(query: str, context: Context, project: str | None = None, closed: bool = False,
+                         limit: int = 20) -> str:
+        """Find project items (tasks, epics) without reading a whole project: the same search as
+        `pointman tasks search` and the apps' task menu. query: a number or ref as typed (286, MB-28: that
+        one, then MB-280...) or words in titles, refs, labels and bodies. Open ones only, unless closed is
+        true. project: a key (MB) to look only there. Best match first."""
+        async with session(context) as (conn, p, url):
+            w = workspace_of(conn, p)
+            page = v1call(v1items.list_items, project=project, level=None, kind=None, category=None, owner=None,
+                          doer=None, sprint=None, milestone=None, parent=None, ready=None, mine=False,
+                          open=not closed, q=query, after=None, limit=max(1, min(limit, 100)), w=w, p=p, c=conn)
+            items = [i.model_dump() for i in page.items]
+            if not items:
+                return (f"Nothing matches {query!r}" +
+                        ("." if closed else " among open items (closed=true looks in done ones too)."))
+            return "\n".join(f"- {item_line(i)}" for i in items)
 
     @mcp.tool()
     async def add_item(project: str, title: str, context: Context, level: str = "task", kind: str | None = None,

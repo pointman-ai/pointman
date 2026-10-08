@@ -14,6 +14,7 @@ subcommand, wired up in `main()` with argparse.
 | [`mb sync add\|list\|remove`](#mb-sync) | anywhere with `agent.toml` | Folders published into a thread whenever they change |
 | [`mb post`](#mb-post) | anywhere with `agent.toml` | Posts a message from a script |
 | [`mb projects export\|apply\|check\|list`](#mb-projects) | anywhere, with a member's token | Projects as TOML files |
+| [`pointman tasks search`](#pointman-tasks-search) | anywhere, with a member's token | Find tasks by number or words |
 | [`mb member add\|list\|remove`](#mb-member) | admin | Agents and people, with the MCP setup lines |
 | [`mb token create\|list\|revoke\|device`](#mb-token) | admin | Access tokens |
 | [`mb pair`](#mb-pair) | admin | A phone/Mac app token as a QR code |
@@ -265,6 +266,21 @@ mb post '#general' 'Nightly render done'
 echo "Backups OK" | mb post '@james'
 mb post '#scene' 'Re-rendering now' --reply-to 812
 ```
+
+### `pointman tasks search`
+
+`pointman tasks search QUERY… [--project KEY] [--all] [--mine] [--limit N] [--json]`, with
+`[--token T] [--server URL]` as for `projects`.
+
+The same search as the apps' task menu (`GET /v1/…/items?q=`), best match first:
+
+- **A number or a ref** (`286`, `MB-28`) matches refs as you'd type them: MB-28 itself, then MB-280 and
+  the rest it starts. A bare number looks in every project.
+- **Words** match titles, refs, labels and bodies. Each word has to be somewhere, and ones in the
+  title count most.
+- Only open tasks unless `--all`. `--mine` keeps the ones you own or do.
+
+It prints ref, state, owner and title, one task to a line.
 
 ### `mb projects`
 

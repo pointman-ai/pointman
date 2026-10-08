@@ -7,6 +7,7 @@ item.updated, item.moved) for the whole workspace.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 
 from fastapi import APIRouter, Depends, Header, Query, Response
@@ -24,6 +25,45 @@ router = APIRouter()
 
 def marks(ids) -> str:
     return ",".join("?" * len(ids))
+
+
+NUMBER = re.compile(r"(?:([A-Za-z][A-Za-z0-9]*)-)?(\d+)")
+
+
+def like(word: str) -> str:
+    """A LIKE pattern for a word anywhere, its own % and _ taken literally."""
+    return "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def search(q: str) -> tuple[list[str], list, str, list]:
+    """Task search (James, thread 2141 [4470]: the CLI's `pointman tasks search` and the apps' inline menu).
+    A number, or a ref (MB-28), matches refs by their characters as typed: MB-28 itself first, then
+    MB-280 to MB-289 and so on. Words match titles, refs, labels and bodies, each word somewhere. Open
+    items come first; then, for words, those with more of them in the title, then the latest changed.
+    Returns (where, args, order by, its args)."""
+    q = q.strip()
+    open_first = f"CASE WHEN i.category IN ({marks(pj.OPEN)}) THEN 0 ELSE 1 END"
+    number = NUMBER.fullmatch(q)
+    if number:
+        key, n = number.group(1), number.group(2)
+        if key:       # MB-28: that ref, then the ones it starts (MB-280...)
+            ref = f"{key.upper()}-{n}"
+            where, args, exact = "UPPER(i.ref) LIKE ?", f"{ref}%", ("UPPER(i.ref) = ?", ref)
+        else:         # 28: MB-28 and any project's 28, then MB-280...
+            where, args, exact = "i.ref LIKE ?", f"%-{n}%", ("i.ref LIKE ?", f"%-{n}")
+        return ([where], [args], f"CASE WHEN {exact[0]} THEN 0 ELSE 1 END, {open_first}, LENGTH(i.ref), i.ref, i.id",
+                [exact[1], *pj.OPEN])
+    words = re.findall(r"\w+", q.lower())[:8]
+    if not words:
+        return [], [], "i.rank, i.id", []
+    where, args, in_title = [], [], []
+    for w in words:
+        where.append("(i.title ILIKE ? OR COALESCE(i.ref, '') ILIKE ? OR COALESCE(i.labels, '') ILIKE ? "
+                     "OR COALESCE(i.body, '') ILIKE ?)")
+        args += [like(w)] * 4
+        in_title.append("CASE WHEN i.title ILIKE ? THEN 1 ELSE 0 END")
+    order = f"{open_first}, ({' + '.join(in_title)}) DESC, i.updated_at DESC, i.id"
+    return where, args, order, [*pj.OPEN, *(like(w) for w in words)]
 
 
 def writer(w: Workspace, p) -> None:
@@ -236,10 +276,15 @@ def list_items(project: str | None = None, level: str | None = None, kind: str |
                sprint: str | None = None, milestone: str | None = None, parent: str | None = None,
                ready: bool | None = Query(None, description="only open items that aren't held or blocked"),
                mine: bool = Query(False, description="only items you own or do"),
+               open: bool = Query(False, description="only open items (not done or cancelled)"),
+               q: str | None = Query(None, max_length=200, description="search: a number or ref (MB-28) matches "
+                                     "refs as typed, words match titles, refs, labels and bodies; best first, "
+                                     "open first, in one page"),
                after: str | None = None, limit: int = Query(100, ge=1, le=500), w: Workspace = Depends(workspace),
                p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer
-    (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`."""
+    (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`. With
+    `q`, the best matches first instead, in one page."""
     where, args = ["i.workspace_id = ?"], [w.id]
     if project:
         where.append("i.project_id = ?")
@@ -271,6 +316,14 @@ def list_items(project: str | None = None, level: str | None = None, kind: str |
                          SELECT 1 FROM item_links l JOIN items t ON t.id = l.target_id
                          WHERE l.item_id = i.id AND l.kind = 'needs' AND t.category IN ({marks(pj.OPEN)}))""")
         args += [*pj.OPEN, *pj.OPEN]
+    if open:
+        where.append(f"i.category IN ({marks(pj.OPEN)})")
+        args += list(pj.OPEN)
+    if q is not None and q.strip():
+        found, found_args, order, order_args = search(q)
+        rows = [dict(r) for r in c.execute(f"SELECT i.* FROM items i WHERE {' AND '.join(where + found)} "
+                                           f"ORDER BY {order} LIMIT ?", (*args, *found_args, *order_args, limit))]
+        return Page[ItemOut](items=items_out(c, rows), next=None)
     if after:
         last = item_row(c, w, after)
         where.append("(i.rank > ? OR (i.rank = ? AND i.id > ?))")
