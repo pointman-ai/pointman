@@ -205,6 +205,12 @@ def test_core_serves_pointman_for_each_platform(env, tmp_path, monkeypatch):  # 
     assert r.status_code == 404 and "it has: aarch64-macos, x86_64-linux" in r.text
     assert c.get("/v1/node/binary/..%2F..%2Fetc%2Fpasswd", headers=mac).status_code == 404
     assert c.get("/v1/node/binary/x86_64-linux", headers=james).status_code == 403   # nodes only
+    # a health report's answer names them too, so a Rust node knows whether it runs core's (MB-350)
+    r = c.post("/v1/node/health", headers=mac, json={"machine": "studio", "parts": []})
+    assert r.status_code == 200, r.text
+    assert r.json()["binaries"] == {
+        "aarch64-macos": {"sha256": hashlib.sha256(b"Mach-O mac").hexdigest(), "version": "b" * 40},
+        "x86_64-linux": {"sha256": hashlib.sha256(b"ELF linux").hexdigest(), "version": "a" * 40}}
 
 
 def test_an_extension_kept_to_a_range_is_behind_only_within_it():

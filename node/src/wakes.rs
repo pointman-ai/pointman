@@ -123,6 +123,10 @@ pub struct Allow {
     /// runs here. On unless this file says `permission_grants = false`: the node has the last word.
     #[serde(default)]
     pub permission_grants: Option<bool>,
+    /// The fixes others may ask of this machine from the apps (node health, thread 2255): `upkeep =
+    /// ["update", "restart"]`. A sign-in needs no entry: it only makes a link for its own person.
+    #[serde(default)]
+    pub upkeep: Vec<String>,
     #[serde(skip)]
     file: PathBuf,
 }
@@ -961,6 +965,8 @@ pub struct Waker {
     known: Mutex<HashMap<(String, u64), String>>,
     /// The MCP servers this node serves sessions itself ([`Waker::set_served`]).
     served: Mutex<Option<Served>>,
+    /// By handle: the behaviours its last wake asked for that this node lacks (node health says so).
+    pub missing_behaviors: Arc<Mutex<BTreeMap<String, Vec<String>>>>,
 }
 
 /// The MCP servers running in this node's extensions (extensions/mcp.rs: Spacesheep), by name, and the
@@ -991,6 +997,7 @@ impl Waker {
             live: Mutex::default(),
             known: Mutex::default(),
             served: Mutex::default(),
+            missing_behaviors: Arc::default(),
         };
         // runs and sessions a previous run of the node was keeping
         if let Some(kept) = std::fs::read(w.kept_file()).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok()) {
@@ -1102,6 +1109,14 @@ impl Waker {
                     wake.handle,
                     added.missing.join(", ")
                 );
+            }
+            {
+                let mut missing = self.missing_behaviors.lock().unwrap();
+                if added.missing.is_empty() {
+                    missing.remove(&wake.handle);
+                } else {
+                    missing.insert(wake.handle.clone(), added.missing.clone());
+                }
             }
             wake.prompt = added.prompt;
             wake.add_dirs = added.folders;

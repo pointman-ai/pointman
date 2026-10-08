@@ -147,6 +147,29 @@ pub struct Extensions {
     managing: AtomicBool,
     /// sessions' MCP servers: their socket and whose sessions are whose (mcp.rs)
     mcp: mcp::Mcp,
+    /// each extension's jobs going now, so node health's fixes don't restart one mid-job (MB-350)
+    jobs: Arc<Mutex<HashMap<String, usize>>>,
+    /// one started, stopped or moved, or its credentials' count changed: node health reports again
+    /// (core opens an extension's vault items once a report lists it)
+    changed: Arc<tokio::sync::Notify>,
+}
+
+/// One job going in an extension, counted until it's dropped.
+struct Going {
+    jobs: Arc<Mutex<HashMap<String, usize>>>,
+    id: String,
+}
+
+impl Drop for Going {
+    fn drop(&mut self) {
+        let mut jobs = self.jobs.lock().unwrap();
+        if let Some(n) = jobs.get_mut(&self.id) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                jobs.remove(&self.id);
+            }
+        }
+    }
 }
 
 fn read_json(path: &Path) -> Value {
@@ -232,7 +255,29 @@ impl Extensions {
             core: Mutex::new(None),
             managing: AtomicBool::new(false),
             mcp,
+            jobs: Arc::default(),
+            changed: Arc::default(),
         })
+    }
+
+    /// Notified when node health should report again (an extension started, stopped or moved, or its
+    /// credentials' count changed).
+    pub fn changed(&self) -> Arc<tokio::sync::Notify> {
+        self.changed.clone()
+    }
+
+    /// The extension running (or starting, or failed) here as `id`.
+    pub fn host(&self, id: &str) -> Option<Arc<Host>> {
+        self.hosts.lock().unwrap().get(id).cloned()
+    }
+
+    /// The jobs going now, in one extension or (`None`) in all of them.
+    pub fn jobs_going(&self, id: Option<&str>) -> usize {
+        let jobs = self.jobs.lock().unwrap();
+        match id {
+            Some(id) => jobs.get(id).copied().unwrap_or(0),
+            None => jobs.values().sum(),
+        }
     }
 
     pub fn set_files(&self, files: Arc<dyn Files>) {
@@ -377,6 +422,7 @@ impl Extensions {
                 let done = me.follow().await;
                 if !done.is_empty() {
                     info!("extensions: {}", done.join(", "));
+                    me.changed.notify_one();
                 }
                 if counted.elapsed() >= CREDENTIALS_EVERY {
                     counted = Instant::now();
@@ -810,6 +856,8 @@ impl Extensions {
         } else {
             host.manifest.extension.name.clone()
         };
+        *self.jobs.lock().unwrap().entry(host.id.clone()).or_default() += 1;
+        let _going = Going { jobs: self.jobs.clone(), id: host.id.clone() };
         let path = format!("/v1/node/requests/{}", cmd.id);
         self.patch(&path, json!({"message": format!("starting in {name}")})).await;
         let (progress_tx, mut progress_rx) = mpsc::unbounded_channel::<Value>();
@@ -1029,6 +1077,14 @@ impl Extensions {
     /// Counts each extension's credentials (MB-154): how many of the vault's items this machine
     /// holds match each form's `item`.
     pub async fn refresh_credentials(&self) {
+        let before = self.have.lock().unwrap().clone();
+        self.count_credentials().await;
+        if *self.have.lock().unwrap() != before {
+            self.changed.notify_one(); // one was added (or taken away): the alert follows at once
+        }
+    }
+
+    async fn count_credentials(&self) {
         for host in self.running() {
             if host.manifest.credentials.is_empty() {
                 continue;

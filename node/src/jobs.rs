@@ -81,6 +81,8 @@ pub struct Ctx {
     pub permissions: Option<Arc<Permissions>>,
     /// Agents spawned, renamed and despawned on the board (`spawn`, `rename_agent`, `despawn`).
     pub spawns: Option<Arc<Spawns>>,
+    /// Node health's `health.check` and `health.fix`, once this node reports for its machine (`--reports`).
+    pub health: Option<Arc<crate::health::report::Health>>,
 }
 
 /// What a job ended as: PATCHed to core as is.
@@ -133,6 +135,12 @@ pub async fn perform(ctx: &Ctx, cmd: &Command) -> Outcome {
     if is_spawn_kind(&cmd.kind) {
         return match &ctx.spawns {
             Some(s) => s.perform(cmd).await,
+            None => missing(),
+        };
+    }
+    if crate::health::report::is_health_kind(&cmd.kind) {
+        return match &ctx.health {
+            Some(h) => h.perform(cmd).await,
             None => missing(),
         };
     }
@@ -313,6 +321,7 @@ mod tests {
             extensions: None,
             permissions: None,
             spawns: None,
+            health: None,
         }
     }
 

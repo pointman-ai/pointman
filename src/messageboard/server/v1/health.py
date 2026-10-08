@@ -65,8 +65,11 @@ def node_report(body: NodeHealthReport, p=Depends(node), c: sqlite3.Connection =
     with core_db.transaction(c):
         errors(lambda: node_health.report(c, audit.workspace_of(c, p.member_id), machine, body.parts))
     # the commit core runs (None from a checkout): the node checks it against its own history, and says
-    # itself whether it's behind (thread 2484 [2657])
-    return {"ok": True, "commit": github_evidence.deployed_commit()}
+    # itself whether it's behind (thread 2484 [2657]); and the Rust `pointman` builds core has, by platform,
+    # so a Rust node can tell whether it runs core's without fetching it (MB-350)
+    return {"ok": True, "commit": github_evidence.deployed_commit(),
+            "binaries": {name: {"sha256": _sha256(path), "version": _binary_commit(path)}
+                         for name, path in sorted(node_binaries().items())}}
 
 
 WHEELS = Path(env("NODE_WHEELS", "/app/dist"))   # the Dockerfile builds core's own wheel there
@@ -119,10 +122,16 @@ def node_binary(platform: str, p=Depends(node)):
     if path is None:
         have = ", ".join(sorted(found)) or "none"
         raise ApiError(404, "not_found", f"core has no pointman for {platform} (it has: {have})")
+    return FileResponse(path, media_type="application/octet-stream", filename="pointman",
+                        headers={"X-MB-SHA256": _sha256(path), "X-MB-Version": _binary_commit(path)})
+
+
+def _binary_commit(path: Path) -> str:
+    """The commit a `pointman` build was made from: its `.commit` beside it, else core's own ("" from a
+    checkout)."""
     commit_file = path.with_name(path.name + ".commit")
     commit = commit_file.read_text().strip() if commit_file.is_file() else github_evidence.deployed_commit()
-    return FileResponse(path, media_type="application/octet-stream", filename="pointman",
-                        headers={"X-MB-SHA256": _sha256(path), "X-MB-Version": commit or ""})
+    return commit or ""
 
 
 @router.get("/node/package", include_in_schema=False)

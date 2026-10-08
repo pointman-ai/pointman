@@ -1,5 +1,6 @@
 //! Node health on the Rust node (MB-50; thread 2255, the shape agreed in [2271], [2272]): the parts
-//! only this node can see, and the fixes it runs for them.
+//! only this node can see, and the fixes it runs for them. With `run --reports` (MB-350) it reports the
+//! machine's every part itself (report.rs), as the Python node did; until then, these:
 //!
 //! - **Parts:** `node/pointman-node` (this program and its version, under the machine's `node`) and
 //!   `herdr` (the session host resident agents live in: its version, and whether the node's herdr
@@ -25,6 +26,7 @@ pub const HERDR_PART: &str = "herdr";
 pub mod clients;
 pub mod common;
 pub mod mcp;
+pub mod report;
 
 pub use common::version_in;
 
@@ -94,8 +96,23 @@ pub fn fix_part(line: &str) -> Option<(String, String)> {
 
 /// Whether launchd or systemd runs this node, so it comes back after it stops.
 pub fn supervised() -> bool {
+    if cfg!(test) {
+        return false; // a test never stops its own process (they run from sessions launchd started)
+    }
     std::env::var_os("INVOCATION_ID").is_some()
         || std::env::var("XPC_SERVICE_NAME").is_ok_and(|v| !v.is_empty() && v != "0")
+}
+
+/// Stops this node in a moment, after the answer is out: the same way out as SIGTERM, then launchd or
+/// systemd starts it again.
+pub fn restart_soon() {
+    tokio::spawn(async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        // SAFETY: signalling this process itself
+        unsafe {
+            libc::kill(libc::getpid(), libc::SIGTERM);
+        }
+    });
 }
 
 /// `node.fix {part, action}`: done (with what to say), or why not.
@@ -106,14 +123,7 @@ pub fn fix(line: &str, machine: &str) -> Result<Value, String> {
             if !supervised() {
                 return Err(format!("{machine}'s pointman-node isn't run by launchd or systemd, so it wouldn't come back"));
             }
-            tokio::spawn(async {
-                // after the answer is out: the same way out as SIGTERM, then the service starts it again
-                tokio::time::sleep(Duration::from_millis(500)).await;
-                // SAFETY: signalling this process itself
-                unsafe {
-                    libc::kill(libc::getpid(), libc::SIGTERM);
-                }
-            });
+            restart_soon();
             Ok(json!({"ok": true, "message": format!("{machine}'s pointman-node is restarting")}))
         }
         (NODE_PART, "update") => Err(format!(

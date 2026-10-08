@@ -200,6 +200,76 @@ async fn with_reports_the_node_sends_its_heartbeat_sessions_and_metrics() {
     assert!(metrics["body"]["samples"][0]["t"].as_f64().is_some());
 }
 
+/// MB-350: with `--reports` the node says all the Python node's heartbeat did, and reports node health
+/// itself: on a `health.check` job, and its fixes as `health.fix` jobs.
+#[tokio::test]
+async fn with_reports_the_node_reports_its_health_and_takes_its_jobs() {
+    let dir = Scratch::new("health");
+    let home = dir.path("home");
+    let tools = dir.path("tools"); // no claude, codex or gemini: nothing real runs
+    std::fs::create_dir_all(home.join(".config/message-board")).unwrap();
+    std::fs::create_dir_all(&tools).unwrap();
+    std::fs::write(home.join(".config/message-board/node-allow.toml"), "extensions = [\"blender\", \"resolve\"]\n")
+        .unwrap();
+    std::fs::write(
+        home.join(".config/message-board/wake.toml"),
+        "[[agents]]\nhandle = \"scene\"\ndir = \"~/Documents/scene\"\n",
+    )
+    .unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let tools_arg = tools.to_string_lossy().into_owned();
+    let _node = Node::start_with_env(
+        &dir,
+        &core.url(),
+        TOKEN,
+        &["--reports", "--health-tools", &tools_arg, "--machine", "studio"],
+        &[("HOME", home.as_path())],
+    );
+    let (_, hello, _, ctl) = core.hello(5.0).await.expect("hello");
+    let kinds = hello["kinds"].as_array().unwrap();
+    assert!(kinds.contains(&json!("health.check")) && kinds.contains(&json!("health.fix")), "{hello}");
+
+    // the heartbeat: as the Python node's, Resolve aside
+    let beat = core.seen(0, 10.0, |f| f["path"] == "/v1/node/agent/heartbeat").await.expect("a heartbeat");
+    let info = &beat["body"]["info"];
+    let platform = info["platform"].as_str().unwrap();
+    assert!(platform.starts_with("macOS-") || platform.starts_with("Linux-"), "{platform}");
+    assert!(info["disk_free_gb"].as_f64().is_some_and(|g| g > 0.0), "{info}");
+    assert_eq!(info["detected"], json!(["blender"]), "allowed, and there on this machine");
+    assert_eq!(info["wake"]["agents"], json!(["scene"]));
+
+    // "check now": the parts, reported to core and on the job
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 91, "kind": "health.check", "params": {}}))).unwrap();
+    let done = core.call(30.0, |f| f["path"] == "/v1/node/requests/91").await.expect("the check's report");
+    let body = body_of(&done);
+    assert_eq!(body["status"], "done", "{body}");
+    let parts = body["result"]["parts"].as_array().unwrap();
+    let node = parts.iter().find(|p| p["id"] == "node").expect("the node part");
+    assert_eq!((node["kind"].clone(), node["needs"].clone()), (json!("node"), json!(["update"])), "{node}");
+    assert_eq!(node["latest"], "b".repeat(40), "core's build for this platform, which isn't this one");
+    assert!(parts.iter().any(|p| p["id"] == "herdr"));
+    assert!(!parts.iter().any(|p| p["id"].as_str().unwrap().starts_with("client/")), "no client in --health-tools");
+    let sent = core.seen(0, 10.0, |f| f["path"] == "/v1/node/health").await.expect("the report to core");
+    assert_eq!(sent["body"]["machine"], "studio");
+    assert!(sent["body"]["parts"].as_array().unwrap().iter().any(|p| p["id"] == "node"));
+
+    // fixes: only what this machine's allowlist lets others do, and only parts it has
+    ctl.send(Ctl::Send(
+        json!({"t": "command", "id": 92, "kind": "health.fix", "params": {"part": "node", "action": "update"}}),
+    ))
+    .unwrap();
+    let fix = core.call(10.0, |f| f["path"] == "/v1/node/requests/92").await.expect("the fix's report");
+    assert_eq!(body_of(&fix)["status"], "failed");
+    assert!(body_of(&fix)["message"].as_str().unwrap().contains("add \"update\" to upkeep"), "{fix}");
+    ctl.send(Ctl::Send(
+        json!({"t": "command", "id": 93, "kind": "health.fix", "params": {"part": "client/claude", "action": "auth"}}),
+    ))
+    .unwrap();
+    let fix = core.call(10.0, |f| f["path"] == "/v1/node/requests/93").await.expect("the fix's report");
+    assert_eq!(body_of(&fix)["status"], "failed");
+    assert!(body_of(&fix)["message"].as_str().unwrap().contains("claude isn't installed on studio"), "{fix}");
+}
+
 #[tokio::test]
 async fn without_reports_it_sends_none() {
     let dir = Scratch::new("no-reports");

@@ -3,7 +3,10 @@
 //! on one machine never send these over each other.
 //!
 //! - **Heartbeat** (`/v1/node/agent/heartbeat`, every 10 s): that this machine's node is up ("online" is
-//!   seen in the last 90 s), with its version, its extensions (the host's status) and its runs.
+//!   seen in the last 90 s), with its version, platform and free disk, its extensions (the host's
+//!   status) and those it could add (`detected`), its agents and runs, and the devices it trusts. The
+//!   dailies extension's folder status goes where the Python node's own publishing was (`root`,
+//!   `queue`, `failures`), so the Machines page still shows it.
 //! - **Sessions** (`/v1/node/agent/sessions`, within seconds of a change, else each minute): the Claude
 //!   Code sessions open here, from Claude Code's own registry (~/.claude/sessions/<pid>.json), each
 //!   with the hash of the board token it's set up with, so core knows whose it is without the token.
@@ -187,6 +190,70 @@ pub fn linux_sample() -> Value {
            "gpu": gpu, "temp": temp, "thermal": Value::Null, "load": load})
 }
 
+// ------------------------------------------------------------------------------- the heartbeat
+
+/// The OS and its version, as Python's `platform.platform(terse=True)` says them: "macOS-26.5",
+/// "Linux-6.6.52".
+pub fn platform() -> String {
+    if cfg!(target_os = "macos") {
+        let v = run("sw_vers", &["-productVersion"]);
+        return if v.trim().is_empty() { "macOS".into() } else { format!("macOS-{}", v.trim()) };
+    }
+    // SAFETY: uname fills the struct it's given
+    let mut u: libc::utsname = unsafe { std::mem::zeroed() };
+    if unsafe { libc::uname(&mut u) } != 0 {
+        return std::env::consts::OS.into();
+    }
+    let field = |f: &[libc::c_char]| {
+        let bytes: Vec<u8> = f.iter().take_while(|c| **c != 0).map(|c| *c as u8).collect();
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    format!("{}-{}", field(&u.sysname), field(&u.release))
+}
+
+/// Free space where the node keeps its work, in GB to one place (the Python node's `disk_free_gb`).
+pub fn disk_free_gb(path: &Path) -> Option<f64> {
+    let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
+    // SAFETY: statvfs fills the struct it's given, from a NUL-terminated path
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    let free = st.f_bavail as f64 * st.f_frsize as f64;
+    Some((free / 1e8).round() / 10.0)
+}
+
+/// The extensions this machine could run, by core's detect paths for this platform, that its
+/// allowlist lets core install: what the apps offer to add (extensions.py's `detected`).
+pub fn detected(table: &Value, allowed: &[String]) -> Vec<String> {
+    let os = if cfg!(target_os = "macos") { "macos" } else { std::env::consts::OS };
+    let mut out: Vec<String> = table
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(id, _)| allowed.contains(id))
+        .filter(|(_, d)| {
+            d[os].as_array().into_iter().flatten().filter_map(Value::as_str).any(|p| Path::new(p).exists())
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    out.sort();
+    out
+}
+
+/// The dailies' folder status (its `dailies.status` event) as the Python node's own publishing said it.
+fn publishing(extensions: &Value) -> Option<Map<String, Value>> {
+    let status = extensions.as_array()?.iter().find(|e| e["id"] == "dailies")?["events"].get("dailies.status")?;
+    let mut out = Map::new();
+    for k in ["root", "queue", "failures", "last_scan", "baseline", "last_error"] {
+        if let Some(v) = status.get(k) {
+            out.insert(k.into(), v.clone());
+        }
+    }
+    out.insert("dailies".into(), json!(true));
+    Some(out)
+}
+
 // ------------------------------------------------------------------------------- the loops
 
 pub struct Reports {
@@ -201,6 +268,10 @@ pub struct Reports {
     /// node-allow.toml: the devices this machine trusts go in the heartbeat, as fingerprints (D1 of
     /// "Approving a device", terminals-signing.md), so the apps know where each is trusted.
     pub allow_file: PathBuf,
+    /// wake.toml: the agents this machine wakes, by handle.
+    pub wake_toml: PathBuf,
+    /// Where free disk is measured (the node's cache).
+    pub disk: PathBuf,
 }
 
 impl Reports {
@@ -216,15 +287,44 @@ impl Reports {
         tokio::spawn(async move { c.metrics().await });
     }
 
+    /// What the heartbeat says (the Python node's `info()`, less what moved: Resolve is an extension now).
+    pub fn info(&self, platform: &str, detect: &Value) -> Value {
+        let allow = crate::wakes::Allow::load(&self.allow_file).unwrap_or_default();
+        let extensions = self.extensions.as_ref().map(|s| s()).unwrap_or_else(|| json!([]));
+        let agents: Vec<String> = crate::cli::setup::load_wake(&self.wake_toml, &crate::config::home())
+            .map(|w| w.agents.into_iter().map(|a| a.handle).collect())
+            .unwrap_or_default();
+        let disk = if self.disk.exists() { self.disk.clone() } else { crate::config::home() };
+        let mut info = json!({"hostname": self.machine, "version": crate::proto::VERSION, "node": "rust",
+                              "platform": platform, "disk_free_gb": disk_free_gb(&disk),
+                              "detected": detected(detect, &allow.extensions),
+                              "wake": {"agents": agents, "running": self.runs.running()},
+                              "devices": allow.devices.into_iter().map(|d| d.fingerprint).collect::<Vec<_>>()});
+        if let (Some(publishing), Some(i)) = (publishing(&extensions), info.as_object_mut()) {
+            i.extend(publishing);
+        }
+        info["extensions"] = extensions;
+        info
+    }
+
+    /// Core's detect paths for each extension (`/v1/extensions/detect`); None when it can't say.
+    async fn detect_table(&self) -> Option<Value> {
+        let r = self.stream.call("GET", "/v1/extensions/detect", &Map::new(), &BTreeMap::new(), None).await.ok()?;
+        (r.status == 200).then(|| r.body.and_then(|b| serde_json::from_str(b.get()).ok())).flatten()
+    }
+
     async fn heartbeat(self: Arc<Self>) {
+        let platform = tokio::task::spawn_blocking(platform).await.unwrap_or_else(|_| std::env::consts::OS.into());
+        let (mut asked, mut table): (Option<std::time::Instant>, Value) = (None, Value::Null);
         loop {
-            let info = json!({"hostname": self.machine, "version": crate::proto::VERSION, "node": "rust",
-                              "platform": std::env::consts::OS,
-                              "extensions": self.extensions.as_ref().map(|s| s()).unwrap_or_else(|| json!([])),
-                              "wake": {"running": self.runs.running()},
-                              "devices": crate::wakes::Allow::load(&self.allow_file)
-                                  .map(|a| a.devices.into_iter().map(|d| d.fingerprint).collect::<Vec<_>>())
-                                  .unwrap_or_default()});
+            // asked once an hour; the last answer stands while core can't say
+            if asked.is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) {
+                asked = Some(std::time::Instant::now());
+                if let Some(t) = self.detect_table().await {
+                    table = t;
+                }
+            }
+            let info = self.info(&platform, &table);
             if let Err(e) = post(&self.stream, "/v1/node/agent/heartbeat", &json!({"info": info})).await {
                 warn!("heartbeat: {e}");
             }
@@ -327,6 +427,31 @@ mod tests {
         assert_eq!(got[1]["token_hash"], hash("scene-token"));
         assert_eq!(got[1]["started_at"], 1_700_000_000.0);
         assert_eq!(got[1]["status"], "busy");
+    }
+
+    #[test]
+    fn the_heartbeat_says_what_the_python_node_s_did() {
+        let d = scratch("heartbeat");
+        let allowed = vec!["blender".to_string(), "resolve".to_string()];
+        let table = json!({"blender": {"macos": ["/"], "linux": ["/"]}, "resolve": {"macos": ["/nonexistent/x"]},
+                           "unlisted": {"macos": ["/"], "linux": ["/"]}});
+        assert_eq!(detected(&table, &allowed), ["blender"], "allowed, and its detect path is here");
+        assert!(detected(&Value::Null, &allowed).is_empty());
+        let p = platform();
+        assert!(p.starts_with("macOS-") || p.starts_with("Linux-"), "{p}");
+        assert!(disk_free_gb(&d).is_some_and(|g| g > 0.0));
+        assert_eq!(disk_free_gb(&d.join("nope")), None);
+        // the dailies' folder status, where the Machines page reads the Python node's publishing
+        let status = json!({"root": "/Users/x/Dailies", "queue": {"waiting": 1, "queued": 2, "active": [],
+                            "published": 9, "failed": 0}, "failures": [], "syncs": 1, "last_scan": 5.0,
+                            "baseline": 1.0, "last_error": null});
+        let exts = json!([{"id": "rota", "events": {}}, {"id": "dailies", "events": {"dailies.status": status}}]);
+        let got = publishing(&exts).unwrap();
+        assert_eq!(got["root"], "/Users/x/Dailies");
+        assert_eq!(got["queue"]["published"], 9);
+        assert_eq!(got["dailies"], true);
+        assert!(!got.contains_key("syncs"));
+        assert!(publishing(&json!([{"id": "rota", "events": {}}])).is_none());
     }
 
     #[test]

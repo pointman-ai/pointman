@@ -478,6 +478,9 @@ struct RunArgs {
     /// did (reports.rs): on once this is the machine's only node
     #[arg(long)]
     reports: bool,
+    /// Where node health finds claude, codex, gemini, brew and npm, and nowhere else (tests)
+    #[arg(long, hide = true)]
+    health_tools: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -752,7 +755,12 @@ async fn run(a: RunArgs) -> Result<()> {
         name: a.name,
         machine: a.machine,
     })?;
-    let base_kinds = stream::clean_kinds(a.kinds);
+    let mut kinds = a.kinds;
+    if a.reports {
+        // the machine's node health is this node's to report, so its checks and fixes are too (MB-350)
+        kinds.extend(health::report::KINDS.map(String::from));
+    }
+    let base_kinds = stream::clean_kinds(kinds);
     let offer = proto::Offer { kinds: base_kinds.clone(), extensions: vec![] };
     let url = config::stream_url(&cfg.server)?;
     let tls = if url.starts_with("wss://") { Some(stream::tls_config()?) } else { None };
@@ -813,7 +821,7 @@ async fn run(a: RunArgs) -> Result<()> {
     let waker = wakes::Waker::new(
         wakes::Options {
             allow_file: allow_file.clone(),
-            claude: claude_bin,
+            claude: claude_bin.clone(),
             board,
             relay: wakes::Relay { exe: std::env::current_exe()?, socket: socket_path.clone(), machine },
             state_dir: socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home),
@@ -867,9 +875,37 @@ async fn run(a: RunArgs) -> Result<()> {
                 status
             }),
             allow_file: allow_file.clone(),
+            wake_toml: cli::setup::wake_path(),
+            disk: config::home().join(if cfg!(target_os = "macos") {
+                "Library/Caches/message-board"
+            } else {
+                ".cache/message-board"
+            }),
         };
         reports.start();
     }
+    let health = a.reports.then(|| {
+        let h = health::report::Health::new(health::report::Options {
+            machine: machine_name.clone(),
+            stream: stream.clone(),
+            sessions: sessions.clone(),
+            extensions: extensions.clone(),
+            runs: waker.runs.clone(),
+            missing_behaviors: waker.missing_behaviors.clone(),
+            allow_file: allow_file.clone(),
+            extensions_dir: extensions_dir.clone(),
+            state_dir: socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home),
+            wake_toml: cli::setup::wake_path(),
+            claude: claude_bin.clone(),
+            tools: a.health_tools.clone().map(|p| config::expand(&p)),
+            claude_json: config::home().join(".claude.json"),
+            server: server.clone(),
+            token: token.clone(),
+            exe: std::env::current_exe().unwrap_or_default(),
+        });
+        h.start();
+        h
+    });
     let nonces = std::sync::Arc::new(signed::Nonces::default());
     let terminals = terminals::Terminals::new(
         terminals::Options {
@@ -912,6 +948,7 @@ async fn run(a: RunArgs) -> Result<()> {
         extensions: extensions.clone(),
         permissions: Some(permissions),
         spawns: Some(spawns),
+        health,
     };
     tokio::spawn(jobs::run(ctx, cmd_rx));
     if takes_secrets {

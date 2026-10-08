@@ -416,6 +416,25 @@ fn answer(
     if method == "POST" && path.starts_with("/api/notes/") && path.ends_with("/synced") {
         return Some((Duration::ZERO, 200, json!({"ok": true})));
     }
+    // node health (MB-350): taken, with core's commit and a build of the node for every platform that
+    // isn't the one running, so the node says it needs an update
+    if method == "POST" && path == "/api/health" {
+        let build = json!({"sha256": "0".repeat(64), "version": "b".repeat(40)});
+        let binaries: serde_json::Map<String, Value> = ["aarch64-macos", "x86_64-macos", "aarch64-linux", "x86_64-linux"]
+            .iter()
+            .map(|p| (p.to_string(), build.clone()))
+            .collect();
+        return Some((Duration::ZERO, 200, json!({"ok": true, "commit": "c".repeat(40), "binaries": binaries})));
+    }
+    // what each extension's presence looks like on each platform (the heartbeat's `detected`)
+    if method == "GET" && path == "/v1/extensions/detect" {
+        return Some((
+            Duration::ZERO,
+            200,
+            json!({"blender": {"macos": ["/"], "linux": ["/"]}, "resolve": {"macos": ["/nonexistent/Resolve.app"]},
+                   "unlisted": {"macos": ["/"], "linux": ["/"]}}),
+        ));
+    }
     if method == "PATCH" && path.starts_with("/api/requests/") {
         let id: i64 = path.rsplit('/').next().unwrap().parse().unwrap_or(0);
         return Some((Duration::ZERO, 200, json!({"id": id, "status": body["status"]})));

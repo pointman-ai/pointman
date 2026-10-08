@@ -1,0 +1,834 @@
+//! Node health from the Rust node itself (MB-350; health.py's `Health`, for when the Python node is
+//! gone): what this machine runs and what each part needs, reported to core (`POST /v1/node/health`)
+//! hourly, on a `health.check` job, after a fix, and when an extension or its credentials change; and
+//! the fixes asked from the apps (`health.fix`, {part, action}).
+//!
+//! - **Parts:** `node` (this pointman-node: core's build for its platform, or another), herdr, the
+//!   coding clients (clients.rs), the extensions and what each reports under itself
+//!   (extensions/mod.rs), the behaviours, and the MCP servers and connectors (mcp.rs).
+//! - **Fixes** never run a command from core: the node knows how. Updating and restarting need this
+//!   machine's allowlist to say so (`upkeep` in node-allow.toml); a sign-in only makes a link or says how.
+//! - **Keeping up to date** (MB-52; James, 2255 [2902]): with `update` allowed, what's behind is updated
+//!   without anyone asking while nothing is going on, the node itself last; and the node only when it
+//!   runs a build core gave it, so one installed by hand from a branch stays until a person taps Update.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use tokio::sync::Notify;
+use tracing::{info, warn};
+
+use super::common::{self, short, Env, Fixed, Part, ACTIONS};
+use super::{clients, mcp, HERDR_PART, NODE_PART};
+use crate::extensions::Extensions;
+use crate::jobs::Outcome;
+use crate::proto::Command;
+use crate::stream::Stream;
+use crate::wakes::Allow;
+
+pub const KINDS: [&str; 2] = ["health.check", "health.fix"];
+/// A full check (it starts every stdio MCP server once).
+const EVERY: Duration = Duration::from_secs(3600);
+/// The first, once the extensions have had a moment to start.
+const FIRST: Duration = Duration::from_secs(20);
+/// A part whose update failed is tried again a day later.
+const RETRY_UPDATE: Duration = Duration::from_secs(86_400);
+/// The longest a fix waits for the machine to be idle.
+const WAIT_IDLE: Duration = Duration::from_secs(3600);
+
+pub fn is_health_kind(kind: &str) -> bool {
+    KINDS.contains(&kind)
+}
+
+pub struct Options {
+    pub machine: String,
+    pub stream: Arc<Stream>,
+    pub sessions: Arc<crate::sessions::Sessions>,
+    pub extensions: Option<Arc<Extensions>>,
+    pub runs: Arc<crate::runs::Runs>,
+    /// By handle: behaviours a wake asked for that this node lacks (the waker's).
+    pub missing_behaviors: Arc<Mutex<BTreeMap<String, Vec<String>>>>,
+    pub allow_file: PathBuf,
+    pub extensions_dir: PathBuf,
+    /// health.json here: the builds of this node core gave it.
+    pub state_dir: PathBuf,
+    pub wake_toml: PathBuf,
+    pub claude: Option<PathBuf>,
+    /// Where the clients, brew and npm are found, and nowhere else (tests: no real claude runs).
+    pub tools: Option<PathBuf>,
+    pub claude_json: PathBuf,
+    /// Core's address and the node's token, to fetch core's build of the node for an update.
+    pub server: String,
+    pub token: String,
+    /// This program, as it started (an update replaces the file).
+    pub exe: PathBuf,
+}
+
+/// What core said in its answer to the last report.
+#[derive(Default, Clone, PartialEq)]
+struct CoreSays {
+    /// Its build of pointman-node for this platform: (SHA-256, commit).
+    binary: Option<(String, String)>,
+    /// false when core turns keeping up to date off for this node
+    keep_up_to_date: bool,
+}
+
+pub struct Health {
+    o: Options,
+    now: Notify,
+    checking: tokio::sync::Mutex<()>,
+    core: Mutex<CoreSays>,
+    tried: Mutex<HashMap<String, Instant>>,
+    own_sha: OnceLock<Option<String>>,
+    runner: Arc<dyn common::Runner>,
+    registry: Arc<common::Registry>,
+    unheard: AtomicBool,
+}
+
+/// This machine as core names its node builds: aarch64-macos, x86_64-linux, …
+fn platform_name() -> Option<String> {
+    let arch = match std::env::consts::ARCH {
+        a @ ("aarch64" | "x86_64") => a,
+        _ => return None,
+    };
+    let os = match std::env::consts::OS {
+        o @ ("macos" | "linux") => o,
+        _ => return None,
+    };
+    Some(format!("{arch}-{os}"))
+}
+
+fn sha256_file(path: &Path) -> Option<String> {
+    std::fs::read(path).ok().map(|b| format!("{:x}", Sha256::digest(&b)))
+}
+
+fn short7(s: &str) -> &str {
+    &s[..s.len().min(7)]
+}
+
+impl Health {
+    pub fn new(o: Options) -> Arc<Health> {
+        Health::with(o, Arc::new(common::System), Arc::new(common::Registry::web()))
+    }
+
+    pub fn with(o: Options, runner: Arc<dyn common::Runner>, registry: Arc<common::Registry>) -> Arc<Health> {
+        Arc::new(Health {
+            o,
+            now: Notify::new(),
+            checking: tokio::sync::Mutex::new(()),
+            core: Mutex::new(CoreSays { binary: None, keep_up_to_date: true }),
+            tried: Mutex::default(),
+            own_sha: OnceLock::new(),
+            runner,
+            registry,
+            unheard: AtomicBool::new(false),
+        })
+    }
+
+    /// Check and report again soon.
+    pub fn kick(&self) {
+        self.now.notify_one();
+    }
+
+    /// The hourly check, and the one after a change.
+    pub fn start(self: &Arc<Self>) {
+        let me = self.clone();
+        tokio::spawn(async move {
+            me.hash_self().await;
+            tokio::select! {
+                _ = tokio::time::sleep(FIRST) => {}
+                _ = me.now.notified() => {}
+            }
+            loop {
+                let parts = me.report().await;
+                if !me.keep_current(&parts).await.is_empty() {
+                    me.report().await; // what it's like now
+                }
+                tokio::select! {
+                    _ = tokio::time::sleep(EVERY) => {}
+                    _ = me.now.notified() => {}
+                }
+            }
+        });
+        if let Some(x) = &self.o.extensions {
+            let (me, changed) = (self.clone(), x.changed());
+            tokio::spawn(async move {
+                loop {
+                    changed.notified().await;
+                    tokio::time::sleep(Duration::from_secs(2)).await; // several changes, one report
+                    me.kick();
+                }
+            });
+        }
+    }
+
+    /// This program's SHA-256, worked out once (it's megabytes), to compare with core's build.
+    async fn hash_self(&self) {
+        if self.own_sha.get().is_none() {
+            let exe = self.o.exe.clone();
+            let sha = tokio::task::spawn_blocking(move || sha256_file(&exe)).await.unwrap_or(None);
+            let _ = self.own_sha.set(sha);
+        }
+    }
+
+    fn env(&self) -> Env {
+        let home = crate::config::home();
+        let folders = crate::cli::setup::load_wake(&self.o.wake_toml, &home)
+            .map(|w| w.agents.into_iter().map(|a| a.dir).collect())
+            .unwrap_or_default();
+        let codex = std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".codex"));
+        let (h, tools) = (home.clone(), self.o.tools.clone());
+        let claude = match &self.o.tools {
+            Some(t) => Some(t.join("claude")).filter(|p| p.exists()),
+            None => self.o.claude.clone().or_else(crate::wakes::find_claude),
+        };
+        Env {
+            machine: self.o.machine.clone(),
+            claude,
+            cli: Arc::new(move |n: &str| match &tools {
+                Some(t) => Some(t.join(n)).filter(|p| p.exists()),
+                None => common::find_cli(n, &h),
+            }),
+            claude_json: self.o.claude_json.clone(),
+            codex_config: codex.join("config.toml"),
+            gemini_settings: home.join(".gemini/settings.json"),
+            folders,
+            extensions_dir: self.o.extensions_dir.clone(),
+            runner: self.runner.clone(),
+            registry: self.registry.clone(),
+            home,
+        }
+    }
+
+    fn upkeep(&self) -> Vec<String> {
+        Allow::load(&self.o.allow_file).map(|a| a.upkeep).unwrap_or_default()
+    }
+
+    // ------------------------------------------------------------ checking
+
+    /// Every part this machine runs now, each once.
+    pub async fn check(&self) -> Vec<Value> {
+        let _one = self.checking.lock().await;
+        let mut out = vec![self.node_part().value()];
+        let own = super::parts(&self.o.sessions).await;
+        out.extend(own["parts"].as_array().into_iter().flatten().filter(|p| p["id"] == HERDR_PART).cloned());
+        let env = self.env();
+        let (clients, servers) =
+            tokio::task::spawn_blocking(move || (clients::parts(&env), mcp::parts(&env))).await.unwrap_or_default();
+        out.extend(clients.iter().map(Part::value));
+        if let Some(x) = &self.o.extensions {
+            out.extend(x.health_parts().await);
+        }
+        out.extend(self.behavior_parts().iter().map(Part::value));
+        out.extend(servers.iter().map(Part::value));
+        // core refuses a report that names a part twice
+        let mut seen = BTreeSet::new();
+        out.retain(|p| seen.insert(p["id"].as_str().unwrap_or_default().to_string()));
+        out
+    }
+
+    /// `node`: this pointman-node, and whether it's the build core has for this platform.
+    fn node_part(&self) -> Part {
+        let pkg = env!("CARGO_PKG_VERSION");
+        let p = Part::new("node", "node").name("pointman-node");
+        let core = self.core.lock().unwrap().binary.clone();
+        let mine = self.own_sha.get().cloned().flatten();
+        match (core, mine) {
+            (Some((sha, commit)), Some(m)) if sha == m => {
+                self.remember(&m);
+                p.version(Some(if commit.is_empty() { pkg.to_string() } else { commit }))
+            }
+            (Some((_, commit)), Some(m)) => p
+                .version(Some(format!("{pkg}+{}", short7(&m))))
+                .latest(Some(commit.clone()).filter(|c| !c.is_empty()))
+                .needs(&["update"])
+                .why(Some(format!(
+                    "core has another build of pointman-node for {}{}",
+                    platform_name().unwrap_or_default(),
+                    if commit.is_empty() { String::new() } else { format!(" ({})", short7(&commit)) }
+                ))),
+            _ => p.version(Some(pkg.to_string())),
+        }
+    }
+
+    fn health_file(&self) -> PathBuf {
+        self.o.state_dir.join("health.json")
+    }
+
+    /// The builds of this node core gave it (its SHA-256s): only those are updated without asking.
+    fn core_builds(&self) -> Vec<String> {
+        let v: Value =
+            std::fs::read(self.health_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        v["from_core"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+            .unwrap_or_default()
+    }
+
+    fn remember(&self, sha: &str) {
+        let mut have = self.core_builds();
+        if have.iter().any(|h| h == sha) {
+            return;
+        }
+        have.push(sha.to_string());
+        let keep = have.len().saturating_sub(20);
+        let body = json!({"from_core": have[keep..]});
+        let path = self.health_file();
+        let tmp = path.with_extension("tmp");
+        let _ = std::fs::create_dir_all(&self.o.state_dir);
+        if let Err(e) = std::fs::write(&tmp, body.to_string()).and_then(|_| std::fs::rename(&tmp, &path)) {
+            warn!("health: writing {}: {e}", path.display());
+        }
+    }
+
+    /// Behaviours (thread 2484): each one installed here, and each one a wake asked for that this node
+    /// hasn't got. Kind `behavior`, so the apps offer them as switches on an agent; ids `extension/<id>`.
+    fn behavior_parts(&self) -> Vec<Part> {
+        let allowed = Allow::load(&self.o.allow_file).map(|a| a.extensions).unwrap_or_default();
+        let mut ids: Vec<String> = std::fs::read_dir(&self.o.extensions_dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().is_dir())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| !n.starts_with('.'))
+            .collect();
+        ids.sort();
+        let (mut out, mut have) = (vec![], BTreeSet::new());
+        for id in ids {
+            let Some(root) = crate::behaviors::find(&self.o.extensions_dir, &id) else { continue };
+            let Ok(m) = crate::extensions::manifest::Manifest::load(&root) else { continue };
+            if m.behavior.is_none() || m.id() != id {
+                continue;
+            }
+            have.insert(id.clone());
+            let ok = allowed.contains(&id);
+            let name = if m.extension.name.is_empty() { id.clone() } else { m.extension.name.clone() };
+            out.push(
+                Part::new(format!("extension/{id}"), "behavior")
+                    .name(name)
+                    .version(Some(m.version().to_string()))
+                    .state(if ok { "ok" } else { "stopped" })
+                    .why((!ok).then(|| {
+                        format!("not in extensions in {}, so wakes leave it out", self.o.allow_file.display())
+                    })),
+            );
+        }
+        let mut asked: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (handle, ids) in self.o.missing_behaviors.lock().unwrap().iter() {
+            for id in ids {
+                asked.entry(id.clone()).or_default().push(format!("@{handle}"));
+            }
+        }
+        for (id, who) in asked {
+            if !have.contains(&id) {
+                out.push(
+                    Part::new(format!("extension/{id}"), "behavior").name(id).state("failing").needs(&["update"]).why(
+                        Some(format!("switched on for {}, but not installed on {}", who.join(", "), self.o.machine)),
+                    ),
+                );
+            }
+        }
+        out
+    }
+
+    // ------------------------------------------------------------ reporting
+
+    /// Checks and tells core; learns from its answer which build of the node it has.
+    pub async fn report(&self) -> Vec<Value> {
+        self.hash_self().await;
+        let mut parts = self.check().await;
+        match self.send(&parts).await {
+            Ok(Some(answer)) => {
+                let before = self.node_part();
+                self.heard(&answer);
+                let after = self.node_part();
+                if after != before {
+                    // learnt only from the answer: say again at once, with the node judged against it
+                    parts[0] = after.value();
+                    if let Err(e) = self.send(&parts).await {
+                        warn!("health: report failed: {e}");
+                    }
+                }
+            }
+            Ok(None) => {}
+            Err(e) => warn!("health: report failed: {e}"),
+        }
+        parts
+    }
+
+    /// Core's answer; None when it doesn't take reports.
+    async fn send(&self, parts: &[Value]) -> Result<Option<Value>, String> {
+        let body = json!({"machine": self.o.machine, "parts": parts});
+        let raw = serde_json::value::to_raw_value(&body).map_err(|e| e.to_string())?;
+        let r = self
+            .o
+            .stream
+            .call("POST", "/v1/node/health", &Map::new(), &BTreeMap::new(), Some(&raw))
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+        if r.status == 404 || r.status == 405 {
+            if !self.unheard.swap(true, Ordering::Relaxed) {
+                info!("health: core doesn't take health reports");
+            }
+            return Ok(None);
+        }
+        self.unheard.store(false, Ordering::Relaxed);
+        let answer: Value = r.body.and_then(|b| serde_json::from_str(b.get()).ok()).unwrap_or_default();
+        if r.status >= 300 {
+            return Err(format!("core answered {}: {}", r.status, answer["error"]["message"].as_str().unwrap_or("")));
+        }
+        Ok(Some(answer))
+    }
+
+    fn heard(&self, answer: &Value) {
+        let mut core = self.core.lock().unwrap();
+        core.keep_up_to_date = answer["keep_up_to_date"] != json!(false);
+        let mine = platform_name().and_then(|p| answer["binaries"].get(p).cloned());
+        core.binary = mine.and_then(|b| {
+            let sha = b["sha256"].as_str().filter(|s| s.len() == 64)?.to_string();
+            Some((sha, b["version"].as_str().unwrap_or_default().to_string()))
+        });
+    }
+
+    // ------------------------------------------------------------ jobs
+
+    /// `health.check` (check and report now) or `health.fix` ({part, action, force, person}).
+    pub async fn perform(&self, cmd: &Command) -> Outcome {
+        if cmd.kind == "health.check" {
+            let parts = self.report().await;
+            let due = parts.iter().filter(|p| p["needs"].as_array().is_some_and(|n| !n.is_empty())).count();
+            return Outcome {
+                status: "done",
+                message: format!("{due} of {} parts on {} need something", parts.len(), self.o.machine),
+                result: Some(json!({"parts": parts})),
+            };
+        }
+        let p = &cmd.params;
+        let (part, action) = (p["part"].as_str().unwrap_or_default(), p["action"].as_str().unwrap_or_default());
+        let person = p["person"].as_str().or(cmd.created_by.as_deref()).map(str::to_string);
+        let out = self.fix(part, action, p["force"].as_bool().unwrap_or(false), person.as_deref(), Some(cmd.id)).await;
+        if part != "node" {
+            self.kick(); // report what it's like now
+        }
+        match out {
+            Ok((message, result)) => Outcome { status: "done", message, result },
+            Err(e) => Outcome { status: "failed", message: e.chars().take(300).collect(), result: None },
+        }
+    }
+
+    /// One fix: what to say, or why not.
+    pub async fn fix(&self, pid: &str, action: &str, force: bool, person: Option<&str>, job: Option<i64>) -> Fixed {
+        let m = &self.o.machine;
+        if !ACTIONS.contains(&action) {
+            return Err(format!("no action {action:?}: update, auth or restart"));
+        }
+        if matches!(action, "update" | "restart") && !self.upkeep().iter().any(|a| a == action) {
+            return Err(format!("not allowed on {m}: add \"{action}\" to upkeep in {}", self.o.allow_file.display()));
+        }
+        if pid == "node" {
+            return self.fix_node(action, force, job).await;
+        }
+        if pid == NODE_PART || pid == HERDR_PART {
+            return super::fix(&json!({"part": pid, "action": action}).to_string(), m)
+                .map(|v| (short(&v["message"], 300).unwrap_or_else(|| format!("{action} done for {pid}")), None));
+        }
+        if let Some(name) = pid.strip_prefix("client/") {
+            let (env, name, action) = (self.env(), name.to_string(), action.to_string());
+            return tokio::task::spawn_blocking(move || clients::fix(&env, &name, &action, &|| 0))
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        if let Some(rest) = pid.strip_prefix("extension/") {
+            let (id, own) = rest.split_once('/').unwrap_or((rest, ""));
+            return self.fix_extension(id, own, action, force, person, job).await;
+        }
+        if pid.starts_with("mcp/") {
+            let (env, pid, action, person) =
+                (self.env(), pid.to_string(), action.to_string(), person.map(str::to_string));
+            return tokio::task::spawn_blocking(move || mcp::fix(&env, &pid, &action, person.as_deref()))
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        Err(format!("{m} has no part {pid:?}"))
+    }
+
+    /// What a restart would interrupt, said simply ("2 agent runs, 1 extension job"), or "". Resident
+    /// sessions live in herdr and `claude -p` runs in their keepers, so neither stops with the node; a
+    /// run counts all the same, as the Python node's did, so updates wait for a quiet moment.
+    fn busy(&self) -> String {
+        let n = |count: usize, what: &str| {
+            (count > 0).then(|| format!("{count} {what}{}", if count == 1 { "" } else { "s" }))
+        };
+        let runs = self.o.runs.running().as_array().map_or(0, Vec::len);
+        let jobs = self.o.extensions.as_ref().map_or(0, |x| x.jobs_going(None));
+        [n(runs, "agent run"), n(jobs, "extension job")].into_iter().flatten().collect::<Vec<_>>().join(", ")
+    }
+
+    /// Waits until `busy` says nothing, saying so on the job; a fix that isn't a job (keeping up to date)
+    /// doesn't wait.
+    async fn wait_idle(&self, job: Option<i64>, force: bool, busy: impl Fn() -> String) -> Result<(), String> {
+        if force {
+            return Ok(());
+        }
+        let Some(id) = job else {
+            let b = busy();
+            return if b.is_empty() { Ok(()) } else { Err(format!("{} is busy ({b})", self.o.machine)) };
+        };
+        let end = Instant::now() + WAIT_IDLE;
+        loop {
+            let b = busy();
+            if b.is_empty() {
+                return Ok(());
+            }
+            if Instant::now() > end {
+                return Err(format!("{} was still busy after an hour ({b}); ask again with force", self.o.machine));
+            }
+            let body = serde_json::value::to_raw_value(&json!({"message": format!("waiting for {b} to finish")}))
+                .expect("encodes");
+            let path = format!("/v1/node/requests/{id}");
+            let _ = self.o.stream.call("PATCH", &path, &Map::new(), &BTreeMap::new(), Some(&body)).await;
+            tokio::time::sleep(Duration::from_secs(15)).await;
+        }
+    }
+
+    async fn fix_node(&self, action: &str, force: bool, job: Option<i64>) -> Fixed {
+        let m = &self.o.machine;
+        if action == "auth" {
+            return Err("the node has nothing to sign in to".into());
+        }
+        if !super::supervised() {
+            return Err(format!("{m}'s pointman-node isn't run by launchd or systemd, so it wouldn't come back"));
+        }
+        self.wait_idle(job, force, || self.busy()).await?;
+        let mut said = format!("{m}'s pointman-node is restarting");
+        if action == "update" {
+            let (server, token, exe) = (self.o.server.clone(), self.o.token.clone(), self.o.exe.clone());
+            let commit = tokio::task::spawn_blocking(move || install(&server, &token, &exe))
+                .await
+                .map_err(|e| e.to_string())??;
+            said = format!(
+                "{m}'s pointman-node is updated{} and restarting",
+                if commit.is_empty() { String::new() } else { format!(" to {}", short7(&commit)) }
+            );
+            info!("health: {said}");
+        }
+        // said before it goes: core sends a job still running to the node again after it reconnects, so
+        // an unreported restart would restart it again
+        if let Some(id) = job {
+            let out = Outcome { status: "done", message: said.clone(), result: None };
+            crate::jobs::patch(
+                &self.o.stream,
+                &format!("/v1/node/requests/{id}"),
+                &crate::jobs::report_body(&out),
+                &format!("command {id}"),
+            )
+            .await;
+        }
+        super::restart_soon();
+        Ok((said, None))
+    }
+
+    async fn fix_extension(
+        &self,
+        id: &str,
+        own: &str,
+        action: &str,
+        force: bool,
+        person: Option<&str>,
+        job: Option<i64>,
+    ) -> Fixed {
+        let m = &self.o.machine;
+        let Some(x) = &self.o.extensions else {
+            return Err(format!("{m}'s node doesn't run extensions"));
+        };
+        let host = x.host(id);
+        if !own.is_empty() {
+            let ok = (1..=64).contains(&own.len()) && own.chars().all(|c| c.is_alphanumeric() || "_.@+-".contains(c));
+            if !ok {
+                return Err(format!("no part {own:?} under {id}"));
+            }
+            let Some(host) = host.filter(|h| h.state() == "running") else {
+                return Err(format!("{id} isn't running on {m}"));
+            };
+            if let Some(form) = host.manifest.credentials.iter().find(|c| c.id == own) {
+                // filled in in the apps, where it's sealed for the person's machines
+                return Ok((
+                    format!("Add a {} in the apps: /{id} add in any thread", form.title),
+                    Some(json!({"form": format!("{id}/{own}")})),
+                ));
+            }
+            let ask = json!({"part": own, "action": action, "force": force, "person": person});
+            let got = host
+                .call("health.fix", ask, Duration::from_secs(900), Duration::from_secs(1))
+                .await
+                .map_err(|e| e.to_string())?;
+            let url = got["url"].as_str().filter(|u| u.starts_with("https://"));
+            return Ok((
+                short(&got["message"], 300).unwrap_or_else(|| format!("{action} done for {own}")),
+                url.map(|u| json!({"url": u})),
+            ));
+        }
+        if action == "auth" {
+            return Err(format!("sign-ins are per person: pick one under {id}"));
+        }
+        let pid = format!("extension/{id}");
+        if action == "restart" {
+            if host.is_none() {
+                return Err(format!("{id} isn't installed on {m}"));
+            }
+            let busy = || {
+                let n = x.jobs_going(Some(id));
+                if n == 0 {
+                    String::new()
+                } else {
+                    format!("{n} {id} job{}", if n == 1 { "" } else { "s" })
+                }
+            };
+            self.wait_idle(job, force, busy).await?;
+        }
+        let got = x.fix(&pid, action).await?;
+        Ok((short(&got["message"], 300).unwrap_or_else(|| format!("{action} done for {id}")), None))
+    }
+
+    // ------------------------------------------------------------ keeping up to date
+
+    /// "Keep up to date" (MB-52): what's behind, updated while nothing is going on, the node last. A part
+    /// whose update fails is left for a day. What it did.
+    async fn keep_current(&self, parts: &[Value]) -> Vec<String> {
+        if !self.core.lock().unwrap().keep_up_to_date
+            || !self.upkeep().iter().any(|a| a == "update")
+            || !self.busy().is_empty()
+        {
+            return vec![];
+        }
+        let mut due: Vec<&str> = parts
+            .iter()
+            .filter(|p| p["needs"].as_array().is_some_and(|n| n.iter().any(|a| a == "update")))
+            .filter_map(|p| p["id"].as_str())
+            .collect();
+        due.sort_by_key(|id| *id == "node");
+        let mut done = vec![];
+        for id in due {
+            if self.tried.lock().unwrap().get(id).is_some_and(|t| t.elapsed() < RETRY_UPDATE) {
+                continue;
+            }
+            if !self.busy().is_empty() {
+                break;
+            }
+            // only a build core gave it: one installed by hand is a person's to replace
+            let mine = self.own_sha.get().cloned().flatten();
+            if id == "node" && !mine.is_some_and(|m| self.core_builds().contains(&m)) {
+                continue;
+            }
+            self.tried.lock().unwrap().insert(id.to_string(), Instant::now());
+            match self.fix(id, "update", false, None, None).await {
+                Ok((said, _)) => {
+                    self.tried.lock().unwrap().remove(id);
+                    info!("health: kept up to date: {said}");
+                    done.push(said);
+                }
+                Err(e) => warn!("health: keeping {id} up to date failed: {e}"),
+            }
+        }
+        done
+    }
+}
+
+/// Core's build of pointman-node for this platform, checked against its hash, over `exe` (a rename, so
+/// the running one keeps its file). Returns the commit it was built from.
+fn install(server: &str, token: &str, exe: &Path) -> Result<String, String> {
+    let platform = platform_name().ok_or("core has no builds of pointman-node for this kind of machine")?;
+    let server = server.trim().trim_end_matches('/');
+    let mut config = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(300)))
+        .user_agent(format!("pointman/{}", env!("CARGO_PKG_VERSION")));
+    if server.starts_with("https://") {
+        config = config.tls_config(crate::cli::api::tls().map_err(|e| e.to_string())?);
+    }
+    let agent = config.build().new_agent();
+    let mut r = agent
+        .get(&format!("{server}/v1/node/binary/{platform}"))
+        .header("Authorization", &format!("Bearer {token}"))
+        .call()
+        .map_err(|e| format!("can't reach {server}: {e}"))?;
+    let status = r.status().as_u16();
+    if status == 404 {
+        return Err(format!("core has no pointman-node for {platform}"));
+    }
+    if status != 200 {
+        return Err(format!("core didn't give pointman-node: {status}"));
+    }
+    let header = |n: &str| r.headers().get(n).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
+    let (sha, commit) = (header("x-mb-sha256"), header("x-mb-version"));
+    let body = r.body_mut().with_config().limit(1 << 30).read_to_vec().map_err(|e| e.to_string())?;
+    if format!("{:x}", Sha256::digest(&body)) != sha {
+        return Err("pointman-node doesn't match its hash; not installed".into());
+    }
+    let (dir, name) = (exe.parent().ok_or("no folder")?, exe.file_name().ok_or("no name")?.to_string_lossy());
+    let new = dir.join(format!(".{name}.new"));
+    std::fs::write(&new, &body).map_err(|e| format!("writing {}: {e}", new.display()))?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    std::fs::rename(&new, exe).map_err(|e| format!("moving it to {}: {e}", exe.display()))?;
+    Ok(commit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("mbn-hreport-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn health(d: &Path) -> Arc<Health> {
+        let stream = Stream::with_wait(Duration::from_millis(20), crate::proto::Offer::default());
+        let sessions = crate::sessions::Sessions::new(crate::sessions::Options {
+            session: "pointman-node-unit-never-started".into(),
+            herdr_bin: "/nonexistent/herdr".into(),
+            herdr_config: None,
+            state_dir: d.to_path_buf(),
+            exe: "pointman-node".into(),
+            settle: Duration::from_secs(1),
+        })
+        .unwrap();
+        let exe = d.join("pointman-node");
+        std::fs::write(&exe, b"this build").unwrap();
+        let tools = d.join("tools");
+        std::fs::create_dir_all(&tools).unwrap();
+        Health::with(
+            Options {
+                machine: "studio".into(),
+                stream: stream.clone(),
+                sessions,
+                extensions: None,
+                runs: crate::runs::Runs::new(stream, d.join("runs")),
+                missing_behaviors: Arc::default(),
+                allow_file: d.join("node-allow.toml"),
+                extensions_dir: d.join("extensions"),
+                state_dir: d.join("state"),
+                wake_toml: d.join("wake.toml"),
+                claude: None,
+                tools: Some(tools),
+                claude_json: d.join(".claude.json"),
+                server: "http://127.0.0.1:9".into(),
+                token: "t".into(),
+                exe,
+            },
+            Arc::new(common::System),
+            Arc::new(common::Registry::new(Arc::new(|_: &str| None))),
+        )
+    }
+
+    fn core_says(h: &Health, sha: &str) {
+        let mut binaries = Map::new();
+        binaries.insert(platform_name().unwrap(), json!({"sha256": sha, "version": "b".repeat(40)}));
+        h.heard(&json!({"ok": true, "commit": "c".repeat(40), "binaries": binaries}));
+    }
+
+    #[tokio::test]
+    async fn the_node_part_says_whether_it_runs_core_s_build() {
+        let d = scratch("node");
+        let h = health(&d);
+        h.hash_self().await;
+        let mine = format!("{:x}", Sha256::digest(b"this build"));
+        assert_eq!(h.node_part().version.as_deref(), Some(env!("CARGO_PKG_VERSION")), "core hasn't said yet");
+        core_says(&h, &"0".repeat(64));
+        let p = h.node_part();
+        assert_eq!(p.needs, ["update"]);
+        assert_eq!(p.version, Some(format!("{}+{}", env!("CARGO_PKG_VERSION"), &mine[..7])));
+        assert_eq!(p.latest, Some("b".repeat(40)));
+        assert!(h.core_builds().is_empty(), "a build core never gave isn't one of its own");
+        core_says(&h, &mine);
+        let p = h.node_part();
+        assert_eq!((p.version, p.needs.len()), (Some("b".repeat(40)), 0));
+        assert_eq!(h.core_builds(), [mine], "remembered: core gave this build");
+        h.heard(&json!({"ok": true, "keep_up_to_date": false}));
+        assert!(!h.core.lock().unwrap().keep_up_to_date && h.core.lock().unwrap().binary.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_hand_installed_node_is_never_replaced_by_itself() {
+        let d = scratch("keep");
+        let h = health(&d);
+        h.hash_self().await;
+        std::fs::write(d.join("node-allow.toml"), "upkeep = [\"update\"]\n").unwrap();
+        core_says(&h, &"0".repeat(64));
+        let parts = vec![h.node_part().value()];
+        assert!(h.keep_current(&parts).await.is_empty());
+        assert!(h.tried.lock().unwrap().is_empty(), "not even tried: a person decides");
+    }
+
+    #[tokio::test]
+    async fn fixes_need_the_allowlist_and_a_part_this_machine_has() {
+        let d = scratch("fix");
+        let h = health(&d);
+        let e = h.fix("node", "update", false, None, None).await.unwrap_err();
+        assert!(e.contains("not allowed on studio: add \"update\" to upkeep in"), "{e}");
+        assert!(h.fix("node", "reboot", false, None, None).await.unwrap_err().contains("no action \"reboot\""));
+        std::fs::write(d.join("node-allow.toml"), "upkeep = [\"update\", \"restart\"]\n").unwrap();
+        let e = h.fix("node", "restart", false, None, None).await.unwrap_err();
+        assert!(e.contains("isn't run by launchd or systemd"), "{e}");
+        assert!(h.fix("node", "auth", false, None, None).await.unwrap_err().contains("nothing to sign in to"));
+        assert!(h.fix("printer/x", "restart", false, None, None).await.unwrap_err().contains("studio has no part"));
+        let e = h.fix("extension/rota", "restart", false, None, None).await.unwrap_err();
+        assert!(e.contains("doesn't run extensions"), "{e}");
+        let e = h.fix("herdr", "restart", false, None, None).await.unwrap_err();
+        assert!(e.contains("herdr keeps the resident sessions on studio"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn behaviours_installed_and_asked_for() {
+        let d = scratch("behaviors");
+        let h = health(&d);
+        for (id, name) in [("karpathy", "Karpathy"), ("terse", "Terse")] {
+            let dir = d.join("extensions").join(id).join("0.2.0");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("extension.toml"),
+                format!("[extension]\nid = \"{id}\"\nname = \"{name}\"\nversion = \"0.2.0\"\n\n[behavior]\n"),
+            )
+            .unwrap();
+            std::fs::write(dir.join("SKILL.md"), "Be terse.").unwrap();
+        }
+        std::fs::write(d.join("node-allow.toml"), "extensions = [\"karpathy\"]\n").unwrap();
+        h.o.missing_behaviors.lock().unwrap().insert("scene".into(), vec!["karpathy".into(), "caveman".into()]);
+        h.o.missing_behaviors.lock().unwrap().insert("ed".into(), vec!["caveman".into()]);
+        let got: Vec<Value> = h.behavior_parts().iter().map(Part::value).collect();
+        let ids: Vec<&str> = got.iter().map(|p| p["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["extension/karpathy", "extension/terse", "extension/caveman"]);
+        assert_eq!((got[0]["kind"].clone(), got[0]["state"].clone()), (json!("behavior"), json!("ok")));
+        assert_eq!((got[0]["name"].clone(), got[0]["version"].clone()), (json!("Karpathy"), json!("0.2.0")));
+        assert_eq!(got[1]["state"], "stopped");
+        assert!(got[1]["why"].as_str().unwrap().contains("so wakes leave it out"));
+        assert_eq!((got[2]["state"].clone(), got[2]["needs"].clone()), (json!("failing"), json!(["update"])));
+        assert_eq!(got[2]["why"], "switched on for @ed, @scene, but not installed on studio");
+    }
+
+    #[tokio::test]
+    async fn a_check_names_each_part_once() {
+        let d = scratch("check");
+        let h = health(&d);
+        let dir = d.join("extensions").join("karpathy");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("extension.toml"),
+            "[extension]\nid = \"karpathy\"\nversion = \"0.1.0\"\n\n[behavior]\n",
+        )
+        .unwrap();
+        h.o.missing_behaviors.lock().unwrap().insert("scene".into(), vec!["gone".into(), "gone".into()]);
+        let parts = h.check().await;
+        let ids: Vec<&str> = parts.iter().map(|p| p["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["node", "herdr", "extension/karpathy", "extension/gone"]);
+    }
+}
