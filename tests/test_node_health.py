@@ -1,12 +1,9 @@
 """Node health (node_health.py, v1/health.py; thread 2255): nodes report their parts, core says what
 needs doing, and a fix is a job for the node."""
 
-from fastapi.testclient import TestClient
 
-from messageboard.cli import RemoteAdmin, health_items
 from messageboard.server import db
 from tests.test_board import env  # noqa: F401  (env is a fixture)
-from tests.test_server import make_token
 from tests.test_v1 import app_token
 
 PARTS = [
@@ -86,29 +83,6 @@ def test_fixes_are_jobs_for_who_may_make_them(env):  # noqa: F811
         conn.close()
     assert c.get("/v1/workspaces/ws_1/health", headers=guest).status_code == 200
     assert fix(guest, ("studio", "mcp/linear", "auth")).status_code == 403
-
-
-def test_mb_health(env, capsys, monkeypatch):  # noqa: F811
-    from messageboard import cli
-
-    c, mac, data = env["client"], env["mac"], env["data"]
-    c.post("/v1/node/health", json={"machine": "studio", "parts": PARTS}, headers=mac)
-    adm = RemoteAdmin("http://testserver", "", http=TestClient(env["app"], headers=make_token(data, "james", "admin",
-                                                                                                "human")))
-    nodes = adm.health()
-    assert health_items(nodes, action="update") == [
-        {"machine": "studio", "part": "client/claude", "action": "update", "force": False},
-        {"machine": "studio", "part": "extension/blender", "action": "update", "force": False}]
-
-    class Args:
-        action, machine, part, what, force, all = "show", None, None, None, False, False
-    monkeypatch.setattr(cli, "admin_backend", lambda args: adm)
-    cli.cmd_health(Args())
-    assert capsys.readouterr().out.startswith("studio: outdated: claude 2.1.2 → 2.1.4")
-    Args.action, Args.what = "fix", "update"
-    cli.cmd_health(Args())
-    out = capsys.readouterr().out
-    assert "studio: update client/claude (job_" in out and "studio: update extension/blender" in out
 
 
 def test_only_a_newer_version_is_an_update():

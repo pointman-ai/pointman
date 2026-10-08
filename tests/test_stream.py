@@ -301,20 +301,6 @@ def test_files_come_over_https_and_one_token_opens_at_most_eight_streams(core):
 
 
 
-def test_pointman_nodes_shows_each_node_its_jobs_and_sessions(core):
-    from messageboard.cli import node_lines
-
-    c = core["c"]
-    c.post("/api/agent/heartbeat", headers=core["mac"], json={"info": {"hostname": "studio", "version": "0.1.0"}})
-    with connect(c, core["mac"]) as (ws, _):
-        c.post("/api/agent/resident", headers=core["mac"], json={"machine": "studio", "sessions": [
-            {"handle": "scene", "thread": 1229, "state": "idle", "state_since": 1}]})
-        lines = node_lines(c.get("/api/nodes", headers=core["james"]).json())
-    text = "\n".join(lines)
-    assert "studio-rs" in text and "takes node_ping" in text and "@scene #1229: idle" in text
-    assert "https" in text and "takes everything else" in text
-
-
 def test_an_app_wakes_only_for_its_own_workspaces(core, monkeypatch):
     """MB-164: an event's notification names its workspace, so a change in another workspace doesn't
     make every app stream look again; one in its own still reaches it at once."""

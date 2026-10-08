@@ -1,13 +1,10 @@
-"""Background services with launchd, and the macOS privacy rules around them.
+"""The server's background job with launchd (the local phase: core on this Mac), and the macOS privacy
+rules around it.
 
-macOS doesn't let background jobs read ~/Documents unless the user allows it.
-So:
-- the server runs from a `uv tool install` copy of message-board (outside Documents)
-  and keeps its data in ~/Library/Application Support: no permission needed;
-- the agent must read ~/Documents/youtube, so it's started by a tiny signed
-  helper app, ~/Applications/Dailies Agent.app. macOS asks once whether
-  "Dailies Agent" may access the Documents folder (or you add it under
-  Privacy & Security > Full Disk Access), instead of asking about Python.
+macOS doesn't let background jobs read ~/Documents unless the user allows it, so the server runs from
+a `uv tool install` copy of message-board (outside Documents) and keeps its data in ~/Library/Application
+Support: no permission needed. The node's own job is the Rust `pointman`'s (`pointman node service
+install`, node/src/cli/setup.rs), with its helper app for ~/Documents.
 """
 
 import os
@@ -19,41 +16,7 @@ from pathlib import Path
 
 LAUNCH_AGENTS = Path.home() / "Library" / "LaunchAgents"
 LOG_DIR = Path.home() / "Library" / "Logs" / "message-board"
-HELPER_APP = Path.home() / "Applications" / "Dailies Agent.app"
-HELPER_ID = "ai.aurelio.dailies.agent-helper"
-
-LAUNCHER_SWIFT = r'''
-import Foundation
-
-// Runs the Message Board Mac agent as a child process, so macOS privacy permissions
-// (access to ~/Documents) belong to this app rather than to Python.
-let args = Array(CommandLine.arguments.dropFirst())
-guard !args.isEmpty else {
-    FileHandle.standardError.write("usage: DailiesAgent <program> [args...]\n".data(using: .utf8)!)
-    exit(64)
-}
-// touch the watched folder first, so a permission prompt names this app
-if let root = ProcessInfo.processInfo.environment["DAILIES_ROOT"] {
-    _ = try? FileManager.default.contentsOfDirectory(atPath: root)
-}
-let child = Process()
-child.executableURL = URL(fileURLWithPath: args[0])
-child.arguments = Array(args.dropFirst())
-signal(SIGTERM, SIG_IGN)
-signal(SIGINT, SIG_IGN)
-let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-term.setEventHandler { child.terminate() }
-term.resume()
-let intr = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
-intr.setEventHandler { child.interrupt() }
-intr.resume()
-child.terminationHandler = { exit($0.terminationStatus) }
-do { try child.run() } catch {
-    FileHandle.standardError.write("can't start \(args[0]): \(error)\n".data(using: .utf8)!)
-    exit(1)
-}
-dispatchMain()
-'''
+LABEL = "ai.aurelio.messageboard.server"
 
 
 def mb_executable() -> Path:
@@ -73,32 +36,6 @@ def mb_executable() -> Path:
         "After changing the code: uv tool install --reinstall ~/Documents/message-board")
 
 
-def build_helper() -> Path:
-    """Compile and ad-hoc sign the helper app (skipped if it's already there, so
-    macOS keeps recognising it and the permission sticks)."""
-    exe = HELPER_APP / "Contents" / "MacOS" / "DailiesAgent"
-    if exe.exists():
-        return exe
-    exe.parent.mkdir(parents=True, exist_ok=True)
-    src = HELPER_APP.parent / ".dailies-agent-launcher.swift"
-    src.write_text(LAUNCHER_SWIFT, encoding="utf-8")
-    try:
-        subprocess.run(["swiftc", "-O", "-o", str(exe), str(src)], check=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    finally:
-        src.unlink(missing_ok=True)
-    with open(HELPER_APP / "Contents" / "Info.plist", "wb") as f:
-        plistlib.dump({
-            "CFBundleIdentifier": HELPER_ID, "CFBundleName": "Dailies Agent",
-            "CFBundleDisplayName": "Dailies Agent", "CFBundleExecutable": "DailiesAgent",
-            "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1",
-            "LSUIElement": True, "LSBackgroundOnly": True,
-            "NSDocumentsFolderUsageDescription": "Message Board publishes new work from ~/Documents/youtube for review.",
-        }, f)
-    subprocess.run(["codesign", "--force", "--sign", "-", "--identifier", HELPER_ID, str(HELPER_APP)],
-                   check=True, capture_output=True)
-    return exe
-
-
 def plist(label: str, argv: list[str], log: Path, *, background: bool, env: dict[str, str] | None = None) -> bytes:
     return plistlib.dumps({
         "Label": label,
@@ -115,45 +52,28 @@ def plist(label: str, argv: list[str], log: Path, *, background: bool, env: dict
     })
 
 
-def install(*, server: bool, agent: bool, port: int, root: Path | None, moved_to: str | None = None) -> None:
+def install(*, port: int, moved_to: str | None = None) -> None:
     exe = mb_executable()
     LAUNCH_AGENTS.mkdir(parents=True, exist_ok=True)
     LOG_DIR.mkdir(parents=True, exist_ok=True)
-    jobs = []
-    if server:
-        argv = [str(exe), "serve", "--port", str(port)] + (["--moved-to", moved_to] if moved_to else ["--keep-awake"])
-        jobs.append(("ai.aurelio.messageboard.server", argv, False, None))
-    if agent:
-        helper = build_helper()
-        env = {"DAILIES_ROOT": str(root)} if root else None
-        # at normal priority, not launchd's Background: it answers session lookups and wakes, and in the
-        # background tier a busy Mac starved it for minutes (8 Oct: a restart stuck reading its own .pyc files)
-        jobs.append(("ai.aurelio.messageboard.agent", [str(helper), str(exe), "node", "run", "--takeover"], False, env))
-    for label, argv, background, env in jobs:
-        path = LAUNCH_AGENTS / f"{label}.plist"
-        _bootout(label)
-        path.write_bytes(plist(label, argv, LOG_DIR / f"{label.rsplit('.', 1)[-1]}.log", background=background,
-                               env=env))
-        for attempt in range(3):
-            r = subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(path)], capture_output=True,
-                               text=True, encoding="utf-8", errors="replace")
-            if r.returncode == 0:
-                break
-            time.sleep(2)   # "Input/output error" while the old job is still shutting down
-        print(f"{label}: {'started' if r.returncode == 0 else 'failed: ' + r.stderr.strip()}")
+    argv = [str(exe), "serve", "--port", str(port)] + (["--moved-to", moved_to] if moved_to else ["--keep-awake"])
+    path = LAUNCH_AGENTS / f"{LABEL}.plist"
+    _bootout(LABEL)
+    path.write_bytes(plist(LABEL, argv, LOG_DIR / "server.log", background=False))
+    for attempt in range(3):
+        r = subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(path)], capture_output=True,
+                           text=True, encoding="utf-8", errors="replace")
+        if r.returncode == 0:
+            break
+        time.sleep(2)   # "Input/output error" while the old job is still shutting down
+    print(f"{LABEL}: {'started' if r.returncode == 0 else 'failed: ' + r.stderr.strip()}")
     print(f"logs: {LOG_DIR}")
-    if agent:
-        print(f"\nThe agent reads ~/Documents, so macOS may ask whether \"Dailies Agent\" can access it: allow it.\n"
-              f"If the agent log shows 'Operation not permitted', add {HELPER_APP} under\n"
-              f"System Settings > Privacy & Security > Full Disk Access, then: pointman node service install")
 
 
-def uninstall(*, server: bool, agent: bool) -> None:
-    for label, wanted in (("ai.aurelio.messageboard.server", server), ("ai.aurelio.messageboard.agent", agent)):
-        if wanted:
-            _bootout(label)
-            (LAUNCH_AGENTS / f"{label}.plist").unlink(missing_ok=True)
-            print(f"{label}: removed")
+def uninstall() -> None:
+    _bootout(LABEL)
+    (LAUNCH_AGENTS / f"{LABEL}.plist").unlink(missing_ok=True)
+    print(f"{LABEL}: removed")
 
 
 def _bootout(label: str) -> None:

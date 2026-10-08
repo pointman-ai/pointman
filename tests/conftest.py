@@ -70,6 +70,11 @@ def _no_real_services(monkeypatch):
     from messageboard.agent import keychain
 
     monkeypatch.setattr(keychain, "available", lambda: False)
+    # the same for the Python `pointman`'s own copy of both (MB-328 part 3: cli.py reads no agent/)
+    from messageboard import local
+
+    monkeypatch.setattr(local, "CONFIG_PATH", Path(tempfile.gettempdir()) / "no-such-agent.toml")
+    monkeypatch.setattr(local, "available", lambda: False)
     from messageboard.agent import connectors
 
     connectors.forget()                 # the claude.ai connectors' list is kept a while: never across tests

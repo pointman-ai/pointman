@@ -264,16 +264,16 @@ def test_admin_api_manages_members_and_tokens(tmp_path, capsys):
     assert client.get("/api/me", headers={"Authorization": f"Bearer {tok}"}).status_code == 200
     assert {t["name"] for t in remote.tokens()} >= {"ipad", "thumbs-mcp", "boss"}
     assert remote.revoke_token("ipad") == 1
-    assert remote.remove_member("@thumbs") == 1
+    assert client.delete("/v1/admin/members/thumbs/tokens").json()["revoked"] == 1
     assert client.get("/api/me", headers=new).status_code == 401
-    with pytest.raises(SystemExit, match="no member @ghost"):
-        remote.remove_member("ghost")
+    r = client.delete("/v1/admin/members/ghost/tokens")
+    assert r.status_code == 400 and "no member @ghost" in r.text
 
     # and on the server itself (or with --data) straight on the database
-    cli.main(["member", "add", "scene", "--data", str(tmp_path), "--description", "3D scenes"])
-    assert "Added @scene (agent)" in capsys.readouterr().out
-    cli.main(["member", "list", "--data", str(tmp_path)])
-    assert "@scene" in capsys.readouterr().out
+    cli.main(["token", "create", "ipad2", "--data", str(tmp_path)])
+    assert "token 'ipad2' (member)" in capsys.readouterr().out
+    cli.main(["token", "list", "--data", str(tmp_path)])
+    assert "ipad2" in capsys.readouterr().out
 
 
 def test_admin_deletes_only_unreferenced_blobs(tmp_path):

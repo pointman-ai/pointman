@@ -71,28 +71,10 @@ def test_in_a_thread(catalogue):
     assert "agent.mcp_grant" in audit and "agent.extension" in audit
 
 
-def test_the_menu_and_the_terminal(catalogue, monkeypatch, capsys):
-    import types
-
-    from fastapi.testclient import TestClient
-
-    from messageboard import cli
-    from messageboard.agent import config
-
+def test_the_menu(catalogue):
     c, james = catalogue["client"], app_token(catalogue["data"], "james", "iPhone")
     menu = {x["name"]: x for x in c.get("/v1/workspaces/ws_1/commands", headers=james).json()}
     agent = menu["agent"]
     assert not agent["private"] and "scene" in agent["args"][0]["choices"]
     assert agent["args"][2]["choices"] == ["spacesheep", "terse"]                    # an agent's own only
     assert "agent" not in {x["name"] for x in c.get("/v1/workspaces/ws_1/commands", headers=catalogue["scene"]).json()}
-
-    real = cli.RemoteAdmin
-    monkeypatch.setattr(config, "load", lambda *a, **k: types.SimpleNamespace(server="http://testserver", admin_token="t"))
-    monkeypatch.setattr(cli, "RemoteAdmin", lambda server, token: real(server, "", http=TestClient(catalogue["app"], headers=james)))
-    cli.main(["agent", "scene", "add", "terse"])
-    assert capsys.readouterr().out.strip() == "scene has terse now: its node adds its guidance to every run it starts for it."
-    cli.main(["agent", "scene"])
-    assert "behaviours: terse" in capsys.readouterr().out
-    with pytest.raises(SystemExit, match="pointman agent <name>"):
-        cli.main(["agent", "scene", "frob"])
-    assert settings(c, james, "scene")[0] == ["terse"]
