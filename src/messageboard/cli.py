@@ -2012,6 +2012,21 @@ def cmd_run(args) -> None:
                                  since=args.since, verbose=args.verbose))
 
 
+def cmd_allow(rest: list[str]) -> None:
+    """`pointman allow …` (James, thread 4555 [4708]): what this machine's node allows, the devices that may
+    open terminals here among them. That's the Rust node's own `allow`, so it runs as it is, under this
+    name, until `pointman` is the Rust build itself; nobody types `pointman-node`. Only a person runs it:
+    agents' runs may not without asking (wake.CLI_COMMANDS leaves it out)."""
+    from .agent.node_update import tool_bin_dir
+
+    binary = tool_bin_dir() / "pointman-node"
+    found = str(binary) if binary.exists() else shutil.which("pointman-node")
+    if not found:
+        raise SystemExit("pointman allow sets what this machine's node allows, and the node isn't installed "
+                         "here yet: pointman upgrade installs it")
+    os.execv(found, ["pointman", "allow", *rest])
+
+
 def cmd_restart(args) -> None:
     from .agent import config
 
@@ -2180,6 +2195,8 @@ def main(argv: list[str] | None = None) -> None:
     if argv[:1] == ["agent"] and len(argv) > 1 and argv[1] not in ("init", "run", "retry") \
             and not argv[1].startswith("-"):
         return cmd_agent_extensions(argv[1:])                  # `agent <name> add|remove <ext>`
+    if argv[:1] == ["allow"]:                 # the Rust node's own: its options are its (MB-320)
+        return cmd_allow(argv[1:])
     if argv[:1] == ["integrations"]:          # MB-238: one list of extensions
         if sys.stderr.isatty():
             print(f"(`{PROG} integrations` is now `pointman list --all`; the old name keeps working for now)",
@@ -2255,6 +2272,9 @@ def main(argv: list[str] | None = None) -> None:
     rn.add_argument("--since", help="first run only: also publish files changed in this window (e.g. 2d)")
     rn.add_argument("-v", "--verbose", action="store_true")
     rn.set_defaults(func=cmd_run)
+    sub.add_parser("allow", add_help=False,
+                   help="what this node allows: devices that may open terminals (--device <fingerprint>), "
+                        "terminals and questions, folders (pointman allow --help)")
     rs = sub.add_parser("restart", help="restart this node (its service starts it again); woken runs carry on")
     rs.add_argument("--node", help="which node (this machine's)")
     rs.set_defaults(func=cmd_restart)

@@ -79,7 +79,7 @@ enum Cmd {
     /// Change the job kinds a running node takes, without reconnecting (core hears an `update`).
     #[command(hide = true)]
     Update(UpdateArgs),
-    /// (pointman-node's name for `node allow`)
+    /// What this machine's node allows: folders agents run in, terminals and questions, devices that sign
     #[command(hide = true)]
     Allow(AllowArgs),
     /// (In a resident session's pane) run the session's command from its launch file.

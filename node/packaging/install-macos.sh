@@ -5,10 +5,10 @@
 # --with-wakes: it also takes core's wakes (agent.wake/prompt/stop, docs/dev/sessions.md), for every agent
 # on this machine (agent.run: one that isn't resident runs as `claude -p`, node/src/runs.rs),
 # and its allowlist gets each folder in this machine's wake.toml (nothing else: add more with
-# `pointman-node allow --folder <path>`).
+# `pointman allow --folder <path>`).
 # --with-terminals: it also takes the apps' terminals and agents' questions (terminal.open, session.answer;
 # MB-259), and its allowlist switches on both kinds of terminal (session, shell) and agents' questions.
-# Undo them with `pointman-node allow --terminals off --questions off`: the node then refuses every terminal and
+# Undo them with `pointman allow --terminals off --questions off`: the node then refuses every terminal and
 # answer, whatever core sends.
 # --with-extensions: it also runs this machine's extensions (MB-191): rota (each run's account, /rota,
 # Sign in) and dailies (publishing ~/Documents/youtube, share_file), which the Python node stops running:

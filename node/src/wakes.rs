@@ -196,7 +196,7 @@ impl Allow {
     pub fn check_client(&self, client: &str) -> Result<(), String> {
         if self.clients.is_empty() {
             return Err(format!(
-                "this node allows no clients: add clients = [\"claude\"] to {} (or pointman-node allow)",
+                "this node allows no clients: add clients = [\"claude\"] to {} (or `pointman allow`)",
                 self.file.display()
             ));
         }
@@ -214,7 +214,7 @@ impl Allow {
         let roots = self.roots();
         if roots.is_empty() {
             return Err(format!(
-                "this node allows no folders: add one with `pointman-node allow --folder <path>` ({})",
+                "this node allows no folders: add one with `pointman allow --folder <path>` ({})",
                 self.file.display()
             ));
         }

@@ -870,7 +870,7 @@ impl Terminals {
             open.signer = Some(v.device.fingerprint.clone());
         } else if allow.requires(kind) {
             return Err(format!(
-                "this machine opens a {kind} only when a device pinned here signs it (`pointman-node allow --device`)"
+                "this machine opens a {kind} only when a device pinned here signs it (`pointman allow --device`)"
             ));
         }
         open.plain_keys = open.signer.is_none() && !allow.requires("keys");

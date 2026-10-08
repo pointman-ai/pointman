@@ -213,7 +213,7 @@ Touch ID, and registers the public half:
 - Only a device's app (above) registers or removes one. Both are audited (`device.added`,
   `device.removed`), and a person has at most 20.
 - **Nodes:** `GET /v1/node/devices` → `{ws: "ws_1", devices: [{fingerprint, key, name, handle}]}`, the
-  workspace owners' devices. `pointman-node allow --device <fingerprint>` pins the one the person names
+  workspace owners' devices. `pointman allow --device <fingerprint>` pins the one the person names
   on the machine. Core can't pin one.
 
 **Signed requests.** `POST …/terminals` and `POST …/questions/{id}/answer` take

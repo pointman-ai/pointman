@@ -254,7 +254,7 @@ The node's half of PRD step 2 (docs/dev/sessions.md, "Next: core wakes resident 
     component, so `agents2` isn't inside `agents`). A link out of a root resolves outside it and is
     refused. So is a folder that doesn't exist here, and a client not in the list (the node runs
     `claude` only).
-  - `pointman-node allow --folder <path>` adds a root, resolved. If there's no file yet, it makes one,
+  - `pointman allow --folder <path>` adds a root, resolved. If there's no file yet, it makes one,
     owner-only, with `clients = ["claude"]`.
 - **argv is built here, from checked fields only**, as `wake.py`'s `start()` builds it for claude.
   Any field that doesn't pass refuses the whole wake, so a refused flag never reaches argv.
@@ -319,7 +319,7 @@ on `packaging/install-linux.sh`, which runs it as a systemd user service).
 
 - **Off unless this machine says so.** `terminal.open` is refused unless `node-allow.toml` lists the
   kind: `terminals = ["session", "shell"]` (or one of them). Questions likewise need `questions =
-  true`. `pointman-node allow --terminals session,shell --questions on` sets both, and `--terminals off
+  true`. `pointman allow --terminals session,shell --questions on` sets both, and `--terminals off
   --questions off` takes them away; the file's other settings stay either way. It's read for every
   open, question and answer.
 - **The key.** `sealed_key` is a fresh 32-byte key sealed to this machine's vault key in a domain of
@@ -396,7 +396,7 @@ on `packaging/install-linux.sh`, which runs it as a systemd user service).
 Core can't make a node open a shell, type into a session or press an answer: those need a signature from
 a device the person pinned **at this machine**.
 
-- **Pinning:** `pointman-node allow --device <fingerprint>` (the fingerprint the phone or Mac shows under
+- **Pinning:** `pointman allow --device <fingerprint>` (the fingerprint the phone or Mac shows under
   Settings › This device). The node asks core for the workspace owners' devices (`GET /v1/node/devices`,
   with its own token), works out each listed key's fingerprint itself, and pins the one that matches,
   with the workspace it signs for: `devices = [{name, key, fingerprint, handle, added}]` and `workspace`
@@ -451,11 +451,13 @@ answer to stdout. Headers: `authorization: Bearer $MB_TOKEN`, `x-mb-session: $MB
 
 Tells the running node, through its socket, what it takes from now on (`--kinds ""` for nothing).
 
-### `pointman-node allow [--folder <path>] [--terminals session,shell|off] [--questions on|off] [--device <fp>] [--device-remove <fp>] [--devices] [--require-signed …] [--allow-file PATH]`
+### `pointman allow [--folder <path>] [--terminals session,shell|off] [--questions on|off] [--device <fp>] [--device-remove <fp>] [--devices] [--require-signed …] [--allow-file PATH]`
 
 Adds a root to this node's allowlist (above) and prints the folders now allowed; sets which
 terminals the apps may open here and whether agents' questions go to them; pins or unpins a person's
-device, and says what needs its signature. The file's other settings stay.
+device, and says what needs its signature. The file's other settings stay. It's this binary's
+`allow` (also `node allow`); where `pointman` is still the Python CLI, `pointman allow` runs this
+one, so people never type `pointman-node` (James, thread 4555 [4708]).
 
 ### `pointman-node session-exec <file>` (hidden)
 
@@ -480,7 +482,7 @@ from launch to its answer to `initialize`.
     on the socket while herdr isn't running (which mustn't start it). For core's wakes: every field
     checked (refused permission modes, tool rules, models that look like flags, non-UUID ids), argv
     exactly, a prompt starting with `-`, the allowlist (missing, inside, outside, a link out of a
-    root, `..`, a root's name as a prefix, `pointman-node allow`), the board token's order (token file,
+    root, `..`, a root's name as a prefix, `pointman allow`), the board token's order (token file,
     project, user) and both forms of entry, the MCP config for board and all (owner-only), how runs
     end, the session's PATH, and typed text without escapes.
   - The command line (`tests/cli.rs`): the real binary against a stand-in core (a plain HTTP server
@@ -574,7 +576,7 @@ from launch to its answer to `initialize`.
       log, and no launch file is left.
   - **Core waking agents** (`core_wakes_resident_agents_through_the_node`): commands from the mock
     core, the stand-in as `--claude-bin`, the board tokens and allowlist in the test's own files.
-    - With no allowlist, a wake is refused and its run failed with the reason. `pointman-node allow` then
+    - With no allowlist, a wake is refused and its run failed with the reason. `pointman allow` then
       adds the root.
     - Refused, each with its reason and its run failed: a folder outside the root, a link out of
       it, client codex, `bypassPermissions`, `Bash(rm -rf /)`, a session id that isn't a UUID, a

@@ -210,3 +210,26 @@ def test_folders_are_watched_with_push_so_sync_can_match_core(monkeypatch):
         cli.main(["push", "a", "b", "--watch"])
     with pytest.raises(SystemExit, match="being built"):
         cli.main(["sync"])
+
+
+def test_allow_is_the_rust_nodes_own(tmp_path, monkeypatch):
+    """James, thread 4555 [4708]: `pointman allow …` runs the Rust node's `allow` (devices, terminals,
+    questions, folders) under its own name, so nobody types `pointman-node`; an agent's run asks first."""
+    import os
+    import shutil
+
+    from messageboard import cli
+    from messageboard.agent import node_update, wake
+
+    monkeypatch.setattr(node_update, "tool_bin_dir", lambda: tmp_path)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    ran = []
+    monkeypatch.setattr(os, "execv", lambda path, argv: ran.append((path, argv)))
+    with pytest.raises(SystemExit, match="the node isn't installed here yet: pointman upgrade installs it"):
+        cli.main(["allow", "--device", "293E-AAAA-BBBB-CCCC"])
+    (tmp_path / "pointman-node").write_text("#!/bin/sh\n")
+    cli.main(["allow", "--device", "293E-AAAA-BBBB-CCCC"])
+    cli.main(["allow", "--help"])                        # its help is the Rust node's, as `pointman allow`
+    assert ran == [(str(tmp_path / "pointman-node"), ["pointman", "allow", "--device", "293E-AAAA-BBBB-CCCC"]),
+                   (str(tmp_path / "pointman-node"), ["pointman", "allow", "--help"])]
+    assert not any(t.startswith(("Bash(pointman allow", "Bash(pointman-node")) for t in wake.session_tools([]))

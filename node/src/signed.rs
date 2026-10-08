@@ -4,7 +4,7 @@
 //! can't make one. The node does what it says only when:
 //!
 //! 1. the device is one pinned on this machine (node-allow.toml's `devices`, added at the machine with
-//!    `pointman-node allow --device <fingerprint>`, never by core);
+//!    `pointman allow --device <fingerprint>`, never by core);
 //! 2. the signature verifies: ECDSA P-256 with SHA-256, over `"pointman-sig-v1\n" + payload`, raw r‖s;
 //! 3. the payload is for this machine and its workspace, `ts` is within 60 s of this clock, and its
 //!    `nonce` hasn't been seen in the last 10 minutes;
@@ -139,7 +139,7 @@ pub fn verify_at(signed: &Value, op: &str, here: &Here, nonces: &Nonces, at: i64
     let field = |k: &str| signed.get(k).and_then(Value::as_str).ok_or_else(|| format!("a signature without its {k}"));
     let fp = normalize(field("device")?);
     let device = here.devices.iter().find(|d| normalize(&d.fingerprint) == fp).ok_or_else(|| {
-        format!("this machine doesn't know the device {fp}: run `pointman-node allow --device {fp}` on it")
+        format!("this machine doesn't know the device {fp}: run `pointman allow --device {fp}` on it")
     })?;
     let key = B64
         .decode(device.key.trim())

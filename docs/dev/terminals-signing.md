@@ -25,12 +25,12 @@ same device keys, pinned the same way, later sign machine approvals and seals to
 
 ### 2. Each node pins the devices allowed to drive it
 - A node trusts a device only after the person approves it **on the machine itself**, never through core:
-  `pointman-node allow --device <fingerprint>` at the machine's terminal. The node fetches the person's devices
+  `pointman allow --device <fingerprint>` at the machine's terminal. The node fetches the person's devices
   from core, finds the one with that fingerprint, and pins its key. Core can't add a device to a node: it
   could list a key of its own, but the person would have to type its fingerprint on the machine.
 - Pinned devices live in node-allow.toml, the node's own file (owner-only):
   `devices = [{name = "James's iPhone", key = "…", fingerprint = "…", added = …}]`.
-  `pointman-node allow --device-remove <fingerprint>` unpins one, and `pointman-node allow --devices` lists them.
+  `pointman allow --device-remove <fingerprint>` unpins one, and `pointman allow --devices` lists them.
 
 ### 3. What gets signed
 Each signature is over a canonical byte string: JSON with sorted keys and no spaces, prefixed with
@@ -55,11 +55,11 @@ For a terminal open and for an answer, the node refuses unless every one of thes
 5. The kind is allowed in node-allow.toml (as today).
 
 Refusals are logged with the reason and the device fingerprint (never content) and answered to core as an
-error, so the app says why ("this Mac doesn't know this iPhone: run `pointman-node allow --device …` on it").
+error, so the app says why ("this Mac doesn't know this iPhone: run `pointman allow --device …` on it").
 
 ### 5. Turning it on
 - node-allow.toml gets `require_signed = ["shell", "keys", "answer", "session"]`. Once the node has a pinned
-  device, `shell`, `keys` and `answer` are in that list by default, and `pointman-node allow --terminals` adds it.
+  device, `shell`, `keys` and `answer` are in that list by default, and `pointman allow --terminals` adds it.
 - Watching a session read-only (`session`) also reveals the screen to whoever holds the key, so it joins the
   list once both apps sign opens. Until then a node may leave it out.
 - There's no unsigned fallback for `shell`, `keys` or `answer` once it's on. A node with no pinned device
@@ -81,10 +81,10 @@ the one the machine printed) and refuses to seal to a key whose fingerprint isn'
 |---|---|---|---|
 | S1 | Device keys in the apps: Secure Enclave key with biometry, register with core, show its fingerprint | ttyapp / loupe | ½ day |
 | S2 | Core: device keys routes and table; pass signatures through; refuse plaintext keys-on | ttycore / shipwright | 2–3 h |
-| S3 | Node: pinned devices (`pointman-node allow --device`), verify opens and answers (checks 1–5), sealed control frames, `require_signed` | ttynode | ½ day |
+| S3 | Node: pinned devices (`pointman allow --device`), verify opens and answers (checks 1–5), sealed control frames, `require_signed` | ttynode | ½ day |
 | S4 | Apps: sign opens and answers behind Face ID, send keys on/off/resize/close sealed, check machine keys against approved fingerprints | ttyapp | ½ day |
 | S5 | Tests across all three: unsigned, wrong device, unpinned device, replayed nonce, stale `ts`, wrong machine or kind, mismatched `sealed_key` hash, plaintext keys-on, MITM machine key | each builder | with each task |
-| S6 | James, once: on each machine, `pointman-node allow --device <fingerprint>` for each phone or Mac he'll use | James | 1 min per machine |
+| S6 | James, once: on each machine, `pointman allow --device <fingerprint>` for each phone or Mac he'll use | James | 1 min per machine |
 
 About a day and a half across the three, the apps being the longest.
 

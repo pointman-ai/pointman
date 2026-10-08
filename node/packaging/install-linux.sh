@@ -11,7 +11,7 @@
 # and its allowlist gets each folder in this machine's wake.toml.
 # --with-terminals: it also takes the apps' terminals and agents' questions (terminal.open, session.answer;
 # MB-259), and its allowlist switches on both kinds of terminal (session, shell) and agents' questions.
-# Undo them with `pointman-node allow --terminals off --questions off`: the node then refuses every terminal and
+# Undo them with `pointman allow --terminals off --questions off`: the node then refuses every terminal and
 # answer, whatever core sends.
 # --print: only print the unit it would write.
 # kinds default to the jobs it has taken over so far. While it runs, the Python node on this machine

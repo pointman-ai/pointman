@@ -544,7 +544,7 @@ async fn core_wakes_resident_agents_through_the_node() {
     let run = patched(&mut core, "/v1/node/runs/100").await;
     assert_eq!((run["status"].clone(), run["error"].clone()), (json!("failed"), r["message"].clone()));
 
-    // 2. pointman-node allow adds the root
+    // 2. pointman allow adds the root
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
         .args(["allow", "--folder", &s(&root), "--allow-file", &af])
         .output()
