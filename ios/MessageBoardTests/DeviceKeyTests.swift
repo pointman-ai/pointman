@@ -1,4 +1,5 @@
 import CryptoKit
+import LocalAuthentication
 import XCTest
 #if os(macOS)
 @testable import Message_Board
@@ -50,6 +51,31 @@ final class DeviceKeyTests: XCTestCase {
         XCTAssertTrue(Self.key.publicKey.isValidSignature(signature, for: Data((DeviceKey.domain + payload).utf8)))
         let other = P256.Signing.PrivateKey()
         XCTAssertFalse(other.publicKey.isValidSignature(signature, for: Data((DeviceKey.domain + payload).utf8)))
+    }
+
+    /// MB-303: what a key was made to ask for is kept beside it; one made before that was kept took
+    /// biometry wherever the device has a sensor.
+    func testWhatTheKeyNeeds() {
+        XCTAssertTrue(DeviceKey.needsBiometry(kept: "biometry", biometryType: .none))
+        XCTAssertFalse(DeviceKey.needsBiometry(kept: "presence", biometryType: .touchID))
+        XCTAssertTrue(DeviceKey.needsBiometry(kept: nil, biometryType: .touchID))
+        XCTAssertFalse(DeviceKey.needsBiometry(kept: nil, biometryType: .none))
+    }
+
+    /// MB-303: with the sensor off for now the gate says why, not "Face ID was cancelled"; with none
+    /// set up it takes the passcode, as before.
+    func testBiometryOffSaysWhy() {
+        XCTAssertNil(TerminalGate.offReason(.biometryNotEnrolled))
+        XCTAssertNil(TerminalGate.offReason(.biometryNotAvailable))
+        XCTAssertNil(TerminalGate.offReason(.userCancel))
+        XCTAssertNotNil(TerminalGate.offReason(.biometryLockout))
+        #if os(macOS)
+        XCTAssertEqual(TerminalGate.offReason(.systemCancel),
+                       "Touch ID is off while the lid is closed: open the lid, or use a keyboard with Touch ID.")
+        XCTAssertNotNil(TerminalGate.offReason(.biometryDisconnected))
+        #endif
+        XCTAssertEqual(DeviceKey.Problem.biometryOff("why").errorDescription, "why")
+        XCTAssertEqual(DeviceKey.Problem.cancelled.errorDescription, "Not signed: \(TerminalGate.name) was cancelled.")
     }
 
     /// On a simulator (no enclave) a debug build keeps a stand-in key: the same one each time.

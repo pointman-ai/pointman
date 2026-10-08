@@ -39,13 +39,14 @@ enum DeviceKey {
     static let domain = "pointman-sig-v1\n"
 
     enum Problem: LocalizedError, Equatable {
-        case noEnclave, keychain(OSStatus), cancelled
+        case noEnclave, keychain(OSStatus), cancelled, biometryOff(String)
 
         var errorDescription: String? {
             switch self {
             case .noEnclave: return "This device has no Secure Enclave, so it can't sign what it opens."
             case .keychain(let status): return "The device key couldn't be kept in the Keychain (\(status))."
-            case .cancelled: return "Not signed: Face ID was cancelled."
+            case .cancelled: return "Not signed: \(TerminalGate.name) was cancelled."
+            case .biometryOff(let why): return why
             }
         }
     }
@@ -74,10 +75,24 @@ enum DeviceKey {
 
     /// Face ID or Touch ID for every signature (enrolling a new face or finger voids the key); a Mac
     /// without Touch ID, or a phone without Face ID set up, asks for its password instead.
-    static func accessControl() -> SecAccessControl? {
-        let biometry = LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+    static func accessControl(biometry: Bool) -> SecAccessControl? {
         let flags: SecAccessControlCreateFlags = biometry ? [.privateKeyUsage, .biometryCurrentSet] : [.privateKeyUsage, .userPresence]
         return SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, flags, nil)
+    }
+
+    /// The key signs only after Face ID or Touch ID, so the passcode won't do (MB-303: a Mac with its
+    /// lid closed took the password, then its key refused). What a key was made to ask for is kept
+    /// beside it in the Keychain, "biometry" or "presence"; one made before that (8 Oct) took biometry
+    /// wherever the device has it.
+    static var needsBiometry: Bool {
+        let context = LAContext()
+        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        return needsBiometry(kept: (try? stored())?.needs, biometryType: context.biometryType)
+    }
+
+    static func needsBiometry(kept: String?, biometryType: LABiometryType) -> Bool {
+        if let kept { return kept == "biometry" }
+        return biometryType != .none
     }
 
     /// The key, made the first time it's asked for. Making it asks for nothing; signing does. With
@@ -85,20 +100,21 @@ enum DeviceKey {
     static func key(context: LAContext? = nil) throws -> DeviceSigner {
         #if DEBUG && targetEnvironment(simulator)
         if !enclave {                                    // the simulator: a stand-in, kept in its Keychain
-            if let raw = try stored() { return try P256.Signing.PrivateKey(rawRepresentation: raw) }
+            if let raw = try stored()?.blob { return try P256.Signing.PrivateKey(rawRepresentation: raw) }
             let key = P256.Signing.PrivateKey()
-            try store(key.rawRepresentation)
+            try store(key.rawRepresentation, needs: nil)
             return key
         }
         #endif
         guard enclave else { throw Problem.noEnclave }
-        if let blob = try stored() {
+        if let blob = try stored()?.blob {
             return try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob, authenticationContext: context)
         }
-        guard let access = accessControl() else { throw Problem.keychain(errSecParam) }
+        let biometry = LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        guard let access = accessControl(biometry: biometry) else { throw Problem.keychain(errSecParam) }
         let key = try SecureEnclave.P256.Signing.PrivateKey(compactRepresentable: false, accessControl: access,
                                                             authenticationContext: context)
-        try store(key.dataRepresentation)
+        try store(key.dataRepresentation, needs: biometry ? "biometry" : "presence")
         return key
     }
 
@@ -120,7 +136,7 @@ enum DeviceKey {
         do {
             return try key(context: context).sign(Data((domain + payload).utf8)).base64EncodedString()
         } catch let e as LAError where [.userCancel, .appCancel, .systemCancel].contains(e.code) {
-            throw Problem.cancelled
+            throw TerminalGate.biometryOff.map(Problem.biometryOff) ?? Problem.cancelled   // a Mac's lid closed: say so
         }
     }
 
@@ -137,19 +153,25 @@ enum DeviceKey {
          kSecAttrAccount as String: account]
     }
 
-    private static func stored() throws -> Data? {
+    /// the key's blob, and what it was made to ask for (nil for one made before that was kept)
+    private static func stored() throws -> (blob: Data, needs: String?)? {
         var q = query()
         q[kSecReturnData as String] = true
+        q[kSecReturnAttributes as String] = true
         var out: AnyObject?
         let status = SecItemCopyMatching(q as CFDictionary, &out)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess else { throw Problem.keychain(status) }
-        return out as? Data
+        guard let item = out as? [String: Any], let blob = item[kSecValueData as String] as? Data else {
+            throw Problem.keychain(errSecDecode)
+        }
+        return (blob, item[kSecAttrDescription as String] as? String)
     }
 
-    private static func store(_ blob: Data) throws {
+    private static func store(_ blob: Data, needs: String?) throws {
         var q = query()
         q[kSecValueData as String] = blob
+        q[kSecAttrDescription as String] = needs
         q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         let status = SecItemAdd(q as CFDictionary, nil)
         guard status == errSecSuccess || status == errSecDuplicateItem else { throw Problem.keychain(status) }

@@ -183,7 +183,8 @@ enum TermKey: String, CaseIterable, Identifiable {
 enum TerminalGate {
     /// Face ID or Touch ID (the passcode where neither is set up), then the context it was done in,
     /// so the device key signs with it and doesn't ask again. Its key asks for biometry when the device
-    /// has it, so then the passcode doesn't count.
+    /// has it, so then the passcode doesn't count, and while biometry is off (a Mac's lid closed) it
+    /// says why rather than take a passcode the key would refuse (MB-303).
     @discardableResult
     static func unlock(_ reason: String) async throws -> LAContext {
         let context = LAContext()
@@ -191,7 +192,12 @@ enum TerminalGate {
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "MBSkipUnlock") { return context }
         #endif
-        let biometry = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        var off: NSError?
+        let biometry = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &off)
+        if !biometry, DeviceKey.enclave, DeviceKey.needsBiometry,
+           let code = off.flatMap({ LAError.Code(rawValue: $0.code) }), let why = offReason(code) {
+            throw TerminalProblem(why)
+        }
         let policy: LAPolicy = biometry && DeviceKey.enclave ? .deviceOwnerAuthenticationWithBiometrics : .deviceOwnerAuthentication
         var error: NSError?
         guard context.canEvaluatePolicy(policy, error: &error) else {
@@ -202,12 +208,12 @@ enum TerminalGate {
         } catch let e as LAError where [.userCancel, .appCancel, .systemCancel].contains(e.code) {
             throw CancellationError()
         } catch {
-            throw TerminalProblem("Face ID didn't confirm it's you, so nothing was opened.")
+            throw TerminalProblem("\(name) didn't confirm it's you, so nothing was opened.")
         }
         return context
     }
 
-    /// "Face ID", "Touch ID" or "Passcode", for the buttons that ask for it
+    /// "Face ID", "Touch ID" or "Passcode" ("Password" on a Mac), for the buttons that ask for it
     static var name: String {
         let context = LAContext()
         _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
@@ -215,7 +221,42 @@ enum TerminalGate {
         case .faceID: return "Face ID"
         case .touchID: return "Touch ID"
         case .opticID: return "Optic ID"
-        default: return "Passcode"
+        default:
+            #if os(macOS)
+            return "Password"
+            #else
+            return "Passcode"
+            #endif
+        }
+    }
+
+    /// Why Face ID or Touch ID can't be used right now though the device has it, or nil when it can
+    /// (or there's none set up).
+    static var biometryOff: String? {
+        var error: NSError?
+        guard !LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error),
+              let code = error.flatMap({ LAError.Code(rawValue: $0.code) }) else { return nil }
+        return offReason(code)
+    }
+
+    /// What to say for canEvaluatePolicy's error when the sensor is there but off for now: nil for
+    /// the rest (none set up, none at all), where the passcode is what the key takes.
+    static func offReason(_ code: LAError.Code) -> String? {
+        switch code {
+        #if os(macOS)
+        case .systemCancel:                       // macOS says -4 while the lid is closed (clamshell)
+            return "Touch ID is off while the lid is closed: open the lid, or use a keyboard with Touch ID."
+        case .biometryDisconnected, .biometryNotPaired:
+            return "This Mac's Touch ID keyboard isn't connected: connect it, or open the lid."
+        #endif
+        case .biometryLockout:
+            #if os(macOS)
+            return "Touch ID is locked after too many tries: lock the Mac and unlock it with your password, then try again."
+            #else
+            return "\(name) is locked after too many tries: lock the device and unlock it with your passcode, then try again."
+            #endif
+        default:
+            return nil
         }
     }
 }

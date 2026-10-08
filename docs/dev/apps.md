@@ -292,6 +292,8 @@ trusts it in Xcode.
   - Owners answer. Everyone else sees "Waiting on a workspace owner".
 - **Opening a terminal** (`AppModel.openTerminal`). Owners only (`canOpenTerminals`). In order:
   1. Face ID, Touch ID or the passcode (`TerminalGate`; debug builds skip it with `-MBSkipUnlock YES`).
+     When the device key needs biometry and it's off for now (a Mac's lid closed, a Touch ID keyboard
+     away, a lockout), the gate says so rather than take a passcode the key would refuse (MB-303).
   2. The machine's approved key (`key` on `GET …/machines`).
   3. The stream (`StreamSocket`: `/v1/stream`, `hello` as an app).
   4. `POST …/terminals` with a fresh key. It's sealed with the vault's v1 construction in a domain
@@ -344,7 +346,8 @@ trusts it in Xcode.
   `Support/DeviceKey.swift`):
   - A P-256 key made in the Secure Enclave. It signs only after Face ID or Touch ID
     (`.biometryCurrentSet`; `.userPresence` where there's no biometry). The enclave's handle to it is
-    in the Keychain, this device only.
+    in the Keychain, this device only, with what it asks for ("biometry" or "presence") as the item's
+    description.
   - At launch an owner's app sends its public half (X9.63, base64) to `POST /v1/me/devices`, once per
     key.
   - Settings › This device shows its fingerprint, the first 16 hex of SHA-256 over the 65 bytes.
