@@ -75,6 +75,36 @@ def test_a_manifests_slash_commands_and_panels_are_checked(tmp_path):
             load(bad, tmp_path)
 
 
+ACCOUNTS = """
+[permissions]
+secrets = ["tally.*"]
+
+[[credentials]]
+id = "account"
+title = "Counter account"
+item = "tally.{label}"
+
+[[commands]]
+kind = "tally.add"
+title = "Add an account"
+params = { type = "object", properties = { name = { type = "string" } } }
+slash = "add"
+form = "account"
+"""
+
+
+def test_a_command_opens_a_form(tmp_path):
+    """`/rota add` is rota's own command (James, thread 1018 [4459]): it names the form the apps open for it."""
+    m = load(TALLY + ACCOUNTS, tmp_path)
+    assert m.slash("add").form == "account"
+    for bad, why in ((ACCOUNTS.replace('form = "account"', 'form = "token"'), "must be one of its"),
+                     (ACCOUNTS.replace('form = "account"', ''), "name it with form"),
+                     (ACCOUNTS.replace('slash = "add"\n', ''), "with a slash verb")):
+        with pytest.raises((manifest.ManifestError, ValueError), match=why):
+            load(TALLY + bad, tmp_path)
+    load(TALLY + ACCOUNTS.replace('slash = "add"', 'slash = "join"').replace('form = "account"', ''), tmp_path)
+
+
 @pytest.fixture
 def tally(env, tmp_path):  # noqa: F811
     folder = tmp_path / "extensions"
@@ -122,6 +152,19 @@ def test_the_menu_lists_it_where_its_installed(tally):
     assert [a["name"] for a in e["args"]] == ["verb", "by"]          # one machine: no machine argument
     assert e["args"][0]["choices"] == ["usage", "bump"] and e["args"][1]["verbs"] == ["bump"]
     assert e["args"][1]["optional"] is False and e["args"][1]["hint"] == "how much"
+
+
+def test_the_menu_says_which_form_a_verb_opens(tally, tmp_path):
+    folder = tmp_path / "extensions"
+    (folder / "tally" / "extension.toml").write_text(TALLY + ACCOUNTS)
+    registry = Registry(folder)
+    tally["app"].state.ctx.registry = registry
+    next(r.app for r in tally["app"].routes if getattr(r, "path", "") == "/v1").state.ctx.registry = registry
+    installed(tally)
+    e = next(x for x in tally["client"].get("/v1/workspaces/ws_1/commands", headers=tally["iphone"]).json()
+             if x["name"] == "tally")
+    assert e["verbs"][-1] == {"name": "add", "summary": "Add an account", "form": "account"}
+    assert "form" not in e["verbs"][0]
 
 
 def test_a_slash_command_runs_on_its_machine_and_the_post_shows_the_answer(tally):

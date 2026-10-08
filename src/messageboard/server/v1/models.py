@@ -1002,7 +1002,8 @@ class CommandOut(BaseModel):
                                               "to the person who ran it only (MB-224: /member, /token, /machine, /pair)")
     extension: str | None = Field(None, description="an extension's own commands (MB-276): its id. Posted like any "
                                                     "command; its machine answers in the thread")
-    verbs: list[dict] | None = Field(None, description="an extension's: each verb (the first argument) and what it does")
+    verbs: list[dict] | None = Field(None, description="an extension's: each verb (the first argument), what it does, "
+                                                      "and `form`, the credentials form it opens in the apps")
 
 
 class CommandRun(BaseModel):

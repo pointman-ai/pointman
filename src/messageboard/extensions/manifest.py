@@ -145,6 +145,10 @@ class Command(_Strict):
     slash: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9-]{0,23}$",
                               description="the verb of its slash command: /<extension id> <verb>")
     summary: str | None = Field(default=None, max_length=120, description="what the slash command does, for the menu")
+    # what it needs typed in an app (James, thread 1018 [4459]: `/rota add` is rota's own command): its
+    # slash command opens this [[credentials]] form there, and the value is sealed, never posted
+    form: str | None = Field(default=None, description="the id of the [[credentials]] form its slash command opens "
+                                                       "in the apps")
 
     @field_validator("params")
     @classmethod
@@ -365,9 +369,14 @@ class Manifest(_Strict):
                 raise ValueError(f"{c.kind}: ready_when must name one status field")
         verbs = [c.slash for c in self.commands if c.slash]
         _unique(verbs, "slash verb")
-        if "add" in verbs and self.credentials:
-            # the apps' own /<extension> add opens its [[credentials]] form
-            raise ValueError("slash verb 'add' is taken by its [[credentials]] form")
+        forms = {f.id for f in self.credentials}
+        for c in self.commands:
+            if c.form and (c.form not in forms or not c.slash):
+                raise ValueError(f"{c.kind}: form {c.form!r} must be one of its [[credentials]] ids, on a command "
+                                 "with a slash verb")
+            if c.slash == "add" and self.credentials and not c.form:
+                # apps from before `form` open the [[credentials]] form for /<extension> add themselves
+                raise ValueError(f"{c.kind}: slash verb 'add' opens a [[credentials]] form: name it with form")
         for p in self.panels:
             if p.command not in kinds:
                 raise ValueError(f"panel {p.id!r} shows {p.command!r}, which isn't one of its commands")

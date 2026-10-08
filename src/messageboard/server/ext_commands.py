@@ -15,6 +15,9 @@ community extensions plug into the apps, all of it in the extension; the shape a
   on the same machine, and its answer replaces the post's blocks (`tap`). A block that doesn't check is
   left out, and the post says why, so an extension's author sees it. An answer with a chart is a chart
   post too (its first), so apps that don't draw blocks yet show it.
+- **Forms:** a command with `form` (rota's `/rota add`) opens that [[credentials]] form in the apps, which
+  seal what's typed there into the vault; its verb in the menu says which (`form`). Posted anyway (an
+  agent, an older app), it runs as any other, and the extension says how to add one.
 - **Commands as jobs:** an extension from its own repo is in the catalogue, not core's folder; its commands
   are request kinds as core's own are (`kinds`). Answers never @mention anyone: the post is only updated.
 """
@@ -88,7 +91,8 @@ def listing(registry, conn, workspace_id: int) -> list[dict]:
                          "hint": f"where it runs (it's on {', '.join(machines)})"})
         out.append({"name": ext_id, "usage": f"/{ext_id} <{'|'.join(c.slash for c in verbs)}> …",
                     "summary": f"{m.extension.name}: {m.extension.summary}", "extension": ext_id,
-                    "verbs": [{"name": c.slash, "summary": c.summary or c.title} for c in verbs], "args": args})
+                    "verbs": [{"name": c.slash, "summary": c.summary or c.title, **({"form": c.form} if c.form else {})}
+                              for c in verbs], "args": args})
     return out
 
 
