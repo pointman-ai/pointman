@@ -411,55 +411,6 @@ def link_state(request: Request, url: str = Query(..., examples=["https://github
     return LinkState(**got, show=show)
 
 
-class ViewFile(BaseModel):
-    path: str
-    text: str | None = Field(None, description="the file at ref; null for a binary file")
-    language: str | None = Field(None, description="for highlighting: python, typescript, swift, …")
-    truncated: bool = Field(False, description="the text is cut short (or GitHub gave none: over 1 MB)")
-
-
-class ViewChange(BaseModel):
-    path: str | None = None
-    previous_path: str | None = None
-    status: str | None = Field(None, description="added, removed, modified, renamed, …")
-    additions: int | None = None
-    deletions: int | None = None
-    patch: str | None = Field(None, description="GitHub's unified diff of the file; null when GitHub has none "
-                                                "(binary, or too big)")
-
-
-class ViewPull(BaseModel):
-    number: int | None = None
-    title: str | None = None
-    state: str | None = None
-
-
-class GitHubView(BaseModel):
-    kind: str = Field(description="file, pull or commit")
-    repo: str
-    url: str
-    title: str | None = None
-    ref: str | None = Field(None, description="the commit (a PR's head) or the ref the file is at")
-    lines: list[int] | None = Field(None, description="[from, to]: the lines the link points at (#L340, #L10-L20)")
-    pull: ViewPull | None = Field(None, description="the PR: a pull link's own, or the PR a file's commit is in")
-    file: ViewFile | None = None
-    files: list[ViewChange] = Field([], description="the diff: each changed file (for a file link, only that file in "
-                                                     "its PR)")
-
-
-@router.get("/workspaces/{ws}/github/view", response_model=GitHubView, tags=["github"])
-def github_view(url: str = Query(..., examples=["https://github.com/pointman-ai/pointman/pull/42"]),
-                w: Workspace = Depends(workspace), c: sqlite3.Connection = Depends(conn)):
-    """What the apps' GitHub viewer shows for a link (James, thread 649 [4424]): a PR's or a commit's
-    changed files with GitHub's unified diff of each, or a file at a commit (`blob` links, `#L340`) with
-    how it changed in its PR. Only for repos the workspace's installations cover (404 otherwise: the app
-    opens the link on GitHub); asked again after a minute."""
-    try:
-        return GitHubView(**github_app.view(c, w.id, url))
-    except github_app.GitHubError as e:
-        raise _error(e) from None
-
-
 class OpenIssue(BaseModel):
     repo: str | None = Field(None, description="owner/name; left out, the project's repo (its [project.github] "
                                                "table, or a GitHub repo in the project's links)")
