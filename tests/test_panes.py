@@ -230,6 +230,26 @@ def test_frames_that_dont_check_are_dropped(core):
         assert next_of(app, "pane")["seq"] == 3               # the node checked it: passed on, the snapshot waits
 
 
+def test_content_nested_too_deep_is_dropped_and_the_streams_stay_up(core):
+    """A review of P2 (5179 [5294]): content nested past Python's limit raised RecursionError in core's
+    receive loop, which dropped the node's whole stream (its panes, terminals and calls)."""
+    c, james = core["c"], core["james"]
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
+        pid = opened(core, node, app)
+        deep = {"type": "stack", "id": "d", "children": []}
+        for i in range(70):
+            deep = {"type": "stack", "id": f"d{i}", "children": [deep]}
+        node.send_json({"t": "pane", "id": pid, "seq": 1, "op": "set", "blocks": [deep]})        # over 64: dropped
+        node.send_json({"t": "pane", "id": pid, "seq": 2, "op": "patch",
+                        "patch": [{"op": "add", "path": "/b/h/x", "value": [deep]}]})
+        node.send_text('{"t": "pane", "x": ' + "[" * 100_000 + "]" * 100_000 + "}")                # past Python's limit
+        app.send_text('{"t": "pane_ctl", "x": ' + "[" * 100_000 + "]" * 100_000 + "}")
+        node.send_json({"t": "pane_ctl", "id": pid, "op": "title", "title": "still here"})
+        assert next_of(app, "pane", "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "title", "title": "still here"}
+        app.send_json({"t": "pane_ctl", "id": pid, "op": "resend"})
+        assert next_of(node, "pane_ctl")["op"] == "resend"
+
+
 def test_a_patch_applies_by_block_and_by_item():
     content = {"blocks": [{"type": "heading", "id": "h", "text": "PR"},
                           {"type": "tabs", "id": "t", "tabs": [{"id": "files", "children": [

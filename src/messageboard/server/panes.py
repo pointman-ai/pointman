@@ -55,6 +55,7 @@ MAX_TABS = 20
 APP_OPS = ("context", "resend", "get", "close")   # pane_ctl an app may send (resend: all of it again, as a set;
                                                   # get: one of a page's files, answered by a `file` frame)
 MAX_PENDING = 64                        # a page's files asked for and not yet answered, per pane
+MAX_DEPTH = 64                          # how deep a pane's content nests (the node caps it too)
 NODE_OPS = ("opened", "title", "closed", "close")
 NUMBER = re.compile(r"[0-9]{1,18}")
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")          # an extension's id, and a pane's within it
@@ -77,6 +78,19 @@ class Refused(Exception):
 def iso(t: float) -> str:
     """A time as /v1 gives them (v1/common.iso)."""
     return datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def depth(value, limit: int = MAX_DEPTH) -> int:
+    """How deep a JSON value nests, counted without recursion, stopping past `limit`."""
+    deepest, todo = 0, [(value, 1)]
+    while todo:
+        v, d = todo.pop()
+        if isinstance(v, (dict, list)):
+            deepest = max(deepest, d)
+            if deepest > limit:
+                return deepest
+            todo.extend((x, d + 1) for x in (v.values() if isinstance(v, dict) else v))
+    return deepest
 
 
 def compact(value) -> str:
@@ -350,11 +364,11 @@ def frame(msg: dict, side: str) -> tuple[int, dict] | None:
             out["event"] = event
         elif op == "set":
             fmt = next((f for f in KEPT if f in msg), None)
-            if fmt is None or not isinstance(msg[fmt], list if fmt == "blocks" else dict):
-                return None                   # blocks: a list of them; a board: its object
+            if fmt is None or not isinstance(msg[fmt], list if fmt == "blocks" else dict) or depth(msg[fmt]) > MAX_DEPTH:
+                return None                   # blocks: a list of them; a board: its object; never too deep
             out[fmt] = msg[fmt]
         elif op == "patch":
-            if not _patch_ok(msg.get("patch")):
+            if not _patch_ok(msg.get("patch")) or depth(msg["patch"]) > MAX_DEPTH:
                 return None
             out["patch"] = msg["patch"]
         elif op == "refused":
@@ -542,7 +556,9 @@ class Relay:
                 return False
             try:
                 apply_patch(p.content, out["patch"])
-            except (KeyError, IndexError, TypeError, ValueError):
+                if depth(p.content) > MAX_DEPTH:
+                    raise ValueError("too deep")
+            except (KeyError, IndexError, TypeError, ValueError, RecursionError):
                 log.info("pane pane_%d: a patch didn't apply to its snapshot; it waits for the next set", p.id)
                 p.content = None          # a set brings it back
                 return True               # the node checked it: the apps may still take it
