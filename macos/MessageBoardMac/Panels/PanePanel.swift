@@ -11,12 +11,26 @@ struct PanePanel: View {
 
     private var session: PaneSession? { model.paneHub?.session(panel.id) }
 
+    /// the link it was opened for, if it was
+    private var link: URL? {
+        guard case .object(let t)? = panel.content?.pane?.raw["target"] else { return nil }
+        return t["url"]?.string.flatMap(URL.init(string:))
+    }
+
     var body: some View {
         Group {
             if let session {
                 PaneView(pane: session, connected: model.paneHub?.connected ?? false)
             } else if let problem {
-                ContentUnavailableView("Couldn't open this pane", systemImage: "exclamationmark.triangle", description: Text(problem))
+                ContentUnavailableView {
+                    Label("Couldn't open this pane", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(problem)
+                } actions: {
+                    if let link {                                  // a link's pane: the link itself still opens
+                        Button("Open the Link") { NSWorkspace.shared.open(link) }
+                    }
+                }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }

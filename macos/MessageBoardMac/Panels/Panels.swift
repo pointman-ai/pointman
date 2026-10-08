@@ -151,6 +151,25 @@ final class Panels: TileTree {
 
     /// A GitHub link from a thread (James, 649 [4424]): its diff in a panel on the thread's right, or
     /// in the GitHub panel that thread opened before. The thread keeps the focus, as with a page.
+    /// An extension's pane for a link, beside the thread: the thread's pane of that extension takes it,
+    /// else a new panel to its right.
+    func openPane(_ request: PaneRequest, from thread: Int) {
+        let content = PanelContent(kind: .pane, thread: thread,
+                                   pane: .ext(request.ext, open: request.open, target: request.target))
+        if let there = tree.leaves.first(where: { $0.content?.kind == .pane && $0.content?.thread == thread
+                                                  && $0.content?.pane?.raw["extension"]?.string == request.ext }) {
+            tree.set(there.id, content: content)
+            if zoomed != nil { zoomed = nil }
+            persist()
+            return
+        }
+        let beside = tree.leaves.first { $0.content == .thread(thread) }?.id ?? focused
+        let was = focused
+        split(beside, .h, before: false, content: content)
+        focused = was
+        persist()
+    }
+
     func openGitHub(_ url: URL, from thread: Int) {
         let content = PanelContent(kind: .github, thread: thread, url: url.absoluteString)
         if let there = tree.leaves.first(where: { $0.content?.kind == .github && $0.content?.thread == thread }) {

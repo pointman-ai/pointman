@@ -5,6 +5,8 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @State private var pairing: PairingRequest?
     @State private var reading: ReadingLink?
+    /// a link an extension's pane opens, in a sheet (Panes/LinkPanes.swift)
+    @State private var linkPane: LinkPane?
 
     var body: some View {
         Group {
@@ -43,11 +45,16 @@ struct RootView: View {
                 reading = ReadingLink(url: page)
                 return .handled
             }
+            if let request = ExtensionPanes.request(for: url) {     // a link an extension's pane opens
+                linkPane = LinkPane(request: request, url: url)
+                return .handled
+            }
             guard let route = AppModel.route(for: url) else { return .systemAction }
             model.openLink(route)
             return .handled
         })
         .fullScreenCover(item: $reading) { SafariView(url: $0.url).ignoresSafeArea() }
+        .sheet(item: $linkPane) { LinkPaneSheet(request: $0.request, url: $0.url) }
     }
 }
 

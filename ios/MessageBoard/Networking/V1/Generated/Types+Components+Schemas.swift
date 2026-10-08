@@ -1871,6 +1871,10 @@ extension Components {
             internal var id: Swift.String
             /// - Remark: Generated from `#/components/schemas/ExtensionOut/name`.
             internal var name: Swift.String
+            /// the panes it fills, so the apps know which opens for a link it claims (loupe, thread 5179 [5301])
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionOut/panes`.
+            internal var panes: [Components.Schemas.ExtensionPaneOut]?
             /// - Remark: Generated from `#/components/schemas/ExtensionOut/platforms`.
             internal var platforms: [Swift.String]?
             /// JSON Schema (type object), drawn as a form per machine
@@ -1935,6 +1939,7 @@ extension Components {
             ///   - commands:
             ///   - id:
             ///   - name:
+            ///   - panes: the panes it fills, so the apps know which opens for a link it claims (loupe, thread 5179 [5301])
             ///   - platforms:
             ///   - settings: JSON Schema (type object), drawn as a form per machine
             ///   - source: from its own repo (MB-37): repo, tag, commit, sha256 (a compiled one's builds: platform → sha256) and added_at; none for one core ships
@@ -1945,6 +1950,7 @@ extension Components {
                 commands: [Components.Schemas.ExtensionCommandOut]? = nil,
                 id: Swift.String,
                 name: Swift.String,
+                panes: [Components.Schemas.ExtensionPaneOut]? = nil,
                 platforms: [Swift.String]? = nil,
                 settings: Components.Schemas.ExtensionOut.SettingsPayload,
                 source: Components.Schemas.ExtensionOut.SourcePayload? = nil,
@@ -1955,6 +1961,7 @@ extension Components {
                 self.commands = commands
                 self.id = id
                 self.name = name
+                self.panes = panes
                 self.platforms = platforms
                 self.settings = settings
                 self.source = source
@@ -1966,12 +1973,55 @@ extension Components {
                 case commands
                 case id
                 case name
+                case panes
                 case platforms
                 case settings
                 case source
                 case summary
                 case tools
                 case version
+            }
+        }
+        /// A pane an extension fills (its manifest's [[panes]]; docs/dev/panes.md): the apps open it from a
+        /// link its [[links]] match, a project item or a /command, as `opens` says.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ExtensionPaneOut`.
+        internal struct ExtensionPaneOut: Codable, Hashable, Sendable {
+            /// blocks | board | page
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionPaneOut/format`.
+            internal var format: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ExtensionPaneOut/id`.
+            internal var id: Swift.String
+            /// link | item | command
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionPaneOut/opens`.
+            internal var opens: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/ExtensionPaneOut/title`.
+            internal var title: Swift.String
+            /// Creates a new `ExtensionPaneOut`.
+            ///
+            /// - Parameters:
+            ///   - format: blocks | board | page
+            ///   - id:
+            ///   - opens: link | item | command
+            ///   - title:
+            internal init(
+                format: Swift.String,
+                id: Swift.String,
+                opens: [Swift.String]? = nil,
+                title: Swift.String
+            ) {
+                self.format = format
+                self.id = id
+                self.opens = opens
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case format
+                case id
+                case opens
+                case title
             }
         }
         /// - Remark: Generated from `#/components/schemas/ExtensionSignInCode`.
@@ -10268,6 +10318,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/outputs`.
             internal var outputs: [Swift.String]?
+            /// the panes it fills, so the apps know which opens for a link it claims (loupe, thread 5179 [5301])
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/panes`.
+            internal var panes: [Components.Schemas.ExtensionPaneOut]?
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/platforms`.
             internal var platforms: [Swift.String]?
             /// core | node
@@ -10351,6 +10405,7 @@ extension Components {
             ///   - name:
             ///   - nodes: the workspace's nodes that have it
             ///   - outputs: the kinds of output it makes, which every app already draws
+            ///   - panes: the panes it fills, so the apps know which opens for a link it claims (loupe, thread 5179 [5301])
             ///   - platforms:
             ///   - runsIn: core | node
             ///   - settings: JSON Schema (type object), drawn as a form per machine
@@ -10371,6 +10426,7 @@ extension Components {
                 name: Swift.String,
                 nodes: [Components.Schemas.ExtensionOnNodeOut]? = nil,
                 outputs: [Swift.String]? = nil,
+                panes: [Components.Schemas.ExtensionPaneOut]? = nil,
                 platforms: [Swift.String]? = nil,
                 runsIn: Swift.String? = nil,
                 settings: Components.Schemas.WorkspaceExtensionOut.SettingsPayload,
@@ -10391,6 +10447,7 @@ extension Components {
                 self.name = name
                 self.nodes = nodes
                 self.outputs = outputs
+                self.panes = panes
                 self.platforms = platforms
                 self.runsIn = runsIn
                 self.settings = settings
@@ -10412,6 +10469,7 @@ extension Components {
                 case name
                 case nodes
                 case outputs
+                case panes
                 case platforms
                 case runsIn = "runs_in"
                 case settings

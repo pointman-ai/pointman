@@ -1371,6 +1371,15 @@
       "title": "Name",
       "type": "string"
      },
+     "panes": {
+      "default": [],
+      "description": "the panes it fills, so the apps know which opens for a link it claims (loupe, thread 5179 [5301])",
+      "items": {
+       "$ref": "#/components/schemas/ExtensionPaneOut"
+      },
+      "title": "Panes",
+      "type": "array"
+     },
      "platforms": {
       "default": [],
       "items": {
@@ -1416,6 +1425,43 @@
      "settings"
     ],
     "title": "ExtensionOut",
+    "type": "object"
+   },
+   "ExtensionPaneOut": {
+    "description": "A pane an extension fills (its manifest's [[panes]]; docs/dev/panes.md): the apps open it from a\nlink its [[links]] match, a project item or a /command, as `opens` says.",
+    "properties": {
+     "format": {
+      "description": "blocks | board | page",
+      "title": "Format",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "view"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "opens": {
+      "default": [],
+      "description": "link | item | command",
+      "items": {
+       "type": "string"
+      },
+      "title": "Opens",
+      "type": "array"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "title",
+     "format"
+    ],
+    "title": "ExtensionPaneOut",
     "type": "object"
    },
    "ExtensionSignInCode": {
@@ -7595,6 +7641,15 @@
        "type": "string"
       },
       "title": "Outputs",
+      "type": "array"
+     },
+     "panes": {
+      "default": [],
+      "description": "the panes it fills, so the apps know which opens for a link it claims (loupe, thread 5179 [5301])",
+      "items": {
+       "$ref": "#/components/schemas/ExtensionPaneOut"
+      },
+      "title": "Panes",
       "type": "array"
      },
      "platforms": {

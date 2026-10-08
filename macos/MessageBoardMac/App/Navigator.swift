@@ -114,6 +114,14 @@ final class Navigator {
         return true
     }
 
+    /// A link an extension's pane opens: in a panel beside the open thread. False where there's no
+    /// thread to put it beside: the link opens as before.
+    func openPane(_ request: PaneRequest) -> Bool {
+        guard let thread, detailPath.isEmpty, !onBoard else { return false }
+        withAnimation(.snappy(duration: 0.2)) { panels.openPane(request, from: thread) }
+        return true
+    }
+
     func closePage(_ thread: Int) {
         pages[thread] = nil
         pageFull = false
@@ -136,6 +144,7 @@ final class Navigator {
             return true
         }
         if GitHubViewer.offered, GitHubViewer.link(url) != nil, openGitHub(url) { return true }   // once a machine runs `github`
+        if let request = ExtensionPanes.request(for: url), openPane(request) { return true }       // an extension's pane
         guard var route = AppModel.route(for: url) else { return false }
         // messageboard://asset/12?thread=40: step through the thread's files from there
         if case .asset(let id, let seek, let version, nil) = route,

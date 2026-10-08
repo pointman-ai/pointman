@@ -195,6 +195,7 @@ final class AppModel {
         let v1 = BoardV1(api)
         guard let ws = try? await workspaceID(v1), let list = try? await v1.extensions(in: ws) else { return }
         GitHubViewer.offered = GitHubViewer.offered(in: list)
+        ExtensionPanes.learn(from: list)                 // which pane opens on each extension's links
         let rules = ExtensionLinks.rules(from: list)
         if rules != linkRules {
             ExtensionLinks.learn(rules)
