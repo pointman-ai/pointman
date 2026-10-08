@@ -80,6 +80,11 @@ def status(conn, thread_id: int) -> list[dict]:
                           (thread_id,)):
         lines[r["member_id"]] = _run_line(r, now)
     running = set(lines)
+    spawned: dict[int, list[int]] = {}        # who each agent spawned that has a run going here
+    for r in conn.execute("""SELECT DISTINCT m.spawned_by, r.member_id FROM agent_runs r JOIN members m ON m.id = r.member_id
+                             WHERE r.thread_id = ? AND r.status IN ('running', 'cancelling')
+                             AND m.spawned_by IS NOT NULL""", (thread_id,)):
+        spawned.setdefault(r[0], []).append(r[1])
     latest = dict(conn.execute("""SELECT author_id, MAX(created_at) FROM messages WHERE (thread_id = ? OR id = ?)
                                   AND deleted = 0 GROUP BY author_id""", (thread_id, thread_id)).fetchall())
     for p in conn.execute("""SELECT m.id, m.author_id, m.created_at, m.meta FROM messages m
@@ -93,10 +98,7 @@ def status(conn, thread_id: int) -> list[dict]:
             lines[aid]["expect_by"] = meta.get("expect_by")
             continue
         waiting = [w for w in meta.get("waiting_on") or [] if (latest.get(w) or 0) <= at]
-        helpers = [r[0] for r in conn.execute(
-            """SELECT DISTINCT r.member_id FROM agent_runs r JOIN members m ON m.id = r.member_id
-               WHERE m.spawned_by = ? AND r.thread_id = ? AND r.status IN ('running', 'cancelling')""",
-            (aid, thread_id))]
+        helpers = spawned.get(aid, [])
         expect_by = meta.get("expect_by")
         line = {"member_id": aid, "doing": None, "since": at, "last_active_at": at,
                 "waiting_on": list(dict.fromkeys(waiting + helpers)), "expect_by": expect_by, "run": None,
@@ -148,11 +150,16 @@ def _item_people(conn, thread_id: int, lines: dict, now: float) -> None:
            ORDER BY r.id""", (item["id"], item["owner_id"], item["id"]))}
     for aid, r in runs.items():             # the newest run of each wins
         lines.setdefault(aid, _run_line(r, now))
-    for aid in dict.fromkeys(p for p in people if p and p not in lines):
-        helpers = conn.execute(
-            """SELECT r.id, r.member_id, r.thread_id, r.started_at, r.activity, r.activity_at FROM agent_runs r
-               JOIN members m ON m.id = r.member_id WHERE m.spawned_by = ?
-               AND r.status IN ('running', 'cancelling') ORDER BY r.id""", (aid,)).fetchall()
+    idle = list(dict.fromkeys(p for p in people if p and p not in lines))
+    by_spawner: dict[int, list] = {}
+    if idle:
+        for r in conn.execute(
+                f"""SELECT r.id, r.member_id, r.thread_id, r.started_at, r.activity, r.activity_at, m.spawned_by
+                    FROM agent_runs r JOIN members m ON m.id = r.member_id WHERE m.spawned_by IN
+                    ({','.join('?' * len(idle))}) AND r.status IN ('running', 'cancelling') ORDER BY r.id""", idle):
+            by_spawner.setdefault(r["spawned_by"], []).append(r)
+    for aid in idle:
+        helpers = by_spawner.get(aid, [])
         if not helpers:
             continue
         for h in helpers:

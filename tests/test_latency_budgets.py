@@ -112,3 +112,37 @@ def test_the_vault_lists_twelve_items_in_as_many_statements_as_two(env):
     one = c.get("/v1/workspaces/ws_1/secrets/KEY_3", headers=james).json()
     assert next(s for s in listed if s["name"] == "KEY_3") == {**one, "log": one["log"][:3]}
     assert one["access"] == ["james", "scene"] and one["note"] == "key 3" and one["versions"][0]["stored_by"] == "james"
+
+
+def test_a_thread_page_reads_twelve_agents_in_it_in_as_many_statements_as_two(env):
+    """A busy thread's page ran two statements for each agent that had posted in it: who it spawned with a
+    run going there (its status line) and its member row (who's watching): 64 statements at the apps'
+    launch (loupe, thread 2800 [5063]). Now the same for twelve agents as for two."""
+    from tests.test_server import make_token
+    from tests.test_thread_status import post, run
+
+    c, james = env["client"], env["james"]
+    conn = db.connect(env["data"] / "board.db")
+    me = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    general = int(channel_id(c, james, "general"))
+    root = board.post(conn, general, me, "who's on what")
+    page = f"/v1/workspaces/ws_1/threads/thr_{root}?include=posts,pins,runs"
+
+    def agents(first: int, n: int) -> None:
+        """n agents that each posted here, each waiting on a helper it spawned that's at work here."""
+        for i in range(first, first + n):
+            make_token(env["data"], f"lead{i}", "member", "agent")
+            make_token(env["data"], f"help{i}", "member", "agent")
+            lead, helper = (conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0]
+                            for h in (f"lead{i}", f"help{i}"))
+            conn.execute("UPDATE members SET spawned_by = ? WHERE id = ?", (lead, helper))
+            post(conn, lead, root, f"@help{i} take this part")
+            run(conn, helper, root, activity=f"part {i}")
+
+    agents(0, 2)
+    c.get(page, headers=james)                          # the token's first call notes it was seen
+    few = statements(c, page, james)
+    agents(2, 10)
+    assert statements(c, page, james) == few
+    status = {s["member"]["handle"]: s for s in c.get(page, headers=james).json()["status"]}
+    assert status["lead7"]["state"] == "waiting" and [w["handle"] for w in status["lead7"]["waiting_on"]] == ["help7"]

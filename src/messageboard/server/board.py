@@ -218,9 +218,13 @@ def present(conn, thread_id: int) -> list[dict]:
     inside = {r["member_id"] for r in recent} | {r[0] for r in conn.execute(
         "SELECT DISTINCT author_id FROM messages WHERE (id = ? OR thread_id = ?) AND deleted = 0", (thread_id, thread_id))}
     busy = {r[0] for r in conn.execute("SELECT member_id FROM agent_runs WHERE status = 'running'")}
-    for mid in inside - set(out):
-        m = conn.execute("SELECT * FROM members WHERE id = ?", (mid,)).fetchone()
-        if m is None or m["kind"] != "agent":
+    rest = list(inside - set(out))
+    # everyone who's posted here at once: one by one, a busy thread's page ran 15 lookups (loupe, 2800 [5063])
+    members = {m["id"]: m for m in conn.execute(
+        f"SELECT * FROM members WHERE kind = 'agent' AND id IN ({','.join('?' * len(rest))})", rest)} if rest else {}
+    for mid in rest:
+        m = members.get(mid)
+        if m is None:
             continue
         open_now = (m["session_status"] in sessions.OPEN if m["session_id"]
                     else (m["last_seen"] or 0) > now - LIVE_SECONDS) or mid in busy
