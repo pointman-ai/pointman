@@ -60,6 +60,21 @@ final class DeviceKeyTests: XCTestCase {
         XCTAssertFalse(DeviceKey.needsBiometry(kept: "presence", biometryType: .touchID))
         XCTAssertTrue(DeviceKey.needsBiometry(kept: nil, biometryType: .touchID))
         XCTAssertFalse(DeviceKey.needsBiometry(kept: nil, biometryType: .none))
+        XCTAssertFalse(DeviceKey.needsBiometry(kept: "none", biometryType: .touchID))
+    }
+
+    /// 4841 [4941]: a Mac's key asks for nothing, so the gate doesn't either; an older Mac key that
+    /// asks (or a phone's) still does until it's retired.
+    func testAMacKeyDoesntAsk() {
+        XCTAssertFalse(DeviceKey.asks(kept: "none", new: "none", hasKey: true))
+        XCTAssertTrue(DeviceKey.asks(kept: "presence", new: "none", hasKey: true), "made before: asks until retired")
+        XCTAssertTrue(DeviceKey.asks(kept: nil, new: "none", hasKey: true), "made before needs were kept")
+        XCTAssertFalse(DeviceKey.asks(kept: nil, new: "none", hasKey: false), "the next one is made asking nothing")
+        XCTAssertTrue(DeviceKey.asks(kept: nil, new: "biometry", hasKey: false))
+        for needs in ["biometry", "presence", "none"] { XCTAssertNotNil(DeviceKey.accessControl(needs: needs), needs) }
+        #if os(macOS)
+        XCTAssertEqual(DeviceKey.newKeyNeeds, "none")
+        #endif
     }
 
     /// MB-303: with the sensor off for now the gate says why, not "Face ID was cancelled"; with none

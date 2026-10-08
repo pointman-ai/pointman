@@ -5,8 +5,8 @@ import Security
 import SwiftUI
 
 // This install's device key (MB-271, signing step S1: docs/dev/terminals-signing.md; the review's B3):
-// a P-256 key made in the Secure Enclave that signs only after Face ID or Touch ID (a Mac's, after
-// whatever unlocks the Mac), so the private half never leaves the chip. Its public half goes to core
+// a P-256 key made in the Secure Enclave that signs only after Face ID or Touch ID (a Mac's, whenever
+// the Mac is unlocked: thread 4841 [4941]), so the private half never leaves the chip. Its public half goes to core
 // (`POST /v1/me/devices`), and the person pins it on each machine by its fingerprint
 // (`pointman allow --device …`, S6), never through core. A node then does what a request signed
 // by it asks (a shell, the keys, an answer), and nothing core asks on its own. Shared with the Mac.
@@ -73,22 +73,45 @@ enum DeviceKey {
         #endif
     }
 
-    /// Face ID or Touch ID for every signature (enrolling a new face or finger voids the key), the
-    /// passcode on a phone or iPad without either set up. A Mac's key takes whatever unlocks the Mac,
-    /// Touch ID, its password or a Watch (James, 649 [4543]): Touch ID is off while the lid is closed
-    /// (MB-303).
-    static func accessControl(biometry: Bool) -> SecAccessControl? {
-        let flags: SecAccessControlCreateFlags = biometry ? [.privateKeyUsage, .biometryCurrentSet] : [.privateKeyUsage, .userPresence]
+    /// What a key asks for before each signature, by what's kept beside it: "biometry", Face ID or
+    /// Touch ID (enrolling a new face or finger voids the key); "presence", the passcode on a phone or
+    /// iPad without either set up; "none", nothing: a Mac's, which signs whenever the Mac is unlocked
+    /// (James dropped its password, thread 4841 [4941]). Still this device's chip alone, so only it can
+    /// sign, and the nodes still take only devices pinned on them.
+    static func accessControl(needs: String) -> SecAccessControl? {
+        let flags: SecAccessControlCreateFlags
+        switch needs {
+        case "biometry": flags = [.privateKeyUsage, .biometryCurrentSet]
+        case "none": flags = [.privateKeyUsage]
+        default: flags = [.privateKeyUsage, .userPresence]
+        }
         return SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, flags, nil)
     }
 
-    /// A new key needs Face ID or Touch ID where one's set up, except on a Mac (accessControl).
-    static var newKeysNeedBiometry: Bool {
+    /// What a new key asks for: nothing on a Mac, Face ID or Touch ID where one's set up, else the passcode.
+    static var newKeyNeeds: String {
         #if os(macOS)
-        return false
+        return "none"
         #else
-        return LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        return LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) ? "biometry" : "presence"
         #endif
+    }
+
+    /// The key asks for something before it signs (the one kept, or the one the next use makes), so
+    /// TerminalGate asks first; a Mac's doesn't.
+    static var asks: Bool {
+        if let asked { return asked }
+        let kept = try? stored()
+        let now = asks(kept: kept?.needs, new: newKeyNeeds, hasKey: kept != nil)
+        asked = now
+        return now
+    }
+
+    /// `asks`, read once per key: every terminal button's hint reads it as it's drawn (1018 [4611])
+    nonisolated(unsafe) private static var asked: Bool?
+
+    static func asks(kept: String?, new: String, hasKey: Bool) -> Bool {
+        hasKey ? kept != "none" : new != "none"
     }
 
     /// The key signs only after Face ID or Touch ID, so the passcode won't do (MB-303: a Mac with its
@@ -121,11 +144,11 @@ enum DeviceKey {
         if let blob = try stored()?.blob {
             return try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob, authenticationContext: context)
         }
-        let biometry = newKeysNeedBiometry
-        guard let access = accessControl(biometry: biometry) else { throw Problem.keychain(errSecParam) }
+        let needs = newKeyNeeds
+        guard let access = accessControl(needs: needs) else { throw Problem.keychain(errSecParam) }
         let key = try SecureEnclave.P256.Signing.PrivateKey(compactRepresentable: false, accessControl: access,
                                                             authenticationContext: context)
-        try store(key.dataRepresentation, needs: biometry ? "biometry" : "presence")
+        try store(key.dataRepresentation, needs: needs)
         return key
     }
 
@@ -151,18 +174,21 @@ enum DeviceKey {
         }
     }
 
-    /// A Mac's key made for Touch ID only (before 8 Oct) is forgotten once, so the next use makes one
-    /// that takes the password too; registering it removes the old one from core.
-    static func retireBiometryOnly() {
+    /// A Mac's key that still asks (Touch ID only, or Touch ID or the password: made before 8 Oct's
+    /// evening) is forgotten once, so the next use makes one that asks for nothing; registering it
+    /// removes the old one from core. Each machine then needs the new fingerprint pinned.
+    static func retireAskingMacKey() {
         #if os(macOS)
-        guard enclave, (try? stored()) != nil, needsBiometry else { return }
+        guard enclave, let kept = try? stored(), kept.needs != "none" else { return }
         SecItemDelete(query() as CFDictionary)
+        asked = nil
         #endif
     }
 
     /// Forgets the key (a reset, or one the enclave voided): the next use makes a new one.
     static func forget() {
         SecItemDelete(query() as CFDictionary)
+        asked = nil
         UserDefaults.standard.removeObject(forKey: DeviceRegistration.registeredKey)
     }
 
@@ -194,6 +220,7 @@ enum DeviceKey {
         q[kSecAttrDescription as String] = needs
         q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         let status = SecItemAdd(q as CFDictionary, nil)
+        asked = nil
         guard status == errSecSuccess || status == errSecDuplicateItem else { throw Problem.keychain(status) }
     }
 }
@@ -292,7 +319,7 @@ extension AppModel {
     func registerDevice() async {
         guard NSClassFromString("XCTestCase") == nil else { return }
         guard let api, (try? await workspaceID(BoardV1(api))) != nil, canOpenTerminals else { return }
-        DeviceKey.retireBiometryOnly()
+        DeviceKey.retireAskingMacKey()
         await DeviceRegistration.ensure(api)
     }
 }
@@ -330,7 +357,7 @@ struct ThisDeviceSection: View {
             } header: {
                 Text("This device")
             } footer: {
-                Text("Shells, the keys to a session and answers to its questions are signed here, behind \(TerminalGate.name). Run the command on each machine you'll use, at its own terminal, so it takes what this device signs.")
+                Text("Shells, the keys to a session and answers to its questions are signed here\(DeviceKey.asks ? ", behind \(TerminalGate.name)" : ""). Run the command on each machine you'll use, at its own terminal, so it takes what this device signs.")
             }
             .task { await load() }
         }

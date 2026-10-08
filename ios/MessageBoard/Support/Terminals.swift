@@ -192,6 +192,7 @@ enum TerminalGate {
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "MBSkipUnlock") { return context }
         #endif
+        if DeviceKey.enclave && !DeviceKey.asks { return context }   // a Mac's key signs unasked (4841 [4941])
         var off: NSError?
         let biometry = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &off)
         if !biometry, DeviceKey.enclave, DeviceKey.needsBiometry,
@@ -213,6 +214,9 @@ enum TerminalGate {
         }
         return context
     }
+
+    /// " Asks for Touch ID first." for the hints of what signs, or nothing where the key doesn't ask (a Mac).
+    static var asksFirst: String { DeviceKey.asks ? " Asks for \(name) first." : "" }
 
     /// "Face ID", "Touch ID" or "Passcode" ("Password" on a Mac), for the buttons that ask for it.
     /// Asked once: the sensor a device has doesn't change, and every terminal button and hint reads
@@ -902,7 +906,7 @@ struct TerminalButtonLabel: View {
 
     var body: some View {
         Label { Text(title) } icon: { Image(systemName: symbol) }
-            .accessibilityHint("Asks for \(TerminalGate.name) first")
+            .accessibilityHint(TerminalGate.asksFirst.trimmingCharacters(in: .whitespaces))
     }
 }
 
@@ -958,10 +962,10 @@ struct OpenSessionButton: View {
             .buttonStyle(.plain).foregroundStyle(.secondary)
             #if os(macOS)
             .hoverTarget()
-            .help("Open its session (asks for \(TerminalGate.name))")
+            .help(DeviceKey.asks ? "Open its session (asks for \(TerminalGate.name))" : "Open its session")
             #endif
             .accessibilityLabel("Open session")
-            .accessibilityHint("Watch its terminal, read-only until you take the keys. Asks for \(TerminalGate.name) first")
+            .accessibilityHint("Watch its terminal, read-only until you take the keys." + TerminalGate.asksFirst)
             .accessibilityIdentifier("open-session-\(handle)")
         }
     }
@@ -996,7 +1000,7 @@ struct OpenTerminalRow: View {
                         .accessibilityIdentifier("open-terminal-\(machine.machine)")
                 }
                 Text(machine.takesTerminals
-                     ? "A shell on \(machine.machine), sealed between this device and it. Asks for \(TerminalGate.name) first."
+                     ? "A shell on \(machine.machine), sealed between this device and it." + TerminalGate.asksFirst
                      : "\(machine.machine)'s node doesn't take terminals yet: it needs the Rust node on the stream, with terminals allowed in its node-allow.toml.")
                     .font(.caption).foregroundStyle(.secondary)
             }
