@@ -696,9 +696,10 @@ final class Wire: @unchecked Sendable {
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         let began = DispatchTime.now().uptimeNanoseconds
         var status = 0
+        var core: Double?                         // core's own time (its Server-Timing `total`, MB-198)
         defer {                                   // a long poll's Wire has no read wait (BoardV1.longPoll)
             Requests.shared.record(request, ms: Double(DispatchTime.now().uptimeNanoseconds - began) / 1_000_000, status: status,
-                                   longPoll: reads == nil)
+                                   core: core, longPoll: reads == nil)
         }
         var req = request
         if ["GET", "HEAD"].contains(req.httpMethod ?? "GET"), let reads { req.timeoutInterval = reads }
@@ -707,6 +708,7 @@ final class Wire: @unchecked Sendable {
         do {
             let answer = try await first.data(for: req)
             status = (answer.1 as? HTTPURLResponse)?.statusCode ?? 0
+            core = Requests.coreTime(answer.1)
             return answer
         } catch where Wire.deadConnection(error) {
             let fresh = retire(first)
@@ -715,6 +717,7 @@ final class Wire: @unchecked Sendable {
             again.assumesHTTP3Capable = false
             let answer = try await fresh.data(for: again)
             status = (answer.1 as? HTTPURLResponse)?.statusCode ?? 0
+            core = Requests.coreTime(answer.1)
             return answer
         }
     }
@@ -750,6 +753,9 @@ final class Requests: @unchecked Sendable {
     private var since = Date()
     private var counts: [String: Int] = [:]
     private var waits: [String: Double] = [:]
+    /// core's own time per route, and how many of its requests said it
+    private var cores: [String: Double] = [:]
+    private var timed: [String: Int] = [:]
     private var polls = 0
     /// a click's name, and until when its requests are listed
     private var click: (name: String, until: Date)?
@@ -759,35 +765,59 @@ final class Requests: @unchecked Sendable {
         lock.withLock { click = (name, Date().addingTimeInterval(seconds)) }
     }
 
-    func record(_ req: URLRequest, ms: Double, status: Int, longPoll: Bool = false) {
+    /// `core`: core's own time for it, from its Server-Timing header (nil from an older core): beside the
+    /// total it tells a slow core from a busy Mac or a slow network (shipwright, thread 2800 [5053]).
+    func record(_ req: URLRequest, ms: Double, status: Int, core: Double? = nil, longPoll: Bool = false) {
         let route = "\(req.httpMethod ?? "GET") \(Self.route(req.url))"
-        var flush: (Int, Int, [(String, Int, Double)], TimeInterval)?
+        var flush: (Int, Int, [(String, Int, Double, Double?)], TimeInterval)?
         var during: String?
         lock.withLock {
             if longPoll { polls += 1 } else {
                 counts[route, default: 0] += 1
                 waits[route, default: 0] += ms
+                if let core { cores[route, default: 0] += core; timed[route, default: 0] += 1 }
             }
             if let c = click, Date() < c.until, !longPoll { during = c.name }
             let elapsed = Date().timeIntervalSince(since)
             if elapsed >= 60 {
                 let total = counts.values.reduce(0, +)
-                let top = counts.sorted { $0.value > $1.value }.prefix(8).map { ($0.key, $0.value, waits[$0.key] ?? 0) }
+                let top = counts.sorted { $0.value > $1.value }.prefix(8).map { r in
+                    (r.key, r.value, waits[r.key] ?? 0, timed[r.key].map { (cores[r.key] ?? 0) / Double(max(1, $0)) })
+                }
                 flush = (total, polls, Array(top), elapsed)
-                counts = [:]; waits = [:]; polls = 0; since = Date()
+                counts = [:]; waits = [:]; cores = [:]; timed = [:]; polls = 0; since = Date()
             }
         }
+        let coreSays = core.map { ", core \(Int($0.rounded())) ms" } ?? ""
         if let during {
-            Self.log.notice("CLICKREQ \(during, privacy: .public): \(route, privacy: .public) \(Int(ms)) ms \(status)")
+            Self.log.notice("CLICKREQ \(during, privacy: .public): \(route, privacy: .public) \(Int(ms)) ms\(coreSays, privacy: .public) \(status)")
         }
         if ms > 1000, !longPoll {
-            Self.log.notice("SLOWREQ \(route, privacy: .public) \(Int(ms)) ms \(status)")
+            Self.log.notice("SLOWREQ \(route, privacy: .public) \(Int(ms)) ms\(coreSays, privacy: .public) \(status)")
         }
         if let (total, polls, top, elapsed) = flush {
             let perMinute = Int((Double(total) * 60 / elapsed).rounded())
-            let list = top.map { "\($0.1)× \($0.0) (\(Int($0.2 / Double(max(1, $0.1)))) ms)" }.joined(separator: "; ")
+            let list = top.map { r in
+                "\(r.1)× \(r.0) (\(Int(r.2 / Double(max(1, r.1)))) ms" + (r.3.map { ", core \(Int($0.rounded())) ms" } ?? "") + ")"
+            }.joined(separator: "; ")
             Self.log.notice("REQS \(perMinute)/min (\(total) in \(Int(elapsed)) s, \(polls) long polls): \(list, privacy: .public)")
         }
+    }
+
+    /// Core's own time for a response, in ms: `total` in its Server-Timing header
+    /// (`db;dur=0.4;desc="2 statements", total;dur=1.2`, MB-198); nil without one.
+    static func coreTime(_ response: URLResponse) -> Double? {
+        guard let header = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Server-Timing") else { return nil }
+        return coreTime(header)
+    }
+
+    static func coreTime(_ header: String) -> Double? {
+        for metric in header.split(separator: ",") {
+            let parts = metric.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
+            guard parts.first == "total" else { continue }
+            for p in parts.dropFirst() where p.hasPrefix("dur=") { return Double(p.dropFirst(4)) }
+        }
+        return nil
     }
 
     /// The path with its ids folded, so a route's requests count together.

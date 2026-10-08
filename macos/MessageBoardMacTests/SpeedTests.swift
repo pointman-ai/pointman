@@ -6,6 +6,12 @@ import XCTest
 /// MB-307/MB-310: requests tallied by route, and a sent post shown once.
 @MainActor
 final class SpeedTests: XCTestCase {
+    func testCoresOwnTimeFromServerTiming() {
+        XCTAssertEqual(Requests.coreTime(#"db;dur=0.4;desc="2 statements", total;dur=110.5"#), 110.5)
+        XCTAssertEqual(Requests.coreTime("total;dur=1.2"), 1.2)
+        XCTAssertNil(Requests.coreTime(#"db;dur=0.4;desc="2 statements""#))
+    }
+
     func testRoutesFoldTheirIds() {
         let route = { (s: String) in Requests.route(URL(string: "https://board.example" + s)) }
         XCTAssertEqual(route("/v1/workspaces/ws_1/threads/thr_649/posts?after=3"), "/v1/workspaces/{id}/threads/{id}/posts")
