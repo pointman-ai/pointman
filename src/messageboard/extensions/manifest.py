@@ -172,11 +172,13 @@ class Panel(_Strict):
 class Pane(_Strict):
     """A pane it fills (docs/dev/panes.md; MB-338): the apps draw its format natively and register
     nothing, so it works on every app. `opens`: what can open it (a link its [[links]] match, a project
-    item, a /command)."""
+    item, a /command, or a person picking it from the apps' menu, with no target)."""
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
     title: str = Field(min_length=1, max_length=60)
     format: Literal["blocks", "board", "page"]
-    opens: list[Literal["link", "item", "command"]] = []
+    opens: list[Literal["link", "item", "command", "menu"]] = Field(
+        default=[], description="link: one its [[links]] match; item: a project item; command: a /command; menu: "
+                                "by hand, with no target (rota's accounts, a team's board; loupe, 5179 [5301])")
 
 
 class Tool(_Strict):

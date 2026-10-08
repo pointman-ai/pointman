@@ -328,7 +328,8 @@ A manifest declares what it can open:
 id = "view"
 title = "GitHub"
 format = "blocks"                        # or "board" or "page"
-opens = ["link", "item", "command"]      # what can open it: a matched link, a project item, a /command
+opens = ["link", "item", "command"]      # what opens it: a matched link, a project item, a /command,
+                                         # or "menu": picked by hand in the apps, with no target
 ```
 
 JSON-RPC over the extension's stdio (`extensions/host`), as its commands are:

@@ -443,7 +443,7 @@ class ExtensionPaneOut(BaseModel):
     id: str = Field(examples=["view"])
     title: str
     format: str = Field(description="blocks | board | page")
-    opens: list[str] = Field([], description="link | item | command")
+    opens: list[str] = Field([], description="link | item | command | menu (picked by hand, no target)")
 
 
 class ExtensionOut(BaseModel):
