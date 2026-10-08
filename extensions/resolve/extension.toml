@@ -1,10 +1,11 @@
-# DaVinci Resolve: today's bridge (src/messageboard/agent/resolve.py) as an extension.
-# Format: docs/dev/extensions.md.
+# DaVinci Resolve: the Python node's bridge (src/messageboard/agent/resolve.py) as an extension, with
+# what that node did around it (publishing renders and stills, notes as markers, auto renders), so
+# the Rust node only runs it (MB-354). Format: docs/dev/extensions.md.
 
 [extension]
 id = "resolve"
 name = "DaVinci Resolve"
-version = "0.1.0"
+version = "0.2.0"
 publisher = "aurelio"
 summary = "Preview renders and stills of your Resolve timelines, and board notes as timeline markers."
 node = ">=0.1,<1"

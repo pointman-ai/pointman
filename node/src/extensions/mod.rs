@@ -13,7 +13,8 @@
 //!   once the new one runs; one that doesn't start is marked failed and the old goes on).
 //! - **Jobs:** each running extension's command kinds are offered to core; a job is run in its
 //!   extension, its progress PATCHed, and its answer is the job's result (a slash command's or a
-//!   panel's `{text, blocks}` as is).
+//!   panel's `{text, blocks}` as is). A command with `ready_when` is offered only while its status
+//!   says so (Resolve's `connected`), as the Python node took Resolve's jobs only then.
 //! - **Agents' runs:** [`Extensions::prepare_session`] and [`Extensions::session_ended`] call the
 //!   extensions with `[sessions]` (rota) around every run the waker starts.
 //! - **Panes** (docs/dev/panes.md): `pane.open` is taken while a running extension has `[[panes]]`, and
@@ -59,6 +60,17 @@ const SIGN_IN_KINDS: &[&str] = &["credential.sign_in", "credential.code"];
 /// Core's kinds without a dot that an extension's `<id>.<verb>` takes: share_file's `publish` and
 /// `rescan` go to the extension that publishes the dailies folder.
 const BARE_KINDS: &[&str] = &["publish", "rescan"];
+
+/// The apps' kinds from the Python node's Resolve thread (it took both spellings), each taken by the
+/// command it names.
+const OLD_KINDS: &[(&str, &str)] = &[("resolve_render", "resolve.render"), ("resolve_still", "resolve.still")];
+
+/// Extensions `moved = ["extensions"]` leaves with the Python node: they move by name.
+const MOVED_BY_NAME: &[&str] = &["dailies", "resolve"];
+
+/// How long a command whose extension isn't ready (Resolve closed while its job was on the way) waits
+/// for it before failing.
+const READY_WAIT: Duration = Duration::from_secs(30 * 60);
 
 /// Core's calls an extension may make through `core.call`, by method and path prefix: what the
 /// dailies publisher needs (its syncs, the folder index), and nothing that names a person or a
@@ -250,13 +262,13 @@ impl Extensions {
                 out.push(e);
             }
         }
-        out.retain(|e| crate::behaviors::valid_id(e) && e != "resolve");
+        out.retain(|e| crate::behaviors::valid_id(e));
         // beside the Python node, only what agent.toml's `moved` gives this one (config.py's `moved`):
         // the rest it still runs, and two processes mustn't share one extension's state
         if let Some(moved) = self.agent_toml().get("moved").and_then(|m| m.as_array()).cloned() {
             let moved: Vec<String> = moved.iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
             let all = moved.iter().any(|m| m == "extensions");
-            out.retain(|e| moved.contains(e) || (all && e != "dailies"));
+            out.retain(|e| moved.contains(e) || (all && !MOVED_BY_NAME.contains(&e.as_str())));
         }
         out
     }
@@ -358,13 +370,14 @@ impl Extensions {
         let me = self.clone();
         tokio::spawn(async move {
             // a state change (running, failed) changes what the node takes: say so
-            let mut last: Vec<Extension> = vec![];
+            let mut last: (Vec<Extension>, Vec<String>) = (vec![], vec![]);
             loop {
                 tokio::select! {
                     _ = rx.recv() => {}
                     _ = tokio::time::sleep(Duration::from_secs(2)) => {}
                 }
-                let now = me.offered();
+                // and so does a status a command waits on (Resolve opening or closing)
+                let now = (me.offered(), Self::kinds_of(&me.running()));
                 if now != last {
                     me.offer();
                     last = now;
@@ -466,7 +479,8 @@ impl Extensions {
             .collect()
     }
 
-    /// The kinds these running extensions take, and core's bare kinds one of them answers.
+    /// The kinds these running extensions take now (a command with `ready_when` while its status says
+    /// so), and core's bare and old kinds one of them answers.
     fn kinds_of(running: &[Arc<Host>]) -> Vec<String> {
         let mut out = BTreeSet::new();
         if running.iter().any(|h| h.manifest.credentials.iter().any(|c| c.sign_in)) {
@@ -477,12 +491,16 @@ impl Extensions {
         }
         for h in running {
             for c in &h.manifest.commands {
+                if c.ready_when.as_deref().is_some_and(|field| !h.says(field)) {
+                    continue;
+                }
                 out.insert(c.kind.clone());
                 if let Some((_, verb)) = c.kind.split_once('.') {
                     if BARE_KINDS.contains(&verb) {
                         out.insert(verb.to_string());
                     }
                 }
+                out.extend(OLD_KINDS.iter().filter(|(_, new)| *new == c.kind).map(|(old, _)| old.to_string()));
             }
         }
         out.into_iter().collect()
@@ -517,7 +535,8 @@ impl Extensions {
                 h.manifest.command(&full).map(|_| (h.clone(), full))
             });
         }
-        None
+        let (_, new) = OLD_KINDS.iter().find(|(old, _)| *old == kind)?;
+        hosts.values().find(|h| h.manifest.command(new).is_some()).map(|h| (h.clone(), new.to_string()))
     }
 
     /// Whether a job of this kind is one of its extensions'.
@@ -752,14 +771,14 @@ impl Extensions {
             let _ = progress_tx.send(json!({"progress": pct, "message": describe(stage.as_deref(), &detail)}));
         };
         // the board hears progress at most every 2 s, off the job's own task
-        let stream = self.stream.clone();
+        let (stream, progress_path) = (self.stream.clone(), path.clone());
         let reporter = tokio::spawn(async move {
             let mut last = Instant::now() - Duration::from_secs(5);
             while let Some(body) = progress_rx.recv().await {
                 if last.elapsed() >= Duration::from_secs(2) {
                     last = Instant::now();
                     let body = to_raw_value(&body).expect("encodes");
-                    let _ = stream.call("PATCH", &path, &Map::new(), &BTreeMap::new(), Some(&body)).await;
+                    let _ = stream.call("PATCH", &progress_path, &Map::new(), &BTreeMap::new(), Some(&body)).await;
                 }
             }
         });
@@ -774,7 +793,29 @@ impl Extensions {
                 p.insert("by".into(), json!(cmd.created_by));
             }
         }
-        let out = host.run(&kind, params, &guard.cid, &progress, cancel_rx, Duration::from_secs(30)).await;
+        let mut out =
+            host.run(&kind, params.clone(), &guard.cid, &progress, cancel_rx.clone(), Duration::from_secs(30)).await;
+        // its status said it wasn't ready after all (Resolve closed while the job was on its way): it
+        // waits until the status says so again, then goes again; anything else that's worth asking
+        // again later fails as it is
+        if let Some(field) = host.manifest.command(&kind).and_then(|c| c.ready_when.clone()) {
+            let until = Instant::now() + READY_WAIT;
+            while let Err(e) = &out {
+                if !e.retry || e.cancelled || host.says(&field) {
+                    break;
+                }
+                self.patch(&path, json!({"message": format!("waiting for {name}: {}", e.message)})).await;
+                while !host.says(&field) && Instant::now() < until {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+                if !host.says(&field) {
+                    break;
+                }
+                out = host
+                    .run(&kind, params.clone(), &guard.cid, &progress, cancel_rx.clone(), Duration::from_secs(30))
+                    .await;
+            }
+        }
         let mut guard = guard;
         guard.armed = false;
         drop(cancel_tx);
@@ -1270,6 +1311,12 @@ pub fn summary(kind: &str, result: &Value) -> String {
             );
         }
     }
+    let field = |k: &str| result.get(k).and_then(Value::as_str);
+    match (kind, field("timeline"), field("timecode")) {
+        ("resolve.render", Some(timeline), _) => return format!("Rendered {timeline}"),
+        ("resolve.still", _, Some(timecode)) => return format!("Frame at {timecode}"),
+        _ => {}
+    }
     match kind {
         "blender.render" => "Blender render".into(),
         "blender.preview" => "Blender preview".into(),
@@ -1336,6 +1383,15 @@ for line in sys.stdin:
         assert!(x.wanted().is_empty());
         std::fs::write(dir.join("agent.toml"), "extensions = [\"demo\"]\nmoved = [\"extensions\"]\n").unwrap();
         assert_eq!(x.wanted(), ["demo"]);
+        // the dailies and Resolve move only by name; alone (no `moved`), it runs them all
+        let both = "extensions = [\"demo\", \"dailies\", \"resolve\"]\n";
+        std::fs::write(dir.join("agent.toml"), format!("{both}moved = [\"extensions\"]\n")).unwrap();
+        assert_eq!(x.wanted(), ["demo"]);
+        std::fs::write(dir.join("agent.toml"), format!("{both}moved = [\"extensions\", \"resolve\"]\n")).unwrap();
+        assert_eq!(x.wanted(), ["demo", "resolve"]);
+        std::fs::write(dir.join("agent.toml"), both).unwrap();
+        assert_eq!(x.wanted(), ["demo", "dailies", "resolve"]);
+        std::fs::write(dir.join("agent.toml"), "extensions = [\"demo\"]\nmoved = [\"extensions\"]\n").unwrap();
         assert_eq!(x.follow().await, ["started demo 0.1.0"]);
         let host = x.hosts.lock().unwrap().get("demo").cloned().unwrap();
         assert!(host.started(Duration::from_secs(10)).await, "{:?}", host.error());
@@ -1348,6 +1404,14 @@ for line in sys.stdin:
         assert!(none.env.is_empty() && none.account.is_none());
         x.stop();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_says_what_the_python_node_said() {
+        let render = json!({"asset_id": 4, "project": "Loft Video", "timeline": "Edit v3"});
+        assert_eq!(summary("resolve.render", &render), "Rendered Edit v3");
+        assert_eq!(summary("resolve.still", &json!({"timecode": "01:00:02:00"})), "Frame at 01:00:02:00");
+        assert_eq!(summary("resolve.marker", &json!({"marker": "added"})), "resolve.marker");
     }
 
     #[test]

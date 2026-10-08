@@ -22,6 +22,7 @@ LIB = os.environ.get("RESOLVE_SCRIPT_LIB",
                      "/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/Libraries/Fusion/fusionscript.so")
 APP = os.environ.get("RESOLVE_APP", "/Applications/DaVinci Resolve/DaVinci Resolve.app")
 FAKE = bool(os.environ.get("MB_RESOLVE_FAKE"))   # tests: a stand-in DaVinciResolveScript under API
+FAKE_CLOSED = os.environ.get("FAKE_RESOLVE_CLOSED")   # tests: while this file exists, Resolve isn't open
 
 
 class ResolveUnavailable(RuntimeError):
@@ -79,7 +80,7 @@ class ResolveBridge:
     @staticmethod
     def running() -> bool:
         if FAKE:
-            return True
+            return not (FAKE_CLOSED and Path(FAKE_CLOSED).exists())
         r = subprocess.run(["pgrep", "-x", "Resolve"], capture_output=True)
         return r.returncode == 0
 

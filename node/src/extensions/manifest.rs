@@ -54,6 +54,10 @@ pub struct Permissions {
 #[derive(Deserialize, Debug, Clone)]
 pub struct Command {
     pub kind: String,
+    /// A field of its status (`<id>.status`) that must be true for the node to take it: Resolve's
+    /// `connected`.
+    #[serde(default)]
+    pub ready_when: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
