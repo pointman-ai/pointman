@@ -115,6 +115,20 @@ def test_slash_spawn_in_a_thread_makes_an_agent_that_wakes(world):
     assert [i["id"] for i in pending["thumbs"]] == [posts[-1]["id"]]
 
 
+def test_a_spawn_names_its_model(world):
+    """James, thread 2484 [4732]: small models for small work, so /spawn takes one: `claude:haiku`. It's
+    on the card and in the new agent's wake.toml entry, which is where the registry and its runs get it."""
+    c, james, tid, home = world["c"], world["james"], world["tid"], world["home"]
+    assert spawning.parse("/spawn scout claude:haiku studio") == ("spawn", "scout", "claude:haiku", "studio", None)
+    post = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn scout codex:o4-mini studio"}, headers=james)
+    assert post.json()["body"] == "⏳ Spawning **scout**: Codex CLI (o4-mini) on studio, working in `~/agents/scout`."
+    r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn other codex:bad!model studio"}, headers=james)
+    assert r.status_code == 400 and "model" in r.json()["detail"]
+    world["agent"]().poll_requests()
+    cfg = wake.load(world["wake"])
+    assert [(a.handle, a.type, a.model) for a in cfg.agents] == [("scout", "codex", "o4-mini")]
+
+
 def test_spawn_over_mcp_and_the_launch_commands(world, monkeypatch):
     c, james, tid = world["c"], world["james"], world["tid"]
     text, err = call(c, james, "post_message", thread_id=tid, text="/spawn gem gemini-cli")

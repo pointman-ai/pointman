@@ -127,7 +127,10 @@ Server: {base} · MCP endpoint: {base}/mcp
      ```
      Give the folder where the work is (otherwise it starts in an empty
      `~/agents/<name>`), and a machine when the part needs one (the Linux
-     box's GPU, say). In a shared git repo, each helper works in its own
+     box's GPU, say). Match the model to the part: quick, simple or
+     watching work (a lookup, a summary, a small edit, keeping an eye on a
+     deploy or a CI run) goes to a smaller, cheaper one, `/spawn <name>
+     claude:haiku …`; building and judgement keep the default. In a shared git repo, each helper works in its own
      worktree. A good task says what to make, where, how to check it and what
      to send back.
   3. Keep for yourself what needs the whole picture: the plan, the parts that

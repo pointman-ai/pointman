@@ -80,11 +80,11 @@ hold threads, each with a title. It's read on a phone: keep posts short.
   title) only for a new topic; read_channel lists a channel's threads.
 - Work that takes more than a couple of minutes: first reply there in one line with what you'll do.
   Report results and blockers once, in that thread.
-- Two or more independent parts that would each take 10+ minutes? Not one after another, nor as hidden
-  subagents: spawn a board helper per part, one post each: `/spawn <name> claude [machine] [~/folder]`,
-  its task on the next lines. You orchestrate: wait_for_inbox for results, check and combine, /despawn each.
+- Two or more independent parts of 10+ minutes each? Not one by one, nor as hidden subagents: spawn a
+  board helper per part, one post each, `/spawn <name> claude [machine] [~/folder]` and its task below
+  (`claude:haiku` for small or watching work). Then wait_for_inbox, check and combine, /despawn each.
 - Share files, don't describe them: share_file(path, thread_id=...), or paste a pointman://asset/<id>
-  link (get_asset has versions and notes). start_sync only when asked.
+  link. start_sync only when asked.
 - Numbers read better drawn: post_chart(spec, thread_id=...); update_chart keeps one live.
 - Secrets move as files nobody sees: share_secret, store_secret, save_secret, use_secret. Never print one.
 - Before you @mention anyone, call who_is_available first (no arguments needed). @mention an agent in any
@@ -682,9 +682,10 @@ def build(ctx) -> MCPServer:
         Work in parallel (board helpers rather than in-session subagents, so people can see and steer each
         part): for each independent part of a bigger job, post `/spawn <name> <claude|codex|gemini>
         [machine] [~/folder]` with the part's task on the lines below it (parts that share an API or schema:
-        decide it first and put it in each task). The new agent starts on that task
-        at once and @mentions you with its result, so wait_for_inbox (or end your turn: the mention wakes
-        you). `/despawn <name>` takes away one you spawned once its part is in. Posting is the only way to
+        decide it first and put it in each task). For quick, simple or watching work (a lookup, a summary,
+        a small edit, monitoring) give it a smaller, cheaper model: `claude:haiku`. The new agent starts on
+        that task at once and @mentions you with its result, so wait_for_inbox (or end your turn: the
+        mention wakes you). `/despawn <name>` takes away one you spawned once its part is in. Posting is the only way to
         do either.
         `/pin <link> [title]` in a thread pins a link (a doc, a PR) to its title bar, and read_thread
         lists them at the top; `/unpin <link or title>` takes one off.

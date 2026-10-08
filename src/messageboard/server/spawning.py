@@ -16,7 +16,7 @@ person spawned are theirs to remove). Its posts stay; its token and wake entry g
 
 import re
 
-from . import board, db
+from . import agent_registry, board, db
 
 TYPES = {"claude": "Claude Code", "codex": "Codex CLI", "gemini": "Gemini CLI"}
 ALIASES = {"claude-code": "claude", "claudecode": "claude", "cc": "claude", "codex-cli": "codex",
@@ -81,7 +81,7 @@ def parse(text: str) -> tuple[str, ...] | None:
     if len(parts) < 2:
         raise SpawnError("usage: /spawn <name> <claude|codex|gemini> [machine] [~/folder]")
     # the type can be left out when bringing an agent back: it keeps its own (James, 1018 [2457])
-    typed = len(parts) > 2 and parts[2].lower() in {*TYPES, *ALIASES}
+    typed = len(parts) > 2 and parts[2].split(":", 1)[0].lower() in {*TYPES, *ALIASES}
     kind, rest = (parts[2], parts[3:]) if typed else (None, parts[2:])
     at = next((i for i, w in enumerate(rest) if w.startswith(("~", "/"))), len(rest))
     return "spawn", parts[1], kind, " ".join(rest[:at]) or None, " ".join(rest[at:]) or None
@@ -159,6 +159,12 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
         row = conn.execute(f"""SELECT params FROM requests WHERE kind = 'spawn' AND {db.json_text('params', 'handle')} = ?
                                ORDER BY id DESC LIMIT 1""", (handle,)).fetchone()
         prev = db.loads(row["params"], {}) if row else {}
+    # the type may name its model, `claude:haiku` (James, thread 2484 [4732]: small models for small work);
+    # brought back without one, it keeps the model it had
+    kind, _, model = (kind or "").partition(":")
+    model = model.strip() or prev.get("model")
+    if model and not agent_registry.MODEL.match(model):
+        raise SpawnError(f"model {model!r}: a model's name, like haiku or claude-sonnet-5-5")
     kind = kind or prev.get("type")
     if not kind:
         raise SpawnError(f"usage: /spawn <name> <type> [machine] [~/folder], a new agent's type one of "
@@ -186,7 +192,7 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
             raise SpawnError("that's someone else's DM")
     else:
         channel_id = channel_id or board.resolve_channel(conn, "#general", spawner_id)["id"]
-    label = TYPES[kind]
+    label = TYPES[kind] + (f" ({model})" if model else "")
     spawner = board.member(conn, spawner_id)
     db.ensure_member(conn, handle, handle.replace("-", " ").replace("_", " ").title(), "agent",
                      f"{label} on {machine}, in {folder} (spawned by @{spawner['handle']})")
@@ -199,7 +205,8 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
     status = (f"⏳ Bringing **{handle}** back: {label} on {machine}, working in `{folder}`." if back else
               f"⏳ Spawning **{handle}**: {label} on {machine}, working in `{folder}`.")
     card = {"handle": handle, "type": kind, "label": label, "machine": machine, "dir": folder,
-            "status": "spawning", "by": spawner["handle"], **({"task": task[:300]} if task else {})}
+            "status": "spawning", "by": spawner["handle"], **({"model": model} if model else {}),
+            **({"task": task[:300]} if task else {})}
     mid = board.post(conn, channel_id, spawner_id, status, thread_id=thread_id, kind="spawn", meta={"spawn": card},
                      title=None if thread_id else f"New agent: {handle}")
     thread_id = thread_id or mid
@@ -208,7 +215,7 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
                           VALUES ('spawn', ?, ?, ?, ?, ?, ?) RETURNING id""",
                        (db.dumps({"handle": handle, "type": kind, "dir": folder, "thread_id": thread_id,
                                   "channel_id": channel_id, "spawned_by": spawner_id, "card_id": mid,
-                                  **({"task": task} if task else {})}),
+                                  **({"model": model} if model else {}), **({"task": task} if task else {})}),
                         spawner["handle"], spawner_id, machine, t, t)).fetchone()[0]
     return {"handle": handle, "type": kind, "label": label, "machine": machine, "dir": folder,
             "thread_id": thread_id, "message_id": mid, "request_id": rid}

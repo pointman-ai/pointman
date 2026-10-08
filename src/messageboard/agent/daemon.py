@@ -686,8 +686,12 @@ class Agent:
         folder.mkdir(parents=True, exist_ok=True)
         token = self.client._call("POST", f"/v1/node/agent/spawns/{req['id']}/token")["token"]
         wake.save_token(handle, token)
-        if cfg.agent(handle) is None:
-            cfg.agents.append(wake.WakeAgent(handle, folder, type=kind))
+        known = cfg.agent(handle)
+        if known is None:
+            cfg.agents.append(wake.WakeAgent(handle, folder, type=kind, model=params.get("model")))
+            wake.save(cfg, self.waker.path)
+        elif params.get("model") and known.model != params["model"]:
+            known.model = params["model"]          # brought back on another model (`/spawn x claude:haiku`)
             wake.save(cfg, self.waker.path)
         self.waker.reload()          # the board knows it wakes before anyone mentions it
         # what's waiting for it already counts as seen, before the hello exists: otherwise the waker's
