@@ -82,6 +82,15 @@ class Core:
         wait_until(lambda: httpx.get(self.info["server"] + "/", timeout=1).status_code < 500, 20, "core to start")
         return self.info
 
+    def db(self):
+        """A connection to this core's database: its own Postgres in the data folder (db._embedded_url),
+        left running for core to stop."""
+        import pgserver
+        import psycopg
+
+        uri = pgserver.get_server(str(self.data / "postgres"), cleanup_mode=None).get_uri()
+        return psycopg.connect(psycopg.conninfo.make_conninfo(uri, dbname="mb"), autocommit=True)
+
     def stop(self) -> None:
         if self.proc and self.proc.poll() is None:
             self.proc.send_signal(signal.SIGTERM)

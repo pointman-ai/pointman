@@ -30,7 +30,6 @@ import json
 import os
 import shutil
 import signal
-import sqlite3
 import stat
 import subprocess
 import sys
@@ -177,7 +176,7 @@ def main() -> None:
 
         # the seal the Rust node made is age, and Python's vault opens it with the same key file
         from messageboard.agent import vault as pyvault
-        db = sqlite3.connect(scratch / "core" / "board.db")
+        db = core.db()       # core is Postgres only (thread 1808)
         sealed = dict(db.execute("SELECT machine, sealed FROM secret_seals WHERE secret_id = 1").fetchall())
         assert base64.b64decode(sealed["studio"]).startswith(b"age-encryption.org/v1\n")
         opened = json.loads(pyvault.unseal(sealed["studio"], pyvault.load_key(studio.key_file), 1))
