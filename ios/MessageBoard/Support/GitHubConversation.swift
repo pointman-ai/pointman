@@ -275,7 +275,7 @@ private struct GitHubAvatar: View {
 }
 
 /// A body of GitHub markdown, as a post's text, tables and code are drawn.
-private struct GitHubMarkdownBody: View {
+struct GitHubMarkdownBody: View {
     let text: String
 
     var body: some View {
@@ -293,7 +293,7 @@ private struct GitHubMarkdownBody: View {
 }
 
 /// A card on the theme's surface, its header on the track's fill, as GitHub draws a comment.
-private struct GitHubCard<Header: View, Content: View>: View {
+struct GitHubCard<Header: View, Content: View>: View {
     @ViewBuilder var header: Header
     @ViewBuilder var content: Content
 

@@ -158,12 +158,14 @@ enum PostSegments {
     }
 }
 
-/// A table in a post. `rows` shows only the first few (a folded post).
+/// A table in a post. `rows` shows only the first few (a folded post). With `tap`, a row is a button
+/// that gives its index (a pane's `table` block with `tap`, PaneBlocksView).
 struct PostTable: View {
     @Environment(AppModel.self) private var model: AppModel?
     @Environment(\.dynamicTypeSize) private var typeSize
     let table: MarkdownTable
     var rows: Int? = nil
+    var tap: ((Int) -> Void)? = nil
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -189,8 +191,10 @@ struct PostTable: View {
             }
             ForEach(Array(shown.enumerated()), id: \.offset) { r, row in
                 ForEach(Array(row.enumerated()), id: \.offset) { c, cell in
-                    TableCell(text: MessageText.attributed(cell, me: me), column: table.header[c], align: align(c),
-                              header: false, last: r == shown.count - 1)
+                    tappable(r) {
+                        TableCell(text: MessageText.attributed(cell, me: me), column: table.header[c], align: align(c),
+                                  header: false, last: r == shown.count - 1)
+                    }
                 }
             }
         }
@@ -202,23 +206,36 @@ struct PostTable: View {
         let me = model?.me?.handle
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(shown.enumerated()), id: \.offset) { r, row in
-                VStack(alignment: .leading, spacing: Space.xs) {
-                    if let first = row.first, !first.isEmpty {
-                        Text(MessageText.attributed(first, me: me)).font(TableCell.font.weight(.semibold))
-                    }
-                    ForEach(Array(row.enumerated().dropFirst()), id: \.offset) { c, cell in
-                        if !cell.isEmpty {
-                            (Text(table.header[c].isEmpty ? "" : table.header[c] + ": ").foregroundStyle(.secondary)
-                             + Text(MessageText.attributed(cell, me: me)))
-                                .font(TableCell.font)
+                tappable(r) {
+                    VStack(alignment: .leading, spacing: Space.xs) {
+                        if let first = row.first, !first.isEmpty {
+                            Text(MessageText.attributed(first, me: me)).font(TableCell.font.weight(.semibold))
+                        }
+                        ForEach(Array(row.enumerated().dropFirst()), id: \.offset) { c, cell in
+                            if !cell.isEmpty {
+                                (Text(table.header[c].isEmpty ? "" : table.header[c] + ": ").foregroundStyle(.secondary)
+                                 + Text(MessageText.attributed(cell, me: me)))
+                                    .font(TableCell.font)
+                            }
                         }
                     }
+                    .padding(.horizontal, Space.s).padding(.vertical, Space.s)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .bottom) { if r < shown.count - 1 { Divider() } }
+                    .accessibilityElement(children: .combine)
                 }
-                .padding(.horizontal, Space.s).padding(.vertical, Space.s)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(alignment: .bottom) { if r < shown.count - 1 { Divider() } }
-                .accessibilityElement(children: .combine)
             }
+        }
+    }
+
+    /// A row's cell (or a stacked row) as a button when rows can be tapped.
+    @ViewBuilder
+    private func tappable(_ row: Int, @ViewBuilder _ cell: () -> some View) -> some View {
+        if let tap {
+            Button { tap(row) } label: { cell().contentShape(Rectangle()) }
+                .buttonStyle(.plain).clickable()
+        } else {
+            cell()
         }
     }
 

@@ -1,0 +1,762 @@
+import SwiftUI
+
+// A `blocks` pane drawn (docs/dev/panes.md, "Blocks, version 2"; MB-342): the blocks PaneBlocks.decode
+// made of the node's content, in the app's own look (Tokens.swift), the same for every extension.
+// Text, code and diffs are drawn as posts and the GitHub viewer draw them; inputs go to the node
+// through `send`. What's shown early (a tab picked, a form being filled) is local to its block,
+// kept until the node's content for that block changes; a `refused` snaps a picked tab back and says
+// why under the block that sent it. With the node away (`enabled` false) it all greys and takes no
+// input. Shared with the Mac, iPhone and iPad.
+
+struct PaneBlocksView: View {
+    let blocks: [PaneBlock]
+    /// false while the node is away: greyed, no inputs
+    let enabled: Bool
+    /// PaneSession's `revision`: with `refusal` set, its move is a refusal
+    var revision = 0
+    /// PaneSession's `refusal`: the node's reason for the last input it refused, until the next one
+    var refusal: String? = nil
+    /// PaneBlocks.decode's problems: blocks left out, for the extension's author
+    var problems: [String] = []
+    let send: (PaneInput) -> Void
+
+    /// the block that sent the last input: a refusal is about it
+    @State private var sender: String?
+    @State private var refusals = 0
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: Space.m) {
+                ForEach(blocks) { PaneBlockView(block: $0) }
+                if !problems.isEmpty { PaneProblems(problems: problems) }
+            }
+            .padding(Space.m)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .disabled(!enabled)                                   // inside the scroll view: it still scrolls
+            .saturation(enabled ? 1 : 0)
+            .opacity(enabled ? 1 : 0.6)
+        }
+        .animation(.snappy(duration: 0.2), value: enabled)
+        .environment(\.paneSend, sending)
+        .environment(\.paneRefused, refusal.flatMap { reason in sender.map { PaneRefusal(block: $0, reason: reason, n: refusals) } })
+        .onChange(of: revision) { if refusal != nil { refusals += 1 } }
+        .accessibilityIdentifier("pane-blocks")
+    }
+
+    /// Inputs go out only while the node is here, each noting its block for a refusal.
+    private var sending: (PaneInput) -> Void {
+        guard enabled else { return { _ in } }
+        return { input in
+            sender = input.block
+            send(input)
+        }
+    }
+}
+
+/// The node's reason for refusing a block's input; `n` moves with each refusal.
+struct PaneRefusal: Hashable {
+    let block: String
+    let reason: String
+    let n: Int
+}
+
+extension EnvironmentValues {
+    /// where a pane's blocks send what's done in them (PaneBlocksView)
+    @Entry var paneSend: (PaneInput) -> Void = { _ in }
+    @Entry var paneRefused: PaneRefusal? = nil
+}
+
+/// One block, and the node's reason when it refused this block's last input.
+struct PaneBlockView: View {
+    let block: PaneBlock
+    @Environment(\.paneSend) private var send
+    @Environment(\.paneRefused) private var refused
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            content
+            if let refused, refused.block == block.id {
+                Label(refused.reason, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundStyle(Tone.needsYou)
+                    .accessibilityIdentifier("pane-refused-\(block.id)")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var content: some View {
+        switch block.kind {
+        case .stack(let children, let axis, let gap):
+            PaneStack(children: children, axis: axis, gap: gap.map { CGFloat($0) } ?? Space.m)
+        case .tabs(let tabs, let selected):
+            PaneTabs(id: block.id, tabs: tabs, selected: selected)
+        case .text(let markdown):
+            GitHubMarkdownBody(text: markdown)
+        case .heading(let text, let level, let subtitle):
+            PaneHeading(text: text, level: level, subtitle: subtitle)
+        case .stat(let label, let value, let delta, let tone):
+            PaneStat(label: label, value: value, delta: delta, tone: tone)
+        case .meter(let label, let value, let max, let tone, let note):
+            PaneMeter(label: label, value: value, max: max, tone: tone, note: note)
+        case .table(let columns, let rows, let tap):
+            PostTable(table: MarkdownTable(header: columns.map(\.title), align: columns.map(\.cellAlign), rows: rows.map(\.cells)),
+                      tap: tap ? { send(.tap(block: block.id, value: .string(rows[$0].id))) } : nil)
+        case .list(let items, let tap, let more):
+            PaneList(id: block.id, items: items, tap: tap, more: more)
+        case .chart(let spec):
+            ChartCard(spec: spec)
+        case .code(let code):
+            PaneCode(code: code)
+        case .diff(let files, _):
+            PaneDiff(files: files)
+        case .image(let file, let alt, let width):
+            PaneImage(file: file, alt: alt, width: width.map { CGFloat($0) })
+        case .timeline(let events):
+            PaneTimeline(events: events)
+        case .actions(let buttons):
+            PaneActions(id: block.id, buttons: buttons)
+        case .form(let fields, let submit):
+            PaneForm(id: block.id, fields: fields, submit: submit)
+        case .empty(let title, let note):
+            PaneEmpty(title: title, note: note)
+        case .unknown(let type):
+            PaneEmpty(title: "Can't show this yet", note: "This app doesn't know “\(type)” blocks. An update may.")
+        }
+    }
+}
+
+extension PaneTone {
+    var color: Color {
+        switch self {
+        case .needsYou: Tone.needsYou
+        case .working: Tone.working
+        case .warm: Tone.warm
+        case .done: Tone.done
+        case .highlight: Tone.highlight
+        case .quiet: Color.secondary
+        }
+    }
+}
+
+private extension PaneBlock.Column {
+    var cellAlign: MarkdownTable.Align {
+        switch align?.lowercased() {
+        case "center", "centre": .center
+        case "trailing", "right", "end": .trailing
+        default: .leading
+        }
+    }
+}
+
+/// A block's card: the theme's surface, its edge, the control radius (as GitHub's boxes are).
+private struct PaneCard: ViewModifier {
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+        content
+            .background(LookSurface(), in: shape)
+            .overlay(shape.strokeBorder(LookEdge()))
+            .clipShape(shape)
+    }
+}
+
+// MARK: - containers
+
+private struct PaneStack: View {
+    let children: [PaneBlock]
+    let axis: PaneBlock.Axis
+    let gap: CGFloat
+
+    var body: some View {
+        if axis == .h {
+            ViewThatFits(in: .horizontal) {                     // a row where it fits (stats side by side), else a column
+                HStack(alignment: .top, spacing: gap) {
+                    ForEach(children) { PaneBlockView(block: $0) }
+                }
+                column
+            }
+        } else {
+            column
+        }
+    }
+
+    private var column: some View {
+        VStack(alignment: .leading, spacing: gap) {
+            ForEach(children) { PaneBlockView(block: $0) }
+        }
+    }
+}
+
+/// Tabs: picking one shows it at once and sends `select`; the node's `selected` wins once it changes,
+/// and a refusal puts the node's back.
+private struct PaneTabs: View {
+    let id: String
+    let tabs: [PaneBlock.Tab]
+    let selected: String?
+    @Environment(\.paneSend) private var send
+    @Environment(\.paneRefused) private var refused
+
+    /// the node's part of this block when a tab was picked here: the pick holds while that's unchanged
+    private struct Basis: Equatable {
+        let selected: String?
+        let tabs: [String]
+    }
+    @State private var picked: (tab: String, basis: Basis)?
+
+    var body: some View {
+        let basis = Basis(selected: selected, tabs: tabs.map(\.id))
+        let shown = (picked?.basis == basis ? picked?.tab : nil) ?? selected ?? tabs.first?.id
+        VStack(alignment: .leading, spacing: Space.m) {
+            ScrollView(.horizontal) {
+                HStack(spacing: Space.l) {
+                    ForEach(tabs) { tab in
+                        let on = tab.id == shown
+                        Button {
+                            guard !on else { return }
+                            picked = (tab.id, basis)
+                            send(.select(block: id, value: tab.id))
+                        } label: {
+                            Text(tab.title).font(.callout.weight(on ? .semibold : .regular))
+                                .padding(.vertical, Space.xs)
+                                .overlay(alignment: .bottom) {
+                                    if on { Rectangle().fill(Tone.working).frame(height: 2).offset(y: Space.xs) }
+                                }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).clickable()
+                        .foregroundStyle(on ? .primary : .secondary)
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                        .accessibilityIdentifier("pane-tab-\(id)-\(tab.id)")
+                    }
+                }
+                .padding(.bottom, Space.xs)
+            }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .overlay(alignment: .bottom) { Divider() }
+            if let tab = tabs.first(where: { $0.id == shown }) {
+                VStack(alignment: .leading, spacing: Space.m) {
+                    ForEach(tab.children) { PaneBlockView(block: $0) }
+                }
+                .id(tab.id)
+            }
+        }
+        .onChange(of: refused) { _, r in if r?.block == id { picked = nil } }
+    }
+}
+
+// MARK: - text and numbers
+
+private struct PaneHeading: View {
+    let text: String
+    let level: Int
+    let subtitle: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(text)
+                .font(level == 1 ? .title2.weight(.bold) : level == 2 ? .title3.weight(.semibold) : .headline)
+                .accessibilityAddTraits(.isHeader)
+            if let subtitle {
+                Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .textSelection(.enabled)
+    }
+}
+
+/// A tile: its label, its value large, and what changed in its tone.
+private struct PaneStat: View {
+    let label: String
+    let value: String
+    let delta: String?
+    let tone: PaneTone?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(value).font(.title2.weight(.semibold)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.6)
+            if let delta {
+                Text(delta).font(.caption.weight(.medium)).monospacedDigit().foregroundStyle(tone?.color ?? .secondary)
+            }
+        }
+        .padding(Space.m)
+        .frame(minWidth: 96, maxWidth: .infinity, alignment: .leading)
+        .statusCard(tone?.color ?? Color.secondary, quiet: tone == nil || tone == .quiet)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A bar, as an account's 5 hours are drawn (RotaWindowBar): its label, how full, and a note.
+private struct PaneMeter: View {
+    let label: String
+    let value: Double
+    let max: Double
+    let tone: PaneTone?
+    let note: String?
+
+    var body: some View {
+        let part = Swift.min(Swift.max(value / max, 0), 1)
+        let color = tone?.color ?? Tone.working
+        VStack(alignment: .leading, spacing: Space.xs) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(label).font(.callout)
+                Spacer(minLength: Space.s)
+                Text("\(Int((part * 100).rounded()))%").font(.caption.monospacedDigit().weight(.medium)).foregroundStyle(color)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(LookTrack())
+                    Capsule().fill(color).frame(width: Swift.max(geo.size.width * part, part > 0 ? 4 : 0))
+                }
+            }
+            .frame(height: 6)
+            if let note {
+                Text(note).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(label): \(Int((part * 100).rounded())) percent" + (note.map { ", \($0)" } ?? ""))
+    }
+}
+
+// MARK: - rows
+
+/// Rows: an icon, a title and subtitle, a badge. With `tap` a row sends `tap`; with `more`, reaching
+/// the end sends `scroll_end`, once for each length the list has.
+private struct PaneList: View {
+    let id: String
+    let items: [PaneBlock.Item]
+    let tap: Bool
+    let more: Bool
+    @Environment(\.paneSend) private var send
+    @Environment(\.isEnabled) private var enabled
+    /// how many items there were when it last asked for more
+    @State private var askedAt: Int?
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(items) { item in
+                Group {
+                    if tap {
+                        Button { send(.tap(block: id, value: .string(item.id))) } label: { row(item) }
+                            .buttonStyle(.plain).clickable()
+                    } else {
+                        row(item)
+                    }
+                }
+                .overlay(alignment: .bottom) { if item.id != items.last?.id || more { Divider().padding(.leading, Space.m) } }
+                .accessibilityIdentifier("pane-row-\(id)-\(item.id)")
+            }
+            if more {
+                ProgressView().controlSize(.small)
+                    .frame(maxWidth: .infinity).padding(Space.s)
+                    .onAppear {
+                        guard enabled, askedAt != items.count else { return }
+                        askedAt = items.count
+                        send(.scrollEnd(block: id))
+                    }
+            }
+            if items.isEmpty && !more {
+                Text("Nothing here.").font(.callout).foregroundStyle(.secondary).padding(Space.m)
+            }
+        }
+        .modifier(PaneCard())
+    }
+
+    private func row(_ item: PaneBlock.Item) -> some View {
+        HStack(spacing: Space.m) {
+            if let icon = item.icon {
+                Image(systemName: icon).foregroundStyle(item.tone?.color ?? .secondary).frame(width: 20)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title).font(.body).lineLimit(2)
+                if let subtitle = item.subtitle {
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+            Spacer(minLength: Space.s)
+            if let badge = item.badge {
+                let color = item.tone?.color ?? .secondary
+                Text(badge).font(.caption2.weight(.semibold).monospacedDigit()).foregroundStyle(color)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(color.opacity(Fill.chip), in: Capsule())
+            }
+        }
+        .padding(.horizontal, Space.m).padding(.vertical, Space.s)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - code, diffs, images, timelines
+
+/// Code as a post's fenced code, or, with a path or lines to show, as the GitHub viewer shows a file:
+/// numbered from `start`, the lines picked out, a long file shown around them.
+private struct PaneCode: View {
+    let code: PaneBlock.Code
+
+    var body: some View {
+        if code.path != nil || code.lines != nil || code.start != nil {
+            GitHubFileBox(file: GitHubView.File(path: code.path ?? "", text: code.text, language: code.language, start: code.start),
+                          lines: code.lines, measured: { _ in })
+        } else {
+            PostCode(code: CodeBlock(language: code.language, lines: code.text.components(separatedBy: "\n")))
+        }
+    }
+}
+
+/// Changed files, one after another, as the GitHub viewer draws them: a long one starts folded, and a
+/// tap on any header folds or opens it (kept while the files are the same).
+private struct PaneDiff: View {
+    let files: [PaneBlock.DiffFile]
+    @State private var flipped: (paths: [String], set: Set<String>)?
+
+    var body: some View {
+        let paths = files.map(\.path)
+        let flips = flipped?.paths == paths ? flipped?.set ?? [] : []
+        LazyVStack(alignment: .leading, spacing: Space.m) {
+            ForEach(files) { f in
+                GitHubDiffBox(file: GitHubView.FileDiff(path: f.path, previousPath: f.previousPath, status: f.status,
+                                                        additions: f.additions, deletions: f.deletions, patch: f.patch),
+                              lines: f.lines, folded: (f.lines.count > GitHubDiff.long) != flips.contains(f.path)) {
+                    var now = flips
+                    if now.contains(f.path) { now.remove(f.path) } else { now.insert(f.path) }
+                    withAnimation(.snappy(duration: 0.2)) { flipped = (paths, now) }
+                }
+            }
+        }
+    }
+}
+
+/// An image: a file on the board (`asset_12`, `file_12`) drawn as posts draw theirs, or a web image.
+private struct PaneImage: View {
+    @Environment(AppModel.self) private var model: AppModel?
+    let file: String
+    let alt: String?
+    let width: CGFloat?
+    @State private var ref: FileRef?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let url = Self.web(file) {
+                AsyncImage(url: url) { phase in
+                    switch phase {
+                    case .success(let image): image.resizable().scaledToFit()
+                    case .failure: missing
+                    default: loading
+                    }
+                }
+            } else if let ref = ref ?? Self.known[file] {
+                RemoteImage(file: ref, maxPixel: (width ?? 640) * 2, contentMode: .fit)
+                    .aspectRatio(ref.aspect, contentMode: .fit)
+            } else if failed {
+                missing
+            } else {
+                loading
+            }
+        }
+        .frame(maxWidth: width ?? .infinity, alignment: .leading)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(alt ?? "Image")
+        .accessibilityAddTraits(.isImage)
+        .task(id: file) { await load() }
+    }
+
+    private var loading: some View {
+        Rectangle().fill(.quaternary).aspectRatio(16 / 9, contentMode: .fit)
+            .overlay { ProgressView().controlSize(.small) }
+    }
+
+    private var missing: some View {
+        Label(alt ?? "The image didn't load", systemImage: "photo")
+            .font(.caption).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, minHeight: 60)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+    }
+
+    /// the files found so far, by the block's `file`, so a pane drawn again doesn't ask again
+    @MainActor private static var known: [String: FileRef] = [:]
+
+    private func load() async {
+        guard Self.web(file) == nil, Self.known[file] == nil else { return }
+        guard let n = Self.number(file), let api = model?.api else { failed = true; return }
+        do {
+            let version = try await api.asset(n).latest
+            guard let found = version?.file("image") ?? version?.file("preview") ?? version?.thumb else { failed = true; return }
+            Self.known[file] = found
+            ref = found
+        } catch {
+            failed = true
+        }
+    }
+
+    /// `asset_12`, `file_12` or `12`: the board's file 12.
+    static func number(_ s: String) -> Int? {
+        let digits = s.hasPrefix("asset_") ? s.dropFirst(6) : s.hasPrefix("file_") ? s.dropFirst(5) : Substring(s)
+        return Int(digits)
+    }
+
+    /// An image on the web: http or https only.
+    static func web(_ s: String) -> URL? {
+        guard let url = URL(string: s), url.scheme == "https" || url.scheme == "http", url.host != nil else { return nil }
+        return url
+    }
+}
+
+/// A conversation: each event's who, what and when, and its words as a comment card, as the GitHub
+/// viewer's Conversation tab draws them.
+private struct PaneTimeline: View {
+    let events: [PaneBlock.Event]
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: Space.m) {
+            ForEach(events) { e in
+                if let words = e.markdown, !words.isEmpty {
+                    GitHubCard { byline(e) } content: { GitHubMarkdownBody(text: words).padding(Space.m) }
+                } else {
+                    byline(e).padding(.horizontal, Space.s)
+                }
+            }
+        }
+    }
+
+    private func byline(_ e: PaneBlock.Event) -> some View {
+        let look = Self.look(e.kind)
+        let who = e.who.map { Text($0).fontWeight(.semibold) + Text(" ") } ?? Text("")
+        return HStack(spacing: Space.s) {
+            Image(systemName: look.icon).foregroundStyle(look.tone?.color ?? .secondary)
+            (who + Text(look.words).foregroundStyle(.secondary)).lineLimit(1)
+            if let when = GitHubTimeline.date(e.at) {
+                Text(Fmt.ago(when.timeIntervalSince1970)).foregroundStyle(.secondary)
+                    .help(when.formatted(date: .abbreviated, time: .shortened))
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.callout)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// An event's icon, tone and words by its kind; a kind it doesn't know is said as it is.
+    static func look(_ kind: String?) -> (icon: String, tone: PaneTone?, words: String) {
+        let kind = kind?.lowercased() ?? "comment"
+        return switch kind {
+        case "comment", "commented": ("text.bubble", nil, "commented")
+        case "review", "reviewed": ("eye.circle", nil, "reviewed")
+        case "approved", "approve": ("checkmark.circle.fill", .done, "approved")
+        case "changes_requested": ("plusminus.circle.fill", .needsYou, "requested changes")
+        case "commit", "pushed": ("smallcircle.filled.circle", nil, "pushed a commit")
+        case "ci", "check", "checks": ("gearshape", nil, "ran checks")
+        case "passed", "success": ("checkmark.circle", .done, "checks passed")
+        case "failed", "failure": ("xmark.circle.fill", .needsYou, "checks failed")
+        case "merged": ("arrow.triangle.merge", .working, "merged")
+        case "closed": ("xmark.circle", nil, "closed")
+        case "opened", "reopened": ("circle.circle", .done, kind)
+        default: ("circle", nil, kind.replacingOccurrences(of: "_", with: " "))
+        }
+    }
+}
+
+// MARK: - inputs
+
+/// Buttons (at most 6): a tap sends `tap` with the button's id, after its `confirm` is answered.
+private struct PaneActions: View {
+    let id: String
+    let buttons: [PaneBlock.Button]
+    @Environment(\.paneSend) private var send
+    @State private var asking: PaneBlock.Button?
+
+    var body: some View {
+        FlowRow(spacing: Space.s) {
+            ForEach(buttons) { b in
+                Button(b.title) {
+                    if b.confirm != nil { asking = b } else { send(.tap(block: id, value: .string(b.id))) }
+                }
+                .buttonStyle(.bordered)
+                .tint(b.tone?.color)
+                .clickable()
+                .accessibilityIdentifier("pane-button-\(id)-\(b.id)")
+            }
+        }
+        .confirmationDialog(asking?.confirm ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+                            titleVisibility: .visible) {
+            if let asking {
+                Button(asking.title, role: asking.tone == .needsYou ? .destructive : nil) {
+                    send(.tap(block: id, value: .string(asking.id)))
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+}
+
+/// A form: what's typed stays here until the node changes the form; Submit sends every field's value
+/// by its id. A `secret-ref` is a vault item's name, picked from the vault, never a secret.
+private struct PaneForm: View {
+    let id: String
+    let fields: [PaneBlock.Field]
+    let submit: String?
+    @Environment(\.paneSend) private var send
+    @State private var edits: (basis: [PaneBlock.Field], values: [String: JSONValue])?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.m) {
+            ForEach(fields) { field in
+                switch field.kind {
+                case .toggle:
+                    Toggle(field.label ?? field.id, isOn: Binding(get: { value(field)?.bool ?? false }, set: { set(field, .bool($0)) }))
+                        .clickable()
+                case .select:
+                    Picker(field.label ?? field.id, selection: text(field)) {
+                        if !field.choices.contains(where: { $0.value == text(field).wrappedValue }) {
+                            Text("Choose…").tag(text(field).wrappedValue)
+                        }
+                        ForEach(field.choices, id: \.value) { Text($0.title).tag($0.value) }
+                    }
+                    .pickerStyle(.menu).clickable()
+                case .secretRef:
+                    PaneVaultPicker(label: field.label ?? field.id, names: field.choices.map(\.value), name: text(field))
+                case .text, .number:
+                    VStack(alignment: .leading, spacing: Space.xs) {
+                        if let label = field.label { Text(label).font(.caption).foregroundStyle(.secondary) }
+                        TextField(field.label ?? field.id, text: text(field))
+                            .textFieldStyle(.roundedBorder)
+                            #if os(iOS)
+                            .keyboardType(field.kind == .number ? .decimalPad : .default)
+                            #endif
+                        if field.kind == .number, !Self.isNumber(text(field).wrappedValue) {
+                            Text("A number").font(.caption).foregroundStyle(Tone.needsYou)
+                        }
+                    }
+                }
+            }
+            HStack {
+                Spacer()
+                Button(submit ?? "Submit") { send(.submit(block: id, values: values)) }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!fits)
+                    .clickable()
+                    .accessibilityIdentifier("pane-submit-\(id)")
+            }
+        }
+        .padding(Space.m)
+        .modifier(PaneCard())
+    }
+
+    private func value(_ f: PaneBlock.Field) -> JSONValue? {
+        (edits?.basis == fields ? edits?.values[f.id] : nil) ?? f.value
+    }
+
+    private func set(_ f: PaneBlock.Field, _ v: JSONValue) {
+        var values = edits?.basis == fields ? edits?.values ?? [:] : [:]
+        values[f.id] = v
+        edits = (fields, values)
+    }
+
+    /// A field as text: what's typed, or the node's value (a number as written).
+    private func text(_ f: PaneBlock.Field) -> Binding<String> {
+        Binding(get: {
+            switch value(f) {
+            case .string(let s): s
+            case .number(let n): n == n.rounded() && abs(n) < 1e15 ? String(Int(n)) : String(n)
+            default: ""
+            }
+        }, set: { set(f, .string($0)) })
+    }
+
+    private static func isNumber(_ s: String) -> Bool {
+        let t = s.trimmingCharacters(in: .whitespaces)
+        return t.isEmpty || Double(t) != nil
+    }
+
+    private var fits: Bool {
+        fields.allSatisfy { $0.kind != .number || Self.isNumber(text($0).wrappedValue) }
+    }
+
+    /// Every field's value as its kind sends it: text, a choice's or vault item's name, true or false,
+    /// a number; null where nothing's chosen.
+    private var values: [String: JSONValue] {
+        var out: [String: JSONValue] = [:]
+        for f in fields {
+            let s = text(f).wrappedValue
+            switch f.kind {
+            case .text: out[f.id] = .string(s)
+            case .select, .secretRef: out[f.id] = s.isEmpty ? .null : .string(s)
+            case .toggle: out[f.id] = .bool(value(f)?.bool ?? false)
+            case .number: out[f.id] = Double(s.trimmingCharacters(in: .whitespaces)).map(JSONValue.number) ?? .null
+            }
+        }
+        return out
+    }
+}
+
+/// A `secret-ref` field: the vault's items by name (or the names the field offers), one picked. The
+/// value never reaches the app; the node uses the item by its name.
+private struct PaneVaultPicker: View {
+    @Environment(AppModel.self) private var model: AppModel?
+    let label: String
+    /// the field's own choices; else the vault's items
+    let names: [String]
+    @Binding var name: String
+    @State private var vault: [String] = []
+
+    var body: some View {
+        let options = names.isEmpty ? vault : names
+        Picker(selection: $name) {
+            if !options.contains(name) { Text(name.isEmpty ? "Choose…" : name).tag(name) }
+            ForEach(options, id: \.self) { Text($0).tag($0) }
+        } label: {
+            Label(label, systemImage: "lock.fill")
+        }
+        .pickerStyle(.menu).clickable()
+        .task {
+            guard names.isEmpty, let api = model?.api, let items = try? await api.vault() else { return }
+            vault = items.filter { $0.revokedAt == nil && !$0.expired }.map(\.name).sorted()
+        }
+    }
+}
+
+// MARK: - placeholders
+
+private struct PaneEmpty: View {
+    let title: String?
+    let note: String?
+
+    var body: some View {
+        VStack(spacing: Space.xs) {
+            Image(systemName: "tray").font(.title2).foregroundStyle(.tertiary)
+            if let title { Text(title).font(.headline) }
+            if let note { Text(note).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(Space.l)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// "2 blocks couldn't be shown", and why on a tap: for the extension's author.
+private struct PaneProblems: View {
+    let problems: [String]
+    @State private var open = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            Button {
+                withAnimation(.snappy(duration: 0.2)) { open.toggle() }
+            } label: {
+                Label("\(problems.count) block\(problems.count == 1 ? "" : "s") couldn't be shown",
+                      systemImage: open ? "chevron.down" : "chevron.right")
+            }
+            .buttonStyle(.plain).clickable()
+            if open {
+                ForEach(Array(problems.enumerated()), id: \.offset) { _, p in
+                    Text(p).font(.caption.monospaced()).textSelection(.enabled)
+                }
+            }
+        }
+        .font(.caption).foregroundStyle(.tertiary)
+        .accessibilityIdentifier("pane-problems")
+    }
+}

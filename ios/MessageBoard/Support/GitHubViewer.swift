@@ -189,7 +189,7 @@ enum GitHubViewer {
 
 /// One line of a file's diff: a hunk's header, a line both sides have, one added or removed, or
 /// git's note ("\ No newline at end of file"). Numbers are the line's in the old file and the new.
-struct DiffLine: Equatable, Identifiable {
+struct DiffLine: Hashable, Identifiable {
     enum Kind: Equatable { case hunk, context, added, removed, note }
     let id: Int
     let kind: Kind
@@ -527,7 +527,7 @@ private struct GitHubViewHead: View {
 /// shows the part around them, the rest a tap away. `measured` has the first of those lines' top in
 /// the panel's content, so the panel can scroll there: their row is inside the box's sideways
 /// ScrollView, where ScrollViewReader doesn't reach.
-private struct GitHubFileBox: View {
+struct GitHubFileBox: View {
     let file: GitHubView.File
     let lines: ClosedRange<Int>?
     let measured: (CGFloat) -> Void
@@ -581,7 +581,7 @@ private struct GitHubFileBox: View {
 }
 
 /// One changed file: a header that folds it (its status, path and +/− counts), then its diff.
-private struct GitHubDiffBox: View {
+struct GitHubDiffBox: View {
     let file: GitHubView.FileDiff
     let lines: [DiffLine]
     let folded: Bool
