@@ -15,16 +15,25 @@ that does (reseal), so nothing is ever opened on the board. Every store, save, r
 grant and revoke is logged, with where and by whom, never what.
 """
 
+import base64
 import hashlib
 import re
 import secrets as tokens
 import sqlite3
 
-from ..agent.vault import fingerprint
 from . import board, db
 
 ITEM_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 TICKET_SECONDS = 300
+
+
+def fingerprint(public: str) -> str:
+    """A machine's public key, short enough to compare by eye before approving it: 3F2A-91C0-77DE-1B44."""
+    raw = base64.b64decode(public, validate=True)
+    if len(raw) != 32:
+        raise ValueError("not an X25519 public key")
+    h = hashlib.sha256(raw).hexdigest()[:16].upper()
+    return "-".join(h[i:i + 4] for i in range(0, 16, 4))
 
 
 def create(conn, *, shared_by: int, machine: str, recipients: list[int], channel_id: int | None,

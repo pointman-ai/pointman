@@ -129,7 +129,7 @@ def _root(i: dict) -> int:
 def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> list[tuple[str, str, int]]:
     """One look: for each agent core wakes, what's new for it, and what to send its node. Returns what
     it queued: (handle, kind, request id)."""
-    from ..agent.wake import PROMPT_ITEMS, prompt_v4, resident_prompt   # the waker's own prompts
+    from .wake_prompts import PROMPT_ITEMS, prompt_v4, resident_prompt
 
     done: list[tuple[str, str, int]] = []
     now = time.time()

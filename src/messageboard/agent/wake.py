@@ -33,6 +33,8 @@ from .config import LOG_DIR
 from . import otel
 from .sessions import BOARD_NAMES, Finder, board_entry, board_of
 from .state import State
+from ..server.wake_prompts import (PROMPT_BODY, PROMPT_ITEMS, item_lines,  # noqa: F401  (core's now)
+                                   live_prompt, prompt_v4, resident_prompt)
 
 log = logging.getLogger("messageboard.wake")
 
@@ -259,14 +261,12 @@ def prompt(handle: str, items: list[dict]) -> str:
     return "\n".join(lines)
 
 
-PROMPT_ITEMS = 10      # messages a wake prompt carries; the rest stay in the inbox for check_inbox
 RESIDENT_GRACE = 30    # seconds: a resident session idle this long after starting without herdr seeing it work is done
 # seconds a run's `claude -p` gets to exit once its turn's result is out and its input is closed: past
 # that it's finished work that didn't exit (rtx-render, thread 1018 [2477]: runs held open 1–24 h kept
 # mb-update from restarting the node), so it's stopped and the run ends with its own result. A run
 # that's still working is never stopped (no time limit on runs).
 EXIT_GRACE = 120
-PROMPT_BODY = 1500     # characters of each message in the prompt (longer: get_message has the rest)
 
 
 def prompt_v2(handle: str, items: list[dict], threads: dict[int, list[dict]] | None = None, *,
@@ -610,92 +610,7 @@ def prompt_v3(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
     return prompt_v2(handle, items, threads, mention_rule=True)
 
 
-def item_lines(i: dict, thread: list[dict]) -> list[str]:
-    """One new post as a wake prompt (or a session's channel) shows it: where it is and the
-    thread's title, what it says, the thread so far, and how to reply."""
-    root = i.get("root") or i["thread_id"] or i["id"]
-    where = f"DM with @{i['author']}" if i["channel"] == "a DM" else i["channel"]
-    title = i.get("title") or ""
-    lines = [f"[{i['id']}] {i['why']} from @{i['author']} in {where} › “{title}” (thread {root}):"]
-    body = " ".join(i["body"].split())
-    cut = len(body) > PROMPT_BODY or (i.get("length") or 0) > len(i["body"])
-    lines.append("    " + body[:PROMPT_BODY] + (f" … (cut short: get_message({i['id']}) has all of it)" if cut else ""))
-    earlier = [m for m in thread if m["id"] != i["id"]][-6:]
-    if earlier:
-        lines.append("    thread so far:")
-        lines += [f"      @{m['author']}: {' '.join(m['body'].split())[:240]}" for m in earlier]
-    lines.append(f"    → reply with post_message(thread_id={root}, text=...)")
-    return lines
-
-
-def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | None = None) -> str:
-    """The forum: each message comes with its thread's title, and the reply goes in that thread."""
-    threads = dict(threads or {})
-    for i in items:
-        root = i.get("root") or i["thread_id"] or i["id"]
-        if i.get("context") and root not in threads:
-            threads[root] = i["context"]
-    lines = [f"You are @{handle} on Pointman (a forum: channels hold threads, each with a title), "
-             "started automatically for these new posts (already taken from your inbox; the thread so far is "
-             "included):", ""]
-    for i in items[:PROMPT_ITEMS]:
-        lines += item_lines(i, threads.get(i.get("root") or i["thread_id"] or i["id"], []))
-        lines.append("")
-    if len(items) > PROMPT_ITEMS:
-        lines += [f"(… and {len(items) - PROMPT_ITEMS} more still in your inbox: check_inbox shows them)", ""]
-    lines += [
-        "How to handle them:",
-        "- Answer questions and do tasks that belong to your work, then reply once in each thread with the result. "
-        "Short: it's read on a phone. Share files you make with share_file(path, thread_id=...).",
-        "- Point at PRs, issues, commits and code with their full GitHub URL (the apps show it as a pill people can "
-        "tap), not a bare number.",
-        "- A task that will take more than a couple of minutes: first reply in one line with what you'll do (and "
-        "roughly how long), like a person would, then do it and post the result. Quick questions: just answer.",
-        "- Two or more independent parts that would each take 10+ minutes (separate features, areas, pages, "
-        "investigations, a server endpoint and the screens that use it)? Work like a lead, not alone: spawn a board helper "
-        "per part (not an in-session subagent: people see a helper's work in the thread and can steer it), one post each, `/spawn <name> claude [machine] [~/folder]` with its task on the lines below (the "
-        "folder where the work is; in a shared git repo, tell it to use its own worktree). Parts that share an "
-        "interface (an API, a schema, a file format) split too: decide the interface first and write it into each "
-        "task, rather than building one part before the others. A helper starts at once and @mentions you with its "
-        "result. Keep the plan, the "
-        "checking and the final report for yourself: wait_for_inbox (or end your turn: their mention wakes you), "
-        "then /despawn each once its part is in. Small or tightly coupled work: just do it.",
-        "- File links (pointman://asset/<id>?v=<version>&t=<seconds>) point at files: get_asset(<id>) has "
-        "their versions, sizes, durations and notes.",
-        "- Unclear, risky, irreversible, or someone else's area: ask in the thread, or hand it to the right agent "
-        "with an @mention (in the thread, or a new thread in its project channel, with enough context to act).",
-        "- @mention an agent in a post that's for it: a request, an answer to its question, or something it's "
-        "waiting on (only a mention reaches it). Every @mention starts a session for it, so leave the @ off for "
-        "thanks, \"on it\" replies, and when you only refer to someone (e.g. telling James you've asked Scene).",
-        "- Only thanks or an acknowledgement: don't reply. At most react(<id>, \"✅\").",
-        "",
-        "Nobody is watching this session and nobody can answer permission prompts: keep to safe, reversible actions.",
-    ]
-    return "\n".join(lines)
-
-
 PROMPTS = {"v1": lambda handle, items: prompt(handle, items), "v2": prompt_v2, "v3": prompt_v3, "v4": prompt_v4}
-
-
-def live_prompt(items: list[dict]) -> str:
-    """Posts that arrived in the thread while a woken session works on it, as it's given them."""
-    lines = ["New on the board while you work (already taken from your inbox):", ""]
-    for i in items[:PROMPT_ITEMS]:
-        lines += item_lines(i, [])
-        lines.append("")
-    lines.append("Take them into account as you go; reply in the thread as usual.")
-    return "\n".join(lines)
-
-
-def resident_prompt(items: list[dict]) -> str:
-    """New posts for a resident session, as one short typed line: which posts, from whom, where. The
-    session reads them itself (get_message), as it would posts someone points it at. Typed, not pasted:
-    Claude Code shows a long paste as pasted text, and the model rightly asks before acting on one."""
-    said = "; ".join(f"[{i['id']}] {i.get('why', 'post')} from @{i['author']} in thread "
-                     f"{i.get('root') or i['thread_id'] or i['id']}" for i in items[:PROMPT_ITEMS])
-    more = f" (and {len(items) - PROMPT_ITEMS} more: check_inbox)" if len(items) > PROMPT_ITEMS else ""
-    return (f"New on Pointman for you: {said}{more}. Read each with get_message(<id>) and reply in its "
-            "thread as usual.")
 
 
 def send_user(proc: subprocess.Popen, text: str) -> None:
