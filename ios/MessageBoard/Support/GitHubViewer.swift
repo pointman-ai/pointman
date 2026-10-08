@@ -5,20 +5,20 @@ import AppKit
 import UIKit
 #endif
 
-// GitHub links in the apps' own viewer (James, 649 [4424], [4500]): a PR, a commit, or a file at a
-// commit (#L10-L20) opens in a `.github` panel beside its thread on the Mac instead of in the browser.
-// Files is its first tab: the PR's state, each file's diff with its lines coloured and its header
-// folding, and for a file link the file itself, scrolled to the lines it points at, with its PR's
-// change to it below. A Conversation tab (the description, comments and reviews) sits beside it once
-// the view carries them. What it shows comes through one function (GitHubViewer.fetch: a node's `github`
-// extension, by a job); a link no machine shows opens on GitHub, as before. The views are shared, so
-// the iPad can show them as a pane later (MB-301); for now only the Mac opens them, and on the iPhone
-// and iPad links open on GitHub.
+// GitHub links in the apps' own viewer (James, 649 [4424], [4500]): a PR, an issue, a commit, or a file
+// at a commit (#L10-L20) opens in a `.github` panel beside its thread on the Mac instead of in the
+// browser. Files: the PR's state, each file's diff with its lines coloured and its header folding, and
+// for a file link the file itself, scrolled to the lines it points at, with its PR's change to it below.
+// Conversation, beside it on a PR and alone on an issue: the description, comments, reviews and their
+// comments on lines (GitHubConversation.swift). What it shows comes through one function
+// (GitHubViewer.fetch: a node's `github` extension, by a job); a link no machine shows opens on GitHub,
+// as before. The views are shared, so the iPad can show them as a pane later (MB-301); for now only
+// the Mac opens them, and on the iPhone and iPad links open on GitHub.
 
 enum GitHubViewer {
     /// A link the viewer opens.
     struct Link: Equatable {
-        enum Kind: String { case pull, commit, file }
+        enum Kind: String { case pull, commit, file, issue }
         let kind: Kind
         /// owner/name
         let repo: String
@@ -32,8 +32,8 @@ enum GitHubViewer {
         var lines: ClosedRange<Int>? = nil
     }
 
-    /// The link the viewer opens for a URL, or nil to open it as before: PRs (and their tabs), commits
-    /// (a PR's too) and files at a commit. Files on a branch, issues, folders and the rest stay GitHub's.
+    /// The link the viewer opens for a URL, or nil to open it as before: PRs (and their tabs), issues,
+    /// commits (a PR's too) and files at a commit. Files on a branch, folders and the rest stay GitHub's.
     static func link(_ url: URL) -> Link? {
         guard url.scheme == "https", let host = url.host?.lowercased(), host == "github.com" || host == "www.github.com"
         else { return nil }
@@ -46,6 +46,9 @@ enum GitHubViewer {
             guard let number = Int(p[3]) else { return nil }
             if p.count >= 6, p[4] == "commits", isSHA(p[5]) { return Link(kind: .commit, repo: repo, number: number, sha: p[5]) }
             return Link(kind: .pull, repo: repo, number: number)
+        case "issues":
+            guard let number = Int(p[3]) else { return nil }
+            return Link(kind: .issue, repo: repo, number: number)
         case "commit":
             guard isSHA(p[3]) else { return nil }
             return Link(kind: .commit, repo: repo, sha: p[3])
@@ -132,13 +135,34 @@ enum GitHubViewer {
         return from...to
     }
 
-    /// The viewer's tabs, GitHub's way. Files first; a Conversation tab (description, comments,
-    /// reviews) goes beside it when the view carries one (James, 649 [4500]).
+    /// The viewer's tabs, GitHub's way: a PR's Conversation (its description, comments and reviews;
+    /// James, 649 [4500]) and Files; an issue's conversation alone, a commit's or a file's files alone.
     enum Tab: String, Hashable {
+        case conversation = "Conversation"
         case files = "Files"
     }
 
-    static func tabs(_ view: GitHubView) -> [Tab] { [.files] }
+    static func tabs(_ view: GitHubView) -> [Tab] {
+        (view.thread == nil ? [] : [.conversation]) + (view.kind == "issue" ? [] : [.files])
+    }
+
+    /// The tab a link opens on, as on GitHub: a PR's own link its conversation, its /files (or a commit
+    /// in it) the files.
+    static func firstTab(_ url: URL, _ view: GitHubView) -> Tab {
+        let tabs = tabs(view)
+        let p = url.path.split(separator: "/")
+        let files = view.kind == "commit" || view.kind == "file" || (p.count >= 5 && ["files", "changes", "commits"].contains(p[4]))
+        let tab: Tab = files ? .files : .conversation
+        return tabs.contains(tab) ? tab : tabs.first ?? .files
+    }
+
+    /// The number beside a tab's name: the comments, or the files changed.
+    static func count(_ tab: Tab, _ view: GitHubView) -> Int? {
+        switch tab {
+        case .conversation: view.thread.map { $0.comments.count + $0.reviewComments.count }
+        case .files: view.files.count
+        }
+    }
 
     /// A row's id to scroll to: the first line a file link points at.
     static let target = "github-viewer-target"
@@ -282,7 +306,8 @@ struct GitHubViewerView: View {
     /// files folded by a tap on their header, and long ones opened
     @State private var folded: Set<String> = []
     @State private var opened: Set<String> = []
-    @State private var tab = GitHubViewer.Tab.files
+    /// the tab picked; nil for the one its link opens on
+    @State private var tab: GitHubViewer.Tab?
 
     var body: some View {
         Group {
@@ -307,40 +332,58 @@ struct GitHubViewerView: View {
         }
         .task(id: load.ask) { await load.load(model) }
         .onChange(of: load.state == .unseen) { _, gone in if gone { unseen(load.url) } }
+        .onChange(of: load.url) { tab = nil }
     }
 
     private func content(_ view: GitHubView) -> some View {
         let link = GitHubViewer.link(load.url)
         let lines = GitHubViewer.span(view.lines) ?? link?.lines
+        let shown = tab ?? GitHubViewer.firstTab(load.url, view)
+        let picked = Binding { shown } set: { tab = $0 }
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Space.m) {
                     GitHubViewHead(view: view)
-                    GitHubTabs(tabs: GitHubViewer.tabs(view), count: { $0 == .files ? view.files.count : nil }, picked: $tab)
-                    if let file = view.file {
-                        GitHubFileBox(file: file, lines: lines)
-                        if !view.files.isEmpty {
-                            Text(view.pull.map { "Changed in #\($0.number)" } ?? "Changed in this commit")
-                                .font(.headline).padding(.top, Space.s)
-                        }
-                    }
-                    ForEach(view.files) { f in
-                        GitHubDiffBox(file: f, lines: load.diffs[f.path] ?? [], folded: isFolded(f)) {
-                            withAnimation(.snappy(duration: 0.2)) { toggle(f) }
-                        }
-                    }
-                    if view.file == nil && view.files.isEmpty {
-                        Text("No changes to show.").foregroundStyle(.secondary)
+                    GitHubTabs(tabs: GitHubViewer.tabs(view), count: { GitHubViewer.count($0, view) }, picked: picked)
+                    if shown == .conversation, let thread = view.thread {
+                        GitHubConversation(thread: thread, isPull: view.kind != "issue", diffs: load.diffs)
+                    } else {
+                        files(view, lines: lines)
                     }
                 }
                 .padding(Space.m)
                 .textSelection(.enabled)
             }
             .task(id: view.url) {
+                if shown == .conversation, let thread = view.thread,
+                   let id = GitHubTimeline.target(GitHubTimeline.entries(thread), fragment: load.url.fragment) {
+                    try? await Task.sleep(for: .milliseconds(80))
+                    proxy.scrollTo(id, anchor: UnitPoint(x: 0, y: 0.1))
+                    return
+                }
                 guard lines != nil, view.file != nil else { return }
                 try? await Task.sleep(for: .milliseconds(80))            // once the file's rows are laid out
                 proxy.scrollTo(GitHubViewer.target, anchor: UnitPoint(x: 0, y: 0.2))
             }
+        }
+    }
+
+    /// The Files tab: a file link's file, then each changed file's diff.
+    @ViewBuilder private func files(_ view: GitHubView, lines: ClosedRange<Int>?) -> some View {
+        if let file = view.file {
+            GitHubFileBox(file: file, lines: lines)
+            if !view.files.isEmpty {
+                Text(view.pull.map { "Changed in #\($0.number)" } ?? "Changed in this commit")
+                    .font(.headline).padding(.top, Space.s)
+            }
+        }
+        ForEach(view.files) { f in
+            GitHubDiffBox(file: f, lines: load.diffs[f.path] ?? [], folded: isFolded(f)) {
+                withAnimation(.snappy(duration: 0.2)) { toggle(f) }
+            }
+        }
+        if view.file == nil && view.files.isEmpty {
+            Text("No changes to show.").foregroundStyle(.secondary)
         }
     }
 
@@ -406,14 +449,15 @@ private struct GitHubViewHead: View {
         VStack(alignment: .leading, spacing: Space.s) {
             Text(view.title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: Space.s) {
-                if let pull = view.pull, let look = GitHub.look(BoardV1.GitHubLink(checks: nil, kind: "pull", number: pull.number,
-                                                                                    repo: view.repo, state: pull.state, title: pull.title)) {
+                let (kind, it) = view.issue.map { ("issue", $0) } ?? ("pull", view.pull)
+                if let it, let look = GitHub.look(BoardV1.GitHubLink(checks: nil, kind: kind, number: it.number,
+                                                                      repo: view.repo, state: it.state, title: it.title)) {
                     let tone = PillText.color(look.tone, dark: scheme == .dark)
                     Label(look.words.capitalized, systemImage: look.icon)
                         .font(.caption.weight(.semibold)).foregroundStyle(tone)
                         .padding(.horizontal, Space.s).padding(.vertical, 3)
                         .background(tone.opacity(Fill.chip), in: Capsule())
-                        .accessibilityLabel("PR \(look.words)")
+                        .accessibilityLabel("\(kind == "issue" ? "Issue" : "PR") \(look.words)")
                 }
                 Text(where_).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
@@ -435,7 +479,7 @@ private struct GitHubViewHead: View {
     /// "pointman-ai/pointman #42", "… @ 69d21dd"
     private var where_: String {
         var parts = [view.repo]
-        if let pull = view.pull { parts.append("#\(pull.number)") }
+        if let it = view.pull ?? view.issue { parts.append("#\(it.number)") }
         if let ref = view.ref, view.kind != "pull" { parts.append("@ " + (GitHubViewer.isSHA(ref) ? String(ref.prefix(7)) : ref)) }
         return parts.joined(separator: " ")
     }
@@ -527,25 +571,7 @@ private struct GitHubDiffBox: View {
                         .font(.caption).foregroundStyle(.secondary).padding(Space.s)
                 } else {
                     ForEach(lines) { line in
-                        switch line.kind {
-                        case .hunk:
-                            CodeRow(numbers: [nil, nil], digits: digits, marker: nil, text: line.text, language: nil, palette: palette,
-                                    tint: Color.primary.opacity(0.05), dimmed: true)
-                        case .note:
-                            CodeRow(numbers: [nil, nil], digits: digits, marker: nil, text: line.text, language: nil, palette: palette,
-                                    tint: nil, dimmed: true)
-                        case .added:
-                            CodeRow(numbers: [nil, line.new], digits: digits, marker: "+", text: line.text, language: language,
-                                    palette: palette, tint: palette.added.opacity(0.13), gutter: palette.added.opacity(0.22),
-                                    markerColor: palette.added)
-                        case .removed:
-                            CodeRow(numbers: [line.old, nil], digits: digits, marker: "\u{2212}", text: line.text, language: language,
-                                    palette: palette, tint: palette.removed.opacity(0.13), gutter: palette.removed.opacity(0.22),
-                                    markerColor: palette.removed)
-                        case .context:
-                            CodeRow(numbers: [line.old, line.new], digits: digits, marker: " ", text: line.text, language: language,
-                                    palette: palette, tint: nil)
-                        }
+                        GitHubDiffRow(line: line, digits: digits, language: language, palette: palette)
                     }
                 }
             } else if lines.count > GitHubDiff.long {
@@ -605,6 +631,37 @@ private struct GitHubBox<Header: View, Rows: View>: View {
         .background(LookSurface(), in: shape)
         .overlay(shape.strokeBorder(LookEdge()))
         .clipShape(shape)
+    }
+}
+
+/// One line of a diff, coloured by what happened to it: in a file's diff, and above a comment on it
+/// (GitHubConversation.swift).
+struct GitHubDiffRow: View {
+    let line: DiffLine
+    let digits: Int
+    let language: Syntax.Language?
+    let palette: SyntaxPalette
+
+    var body: some View {
+        switch line.kind {
+        case .hunk:
+            CodeRow(numbers: [nil, nil], digits: digits, marker: nil, text: line.text, language: nil, palette: palette,
+                    tint: Color.primary.opacity(0.05), dimmed: true)
+        case .note:
+            CodeRow(numbers: [nil, nil], digits: digits, marker: nil, text: line.text, language: nil, palette: palette,
+                    tint: nil, dimmed: true)
+        case .added:
+            CodeRow(numbers: [nil, line.new], digits: digits, marker: "+", text: line.text, language: language,
+                    palette: palette, tint: palette.added.opacity(0.13), gutter: palette.added.opacity(0.22),
+                    markerColor: palette.added)
+        case .removed:
+            CodeRow(numbers: [line.old, nil], digits: digits, marker: "\u{2212}", text: line.text, language: language,
+                    palette: palette, tint: palette.removed.opacity(0.13), gutter: palette.removed.opacity(0.22),
+                    markerColor: palette.removed)
+        case .context:
+            CodeRow(numbers: [line.old, line.new], digits: digits, marker: " ", text: line.text, language: language,
+                    palette: palette, tint: nil)
+        }
     }
 }
 

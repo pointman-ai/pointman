@@ -2908,6 +2908,11 @@ final class GitHubPanelTests: XCTestCase {
         XCTAssertTrue(nav.panels.gitHubView(github!) === view)
         XCTAssertEqual(view?.url, file)
         XCTAssertEqual(view?.state, .loading)
+        let issue = URL(string: "https://github.com/pointman-ai/pointman/issues/7")!
+        XCTAssertTrue(nav.handle(issue))                          // an issue's conversation, in the same panel
+        XCTAssertEqual(nav.panels.count, 2)
+        XCTAssertEqual(github?.content?.url, issue.absoluteString)
+        XCTAssertEqual(PanelTitles.title(github?.content, model: AppModel()), "issue #7 · pointman")
         nav.panels.close(github!.id)
         XCTAssertTrue(nav.panels.isSingle)
     }
@@ -2919,7 +2924,7 @@ final class GitHubPanelTests: XCTestCase {
         nav.sidebar = .channel(1)
         nav.show(thread: 40)
         nav.panels.show(thread: 40)
-        XCTAssertFalse(nav.handle(URL(string: "https://github.com/pointman-ai/pointman/issues/7")!))
+        XCTAssertFalse(nav.handle(URL(string: "https://github.com/pointman-ai/pointman/tree/main/ios")!))
         XCTAssertFalse(nav.handle(URL(string: "https://github.com/pointman-ai/pointman/blob/main/README.md#L5")!))
         XCTAssertTrue(nav.panels.isSingle)
     }

@@ -122,6 +122,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/GitHubViewer.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/GitHubConversation.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/LivePosts.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/ThreadPages.swift

@@ -10,7 +10,8 @@ extension BoardV1 {
     /// the extension's command that answers with a GitHubView
     static let gitHubViewJob = "github.view"
 
-    /// A PR's or a commit's diff, or a file at a commit with its PR's change to it, as a job's result.
+    /// A PR's or a commit's diff, or a file at a commit with its PR's change to it, and a PR's or an
+    /// issue's conversation, as a job's result.
     /// Nil when no machine shows it (the job failed: a link GitHub doesn't show the machine's login, or
     /// none has `github` to take it): the link opens on GitHub.
     func gitHubView(_ url: String, in ws: String, queued: Duration = .seconds(8), at most: Duration = .seconds(45),
@@ -42,22 +43,116 @@ extension BoardV1 {
 }
 
 /// What the viewer draws: a PR's or a commit's changed files, or a file at a commit (`file`) with
-/// its PR's change to it in `files`. `lines` is the part a file link points at (#L10-L20).
+/// its PR's change to it in `files`, and a PR's or an issue's conversation (`thread`). `lines` is the
+/// part a file link points at (#L10-L20).
 struct GitHubView: Decodable, Equatable {
-    var kind: String                // "file", "pull" or "commit"
+    var kind: String                // "file", "pull", "commit" or "issue"
     var repo: String
     var url: String
     var title: String
     var ref: String?
     var lines: [Int]?
     var pull: Pull?
+    /// an issue link's issue: its number, title and state (open, closed)
+    var issue: Pull?
     var file: File?
     var files: [FileDiff]
+    /// a PR's or an issue's description, comments and reviews; nil for a commit or a file
+    var thread: Thread?
 
     struct Pull: Decodable, Equatable {
         var number: Int
         var title: String
         var state: String           // open, draft, merged, closed
+    }
+
+    /// A PR's or an issue's conversation (James, 649 [4500]): its description, its comments, and a PR's
+    /// reviews and comments on lines, each oldest first. Bodies are GitHub's markdown; an author is a
+    /// login (nil for a deleted account), a time ISO 8601.
+    struct Thread: Decodable, Equatable {
+        var author: String?
+        var body: String?
+        var createdAt: String?
+        var url: String?
+        var comments: [Comment]
+        var reviews: [Review]
+        var reviewComments: [LineComment]
+
+        struct Comment: Decodable, Equatable {
+            var author: String?
+            var body: String?
+            var createdAt: String?
+            var url: String?
+
+            enum CodingKeys: String, CodingKey {
+                case author, body, url
+                case createdAt = "created_at"
+            }
+        }
+
+        struct Review: Decodable, Equatable {
+            var author: String?
+            /// APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED or PENDING
+            var state: String?
+            var body: String?
+            var submittedAt: String?
+            /// …#pullrequestreview-<its id>
+            var url: String?
+
+            enum CodingKeys: String, CodingKey {
+                case author, state, body, url
+                case submittedAt = "submitted_at"
+            }
+        }
+
+        /// A comment on a line of a PR's diff; a reply names the comment it answers in `inReplyTo`.
+        struct LineComment: Decodable, Equatable {
+            var author: String?
+            var body: String?
+            var createdAt: String?
+            var path: String?
+            var line: Int?
+            /// …#discussion_r<its id>
+            var url: String?
+            var inReplyTo: Int?
+            /// the review it was made in (GitHub's pull_request_review_id), when the view gives it
+            var review: Int?
+
+            enum CodingKeys: String, CodingKey {
+                case author, body, path, line, url
+                case createdAt = "created_at"
+                case inReplyTo = "in_reply_to"
+                case review = "review_id"
+            }
+        }
+
+        init(author: String? = nil, body: String? = nil, createdAt: String? = nil, url: String? = nil,
+             comments: [Comment] = [], reviews: [Review] = [], reviewComments: [LineComment] = []) {
+            self.author = author
+            self.body = body
+            self.createdAt = createdAt
+            self.url = url
+            self.comments = comments
+            self.reviews = reviews
+            self.reviewComments = reviewComments
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case author, body, url, comments, reviews
+            case createdAt = "created_at"
+            case reviewComments = "review_comments"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            author = try c.decodeIfPresent(String.self, forKey: .author)
+            body = try c.decodeIfPresent(String.self, forKey: .body)
+            createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt)
+            url = try c.decodeIfPresent(String.self, forKey: .url)
+            comments = try c.decodeIfPresent([Comment].self, forKey: .comments) ?? []
+            reviews = try c.decodeIfPresent([Review].self, forKey: .reviews) ?? []
+            reviewComments = try c.decodeIfPresent([LineComment].self, forKey: .reviewComments) ?? []
+        }
     }
 
     struct File: Decodable, Equatable {
@@ -126,7 +221,7 @@ struct GitHubView: Decodable, Equatable {
     }
 
     init(kind: String, repo: String, url: String, title: String, ref: String? = nil, lines: [Int]? = nil,
-         pull: Pull? = nil, file: File? = nil, files: [FileDiff] = []) {
+         pull: Pull? = nil, issue: Pull? = nil, file: File? = nil, files: [FileDiff] = [], thread: Thread? = nil) {
         self.kind = kind
         self.repo = repo
         self.url = url
@@ -134,11 +229,13 @@ struct GitHubView: Decodable, Equatable {
         self.ref = ref
         self.lines = lines
         self.pull = pull
+        self.issue = issue
         self.file = file
         self.files = files
+        self.thread = thread
     }
 
-    enum CodingKeys: String, CodingKey { case kind, repo, url, title, ref, lines, pull, file, files }
+    enum CodingKeys: String, CodingKey { case kind, repo, url, title, ref, lines, pull, issue, file, files, thread }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -149,7 +246,9 @@ struct GitHubView: Decodable, Equatable {
         ref = try c.decodeIfPresent(String.self, forKey: .ref)
         lines = try c.decodeIfPresent([Int].self, forKey: .lines)
         pull = try c.decodeIfPresent(Pull.self, forKey: .pull)
+        issue = try c.decodeIfPresent(Pull.self, forKey: .issue)
         file = try c.decodeIfPresent(File.self, forKey: .file)
         files = try c.decodeIfPresent([FileDiff].self, forKey: .files) ?? []
+        thread = try c.decodeIfPresent(Thread.self, forKey: .thread)
     }
 }
