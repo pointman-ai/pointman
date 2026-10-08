@@ -13,6 +13,7 @@ mod extensions;
 mod files;
 mod health;
 mod jobs;
+mod logs;
 mod proto;
 mod questions;
 mod relay;
@@ -496,6 +497,18 @@ fn logging(default: LevelFilter) {
     tracing_subscriber::fmt().with_writer(std::io::stderr).with_ansi(false).with_max_level(level).init();
 }
 
+/// A running node's logging: the console as above, and its lines kept for Grafana too (logs.rs).
+fn node_logging(default: LevelFilter) {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+    use tracing_subscriber::Layer as _;
+    let level = std::env::var("MB_NODE_LOG").ok().and_then(|l| l.parse().ok()).unwrap_or(default);
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr).with_ansi(false).with_filter(level))
+        .with(logs::Keep)
+        .init();
+}
+
 fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
     tokio::runtime::Builder::new_current_thread().enable_all().build()
 }
@@ -509,7 +522,7 @@ fn main() -> Result<()> {
     };
     match cli.cmd {
         Cmd::Node(NodeArgs { cmd: NodeCmd::Run(a) }) | Cmd::Run(a) => {
-            logging(LevelFilter::INFO);
+            node_logging(LevelFilter::INFO);
             runtime()?.block_on(run(*a))
         }
         Cmd::Node(NodeArgs { cmd: NodeCmd::Allow(a) }) | Cmd::Allow(a) => allow(a),
@@ -768,6 +781,7 @@ async fn run(a: RunArgs) -> Result<()> {
     let machine = link.machine.clone();
     let machine_name = link.machine.clone();
     let connection = tokio::spawn(stream.clone().run(link, cmd_tx, shutdown));
+    logs::start(stream.clone(), machine_name.clone()); // its log lines to Grafana, while core passes them on
     let allow_file = a.allow_file.map(|p| config::expand(&p)).unwrap_or_else(wakes::default_allow_file);
     let waker = wakes::Waker::new(
         wakes::Options {

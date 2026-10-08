@@ -46,17 +46,38 @@ def setup(client, machine: str, *, exporter=None) -> bool:
     attrs = {"service.name": SERVICE, "host.name": machine}
     if commit := deployed_commit():
         attrs["service.version"] = commit[:12]
-    provider = TracerProvider(resource=Resource.create(attrs))
+    resource = Resource.create(attrs)
+    provider = TracerProvider(resource=resource)
     if exporter is None:
+        from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
         from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
         auth = client.http.headers.get("Authorization", "")
         provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(
             endpoint=f"{client.server}/v1/node/otlp/v1/traces", headers={"Authorization": auth})))
+        send_logs(resource, OTLPLogExporter(endpoint=f"{client.server}/v1/node/otlp/v1/logs",
+                                            headers={"Authorization": auth}))
     else:
         provider.add_span_processor(SimpleSpanProcessor(exporter))
     _tracer = provider.get_tracer("pointman.node")
     log.info("otel: on, through core")
     return True
+
+
+def send_logs(resource, exporter, *, batch: bool = True) -> logging.Handler:
+    """The node's log lines to Grafana too, through core as its traces go (James, thread 2318 [4610]):
+    INFO and up from its own loggers. What the exporter says about a failed send stays out of it."""
+    from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+    from opentelemetry.sdk._logs.export import BatchLogRecordProcessor, SimpleLogRecordProcessor
+
+    provider = LoggerProvider(resource=resource)
+    provider.add_log_record_processor(BatchLogRecordProcessor(exporter) if batch else SimpleLogRecordProcessor(exporter))
+    handler = LoggingHandler(level=logging.INFO, logger_provider=provider)
+    handler.addFilter(lambda r: not r.name.startswith(("opentelemetry", "urllib3")))
+    ours = logging.getLogger("messageboard")
+    if ours.getEffectiveLevel() > logging.INFO:      # a node that logs only warnings still sends its INFO here
+        ours.setLevel(logging.INFO)
+    ours.addHandler(handler)
+    return handler
 
 
 def traceparent(span) -> str | None:
