@@ -173,6 +173,34 @@ def test_a_page_says_which_file_to_load(core):
                                             "title": "Space", "path": "dist/index.html"}
 
 
+def test_a_pages_files_come_through_its_frames_to_the_app_that_asked(core):
+    c, james = core["c"], core["james"]
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as mac, stream(c, james, APP) as ipad:
+        pid = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY).json()["id"]
+        next_of(node, "command")
+        node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "page", "title": "x", "path": "index.html"})
+        next_of(mac, "pane_ctl")
+        next_of(ipad, "pane_ctl")
+        for bad in ({"path": "../secret", "req": 1}, {"path": "a.css"}, {"path": "/etc/hosts", "req": 2}):
+            mac.send_json({"t": "pane_ctl", "id": pid, "op": "get", **bad})
+        mac.send_json({"t": "pane_ctl", "id": pid, "op": "get", "path": "app.css", "req": 7})
+        ipad.send_json({"t": "pane_ctl", "id": pid, "op": "get", "path": "app.css", "req": 7})   # its own count
+        first, second = next_of(node, "pane_ctl"), next_of(node, "pane_ctl")
+        assert (first["req"], second["req"]) == (0, 1) and first["path"] == "app.css"          # core's numbers
+        css = {"t": "pane", "id": pid, "op": "file", "path": "app.css", "status": 200, "type": "text/css; charset=utf-8",
+               "data": "Ym9keXt9"}
+        node.send_json({**css, "seq": 0, "req": 1})            # the iPad's
+        node.send_json({**css, "seq": 1, "req": 0, "type": "text/html<script>"})   # a type that isn't one: dropped
+        node.send_json({**css, "seq": 2, "req": 0, "part": 0, "last": False})   # the Mac's, in two parts
+        node.send_json({**css, "seq": 3, "req": 0, "part": 1, "last": True})
+        assert next_of(ipad, "pane")["req"] == 7
+        assert next_of(mac, "pane") == {**css, "seq": 2, "req": 7, "part": 0, "last": False}
+        assert next_of(mac, "pane") == {**css, "seq": 3, "req": 7, "part": 1, "last": True}
+        node.send_json({**css, "seq": 4, "req": 0})            # answered already: goes nowhere
+        node.send_json({"t": "pane_ctl", "id": pid, "op": "title", "title": "after"})
+        assert next_of(mac, "pane", "pane_ctl")["op"] == "title"
+
+
 def test_frames_that_dont_check_are_dropped(core):
     c, james = core["c"], core["james"]
     with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:

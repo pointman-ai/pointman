@@ -52,7 +52,9 @@ MAX_LAYOUT_PANES = 64
 MAX_LAYOUT_DEPTH = 8
 MAX_WINDOWS = 8
 MAX_TABS = 20
-APP_OPS = ("context", "resend", "close")   # pane_ctl an app may send (resend: the whole content again, as a set)
+APP_OPS = ("context", "resend", "get", "close")   # pane_ctl an app may send (resend: all of it again, as a set;
+                                                  # get: one of a page's files, answered by a `file` frame)
+MAX_PENDING = 64                        # a page's files asked for and not yet answered, per pane
 NODE_OPS = ("opened", "title", "closed", "close")
 NUMBER = re.compile(r"[0-9]{1,18}")
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")          # an extension's id, and a pane's within it
@@ -359,6 +361,16 @@ def frame(msg: dict, side: str) -> tuple[int, dict] | None:
             if not _seq(msg.get("input")):
                 return None
             out.update(input=msg["input"], reason=str(msg.get("reason") or "")[:200])
+        elif op == "file":                    # a page's file, for the app that asked (5179 [5267])
+            req, path, status, kind, data = (msg.get(k) for k in ("req", "path", "status", "type", "data"))
+            if not _seq(req) or not isinstance(path, str) or not PAGE_PATH.fullmatch(path) or ".." in path.split("/") \
+                    or type(status) is not int or not 100 <= status <= 599 or not isinstance(data, str) \
+                    or not isinstance(kind, str) or not re.fullmatch(r"[\w.+-]+/[\w.+-]+(; ?charset=[\w-]+)?", kind):
+                return None
+            part, last = msg.get("part", 0), msg.get("last", True)    # a file over 1 MiB comes in parts, in order
+            if not _seq(part) or not isinstance(last, bool):
+                return None
+            out.update(req=req, path=path, status=status, type=kind, data=data, part=part, last=last)
         else:
             return None
         return pid, out
@@ -384,6 +396,11 @@ def frame(msg: dict, side: str) -> tuple[int, dict] | None:
             out["context"] = clean_context(msg.get("context"))
         except Refused:
             return None
+    if op == "get":
+        path, req = msg.get("path"), msg.get("req")
+        if not _seq(req) or not isinstance(path, str) or not PAGE_PATH.fullmatch(path) or ".." in path.split("/"):
+            return None
+        out.update(path=path, req=req)
     if op in ("close", "closed"):
         out["reason"] = str(msg.get("reason") or "")[:200]
     return pid, out
@@ -409,6 +426,8 @@ class Live:
     up: dict = field(default_factory=dict)    # each app connection's last seq: older ones are dropped
     up_next: int = 0                  # core numbers inputs to the node itself: two apps each count from 0
     down: int = -1                    # the node's last seq
+    asked: dict = field(default_factory=dict)   # core's req for a page's file -> (the asking app, its own req)
+    asked_next: int = 0
     as_of: float = field(default_factory=db.now)
 
 
@@ -465,6 +484,11 @@ class Relay:
                 return                    # seen already from this app (a replay)
             p.up[app.conn_id] = out["seq"]
             out["seq"], p.up_next = p.up_next, p.up_next + 1   # one count for the node, whichever app sent it
+        if out.get("op") == "get":            # numbered by core, so the file goes back to this app alone
+            if len(p.asked) >= MAX_PENDING:
+                p.asked.pop(next(iter(p.asked)))
+            p.asked[p.asked_next] = (app.conn_id, out["req"])
+            out["req"], p.asked_next = p.asked_next, p.asked_next + 1
         p.seen = time.monotonic()
         await self._to_node(p, out)
         if out.get("op") == "close":
@@ -481,6 +505,12 @@ class Relay:
             if out["seq"] <= p.down:
                 return
             p.down = out["seq"]
+            if out["op"] == "file":
+                asker = p.asked.pop(out["req"], None) if out["last"] else p.asked.get(out["req"])
+                app = self.streams.apps.get(asker[0]) if asker else None
+                if app is not None and app.send is not None and app.member_id == p.member_id:
+                    await app.send({**out, "req": asker[1]})
+                return
             if not self._keep(p, out):
                 return                    # content that doesn't fit, or a patch for none: not passed on
         elif out["op"] == "opened":

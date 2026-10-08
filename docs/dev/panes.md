@@ -338,10 +338,13 @@ JSON-RPC over the extension's stdio (`extensions/host`), as its commands are:
 
 - The node checks every `set` and `patch` against blocks v2 (or the board's shape) and the size limits before it sends it, so
   a broken extension can't send the apps something they can't draw.
-- `page` panes: the node serves the extension's files under `/v1/panes/{id}/page/…`, relayed over the
-  stream as nodes' files already are. The app loads them in a web view that can't navigate away, runs no
-  app bridge but `postMessage({kind, block, value})`, which becomes `input`, and gets a strict CSP (no
-  network but its own pane's paths).
+- `page` panes: a page's files come through the pane's own frames (5179 [5267], [5268]). The app loads
+  the page in a web view through its own scheme (`pointman-pane://pane_12/index.html`); for each file
+  it sends `pane_ctl {op: "get", path, req}`, and the node answers `pane {op: "file", req, path, status,
+  type, data, part, last}`: base64, up to 1 MiB a part, parts in order and `last: true` on the final one,
+  404 for a file that isn't there, only files under the pane's folder. Core numbers the `req`s itself,
+  so a file goes back only to the app that asked; nothing is stored or served over HTTP. The page can
+  reach nothing outside that scheme, and `postMessage({kind, block, value})` from it becomes `input`.
 - SDKs (Python and Rust) get `Pane` helpers: `open`, `set`, `patch`, `on_input`.
 
 ## Safety
