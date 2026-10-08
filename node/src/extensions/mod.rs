@@ -462,10 +462,16 @@ impl Extensions {
     }
 
     /// node health's fix for one of its parts (`node.fix` from the Python node's report): `restart`
-    /// stops its process and starts its newest version again; updates are `pointman upgrade <id>`.
+    /// stops its process and starts its newest version again; updates are `pointman upgrade <id>`; a
+    /// person's sign-in to an MCP server is a link for them ([`Extensions::fix_sign_in`]).
     pub async fn fix(self: &Arc<Self>, part: &str, action: &str) -> Result<Value, String> {
-        let id = part.trim_start_matches("extension/").split('/').next().unwrap_or("").to_string();
+        let rest = part.trim_start_matches("extension/");
+        let (id, own) = rest.split_once('/').unwrap_or((rest, ""));
+        let id = id.to_string();
+        let mcp = self.hosts.lock().unwrap().get(&id).is_some_and(|h| h.manifest.mcp.is_some());
         match action {
+            "auth" if mcp && !own.is_empty() => self.fix_sign_in(&id, own, None, None).await,
+            "auth" if mcp => Err(format!("sign-ins are per person: pick one under {id}")),
             "restart" => {
                 if let Some(old) = self.hosts.lock().unwrap().remove(&id) {
                     old.stop();

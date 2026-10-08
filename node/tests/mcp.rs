@@ -102,7 +102,12 @@ def handle(meth, p):
             out = {"person": p["person"], "token": t["access_token"][:3], "arguments": a}
         return {"content": [{"type": "text", "text": json.dumps(out)}]}
     if meth == "health.check":
-        return [{"id": "signin." + x, "kind": "sign-in", "state": "ok", "for": x} for x in p.get("people") or []]
+        out = []
+        for x in p.get("people") or []:
+            ok = bool(tokens(x))
+            out.append({"id": x, "kind": "sign-in", "for": x, "state": "ok" if ok else "stopped",
+                        "needs": [] if ok else ["auth"]})
+        return out
     if meth == "shutdown":
         return {}
     raise RuntimeError("no " + str(meth))
@@ -304,6 +309,15 @@ impl Bridge {
     }
 }
 
+/// One op line to the node's own socket, and its answer.
+async fn op(node: &Node, line: Value) -> Value {
+    let (r, mut w) = tokio::net::UnixStream::connect(&node.socket).await.unwrap().into_split();
+    w.write_all(format!("{line}\n").as_bytes()).await.unwrap();
+    let mut lines = BufReader::new(r).lines();
+    let line = tokio::time::timeout(Duration::from_secs(30), lines.next_line()).await.unwrap().unwrap().unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+
 fn tool_text(result: &Value) -> String {
     result["content"][0]["text"].as_str().unwrap_or_default().to_string()
 }
@@ -438,17 +452,31 @@ async fn signing_in_tokens_and_sessions_go_through_the_node() {
     assert_eq!(done["message"], "Sheep: who's signing in? (no person)");
 
     // node health asks it about each person whose sign-in this machine has used
-    let health = {
-        let (r, mut w) = tokio::net::UnixStream::connect(&node.socket).await.unwrap().into_split();
-        w.write_all(b"{\"id\": 1, \"op\": \"node.health\"}\n").await.unwrap();
-        let mut lines = BufReader::new(r).lines();
-        let line = tokio::time::timeout(Duration::from_secs(30), lines.next_line()).await.unwrap().unwrap().unwrap();
-        serde_json::from_str::<Value>(&line).unwrap()
-    };
+    let health = op(&node, json!({"id": 1, "op": "node.health"})).await;
     let parts = health["parts"].as_array().unwrap_or_else(|| panic!("{health}"));
-    let signin =
-        parts.iter().find(|p| p["id"] == "extension/spacesheep/signin.james").unwrap_or_else(|| panic!("{health}"));
+    let signin = parts.iter().find(|p| p["id"] == "extension/spacesheep/james").unwrap_or_else(|| panic!("{health}"));
     assert_eq!((signin["for"].as_str(), signin["parent"].as_str()), (Some("james"), Some("extension/spacesheep")));
+    assert_eq!((signin["state"].as_str(), &signin["needs"]), (Some("ok"), &json!([])));
+
+    // and its fix for a person's part (node.fix from the Python node's report): a sign-in link for them,
+    // its state told to core, or that they're signed in already
+    let fix = |part: &str| json!({"id": 2, "op": "node.fix", "part": part, "action": "auth"});
+    let done = op(&node, fix("extension/spacesheep/james")).await;
+    assert_eq!(
+        done,
+        json!({"id": 2, "ok": true, "message": "@james is signed in to Sheep already", "signed_in": true})
+    );
+    let done = op(&node, fix("extension/spacesheep/ana")).await;
+    assert_eq!(done["message"], "Open the link to sign in to Sheep as @ana", "{done}");
+    assert!(done["url"].as_str().unwrap().starts_with("https://auth.example/authorize?state=st-ana"), "{done}");
+    assert_eq!(
+        oauth.lock().unwrap().states.last().cloned().unwrap(),
+        json!({"state": "st-ana", "extension": "spacesheep", "person": "ana", "machine": "studio", "started_by": null})
+    );
+    let done = op(&node, fix("extension/spacesheep")).await;
+    assert_eq!(done["error"], "sign-ins are per person: pick one under spacesheep");
+    let done = op(&node, fix("extension/spacesheep/../x")).await;
+    assert_eq!(done["error"], "no part \"../x\" under spacesheep");
 
     // a session's own end: `pointman mcp --server spacesheep`, for mia, who signs in while it's open
     let mut bridge = Bridge::start(&sock, "tok-mia", &dir.path("bridge.log"));

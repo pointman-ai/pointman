@@ -254,6 +254,35 @@ impl Extensions {
         Ok(out)
     }
 
+    /// Node health's `auth` fix for a person's part of an MCP server (`extension/<ext>/<own>`, health.py's
+    /// _fix_extension): a sign-in link for them. Core only lets a sign-in be asked for by its person; it's
+    /// checked again here, since the link signs in whoever opens it as them. `asker` is the person asking
+    /// (None from the Python node's socket); the sign-in is started by them, else by `started_by`.
+    pub async fn fix_sign_in(
+        &self,
+        ext: &str,
+        own: &str,
+        asker: Option<&str>,
+        started_by: Option<&str>,
+    ) -> Result<Value, String> {
+        if !(1..=64).contains(&own.len()) || !own.chars().all(|c| c.is_alphanumeric() || "_.@+-".contains(c)) {
+            return Err(format!("no part {own:?} under {ext}"));
+        }
+        let asker = asker.filter(|a| !a.is_empty());
+        if asker.is_some_and(|a| a != own) {
+            return Err(format!("only @{own} can sign in as @{own}"));
+        }
+        let host = self.mcp_host(ext).ok_or_else(|| format!("{ext} isn't running on {}", self.opts.machine))?;
+        let name = name_of(&host);
+        let out = self.start_sign_in(&host, own, asker.or(started_by)).await?;
+        Ok(match out.get("url").and_then(Value::as_str).filter(|u| !u.is_empty()) {
+            Some(url) => {
+                json!({"ok": true, "message": format!("Open the link to sign in to {name} as @{own}"), "url": url})
+            }
+            None => json!({"ok": true, "message": format!("@{own} is signed in to {name} already"), "signed_in": true}),
+        })
+    }
+
     // ------------------------------------------------------------ the person's tokens, in the vault
 
     /// The extension's `oauth.load` and `oauth.save`: its person's tokens, sealed to this machine's key.
@@ -520,5 +549,44 @@ impl Extensions {
             "sign_in" => self.start_sign_in(&host, person, Some(&who.member)).await,
             other => Err(format!("no method {other}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extensions::Options;
+    use crate::secrets::Vault;
+    use crate::stream::Stream;
+
+    #[tokio::test]
+    async fn only_its_person_signs_in_from_node_health() {
+        let dir = std::env::temp_dir().join(format!("mbn-fix-sign-in-{}", std::process::id()));
+        let x = Extensions::new(
+            Options {
+                extensions_dir: dir.join("ext"),
+                state_dir: dir.join("state"),
+                agent_config: dir.join("agent.toml"),
+                allow_file: dir.join("allow.toml"),
+                node: "studio".into(),
+                machine: "studio".into(),
+                base_kinds: vec![],
+                python: None,
+                sdk: None,
+            },
+            Stream::with_wait(Duration::from_millis(50), Default::default()),
+            Vault::new(dir.join("k"), "studio".into(), dir.clone()),
+        );
+        // asked for by someone else: refused before anything starts, since the link signs in whoever opens it
+        let no = x.fix_sign_in("spacesheep", "james", Some("ana"), Some("james")).await;
+        assert_eq!(no.unwrap_err(), "only @james can sign in as @james");
+        // by its person, or from the socket (no asker): on to the extension, which isn't running here
+        for asker in [Some("james"), Some(""), None] {
+            let no = x.fix_sign_in("spacesheep", "james", asker, None).await;
+            assert_eq!(no.unwrap_err(), "spacesheep isn't running on studio");
+        }
+        let no = x.fix_sign_in("spacesheep", "../james", Some("../james"), None).await;
+        assert_eq!(no.unwrap_err(), "no part \"../james\" under spacesheep");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
