@@ -102,7 +102,8 @@ enum Cmd {
         argv: Vec<String>,
     },
     // P2 (MB-331): setup and sessions, native (cli/setup.rs)
-    /// A new node on this machine: writes agent.toml and starts its background service (at login, and again if it stops)
+    /// A new node on this machine: writes agent.toml and starts the Rust node as its background service (at login, and
+    /// again if it stops)
     Init(InitArgs),
     /// The node, in the foreground (its background service runs this)
     Run(Box<RunArgs>),
@@ -232,7 +233,8 @@ enum NodeCmd {
     /// Restart this machine's node (launchd or systemd starts it again); woken runs carry on
     Restart,
     // P2 (MB-331)
-    /// install | remove: this node's background service, which starts it at login and again if it stops (launchd on a Mac)
+    /// install | remove: the Rust node as this machine's background service, which starts it at login and again if it
+    /// stops (launchd on a Mac, systemd on Linux); install stops the Python node's
     Service {
         #[arg(value_parser = ["install", "remove"], default_value = "install")]
         action: String,

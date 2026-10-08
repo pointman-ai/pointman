@@ -42,7 +42,7 @@ cargo clippy --all-targets -- -D warnings
 ```text
 pointman node run | allow             the node (pointman-node's `run` and `allow`, below)
 pointman init [--node N] [--trust-device FP]   a new node here: agent.toml, your devices, its service
-pointman node service install | remove   the node's background service (launchd's job on a Mac)
+pointman node service install | remove   the Rust node's background service (launchd, systemd)
 pointman agents add | list | remove | grant | revoke   the agents this node wakes (wake.toml)
 pointman spawn | despawn NAME …       /spawn and /despawn, as you; an agent that runs here opens here
 pointman status [--node N|all]        core and this node (or another, or every one)
@@ -79,8 +79,10 @@ pointman <anything else>              the Python `mb`, with the same arguments, 
   ones print. Their old names (`node setup`, `agent init`, `node open`, `node agents`, `node status`,
   `node restart`, `node run`) still work, and say their new one at a terminal. `run` with the Python
   node's own flags (`--takeover`, `--once`, `--no-dailies`, `--since`, `-v`) is the Python node, as its
-  launchd job runs it, until MB-283 retires it; `node service install` sets up that job (launchd.py's).
-  launchctl, systemctl, swiftc and codesign go through `setup::Machine`, which tests fake.
+  launchd job ran it. `init` and `node service install` set up the Rust node's service instead (MB-283), as
+  node/packaging's installers do with `--alone`: the Python node's job or unit is stopped and kept as
+  `.off`, and agent.toml's `moved` goes. launchctl, systemctl, scutil and loginctl go through
+  `setup::Machine`, which tests fake.
 - **The rest** (`node add|remove|list|update`, `push`, `sync`,
   `projects`, `pair`, `core …`) runs `mb` (`$POINTMAN_PYTHON_CLI`, else `mb` on
   PATH) in its place, until each moves here.
