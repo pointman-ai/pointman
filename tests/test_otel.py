@@ -216,3 +216,28 @@ def test_core_logs_go_out_with_their_trace(sent):
     got = [r.log_record for r in logs.get_finished_logs()]
     assert [r.body for r in got] == ["woke @scene"]
     assert got[0].trace_id == span.get_span_context().trace_id and got[0].severity_text == "INFO"
+
+
+def test_production_start_sends_logs_too(monkeypatch):
+    """With no exporters passed (core on the server), start() sets up logs as well: the metric reader it
+    makes for itself mustn't count as a test's (0aace5f sent no logs for that reason)."""
+    from opentelemetry import metrics, trace
+    from opentelemetry.exporter.otlp.proto.http import metric_exporter, trace_exporter
+    from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+    from opentelemetry.instrumentation.psycopg import PsycopgInstrumentor
+
+    called = []
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector.invalid:4318")
+    monkeypatch.setattr(otel, "_on", False)
+    monkeypatch.setattr(otel, "send_logs", lambda resource, exporter=None: called.append(exporter))
+    monkeypatch.setattr(trace_exporter, "OTLPSpanExporter", lambda: InMemorySpanExporter())
+    monkeypatch.setattr(metric_exporter, "OTLPMetricExporter", lambda: None)
+    monkeypatch.setattr(otel, "PeriodicExportingMetricReader", lambda exporter: InMemoryMetricReader(), raising=False)
+    monkeypatch.setattr("opentelemetry.sdk.metrics.export.PeriodicExportingMetricReader",
+                        lambda exporter: InMemoryMetricReader())
+    monkeypatch.setattr(trace, "set_tracer_provider", lambda provider: None)
+    monkeypatch.setattr(metrics, "set_meter_provider", lambda provider: None)
+    monkeypatch.setattr(PsycopgInstrumentor, "instrument", lambda self, **kw: None)
+    monkeypatch.setattr(HTTPXClientInstrumentor, "instrument", lambda self, **kw: None)
+    assert otel.start() is True
+    assert called == [None]          # logs set up, with core's own OTLP exporter

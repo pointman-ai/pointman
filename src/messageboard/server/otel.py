@@ -70,7 +70,8 @@ def start(*, span_exporter=None, metric_reader=None, log_exporter=None) -> bool:
     global _on
     if _on:
         return True
-    if span_exporter is None and metric_reader is None and not enabled():
+    production = span_exporter is None and metric_reader is None     # before either is filled in below
+    if production and not enabled():
         return False
     from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
     from opentelemetry.instrumentation.psycopg import PsycopgInstrumentor
@@ -98,7 +99,7 @@ def start(*, span_exporter=None, metric_reader=None, log_exporter=None) -> bool:
         from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
         metric_reader = PeriodicExportingMetricReader(OTLPMetricExporter())
     metrics.set_meter_provider(MeterProvider(resource=resource, metric_readers=[metric_reader]))
-    if log_exporter is not None or (span_exporter is None and metric_reader is None):
+    if log_exporter is not None or production:
         send_logs(resource, log_exporter)
     PsycopgInstrumentor().instrument(enable_commenter=False)
     HTTPXClientInstrumentor().instrument()
