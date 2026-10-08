@@ -419,8 +419,24 @@ class Health:
         except node_update.UpdateError as e:
             raise FixError(str(e)) from None
         log.info("health: kept up to date: the node is updated to %s and restarting", (commit or "?")[:7])
+        self._restart_rust_node()
         self.restart_node()
         raise _Finished()
+
+    def _restart_rust_node(self) -> None:
+        """After an update: the Rust node beside this one, when there is one, so it runs the `pointman-node`
+        the update just put in place (it kept running the old one, deleted on disk, on nixos from 7 Oct;
+        rtx-render, thread 2318 [5023]). Its runs carry on (run-keep). Before this node restarts itself."""
+        argv = node_update.rust_service()
+        if not argv:
+            return
+        try:
+            r = self.run(argv, timeout=60)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            log.warning("health: the Rust node didn't restart: %s", e)
+            return
+        if r.returncode != 0:
+            log.warning("health: the Rust node didn't restart: %s", (r.stderr or r.stdout or "").strip()[-200:])
 
     def _cli(self, name: str) -> str:
         return find_claude() if name == "claude" else find_cli(name)
@@ -786,6 +802,7 @@ class Health:
             except node_update.UpdateError as e:
                 raise FixError(str(e)) from None
             said = f"{self.machine}'s node is updated{' to ' + commit[:7] if commit else ''} and restarting"
+            self._restart_rust_node()
         # said before it goes: the job is done once the node is on its way back
         self._finish(req, "done", said)
         self.restart_node()

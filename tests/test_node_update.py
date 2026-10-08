@@ -109,10 +109,21 @@ def test_node_health_updates_the_node_from_core(node, monkeypatch):  # noqa: F81
     monkeypatch.setenv("XPC_SERVICE_NAME", "ai.aurelio.messageboard.agent")
     installed, restarted = [], []
     monkeypatch.setattr(node_update, "install", lambda client: installed.append(client) or COMMIT)
+    rust = ["systemctl", "--user", "restart", "pointman-rust-node"]
+    monkeypatch.setattr(node_update, "rust_service", lambda: rust)
     node.restart_node = lambda: restarted.append(True)
     node._handle({"id": 5, "kind": "health.fix", "params": {"part": "node", "action": "update"}})
     assert installed and restarted
     assert node.board.finished[-1] == ("done", "studio's node is updated to ccccccc and restarting", None)
+    # the Rust node beside it runs the new pointman-node too (rtx-render, thread 2318 [5023])
+    assert node.machine_.calls[-1] == rust
+
+    # a restart alone leaves the Rust node be, and with none there's nothing to restart
+    node.machine_.calls.clear()
+    node._handle({"id": 7, "kind": "health.fix", "params": {"part": "node", "action": "restart"}})
+    monkeypatch.setattr(node_update, "rust_service", lambda: None)
+    node._handle({"id": 8, "kind": "health.fix", "params": {"part": "node", "action": "update"}})
+    assert rust not in node.machine_.calls and len(restarted) == 3
 
     def broken(client):
         raise UpdateError("core doesn't serve a node package yet (MB-107)")
@@ -354,6 +365,23 @@ def test_node_update_is_gone(capsys):
     with pytest.raises(SystemExit) as e:
         cli.main(["node", "update"])
     assert e.value.code == 2 and "invalid choice: 'update'" in capsys.readouterr().err
+
+
+def test_the_rust_nodes_service_from_launchd_and_systemd(tmp_path, monkeypatch):
+    import sys
+
+    monkeypatch.setattr(node_update.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert node_update.rust_service() is None
+    (tmp_path / "Library/LaunchAgents").mkdir(parents=True)
+    (tmp_path / "Library/LaunchAgents/ai.aurelio.messageboard.node.plist").write_bytes(b"")
+    assert node_update.rust_service() == ["launchctl", "kickstart", "-k",
+                                          f"gui/{os.getuid()}/ai.aurelio.messageboard.node"]
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert node_update.rust_service() is None
+    (tmp_path / ".config/systemd/user").mkdir(parents=True)
+    (tmp_path / ".config/systemd/user/pointman-rust-node.service").write_text("[Service]\n")
+    assert node_update.rust_service() == ["systemctl", "--user", "restart", "pointman-rust-node"]
 
 
 def test_node_services_from_launchd_and_systemd(tmp_path, monkeypatch):

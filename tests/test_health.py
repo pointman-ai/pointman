@@ -79,6 +79,8 @@ class Machine:
         if argv[1:3] == ["upgrade", "--cask"]:
             self.versions["claude"] = "2.1.289 (Claude Code)"
             return done(argv)
+        if name in ("launchctl", "systemctl") and ("kickstart" in argv or "restart" in argv):   # the Rust node's
+            return done(argv)
         raise AssertionError(f"unexpected command {argv}")
 
 

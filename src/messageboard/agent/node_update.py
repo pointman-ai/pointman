@@ -29,6 +29,9 @@ from pathlib import Path
 RECEIPT = Path("~/.local/share/uv/tools/message-board/uv-receipt.toml").expanduser()
 WHEEL = re.compile(r"message_board-[A-Za-z0-9_.+]+-py3-none-any\.whl")
 SHA = re.compile(r"[0-9a-f]{40}")
+# the Rust node's service, as node/packaging/install-macos.sh and install-linux.sh install it
+RUST_LABEL = "ai.aurelio.messageboard.node"
+RUST_UNIT = "pointman-rust-node"
 
 
 log = logging.getLogger(__name__)
@@ -199,6 +202,20 @@ def behind(client, binary: Path) -> tuple[str, str | None]:
     if headers.get("x-mb-sha256") == sha256_of(binary):
         return commit, None
     return commit, headers.get("x-mb-version", "")
+
+
+def rust_service() -> list[str] | None:
+    """The command that restarts this machine's Rust node, or None when it runs none: launchd's job on a
+    Mac, systemd's user unit elsewhere. Its process keeps the binary it started with, so an update that
+    swaps `pointman-node` restarts it too (rtx-render, thread 2318 [5023])."""
+    home = Path.home()
+    if sys.platform == "darwin":
+        if (home / "Library/LaunchAgents" / f"{RUST_LABEL}.plist").exists():
+            return ["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{RUST_LABEL}"]
+        return None
+    if (home / ".config/systemd/user" / f"{RUST_UNIT}.service").exists():
+        return ["systemctl", "--user", "restart", RUST_UNIT]
+    return None
 
 
 def deployed_commit() -> str | None:
