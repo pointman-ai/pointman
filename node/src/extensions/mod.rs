@@ -119,6 +119,8 @@ pub struct Extensions {
     moving: tokio::sync::Mutex<()>,
     events: Mutex<Option<mpsc::UnboundedSender<(String, String)>>>,
     panes: Arc<panes::Panes>,
+    /// one offer at a time, each from one look at the extensions' states (offer)
+    offering: Mutex<()>,
 }
 
 fn read_json(path: &Path) -> Value {
@@ -199,6 +201,7 @@ impl Extensions {
             moving: tokio::sync::Mutex::new(()),
             events: Mutex::new(None),
             panes,
+            offering: Mutex::new(()),
         })
     }
 
@@ -463,16 +466,16 @@ impl Extensions {
             .collect()
     }
 
-    /// The kinds its running extensions take, and core's bare kinds one of them answers.
-    pub fn kinds(&self) -> Vec<String> {
+    /// The kinds these running extensions take, and core's bare kinds one of them answers.
+    fn kinds_of(running: &[Arc<Host>]) -> Vec<String> {
         let mut out = BTreeSet::new();
-        if self.running().iter().any(|h| h.manifest.credentials.iter().any(|c| c.sign_in)) {
+        if running.iter().any(|h| h.manifest.credentials.iter().any(|c| c.sign_in)) {
             out.extend(SIGN_IN_KINDS.iter().map(|k| k.to_string()));
         }
-        if self.running().iter().any(|h| !h.manifest.panes.is_empty()) {
+        if running.iter().any(|h| !h.manifest.panes.is_empty()) {
             out.insert(panes::OPEN_KIND.to_string());
         }
-        for h in self.running() {
+        for h in running {
             for c in &h.manifest.commands {
                 out.insert(c.kind.clone());
                 if let Some((_, verb)) = c.kind.split_once('.') {
@@ -485,11 +488,22 @@ impl Extensions {
         out.into_iter().collect()
     }
 
-    /// Tells core what the node takes now: its own kinds and its extensions'.
+    /// Tells core what the node takes now: its own kinds and its extensions'. The kinds and the states come
+    /// from one look at the extensions, and offers go one at a time, in order: an extension turning
+    /// `running` between two looks (the node has four threads) made an update say it was running before
+    /// its kinds were taken, and a job for it then was refused.
     pub fn offer(&self) {
+        let _one = self.offering.lock().unwrap();
+        let states: Vec<(Arc<Host>, String)> =
+            self.hosts.lock().unwrap().values().map(|h| (h.clone(), h.state().to_string())).collect();
+        let running: Vec<Arc<Host>> = states.iter().filter(|(_, s)| s == "running").map(|(h, _)| h.clone()).collect();
+        let extensions = states
+            .iter()
+            .map(|(h, s)| Extension { id: h.id.clone(), version: h.manifest.version().into(), state: s.clone() })
+            .collect();
         let mut kinds = self.opts.base_kinds.clone();
-        kinds.extend(self.kinds());
-        self.stream.change_offer(OfferChange { kinds: Some(kinds), extensions: Some(self.offered()) });
+        kinds.extend(Self::kinds_of(&running));
+        self.stream.change_offer(OfferChange { kinds: Some(kinds), extensions: Some(extensions) });
     }
 
     fn host_for(&self, kind: &str) -> Option<(Arc<Host>, String)> {
@@ -1052,8 +1066,8 @@ impl Extensions {
             else {
                 continue;
             };
-            let sealed =
-                pointman_vault::seal(value.as_bytes(), k, number, false).map_err(|e| format!("sealing it for {m}: {e}"))?;
+            let sealed = pointman_vault::seal(value.as_bytes(), k, number, false)
+                .map_err(|e| format!("sealing it for {m}: {e}"))?;
             seals.push(json!({"machine": m, "sealed": sealed}));
         }
         if seals.is_empty() {
