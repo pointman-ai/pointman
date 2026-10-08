@@ -677,10 +677,12 @@ fn watch_add(cfg: &Setup, target: &str, a: &PushArgs) -> Result<()> {
     Ok(())
 }
 
-/// main()'s mapping of `sync add|list|remove` to `push`'s new names; any other `sync` is Python's.
+/// main()'s mapping of `sync add|list|remove` to `push`'s new names. Any other `sync` was to make this
+/// node match core, which `pointman upgrade` does (MB-305).
 pub fn sync(rest: Vec<String>) -> Result<()> {
     let Some(new) = sync_as_push(&rest) else {
-        return super::python(&[vec!["sync".to_string()], rest].concat());
+        eprintln!("pointman sync: `pointman upgrade` does that: Pointman itself, then every extension");
+        std::process::exit(1);
     };
     if unsafe { libc::isatty(2) } == 1 {
         // the new name, without the arguments that came after the old one

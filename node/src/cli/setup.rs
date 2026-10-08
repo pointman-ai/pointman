@@ -114,24 +114,30 @@ pub enum Argv {
     Python(Vec<String>),
 }
 
-/// Old names of these verbs (cli.py's MOVED), as `pointman <new>`.
-const MOVED: [(&str, &str, &[&str]); 7] = [
+/// Old names of these verbs (cli.py's MOVED and OLD_NAMES), as `pointman <new>`.
+const MOVED: [(&str, &str, &[&str]); 13] = [
     ("node", "setup", &["init", "--no-service"]),
     ("agent", "init", &["init", "--no-service"]),
     ("node", "run", &["run"]),
+    ("agent", "run", &["run"]),
     ("node", "status", &["status"]),
     ("node", "restart", &["restart"]),
     ("node", "agents", &["agents"]),
     ("node", "open", &["spawn"]),
+    ("node", "add", &["add"]),
+    ("node", "upgrade", &["upgrade"]),
+    ("node", "remove", &["remove"]),
+    ("node", "list", &["list"]),
+    ("ext", "add", &["add"]),
 ];
 
-/// The Python node's own `run` flags: with any of them, `run` is the Python node (until MB-283 retires
-/// it), as its launchd job and systemd unit still run it (`node run --takeover`).
+/// The Python node's own `run` flags, refused: the Python node is retired (MB-283), and `run` is the
+/// Rust node.
 const PYTHON_NODE_FLAGS: [&str; 6] = ["--once", "--no-dailies", "--takeover", "--since", "-v", "--verbose"];
 
 /// Before clap reads the command line, as Python's main() does for these verbs: an old name becomes its
-/// new one (and says so at a terminal, for now); `run` with the Python node's flags goes to the Python
-/// `pointman` as it is; `run --node` must name this machine's node (`here` says which that is).
+/// new one (and says so at a terminal, for now); `run` with the Python node's flags is refused; `run
+/// --node` must name this machine's node (`here` says which that is).
 pub fn argv(mut args: Vec<OsString>, here: &dyn Fn() -> Result<String>, err: &mut dyn Write) -> Result<Argv> {
     let word = |args: &[OsString], i: usize| args.get(i).and_then(|a| a.to_str()).map(str::to_string);
     let (first, second) = (word(&args, 1), word(&args, 2));
@@ -154,8 +160,11 @@ pub fn argv(mut args: Vec<OsString>, here: &dyn Fn() -> Result<String>, err: &mu
         return Ok(Argv::Rust(args));
     }
     let rest: Vec<String> = lossy(&args[2..]);
-    if rest.iter().any(|a| PYTHON_NODE_FLAGS.contains(&a.as_str()) || a.starts_with("--since=")) {
-        return Ok(Argv::Python(lossy(&args[1..])));
+    if let Some(flag) = rest.iter().find(|a| PYTHON_NODE_FLAGS.contains(&a.as_str()) || a.starts_with("--since=")) {
+        bail!(
+            "pointman run {flag}: that was the Python node's, which is retired (MB-283). `pointman run` is the \
+             Rust node: pointman run --help"
+        );
     }
     // `run --node X`: this machine's node only, so far (cli.py's here_only)
     let at = rest.iter().position(|a| a == "--node" || a.starts_with("--node="));
@@ -1439,19 +1448,17 @@ pub fn despawn(core: &Core, name: &str) -> Result<String> {
 // ------------------------------------------------------------------------------- opening an agent here
 
 /// How a session opened here reaches the board on this machine (wake.py's `local_board`): the Rust
-/// node's relay when wake.toml says `board_mcp = "node"` and the node runs here, else the Python
-/// `pointman mcp`.
+/// node's relay when the node runs here, else core's /mcp. The Python `pointman mcp` went with the
+/// Python node (MB-283), so wake.toml's `board_mcp = "local"` means the node too.
 pub struct Relays {
     /// `pointman-node` (or `mb-node`), where it's installed
     pub node: Option<PathBuf>,
     pub socket: PathBuf,
     pub socket_up: bool,
-    /// The Python `pointman`, whose `mcp` serves the board's tools
-    pub python: String,
 }
 
 impl Relays {
-    pub fn here(python_cli: Option<&Path>) -> Relays {
+    pub fn here() -> Relays {
         let home = config::home();
         let on_path = |name: &str| {
             std::env::var_os("PATH")
@@ -1460,14 +1467,7 @@ impl Relays {
         };
         let node = ["pointman-node", "mb-node"].iter().map(|n| on_path(n)).find(|p| p.exists());
         let socket = config::default_socket();
-        Relays {
-            node,
-            socket_up: socket.exists(),
-            socket,
-            python: python_cli
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_else(|| home.join(".local/bin/pointman").to_string_lossy().into_owned()),
-        }
+        Relays { node, socket_up: socket.exists(), socket }
     }
 }
 
@@ -1511,23 +1511,16 @@ fn board_of(server: &Value) -> Option<(String, String)> {
     Some((trim(server.pointer("/env/MB_BOARD_URL").and_then(Value::as_str).unwrap_or("")), token.to_string()))
 }
 
-/// wake.py's `local_board`: the board as a server on this machine, with the same address and token.
-fn local_board(board: &Value, session: &str, machine: &str, via: &str, r: &Relays) -> Option<Value> {
-    let (url, token) = board_of(board).filter(|(u, _)| !u.is_empty())?;
-    if via == "node" && r.socket_up {
-        if let Some(node) = &r.node {
-            let mut env = Map::new();
-            env.insert("MB_TOKEN".into(), json!(token));
-            put_session(&mut env, session, machine);
-            // the socket by name: the session's relay must reach this node, whichever socket it listens on
-            return Some(json!({"type": "stdio", "command": node, "args": ["mcp", "--socket", r.socket], "env": env}));
-        }
-    }
+/// wake.py's `local_board`: the board as a server on this machine, with the same token, through the
+/// node's relay. None when the node isn't running here: the session then goes to core's /mcp itself.
+fn local_board(board: &Value, session: &str, machine: &str, r: &Relays) -> Option<Value> {
+    let (_, token) = board_of(board).filter(|(u, _)| !u.is_empty())?;
+    let node = r.node.as_ref().filter(|_| r.socket_up)?;
     let mut env = Map::new();
-    env.insert("MB_BOARD_URL".into(), json!(url));
-    env.insert("MB_BOARD_TOKEN".into(), json!(token));
+    env.insert("MB_TOKEN".into(), json!(token));
     put_session(&mut env, session, machine);
-    Some(json!({"type": "stdio", "command": r.python, "args": ["mcp"], "env": env}))
+    // the socket by name: the session's relay must reach this node, whichever socket it listens on
+    Some(json!({"type": "stdio", "command": node, "args": ["mcp", "--socket", r.socket], "env": env}))
 }
 
 fn put_session(env: &mut Map<String, Value>, session: &str, machine: &str) {
@@ -1548,7 +1541,6 @@ fn board_mcp_config(
     session: &str,
     machine: &str,
     local: bool,
-    via: &str,
     r: &Relays,
 ) -> Option<Value> {
     let empty = Value::Object(Map::new());
@@ -1595,7 +1587,7 @@ fn board_mcp_config(
         }
         _ => board.clone(),
     };
-    let board = local.then(|| local_board(&board, session, machine, via, r)).flatten().unwrap_or(remote);
+    let board = local.then(|| local_board(&board, session, machine, r)).flatten().unwrap_or(remote);
     // `pointman` (MB-115): it takes the place of one of the same name in the machine's config
     servers.insert("pointman".into(), board);
     Some(json!({"mcpServers": servers}))
@@ -1603,7 +1595,7 @@ fn board_mcp_config(
 
 /// wake.py's `board_override`, for an agent with every MCP server (mcp = "all"): just the board, through
 /// this machine, in place of the user's own entry of the same name.
-fn board_override(d: &Value, agent: &WakeAgent, session: &str, machine: &str, via: &str, r: &Relays) -> Option<Value> {
+fn board_override(d: &Value, agent: &WakeAgent, session: &str, machine: &str, r: &Relays) -> Option<Value> {
     let empty = Value::Object(Map::new());
     let local_servers = d
         .pointer("/projects")
@@ -1611,7 +1603,7 @@ fn board_override(d: &Value, agent: &WakeAgent, session: &str, machine: &str, vi
         .and_then(|p| p.get("mcpServers"))
         .unwrap_or(&empty);
     let board = board_entry(local_servers).or_else(|| board_entry(&d["mcpServers"]))?;
-    let entry = local_board(board, session, machine, via, r)?;
+    let entry = local_board(board, session, machine, r)?;
     Some(json!({"mcpServers": {"message-board": entry}}))
 }
 
@@ -1669,16 +1661,15 @@ pub fn open_command(
         }
     }
     argv.extend(tools);
-    let via = cfg.board_mcp.as_str();
-    let local = matches!(via, "local" | "node");
+    let local = matches!(cfg.board_mcp.as_str(), "local" | "node");
     let d: Option<Value> =
         std::fs::read(files.claude_json).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(Value::is_object);
     let all = agent.mcp == "all";
     let mcp = d.as_ref().and_then(|d| {
         if !all {
-            board_mcp_config(agent, d, &session, machine, local, via, relays)
+            board_mcp_config(agent, d, &session, machine, local, relays)
         } else if local {
-            board_override(d, agent, &session, machine, via, relays)
+            board_override(d, agent, &session, machine, relays)
         } else {
             None
         }
@@ -1813,16 +1804,14 @@ fn open_here(handle: &str, p: &Places, board: &super::Board, machine: &str) -> R
         .unwrap_or_else(behaviors::default_dir);
     let allowed = wakes::Allow::load(&p.allow_file).map(|a| a.extensions).unwrap_or_default();
     let wanted = board.core(None).ok().and_then(|c| behaviors_from_core(&c, handle));
-    let python = super::find_python_cli();
     let files = OpenFiles {
         claude_json: &p.home.join(".claude.json"),
         mcp_dir: &p.home.join(".config/message-board/wake-mcp"),
         extensions_dir: &extensions_dir,
         allowed: &allowed,
     };
-    let opened =
-        open_command(handle, machine, wanted.as_deref(), &cfg, &p.wake_toml, &files, &Relays::here(python.as_deref()))
-            .map_err(|e| anyhow!("pointman node open: {e}"))?;
+    let opened = open_command(handle, machine, wanted.as_deref(), &cfg, &p.wake_toml, &files, &Relays::here())
+        .map_err(|e| anyhow!("pointman node open: {e}"))?;
     if !opened.missing.is_empty() {
         eprintln!("(not on this machine, so left out: {})", opened.missing.join(", "));
     }
@@ -2510,8 +2499,7 @@ mod tests {
         let mcp_dir = home.join("wake-mcp");
         let allowed = vec!["karpathy".to_string()];
         let files = OpenFiles { claude_json: &claude_json, mcp_dir: &mcp_dir, extensions_dir: &ext, allowed: &allowed };
-        let relays =
-            Relays { node: None, socket: home.join("node.sock"), socket_up: false, python: "/py/pointman".into() };
+        let relays = Relays { node: None, socket: home.join("node.sock"), socket_up: false };
         let o = open_command("scene", "studio", None, &cfg, Path::new("/w/wake.toml"), &files, &relays).unwrap();
         assert_eq!((&o.folder, o.missing.as_slice()), (&folder, &["careful".to_string()][..]));
         let argv = &o.argv;
@@ -2528,11 +2516,11 @@ mod tests {
         assert_eq!(mcp, mcp_dir.join(format!("scene-open-{}.json", &session[..8])));
         assert_eq!(std::fs::metadata(&mcp).unwrap().permissions().mode() & 0o777, 0o600);
         let config: Value = serde_json::from_str(&std::fs::read_to_string(&mcp).unwrap()).unwrap();
-        // the board as @scene through this machine's `pointman mcp`, bound to this session; its granted server
+        // the board as @scene, bound to this session: core's /mcp, as no node runs here; its granted server
         assert_eq!(
             config["mcpServers"]["pointman"],
-            json!({"type": "stdio", "command": "/py/pointman", "args": ["mcp"],
-                   "env": {"MB_BOARD_URL": "https://b", "MB_BOARD_TOKEN": "scene-token", "MB_SESSION": session, "MB_MACHINE": "studio"}})
+            json!({"type": "http", "url": "https://b/mcp",
+                   "headers": {"Authorization": "Bearer scene-token", "X-MB-Session": session, "X-MB-Machine": "studio"}})
         );
         assert_eq!(config["mcpServers"]["spacesheep"]["url"], "https://s/mcp");
         let settings: Value = serde_json::from_str(&argv[at("--settings") + 1]).unwrap();
@@ -2540,23 +2528,27 @@ mod tests {
         assert!(settings.get("deniedMcpServers").is_none());
         assert!(std::fs::read_dir(&folder).unwrap().next().is_none()); // nothing written in the folder
 
-        // through the Rust node, where it runs and wake.toml says so; core's list of behaviours wins
+        // through the Rust node where it runs, for wake.toml's "local" (the default) and "node" alike (the
+        // Python `pointman mcp` went with the Python node, MB-283); core's list of behaviours wins
         let mut cfg = cfg;
-        cfg.board_mcp = "node".into();
         let relays = Relays { node: Some("/bin/pointman-node".into()), socket_up: true, ..relays };
-        let o = open_command("scene", "studio", Some(&[]), &cfg, Path::new("/w/wake.toml"), &files, &relays).unwrap();
-        assert!(!o.argv.contains(&"--append-system-prompt".to_string()));
-        let mcp = &o.argv[o.argv.iter().position(|a| a == "--mcp-config").unwrap() + 1];
-        let config: Value = serde_json::from_str(&std::fs::read_to_string(mcp).unwrap()).unwrap();
-        assert_eq!(config["mcpServers"]["pointman"]["command"], "/bin/pointman-node");
-        assert_eq!(config["mcpServers"]["pointman"]["env"]["MB_TOKEN"], "scene-token");
+        for via in ["local", "node"] {
+            cfg.board_mcp = via.into();
+            let o =
+                open_command("scene", "studio", Some(&[]), &cfg, Path::new("/w/wake.toml"), &files, &relays).unwrap();
+            assert!(!o.argv.contains(&"--append-system-prompt".to_string()));
+            let mcp = &o.argv[o.argv.iter().position(|a| a == "--mcp-config").unwrap() + 1];
+            let config: Value = serde_json::from_str(&std::fs::read_to_string(mcp).unwrap()).unwrap();
+            assert_eq!(config["mcpServers"]["pointman"]["command"], "/bin/pointman-node", "{via}");
+            assert_eq!(config["mcpServers"]["pointman"]["env"]["MB_TOKEN"], "scene-token");
+        }
 
         let err = open_command("nobody", "studio", None, &cfg, Path::new("/w/wake.toml"), &files, &relays).unwrap_err();
         assert_eq!(err.to_string(), "no agent @nobody on this machine (its wake.toml: /w/wake.toml)");
     }
 
     #[test]
-    fn old_names_and_the_python_nodes_run() {
+    fn old_names_and_the_python_nodes_flags() {
         let here = || Ok("mac".to_string());
         let go = |v: &[&str]| -> Result<Argv> {
             let args = std::iter::once("pointman").chain(v.iter().copied()).map(OsString::from).collect();
@@ -2578,10 +2570,16 @@ mod tests {
         assert_eq!(rust(&["wake", "list"]), ["wake", "list"]);
         assert_eq!(rust(&["node", "service", "remove"]), ["node", "service", "remove"]);
         assert_eq!(python(&["node", "service", "install", "--server"]), ["node", "service", "install", "--server"]);
-        // the Python node, as its launchd job runs it (`pointman node run --takeover`)
-        assert_eq!(python(&["node", "run", "--takeover"]), ["run", "--takeover"]);
-        assert_eq!(python(&["run", "--once", "-v"]), ["run", "--once", "-v"]);
-        assert_eq!(python(&["run", "--since=2d"]), ["run", "--since=2d"]);
+        assert_eq!(rust(&["node", "add", "rota"]), ["add", "rota"]);
+        assert_eq!(rust(&["node", "upgrade"]), ["upgrade"]);
+        assert_eq!(rust(&["node", "remove", "rota"]), ["remove", "rota"]);
+        assert_eq!(rust(&["node", "list"]), ["list"]);
+        assert_eq!(rust(&["ext", "add", "./ext"]), ["add", "./ext"]);
+        // the Python node's own flags: it's retired (MB-283)
+        for v in [&["node", "run", "--takeover"][..], &["run", "--once", "-v"], &["run", "--since=2d"]] {
+            let err = go(v).err().unwrap().to_string();
+            assert!(err.contains("the Python node's, which is retired"), "{err}");
+        }
         // the Rust node: --node only this machine's
         assert_eq!(rust(&["run", "--kinds", "node_ping"]), ["run", "--kinds", "node_ping"]);
         assert_eq!(rust(&["run", "--node", "mac", "--reports"]), ["run", "--reports"]);
@@ -2590,7 +2588,7 @@ mod tests {
             go(&["run", "--node", "nixos"]).err().unwrap().to_string(),
             "pointman run --node nixos: this machine's node is mac, and run can't reach another node from here yet"
         );
-        assert_eq!(rust(&["agent", "run"]), ["agent", "run"]); // the Python node by its old name: passed through
+        assert_eq!(rust(&["agent", "run", "--reports"]), ["run", "--reports"]);
         assert_eq!(rust(&["post", "#general", "hi"]), ["post", "#general", "hi"]);
     }
 }

@@ -42,6 +42,8 @@ local = [
 
 [project.scripts]
 pointman = "messageboard.cli:main"
+# where the Rust build is `pointman` (MB-329), the Python CLI under its own name, for core's verbs
+pointman-py = "messageboard.cli:main"
 
 [build-system]
 requires = ["hatchling"]

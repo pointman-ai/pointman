@@ -1,7 +1,7 @@
 //! pointman: Pointman on a machine (MB-114; James, thread 2255 [2919]). It's the node, grown from
 //! pointman-node: one stream to core (docs/dev/stream.md), the jobs core sends it, and a local socket that
 //! carries the machine's sessions' MCP calls up that stream. And it's the command line: commands
-//! that act on the board call core's /v1 (`cli`). One it doesn't do yet goes to the Python `pointman`.
+//! that act on the board call core's /v1 (`cli`). Core's own go to the Python `pointman-py`.
 //! pointman-node's own names (`pointman-node run`, `pointman-node mcp`, …) still work, so installs needn't change.
 
 mod behaviors;
@@ -42,8 +42,8 @@ use tracing_subscriber::filter::LevelFilter;
     name = "pointman",
     version,
     about = "Pointman: this machine's node, and the board from the command line",
-    after_help = "Core's own commands (`pointman core …`), `projects check`, `agent run|retry` and old names \
-                  still run on the Python `pointman`, which this hands them to."
+    after_help = "Core's own commands (`pointman core …`) and `projects check` run on the Python `pointman-py`, \
+                  which this hands them to."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -141,7 +141,7 @@ enum Cmd {
     // P3 (MB-332): the board and file verbs (cli/board.rs)
     /// Publish files or folders now; --watch keeps one published into a thread
     Push(cli::board::PushArgs),
-    /// Make this node match core: Pointman itself, then every extension (being built; folder syncs are now push --watch)
+    /// Old name: `pointman upgrade` makes this node match core; folder syncs are push --watch
     Sync(cli::board::SyncArgs),
     /// Projects as TOML files: export, apply, check, list (docs/dev/projects.md)
     Projects(cli::board::ProjectsArgs),
@@ -221,7 +221,7 @@ struct NodeArgs {
 
 #[derive(Subcommand)]
 #[command(after_help = "`node add`, `upgrade`, `remove` and `list` are old names of `pointman add` and the \
-                        others: the Python `pointman` still runs them.")]
+                        others.")]
 enum NodeCmd {
     /// Connect to core and stay connected: take jobs, and carry sessions' MCP calls from the socket.
     Run(Box<RunArgs>),

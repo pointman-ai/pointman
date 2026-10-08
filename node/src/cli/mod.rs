@@ -1,6 +1,6 @@
 //! `pointman`'s commands that act on the board (MB-114; James, thread 2255 [2919]: "Rust, grown from
 //! pointman-node"). Each is a thin client of core's /v1 with agent.toml's server and token. A command that
-//! isn't here yet goes to the Python `pointman` ([`python`]), so `pointman` answers everything from day one.
+//! isn't here (core's own, `projects check`) goes to the Python `pointman-py` ([`python`]).
 
 pub mod admin;
 pub mod api;
@@ -129,13 +129,13 @@ fn ask_token() -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
-/// A command this binary doesn't do itself yet: the Python `pointman` does it, with the same
-/// arguments. Never returns: this process becomes it.
+/// A command this binary doesn't do: core's own (`pointman core …`) and `projects check`, which the
+/// Python `pointman-py` does, with the same arguments. Never returns: this process becomes it.
 pub fn python(args: &[String]) -> Result<()> {
     use std::os::unix::process::CommandExt;
     let Some(cli) = find_python_cli() else {
         bail!(
-            "`{}` still runs on the Python `pointman`, and it isn't on this machine's PATH",
+            "`{}` runs on the Python `pointman-py`, and it isn't on this machine (`pointman upgrade` installs it)",
             args.first().map(String::as_str).unwrap_or("")
         )
     };
@@ -143,26 +143,53 @@ pub fn python(args: &[String]) -> Result<()> {
     bail!("running {}: {err}", cli.display())
 }
 
-/// `$POINTMAN_PYTHON_CLI`, else the first `pointman` on PATH that isn't this binary (installed as
-/// `pointman-node` beside it), else `mb` from before it was dropped.
+/// `$POINTMAN_PYTHON_CLI`, else the Python CLI by its own name, `pointman-py` (MB-329: where this binary
+/// is `pointman`), beside this binary or on PATH, else the uv tool's own `pointman`, else the first
+/// `pointman` on PATH that isn't this binary.
 pub(crate) fn find_python_cli() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("POINTMAN_PYTHON_CLI") {
         return Some(PathBuf::from(p));
     }
-    let me = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
-    let path = std::env::var_os("PATH")?;
-    // `mb` is gone (MB-232): only `pointman`
-    if let Some(found) =
-        std::env::split_paths(&path).map(|d| d.join("pointman")).find(|p| p.is_file() && p.canonicalize().ok() != me)
-    {
-        return Some(found);
-    }
-    None
+    let me = std::env::current_exe().ok();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    python_cli_in(me.as_deref(), &std::env::split_paths(&path).collect::<Vec<_>>(), &config::home())
+}
+
+fn python_cli_in(me: Option<&std::path::Path>, path: &[PathBuf], home: &std::path::Path) -> Option<PathBuf> {
+    let me_real = me.and_then(|p| p.canonicalize().ok());
+    let beside = me.and_then(|p| p.parent()).map(|d| d.to_path_buf());
+    let named = |name: &str| beside.iter().chain(path).map(|d| d.join(name)).find(|p| p.is_file());
+    let tools = home.join(".local/share/uv/tools");
+    named("pointman-py")
+        .or_else(|| {
+            ["pointman", "message-board"].iter().map(|t| tools.join(t).join("bin/pointman")).find(|p| p.is_file())
+        })
+        .or_else(|| path.iter().map(|d| d.join("pointman")).find(|p| p.is_file() && p.canonicalize().ok() != me_real))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_python_cli_once_this_is_pointman() {
+        let dir = std::env::temp_dir().join(format!("pointman-py-{}", std::process::id()));
+        let (bin, uv) = (dir.join("bin"), dir.join("home/.local/share/uv/tools/message-board/bin"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&uv).unwrap();
+        let me = bin.join("pointman-node");
+        std::fs::write(&me, "rust").unwrap();
+        std::os::unix::fs::symlink("pointman-node", bin.join("pointman")).unwrap();
+        let home = dir.join("home");
+        // `pointman` on PATH is this binary: never itself
+        assert_eq!(python_cli_in(Some(&me), std::slice::from_ref(&bin), &home), None);
+        // the uv tool's own, then `pointman-py` beside it ahead of that
+        std::fs::write(uv.join("pointman"), "py").unwrap();
+        assert_eq!(python_cli_in(Some(&me), std::slice::from_ref(&bin), &home), Some(uv.join("pointman")));
+        std::fs::write(bin.join("pointman-py"), "py").unwrap();
+        assert_eq!(python_cli_in(Some(&me), std::slice::from_ref(&bin), &home), Some(bin.join("pointman-py")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn reads_agent_toml() {
