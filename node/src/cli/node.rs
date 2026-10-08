@@ -19,7 +19,7 @@ pub fn status(core: &Core, server: &str) -> Result<()> {
     Ok(())
 }
 
-fn lines(s: &Value, server: &str, now: f64) -> Vec<String> {
+pub(crate) fn lines(s: &Value, server: &str, now: f64) -> Vec<String> {
     let c = &s["counts"];
     let n = |v: &Value| v.as_i64().unwrap_or(0);
     let mut out = vec![

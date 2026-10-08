@@ -41,7 +41,13 @@ cargo clippy --all-targets -- -D warnings
 
 ```text
 pointman node run | allow             the node (pointman-node's `run` and `allow`, below)
-pointman node status | restart        core and its nodes, as `mb status`; restart this machine's node
+pointman init [--node N] [--trust-device FP]   a new node here: agent.toml, your devices, its service
+pointman node service install | remove   the node's background service (launchd's job on a Mac)
+pointman agents add | list | remove | grant | revoke   the agents this node wakes (wake.toml)
+pointman spawn | despawn NAME …       /spawn and /despawn, as you; an agent that runs here opens here
+pointman status [--node N|all]        core and this node (or another, or every one)
+pointman restart [--node N]           this machine's node services, Python's and Rust's
+pointman run                          the node (`node run`); with the Python node's flags, that one
 pointman nodes | integrations         the workspace's nodes and integrations, as you (your token)
 pointman machine list | rename | approve | reject | fingerprint   machines and their keys for secrets
 pointman member list | add | remove   people and agents on the board, as you (your token)
@@ -69,7 +75,13 @@ pointman <anything else>              the Python `mb`, with the same arguments, 
   machine without one never spends it. Variables are set for the command only. A whole file goes in
   a new folder only you can enter (0700, the file 0600), named in `$MB_SECRET_FILE` (or
   `--file-var`), and removed afterwards. The command's exit code is pointman's.
-- **The rest** (`node add|remove|list|update|open|agents|setup`, `push`, `sync`,
+- **Setup and sessions** (P2 of docs/dev/rust-cli-switch.md, `cli/setup.rs`) print what the Python
+  ones print. Their old names (`node setup`, `agent init`, `node open`, `node agents`, `node status`,
+  `node restart`, `node run`) still work, and say their new one at a terminal. `run` with the Python
+  node's own flags (`--takeover`, `--once`, `--no-dailies`, `--since`, `-v`) is the Python node, as its
+  launchd job runs it, until MB-283 retires it; `node service install` sets up that job (launchd.py's).
+  launchctl, systemctl, swiftc and codesign go through `setup::Machine`, which tests fake.
+- **The rest** (`node add|remove|list|update`, `push`, `sync`,
   `projects`, `pair`, `core …`) runs `mb` (`$POINTMAN_PYTHON_CLI`, else `mb` on
   PATH) in its place, until each moves here.
 

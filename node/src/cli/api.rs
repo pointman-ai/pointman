@@ -39,6 +39,9 @@ pub const PATHS: &[(&str, &str)] = &[
     ("POST", "/v1/workspaces/{ws}/secrets/{name}/revoke"),
     ("PUT", "/v1/workspaces/{ws}/secrets/{name}/access/{handle}"),
     ("DELETE", "/v1/workspaces/{ws}/secrets/{name}/access/{handle}"),
+    // P2 (MB-331): spawn and despawn as you; an agent's behaviours, for one opened here
+    ("POST", "/v1/workspaces/{ws}/commands/run"),
+    ("GET", "/v1/workspaces/{ws}/agents/{handle}"),
 ];
 
 /// How many times a call is tried, and the wait before the second try (doubled each time).

@@ -10,6 +10,7 @@ pub mod member;
 pub mod node;
 pub mod post;
 pub mod secrets; // P4
+pub mod setup; // P2
 pub mod vault;
 
 use std::path::PathBuf;
@@ -139,7 +140,7 @@ pub fn python(args: &[String]) -> Result<()> {
 
 /// `$POINTMAN_PYTHON_CLI`, else the first `pointman` on PATH that isn't this binary (installed as
 /// `pointman-node` beside it), else `mb` from before it was dropped.
-fn find_python_cli() -> Option<PathBuf> {
+pub(crate) fn find_python_cli() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("POINTMAN_PYTHON_CLI") {
         return Some(PathBuf::from(p));
     }

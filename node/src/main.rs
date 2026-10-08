@@ -70,9 +70,6 @@ enum Cmd {
     Member(MemberArgs),
     /// A stdio MCP server for one Claude Code session, relaying to the node's socket.
     Mcp(McpArgs),
-    /// (pointman-node's name for `node run`)
-    #[command(hide = true)]
-    Run(Box<RunArgs>),
     /// Time requests through the node's socket (or `pointman mcp`'s start-up, with --startup).
     #[command(hide = true)]
     Bench(BenchArgs),
@@ -95,9 +92,88 @@ enum Cmd {
         #[arg(last = true)]
         argv: Vec<String>,
     },
+    // P2 (MB-331): setup and sessions, native (cli/setup.rs)
+    /// A new node on this machine: writes agent.toml and starts its background service (at login, and again if it stops)
+    Init(InitArgs),
+    /// The node, in the foreground (its background service runs this)
+    Run(Box<RunArgs>),
+    /// Restart this node (its service starts it again); woken runs carry on
+    Restart {
+        /// Which node (this machine's)
+        #[arg(long)]
+        node: Option<String>,
+    },
+    /// Same as /spawn: a new agent, or a despawned one brought back; one on this node opens here (was node open)
+    Spawn {
+        name: String,
+        /// A new agent's type (one brought back keeps its own); which node [default: this one]; where it
+        /// works, starting with ~ or / [default: ~/agents/<name>]
+        #[arg(value_name = "[claude|codex|gemini] [node] [~/folder]")]
+        rest: Vec<String>,
+        /// Which node, as a flag
+        #[arg(long)]
+        node: Option<String>,
+        /// Only spawn it
+        #[arg(long)]
+        no_open: bool,
+    },
+    /// Same as /despawn: no more sessions; its posts stay
+    Despawn { name: String },
+    /// Agents this node wakes when mentioned: add, list, remove, grant, revoke
+    #[command(alias = "wake")]
+    Agents(AgentsArgs),
+    /// This node: connected?, its agents and runs, the queue (--node: another's)
+    Status {
+        /// Another node, or all
+        #[arg(long)]
+        node: Option<String>,
+    },
+    // (end of P2)
     #[command(external_subcommand)]
     Other(Vec<String>),
 }
+
+// P2 (MB-331): `init`'s and `agents`' arguments, as the Python CLI's
+#[derive(Args)]
+struct InitArgs {
+    /// Its name: letters, digits, - and _ [default: this machine's hostname]
+    #[arg(long)]
+    node: Option<String>,
+    #[arg(long)]
+    server: Option<String>,
+    #[arg(long)]
+    token: Option<String>,
+    /// The folder whose new work this machine publishes (asked for if left out)
+    #[arg(long)]
+    root: Option<String>,
+    /// Replace this machine's agent.toml
+    #[arg(long)]
+    force: bool,
+    /// Only write agent.toml
+    #[arg(long)]
+    no_service: bool,
+    /// Trust this device of yours to open terminals here, without asking (repeatable; its fingerprint is
+    /// under Settings › This device)
+    #[arg(long, value_name = "FINGERPRINT")]
+    trust_device: Vec<String>,
+}
+
+#[derive(Args)]
+struct AgentsArgs {
+    /// grant|revoke HANDLE SERVER: an MCP server from your Claude Code config for its runs too
+    #[arg(value_parser = ["add", "list", "remove", "grant", "revoke"])]
+    action: String,
+    handle: Option<String>,
+    /// grant|revoke: the MCP server's name, as in your Claude Code config
+    server: Option<String>,
+    /// Folder the agent's sessions run in
+    #[arg(long)]
+    dir: Option<String>,
+    /// Model for this agent's sessions [default: Claude Code's]
+    #[arg(long)]
+    model: Option<String>,
+}
+// (end of P2)
 
 #[derive(Args)]
 struct NodeArgs {
@@ -106,8 +182,8 @@ struct NodeArgs {
 }
 
 #[derive(Subcommand)]
-#[command(after_help = "add, remove, list, update, upgrade, open, agents and setup still run on the Python \
-                        `pointman` (`pointman node …`).")]
+#[command(after_help = "add, remove, list, update and upgrade still run on the Python `pointman` (`pointman \
+                        node …`).")]
 enum NodeCmd {
     /// Connect to core and stay connected: take jobs, and carry sessions' MCP calls from the socket.
     Run(Box<RunArgs>),
@@ -117,6 +193,13 @@ enum NodeCmd {
     Status,
     /// Restart this machine's node (launchd or systemd starts it again); woken runs carry on
     Restart,
+    // P2 (MB-331)
+    /// install | remove: this node's background service, which starts it at login and again if it stops (launchd on a Mac)
+    Service {
+        #[arg(value_parser = ["install", "remove"], default_value = "install")]
+        action: String,
+    },
+    // (end of P2)
     #[command(external_subcommand)]
     Other(Vec<String>),
 }
@@ -404,7 +487,12 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
 }
 
 fn main() -> Result<()> {
-    let cli = Cli::parse();
+    // P2 (MB-331): old names of the setup verbs, and the Python node's own `run` (cli/setup.rs)
+    let here = || cli::setup::node_here(&config::default_config_path());
+    let cli = match cli::setup::argv(std::env::args_os().collect(), &here, &mut std::io::stderr())? {
+        cli::setup::Argv::Python(args) => return cli::python(&args),
+        cli::setup::Argv::Rust(args) => Cli::parse_from(args),
+    };
     match cli.cmd {
         Cmd::Node(NodeArgs { cmd: NodeCmd::Run(a) }) | Cmd::Run(a) => {
             logging(LevelFilter::INFO);
@@ -488,6 +576,47 @@ fn main() -> Result<()> {
                 ),
             }
         }
+        // P2 (MB-331): setup and sessions (cli/setup.rs)
+        Cmd::Init(a) => {
+            let init = cli::setup::Init {
+                node: a.node.as_deref(),
+                server: a.server.as_deref(),
+                token: a.token.as_deref(),
+                root: a.root.as_deref(),
+                force: a.force,
+                no_service: a.no_service,
+                trust_device: &a.trust_device,
+            };
+            // each device trusted is `pointman allow --device`
+            cli::setup::init_here(&init, &mut |fp| {
+                let a = AllowArgs {
+                    folder: None,
+                    terminals: None,
+                    questions: None,
+                    device: Some(fp.to_string()),
+                    device_remove: None,
+                    devices: false,
+                    require_signed: None,
+                    allow_file: None,
+                };
+                allow(a).map_err(|e| eprintln!("Error: {e:#}")).is_ok()
+            })
+        }
+        Cmd::Node(NodeArgs { cmd: NodeCmd::Service { action } }) => cli::setup::service_here(&action),
+        Cmd::Restart { node } => cli::setup::restart_here(node.as_deref()),
+        Cmd::Status { node } => cli::setup::status_here(node.as_deref()),
+        Cmd::Agents(a) => cli::setup::agents_here(&cli::setup::Agents {
+            action: &a.action,
+            handle: a.handle.as_deref(),
+            server: a.server.as_deref(),
+            dir: a.dir.as_deref(),
+            model: a.model.as_deref(),
+        }),
+        Cmd::Spawn { name, rest, node, no_open } => {
+            cli::setup::spawn_here(&cli::setup::Spawn { name: &name, rest: &rest, node: node.as_deref(), no_open })
+        }
+        Cmd::Despawn { name } => cli::setup::despawn_here(&name),
+        // (end of P2)
         Cmd::Other(args) => cli::python(&args),
         Cmd::Mcp(a) => {
             logging(LevelFilter::WARN);
