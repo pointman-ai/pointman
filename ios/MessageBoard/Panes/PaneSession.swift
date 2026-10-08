@@ -108,6 +108,8 @@ final class PaneSession: Identifiable {
     /// a patch didn't apply: what shows may be wrong until the node sends the whole content again
     private(set) var stale = false
     private(set) var asOf: Date?
+    /// a page pane's file under the pane (`opened`'s `path`)
+    private(set) var pagePath: String?
 
     private var seqIn: UInt64?
     private var seqOut: UInt64 = 0
@@ -158,8 +160,13 @@ final class PaneSession: Identifiable {
             fresh()
         case "patch":
             guard let ops = PaneJSON.value(frame["patch"]), let old = content else { return }
+            // patched as core keeps it, {"blocks": …} or {"board": …}, so plain pointers start where its do
+            let key = format == .board ? "board" : "blocks"
             do {
-                content = try PanePatch.apply(ops, to: old)
+                guard case .object(let after) = try PanePatch.apply(ops, to: .object([key: old])), let new = after[key] else {
+                    throw CocoaError(.coderInvalidValue)                // the patch took the content away
+                }
+                content = new
                 fresh()
             } catch {
                 stale = true                                         // the node's next set puts it right
@@ -178,6 +185,7 @@ final class PaneSession: Identifiable {
         case "opened":
             if let f = (frame["format"] as? String).flatMap(PaneFormat.init) { format = f }
             if let t = frame["title"] as? String { title = t }
+            if let p = frame["path"] as? String { pagePath = p }
             phase = .live
         case "title":
             if let t = frame["title"] as? String { title = t }

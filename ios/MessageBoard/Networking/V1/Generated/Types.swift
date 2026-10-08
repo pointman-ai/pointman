@@ -703,6 +703,21 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/jobs/{job}/cancel`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/jobs/{job}/cancel/post(cancelJob)`.
     func cancelJob(_ input: Operations.CancelJob.Input) async throws -> Operations.CancelJob.Output
+    /// Get Layout
+    ///
+    /// Your layout in this workspace: which panes, where. The same on each of your devices.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/layout`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/layout/get(getLayout)`.
+    func getLayout(_ input: Operations.GetLayout.Input) async throws -> Operations.GetLayout.Output
+    /// Put Layout
+    ///
+    /// Save your layout, with the version you read (0 for none): 409 with the newer one when another of
+    /// your devices (or an agent of yours) saved since. Your other apps get `layout.updated`.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/layout`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/layout/put(putLayout)`.
+    func putLayout(_ input: Operations.PutLayout.Input) async throws -> Operations.PutLayout.Output
     /// List Machines
     ///
     /// The workspace's machines that sent a key for secrets: approved, waiting, or with a new key to approve.
@@ -718,6 +733,16 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/machines/{machine}/approve`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/approve/post(approveMachine)`.
     func approveMachine(_ input: Operations.ApproveMachine.Input) async throws -> Operations.ApproveMachine.Output
+    /// List Permissions
+    ///
+    /// The rules in a machine's ~/.claude/settings.json: its node reads the five lists now (never anything
+    /// else in the file). Anyone in the workspace but guests, people and agents alike, as MCP's
+    /// list_permissions (James, thread 4841 [5142]: see what's there before asking); not nodes. 409 while its
+    /// node isn't on the stream taking it.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/machines/{machine}/permissions`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/permissions/get(listPermissions)`.
+    func listPermissions(_ input: Operations.ListPermissions.Input) async throws -> Operations.ListPermissions.Output
     /// Reject Machine
     ///
     /// Refuse a machine's key: nothing is sealed to it. Owners and admins; audited.
@@ -803,6 +828,72 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /workspaces/{ws}/notes/{note}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/notes/{note}/delete(deleteNote)`.
     func deleteNote(_ input: Operations.DeleteNote.Input) async throws -> Operations.DeleteNote.Output
+    /// List Panes
+    ///
+    /// Your panes open now, oldest first.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/panes`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/panes/get(listPanes)`.
+    func listPanes(_ input: Operations.ListPanes.Input) async throws -> Operations.ListPanes.Output
+    /// Open Pane
+    ///
+    /// Open an extension's pane on a machine whose node runs it. Its frames then go on the stream with the
+    /// id this answers. `snapshot` is what it last showed you, so the app draws it at once while the node
+    /// sends the live content. With no node running the extension now: `away`, with that snapshot and no id
+    /// (409 when there's none either).
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/panes`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/panes/post(openPane)`.
+    func openPane(_ input: Operations.OpenPane.Input) async throws -> Operations.OpenPane.Output
+    /// Get Pane
+    ///
+    /// One of your panes, with what it last showed.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/panes/{pane}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/panes/{pane}/get(getPane)`.
+    func getPane(_ input: Operations.GetPane.Input) async throws -> Operations.GetPane.Output
+    /// Close Pane
+    ///
+    /// Close one of your panes: its node and your apps are told (the same as `pane_ctl close` on the
+    /// stream).
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/panes/{pane}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/panes/{pane}/delete(closePane)`.
+    func closePane(_ input: Operations.ClosePane.Input) async throws -> Operations.ClosePane.Output
+    /// Request Permission
+    ///
+    /// Ask for a permission rule in a machine's ~/.claude/settings.json: a card by you in the thread,
+    /// mentioning the workspace's owners. Nothing changes until one approves it. An agent's machine is where it
+    /// runs, unless it names one; a person names one. The same rule asked again while it's open is that
+    /// card (200).
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/permissions`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/permissions/post(requestPermission)`.
+    func requestPermission(_ input: Operations.RequestPermission.Input) async throws -> Operations.RequestPermission.Output
+    /// Get Permission
+    ///
+    /// A permission request as it is now (the same as its card's `permission`).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/permissions/{perm}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/permissions/{perm}/get(getPermission)`.
+    func getPermission(_ input: Operations.GetPermission.Input) async throws -> Operations.GetPermission.Output
+    /// Approve Permission
+    ///
+    /// Approve it, signed by your device: its machine's node is sent `permission.add` with the signature,
+    /// checks it against the devices pinned there, and adds the rule. Owners only, through a device's app;
+    /// audited. 409 once it isn't open, or while the machine's node isn't on the stream taking it.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/permissions/{perm}/approve`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/permissions/{perm}/approve/post(approvePermission)`.
+    func approvePermission(_ input: Operations.ApprovePermission.Input) async throws -> Operations.ApprovePermission.Output
+    /// Decline Permission
+    ///
+    /// Not now: it's declined, and your reply in the thread tells whoever asked. Owners only, unsigned;
+    /// audited. 409 once it isn't open.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/permissions/{perm}/decline`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/permissions/{perm}/decline/post(declinePermission)`.
+    func declinePermission(_ input: Operations.DeclinePermission.Input) async throws -> Operations.DeclinePermission.Output
     /// Get Post
     ///
     /// One post by its id, with its thread (a permalink, or a reply's number).
@@ -2618,6 +2709,39 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Get Layout
+    ///
+    /// Your layout in this workspace: which panes, where. The same on each of your devices.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/layout`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/layout/get(getLayout)`.
+    internal func getLayout(
+        path: Operations.GetLayout.Input.Path,
+        headers: Operations.GetLayout.Input.Headers = .init()
+    ) async throws -> Operations.GetLayout.Output {
+        try await getLayout(Operations.GetLayout.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Put Layout
+    ///
+    /// Save your layout, with the version you read (0 for none): 409 with the newer one when another of
+    /// your devices (or an agent of yours) saved since. Your other apps get `layout.updated`.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/layout`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/layout/put(putLayout)`.
+    internal func putLayout(
+        path: Operations.PutLayout.Input.Path,
+        headers: Operations.PutLayout.Input.Headers = .init(),
+        body: Operations.PutLayout.Input.Body
+    ) async throws -> Operations.PutLayout.Output {
+        try await putLayout(Operations.PutLayout.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// List Machines
     ///
     /// The workspace's machines that sent a key for secrets: approved, waiting, or with a new key to approve.
@@ -2649,6 +2773,24 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// List Permissions
+    ///
+    /// The rules in a machine's ~/.claude/settings.json: its node reads the five lists now (never anything
+    /// else in the file). Anyone in the workspace but guests, people and agents alike, as MCP's
+    /// list_permissions (James, thread 4841 [5142]: see what's there before asking); not nodes. 409 while its
+    /// node isn't on the stream taking it.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/machines/{machine}/permissions`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/permissions/get(listPermissions)`.
+    internal func listPermissions(
+        path: Operations.ListPermissions.Input.Path,
+        headers: Operations.ListPermissions.Input.Headers = .init()
+    ) async throws -> Operations.ListPermissions.Output {
+        try await listPermissions(Operations.ListPermissions.Input(
+            path: path,
+            headers: headers
         ))
     }
     /// Reject Machine
@@ -2838,6 +2980,142 @@ extension APIProtocol {
         headers: Operations.DeleteNote.Input.Headers = .init()
     ) async throws -> Operations.DeleteNote.Output {
         try await deleteNote(Operations.DeleteNote.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// List Panes
+    ///
+    /// Your panes open now, oldest first.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/panes`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/panes/get(listPanes)`.
+    internal func listPanes(
+        path: Operations.ListPanes.Input.Path,
+        headers: Operations.ListPanes.Input.Headers = .init()
+    ) async throws -> Operations.ListPanes.Output {
+        try await listPanes(Operations.ListPanes.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Open Pane
+    ///
+    /// Open an extension's pane on a machine whose node runs it. Its frames then go on the stream with the
+    /// id this answers. `snapshot` is what it last showed you, so the app draws it at once while the node
+    /// sends the live content. With no node running the extension now: `away`, with that snapshot and no id
+    /// (409 when there's none either).
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/panes`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/panes/post(openPane)`.
+    internal func openPane(
+        path: Operations.OpenPane.Input.Path,
+        headers: Operations.OpenPane.Input.Headers = .init(),
+        body: Operations.OpenPane.Input.Body
+    ) async throws -> Operations.OpenPane.Output {
+        try await openPane(Operations.OpenPane.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Get Pane
+    ///
+    /// One of your panes, with what it last showed.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/panes/{pane}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/panes/{pane}/get(getPane)`.
+    internal func getPane(
+        path: Operations.GetPane.Input.Path,
+        headers: Operations.GetPane.Input.Headers = .init()
+    ) async throws -> Operations.GetPane.Output {
+        try await getPane(Operations.GetPane.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Close Pane
+    ///
+    /// Close one of your panes: its node and your apps are told (the same as `pane_ctl close` on the
+    /// stream).
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/panes/{pane}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/panes/{pane}/delete(closePane)`.
+    internal func closePane(
+        path: Operations.ClosePane.Input.Path,
+        headers: Operations.ClosePane.Input.Headers = .init()
+    ) async throws -> Operations.ClosePane.Output {
+        try await closePane(Operations.ClosePane.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Request Permission
+    ///
+    /// Ask for a permission rule in a machine's ~/.claude/settings.json: a card by you in the thread,
+    /// mentioning the workspace's owners. Nothing changes until one approves it. An agent's machine is where it
+    /// runs, unless it names one; a person names one. The same rule asked again while it's open is that
+    /// card (200).
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/permissions`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/permissions/post(requestPermission)`.
+    internal func requestPermission(
+        path: Operations.RequestPermission.Input.Path,
+        headers: Operations.RequestPermission.Input.Headers = .init(),
+        body: Operations.RequestPermission.Input.Body
+    ) async throws -> Operations.RequestPermission.Output {
+        try await requestPermission(Operations.RequestPermission.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Get Permission
+    ///
+    /// A permission request as it is now (the same as its card's `permission`).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/permissions/{perm}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/permissions/{perm}/get(getPermission)`.
+    internal func getPermission(
+        path: Operations.GetPermission.Input.Path,
+        headers: Operations.GetPermission.Input.Headers = .init()
+    ) async throws -> Operations.GetPermission.Output {
+        try await getPermission(Operations.GetPermission.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Approve Permission
+    ///
+    /// Approve it, signed by your device: its machine's node is sent `permission.add` with the signature,
+    /// checks it against the devices pinned there, and adds the rule. Owners only, through a device's app;
+    /// audited. 409 once it isn't open, or while the machine's node isn't on the stream taking it.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/permissions/{perm}/approve`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/permissions/{perm}/approve/post(approvePermission)`.
+    internal func approvePermission(
+        path: Operations.ApprovePermission.Input.Path,
+        headers: Operations.ApprovePermission.Input.Headers = .init(),
+        body: Operations.ApprovePermission.Input.Body
+    ) async throws -> Operations.ApprovePermission.Output {
+        try await approvePermission(Operations.ApprovePermission.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Decline Permission
+    ///
+    /// Not now: it's declined, and your reply in the thread tells whoever asked. Owners only, unsigned;
+    /// audited. 409 once it isn't open.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/permissions/{perm}/decline`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/permissions/{perm}/decline/post(declinePermission)`.
+    internal func declinePermission(
+        path: Operations.DeclinePermission.Input.Path,
+        headers: Operations.DeclinePermission.Input.Headers = .init()
+    ) async throws -> Operations.DeclinePermission.Output {
+        try await declinePermission(Operations.DeclinePermission.Input(
             path: path,
             headers: headers
         ))

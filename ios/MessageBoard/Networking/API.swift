@@ -579,6 +579,34 @@ struct API {
         return try JSONDecoder().decode([TelemetryEvent].self, from: data)
     }
 
+    // MARK: panes (docs/dev/panes.md, MB-342)
+    // Plain requests: a pane's content and a layout's panes are the node's and the person's shapes,
+    // which the app reads as they come (Panes/), whatever core's spec types them as.
+
+    /// Opens one of an extension's panes (POST …/panes): its id, or its snapshot if its node is away.
+    func openPane(_ r: PaneRequest) async throws -> PaneOpened {
+        let body = try JSONSerialization.data(withJSONObject: r.body)
+        return try JSONDecoder().decode(PaneOpened.self, from: try await fetch(request("POST", "/v1/workspaces/\(try await ws())/panes", body: body)))
+    }
+
+    /// Closes a pane (its node hears `close`). One already gone is fine.
+    func closePane(_ id: String) async throws {
+        do { _ = try await fetch(request("DELETE", "/v1/workspaces/\(try await ws())/panes/\(id)")) }
+        catch APIError.http(404, _) { return }
+    }
+
+    /// Your layout, as core keeps it (version 0 and one empty window when there's none yet).
+    func paneLayout() async throws -> PaneLayout {
+        try JSONDecoder().decode(PaneLayout.self, from: try await fetch(request("GET", "/v1/workspaces/\(try await ws())/layout")))
+    }
+
+    /// Saves your layout with the version it was made on, and answers with core's (its new version).
+    /// 409: another device or an agent saved first.
+    func savePaneLayout(_ layout: PaneLayout) async throws -> PaneLayout {
+        let body = try JSONEncoder().encode(layout)
+        return try JSONDecoder().decode(PaneLayout.self, from: try await fetch(request("PUT", "/v1/workspaces/\(try await ws())/layout", body: body)))
+    }
+
     /// Starts signing in to an extension (Settings › Extensions' Sign In): core picks the machine
     /// unless one is given; `url` is the page to open once the node has made it.
     func startSignIn(_ ext: String, machine: String? = nil) async throws -> Components.Schemas.ExtensionSignInOut {

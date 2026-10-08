@@ -1498,10 +1498,18 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/job`.
             internal var job: Components.Schemas.JobOut?
+            /// layout.updated (yours): your layout as it is now
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/layout`.
+            internal var layout: Components.Schemas.LayoutOut?
             /// item.moved: the move
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/move`.
             internal var move: Components.Schemas.MoveOut?
+            /// permission.updated: the request as it is now (also in `post`)
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/permission`.
+            internal var permission: Components.Schemas.Permission?
             /// - Remark: Generated from `#/components/schemas/EventOut/post`.
             internal var post: Components.Schemas.PostOut?
             /// the post it's about (thread.read: none)
@@ -1530,7 +1538,7 @@ extension Components {
             internal var status: [Components.Schemas.StatusLineOut]?
             /// - Remark: Generated from `#/components/schemas/EventOut/thread`.
             internal var thread: Swift.String?
-            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone)
+            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (yours: your panes' layout, saved from another device or by an agent of yours)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/type`.
             internal var _type: Swift.String
@@ -1550,7 +1558,9 @@ extension Components {
             ///   - cursor: pass back as `after` to continue from here
             ///   - item: item.created / item.updated / item.moved: the item as it is now
             ///   - job: job.updated: the job as it is now
+            ///   - layout: layout.updated (yours): your layout as it is now
             ///   - move: item.moved: the move
+            ///   - permission: permission.updated: the request as it is now (also in `post`)
             ///   - post:
             ///   - postId: the post it's about (thread.read: none)
             ///   - present: thread.present: who's in the thread now
@@ -1559,7 +1569,7 @@ extension Components {
             ///   - run: run.updated: the run as it is now
             ///   - status: thread.status: what's going on in the thread now
             ///   - thread:
-            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone)
+            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (yours: your panes' layout, saved from another device or by an agent of yours)
             ///   - work: work.updated: that agent at work now, as GET …/at-work shows it (empty: it's stopped)
             ///   - workspace:
             internal init(
@@ -1570,7 +1580,9 @@ extension Components {
                 cursor: Swift.String,
                 item: Components.Schemas.ItemOut? = nil,
                 job: Components.Schemas.JobOut? = nil,
+                layout: Components.Schemas.LayoutOut? = nil,
                 move: Components.Schemas.MoveOut? = nil,
+                permission: Components.Schemas.Permission? = nil,
                 post: Components.Schemas.PostOut? = nil,
                 postId: Swift.String? = nil,
                 present: [Components.Schemas.PresentOut]? = nil,
@@ -1590,7 +1602,9 @@ extension Components {
                 self.cursor = cursor
                 self.item = item
                 self.job = job
+                self.layout = layout
                 self.move = move
+                self.permission = permission
                 self.post = post
                 self.postId = postId
                 self.present = present
@@ -1611,7 +1625,9 @@ extension Components {
                 case cursor
                 case item
                 case job
+                case layout
                 case move
+                case permission
                 case post
                 case postId = "post_id"
                 case present
@@ -3956,6 +3972,116 @@ extension Components {
                 case panels
             }
         }
+        /// - Remark: Generated from `#/components/schemas/LayoutIn`.
+        internal struct LayoutIn: Codable, Hashable, Sendable {
+            /// the version you read (0 when there was none): a newer one is a 409
+            ///
+            /// - Remark: Generated from `#/components/schemas/LayoutIn/version`.
+            internal var version: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/LayoutIn/WindowsPayload`.
+            internal struct WindowsPayloadPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `WindowsPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// windows, each `{tabs: [{title, root}], tab}` (`tab`: the one in front); a root is splits (`split`: h | v, `ratio`, `children`) and panes (`pane`: how to open it, never its id). A pane's address is w1:t2:p3
+            ///
+            /// - Remark: Generated from `#/components/schemas/LayoutIn/windows`.
+            internal typealias WindowsPayload = [Components.Schemas.LayoutIn.WindowsPayloadPayload]
+            /// windows, each `{tabs: [{title, root}], tab}` (`tab`: the one in front); a root is splits (`split`: h | v, `ratio`, `children`) and panes (`pane`: how to open it, never its id). A pane's address is w1:t2:p3
+            ///
+            /// - Remark: Generated from `#/components/schemas/LayoutIn/windows`.
+            internal var windows: Components.Schemas.LayoutIn.WindowsPayload
+            /// Creates a new `LayoutIn`.
+            ///
+            /// - Parameters:
+            ///   - version: the version you read (0 when there was none): a newer one is a 409
+            ///   - windows: windows, each `{tabs: [{title, root}], tab}` (`tab`: the one in front); a root is splits (`split`: h | v, `ratio`, `children`) and panes (`pane`: how to open it, never its id). A pane's address is w1:t2:p3
+            internal init(
+                version: Swift.Int,
+                windows: Components.Schemas.LayoutIn.WindowsPayload
+            ) {
+                self.version = version
+                self.windows = windows
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case version
+                case windows
+            }
+        }
+        /// A person's layout in a workspace: the same on each of their devices (docs/dev/panes.md).
+        ///
+        /// - Remark: Generated from `#/components/schemas/LayoutOut`.
+        internal struct LayoutOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/LayoutOut/updated_at`.
+            internal var updatedAt: Swift.String?
+            /// who saved it last (a handle: you, or an agent of yours)
+            ///
+            /// - Remark: Generated from `#/components/schemas/LayoutOut/updated_by`.
+            internal var updatedBy: Swift.String?
+            /// 0: none saved yet
+            ///
+            /// - Remark: Generated from `#/components/schemas/LayoutOut/version`.
+            internal var version: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/LayoutOut/WindowsPayload`.
+            internal struct WindowsPayloadPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `WindowsPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/LayoutOut/windows`.
+            internal typealias WindowsPayload = [Components.Schemas.LayoutOut.WindowsPayloadPayload]
+            /// - Remark: Generated from `#/components/schemas/LayoutOut/windows`.
+            internal var windows: Components.Schemas.LayoutOut.WindowsPayload?
+            /// Creates a new `LayoutOut`.
+            ///
+            /// - Parameters:
+            ///   - updatedAt:
+            ///   - updatedBy: who saved it last (a handle: you, or an agent of yours)
+            ///   - version: 0: none saved yet
+            ///   - windows:
+            internal init(
+                updatedAt: Swift.String? = nil,
+                updatedBy: Swift.String? = nil,
+                version: Swift.Int,
+                windows: Components.Schemas.LayoutOut.WindowsPayload? = nil
+            ) {
+                self.updatedAt = updatedAt
+                self.updatedBy = updatedBy
+                self.version = version
+                self.windows = windows
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case updatedAt = "updated_at"
+                case updatedBy = "updated_by"
+                case version
+                case windows
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/LinkOut`.
         internal struct LinkOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/LinkOut/label`.
@@ -5132,6 +5258,209 @@ extension Components {
                 case name
             }
         }
+        /// Open an extension's pane (docs/dev/panes.md): what it is, and what the person is looking at.
+        ///
+        /// - Remark: Generated from `#/components/schemas/NewPane`.
+        internal struct NewPane: Codable, Hashable, Sendable {
+            /// what the person is looking at, ids only: thread, item, agent, post, file
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewPane/context`.
+            internal struct ContextPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `ContextPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// what the person is looking at, ids only: thread, item, agent, post, file
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewPane/context`.
+            internal var context: Components.Schemas.NewPane.ContextPayload?
+            /// - Remark: Generated from `#/components/schemas/NewPane/extension`.
+            internal var _extension: Swift.String
+            /// default: a machine whose node runs the extension
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewPane/machine`.
+            internal var machine: Swift.String?
+            /// which of the extension's [[panes]]
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewPane/open`.
+            internal var open: Swift.String
+            /// what to show, as the extension takes it (at most 4 KiB)
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewPane/target`.
+            internal struct TargetPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `TargetPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// what to show, as the extension takes it (at most 4 KiB)
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewPane/target`.
+            internal var target: Components.Schemas.NewPane.TargetPayload?
+            /// Creates a new `NewPane`.
+            ///
+            /// - Parameters:
+            ///   - context: what the person is looking at, ids only: thread, item, agent, post, file
+            ///   - _extension:
+            ///   - machine: default: a machine whose node runs the extension
+            ///   - open: which of the extension's [[panes]]
+            ///   - target: what to show, as the extension takes it (at most 4 KiB)
+            internal init(
+                context: Components.Schemas.NewPane.ContextPayload? = nil,
+                _extension: Swift.String,
+                machine: Swift.String? = nil,
+                open: Swift.String,
+                target: Components.Schemas.NewPane.TargetPayload? = nil
+            ) {
+                self.context = context
+                self._extension = _extension
+                self.machine = machine
+                self.open = open
+                self.target = target
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case context
+                case _extension = "extension"
+                case machine
+                case open
+                case target
+            }
+        }
+        /// A permission rule for a machine's ~/.claude/settings.json: a card in the thread for its owners.
+        ///
+        /// - Remark: Generated from `#/components/schemas/NewPermission`.
+        internal struct NewPermission: Codable, Hashable, Sendable {
+            /// which list in the settings file, by its full name
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewPermission/list`.
+            internal enum ListPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case permissions_allow = "permissions.allow"
+                case permissions_ask = "permissions.ask"
+                case permissions_deny = "permissions.deny"
+                case autoMode_allow = "autoMode.allow"
+                case autoMode_environment = "autoMode.environment"
+            }
+            /// which list in the settings file, by its full name
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewPermission/list`.
+            internal var list: Components.Schemas.NewPermission.ListPayload
+            /// whose settings: default, where the agent asking runs (a person names one)
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewPermission/machine`.
+            internal var machine: Swift.String?
+            /// a Claude Code permission rule; an autoMode list's in words
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewPermission/rule`.
+            internal var rule: Swift.String
+            /// the thread the card goes in: its number, or thr_…
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewPermission/thread`.
+            internal struct ThreadPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/NewPermission/thread/value1`.
+                internal var value1: Swift.Int?
+                /// - Remark: Generated from `#/components/schemas/NewPermission/thread/value2`.
+                internal var value2: Swift.String?
+                /// Creates a new `ThreadPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: Swift.Int? = nil,
+                    value2: Swift.String? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1,
+                        self.value2
+                    ])
+                }
+            }
+            /// the thread the card goes in: its number, or thr_…
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewPermission/thread`.
+            internal var thread: Components.Schemas.NewPermission.ThreadPayload
+            /// what it's for, in a line
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewPermission/why`.
+            internal var why: Swift.String
+            /// Creates a new `NewPermission`.
+            ///
+            /// - Parameters:
+            ///   - list: which list in the settings file, by its full name
+            ///   - machine: whose settings: default, where the agent asking runs (a person names one)
+            ///   - rule: a Claude Code permission rule; an autoMode list's in words
+            ///   - thread: the thread the card goes in: its number, or thr_…
+            ///   - why: what it's for, in a line
+            internal init(
+                list: Components.Schemas.NewPermission.ListPayload,
+                machine: Swift.String? = nil,
+                rule: Swift.String,
+                thread: Components.Schemas.NewPermission.ThreadPayload,
+                why: Swift.String
+            ) {
+                self.list = list
+                self.machine = machine
+                self.rule = rule
+                self.thread = thread
+                self.why = why
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case list
+                case machine
+                case rule
+                case thread
+                case why
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/NewPost`.
         internal struct NewPost: Codable, Hashable, Sendable {
             /// files to attach (ids from POST …/files), in order
@@ -6281,6 +6610,351 @@ extension Components {
                 case link
             }
         }
+        /// A pane: its frames go on the stream as `pane` and `pane_ctl` with this id (docs/dev/panes.md).
+        /// `away`: no node runs its extension now, so there's no id, only what it last showed.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneOut`.
+        internal struct PaneOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneOut/close_reason`.
+            internal var closeReason: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneOut/closed_at`.
+            internal var closedAt: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneOut/extension`.
+            internal var _extension: Swift.String
+            /// blocks | board | page, once the node has said
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneOut/format`.
+            internal var format: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneOut/id`.
+            internal var id: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneOut/machine`.
+            internal var machine: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneOut/open`.
+            internal var open: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PaneOut/opened_at`.
+            internal var openedAt: Swift.String?
+            /// the agent that opened it for you (its handle)
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneOut/opened_by`.
+            internal var openedBy: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneOut/snapshot`.
+            internal var snapshot: Components.Schemas.PaneSnapshot?
+            /// - Remark: Generated from `#/components/schemas/PaneOut/state`.
+            internal enum StatePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case opening = "opening"
+                case open = "open"
+                case away = "away"
+                case closed = "closed"
+            }
+            /// - Remark: Generated from `#/components/schemas/PaneOut/state`.
+            internal var state: Components.Schemas.PaneOut.StatePayload
+            /// - Remark: Generated from `#/components/schemas/PaneOut/title`.
+            internal var title: Swift.String?
+            /// Creates a new `PaneOut`.
+            ///
+            /// - Parameters:
+            ///   - closeReason:
+            ///   - closedAt:
+            ///   - _extension:
+            ///   - format: blocks | board | page, once the node has said
+            ///   - id:
+            ///   - machine:
+            ///   - open:
+            ///   - openedAt:
+            ///   - openedBy: the agent that opened it for you (its handle)
+            ///   - snapshot:
+            ///   - state:
+            ///   - title:
+            internal init(
+                closeReason: Swift.String? = nil,
+                closedAt: Swift.String? = nil,
+                _extension: Swift.String,
+                format: Swift.String? = nil,
+                id: Swift.String? = nil,
+                machine: Swift.String? = nil,
+                open: Swift.String,
+                openedAt: Swift.String? = nil,
+                openedBy: Swift.String? = nil,
+                snapshot: Components.Schemas.PaneSnapshot? = nil,
+                state: Components.Schemas.PaneOut.StatePayload,
+                title: Swift.String? = nil
+            ) {
+                self.closeReason = closeReason
+                self.closedAt = closedAt
+                self._extension = _extension
+                self.format = format
+                self.id = id
+                self.machine = machine
+                self.open = open
+                self.openedAt = openedAt
+                self.openedBy = openedBy
+                self.snapshot = snapshot
+                self.state = state
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case closeReason = "close_reason"
+                case closedAt = "closed_at"
+                case _extension = "extension"
+                case format
+                case id
+                case machine
+                case open
+                case openedAt = "opened_at"
+                case openedBy = "opened_by"
+                case snapshot
+                case state
+                case title
+            }
+        }
+        /// What a blocks or board pane last showed, kept by core: drawn at once while the node sends the live
+        /// content, and shown, greyed, while its node is away.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneSnapshot`.
+        internal struct PaneSnapshot: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneSnapshot/as_of`.
+            internal var asOf: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PaneSnapshot/blocks`.
+            internal struct BlocksPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `BlocksPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/PaneSnapshot/blocks`.
+            internal var blocks: Components.Schemas.PaneSnapshot.BlocksPayload?
+            /// - Remark: Generated from `#/components/schemas/PaneSnapshot/board`.
+            internal struct BoardPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `BoardPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/PaneSnapshot/board`.
+            internal var board: Components.Schemas.PaneSnapshot.BoardPayload?
+            /// - Remark: Generated from `#/components/schemas/PaneSnapshot/format`.
+            internal var format: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PaneSnapshot/title`.
+            internal var title: Swift.String?
+            /// Creates a new `PaneSnapshot`.
+            ///
+            /// - Parameters:
+            ///   - asOf:
+            ///   - blocks:
+            ///   - board:
+            ///   - format:
+            ///   - title:
+            internal init(
+                asOf: Swift.String,
+                blocks: Components.Schemas.PaneSnapshot.BlocksPayload? = nil,
+                board: Components.Schemas.PaneSnapshot.BoardPayload? = nil,
+                format: Swift.String,
+                title: Swift.String? = nil
+            ) {
+                self.asOf = asOf
+                self.blocks = blocks
+                self.board = board
+                self.format = format
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case asOf = "as_of"
+                case blocks
+                case board
+                case format
+                case title
+            }
+        }
+        /// A permission rule asked for in a machine's ~/.claude/settings.json (permissions.py,
+        /// docs/dev/permissions.md; MB-335): an owner approves it signed by their device (POST
+        /// …/permissions/{id}/approve), and the machine's node adds it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/Permission`.
+        internal struct Permission: Codable, Hashable, Sendable {
+            /// who asked (handle)
+            ///
+            /// - Remark: Generated from `#/components/schemas/Permission/asked_by`.
+            internal var askedBy: Swift.String?
+            /// who approved or declined it (handle)
+            ///
+            /// - Remark: Generated from `#/components/schemas/Permission/decided_by`.
+            internal var decidedBy: Swift.String?
+            /// the device that signed the approval (its fingerprint)
+            ///
+            /// - Remark: Generated from `#/components/schemas/Permission/device`.
+            internal var device: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/Permission/file`.
+            internal var file: Swift.String
+            /// a signed approval names it as `request`
+            ///
+            /// - Remark: Generated from `#/components/schemas/Permission/id`.
+            internal var id: Swift.String
+            /// permissions.allow | permissions.ask | permissions.deny | autoMode.allow | autoMode.environment
+            ///
+            /// - Remark: Generated from `#/components/schemas/Permission/list`.
+            internal var list: Swift.String
+            /// whose settings file: a signed approval names it
+            ///
+            /// - Remark: Generated from `#/components/schemas/Permission/machine`.
+            internal var machine: Swift.String
+            /// what the node said: added, or why it couldn't
+            ///
+            /// - Remark: Generated from `#/components/schemas/Permission/result`.
+            internal var result: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/Permission/rule`.
+            internal var rule: Swift.String
+            /// open | approved (its node is adding it) | added | failed | declined
+            ///
+            /// - Remark: Generated from `#/components/schemas/Permission/state`.
+            internal var state: Swift.String
+            /// - Remark: Generated from `#/components/schemas/Permission/why`.
+            internal var why: Swift.String
+            /// Creates a new `Permission`.
+            ///
+            /// - Parameters:
+            ///   - askedBy: who asked (handle)
+            ///   - decidedBy: who approved or declined it (handle)
+            ///   - device: the device that signed the approval (its fingerprint)
+            ///   - file:
+            ///   - id: a signed approval names it as `request`
+            ///   - list: permissions.allow | permissions.ask | permissions.deny | autoMode.allow | autoMode.environment
+            ///   - machine: whose settings file: a signed approval names it
+            ///   - result: what the node said: added, or why it couldn't
+            ///   - rule:
+            ///   - state: open | approved (its node is adding it) | added | failed | declined
+            ///   - why:
+            internal init(
+                askedBy: Swift.String? = nil,
+                decidedBy: Swift.String? = nil,
+                device: Swift.String? = nil,
+                file: Swift.String,
+                id: Swift.String,
+                list: Swift.String,
+                machine: Swift.String,
+                result: Swift.String? = nil,
+                rule: Swift.String,
+                state: Swift.String,
+                why: Swift.String
+            ) {
+                self.askedBy = askedBy
+                self.decidedBy = decidedBy
+                self.device = device
+                self.file = file
+                self.id = id
+                self.list = list
+                self.machine = machine
+                self.result = result
+                self.rule = rule
+                self.state = state
+                self.why = why
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case askedBy = "asked_by"
+                case decidedBy = "decided_by"
+                case device
+                case file
+                case id
+                case list
+                case machine
+                case result
+                case rule
+                case state
+                case why
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PermissionApproval`.
+        internal struct PermissionApproval: Codable, Hashable, Sendable {
+            /// op "permission.add", request, rule, list, machine and file, as on the card
+            ///
+            /// - Remark: Generated from `#/components/schemas/PermissionApproval/signed`.
+            internal var signed: Components.Schemas.Signed
+            /// Creates a new `PermissionApproval`.
+            ///
+            /// - Parameters:
+            ///   - signed: op "permission.add", request, rule, list, machine and file, as on the card
+            internal init(signed: Components.Schemas.Signed) {
+                self.signed = signed
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case signed
+            }
+        }
+        /// The rules in a machine's ~/.claude/settings.json, as its node read them just now: only these five
+        /// lists, never anything else in the file.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PermissionLists`.
+        internal struct PermissionLists: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PermissionLists/file`.
+            internal var file: Swift.String
+            /// permissions.allow, permissions.ask, permissions.deny, autoMode.allow and autoMode.environment: always all five
+            ///
+            /// - Remark: Generated from `#/components/schemas/PermissionLists/lists`.
+            internal struct ListsPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: [String: [Swift.String]]
+                /// Creates a new `ListsPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: [String: [Swift.String]] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// permissions.allow, permissions.ask, permissions.deny, autoMode.allow and autoMode.environment: always all five
+            ///
+            /// - Remark: Generated from `#/components/schemas/PermissionLists/lists`.
+            internal var lists: Components.Schemas.PermissionLists.ListsPayload
+            /// - Remark: Generated from `#/components/schemas/PermissionLists/machine`.
+            internal var machine: Swift.String
+            /// Creates a new `PermissionLists`.
+            ///
+            /// - Parameters:
+            ///   - file:
+            ///   - lists: permissions.allow, permissions.ask, permissions.deny, autoMode.allow and autoMode.environment: always all five
+            ///   - machine:
+            internal init(
+                file: Swift.String,
+                lists: Components.Schemas.PermissionLists.ListsPayload,
+                machine: Swift.String
+            ) {
+                self.file = file
+                self.lists = lists
+                self.machine = machine
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case file
+                case lists
+                case machine
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/PinOut`.
         internal struct PinOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/PinOut/pinned_at`.
@@ -6449,6 +7123,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/mentions`.
             internal var mentions: [Swift.String]?
+            /// a permission rule asked for in a machine's settings (kind permission): the apps draw it as a card an owner approves, signed
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/permission`.
+            internal var permission: Components.Schemas.Permission?
             /// a question an agent's session is waiting on (kind question): the apps draw it as a card with its options
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/question`.
@@ -6502,6 +7180,7 @@ extension Components {
             ///   - kind: message | chart | … (the apps draw a chart from `chart`)
             ///   - machine: the computer an agent posted from
             ///   - mentions: who it @mentions (handles)
+            ///   - permission: a permission rule asked for in a machine's settings (kind permission): the apps draw it as a card an owner approves, signed
             ///   - question: a question an agent's session is waiting on (kind question): the apps draw it as a card with its options
             ///   - reactions: in the order they were first added
             ///   - secretRequest: an agent asking for a secret (request_secret): {name, why, by, status: open | stored, stored_by}; the apps draw it as a card with Add it
@@ -6522,6 +7201,7 @@ extension Components {
                 kind: Swift.String? = nil,
                 machine: Swift.String? = nil,
                 mentions: [Swift.String]? = nil,
+                permission: Components.Schemas.Permission? = nil,
                 question: Components.Schemas.QuestionOut? = nil,
                 reactions: [Components.Schemas.ReactionOut]? = nil,
                 secretRequest: Components.Schemas.PostOut.SecretRequestPayload? = nil,
@@ -6542,6 +7222,7 @@ extension Components {
                 self.kind = kind
                 self.machine = machine
                 self.mentions = mentions
+                self.permission = permission
                 self.question = question
                 self.reactions = reactions
                 self.secretRequest = secretRequest
@@ -6563,6 +7244,7 @@ extension Components {
                 case kind
                 case machine
                 case mentions
+                case permission
                 case question
                 case reactions
                 case secretRequest = "secret_request"

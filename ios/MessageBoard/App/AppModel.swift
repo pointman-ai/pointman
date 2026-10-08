@@ -119,6 +119,8 @@ final class AppModel {
     /// (James, 4841 [4843]: as many as you like). The phones have one, in its sheet.
     var terminals: [TerminalSession] = []
     var terminalShown = false
+    /// every pane open here, on one stream (Panes/PaneHub.swift); made for the board signed in to
+    @ObservationIgnored var paneHubFor: (token: String, hub: PaneHub)?
     /// a machine key the person is checking before anything is sealed to it (Support/TerminalSigning.swift)
     var keyCheck: MachineKeyCheck?
     private var following: URL?

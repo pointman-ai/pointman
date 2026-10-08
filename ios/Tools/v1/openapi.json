@@ -1124,9 +1124,17 @@
       "$ref": "#/components/schemas/JobOut",
       "description": "job.updated: the job as it is now"
      },
+     "layout": {
+      "$ref": "#/components/schemas/LayoutOut",
+      "description": "layout.updated (yours): your layout as it is now"
+     },
      "move": {
       "$ref": "#/components/schemas/MoveOut",
       "description": "item.moved: the move"
+     },
+     "permission": {
+      "$ref": "#/components/schemas/Permission",
+      "description": "permission.updated: the request as it is now (also in `post`)"
      },
      "post": {
       "$ref": "#/components/schemas/PostOut"
@@ -1170,7 +1178,7 @@
       "type": "string"
      },
      "type": {
-      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone)",
+      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (yours: your panes' layout, saved from another device or by an agent of yours)",
       "examples": [
        "post.created"
       ],
@@ -2930,6 +2938,63 @@
     "title": "Layout",
     "type": "object"
    },
+   "LayoutIn": {
+    "properties": {
+     "version": {
+      "description": "the version you read (0 when there was none): a newer one is a 409",
+      "minimum": 0.0,
+      "title": "Version",
+      "type": "integer"
+     },
+     "windows": {
+      "description": "windows, each `{tabs: [{title, root}], tab}` (`tab`: the one in front); a root is splits (`split`: h | v, `ratio`, `children`) and panes (`pane`: how to open it, never its id). A pane's address is w1:t2:p3",
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Windows",
+      "type": "array"
+     }
+    },
+    "required": [
+     "version",
+     "windows"
+    ],
+    "title": "LayoutIn",
+    "type": "object"
+   },
+   "LayoutOut": {
+    "description": "A person's layout in a workspace: the same on each of their devices (docs/dev/panes.md).",
+    "properties": {
+     "updated_at": {
+      "title": "Updated At",
+      "type": "string"
+     },
+     "updated_by": {
+      "description": "who saved it last (a handle: you, or an agent of yours)",
+      "title": "Updated By",
+      "type": "string"
+     },
+     "version": {
+      "description": "0: none saved yet",
+      "title": "Version",
+      "type": "integer"
+     },
+     "windows": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Windows",
+      "type": "array"
+     }
+    },
+    "required": [
+     "version"
+    ],
+    "title": "LayoutOut",
+    "type": "object"
+   },
    "LinkOut": {
     "properties": {
      "label": {
@@ -3823,6 +3888,117 @@
     "title": "NewPairing",
     "type": "object"
    },
+   "NewPane": {
+    "description": "Open an extension's pane (docs/dev/panes.md): what it is, and what the person is looking at.",
+    "properties": {
+     "context": {
+      "additionalProperties": true,
+      "description": "what the person is looking at, ids only: thread, item, agent, post, file",
+      "title": "Context",
+      "type": "object"
+     },
+     "extension": {
+      "examples": [
+       "github"
+      ],
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+      "title": "Extension",
+      "type": "string"
+     },
+     "machine": {
+      "description": "default: a machine whose node runs the extension",
+      "maxLength": 64,
+      "title": "Machine",
+      "type": "string"
+     },
+     "open": {
+      "description": "which of the extension's [[panes]]",
+      "examples": [
+       "view"
+      ],
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+      "title": "Open",
+      "type": "string"
+     },
+     "target": {
+      "additionalProperties": true,
+      "description": "what to show, as the extension takes it (at most 4 KiB)",
+      "examples": [
+       {
+        "url": "https://github.com/pointman-ai/pointman/pull/42"
+       }
+      ],
+      "title": "Target",
+      "type": "object"
+     }
+    },
+    "required": [
+     "extension",
+     "open"
+    ],
+    "title": "NewPane",
+    "type": "object"
+   },
+   "NewPermission": {
+    "description": "A permission rule for a machine's ~/.claude/settings.json: a card in the thread for its owners.",
+    "properties": {
+     "list": {
+      "description": "which list in the settings file, by its full name",
+      "enum": [
+       "permissions.allow",
+       "permissions.ask",
+       "permissions.deny",
+       "autoMode.allow",
+       "autoMode.environment"
+      ],
+      "title": "List",
+      "type": "string"
+     },
+     "machine": {
+      "description": "whose settings: default, where the agent asking runs (a person names one)",
+      "maxLength": 64,
+      "title": "Machine",
+      "type": "string"
+     },
+     "rule": {
+      "description": "a Claude Code permission rule; an autoMode list's in words",
+      "examples": [
+       "Bash(gh pr merge:*)"
+      ],
+      "maxLength": 1000,
+      "minLength": 1,
+      "title": "Rule",
+      "type": "string"
+     },
+     "thread": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ],
+      "description": "the thread the card goes in: its number, or thr_\u2026",
+      "title": "Thread"
+     },
+     "why": {
+      "description": "what it's for, in a line",
+      "maxLength": 2000,
+      "minLength": 1,
+      "title": "Why",
+      "type": "string"
+     }
+    },
+    "required": [
+     "rule",
+     "list",
+     "why",
+     "thread"
+    ],
+    "title": "NewPermission",
+    "type": "object"
+   },
    "NewPost": {
     "properties": {
      "files": {
@@ -4714,6 +4890,236 @@
     "title": "PairingOut",
     "type": "object"
    },
+   "PaneOut": {
+    "description": "A pane: its frames go on the stream as `pane` and `pane_ctl` with this id (docs/dev/panes.md).\n`away`: no node runs its extension now, so there's no id, only what it last showed.",
+    "properties": {
+     "close_reason": {
+      "title": "Close Reason",
+      "type": "string"
+     },
+     "closed_at": {
+      "title": "Closed At",
+      "type": "string"
+     },
+     "extension": {
+      "title": "Extension",
+      "type": "string"
+     },
+     "format": {
+      "description": "blocks | board | page, once the node has said",
+      "title": "Format",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "pane_12"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "machine": {
+      "title": "Machine",
+      "type": "string"
+     },
+     "open": {
+      "title": "Open",
+      "type": "string"
+     },
+     "opened_at": {
+      "title": "Opened At",
+      "type": "string"
+     },
+     "opened_by": {
+      "description": "the agent that opened it for you (its handle)",
+      "title": "Opened By",
+      "type": "string"
+     },
+     "snapshot": {
+      "$ref": "#/components/schemas/PaneSnapshot"
+     },
+     "state": {
+      "enum": [
+       "opening",
+       "open",
+       "away",
+       "closed"
+      ],
+      "title": "State",
+      "type": "string"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "extension",
+     "open",
+     "state"
+    ],
+    "title": "PaneOut",
+    "type": "object"
+   },
+   "PaneSnapshot": {
+    "description": "What a blocks or board pane last showed, kept by core: drawn at once while the node sends the live\ncontent, and shown, greyed, while its node is away.",
+    "properties": {
+     "as_of": {
+      "title": "As Of",
+      "type": "string"
+     },
+     "blocks": {
+      "additionalProperties": true,
+      "title": "Blocks",
+      "type": "object"
+     },
+     "board": {
+      "additionalProperties": true,
+      "title": "Board",
+      "type": "object"
+     },
+     "format": {
+      "title": "Format",
+      "type": "string"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "format",
+     "as_of"
+    ],
+    "title": "PaneSnapshot",
+    "type": "object"
+   },
+   "Permission": {
+    "description": "A permission rule asked for in a machine's ~/.claude/settings.json (permissions.py,\ndocs/dev/permissions.md; MB-335): an owner approves it signed by their device (POST\n\u2026/permissions/{id}/approve), and the machine's node adds it.",
+    "properties": {
+     "asked_by": {
+      "description": "who asked (handle)",
+      "title": "Asked By",
+      "type": "string"
+     },
+     "decided_by": {
+      "description": "who approved or declined it (handle)",
+      "title": "Decided By",
+      "type": "string"
+     },
+     "device": {
+      "description": "the device that signed the approval (its fingerprint)",
+      "title": "Device",
+      "type": "string"
+     },
+     "file": {
+      "examples": [
+       "~/.claude/settings.json"
+      ],
+      "title": "File",
+      "type": "string"
+     },
+     "id": {
+      "description": "a signed approval names it as `request`",
+      "examples": [
+       "perm_12"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "list": {
+      "description": "permissions.allow | permissions.ask | permissions.deny | autoMode.allow | autoMode.environment",
+      "examples": [
+       "permissions.allow"
+      ],
+      "title": "List",
+      "type": "string"
+     },
+     "machine": {
+      "description": "whose settings file: a signed approval names it",
+      "title": "Machine",
+      "type": "string"
+     },
+     "result": {
+      "description": "what the node said: added, or why it couldn't",
+      "title": "Result",
+      "type": "string"
+     },
+     "rule": {
+      "examples": [
+       "Edit(//**/ios/MessageBoard/Support/DeviceKey.swift)"
+      ],
+      "title": "Rule",
+      "type": "string"
+     },
+     "state": {
+      "description": "open | approved (its node is adding it) | added | failed | declined",
+      "title": "State",
+      "type": "string"
+     },
+     "why": {
+      "title": "Why",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "rule",
+     "list",
+     "machine",
+     "file",
+     "why",
+     "state"
+    ],
+    "title": "Permission",
+    "type": "object"
+   },
+   "PermissionApproval": {
+    "properties": {
+     "signed": {
+      "$ref": "#/components/schemas/Signed",
+      "description": "op \"permission.add\", request, rule, list, machine and file, as on the card"
+     }
+    },
+    "required": [
+     "signed"
+    ],
+    "title": "PermissionApproval",
+    "type": "object"
+   },
+   "PermissionLists": {
+    "description": "The rules in a machine's ~/.claude/settings.json, as its node read them just now: only these five\nlists, never anything else in the file.",
+    "properties": {
+     "file": {
+      "examples": [
+       "~/.claude/settings.json"
+      ],
+      "title": "File",
+      "type": "string"
+     },
+     "lists": {
+      "additionalProperties": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "description": "permissions.allow, permissions.ask, permissions.deny, autoMode.allow and autoMode.environment: always all five",
+      "title": "Lists",
+      "type": "object"
+     },
+     "machine": {
+      "title": "Machine",
+      "type": "string"
+     }
+    },
+    "required": [
+     "machine",
+     "file",
+     "lists"
+    ],
+    "title": "PermissionLists",
+    "type": "object"
+   },
    "PinOut": {
     "properties": {
      "pinned_at": {
@@ -4839,6 +5245,10 @@
       },
       "title": "Mentions",
       "type": "array"
+     },
+     "permission": {
+      "$ref": "#/components/schemas/Permission",
+      "description": "a permission rule asked for in a machine's settings (kind permission): the apps draw it as a card an owner approves, signed"
      },
      "question": {
       "$ref": "#/components/schemas/QuestionOut",
@@ -12361,6 +12771,110 @@
     ]
    }
   },
+  "/workspaces/{ws}/layout": {
+   "get": {
+    "description": "Your layout in this workspace: which panes, where. The same on each of your devices.",
+    "operationId": "getLayout",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LayoutOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Layout",
+    "tags": [
+     "panes"
+    ]
+   },
+   "put": {
+    "description": "Save your layout, with the version you read (0 for none): 409 with the newer one when another of\nyour devices (or an agent of yours) saved since. Your other apps get `layout.updated`.",
+    "operationId": "putLayout",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/LayoutIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LayoutOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Put Layout",
+    "tags": [
+     "panes"
+    ]
+   }
+  },
   "/workspaces/{ws}/machines": {
    "get": {
     "description": "The workspace's machines that sent a key for secrets: approved, waiting, or with a new key to approve.",
@@ -12477,6 +12991,63 @@
     "summary": "Approve Machine",
     "tags": [
      "nodes"
+    ]
+   }
+  },
+  "/workspaces/{ws}/machines/{machine}/permissions": {
+   "get": {
+    "description": "The rules in a machine's ~/.claude/settings.json: its node reads the five lists now (never anything\nelse in the file). Anyone in the workspace but guests, people and agents alike, as MCP's\nlist_permissions (James, thread 4841 [5142]: see what's there before asking); not nodes. 409 while its\nnode isn't on the stream taking it.",
+    "operationId": "listPermissions",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "machine",
+      "required": true,
+      "schema": {
+       "title": "Machine",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PermissionLists"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Permissions",
+    "tags": [
+     "permissions"
     ]
    }
   },
@@ -13163,6 +13734,458 @@
     "summary": "Edit Note",
     "tags": [
      "files"
+    ]
+   }
+  },
+  "/workspaces/{ws}/panes": {
+   "get": {
+    "description": "Your panes open now, oldest first.",
+    "operationId": "listPanes",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/PaneOut"
+         },
+         "title": "Response Listpanes",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Panes",
+    "tags": [
+     "panes"
+    ]
+   },
+   "post": {
+    "description": "Open an extension's pane on a machine whose node runs it. Its frames then go on the stream with the\nid this answers. `snapshot` is what it last showed you, so the app draws it at once while the node\nsends the live content. With no node running the extension now: `away`, with that snapshot and no id\n(409 when there's none either).",
+    "operationId": "openPane",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewPane"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PaneOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Open Pane",
+    "tags": [
+     "panes"
+    ]
+   }
+  },
+  "/workspaces/{ws}/panes/{pane}": {
+   "delete": {
+    "description": "Close one of your panes: its node and your apps are told (the same as `pane_ctl close` on the\nstream).",
+    "operationId": "closePane",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "pane",
+      "required": true,
+      "schema": {
+       "title": "Pane",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Close Pane",
+    "tags": [
+     "panes"
+    ]
+   },
+   "get": {
+    "description": "One of your panes, with what it last showed.",
+    "operationId": "getPane",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "pane",
+      "required": true,
+      "schema": {
+       "title": "Pane",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PaneOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Pane",
+    "tags": [
+     "panes"
+    ]
+   }
+  },
+  "/workspaces/{ws}/permissions": {
+   "post": {
+    "description": "Ask for a permission rule in a machine's ~/.claude/settings.json: a card by you in the thread,\nmentioning the workspace's owners. Nothing changes until one approves it. An agent's machine is where it\nruns, unless it names one; a person names one. The same rule asked again while it's open is that\ncard (200).",
+    "operationId": "requestPermission",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewPermission"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Permission"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Request Permission",
+    "tags": [
+     "permissions"
+    ]
+   }
+  },
+  "/workspaces/{ws}/permissions/{perm}": {
+   "get": {
+    "description": "A permission request as it is now (the same as its card's `permission`).",
+    "operationId": "getPermission",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "perm",
+      "required": true,
+      "schema": {
+       "title": "Perm",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Permission"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Permission",
+    "tags": [
+     "permissions"
+    ]
+   }
+  },
+  "/workspaces/{ws}/permissions/{perm}/approve": {
+   "post": {
+    "description": "Approve it, signed by your device: its machine's node is sent `permission.add` with the signature,\nchecks it against the devices pinned there, and adds the rule. Owners only, through a device's app;\naudited. 409 once it isn't open, or while the machine's node isn't on the stream taking it.",
+    "operationId": "approvePermission",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "perm",
+      "required": true,
+      "schema": {
+       "title": "Perm",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PermissionApproval"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Permission"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Approve Permission",
+    "tags": [
+     "permissions"
+    ]
+   }
+  },
+  "/workspaces/{ws}/permissions/{perm}/decline": {
+   "post": {
+    "description": "Not now: it's declined, and your reply in the thread tells whoever asked. Owners only, unsigned;\naudited. 409 once it isn't open.",
+    "operationId": "declinePermission",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "perm",
+      "required": true,
+      "schema": {
+       "title": "Perm",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Permission"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Decline Permission",
+    "tags": [
+     "permissions"
     ]
    }
   },

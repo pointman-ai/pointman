@@ -1,4 +1,7 @@
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
 
 // All of an app's panes on one stream (docs/dev/panes.md, "Frames"): the hub opens each through core,
 // keeps them by the place they're shown in (a slot, which outlives a pane's id), and routes the stream's
@@ -199,5 +202,23 @@ final class PaneHub: PaneLink {
         } else {
             for pane in panes.values { pane.resend() }
         }
+    }
+}
+
+extension AppModel {
+    /// The panes' hub for the board signed in to: one stream for all of this app's panes, opened
+    /// through core. A new sign-in gets a new hub.
+    var paneHub: PaneHub? {
+        guard let api else { return nil }
+        if let kept = paneHubFor, kept.token == api.token { return kept.hub }
+        #if os(iOS)
+        let app = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+        #else
+        let app = "Mac"
+        #endif
+        let hub = PaneHub(connect: { try await StreamSocket.connect(api, app: app) },
+                          open: { try await api.openPane($0) })
+        paneHubFor = (api.token, hub)
+        return hub
     }
 }
