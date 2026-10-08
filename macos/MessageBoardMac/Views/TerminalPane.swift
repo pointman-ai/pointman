@@ -162,8 +162,10 @@ struct MacTerminalScreen: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(session: session) }
 
-    func makeNSView(context: Context) -> TerminalView {
-        let (tv, new) = MacTerminalViewCache.view(for: session.id) {
+    /// The kept SwiftTerm view in a host of its own: SwiftUI made a second one as a panel appeared and
+    /// dropped it, taking the view with it, and the panel's terminal was blank (MB-334; KeptViewHost).
+    func makeNSView(context: Context) -> KeptViewHost {
+        let (tv, _) = MacTerminalViewCache.view(for: session.id) {
             let tv = TerminalView(frame: .zero, font: .monospacedSystemFont(ofSize: fontSize, weight: .regular))
             tv.nativeBackgroundColor = Self.background
             tv.nativeForegroundColor = Self.foreground
@@ -171,15 +173,19 @@ struct MacTerminalScreen: NSViewRepresentable {
             tv.optionAsMetaKey = true
             return tv
         }
-        if !new { tv.removeFromSuperview() }
+        let host = KeptViewHost()
+        host.keep(tv)
         tv.terminalDelegate = context.coordinator
         context.coordinator.fontSize = tv.font.pointSize
+        context.coordinator.view = tv
         session.output = { [weak tv] data in tv?.feed(byteArray: ArraySlice(data)) }
         DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) }
-        return tv
+        return host
     }
 
-    func updateNSView(_ tv: TerminalView, context: Context) {
+    func updateNSView(_ host: KeptViewHost, context: Context) {
+        guard let tv = context.coordinator.view else { return }
+        host.keep(tv, force: false)
         if context.coordinator.fontSize != fontSize {
             context.coordinator.fontSize = fontSize
             tv.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
@@ -194,6 +200,8 @@ struct MacTerminalScreen: NSViewRepresentable {
     final class Coordinator: NSObject, TerminalViewDelegate {
         let session: TerminalSession
         var fontSize: CGFloat = 0
+        /// the kept SwiftTerm view this host shows
+        weak var view: TerminalView?
 
         init(session: TerminalSession) { self.session = session }
 

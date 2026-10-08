@@ -230,15 +230,48 @@ struct DocPageView: View {
     }
 }
 
-/// Holds the page's web view (WebPageModel's), so moving the page between views moves that one view.
-final class PageHost: NSView {
-    func show(_ web: WKWebView) {
-        guard web.superview !== self else { return }
-        for view in subviews { view.removeFromSuperview() }
-        web.frame = bounds
-        web.autoresizingMask = [.width, .height]
-        addSubview(web)
+/// Holds a view that outlives SwiftUI's hosts for it (a page's web view, a terminal), so moving it
+/// between views moves that one view. SwiftUI can make a second host for it and drop it again (a panel
+/// appearing, MB-334): the second took the view and went, and the host left on screen stayed empty, a
+/// blank terminal or page. So a host on screen takes the view back whenever it's elsewhere off screen,
+/// and a host leaving the window hands it to one still there.
+class KeptViewHost: NSView {
+    private weak var kept: NSView?
+    private static let hosts = NSHashTable<KeptViewHost>.weakObjects()
+
+    /// This host shows `view`: at once when SwiftUI has just made it (`force`), else once no host on
+    /// screen has it (an update, so two hosts on screen don't pass it back and forth).
+    func keep(_ view: NSView, force: Bool = true) {
+        kept = view
+        Self.hosts.add(self)
+        take(force: force || window == nil)
     }
+
+    private func take(force: Bool) {
+        guard let kept, kept.superview !== self else { return }
+        if !force, let other = kept.superview, other.window != nil { return }      // a host on screen has it
+        for view in subviews { view.removeFromSuperview() }
+        kept.frame = bounds
+        kept.autoresizingMask = [.width, .height]
+        addSubview(kept)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { take(force: false); return }
+        guard let kept, kept.superview === self else { return }                 // leaving: to a host still on screen
+        Self.hosts.allObjects.first { $0 !== self && $0.window != nil && $0.kept === kept }?.take(force: true)
+    }
+
+    override func layout() {
+        super.layout()
+        if window != nil { take(force: false) }
+    }
+}
+
+/// Holds the page's web view (WebPageModel's), so moving the page between views moves that one view.
+final class PageHost: KeptViewHost {
+    func show(_ web: WKWebView, force: Bool = true) { keep(web, force: force) }
 }
 
 struct DocWebView: NSViewRepresentable {
@@ -249,6 +282,7 @@ struct DocWebView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> PageHost {
         let host = PageHost()
+        context.coordinator.made = true
         updateNSView(host, context: context)
         return host
     }
@@ -259,13 +293,16 @@ struct DocWebView: NSViewRepresentable {
         web.navigationDelegate = context.coordinator
         web.uiDelegate = context.coordinator
         web.addToChat = addToChat
-        host.show(web)
+        host.show(web, force: context.coordinator.made)   // made just now: it takes the page; after, only if no one on screen has it
+        context.coordinator.made = false
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(page) }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         var page: WebPageModel
+        /// its host was just made (makeNSView): the next show takes the page
+        var made = false
         init(_ page: WebPageModel) { self.page = page }
         func webView(_ web: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { update(web, loading: true) }
         func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) { update(web, loading: false) }

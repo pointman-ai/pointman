@@ -94,3 +94,46 @@ final class CachedOpenTests: XCTestCase {
         XCTAssertFalse(times.isEmpty)
     }
 }
+
+/// MB-334: a panel that holds a kept AppKit view (a page's web view, a terminal) shows it. SwiftUI made a
+/// second host as the panel appeared and dropped it, and the view went with it: the panel was blank.
+@MainActor
+final class PanelPlacementTests: XCTestCase {
+    // its panels are saved under the tests' key: the window tests after it expect one panel
+    override func tearDown() { UserDefaults.standard.removeObject(forKey: Panels.key) }
+}
+
+extension PanelPlacementTests {
+    /// The real thing: a page panel beside a thread, and where its AppKit view ends up.
+    func testAPagePanelsViewIsInItsPanel() throws {
+        guard let a = FileManager.default.contents(atPath: "/tmp/loupe-649.json") else { throw XCTSkip("no thread cache") }
+        let detail = try JSONDecoder().decode(ThreadDetail.self, from: a)
+        UserDefaults.standard.removeObject(forKey: Panels.key)
+        let model = AppModel(api: API(baseURL: URL(string: "https://place-\(UUID().uuidString).example")!, token: "mb_test"))
+        model.threadCache[detail.thread.id] = detail
+        let nav = Navigator()
+        nav.sidebar = .channel(1)
+        let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 1000, height: 700), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.orderFront(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        let host = NSHostingView(rootView: NavigationStack { PanelsView() }.environment(model).environment(nav).frame(width: 1000, height: 700))
+        window.contentView = host
+        nav.show(thread: detail.thread.id)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        nav.panels.openPage(URL(string: "data:text/html,<body style='background:red'>page</body>")!, from: detail.thread.id)
+        RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+        func find(_ v: NSView) -> [NSView] { (v is PageHost ? [v] : []) + v.subviews.flatMap(find) }
+        let hosts = find(host)
+        print("PAGE panels: \(nav.panels.count), hosts: \(hosts.count), frames: \(PanelKeys.frames.values.map { NSStringFromRect($0) })")
+        for h in hosts {
+            var r = h.convert(h.bounds, to: host)
+            if !host.isFlipped { r.origin.y = host.bounds.height - r.maxY }
+            var masked: [String] = []
+            var v: NSView? = h
+            while let x = v { if x.layer?.mask != nil { masked.append(String(describing: type(of: x))) }; v = x.superview }
+            print("PAGE host at \(NSStringFromRect(r)), visible \(NSStringFromRect(h.visibleRect)), hidden \(h.isHiddenOrHasHiddenAncestor), subviews \(h.subviews.count), masks on \(masked)")
+        }
+        XCTAssertEqual(hosts.count, 1)
+        XCTAssertEqual(hosts.first?.subviews.count, 1, "the page's web view is in the panel's host")
+    }
+}
