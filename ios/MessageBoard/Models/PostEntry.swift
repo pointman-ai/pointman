@@ -39,8 +39,10 @@ struct PostEntry: Identifiable {
                 message: m,
                 newDay: prev.map { !Calendar.current.isDate($0.date, inSameDayAs: m.date) } ?? false,
                 firstUnread: m.id == firstUnread,
-                showHeader: prev.map { m.id == firstUnread || $0.author?.id != m.author?.id || m.createdAt - $0.createdAt > 300 }
-                    ?? true)
+                // a spawn card is its own line, with no header; the post after one has its header back
+                showHeader: m.spawn == nil && (prev.map {
+                    m.id == firstUnread || $0.author?.id != m.author?.id || m.createdAt - $0.createdAt > 300 || $0.spawn != nil
+                } ?? true))
         }
     }
 }

@@ -982,6 +982,13 @@ struct OpenTerminalRow: View {
         }
     }
 
+    /// The folder a machine's terminal last opened in ("" for home), for a number key in the Mac's
+    /// terminal panel (MB-302) to open it there without the row.
+    static func savedFolder(_ machine: String) -> String {
+        let json = UserDefaults.standard.string(forKey: "terminalFolders") ?? "{}"
+        return ((try? JSONDecoder().decode([String: String].self, from: Data(json.utf8))) ?? [:])[machine] ?? ""
+    }
+
     private var saved: [String: String] {
         (try? JSONDecoder().decode([String: String].self, from: Data(folders.utf8))) ?? [:]
     }

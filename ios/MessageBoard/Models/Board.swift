@@ -323,6 +323,9 @@ struct BoardCommand: Codable, Hashable, Identifiable {
     struct Verb: Codable, Hashable {
         let name: String
         let summary: String?
+        /// the extension's credentials form this verb opens in the apps, never posted (`/rota add`;
+        /// patchbay's bf5ddaa, James 1018 [4459]: the command is the extension's, not the apps')
+        var form: String? = nil
     }
     struct ChoicesBy: Codable, Hashable {
         let arg: String

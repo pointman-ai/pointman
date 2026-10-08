@@ -525,9 +525,10 @@ private struct SecretCommands: ViewModifier {
                     text = ""
                     draft = SecretDraft(name: found.name, value: found.value ?? "")
                     draft?.thread = thread
-                } else if let form = ExtensionForms.ready(now, forms: model.extensionForms) {
+                } else if let form = ExtensionForms.ready(now, forms: model.extensionForms, commands: model.boardCommands) {
                     text = ""
                     draft = SecretDraft(form: form)
+                    if let label = ExtensionForms.label(now, commands: model.boardCommands) { draft?.label = label }
                     draft?.thread = thread
                 }
             }
@@ -541,7 +542,10 @@ extension SecretDraft {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         var d: SecretDraft?
         if let found = SecretCommand.parse(t) { d = SecretDraft(name: found.name, value: found.value ?? "") }
-        else { d = ExtensionForms.parse(t, forms: model.extensionForms).map(SecretDraft.init(form:)) }
+        else {
+            d = ExtensionForms.parse(t, forms: model.extensionForms, commands: model.boardCommands).map(SecretDraft.init(form:))
+            if let label = ExtensionForms.label(t, commands: model.boardCommands) { d?.label = label }
+        }
         d?.thread = thread
         return d
     }

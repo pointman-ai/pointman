@@ -170,7 +170,7 @@ struct MessageRow: View {
                 if message.deleted {
                     Text("Message deleted").font(.subheadline.italic()).foregroundStyle(.secondary)
                 } else if let info = message.spawn {
-                    SpawnCard(info: info)
+                    SpawnCard(info: info, date: message.date)        // no header above it: its time at the end
                 } else if message.extensionAnswer != nil {     // an extension's answer: its blocks (MB-276)
                     ExtensionPostBody(message: message)
                 } else if let spec = message.chart {

@@ -313,6 +313,8 @@ enum CommandInput {
         for app in own {
             guard let i = out.firstIndex(where: { $0.name == app.name && $0.extensionID != nil }),
                   let verbArg = out[i].args.first, let addArg = app.args.first else { out.append(app); continue }
+            // the extension has its own verb for its form (bf5ddaa): that one is offered, not the apps'
+            if (out[i].verbs ?? []).contains(where: { $0.form != nil || $0.name == addArg.name }) { continue }
             let entry = out[i]
             let added = (verbArg.choices ?? (entry.verbs ?? []).map(\.name)) + [addArg.name]
             let verb = BoardCommand.Arg(name: verbArg.name, hint: verbArg.hint, choices: added, optional: verbArg.optional,

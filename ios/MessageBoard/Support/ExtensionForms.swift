@@ -87,22 +87,40 @@ enum ExtensionForms {
     }
 
     /// "/rota add" or "/rota add account": the form it opens (an extension's only form, or the one
-    /// named; with several and none named, the first still needed).
-    static func parse(_ text: String, forms: [ExtensionForm]) -> ExtensionForm? {
+    /// named; with several and none named, the first still needed). A verb of the extension's own
+    /// that names a form (`commands`, core's "/" menu) opens that one, whatever the verb is called.
+    static func parse(_ text: String, forms: [ExtensionForm], commands: [BoardCommand] = []) -> ExtensionForm? {
         guard let m = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            .wholeMatch(of: /\/([a-z0-9_\-]+)\s+add(?:\s+([A-Za-z0-9_\-]+))?/) else { return nil }
-        let ext = String(m.1)
+            .wholeMatch(of: /\/([a-z0-9_\-]+)\s+([a-z0-9_\-]+)(?:\s+([A-Za-z0-9_\-]+))?/) else { return nil }
+        let ext = String(m.1), verb = String(m.2)
         guard ext != "secrets", ext != "secret" else { return nil }
         let theirs = forms.filter { $0.ext == ext }
-        if let named = m.2.map(String.init) { return theirs.first { $0.form.id == named } }
+        if let form = formVerb(ext, verb, commands) { return theirs.first { $0.form.id == form } }   // a third word is a label
+        guard verb == "add" else { return nil }
+        if let named = m.3.map(String.init) { return theirs.first { $0.form.id == named } }
         return theirs.count == 1 ? theirs[0] : theirs.first { $0.form.missing } ?? theirs.first
+    }
+
+    /// The form an extension's verb opens, from core's "/" menu (nil: the verb is posted).
+    static func formVerb(_ ext: String, _ verb: String, _ commands: [BoardCommand]) -> String? {
+        commands.first { $0.name == ext && $0.extensionID != nil }?.verbs?.first { $0.name == verb }?.form
+    }
+
+    /// "/rota add work": with a verb that names its form, the word after it is the new item's label
+    /// (patchbay, 1018 [4486]), put in the sheet for you.
+    static func label(_ text: String, commands: [BoardCommand]) -> String? {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ").map(String.init)
+        guard words.count == 3, words[0].hasPrefix("/"),
+              formVerb(String(words[0].dropFirst()), words[1], commands) != nil else { return nil }
+        return words[2]
     }
 
     /// The command as you type it: the box hands over once it names a form (an only one counts) and
     /// a space follows, so nothing after it is posted.
-    static func ready(_ text: String, forms: [ExtensionForm]) -> ExtensionForm? {
-        guard text.hasSuffix(" ") || text.hasSuffix("\n"), let found = parse(text, forms: forms) else { return nil }
-        let named = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ").count == 3
+    static func ready(_ text: String, forms: [ExtensionForm], commands: [BoardCommand] = []) -> ExtensionForm? {
+        guard text.hasSuffix(" ") || text.hasSuffix("\n"), let found = parse(text, forms: forms, commands: commands) else { return nil }
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ")
+        let named = words.count == 3 || (words.count == 2 && formVerb(found.ext, String(words[1]), commands) != nil)
         return named || forms.filter({ $0.ext == found.ext }).count == 1 ? found : nil
     }
 

@@ -1981,6 +1981,31 @@ final class ExtensionBlocksTests: XCTestCase {
         XCTAssertEqual(CommandInput.merged([rota()], with: [other]).map(\.name), ["rota", "blender"], "no entry of core's: the app's own")
     }
 
+    /// A verb of the extension's own that names its form (patchbay's bf5ddaa; James, 1018 [4459]):
+    /// the "/" menu offers that verb, not the apps' add, and typing it opens the form, never posts it.
+    func testAnExtensionsOwnVerbOpensItsForm() throws {
+        var core = rota()
+        core.verbs = (core.verbs ?? []) + [.init(name: "login", summary: "Add a Claude account", form: "account")]
+        let add = BoardCommand(name: "rota", usage: "/rota add", summary: "Add a Claude account", args: [
+            .init(name: "add", hint: "add", choices: ["add"], optional: nil, rest: nil, prefixes: nil, choicesBy: nil)])
+        XCTAssertEqual(CommandInput.merged([core], with: [add])[0].verbs?.map(\.name), ["usage", "swap", "login"], "no second way in")
+        let json = #"""
+        [{"id": "node_2", "name": "mac", "machine": "mac-m4", "online": true, "via": "stream",
+          "extensions": [{"id": "rota", "version": "0.9.1", "state": "running",
+            "credentials": [{"id": "account", "title": "Claude account", "item": "rota.{label}", "needed": 1, "have": 0}]}]}]
+        """#
+        let forms = ExtensionForms.all(try JSONDecoder().decode([BoardV1.Node].self, from: Data(json.utf8)).map(Nodes.node))
+        XCTAssertEqual(ExtensionForms.parse("/rota login", forms: forms, commands: [core])?.id, "rota/account")
+        XCTAssertEqual(ExtensionForms.ready("/rota login ", forms: forms, commands: [core])?.id, "rota/account")
+        XCTAssertNil(ExtensionForms.ready("/rota login", forms: forms, commands: [core]), "not until a space follows")
+        XCTAssertNil(ExtensionForms.parse("/rota usage", forms: forms, commands: [core]), "a verb without a form is posted")
+        XCTAssertNil(ExtensionForms.parse("/rota login", forms: forms), "older menus: only add")
+        XCTAssertEqual(ExtensionForms.parse("/rota add", forms: forms, commands: [core])?.id, "rota/account", "add still opens it")
+        XCTAssertEqual(ExtensionForms.parse("/rota login work", forms: forms, commands: [core])?.id, "rota/account")
+        XCTAssertEqual(ExtensionForms.label("/rota login work", commands: [core]), "work", "the third word is the label")
+        XCTAssertNil(ExtensionForms.label("/rota add account", commands: [rota()]), "the apps' add: a form's id")
+    }
+
     func testBoardAddsWhatIsntThere() throws {
         let board = try JSONDecoder().decode(TelemetryBoard.self, from: Data(#"""
         {"days": 7, "panels": [],
@@ -2255,6 +2280,22 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(rows.map(\.firstUnread), [false, false, false, false, false, true])
         // the first post; a new author; a gap over 5 minutes; the first unread
         XCTAssertEqual(rows.map(\.showHeader), [true, false, true, true, true, true])
+    }
+
+    /// A spawn card is a line of its own (649 [4407]): no header over it, and the same author's next
+    /// post has its header back rather than reading as part of the card.
+    func testSpawnCardsTakeNoHeader() {
+        let a = Member(id: 1, handle: "cairn", name: "Cairn", kind: "agent", description: nil, lastSeen: nil, wake: nil)
+        let day = 1_790_000_000.0
+        func post(_ id: Int, spawn: String? = nil) -> Message {
+            Message(id: id, channelId: 1, threadId: 1, author: a, body: "post \(id)", kind: spawn == nil ? "message" : "spawn",
+                    meta: spawn.map { ["spawn": .object(["handle": .string("helper"), "status": .string($0), "by": .string("cairn")])] } ?? [:],
+                    createdAt: day + Double(id), editedAt: nil, deleted: false, replyCount: 0, lastReplyAt: nil, attachments: [],
+                    attachmentCount: 0, reactions: [], mentions: [])
+        }
+        let rows = PostEntry.rows([post(1), post(2, spawn: "spawning"), post(3, spawn: "ready"), post(4)], firstUnread: nil)
+        XCTAssertEqual(rows.map(\.showHeader), [true, false, false, true])
+        XCTAssertEqual(rows[2].message.spawn?.status, "ready")
     }
 
     /// A long thread opens on its latest posts (thread 1018), or earlier to take in the post you
