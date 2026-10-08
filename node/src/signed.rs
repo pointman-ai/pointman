@@ -49,6 +49,9 @@ pub struct Device {
     /// When it was pinned (unix seconds).
     #[serde(default)]
     pub added: i64,
+    /// The pinned device that approved it from the app (`device.allow`); none when pinned at the machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_by: Option<String>,
 }
 
 /// A device key's fingerprint: the first 16 hex characters (uppercase) of SHA-256 over its 65 bytes,
@@ -131,6 +134,21 @@ pub struct Here<'a> {
 
 /// Checks a request's `signed` ({device, payload, signature}) for `op` (1–3 above); the caller checks
 /// the rest against the job with [`Signed::matches`].
+/// Why a device isn't trusted here, and what would make it so: approving it from a device this machine
+/// trusts (named), or pinning it at the machine (D1 of "Approving a device", terminals-signing.md).
+pub fn untrusted(here: &Here, fp: &str) -> String {
+    let m = here.machine;
+    if here.devices.is_empty() {
+        return format!("{m} trusts no device yet: run `pointman init` or `pointman allow --device {fp}` on {m}");
+    }
+    let names: Vec<&str> = here.devices.iter().map(|d| d.name.as_str()).collect();
+    format!(
+        "{m} doesn't trust this device ({fp}) yet: approve it from {} in the app (Settings › Devices), or run \
+         `pointman allow --device {fp}` on {m}",
+        names.join(" or ")
+    )
+}
+
 pub fn verify(signed: &Value, op: &str, here: &Here, nonces: &Nonces) -> Result<Signed, String> {
     verify_at(signed, op, here, nonces, now())
 }
@@ -138,9 +156,7 @@ pub fn verify(signed: &Value, op: &str, here: &Here, nonces: &Nonces) -> Result<
 pub fn verify_at(signed: &Value, op: &str, here: &Here, nonces: &Nonces, at: i64) -> Result<Signed, String> {
     let field = |k: &str| signed.get(k).and_then(Value::as_str).ok_or_else(|| format!("a signature without its {k}"));
     let fp = normalize(field("device")?);
-    let device = here.devices.iter().find(|d| normalize(&d.fingerprint) == fp).ok_or_else(|| {
-        format!("this machine doesn't know the device {fp}: run `pointman allow --device {fp}` on it")
-    })?;
+    let device = here.devices.iter().find(|d| normalize(&d.fingerprint) == fp).ok_or_else(|| untrusted(here, &fp))?;
     let key = B64
         .decode(device.key.trim())
         .ok()
@@ -197,7 +213,17 @@ pub mod tests {
         let sk = SigningKey::from_slice(&[seed; 32]).unwrap();
         let key = B64.encode(sk.verifying_key().to_encoded_point(false).as_bytes());
         let fp = fingerprint(&key).unwrap();
-        (sk, Device { name: format!("phone {seed}"), key, fingerprint: fp, handle: "james".into(), added: 0 })
+        (
+            sk,
+            Device {
+                name: format!("phone {seed}"),
+                key,
+                fingerprint: fp,
+                handle: "james".into(),
+                added: 0,
+                added_by: None,
+            },
+        )
     }
 
     /// `signed` as an app sends it: the payload's keys sorted, no spaces.
@@ -246,7 +272,7 @@ pub mod tests {
         // the same again: its nonce was used
         assert!(refused(sign(&sk, &d.fingerprint, &payload(at, &nonce(1))), at).contains("used before"));
         // a device that isn't pinned here, even with a good signature
-        assert!(refused(sign(&other_sk, &other.fingerprint, &payload(at, &nonce(2))), at).contains("doesn't know"));
+        assert!(refused(sign(&other_sk, &other.fingerprint, &payload(at, &nonce(2))), at).contains("doesn't trust"));
         // another key's signature under the pinned device's name
         assert!(refused(sign(&other_sk, &d.fingerprint, &payload(at, &nonce(3))), at).contains("doesn't verify"));
         // a payload changed after signing

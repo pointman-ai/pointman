@@ -57,6 +57,8 @@ pub struct Opts {
 pub struct MockVault {
     pub keys: serde_json::Map<String, Value>,
     pub seals: std::collections::BTreeMap<(i64, String), String>,
+    /// The workspace owners' devices core lists for `GET /v1/node/devices`: `{name, key, handle}`.
+    pub devices: Vec<Value>,
 }
 
 impl Default for Opts {
@@ -253,6 +255,10 @@ fn answer(
     let path = &path.strip_prefix("/v1/node/").map_or_else(|| path.to_string(), |rest| format!("/api/{rest}"));
     let method = call["method"].as_str().unwrap_or("");
     let body = &call["body"];
+    if method == "GET" && path == "/api/devices" {
+        let devices = vault.lock().unwrap().devices.clone();
+        return Some((Duration::ZERO, 200, json!({"ws": "ws_1", "devices": devices})));
+    }
     if path.starts_with("/api/agent/") {
         let (status, out) = vault_answer(method, path, &call["query"], body, &mut vault.lock().unwrap());
         return Some((Duration::ZERO, status, out));

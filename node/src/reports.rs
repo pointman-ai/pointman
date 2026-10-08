@@ -198,6 +198,9 @@ pub struct Reports {
     pub skip: Vec<PathBuf>,
     pub runs: Arc<crate::runs::Runs>,
     pub extensions: Option<Status>,
+    /// node-allow.toml: the devices this machine trusts go in the heartbeat, as fingerprints (D1 of
+    /// "Approving a device", terminals-signing.md), so the apps know where each is trusted.
+    pub allow_file: PathBuf,
 }
 
 impl Reports {
@@ -218,7 +221,10 @@ impl Reports {
             let info = json!({"hostname": self.machine, "version": crate::proto::VERSION, "node": "rust",
                               "platform": std::env::consts::OS,
                               "extensions": self.extensions.as_ref().map(|s| s()).unwrap_or_else(|| json!([])),
-                              "wake": {"running": self.runs.running()}});
+                              "wake": {"running": self.runs.running()},
+                              "devices": crate::wakes::Allow::load(&self.allow_file)
+                                  .map(|a| a.devices.into_iter().map(|d| d.fingerprint).collect::<Vec<_>>())
+                                  .unwrap_or_default()});
             if let Err(e) = post(&self.stream, "/v1/node/agent/heartbeat", &json!({"info": info})).await {
                 warn!("heartbeat: {e}");
             }

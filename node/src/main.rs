@@ -678,6 +678,7 @@ async fn run(a: RunArgs) -> Result<()> {
                 let status: reports::Status = std::sync::Arc::new(move || x.status());
                 status
             }),
+            allow_file: allow_file.clone(),
         };
         reports.start();
     }

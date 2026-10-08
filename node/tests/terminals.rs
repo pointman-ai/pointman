@@ -836,7 +836,7 @@ async fn shells_open_only_when_a_pinned_device_signs() {
         &ctl,
         1102,
         signed_shell(0, "term_g2", &app, &folder, oid, stranger.sign(&open_payload(&app, oid, &folder, 1))),
-        "doesn't know the device",
+        "doesn't trust this device",
     )
     .await;
     // the stranger's signature under the phone's name
@@ -966,4 +966,82 @@ async fn answers_need_a_pinned_devices_signature() {
     ctl.send(Ctl::Send(cmd)).unwrap();
     assert_eq!(report(&mut core, 1303).await["status"], "done");
     assert_eq!(herdr.lock().unwrap().keys, [["down", "down", "enter"]]);
+}
+
+/// D1 of "Approving a device from one the machine trusts" (terminals-signing.md): a pinned device approves
+/// another in the app (`device.allow`) or takes one off (`device.remove`). Refused unsigned, signed by a
+/// device this machine doesn't trust, for another machine, out of date, for another op, for a key core
+/// swapped in, replayed, and removing the last device.
+#[tokio::test]
+async fn a_trusted_device_approves_another_and_removes_one() {
+    let dir = Scratch::new("tdevice");
+    let opts = Opts::default();
+    let vault = opts.vault.clone();
+    let mut core = Mock::start(opts).await;
+    let (mac, phone, swapped) = (Phone::new(21), Phone::new(22), Phone::new(23));
+    let (key, allow) =
+        (dir.path("secret.key").to_string_lossy().into_owned(), pinned(&dir, r#"["shell"]"#, false, &[&mac]));
+    let _node = Node::start(
+        &dir,
+        &core.url(),
+        TOKEN,
+        &[
+            "--kinds",
+            "terminal.open,device.allow,device.remove",
+            "--machine",
+            MACHINE,
+            "--key-file",
+            &key,
+            "--allow-file",
+            &allow,
+            "--shell",
+            "/bin/sh",
+        ],
+    );
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let pay = |op: &str, device: &str, n: u32, machine: &str, ts: i64| json!({"op": op, "ws": "ws_1", "machine": machine, "ts": ts, "nonce": format!("{n:032x}"), "device": device});
+    let cmd = |kind: &str, signed: Value| json!({"t": "command", "kind": kind, "params": {"signed": signed}});
+    let now = unix_now();
+
+    // core swapped another key in under the phone's name: its fingerprint isn't the one signed
+    vault.lock().unwrap().devices = vec![json!({"name": "James's iPhone", "key": swapped.key, "handle": "james"})];
+    let to_phone = mac.sign(&pay("device.allow", &phone.fp, 1, MACHINE, now));
+    refused(&mut core, &ctl, 1, cmd("device.allow", to_phone), "no device").await;
+    vault.lock().unwrap().devices = vec![json!({"name": "James's iPhone", "key": phone.key, "handle": "james"})];
+
+    refused(&mut core, &ctl, 2, json!({"t": "command", "kind": "device.allow", "params": {}}), "has to be signed")
+        .await;
+    let by_itself = phone.sign(&pay("device.allow", &phone.fp, 2, MACHINE, now));
+    refused(&mut core, &ctl, 3, cmd("device.allow", by_itself), "doesn't trust this device").await;
+    let elsewhere = mac.sign(&pay("device.allow", &phone.fp, 3, "studio-x", now));
+    refused(&mut core, &ctl, 4, cmd("device.allow", elsewhere), "another machine").await;
+    let stale = mac.sign(&pay("device.allow", &phone.fp, 4, MACHINE, now - 600));
+    refused(&mut core, &ctl, 5, cmd("device.allow", stale), "clock").await;
+    let other_op = mac.sign(&pay("terminal.open", &phone.fp, 5, MACHINE, now));
+    refused(&mut core, &ctl, 6, cmd("device.allow", other_op), "isn't a device.allow").await;
+    let last = mac.sign(&pay("device.remove", &mac.fp, 6, MACHINE, now));
+    refused(&mut core, &ctl, 7, cmd("device.remove", last), "last device").await;
+
+    // the Mac approves the phone: pinned, with who approved it, and the same signature again is a replay
+    let ok = mac.sign(&pay("device.allow", &phone.fp, 7, MACHINE, unix_now()));
+    let mut job = cmd("device.allow", ok.clone());
+    job["id"] = json!(8);
+    ctl.send(Ctl::Send(job)).unwrap();
+    let r = report(&mut core, 8).await;
+    assert_eq!(r["status"], "done", "{r}");
+    assert!(r["message"].as_str().unwrap().contains("trusts James's iPhone"), "{r}");
+    let text = std::fs::read_to_string(&allow).unwrap();
+    assert!(text.contains(&phone.fp) && text.contains(&format!("added_by = \"{}\"", mac.fp)), "{text}");
+    refused(&mut core, &ctl, 9, cmd("device.allow", ok), "used before").await;
+
+    // the phone, trusted now, takes the Mac off
+    let mut job = cmd("device.remove", phone.sign(&pay("device.remove", &mac.fp, 8, MACHINE, unix_now())));
+    job["id"] = json!(10);
+    ctl.send(Ctl::Send(job)).unwrap();
+    let r = report(&mut core, 10).await;
+    assert_eq!(r["status"], "done", "{r}");
+    let pinned: toml::Value = toml::from_str(&std::fs::read_to_string(&allow).unwrap()).unwrap();
+    let fps: Vec<&str> =
+        pinned["devices"].as_array().unwrap().iter().map(|d| d["fingerprint"].as_str().unwrap()).collect();
+    assert_eq!(fps, [phone.fp.as_str()]);
 }

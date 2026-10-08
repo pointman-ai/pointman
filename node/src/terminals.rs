@@ -24,7 +24,7 @@
 //!   session ends. A shell's whole session is hung up, every job it started included. Logs say
 //!   which terminal, its kind, size and bytes, never what's in it.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Write as _;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
@@ -37,7 +37,7 @@ use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use tokio::io::unix::AsyncFd;
 use tokio::sync::mpsc;
@@ -54,7 +54,9 @@ use crate::stream::Stream;
 use crate::wakes::{self, Allow};
 
 /// The command kinds this module answers.
-pub const KINDS: [&str; 1] = ["terminal.open"];
+/// `terminal.open`, and a trusted device approving or removing another (`device.allow`, `device.remove`):
+/// both checked against the same pinned devices.
+pub const KINDS: [&str; 3] = ["terminal.open", "device.allow", "device.remove"];
 
 pub fn is_terminal_kind(kind: &str) -> bool {
     KINDS.contains(&kind)
@@ -811,6 +813,15 @@ impl Terminals {
     /// terminal closing (and finishes it itself when it closes one), so it's done once it's closed,
     /// or failed with why it couldn't open. Cancelling the job closes the terminal.
     pub async fn perform(self: &Arc<Self>, cmd: &Command) -> Outcome {
+        if cmd.kind != "terminal.open" {
+            return match self.device_change(cmd).await {
+                Ok((message, result)) => Outcome { status: "done", message, result: Some(result) },
+                Err(why) => {
+                    warn!("{} refused: {why}", cmd.kind);
+                    Outcome { status: "failed", message: why, result: None }
+                }
+            };
+        }
         let (term, mut result) = match self.open_one(cmd).await {
             Ok(open) => open,
             Err(why) => {
@@ -842,6 +853,83 @@ impl Terminals {
             message: format!("{} on {} closed after {seconds} s: {reason}", term.kind.as_str(), term.target),
             result: Some(result),
         }
+    }
+
+    /// `device.allow` / `device.remove` (D1 of "Approving a device from one the machine trusts",
+    /// terminals-signing.md): a device pinned here signs, in the app behind Face ID or Touch ID, that this
+    /// machine should trust another, or stop. Core only relays it: what's signed is checked as a
+    /// terminal's open is, and only the fingerprint is signed, so the key comes from core's list and is
+    /// pinned only if its fingerprint is that one. The last device can't be removed.
+    async fn device_change(&self, cmd: &Command) -> Result<(String, Value), String> {
+        let m = &self.opts.machine;
+        if let Some(other) = cmd.machine.as_deref().filter(|x| x != m) {
+            return Err(format!("this is for machine {other}; this node is on {m}"));
+        }
+        let op = cmd.kind.as_str();
+        let allow = Allow::load(&self.opts.allow_file)?;
+        let signed = cmd
+            .params
+            .get("signed")
+            .filter(|v| !v.is_null())
+            .ok_or_else(|| format!("{op} has to be signed by a device {m} trusts"))?;
+        let here = Here { machine: m, workspace: allow.workspace.as_deref(), devices: &allow.devices };
+        let v = signed::verify(signed, op, &here, &self.opts.nonces)?;
+        let fp = v
+            .payload
+            .get("device")
+            .and_then(Value::as_str)
+            .map(signed::normalize)
+            .filter(|f| f.len() == 19)
+            .ok_or_else(|| format!("what {} signed names no device", v.device.fingerprint))?;
+        let fingerprints =
+            |ds: &[signed::Device]| -> Vec<String> { ds.iter().map(|d| d.fingerprint.clone()).collect() };
+        if op == "device.remove" {
+            let Some(gone) = allow.devices.iter().find(|d| signed::normalize(&d.fingerprint) == fp) else {
+                return Err(format!("{m} doesn't trust {fp}"));
+            };
+            if allow.devices.len() == 1 {
+                return Err(format!("{} is the last device {m} trusts: trust another first", gone.name));
+            }
+            let name = gone.name.clone();
+            let left = crate::wakes::unpin_device(&self.opts.allow_file, &fp)?;
+            return Ok((
+                format!("{m} no longer trusts {name} ({fp})"),
+                json!({"device": fp, "devices": fingerprints(&left)}),
+            ));
+        }
+        // the key from the workspace owners' devices core lists, taken only if it's the one signed
+        let reply = self
+            .stream
+            .call("GET", "/v1/node/devices", &Map::new(), &BTreeMap::new(), None)
+            .await
+            .map_err(|e| format!("asking core for the devices: {e}"))?;
+        let got: Value = reply.body.as_deref().and_then(|b| serde_json::from_str(b.get()).ok()).unwrap_or(Value::Null);
+        if reply.status >= 300 {
+            return Err(format!("core answered {} for the devices", reply.status));
+        }
+        let ws = got["ws"].as_str().filter(|w| !w.is_empty()).ok_or("core didn't say this machine's workspace")?;
+        let listed = got["devices"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let d = listed
+            .iter()
+            .find(|d| d["key"].as_str().and_then(|k| signed::fingerprint(k).ok()).as_deref() == Some(fp.as_str()))
+            .ok_or_else(|| format!("no device {fp} among the workspace owners' devices"))?;
+        let device = signed::Device {
+            name: d["name"].as_str().unwrap_or("a device").to_string(),
+            key: d["key"].as_str().unwrap_or_default().to_string(),
+            fingerprint: fp.clone(),
+            handle: d["handle"].as_str().unwrap_or_default().to_string(),
+            added: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|t| t.as_secs() as i64)
+                .unwrap_or(0),
+            added_by: Some(v.device.fingerprint.clone()),
+        };
+        let all = crate::wakes::pin_device(&self.opts.allow_file, device.clone(), ws)?;
+        info!("{m} trusts {} ({fp}) now, approved by {}", device.name, v.device.fingerprint);
+        Ok((
+            format!("{m} trusts {} ({fp}) now, approved by {}", device.name, v.device.name),
+            json!({"device": fp, "devices": fingerprints(&all)}),
+        ))
     }
 
     async fn open_one(self: &Arc<Self>, cmd: &Command) -> Result<(Arc<Term>, Value), String> {
@@ -888,8 +976,9 @@ impl Terminals {
             Opening(self, open.terminal.clone())
         };
         let machine_key = self.vault.key()?;
-        let key = pointman_vault::unseal_terminal_key(&open.sealed_key, &machine_key, &self.opts.machine, open.kind.as_str())
-            .map_err(|e| format!("the terminal's key: {e}"))?;
+        let key =
+            pointman_vault::unseal_terminal_key(&open.sealed_key, &machine_key, &self.opts.machine, open.kind.as_str())
+                .map_err(|e| format!("the terminal's key: {e}"))?;
         if !self.used.lock().unwrap().first_use(&key)? {
             return Err("this terminal's key has been used before: each terminal needs a fresh one".into());
         }

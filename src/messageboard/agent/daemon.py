@@ -869,6 +869,7 @@ class Agent:
             "wake": {"agents": [a.handle for a in self.waker.cfg.agents],
                      "running": [{"handle": r.handle, "run_id": r.run_id, "started": r.started}
                                  for r in list(self.waker.runs.values())]},
+            "devices": pinned_devices(),
         }
 
     def moved_extensions(self) -> list[dict]:
@@ -1358,3 +1359,18 @@ def render_notes(project: str, notes: list[dict]) -> str:
                 lines.append(f"- {_tc(n['timecode'])}{body}  \n  _{ver}{n['author']}, {when}_")
             lines.append("")
     return "\n".join(lines).rstrip() + "\n"
+
+
+def pinned_devices() -> list[str]:
+    """The devices this machine trusts (node-allow.toml, which only the machine and its trusted devices
+    change), as fingerprints: how core shows where each device is trusted, and the app offers to trust
+    it on the others (D1 of "Approving a device", docs/dev/terminals-signing.md)."""
+    import tomllib
+
+    from .extensions import allow_file
+
+    try:
+        got = tomllib.loads(allow_file().read_text(encoding="utf-8")).get("devices") or []
+    except (OSError, tomllib.TOMLDecodeError):
+        return []
+    return [d["fingerprint"] for d in got if isinstance(d, dict) and isinstance(d.get("fingerprint"), str)]

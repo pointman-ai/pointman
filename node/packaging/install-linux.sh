@@ -45,7 +45,7 @@ while [ $# -gt 0 ]; do
 done
 KINDS=${1:-node_ping,secret_read,secret_save,secret_reseal}
 if [ "$WAKES" = yes ]; then KINDS="$KINDS,agent.wake,agent.prompt,agent.stop,agent.run"; fi
-if [ "$TERMINALS" = yes ]; then KINDS="$KINDS,terminal.open,session.answer"; fi
+if [ "$TERMINALS" = yes ]; then KINDS="$KINDS,terminal.open,session.answer,device.allow,device.remove"; fi
 NAME="$(hostname -s 2>/dev/null || uname -n)-rust"
 
 # systemd's own PATH is bare: this one has the node's commands, and NixOS's profiles before the usual places
