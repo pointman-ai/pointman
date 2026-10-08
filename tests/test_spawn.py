@@ -450,3 +450,42 @@ def test_spawn_and_despawn_from_a_terminal(world, monkeypatch, capsys):
     assert "Codex CLI on studio" in capsys.readouterr().out
     with pytest.raises(SystemExit, match="no machine called 'nixos'"):
         cli.main(["spawn", "more", "codex", "nixos"])
+
+
+def test_ready_says_where_an_agent_wakes_as_the_rust_node_keeps_no_wake_toml(world):
+    """MB-349: the Rust node sets a spawned agent up (its folder and token file) but keeps no wake.toml, so it
+    never says which agents wake on it (PUT /wake/agents). ready does: the agent wakes on its machine, with the
+    folder, type and model the /spawn gave in core's registry, which core's wakes read."""
+    from messageboard.server import db, waking
+    c, james, mac, tid = world["c"], world["james"], world["mac"], world["tid"]
+
+    def set_up() -> int:
+        """What the Rust node asks of core: the token, then ready. The hello's id."""
+        rid = next(r["id"] for r in c.get("/api/requests", headers=mac).json()
+                   if r["kind"] == "spawn" and r["status"] in ("queued", "running"))
+        assert c.post(f"/v1/node/agent/spawns/{rid}/token", headers=mac).json()["token"]
+        return c.post(f"/v1/node/agent/spawns/{rid}/ready", headers=mac).json()["message_id"]
+
+    def registry() -> tuple:
+        conn = db.connect(world["tmp"] / "server" / "board.db")
+        a = {a["handle"]: a for a in waking.resident_agents(conn, every=True)}["scout"]
+        return a["machine"], a["folder"], a["client"], a["model"], a["resident"]
+
+    c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn scout claude:haiku studio ~/work/scout"}, headers=james)
+    hello = set_up()
+    pending = c.get("/api/wake/next", params={"wait": 0}, headers=mac).json()["pending"]
+    assert [i["id"] for i in pending["scout"]] == [hello]
+    assert registry() == ("studio", "~/work/scout", "claude", "haiku", False)
+    # brought back somewhere else: the /spawn's folder, its other settings as they were
+    conn = db.connect(world["tmp"] / "server" / "board.db")
+    conn.execute("UPDATE agent_settings SET resident = 1 WHERE folder = '~/work/scout'")
+    c.post(f"/api/threads/{tid}/posts", json={"body": "/despawn scout"}, headers=james)
+    c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn scout claude studio ~/work/again"}, headers=james)
+    set_up()
+    assert registry() == ("studio", "~/work/again", "claude", "haiku", True)
+    # settings edited in core stay as they were
+    conn.execute("UPDATE agent_settings SET source = 'core', folder = '~/edited' WHERE folder = '~/work/again'")
+    c.post(f"/api/threads/{tid}/posts", json={"body": "/despawn scout"}, headers=james)
+    c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn scout claude studio ~/work/third"}, headers=james)
+    set_up()
+    assert registry()[1] == "~/edited"
