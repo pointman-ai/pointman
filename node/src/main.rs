@@ -15,6 +15,7 @@ mod files;
 mod health;
 mod jobs;
 mod logs;
+mod lookups;
 mod mcp_bridge;
 mod media;
 mod permissions;
@@ -30,6 +31,7 @@ mod socket;
 mod spawns;
 mod stream;
 mod terminals;
+mod usage;
 mod wakes;
 
 use std::path::PathBuf;
