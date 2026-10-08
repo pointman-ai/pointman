@@ -696,6 +696,50 @@ pub fn mcp_config(
     }
 }
 
+/// The servers a run was granted from this machine's Claude Code config, by name (wake.py's
+/// board_mcp_config; thread 2255 [2780]). One this node serves itself goes through it as the agent: its
+/// person's sign-in, or a sign-in tool until there is one (MB-256; cairn, thread 2800 [3711]). Any other
+/// is the user-scope entry as it is. claude.ai connectors are Claude Code's own (connectors.rs), and a
+/// name the config lacks is left out.
+pub fn granted_servers(
+    wake: &Wake,
+    token: &str,
+    exe: &Path,
+    user: &Map<String, Value>,
+    (served, socket): &(Vec<String>, PathBuf),
+) -> Map<String, Value> {
+    let mut out = Map::new();
+    for name in &wake.mcp_servers {
+        if name.starts_with(crate::connectors::PREFIX) || BOARD_NAMES.contains(&name.as_str()) {
+            continue;
+        }
+        if served.contains(name) {
+            out.insert(
+                name.clone(),
+                json!({"type": "stdio", "command": exe, "args": ["mcp", "--server", name, "--socket", socket],
+                       "env": {"MB_TOKEN": token}}),
+            );
+        } else if let Some(entry) = user.get(name) {
+            out.insert(name.clone(), entry.clone());
+        } else {
+            warn!(
+                "agent.wake: @{} was granted MCP server {name}, which isn't in this machine's Claude Code config",
+                wake.handle
+            );
+        }
+    }
+    out
+}
+
+/// The user-scope MCP servers in Claude Code's config.
+pub fn user_servers(claude_json: &Path) -> Map<String, Value> {
+    std::fs::read(claude_json)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|d| d.get("mcpServers").and_then(Value::as_object).cloned())
+        .unwrap_or_default()
+}
+
 /// The MCP servers this machine's own config gives a session in `folder`: user scope, the folder's local
 /// scope and its `.mcp.json` (wake.py's `machine_servers`). A session is denied those it wasn't given.
 pub fn machine_servers(claude_json: &Path, folder: &Path) -> Vec<String> {
@@ -915,7 +959,13 @@ pub struct Waker {
     pub runs: Arc<crate::runs::Runs>,
     live: Mutex<HashMap<i64, Run>>,
     known: Mutex<HashMap<(String, u64), String>>,
+    /// The MCP servers this node serves sessions itself ([`Waker::set_served`]).
+    served: Mutex<Option<Served>>,
 }
+
+/// The MCP servers running in this node's extensions (extensions/mcp.rs: Spacesheep), by name, and the
+/// socket their sessions connect to.
+pub type Served = Arc<dyn Fn() -> (Vec<String>, PathBuf) + Send + Sync>;
 
 /// A session as a report says it: handle, thread, state, session id.
 type Said = (String, u64, &'static str, Option<String>);
@@ -933,7 +983,15 @@ impl Waker {
         let logs = run_logs(&opts.state_dir);
         let print = crate::runs::Runs::new(stream.clone(), logs);
         print.adopt(); // `claude -p` runs a previous node started: their keepers kept them going
-        let w = Waker { opts, sessions, stream, runs: print, live: Mutex::default(), known: Mutex::default() };
+        let w = Waker {
+            opts,
+            sessions,
+            stream,
+            runs: print,
+            live: Mutex::default(),
+            known: Mutex::default(),
+            served: Mutex::default(),
+        };
         // runs and sessions a previous run of the node was keeping
         if let Some(kept) = std::fs::read(w.kept_file()).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok()) {
             if !kept.runs.is_empty() {
@@ -943,6 +1001,12 @@ impl Waker {
             w.known.lock().unwrap().extend(kept.sessions.into_iter().map(|(h, t, id)| ((h, t), id)));
         }
         Arc::new(w)
+    }
+
+    /// A run granted one of these MCP servers gets it through this node (MB-256), not as Claude Code's
+    /// own entry, which may never have been signed in.
+    pub fn set_served(&self, served: Served) {
+        *self.served.lock().unwrap() = Some(served);
     }
 
     fn kept_file(&self) -> PathBuf {
@@ -1054,7 +1118,14 @@ impl Waker {
                 )
             })?;
             let machine = machine_servers(&self.opts.board.claude_json, &folder);
-            let (config, strict) = mcp_config(&wake, &token, &self.opts.relay, dot_mcp(&folder), local);
+            let (mut config, strict) = mcp_config(&wake, &token, &self.opts.relay, dot_mcp(&folder), local);
+            if strict && wake.mcp_servers.iter().any(|g| !g.starts_with(crate::connectors::PREFIX)) {
+                let served = self.served.lock().unwrap().clone().map(|f| f()).unwrap_or_default();
+                let user = user_servers(&self.opts.board.claude_json);
+                if let Some(m) = config["mcpServers"].as_object_mut() {
+                    m.extend(granted_servers(&wake, &token, &self.opts.relay.exe, &user, &served));
+                }
+            }
             let file = write_mcp_config(&self.opts.state_dir.join("mcp"), &wake.handle, wake.thread, &config)?;
             let settings = strict.then(|| {
                 let own: Vec<String> =

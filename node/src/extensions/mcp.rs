@@ -136,6 +136,14 @@ impl Extensions {
         self.hosts.lock().unwrap().values().filter(|h| h.manifest.mcp.is_some()).map(|h| h.id.clone()).collect()
     }
 
+    /// The MCP servers running here, and the socket sessions reach them on: a woken run granted one gets it
+    /// through the node (MB-256, wakes.rs's granted_servers).
+    pub fn mcp_served(&self) -> (Vec<String>, PathBuf) {
+        let hosts = self.hosts.lock().unwrap();
+        let running = hosts.values().filter(|h| h.manifest.mcp.is_some() && h.state() == "running");
+        (running.map(|h| h.id.clone()).collect(), self.mcp.socket.clone())
+    }
+
     /// What core may send for them: the sign-in kinds while one runs, and `docs.publish` while this node
     /// publishes the docs.
     pub(super) fn mcp_kinds(&self, running: &[Arc<Host>]) -> Vec<String> {

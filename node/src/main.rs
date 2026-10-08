@@ -847,6 +847,9 @@ async fn run(a: RunArgs) -> Result<()> {
         x.start();
         // rota picks each woken run's account (the waker's session hooks)
         waker.runs.set_hooks(x.clone());
+        // runs granted an MCP server it serves get it through the node (MB-256)
+        let served = x.clone();
+        waker.set_served(std::sync::Arc::new(move || served.mcp_served()));
         x
     });
     // beside the Python node, which sends the heartbeat with these extensions' status in it (`node.extensions`

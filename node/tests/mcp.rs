@@ -157,25 +157,31 @@ fn setup(dir: &Scratch, extra: &str) -> String {
 }
 
 fn start(dir: &Scratch, core: &Mock, path: Option<&str>) -> Node {
+    start_with(dir, core, path, &[])
+}
+
+fn start_with(dir: &Scratch, core: &Mock, path: Option<&str>, extra: &[&str]) -> Node {
     let (config, allow, key) = (dir.path("agent.toml"), dir.path("allow.toml"), dir.path("secret.key"));
     let (state, sdk) = (dir.path("state"), dir.path("sdk"));
     let py = Path::new(python());
     let path_var = PathBuf::from(path.map(str::to_string).unwrap_or_else(|| std::env::var("PATH").unwrap_or_default()));
+    let mut args = vec![
+        "--extensions",
+        "--config",
+        config.to_str().unwrap(),
+        "--allow-file",
+        allow.to_str().unwrap(),
+        "--machine",
+        "studio",
+        "--key-file",
+        key.to_str().unwrap(),
+    ];
+    args.extend(extra);
     Node::start_with_env(
         dir,
         &core.url(),
         TOKEN,
-        &[
-            "--extensions",
-            "--config",
-            config.to_str().unwrap(),
-            "--allow-file",
-            allow.to_str().unwrap(),
-            "--machine",
-            "studio",
-            "--key-file",
-            key.to_str().unwrap(),
-        ],
+        &args,
         &[
             ("POINTMAN_AGENT_STATE", &state),
             ("POINTMAN_EXTENSIONS_PYTHON", py),
@@ -506,6 +512,123 @@ async fn signing_in_tokens_and_sessions_go_through_the_node() {
     let status =
         tokio::time::timeout(Duration::from_secs(10), bridge.child.wait()).await.expect("it ends with stdin").unwrap();
     assert!(status.success());
+}
+
+/// A stand-in `claude` for a woken run: it keeps its MCP config and settings, and answers each line.
+const CLAUDE: &str = r#"#!/bin/sh
+here="$(dirname "$0")"
+prev=
+for a in "$@"; do
+  [ "$prev" = "--mcp-config" ] && cp "$a" "$here/mcp.json"
+  [ "$prev" = "--settings" ] && printf '%s' "$a" > "$here/settings.json"
+  prev=$a
+done
+while IFS= read -r line; do
+  echo '{"type":"result","is_error":false,"result":"ok","total_cost_usd":0}'
+done
+"#;
+
+#[tokio::test]
+async fn a_woken_run_granted_a_server_the_node_serves_gets_it_through_the_node() {
+    // MB-256 (cairn, thread 2800 [3711]): Claude Code's own Spacesheep entry may never have been signed in,
+    // while the node serves Spacesheep itself, signed in as each session's person
+    let dir = Scratch::new("mcp-wake");
+    setup(&dir, "");
+    let folder = dir.path("scene");
+    std::fs::create_dir_all(&folder).unwrap();
+    let folder = folder.canonicalize().unwrap();
+    std::fs::write(
+        dir.path("allow.toml"),
+        format!("extensions = []\nfolders = [{:?}]\nclients = [\"claude\"]\n", folder.to_string_lossy()),
+    )
+    .unwrap();
+    let claude = dir.path("bin/claude");
+    std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    std::fs::write(&claude, CLAUDE).unwrap();
+    std::fs::set_permissions(&claude, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    std::fs::create_dir_all(dir.path("agents")).unwrap();
+    std::fs::write(dir.path("agents/scene.token"), "tok-scene\n").unwrap();
+    let spacesheep = json!({"type": "http", "url": "https://mcp.spacesheep.dev/mcp"}); // never signed in
+    let grafana = json!({"command": "grafana-mcp"});
+    let claude_json = dir.path("claude.json");
+    std::fs::write(&claude_json, json!({"mcpServers": {"spacesheep": spacesheep, "grafana": grafana}}).to_string())
+        .unwrap();
+
+    let opts = Opts::default();
+    opts.oauth.lock().unwrap().tokens.insert("tok-scene".into(), ("scene".into(), "james".into()));
+    let mut core = Mock::start(opts).await;
+    let (claude_s, claude_json_s, agents_s) = (
+        claude.to_string_lossy().into_owned(),
+        claude_json.to_string_lossy().into_owned(),
+        dir.path("agents").to_string_lossy().into_owned(),
+    );
+    let node = start_with(
+        &dir,
+        &core,
+        None,
+        &[
+            "--kinds",
+            "agent.wake,agent.prompt,agent.stop,agent.run",
+            "--claude-bin",
+            &claude_s,
+            "--claude-json",
+            &claude_json_s,
+            "--agents-dir",
+            &agents_s,
+        ],
+    );
+    let (ctl, _) = running(&mut core, &node).await;
+
+    let wake = json!({"run_id": 5, "handle": "scene", "thread": 9, "folder": folder.to_string_lossy(),
+                      "client": "claude", "mcp": "board", "permission_mode": "auto",
+                      "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "new"},
+                      "prompt": "You are @scene.", "resident": false,
+                      "mcp_servers": ["spacesheep", "grafana", "missing", "pointman"]});
+    let done = job(&mut core, &ctl, &node, 71, "agent.wake", wake).await;
+    assert_eq!(done["status"], "done", "{done}");
+    let bin = claude.parent().unwrap();
+    for _ in 0..100 {
+        if bin.join("mcp.json").exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let config: Value = serde_json::from_str(&std::fs::read_to_string(bin.join("mcp.json")).unwrap()).unwrap();
+    let servers = config["mcpServers"].as_object().unwrap();
+    let mut names: Vec<&String> = servers.keys().collect();
+    names.sort();
+    assert_eq!(names, ["grafana", "pointman", "spacesheep"], "a granted name the config lacks is left out");
+    assert_eq!(servers["grafana"], grafana, "one the node doesn't serve: as it is");
+    assert_eq!(servers["pointman"]["env"]["MB_SESSION"], "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "the board stays");
+    let entry = &servers["spacesheep"];
+    let sock = dir.path("state/mcp.sock");
+    assert_eq!(
+        (&entry["args"], &entry["env"]),
+        (&json!(["mcp", "--server", "spacesheep", "--socket", sock]), &json!({"MB_TOKEN": "tok-scene"}))
+    );
+    let settings: Value = serde_json::from_str(&std::fs::read_to_string(bin.join("settings.json")).unwrap()).unwrap();
+    assert!(settings["allowedMcpServers"].as_array().unwrap().contains(&json!({"serverName": "spacesheep"})));
+
+    // the entry as the run starts it: the node's server, as the agent's person
+    let mut child = tokio::process::Command::new(entry["command"].as_str().unwrap())
+        .args(entry["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()))
+        .env("MB_TOKEN", "tok-scene")
+        .env_remove("POINTMAN_BOARD_TOKEN")
+        .env_remove("MB_BOARD_TOKEN")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(std::fs::File::create(dir.path("bridge.log")).unwrap())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let ask = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}});
+    stdin.write_all(format!("{ask}\n").as_bytes()).await.unwrap();
+    let line = tokio::time::timeout(Duration::from_secs(20), lines.next_line()).await.unwrap().unwrap().unwrap();
+    let init: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(init["result"]["serverInfo"]["name"], "spacesheep", "{init}");
+    assert_eq!(init["result"]["instructions"], "Sheep publishes pages.");
 }
 
 #[tokio::test]
