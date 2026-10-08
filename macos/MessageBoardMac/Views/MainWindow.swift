@@ -95,6 +95,9 @@ struct BoardSplitView: View {
         .task { await live() }
         .task { await model.followEvents() }        // others' posts the moment they're written
         .task { await model.registerDevice() }      // MB-271: this device's key, for signed terminals
+        .task { await nav.layoutSync(model).start() }           // MB-342: the tiles as your layout in core
+        .onChange(of: model.paneLayout) { _, l in if let l { nav.layoutSync(model).follow(l) } }
+        .overlay(alignment: .bottom) { ArrangedToast(sync: nav.layoutSync(model)).animation(.smooth, value: nav.layoutSync(model).arranged?.by) }
         .machineKeyCheck(model)                     // MB-274: a machine key checked before sealing to it
         .task { await Notifier.requestPermission() }
         .onChange(of: model.inboxUnread) { old, new in

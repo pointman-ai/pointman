@@ -1,0 +1,120 @@
+import SwiftUI
+
+// The Mac's tiles and core's layout kept as one (docs/dev/panes.md, "Layouts"; MB-342, MB-345): what
+// you change shows at once and is saved a moment later (a drag of a divider is one save, not fifty);
+// a change from another of your apps or an agent comes as layout.updated, and the tiles glide to it,
+// keeping the panels they can match. A change someone else made can be undone. With a core that has
+// no layouts, the tiles stay this Mac's own, as before.
+
+@MainActor
+@Observable
+final class LayoutSync {
+    /// the last change another app or an agent made, until it's undone or dismissed: who, and the
+    /// tiles before it
+    private(set) var arranged: (by: String, before: PanelNode)?
+
+    @ObservationIgnored private let panels: Panels
+    @ObservationIgnored private let model: AppModel
+    @ObservationIgnored private var saving: Task<Void, Never>?
+    /// what core has as this tab now, as far as this app knows: nothing to save if the tiles say the same
+    @ObservationIgnored private var inCore: PaneLayout.Node?
+    @ObservationIgnored private var started = false
+
+    init(panels: Panels, model: AppModel) {
+        self.panels = panels
+        self.model = model
+    }
+
+    private var terminal: (String) -> TerminalTarget? {
+        { [model] id in model.terminals.first { $0.id.uuidString == id }?.target }
+    }
+
+    private var here: PaneLayout.Node { PanelLayoutBridge.node(panels.tree, terminal: terminal) }
+
+    /// At launch: core's layout if it has one (the tiles kept on this Mac show meanwhile), else these
+    /// tiles become it.
+    func start() async {
+        guard !started, let api = model.api else { return }
+        started = true
+        panels.changed = { [weak self] in self?.changed() }
+        guard let l = try? await api.paneLayout() else { return }
+        model.paneLayout = l
+        if l.version == 0 { await save() } else { follow(l, quietly: true) }
+    }
+
+    /// The tiles changed here: saved once they've settled.
+    func changed() {
+        saving?.cancel()
+        saving = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled else { return }
+            await self?.save()
+        }
+    }
+
+    func save() async {
+        guard let api = model.api else { return }
+        let node = here
+        guard node != inCore else { return }
+        var l = model.paneLayout ?? PaneLayout()
+        l.front.root = node
+        do {
+            let saved = try await api.savePaneLayout(l)
+            inCore = node
+            model.paneLayout = saved
+        } catch APIError.http(409, _) {
+            // another app or an agent saved first: what you just did goes on top of theirs
+            guard var newer = try? await api.paneLayout() else { return }
+            newer.front.root = node
+            if let saved = try? await api.savePaneLayout(newer) {
+                inCore = node
+                model.paneLayout = saved
+            }
+        } catch {
+            return                                           // kept here; the next change tries again
+        }
+    }
+
+    /// Core's layout moved on: the tiles glide to it. One made by someone other than you can be undone.
+    func follow(_ l: PaneLayout, quietly: Bool = false) {
+        let node = l.front.root
+        guard node != here else {
+            inCore = node
+            return
+        }
+        let before = panels.tree
+        inCore = node
+        withAnimation(.spring(duration: 0.35, bounce: 0.12)) {
+            panels.adopt(PanelLayoutBridge.tree(node, reusing: before, terminal: terminal))
+        }
+        if !quietly, let by = l.updatedBy, by != model.me?.handle { arranged = (by, before) }
+    }
+
+    /// Undo: the tiles as they were before someone else's change, saved again.
+    func undo() {
+        guard let a = arranged else { return }
+        arranged = nil
+        withAnimation(.spring(duration: 0.35, bounce: 0.12)) { panels.adopt(a.before) }
+        changed()
+    }
+
+    func dismiss() { arranged = nil }
+}
+
+/// "@cairn arranged your panes · Undo", for a few seconds after another app or an agent changed them.
+struct ArrangedToast: View {
+    let sync: LayoutSync
+
+    var body: some View {
+        if let a = sync.arranged {
+            MoveToast(text: "@\(a.by) arranged your panes", tone: Tone.new, action: ("Undo", { sync.undo() })) { sync.dismiss() }
+                .padding(.bottom, Space.l)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .task(id: a.by + "\(a.before.count)") {
+                    try? await Task.sleep(for: .seconds(8))
+                    withAnimation(.smooth) { sync.dismiss() }
+                }
+                .accessibilityIdentifier("arranged-toast")
+        }
+    }
+}

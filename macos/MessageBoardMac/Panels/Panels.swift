@@ -26,6 +26,9 @@ final class Panels {
     /// each GitHub panel's link and what it shows, the same way
     @ObservationIgnored private var gitHubViews: [UUID: GitHubViewLoad] = [:]
 
+    /// told after each change, so the layout in core follows (LayoutSync)
+    @ObservationIgnored var changed: (() -> Void)?
+
     /// The tests run inside the app, with its settings: they keep their panels under a key of their own
     static let key = NSClassFromString("XCTestCase") == nil ? "panels.window.v1" : "panels.window.tests"
 
@@ -317,7 +320,19 @@ final class Panels {
         let current: Int?
     }
 
-    private func persist() {
+    /// Core's layout moved on (another of your apps, an agent): its tree, with the panels the bridge
+    /// matched keeping their ids. Focus stays where it was if that panel's still there.
+    func adopt(_ new: PanelNode) {
+        guard new != tree else { return }
+        tree = new
+        if tree.panel(focused) == nil { focused = tree.leaves.first { $0.content?.kind == .thread }?.id ?? tree.leaves[0].id }
+        if let z = zoomed, tree.panel(z) == nil { zoomed = nil }
+        lastThread = tree.leaves.first { $0.content?.kind == .thread }?.id
+        persist(quietly: true)
+    }
+
+    private func persist(quietly: Bool = false) {
+        if !quietly { changed?() }
         let terminal = tree.leaves.contains { $0.content?.kind == .terminal }
         if terminal != hasTerminal { hasTerminal = terminal }      // set only when they change: see hasTerminal
         if (tree.count == 1) != isSingle { isSingle = tree.count == 1 }

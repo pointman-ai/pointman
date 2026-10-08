@@ -121,6 +121,9 @@ final class AppModel {
     var terminalShown = false
     /// every pane open here, on one stream (Panes/PaneHub.swift); made for the board signed in to
     @ObservationIgnored var paneHubFor: (token: String, hub: PaneHub)?
+    /// your layout as core has it last (Panes/PaneLayout.swift): read at launch, saved, and moved on by
+    /// layout.updated when another of your apps or an agent changes it
+    var paneLayout: PaneLayout?
     /// a machine key the person is checking before anything is sealed to it (Support/TerminalSigning.swift)
     var keyCheck: MachineKeyCheck?
     private var following: URL?
@@ -490,6 +493,10 @@ final class AppModel {
             // a thread's status and faces change in place (LiveThreadState): nothing a channel lists
             if let ch = BoardV1.number(e.channel), e._type != "thread.status", e._type != "thread.present" {
                 channelRevs[ch] = e.cursor
+            }
+            if e._type == "layout.updated" {
+                if let l = e.layout.flatMap(PaneLayout.init(core:)), l.version > (paneLayout?.version ?? -1) { paneLayout = l }
+                continue
             }
             guard let thread = BoardV1.number(e.thread) else { continue }
             switch e._type {

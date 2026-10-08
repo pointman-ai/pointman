@@ -43,6 +43,15 @@ final class Navigator {
     var search = ""
     /// the thread pane's panels (Tiles, Panels.swift): `thread` is the focused panel's
     let panels = Panels()
+    /// the tiles kept as your layout in core (Panels/LayoutSync.swift), made once the model's there
+    @ObservationIgnored private(set) var layoutSync: LayoutSync?
+
+    func layoutSync(_ model: AppModel) -> LayoutSync {
+        if let layoutSync { return layoutSync }
+        let made = LayoutSync(panels: panels, model: model)
+        layoutSync = made
+        return made
+    }
     /// The reply box should take the keys (Return or a click in a list). Opening a thread doesn't
     /// do it by itself, so ↑↓ keep moving through the list.
     var replyFocus = false

@@ -12,6 +12,49 @@ import Foundation
 struct PaneLayout: Codable, Hashable {
     var version: Int = 0
     var windows: [Window] = [Window()]
+    /// who saved it last (a handle): an agent's change says so, with an Undo (read only; never sent)
+    var updatedBy: String?
+
+    init(version: Int = 0, windows: [Window] = [Window()], updatedBy: String? = nil) {
+        self.version = version
+        self.windows = windows
+        self.updatedBy = updatedBy
+    }
+
+    private enum Keys: String, CodingKey {
+        case version, windows
+        case updatedBy = "updated_by"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 0
+        windows = try c.decodeIfPresent([Window].self, forKey: .windows) ?? [Window()]
+        if windows.isEmpty { windows = [Window()] }
+        updatedBy = try c.decodeIfPresent(String.self, forKey: .updatedBy)
+    }
+
+    /// what's saved: the version it was made on and the windows
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        try c.encode(version, forKey: .version)
+        try c.encode(windows, forKey: .windows)
+    }
+
+    /// The layout on a `layout.updated` event, as the generated client has it.
+    init?(core: Components.Schemas.LayoutOut) {
+        guard let data = try? JSONEncoder().encode(core), let l = try? JSONDecoder().decode(PaneLayout.self, from: data) else { return nil }
+        self = l
+    }
+
+    /// the front window's tab in front: what the Mac's tiles and the iPad's panes show
+    var front: Tab {
+        get { windows[0].tabs[min(max(windows[0].tab, 0), windows[0].tabs.count - 1)] }
+        set {
+            let t = min(max(windows[0].tab, 0), windows[0].tabs.count - 1)
+            windows[0].tabs[t] = newValue
+        }
+    }
 
     struct Window: Codable, Hashable {
         var tabs: [Tab] = [Tab()]
