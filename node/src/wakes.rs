@@ -20,7 +20,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -231,6 +231,39 @@ impl Allow {
         }
         let resolved = if real != given { format!(" (it resolves to {})", real.display()) } else { String::new() };
         Err(format!("the folder {folder}{resolved} isn't inside a folder this node allows: {}", self.file.display()))
+    }
+
+    /// A folder about to be made (a spawned agent's), checked as [`Allow::check_folder`] checks one that
+    /// exists: its nearest ancestor that exists is resolved (`~`, symlinks) and must be inside an allowed
+    /// root, and what's below it can't climb back out with `..`. The folder, as it's to be made.
+    pub fn check_new_folder(&self, folder: &str) -> Result<PathBuf, String> {
+        let given = expand(folder);
+        if !given.is_absolute() {
+            return Err(format!("the folder {folder} isn't an absolute path"));
+        }
+        let (base, real) = given
+            .ancestors()
+            .find_map(|a| a.canonicalize().ok().map(|r| (a, r)))
+            .ok_or_else(|| format!("the folder {folder} isn't on this machine"))?;
+        let rest = given.strip_prefix(base).expect("an ancestor is a prefix");
+        if rest.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir)) {
+            return Err(format!("the folder {folder} climbs out of {} with ..", base.display()));
+        }
+        let ask = format!(
+            "allow it on this machine with `mkdir -p {folder} && pointman node allow --folder {folder}`, then spawn \
+             it again ({})",
+            self.file.display()
+        );
+        let roots = self.roots();
+        if roots.is_empty() {
+            return Err(format!("this node allows no folders: {ask}"));
+        }
+        if roots.iter().any(|r| real.starts_with(r)) {
+            return Ok(real.join(rest));
+        }
+        let resolved =
+            if real != base { format!(" ({} resolves to {})", base.display(), real.display()) } else { String::new() };
+        Err(format!("the folder {folder}{resolved} isn't inside a folder this node allows: {ask}"))
     }
 }
 

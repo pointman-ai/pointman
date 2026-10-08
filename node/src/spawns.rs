@@ -1,0 +1,363 @@
+//! Agents spawned, renamed and despawned on the board (MB-349; the Python node's `handle_spawn`,
+//! `handle_rename` and `handle_despawn`): the jobs `spawn`, `rename_agent` and `despawn`.
+//!
+//! - **spawn** (a /spawn post): the agent's folder, made inside a root this node allows (node-allow.toml,
+//!   never core's word), and its own board token in `<agents_dir>/<handle>.token`, where wakes find it.
+//!   Then core's `ready` says hello to it in the thread, and closes the job itself: the node doesn't
+//!   report it again. Core keeps the agent's type, model and folder for its wakes, so there's no
+//!   wake.toml here.
+//! - **rename_agent** (its set_name): the token file follows it to the new name; its MCP configs go,
+//!   made again under the new name at its next wake.
+//! - **despawn** (a /despawn post): the token file goes (core has revoked it), and its MCP configs,
+//!   which hold it. Its folder stays.
+
+use std::io::Write as _;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde_json::{Map, Value};
+use tracing::info;
+
+use crate::jobs::{Outcome, FINISHED_IN_CORE};
+use crate::proto::Command;
+use crate::sessions;
+use crate::stream::Stream;
+use crate::wakes::{find_claude, Allow, CLIENTS};
+
+/// The job kinds this module answers.
+pub const KINDS: [&str; 3] = ["spawn", "despawn", "rename_agent"];
+
+pub fn is_spawn_kind(kind: &str) -> bool {
+    KINDS.contains(&kind)
+}
+
+/// What the agent types are called (wake.py's AGENT_TYPES).
+fn label(kind: &str) -> &str {
+    match kind {
+        "claude" => "Claude Code",
+        "codex" => "Codex CLI",
+        "gemini" => "Gemini CLI",
+        other => other,
+    }
+}
+
+/// A handle as core makes them (board.py's rename, spawning.py's HANDLE): `[a-z0-9][a-z0-9_-]{0,31}`.
+/// Only such a name becomes part of a file's name here.
+fn board_handle(h: &str) -> bool {
+    let mut chars = h.chars();
+    matches!(chars.next(), Some('a'..='z' | '0'..='9'))
+        && h.len() <= 32
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+}
+
+pub struct Options {
+    /// node-allow.toml: the roots a spawned agent's folder must be inside, and the clients.
+    pub allow_file: PathBuf,
+    /// `claude`, if not the one on PATH.
+    pub claude: Option<PathBuf>,
+    /// Where agents' token files are (the waker's `agents_dir`).
+    pub agents_dir: PathBuf,
+    /// Where wakes write each session's MCP config, `<handle>-<thread>.json`.
+    pub mcp_dir: PathBuf,
+}
+
+pub struct Spawns {
+    opts: Options,
+    stream: Arc<Stream>,
+}
+
+fn failed(message: impl Into<String>) -> Outcome {
+    Outcome { status: "failed", message: message.into(), result: None }
+}
+
+fn done(message: impl Into<String>) -> Outcome {
+    Outcome { status: "done", message: message.into(), result: None }
+}
+
+impl Spawns {
+    pub fn new(opts: Options, stream: Arc<Stream>) -> Arc<Spawns> {
+        Arc::new(Spawns { opts, stream })
+    }
+
+    pub async fn perform(&self, cmd: &Command) -> Outcome {
+        let p = &cmd.params;
+        let field = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+        match cmd.kind.as_str() {
+            "spawn" => self.spawn(cmd.id, &field("handle"), p.get("type").and_then(Value::as_str), &field("dir")).await,
+            "despawn" => self.despawn(&field("handle")),
+            "rename_agent" => self.rename(&field("old"), &field("new")),
+            other => failed(format!("this node doesn't do {other} jobs")),
+        }
+    }
+
+    async fn spawn(&self, id: i64, handle: &str, kind: Option<&str>, dir: &str) -> Outcome {
+        if !sessions::valid_handle(handle) {
+            return failed(format!("{handle:?} isn't a handle this node runs"));
+        }
+        let kind = kind.unwrap_or("claude");
+        if !CLIENTS.contains(&kind) {
+            return failed(format!("{} agents don't run on this node: it runs Claude Code only", label(kind)));
+        }
+        let allow = match Allow::load(&self.opts.allow_file) {
+            Ok(a) => a,
+            Err(e) => return failed(e),
+        };
+        if let Err(e) = allow.check_client(kind) {
+            return failed(e);
+        }
+        if !self.opts.claude.clone().or_else(find_claude).is_some_and(|c| c.is_file()) {
+            return failed(format!("{} isn't installed on this machine", label(kind)));
+        }
+        if dir.trim().is_empty() {
+            return failed("the spawn doesn't say which folder");
+        }
+        let folder = match allow.check_new_folder(dir) {
+            Ok(f) => f,
+            Err(e) => return failed(e),
+        };
+        if let Err(e) = std::fs::create_dir_all(&folder) {
+            return failed(format!("making {}: {e}", folder.display()));
+        }
+        // made: now the check every wake makes
+        if let Err(e) = allow.check_folder(dir) {
+            return failed(e);
+        }
+        let (status, body) = match self.core(&format!("/v1/node/agent/spawns/{id}/token")).await {
+            Ok(r) => r,
+            Err(e) => return failed(e),
+        };
+        let token = body["token"].as_str().filter(|t| status < 300 && !t.trim().is_empty());
+        let Some(token) = token else {
+            return failed(format!("the board didn't give @{handle} a token: {status} {}", detail(&body)));
+        };
+        if let Err(e) = write_token(&self.opts.agents_dir, handle, token) {
+            return failed(e);
+        }
+        let (status, body) = match self.core(&format!("/v1/node/agent/spawns/{id}/ready")).await {
+            Ok(r) => r,
+            Err(e) => return failed(e),
+        };
+        if status >= 300 {
+            return failed(format!("the board didn't take @{handle} as ready: {status} {}", detail(&body)));
+        }
+        info!("spawn: @{handle}, {} in {}", label(kind), folder.display());
+        // core's `ready` has closed the job, saying so
+        Outcome { status: FINISHED_IN_CORE, message: format!("@{handle} is ready"), result: None }
+    }
+
+    fn rename(&self, old: &str, new: &str) -> Outcome {
+        if !board_handle(old) || !board_handle(new) {
+            return failed(format!("@{old} -> @{new}: not handles"));
+        }
+        let (from, to) = (self.token_file(old), self.token_file(new));
+        // a link then an unlink: never over a token file the new name already has
+        let moved = from.exists()
+            && match std::fs::hard_link(&from, &to) {
+                Ok(()) => true,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
+                Err(e) => return failed(format!("moving {} to {}: {e}", from.display(), to.display())),
+            };
+        if moved {
+            if let Err(e) = std::fs::remove_file(&from) {
+                return failed(format!("removing {}: {e}", from.display()));
+            }
+        }
+        self.drop_mcp_configs(old);
+        info!("rename: @{old} -> @{new}");
+        if moved {
+            done(format!("@{old} is @{new} on this node"))
+        } else if from.exists() {
+            done(format!("@{new} already has a token file on this node, so @{old}'s stays"))
+        } else {
+            done(format!("no @{old} on this node"))
+        }
+    }
+
+    fn despawn(&self, handle: &str) -> Outcome {
+        if !board_handle(handle) {
+            return failed(format!("{handle:?} isn't a handle"));
+        }
+        let file = self.token_file(handle);
+        let had = match std::fs::remove_file(&file) {
+            Ok(()) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return failed(format!("removing {}: {e}", file.display())),
+        };
+        self.drop_mcp_configs(handle);
+        info!("despawn: @{handle}");
+        done(format!("@{handle} despawned{}", if had { "; its folder stays" } else { "" }))
+    }
+
+    fn token_file(&self, handle: &str) -> PathBuf {
+        self.opts.agents_dir.join(format!("{handle}.token"))
+    }
+
+    /// The agent's MCP configs (`<handle>-<thread>.json`), which hold its token. Another agent's whose
+    /// name starts the same (`<handle>-x-1.json`) stay.
+    fn drop_mcp_configs(&self, handle: &str) {
+        let Ok(entries) = std::fs::read_dir(&self.opts.mcp_dir) else { return };
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let thread =
+                name.strip_prefix(handle).and_then(|r| r.strip_prefix('-')).and_then(|r| r.strip_suffix(".json"));
+            if thread.is_some_and(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+
+    /// A POST to core with no body: its status and answer.
+    async fn core(&self, path: &str) -> Result<(u16, Value), String> {
+        let reply = self
+            .stream
+            .call("POST", path, &Map::new(), &Default::default(), None)
+            .await
+            .map_err(|e| format!("the board didn't answer POST {path}: {e}"))?;
+        let body = reply.body.and_then(|b| serde_json::from_str(b.get()).ok()).unwrap_or(Value::Null);
+        Ok((reply.status, body))
+    }
+}
+
+/// Core's reason, from an error's answer.
+fn detail(body: &Value) -> String {
+    match &body["detail"] {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+/// `<agents_dir>/<handle>.token`, owner-only, written whole: to a file beside it, then renamed over it.
+fn write_token(agents_dir: &Path, handle: &str, token: &str) -> Result<(), String> {
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(agents_dir)
+        .map_err(|e| format!("making {}: {e}", agents_dir.display()))?;
+    let file = agents_dir.join(format!("{handle}.token"));
+    let tmp = agents_dir.join(format!(".{handle}.token.{}.tmp", std::process::id()));
+    let wrote = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)
+        .and_then(|mut f| {
+            f.write_all(token.as_bytes())?;
+            f.sync_all()
+        })
+        .and_then(|_| std::fs::rename(&tmp, &file));
+    if let Err(e) = wrote {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("writing {}: {e}", file.display()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("pointman-spawns-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d.canonicalize().unwrap()
+    }
+
+    fn allow(d: &Path, roots: &[&Path]) -> Allow {
+        let file = d.join("node-allow.toml");
+        let folders: Vec<String> = roots.iter().map(|r| format!("{:?}", r.to_string_lossy())).collect();
+        std::fs::write(&file, format!("folders = [{}]\nclients = [\"claude\"]\n", folders.join(", "))).unwrap();
+        Allow::load(&file).unwrap()
+    }
+
+    #[test]
+    fn a_new_folder_is_checked_at_its_nearest_ancestor() {
+        let d = scratch("new");
+        let root = d.join("agents");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(d.join("outside")).unwrap();
+        std::os::unix::fs::symlink(d.join("outside"), root.join("link")).unwrap();
+        let a = allow(&d, &[&root]);
+        let s = |p: &Path| p.to_string_lossy().into_owned();
+        // inside, two levels that don't exist yet
+        assert_eq!(a.check_new_folder(&s(&root.join("scout/work"))).unwrap(), root.join("scout/work"));
+        // the root itself
+        assert_eq!(a.check_new_folder(&s(&root)).unwrap(), root);
+        // outside: named with what to run
+        let e = a.check_new_folder(&s(&d.join("elsewhere/x"))).unwrap_err();
+        assert!(
+            e.contains("isn't inside a folder this node allows") && e.contains("pointman node allow --folder"),
+            "{e}"
+        );
+        // through a symlink out of the root
+        let e = a.check_new_folder(&s(&root.join("link/x"))).unwrap_err();
+        assert!(e.contains("resolves to") && e.contains("outside"), "{e}");
+        // climbing out below what exists
+        let e = a.check_new_folder(&s(&root.join("new/../../outside/x"))).unwrap_err();
+        assert!(e.contains("climbs out"), "{e}");
+        // relative
+        assert!(a.check_new_folder("agents/x").unwrap_err().contains("isn't an absolute path"));
+        // no roots at all
+        let none = Allow::load(&d.join("missing.toml")).unwrap();
+        assert!(none.check_new_folder(&s(&root.join("x"))).unwrap_err().starts_with("this node allows no folders"));
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn handles_as_core_makes_them() {
+        for ok in ["scout", "0x", "a-b_c", &"a".repeat(32)] {
+            assert!(board_handle(ok), "{ok}");
+        }
+        for bad in ["", "../x", "a/b", ".", "..", "-a", "A", "a.b", &"a".repeat(33)] {
+            assert!(!board_handle(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_token_file_is_owner_only_and_written_whole() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = scratch("token");
+        let agents = d.join("agents");
+        write_token(&agents, "scout", "tok-1").unwrap();
+        write_token(&agents, "scout", "tok-2").unwrap();
+        assert_eq!(std::fs::read_to_string(agents.join("scout.token")).unwrap(), "tok-2");
+        assert_eq!(std::fs::metadata(agents.join("scout.token")).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::metadata(&agents).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(std::fs::read_dir(&agents).unwrap().count(), 1); // no temporary file left
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn only_the_agents_own_mcp_configs_go() {
+        let d = scratch("mcp");
+        let mcp = d.join("mcp");
+        std::fs::create_dir_all(&mcp).unwrap();
+        for f in ["scout-12.json", "scout-3.json", "scout-x-4.json", "scouts-5.json", "scout-.json", "other-1.json"] {
+            std::fs::write(mcp.join(f), "{}").unwrap();
+        }
+        let s = Spawns::new(
+            Options {
+                allow_file: d.join("node-allow.toml"),
+                claude: None,
+                agents_dir: d.join("agents"),
+                mcp_dir: mcp.clone(),
+            },
+            Stream::with_wait(std::time::Duration::from_millis(10), Default::default()),
+        );
+        s.drop_mcp_configs("scout");
+        let mut left: Vec<String> =
+            std::fs::read_dir(&mcp).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["other-1.json", "scout-.json", "scout-x-4.json", "scouts-5.json"]);
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn labels_say_what_the_python_node_says() {
+        assert_eq!(label("claude"), "Claude Code");
+        assert_eq!(label("codex"), "Codex CLI");
+    }
+}

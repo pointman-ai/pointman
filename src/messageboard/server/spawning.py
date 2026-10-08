@@ -233,6 +233,11 @@ def ready(conn, rid: int) -> int:
     the task the /spawn gave it (and reports back to whoever spawned it), or else says hello."""
     r = spawn_request(conn, rid)
     p = db.loads(r["params"], {})
+    # it wakes on that machine from now on, in the folder and on the model the /spawn gave it, before its
+    # hello: what a node's wake.toml said (PUT /wake/agents), which the Rust node doesn't keep (MB-349)
+    member_id = board.member_by_handle(conn, p["handle"])["id"]
+    conn.execute("UPDATE members SET wake = 1, wake_machine = ? WHERE id = ?", (r["machine"], member_id))
+    agent_registry.from_spawn(conn, member_id, r["machine"], p["dir"], p["type"], p.get("model"))
     where = f"{TYPES.get(p['type'], p['type'])} on {r['machine']}, working in `{p['dir']}`"
     if p.get("task"):
         by = board.member(conn, p["spawned_by"])["handle"]

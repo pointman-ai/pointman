@@ -259,6 +259,20 @@ fn answer(
         let devices = vault.lock().unwrap().devices.clone();
         return Some((Duration::ZERO, 200, json!({"ws": "ws_1", "devices": devices})));
     }
+    // a spawn's token and its ready (spawning.py). Request ids from 900 stand for one cancelled while the
+    // node set it up (its ready refused), from 950 for one cancelled before (its token refused too).
+    if let Some(rest) = path.strip_prefix("/api/agent/spawns/").filter(|_| method == "POST") {
+        let (rid, step) = rest.split_once('/').unwrap_or((rest, ""));
+        let rid: i64 = rid.parse().unwrap_or(0);
+        if rid >= 950 || (rid >= 900 && step == "ready") {
+            return Some((Duration::ZERO, 400, json!({"detail": format!("request {rid} isn't a spawn in progress")})));
+        }
+        return Some(match step {
+            "token" => (Duration::ZERO, 200, json!({"token": format!("spawn-token-{rid}")})),
+            "ready" => (Duration::ZERO, 200, json!({"message_id": 7000 + rid})),
+            _ => (Duration::ZERO, 404, json!({"detail": "Not Found"})),
+        });
+    }
     if path.starts_with("/api/agent/") {
         let (status, out) = vault_answer(method, path, &call["query"], body, &mut vault.lock().unwrap());
         return Some((Duration::ZERO, status, out));

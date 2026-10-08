@@ -16,6 +16,7 @@ use crate::permissions::{is_permission_kind, Permissions};
 use crate::proto::{Command, Order, VERSION};
 use crate::questions::{is_question_kind, Questions};
 use crate::secrets::{is_secret_kind, Vault};
+use crate::spawns::{is_spawn_kind, Spawns};
 use crate::stream::Stream;
 use crate::terminals::{is_terminal_kind, Terminals};
 use crate::wakes::{is_wake_kind, Waker};
@@ -58,6 +59,10 @@ impl Seen {
 /// A report's message is cut to this many characters (as the Python node's `_finish`).
 const MAX_MESSAGE: usize = 500;
 
+/// The status of a job core has closed itself (a spawn's `ready` does): its end isn't reported, so
+/// nothing is written over what core wrote.
+pub const FINISHED_IN_CORE: &str = "finished in core";
+
 /// What jobs need: the node's name, its stream to core, and the vault.
 #[derive(Clone)]
 pub struct Ctx {
@@ -74,6 +79,8 @@ pub struct Ctx {
     pub extensions: Option<Arc<Extensions>>,
     /// Permission rules approved from the apps (`permission.add`), into ~/.claude/settings.json.
     pub permissions: Option<Arc<Permissions>>,
+    /// Agents spawned, renamed and despawned on the board (`spawn`, `rename_agent`, `despawn`).
+    pub spawns: Option<Arc<Spawns>>,
 }
 
 /// What a job ended as: PATCHed to core as is.
@@ -120,6 +127,12 @@ pub async fn perform(ctx: &Ctx, cmd: &Command) -> Outcome {
     if is_permission_kind(&cmd.kind) {
         return match &ctx.permissions {
             Some(p) => p.perform(cmd).await,
+            None => missing(),
+        };
+    }
+    if is_spawn_kind(&cmd.kind) {
+        return match &ctx.spawns {
+            Some(s) => s.perform(cmd).await,
             None => missing(),
         };
     }
@@ -218,6 +231,10 @@ fn start(ctx: &Ctx, running: &Running, cmd: Command) {
             return; // cancelled just as it finished: the cancel reports it
         }
         let ms = started.elapsed().as_secs_f64() * 1000.0;
+        if out.status == FINISHED_IN_CORE {
+            info!("command {id} ({kind}) done in {ms:.1} ms, closed by core: {}", out.message);
+            return;
+        }
         if out.status == "done" {
             info!("command {id} ({kind}) done in {ms:.1} ms");
         } else {
@@ -295,6 +312,7 @@ mod tests {
             questions: None,
             extensions: None,
             permissions: None,
+            spawns: None,
         }
     }
 

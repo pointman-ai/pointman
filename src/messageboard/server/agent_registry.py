@@ -192,6 +192,27 @@ def import_from_node(conn, machine: str | None, agents: list[dict]) -> int:
     return changed
 
 
+def from_spawn(conn, member_id: int, machine: str, folder: str, client: str, model: str | None) -> None:
+    """A spawned agent its machine has set up (spawning.ready): its machine, folder, client and model as the
+    /spawn gave them, as a node's wake.toml would have said (source `node`, so never over settings edited in
+    core; its other settings as they were). The Rust node keeps no wake.toml (MB-349): core's wakes learn
+    them here."""
+    try:
+        row = check({"machine": machine, "folder": folder, "client": client, "model": model})
+    except Invalid:
+        return
+    ws = conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ? ORDER BY workspace_id "
+                      "LIMIT 1", (member_id,)).fetchone()
+    conn.execute("""INSERT INTO agent_settings (member_id, workspace_id, machine, folder, client, model, source,
+                                                updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, 'node', ?)
+                    ON CONFLICT(member_id) DO UPDATE SET machine = excluded.machine, folder = excluded.folder,
+                        client = excluded.client, model = excluded.model, updated_at = excluded.updated_at
+                    WHERE agent_settings.source = 'node'""",
+                 (member_id, ws[0] if ws else 1, row["machine"], row["folder"], row["client"], row["model"],
+                  db.now()))
+
+
 def edit(conn, member_id: int, workspace_id: int, editor_id: int, changes: dict) -> tuple[dict, dict]:
     """Change an agent's settings (checked first). Returns (before, after), for the audit."""
     changes = check(changes)
