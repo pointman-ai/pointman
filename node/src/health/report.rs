@@ -176,11 +176,18 @@ impl Health {
         }
     }
 
+    /// The agents' folders, from wake.toml (a file read: call it off the runtime's threads).
+    fn agent_folders(&self) -> impl FnOnce() -> Vec<PathBuf> + Send + 'static {
+        let wake = self.o.wake_toml.clone();
+        move || {
+            crate::cli::setup::load_wake(&wake, &crate::config::home())
+                .map(|w| w.agents.into_iter().map(|a| a.dir).collect())
+                .unwrap_or_default()
+        }
+    }
+
     fn env(&self) -> Env {
         let home = crate::config::home();
-        let folders = crate::cli::setup::load_wake(&self.o.wake_toml, &home)
-            .map(|w| w.agents.into_iter().map(|a| a.dir).collect())
-            .unwrap_or_default();
         let codex = std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".codex"));
         let (h, tools) = (home.clone(), self.o.tools.clone());
         let claude = match &self.o.tools {
@@ -197,7 +204,7 @@ impl Health {
             claude_json: self.o.claude_json.clone(),
             codex_config: codex.join("config.toml"),
             gemini_settings: home.join(".gemini/settings.json"),
-            folders,
+            folders: vec![], // agent_folders(), off the runtime's threads
             runner: self.runner.clone(),
             registry: self.registry.clone(),
             home,
@@ -216,14 +223,26 @@ impl Health {
         let mut out = vec![self.node_part().value()];
         let own = super::parts(&self.o.sessions).await;
         out.extend(own["parts"].as_array().into_iter().flatten().filter(|p| p["id"] == HERDR_PART).cloned());
-        let env = self.env();
-        let (clients, servers) =
-            tokio::task::spawn_blocking(move || (clients::parts(&env), mcp::parts(&env))).await.unwrap_or_default();
+        // every file read off the runtime's threads (a stalled read, as in sandboxd's hang on 8 Oct, then
+        // holds up only this check)
+        let (mut env, folders) = (self.env(), self.agent_folders());
+        let (dir, allow, missing) = (
+            self.o.extensions_dir.clone(),
+            self.o.allow_file.clone(),
+            self.o.missing_behaviors.lock().unwrap().clone(),
+        );
+        let (clients, behaviors, servers) = tokio::task::spawn_blocking(move || {
+            env.folders = folders();
+            let behaviors = behavior_parts(&dir, &allow, &env.machine, &missing);
+            (clients::parts(&env), behaviors, mcp::parts(&env))
+        })
+        .await
+        .unwrap_or_default();
         out.extend(clients.iter().map(Part::value));
         if let Some(x) = &self.o.extensions {
             out.extend(x.health_parts().await);
         }
-        out.extend(self.behavior_parts().iter().map(Part::value));
+        out.extend(behaviors.iter().map(Part::value));
         out.extend(servers.iter().map(Part::value));
         // core refuses a report that names a part twice
         let mut seen = BTreeSet::new();
@@ -283,57 +302,6 @@ impl Health {
         if let Err(e) = std::fs::write(&tmp, body.to_string()).and_then(|_| std::fs::rename(&tmp, &path)) {
             warn!("health: writing {}: {e}", path.display());
         }
-    }
-
-    /// Behaviours (thread 2484): each one installed here, and each one a wake asked for that this node
-    /// hasn't got. Kind `behavior`, so the apps offer them as switches on an agent; ids `extension/<id>`.
-    fn behavior_parts(&self) -> Vec<Part> {
-        let allowed = Allow::load(&self.o.allow_file).map(|a| a.extensions).unwrap_or_default();
-        let mut ids: Vec<String> = std::fs::read_dir(&self.o.extensions_dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| e.path().is_dir())
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| !n.starts_with('.'))
-            .collect();
-        ids.sort();
-        let (mut out, mut have) = (vec![], BTreeSet::new());
-        for id in ids {
-            let Some(root) = crate::behaviors::find(&self.o.extensions_dir, &id) else { continue };
-            let Ok(m) = crate::extensions::manifest::Manifest::load(&root) else { continue };
-            if m.behavior.is_none() || m.id() != id {
-                continue;
-            }
-            have.insert(id.clone());
-            let ok = allowed.contains(&id);
-            let name = if m.extension.name.is_empty() { id.clone() } else { m.extension.name.clone() };
-            out.push(
-                Part::new(format!("extension/{id}"), "behavior")
-                    .name(name)
-                    .version(Some(m.version().to_string()))
-                    .state(if ok { "ok" } else { "stopped" })
-                    .why((!ok).then(|| {
-                        format!("not in extensions in {}, so wakes leave it out", self.o.allow_file.display())
-                    })),
-            );
-        }
-        let mut asked: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for (handle, ids) in self.o.missing_behaviors.lock().unwrap().iter() {
-            for id in ids {
-                asked.entry(id.clone()).or_default().push(format!("@{handle}"));
-            }
-        }
-        for (id, who) in asked {
-            if !have.contains(&id) {
-                out.push(
-                    Part::new(format!("extension/{id}"), "behavior").name(id).state("failing").needs(&["update"]).why(
-                        Some(format!("switched on for {}, but not installed on {}", who.join(", "), self.o.machine)),
-                    ),
-                );
-            }
-        }
-        out
     }
 
     // ------------------------------------------------------------ reporting
@@ -448,11 +416,14 @@ impl Health {
             return self.fix_extension(id, own, action, force, person, job).await;
         }
         if pid.starts_with("mcp/") {
-            let (env, pid, action, person) =
-                (self.env(), pid.to_string(), action.to_string(), person.map(str::to_string));
-            return tokio::task::spawn_blocking(move || mcp::fix(&env, &pid, &action, person.as_deref()))
-                .await
-                .map_err(|e| e.to_string())?;
+            let (mut env, folders, pid, action, person) =
+                (self.env(), self.agent_folders(), pid.to_string(), action.to_string(), person.map(str::to_string));
+            return tokio::task::spawn_blocking(move || {
+                env.folders = folders();
+                mcp::fix(&env, &pid, &action, person.as_deref())
+            })
+            .await
+            .map_err(|e| e.to_string())?;
         }
         Err(format!("{m} has no part {pid:?}"))
     }
@@ -639,6 +610,62 @@ impl Health {
     }
 }
 
+/// Behaviours (thread 2484): each one installed here, and each one a wake asked for that this node
+/// hasn't got. Kind `behavior`, so the apps offer them as switches on an agent; ids `extension/<id>`.
+pub fn behavior_parts(
+    extensions_dir: &Path,
+    allow_file: &Path,
+    machine: &str,
+    missing: &BTreeMap<String, Vec<String>>,
+) -> Vec<Part> {
+    let allowed = Allow::load(&allow_file).map(|a| a.extensions).unwrap_or_default();
+    let mut ids: Vec<String> = std::fs::read_dir(&extensions_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| !n.starts_with('.'))
+        .collect();
+    ids.sort();
+    let (mut out, mut have) = (vec![], BTreeSet::new());
+    for id in ids {
+        let Some(root) = crate::behaviors::find(&extensions_dir, &id) else { continue };
+        let Ok(m) = crate::extensions::manifest::Manifest::load(&root) else { continue };
+        if m.behavior.is_none() || m.id() != id {
+            continue;
+        }
+        have.insert(id.clone());
+        let ok = allowed.contains(&id);
+        let name = if m.extension.name.is_empty() { id.clone() } else { m.extension.name.clone() };
+        out.push(
+            Part::new(format!("extension/{id}"), "behavior")
+                .name(name)
+                .version(Some(m.version().to_string()))
+                .state(if ok { "ok" } else { "stopped" })
+                .why((!ok).then(|| format!("not in extensions in {}, so wakes leave it out", allow_file.display()))),
+        );
+    }
+    let mut asked: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (handle, ids) in missing.iter() {
+        for id in ids {
+            asked.entry(id.clone()).or_default().push(format!("@{handle}"));
+        }
+    }
+    for (id, who) in asked {
+        if !have.contains(&id) {
+            out.push(
+                Part::new(format!("extension/{id}"), "behavior")
+                    .name(id)
+                    .state("failing")
+                    .needs(&["update"])
+                    .why(Some(format!("switched on for {}, but not installed on {}", who.join(", "), machine))),
+            );
+        }
+    }
+    out
+}
+
 /// Core's build of pointman-node for this platform, checked against its hash, over `exe` (a rename, so
 /// the running one keeps its file). Returns the commit it was built from.
 fn install(server: &str, token: &str, exe: &Path) -> Result<String, String> {
@@ -803,7 +830,9 @@ mod tests {
         std::fs::write(d.join("node-allow.toml"), "extensions = [\"karpathy\"]\n").unwrap();
         h.o.missing_behaviors.lock().unwrap().insert("scene".into(), vec!["karpathy".into(), "caveman".into()]);
         h.o.missing_behaviors.lock().unwrap().insert("ed".into(), vec!["caveman".into()]);
-        let got: Vec<Value> = h.behavior_parts().iter().map(Part::value).collect();
+        let missing = h.o.missing_behaviors.lock().unwrap().clone();
+        let got: Vec<Value> =
+            behavior_parts(&h.o.extensions_dir, &h.o.allow_file, "studio", &missing).iter().map(Part::value).collect();
         let ids: Vec<&str> = got.iter().map(|p| p["id"].as_str().unwrap()).collect();
         assert_eq!(ids, ["extension/karpathy", "extension/terse", "extension/caveman"]);
         assert_eq!((got[0]["kind"].clone(), got[0]["state"].clone()), (json!("behavior"), json!("ok")));

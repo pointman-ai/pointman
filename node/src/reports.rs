@@ -343,7 +343,9 @@ impl Reports {
                     table = t;
                 }
             }
-            let info = self.info(&platform, &table);
+            // its files read off the runtime's threads (sandboxd's hang on 8 Oct)
+            let (me, p, t) = (self.clone(), platform.clone(), table.clone());
+            let info = tokio::task::spawn_blocking(move || me.info(&p, &t)).await.unwrap_or(Value::Null);
             if let Err(e) = post(&self.stream, "/v1/node/agent/heartbeat", &json!({"info": info})).await {
                 warn!("heartbeat: {e}");
             }
