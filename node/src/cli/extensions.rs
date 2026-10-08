@@ -187,17 +187,18 @@ impl<'a> Owner<'a> {
                 .board
                 .as_person()
                 .map_err(|e| said(e.to_string().replacen("this acts as you", &format!("{what} acts as you"), 1)))?;
-            let ws = api::workspace(&core).map_err(|e| said(e.to_string()))?;
+            let ws = api::workspace(&core).map_err(|e| said(server_said(&e, "GET", "/v1/me")))?;
             let _ = self.got.set((core, ws));
         }
         let (core, ws) = self.got.get().expect("set above");
         Ok((core, ws.as_str()))
     }
 
-    /// A call as them; what core refused is said as it is (RemoteAdmin's SystemExit).
+    /// A call as them; what core refused is said as RemoteAdmin's SystemExit says it.
     fn call(&self, what: &str, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
         let (core, ws) = self.get(what)?;
-        core.call(method, &path.replace("{ws}", ws), body).map_err(|e| said(e.to_string()))
+        let path = path.replace("{ws}", ws);
+        core.call(method, &path, body).map_err(|e| said(server_said(&e, method, &path)))
     }
 
     fn extensions(&self, what: &str) -> Result<Vec<Value>> {
@@ -215,6 +216,20 @@ impl<'a> Owner<'a> {
         }
         let path = format!("/v1/workspaces/{{ws}}/extensions/{}/install", super::health::encode(ext));
         self.call(what, "POST", &path, Some(&body))
+    }
+}
+
+/// What core refused, as RemoteAdmin says it: "server: <core's message>" (api::Core says "<method> <path>:
+/// <status> <message>"). Not reaching it is said as it is.
+fn server_said(e: &anyhow::Error, method: &str, path: &str) -> String {
+    let text = e.to_string();
+    let detail = text
+        .strip_prefix(&format!("{method} {path}: "))
+        .and_then(|rest| rest.split_once(' '))
+        .filter(|(status, _)| status.len() == 3 && status.parse::<u16>().is_ok());
+    match detail {
+        Some((_, d)) => format!("server: {d}"),
+        None => text,
     }
 }
 
@@ -2447,6 +2462,13 @@ mod tests {
 
     #[test]
     fn small_things_as_python_says_them() {
+        let refused = anyhow::anyhow!("POST /v1/workspaces/ws_1/extensions/github/sign-in: 503 no GitHub App");
+        assert_eq!(
+            server_said(&refused, "POST", "/v1/workspaces/ws_1/extensions/github/sign-in"),
+            "server: no GitHub App"
+        );
+        let away = anyhow::anyhow!("can't reach http://x: connection refused");
+        assert_eq!(server_said(&away, "GET", "/v1/me"), "can't reach http://x: connection refused");
         assert_eq!(repr("a'b\"c\\"), "'a\\'b\"c\\\\'");
         assert_eq!(first7("ccccccccccc"), "ccccccc");
         assert_eq!(first7("?"), "?");
