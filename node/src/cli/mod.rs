@@ -4,6 +4,7 @@
 
 pub mod admin;
 pub mod api;
+pub mod attach; // P9 (MB-346)
 pub mod board;
 pub mod extensions;
 pub mod health;

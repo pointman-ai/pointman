@@ -83,6 +83,9 @@ enum Cmd {
     Allow(AllowArgs),
     /// Claude Code permission rules in ~/.claude/settings.json: request one, add (approved in the app), remove, list
     Permissions(cli::permissions::PermissionsArgs),
+    /// A terminal the Pointman app opened, here in your own terminal app (the app runs this: Settings › Terminals)
+    #[command(hide = true)]
+    Attach(cli::attach::AttachArgs),
     /// (In a resident session's pane) run the session's command from its launch file.
     #[command(hide = true)]
     SessionExec { file: PathBuf },
@@ -666,6 +669,7 @@ fn main() -> Result<()> {
         // (end of P2)
         // P3 (MB-332)
         Cmd::Permissions(a) => cli::permissions::run(a),
+        Cmd::Attach(a) => cli::attach::run(a), // P9 (MB-346)
         Cmd::Push(a) => cli::board::push(a),
         Cmd::Sync(a) => cli::board::sync(a.rest),
         Cmd::Projects(a) => cli::board::projects(a),

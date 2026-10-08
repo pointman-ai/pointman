@@ -2122,6 +2122,19 @@ def cmd_permissions(rest: list[str]) -> None:
     os.execv(found, ["pointman", "permissions", *rest])
 
 
+def cmd_attach(rest: list[str]) -> None:
+    """`pointman attach --socket <path>` (P9, MB-346; docs/dev/panes.md, "Terminals: built in, or your own"):
+    a terminal the Pointman app opened, in your own terminal app, which the app starts it in. The Rust
+    node's own, run under this name as `allow` is: the app runs `pointman attach`, whichever is first."""
+    from .agent.node_update import tool_bin_dir
+
+    binary = tool_bin_dir() / "pointman-node"
+    found = str(binary) if binary.exists() else shutil.which("pointman-node")
+    if not found:
+        raise SystemExit("pointman attach is the node's, and it isn't installed here yet: pointman upgrade installs it")
+    os.execv(found, ["pointman", "attach", *rest])
+
+
 def cmd_restart(args) -> None:
     from .agent import config
 
@@ -2294,6 +2307,8 @@ def main(argv: list[str] | None = None) -> None:
         return cmd_allow(argv[1:])
     if argv[:1] == ["permissions"]:           # the Rust node's own too (MB-335)
         return cmd_permissions(argv[1:])
+    if argv[:1] == ["attach"]:                # and this (MB-346)
+        return cmd_attach(argv[1:])
     if argv[:1] == ["integrations"]:          # MB-238: one list of extensions
         if sys.stderr.isatty():
             print(f"(`{PROG} integrations` is now `pointman list --all`; the old name keeps working for now)",
