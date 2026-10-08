@@ -265,9 +265,9 @@ def in_background(fn):
 def test_what_a_machine_has_is_read_by_its_node(core):
     c, james = core["c"], core["james"]
     url = "/v1/workspaces/ws_1/machines/studio/permissions"
-    assert c.get(url, headers=james).status_code == 409                  # its node isn't on the stream
-    for who in (core["editor"], core["scene"], core["mac"]):
-        assert c.get(url, headers=who).status_code in (403, 404)
+    for who in (james, core["editor"], core["scene"]):                 # people and agents, not nodes
+        assert c.get(url, headers=who).status_code == 409              # its node isn't on the stream
+    assert c.get(url, headers=core["mac"]).status_code == 403
     with stream(c, core["mac"], NODE) as node:
         t, out = in_background(lambda: c.get(url, headers=james))
         cmd = next_of(node, "command")

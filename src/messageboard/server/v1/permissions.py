@@ -176,8 +176,9 @@ async def _in_own_conn(db_path, fn):
             tags=["permissions"])
 async def list_permissions(machine: str, request: Request, w: Workspace = Depends(workspace), p=Depends(caller)):
     """The rules in a machine's ~/.claude/settings.json: its node reads the five lists now (never anything
-    else in the file). Owners only, through an app. 409 while its node isn't on the stream taking it."""
-    if p.token_kind != "app" or w.role != "owner":
-        raise ApiError(403, "forbidden", "only the workspace's owners see a machine's permission rules, through "
-                                         "an app")
+    else in the file). Anyone in the workspace but guests, people and agents alike, as MCP's
+    list_permissions (James, thread 4841 [5142]: see what's there before asking); not nodes. 409 while its
+    node isn't on the stream taking it."""
+    if p.token_kind == "node" or w.role == "guest":
+        raise ApiError(403, "forbidden", "a machine's permission rules are for the workspace's people and agents")
     return await read_lists(request.app.state.ctx, w.id, p, machine)

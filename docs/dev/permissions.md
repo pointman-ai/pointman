@@ -72,18 +72,19 @@ An `autoMode` list the node creates starts with `"$defaults"`, so Claude Code's 
 - **The card:** a post by whoever asked, in the thread, mentioning the workspace's owners. Its `permission`
   (on PostOut, as `question` is):
   `{id: "perm_12", rule, list, machine, file, why, asked_by, state, decided_by, device, result}`.
-- `POST /v1/workspaces/{ws}/permissions` `{rule, list, why, thread, machine?}` (`request_permission`):
+- `POST /v1/workspaces/{ws}/permissions` `{rule, list, why, thread, machine?}` (`requestPermission`):
   the card. `list` is required. An agent's machine is where it runs (as `request_permission` finds it); the CLI names its own.
-- `GET /v1/workspaces/{ws}/permissions/{id}` (`get_permission`): the card's `Permission` as it is now.
-- `GET /v1/workspaces/{ws}/machines/{machine}/permissions` (`list_permissions`, schema `PermissionLists`):
+- `GET /v1/workspaces/{ws}/permissions/{id}` (`getPermission`): the card's `Permission` as it is now.
+- `GET /v1/workspaces/{ws}/machines/{machine}/permissions` (`listPermissions`, schema `PermissionLists`):
   `{machine, file, lists: {<each of the five>: [rules]}}`, from a `permission.list` job waited on up to
   10 s (502 with the node's message when it fails, 504 when it doesn't answer, 409 when the node isn't on
-  the stream taking it). Owners, and agents through MCP `list_permissions(machine=None)`.
-- `POST /v1/workspaces/{ws}/permissions/{id}/approve` `{signed}` (`approve_permission`): owners only, through a paired device's
+  the stream taking it). Anyone in the workspace but guests and nodes; agents through MCP too,
+  `list_permissions(machine=None)`.
+- `POST /v1/workspaces/{ws}/permissions/{id}/approve` `{signed}` (`approvePermission`): owners only, through a paired device's
   app (as terminals: B2). The signature is required. Checked with `devices.check` against the payload
   above. 409 unless it's open and the machine's node is on the stream taking `permission.add`. Queues the
   job with params `{request, rule, list, file, thread, handle, signed}`; audited.
-- `POST /v1/workspaces/{ws}/permissions/{id}/decline` (`decline_permission`): owners only; audited.
+- `POST /v1/workspaces/{ws}/permissions/{id}/decline` (`declinePermission`): owners only; audited.
   Approve and decline both answer with the `Permission`.
 - **Events:** `permission.updated` `{post, permission}` on every change of state, as `question.updated`.
 - **The job's end:** `done` makes it `added`, `failed` makes it `failed` with the node's message; either
