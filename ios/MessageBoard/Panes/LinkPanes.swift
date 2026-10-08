@@ -23,6 +23,10 @@ enum ExtensionPanes {
         var spec: PaneLayout.Spec { .ext(ext, open: pane, target: .object([:])) }
     }
 
+    /// menu panes the app already lists as its own kinds, which open the pane where a node runs it
+    /// (PaneOrNative): the Claude accounts are rota's
+    static let listedNatively: Set<String> = ["rota/accounts"]
+
     /// the menu panes of the extensions a node runs now, kept across launches
     nonisolated(unsafe) static var menu: [MenuPane] = savedMenu()
     private static let menuKey = "extensionMenuPanes"
@@ -35,6 +39,7 @@ enum ExtensionPanes {
             if e.id != "github", let pane = panes.first(where: { $0.opens?.contains("link") ?? false }) { out[e.id] = pane.id }
             guard (e.nodes ?? []).contains(where: { $0.state == "running" }) else { continue }
             picks += panes.filter { $0.opens?.contains("menu") ?? false }.map { MenuPane(ext: e.id, pane: $0.id, title: $0.title) }
+                .filter { !listedNatively.contains($0.id) }
         }
         if out != onLink {
             onLink = out
