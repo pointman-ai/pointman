@@ -1,5 +1,9 @@
 import XCTest
+#if os(macOS)
+@testable import Message_Board
+#else
 @testable import MessageBoard
+#endif
 
 /// The iPad's tiles and the iPhone's stack (MB-290, MB-342): the tree's changes, core's layout adopted
 /// keeping panels' ids, kept between launches, the stack's order, and the badge rule for a pane an agent

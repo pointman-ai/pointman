@@ -99,7 +99,8 @@ final class LayoutSync {
         withAnimation(.spring(duration: 0.35, bounce: 0.12)) {
             panels.adopt(PanelLayoutBridge.tree(node, reusing: before, terminal: terminal))
         }
-        if !quietly, let by = l.updatedBy, by != model.me?.handle { arranged = (by, before) }
+        // only once you're known: before that, your own change from another app would read as someone else's
+        if !quietly, let by = l.updatedBy, let me = model.me?.handle, by != me { arranged = (by, before) }
     }
 
     /// Undo: the tiles as they were before someone else's change, saved again.
