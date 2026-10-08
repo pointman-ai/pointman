@@ -42,6 +42,24 @@ pub const PATHS: &[(&str, &str)] = &[
     // P2 (MB-331): spawn and despawn as you; an agent's behaviours, for one opened here
     ("POST", "/v1/workspaces/{ws}/commands/run"),
     ("GET", "/v1/workspaces/{ws}/agents/{handle}"),
+    // P3: board and files (board.rs; files.rs's uploads and publish, over HTTPS from the CLI)
+    ("GET", "/v1/node/syncs"),
+    ("POST", "/v1/node/syncs"),
+    ("DELETE", "/v1/node/syncs/{id}"),
+    ("GET", "/v1/node/messages/{id}"),
+    ("POST", "/v1/node/uploads"),
+    ("PUT", "/v1/node/uploads/{id}"),
+    ("POST", "/v1/node/uploads/{id}/complete"),
+    ("PUT", "/v1/node/blobs/{sha}"),
+    ("POST", "/v1/node/publish"),
+    ("GET", "/v1/workspaces/{ws}/items"),
+    ("GET", "/v1/workspaces/{ws}/projects/{key}/toml"),
+    ("PUT", "/v1/workspaces/{ws}/projects/{key}/toml"),
+    ("GET", "/v1/workspaces/{ws}/projects.toml"),
+    ("PUT", "/v1/workspaces/{ws}/projects.toml"),
+    ("POST", "/v1/admin/tokens"),
+    ("GET", "/v1/node/channel/next"),
+    ("DELETE", "/v1/node/channel/{session_id}"),
 ];
 
 /// How many times a call is tried, and the wait before the second try (doubled each time).
@@ -56,13 +74,18 @@ pub struct Core {
 
 impl Core {
     pub fn new(server: &str, token: &str) -> Result<Core> {
+        Core::with_timeout(server, token, Duration::from_secs(60))
+    }
+
+    /// A call may take up to `timeout` (a long poll waits on core for a while).
+    pub fn with_timeout(server: &str, token: &str, timeout: Duration) -> Result<Core> {
         let server = server.trim().trim_end_matches('/').to_string();
         if !(server.starts_with("https://") || server.starts_with("http://")) {
             bail!("the server must be an http(s) URL, not {server:?}");
         }
         let mut config = ureq::Agent::config_builder()
             .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(60)))
+            .timeout_global(Some(timeout))
             .user_agent(format!("pointman/{}", env!("CARGO_PKG_VERSION")));
         if server.starts_with("https://") {
             config = config.tls_config(tls()?);
@@ -82,6 +105,35 @@ impl Core {
     /// again; a GET also after a 5xx. Anything else that was sent is never sent twice by itself, so
     /// a post can't land twice.
     pub fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
+        let (status, text) = self.send(method, path, body, &[])?;
+        if status >= 400 {
+            bail!("{method} {path}: {status} {}", error_message(&text));
+        }
+        json_answer(method, path, &text)
+    }
+
+    /// [`Core::call`] with headers, giving core's status and its JSON whatever the status: for an
+    /// error, /v1's `error` object (`{"code", "message", …}`), else `{"message": …}`.
+    pub fn request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+        headers: &[(&str, &str)],
+    ) -> Result<(u16, Value)> {
+        let (status, text) = self.send(method, path, body, headers)?;
+        if status < 400 {
+            return Ok((status, json_answer(method, path, &text)?));
+        }
+        let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        let err = match &v["error"] {
+            Value::Object(_) => v["error"].clone(),
+            _ => serde_json::json!({"message": error_message(&text)}),
+        };
+        Ok((status, err))
+    }
+
+    fn send(&self, method: &str, path: &str, body: Option<&Value>, headers: &[(&str, &str)]) -> Result<(u16, String)> {
         debug_assert!(listed(method, path), "{method} {path} isn't in api::PATHS");
         let url = format!("{}{path}", self.server);
         let method = Method::from_bytes(method.as_bytes())?;
@@ -95,6 +147,9 @@ impl Core {
             if body.is_some() {
                 req = req.header("Content-Type", "application/json");
             }
+            for (k, v) in headers {
+                req = req.header(*k, *v);
+            }
             let last = attempt == TRIES;
             match self.agent.run(req.body(bytes.clone())?) {
                 Ok(mut r) => {
@@ -105,15 +160,7 @@ impl Core {
                         wait *= 2;
                         continue;
                     }
-                    if status >= 400 {
-                        bail!("{} {path}: {status} {}", method, error_message(&text));
-                    }
-                    return if text.trim().is_empty() {
-                        Ok(Value::Null)
-                    } else {
-                        serde_json::from_str(&text)
-                            .with_context(|| format!("{method} {path}: core's answer isn't JSON"))
-                    };
+                    return Ok((status, text));
                 }
                 Err(e) if !last && (method == Method::GET || not_sent(&e)) => {
                     std::thread::sleep(wait);
@@ -124,6 +171,36 @@ impl Core {
         }
         unreachable!("the last try returns")
     }
+}
+
+fn json_answer(method: &str, path: &str, text: &str) -> Result<Value> {
+    if text.trim().is_empty() {
+        Ok(Value::Null)
+    } else {
+        serde_json::from_str(text).with_context(|| format!("{method} {path}: core's answer isn't JSON"))
+    }
+}
+
+/// `?a=1&b=two%20words`: a query, each value percent-encoded (none when there are no pairs).
+pub fn query(pairs: &[(&str, &str)]) -> String {
+    let enc = |s: &str| -> String {
+        s.bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+                _ => format!("%{b:02X}"),
+            })
+            .collect()
+    };
+    if pairs.is_empty() {
+        return String::new();
+    }
+    let joined: Vec<String> = pairs.iter().map(|(k, v)| format!("{k}={}", enc(v))).collect();
+    format!("?{}", joined.join("&"))
+}
+
+/// A path's part (a handle, a session id), percent-encoded.
+pub fn part(s: &str) -> String {
+    query(&[("x", s)])[3..].to_string()
 }
 
 /// True when `PATHS` has this call: the same method, and each part of the path (without its query)
@@ -198,6 +275,13 @@ mod tests {
         assert!(!listed("GET", "/v1/node/channels/12/messages"));
         assert!(!listed("POST", "/v1/node/channels//messages"));
         assert!(!listed("GET", "/v1/workspaces/ws_1/health/extra"));
+    }
+
+    #[test]
+    fn queries_are_encoded() {
+        assert_eq!(query(&[]), "");
+        assert_eq!(query(&[("q", "MB-28 thread paging"), ("limit", "20")]), "?q=MB-28%20thread%20paging&limit=20");
+        assert_eq!(part("a b/c"), "a%20b%2Fc");
     }
 
     #[test]
