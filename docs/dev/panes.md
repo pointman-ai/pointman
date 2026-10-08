@@ -152,7 +152,13 @@ that's unique in the pane; containers have `children`.
 | `form` | `fields: [{id, kind (text, secret-ref, select, toggle, number), label, value, choices}]`, `submit` | A form. Submit sends `submit` with the values. A secret is never a field: `secret-ref` names a vault item for the app's own sheet |
 | `empty` | `title`, `note` | A placeholder: nothing here yet, or what went wrong |
 
-- **A block the app doesn't know** is drawn as `empty` with its type. A block that doesn't check is
+- **`tone`** (stat, meter, list items, actions' buttons) is one of five (loupe, 5179 [5288]): `good`
+  (green: done or healthy), `warn` (orange: close to a limit), `bad` (red: needs you), `info` (blue: new
+  or working) and `neutral` (grey, the default). The apps read a few synonyms (`ok`, `error`, `accent`)
+  as the nearest of these, but extensions send these five.
+- **A block the app doesn't know** is drawn as `empty` with its type. The node passes it through
+  (with an `id` and a `type`, ids unique, inside the size limit), so an extension can use a new block
+  before every node updates. A block that doesn't check is
   left out, and the pane's `problems` say why, so its author sees it.
 - **The vocabulary grows rarely, through loupe,** and every extension shares each addition. A new
   block is a change to the apps, never to an extension.
