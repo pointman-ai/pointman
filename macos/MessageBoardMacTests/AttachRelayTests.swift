@@ -43,6 +43,9 @@ final class AttachRelayTests: XCTestCase {
         XCTAssertEqual(first["signed"] as? Bool, true)
         XCTAssertEqual(first["seq_up"] as? UInt64, 0)
         XCTAssertEqual(first["cols"] as? Int, 100)
+        XCTAssertEqual(first["kind"] as? String, "session")
+        XCTAssertEqual(first["machine"] as? String, "mac-m4")
+        XCTAssertEqual(first["handle"] as? String, "scene")
         try await waitFor { outside.sent.count == 3 }
         XCTAssertEqual(outside.sent[1]["op"] as? String, "opened")
         XCTAssertEqual(outside.sent[2]["data"] as? String, sealed, "the node's frame as it came")
@@ -106,7 +109,7 @@ final class AttachRelayTests: XCTestCase {
             Darwin.close(fd)
             return String(decoding: got, as: UTF8.self).split(separator: "\n").map(String.init)
         }
-        let hello = try await relay.accept(timeout: 5)
+        let hello = try await relay.accept(timeout: 5, from: getpid())   // the client is this process
         XCTAssertEqual(hello, AttachRelay.Hello(pid: getpid(), tty: "/dev/ttys009"))
         XCTAssertFalse(FileManager.default.fileExists(atPath: path), "the socket goes once it's taken")
         var frames: [[String: Any]] = []
@@ -156,5 +159,33 @@ final class AttachRelayTests: XCTestCase {
         XCTAssertTrue(script.hasPrefix("#!/bin/zsh\nrm -f -- \"$0\"\n/bin/zsh -lic '"))
         XCTAssertFalse(script.contains("key"), "nothing secret in what a terminal app is handed")
         XCTAssertNil(TerminalApp.pointman.launch(socket: sock))
+    }
+
+    /// Only a process the launched terminal app is an ancestor of gets the key.
+    func testOnlyTheTerminalAppsDescendantsGetIn() async throws {
+        XCTAssertTrue(AttachRelay.descends(getpid(), from: getpid()))
+        XCTAssertTrue(AttachRelay.descends(getpid(), from: 1), "everything descends from launchd")
+        XCTAssertFalse(AttachRelay.descends(getpid(), from: 999_999))
+        XCTAssertNotNil(AttachRelay.parent(of: getpid()))
+
+        let relay = try AttachRelay.listen()
+        let path = relay.path
+        Task.detached {
+            let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+            var addr = sockaddr_un()
+            addr.sun_family = sa_family_t(AF_UNIX)
+            withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: path.utf8.prefix($0.count - 1)) }
+            _ = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+            }
+            let hello = "{\"v\":1,\"pid\":\(getpid())}\n"
+            _ = hello.withCString { write(fd, $0, strlen($0)) }
+            try? await Task.sleep(for: .milliseconds(500))
+            Darwin.close(fd)
+        }
+        do {
+            _ = try await relay.accept(timeout: 5, from: 999_999)            // not the app we started
+            XCTFail("a process outside the terminal app is refused")
+        } catch {}
     }
 }

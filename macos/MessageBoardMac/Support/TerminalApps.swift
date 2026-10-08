@@ -74,9 +74,11 @@ enum TerminalApp: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Starts attach in this app. Throws when the app isn't installed or won't open.
+    /// Starts attach in this app, and answers with the process attach will descend from: the new
+    /// instance (Ghostty, WezTerm, kitty), or the app that runs the .command (Terminal, iTerm2). Throws
+    /// when the app isn't installed or won't open.
     @MainActor
-    func open(socket: String) async throws {
+    func open(socket: String) async throws -> pid_t {
         guard let url = installed, let how = launch(socket: socket) else {
             throw AttachRelay.Problem("\(name) isn't installed on this Mac.")
         }
@@ -86,12 +88,12 @@ enum TerminalApp: String, CaseIterable, Identifiable {
         case .arguments(let args):
             config.arguments = args
             config.createsNewApplicationInstance = true
-            _ = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
+            return try await NSWorkspace.shared.openApplication(at: url, configuration: config).processIdentifier
         case .commandFile(let script):
             let file = URL(fileURLWithPath: (socket as NSString).deletingLastPathComponent).appendingPathComponent("attach.command")
             try script.write(to: file, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
-            _ = try await NSWorkspace.shared.open([file], withApplicationAt: url, configuration: config)
+            return try await NSWorkspace.shared.open([file], withApplicationAt: url, configuration: config).processIdentifier
         }
     }
 

@@ -69,9 +69,11 @@ final class AttachRelay: OutsideLink, @unchecked Sendable {
         return AttachRelay(path: path, folder: folder, listener: fd)
     }
 
-    /// Waits for attach: one connection, from this user and the process its hello names. The socket
-    /// and its folder go as soon as it's taken, so nothing else can connect after.
-    func accept(timeout: TimeInterval = 30) async throws -> Hello {
+    /// Waits for attach: one connection, from this user and the process its hello names, and (given
+    /// `from`) a process the terminal app the app started is an ancestor of: anyone can read the socket's
+    /// path with `ps`, but an agent the node runs doesn't descend from Ghostty (pm-cli, 5179 [5344]). The
+    /// socket and its folder go as soon as it's taken, so nothing else can connect after.
+    func accept(timeout: TimeInterval = 30, from ancestor: pid_t? = nil) async throws -> Hello {
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Hello, Error>) in
             reads.async { [self] in
                 var p = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
@@ -91,6 +93,10 @@ final class AttachRelay: OutsideLink, @unchecked Sendable {
                 var pid: pid_t = 0
                 var len = socklen_t(MemoryLayout<pid_t>.size)
                 let known = getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &len) == 0
+                if let ancestor, !(known && Self.descends(pid, from: ancestor)) {
+                    Darwin.close(fd)
+                    return done.resume(throwing: Problem("Something other than your terminal app connected, so it was turned away."))
+                }
                 lock.withLock { peer = fd }
                 guard let line = readLine(deadline: Date().addingTimeInterval(5)),
                       let hello = Self.hello(line), hello.v == 1, !known || hello.pid == pid else {
@@ -100,6 +106,25 @@ final class AttachRelay: OutsideLink, @unchecked Sendable {
                 done.resume(returning: Hello(pid: hello.pid, tty: hello.tty))
             }
         }
+    }
+
+    /// Whether `pid` is `ancestor` or one of its descendants, by walking parent pids (KERN_PROC_PID).
+    static func descends(_ pid: pid_t, from ancestor: pid_t) -> Bool {
+        var at = pid
+        for _ in 0..<64 {
+            if at == ancestor { return true }
+            guard at > 1, let parent = parent(of: at), parent != at else { return false }
+            at = parent
+        }
+        return false
+    }
+
+    static func parent(of pid: pid_t) -> pid_t? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        return info.kp_eproc.e_ppid
     }
 
     /// attach's first line: {v, pid, tty}
@@ -197,8 +222,8 @@ extension AppModel {
         guard session.isOpen, session.terminalID != nil else { return }
         do {
             let relay = try AttachRelay.listen()
-            try await app.open(socket: relay.path)
-            _ = try await relay.accept()
+            let started = try await app.open(socket: relay.path)
+            _ = try await relay.accept(from: started)
             relay.start({ [weak session] in session?.fromOutside($0) }, ended: { [weak session] in session?.outsideGone() })
             session.link(relay)
         } catch {

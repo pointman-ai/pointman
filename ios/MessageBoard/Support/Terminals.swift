@@ -765,8 +765,12 @@ final class TerminalSession: Identifiable {
     /// The line attach gets first: the terminal, its key, and where the counts are.
     func handoff(cols: Int = 120, rows: Int = 40) -> [String: Any]? {
         guard let id = terminalID else { return nil }
-        return ["v": 1, "terminal": id, "key": cipher.raw.base64EncodedString(), "signed": signed,
-                "seq_up": sendSeq, "cols": cols, "rows": rows]
+        // kind lets attach take a session's keys (Ctrl-] k); machine and handle title its window (pm-cli, [5344])
+        var line: [String: Any] = ["v": 1, "terminal": id, "key": cipher.raw.base64EncodedString(), "signed": signed,
+                                   "seq_up": sendSeq, "cols": cols, "rows": rows, "kind": target.kind.rawValue,
+                                   "machine": target.machine]
+        if let handle = target.handle { line["handle"] = handle }
+        return line
     }
 
     /// attach connected: it gets the key line, then what the node sent so far, then the rest live.
