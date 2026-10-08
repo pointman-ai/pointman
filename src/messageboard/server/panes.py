@@ -202,23 +202,76 @@ def close_left_open(conn) -> int:
 # ---------------------------------------------------------------- content: set and patch
 
 
-def _find_block(node, bid: str):
+def _block_home(node, bid: str):
+    """(the list a block is in, its index), wherever it is: a pane's blocks are a list (docs/dev/panes.md),
+    and containers hold theirs in `children` (tabs: each tab's `children`)."""
+    if isinstance(node, list):
+        for i, child in enumerate(node):
+            if isinstance(child, dict) and child.get("id") == bid and "type" in child:
+                return node, i
+            found = _block_home(child, bid)
+            if found is not None:
+                return found
+        return None
     if isinstance(node, dict):
-        if node.get("id") == bid and "type" in node:
-            return node
         for k in ("children", "tabs"):
-            for child in node.get(k) or []:
-                found = _find_block(child, bid)
-                if found is not None:
-                    return found
+            found = _block_home(node.get(k) or [], bid)
+            if found is not None:
+                return found
     return None
 
 
-def _find_item(board, iid: str):
-    for it in (board or {}).get("items") or []:
+def _item_home(content: dict, iid: str):
+    items = (content.get("board") or {}).get("items")
+    for i, it in enumerate(items or []):
         if isinstance(it, dict) and it.get("id") == iid:
-            return it
+            return items, i
     return None
+
+
+def _locate(content: dict, path: str):
+    """(the container, the key in it) a path names: /b/<id>[/…] a block by its id, /i/<id>[/…] a board's
+    item by its id, else a plain JSON pointer from the content's top (/blocks/-, /board/items/-)."""
+    parts = [p.replace("~1", "/").replace("~0", "~") for p in path.split("/")[1:]]
+    if len(parts) >= 2 and parts[0] in ("b", "i"):
+        home = _block_home(content.get("blocks"), parts[1]) if parts[0] == "b" else _item_home(content, parts[1])
+        if home is None:
+            raise KeyError(path)
+        container, key = home
+        rest = parts[2:]
+    else:
+        container, key, rest = content, None, parts
+        if not rest:
+            raise KeyError(path)
+    for part in rest:
+        if key is not None:
+            container = _step(container, key)
+        key = part
+    return container, key
+
+
+def _get(container, key):
+    return container[int(key)] if isinstance(container, list) else container[key]
+
+
+def _put(container, key, value, op: str) -> None:
+    if isinstance(container, list):
+        if key == "-":
+            container.append(value)
+        elif op == "replace":
+            container[int(key)] = value
+        else:
+            container.insert(int(key), value)
+    elif isinstance(container, dict):
+        container[key] = value
+    else:
+        raise TypeError("not a list or an object")
+
+
+def _drop(container, key):
+    if isinstance(container, list):
+        return container.pop(int(key))
+    return container.pop(key)
 
 
 def _step(target, key: str):
@@ -228,36 +281,29 @@ def _step(target, key: str):
 
 
 def apply_patch(content: dict, ops: list) -> None:
-    """RFC 6902's add, replace and remove on a pane's content, with the protocol's paths by id:
-    /b/<block id>/… in a blocks pane, /i/<item id>/… in a board's, else a plain JSON pointer from the
-    top. Raises KeyError, IndexError, TypeError or ValueError on one that doesn't apply."""
+    """RFC 6902 on a pane's content (add, replace, remove, move, copy, test), with the protocol's paths by
+    id: /b/<block id>[/…] in a blocks pane, /i/<item id>[/…] in a board's (with nothing after the id: the
+    block or item itself), else a plain JSON pointer from the top. Raises KeyError, IndexError, TypeError
+    or ValueError on one that doesn't apply (some of the patch may have been applied by then: the caller
+    drops the snapshot, and a `set` brings it back)."""
     for op in ops:
-        parts = [p.replace("~1", "/").replace("~0", "~") for p in op["path"].split("/")[1:]]
-        if parts and parts[0] == "b" and len(parts) >= 2:
-            target, parts = _find_block(content.get("blocks"), parts[1]), parts[2:]
-        elif parts and parts[0] == "i" and len(parts) >= 2:
-            target, parts = _find_item(content.get("board"), parts[1]), parts[2:]
+        kind = op["op"]
+        if kind == "test":
+            container, key = _locate(content, op["path"])
+            if _get(container, key) != op["value"]:
+                raise ValueError(f"test failed at {op['path']}")
+            continue
+        if kind in ("move", "copy"):
+            source, skey = _locate(content, op["from"])
+            value = _drop(source, skey) if kind == "move" else json.loads(compact(_get(source, skey)))
+            container, key = _locate(content, op["path"])
+            _put(container, key, value, "add")
+            continue
+        container, key = _locate(content, op["path"])
+        if kind == "remove":
+            _drop(container, key)
         else:
-            target = content
-        if target is None or not parts:
-            raise KeyError(op["path"])
-        for key in parts[:-1]:
-            target = _step(target, key)
-        last = parts[-1]
-        if op["op"] == "remove":
-            if isinstance(target, list):
-                del target[int(last)]
-            else:
-                del target[last]
-        elif isinstance(target, list):
-            if last == "-":
-                target.append(op["value"])
-            elif op["op"] == "add":
-                target.insert(int(last), op["value"])
-            else:
-                target[int(last)] = op["value"]
-        else:
-            target[last] = op["value"]
+            _put(container, key, op["value"], kind)
 
 
 # ---------------------------------------------------------------- frames
@@ -274,6 +320,8 @@ def _seq(value) -> bool:
 
 
 def _patch_ok(ops) -> bool:
+    """add, replace and remove only, as the node lets through (panenode, 5179 [5249]): a patch with
+    anything else is dropped whole. Each has a path, and add and replace a value."""
     return isinstance(ops, list) and 0 < len(ops) <= 1000 and all(
         isinstance(o, dict) and o.get("op") in ("add", "replace", "remove") and isinstance(o.get("path"), str)
         and o["path"].startswith("/") and (o["op"] == "remove" or "value" in o) for o in ops)
@@ -297,8 +345,8 @@ def frame(msg: dict, side: str) -> tuple[int, dict] | None:
             out["event"] = event
         elif op == "set":
             fmt = next((f for f in KEPT if f in msg), None)
-            if fmt is None or not isinstance(msg[fmt], dict):
-                return None
+            if fmt is None or not isinstance(msg[fmt], list if fmt == "blocks" else dict):
+                return None                   # blocks: a list of them; a board: its object
             out[fmt] = msg[fmt]
         elif op == "patch":
             if not _patch_ok(msg.get("patch")):
@@ -354,8 +402,9 @@ class Live:
     title: str | None = None
     content: dict | None = None       # a blocks or board pane's content now: its snapshot
     dirty: bool = False               # patched since it was last saved
-    up: int = -1                      # the last seq from the apps, and from the node: older ones are dropped
-    down: int = -1
+    up: dict = field(default_factory=dict)    # each app connection's last seq: older ones are dropped
+    up_next: int = 0                  # core numbers inputs to the node itself: two apps each count from 0
+    down: int = -1                    # the node's last seq
     as_of: float = field(default_factory=db.now)
 
 
@@ -408,9 +457,10 @@ class Relay:
             return                        # not one of this person's panes: dropped
         out = got[1]
         if out["t"] == "pane":
-            if out["seq"] <= p.up:
-                return                    # seen already (a replay, or from before a reconnect)
-            p.up = out["seq"]
+            if out["seq"] <= p.up.get(app.conn_id, -1):
+                return                    # seen already from this app (a replay)
+            p.up[app.conn_id] = out["seq"]
+            out["seq"], p.up_next = p.up_next, p.up_next + 1   # one count for the node, whichever app sent it
         p.seen = time.monotonic()
         await self._to_node(p, out)
         if out.get("op") == "close":

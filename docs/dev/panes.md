@@ -90,9 +90,12 @@ back, exactly like `term` frames.
 ```
 
 - **`seq`:** each side counts its own from 0. A receiver drops a frame whose `seq` isn't higher than the
-  last it took.
-- **`set`:** the whole content (`blocks` or `board`). **`patch`:** RFC 6902 `add`, `replace` and
-  `remove` on it. Paths go through ids: `/b/<id>/…` addresses a block by its `id` wherever it is in the
+  last it took. Core renumbers app → node inputs per pane, so two apps on one pane (the Mac and the
+  iPad) make one count for the node; `refused.input` is that number (loupe, 5179 [5250]).
+- **`set`:** the whole content: `blocks`, a list of blocks, or `board`, an object. **`patch`:** RFC 6902
+  `add`, `replace` and `remove` on it; a patch with any other op is dropped whole (panenode, 5179
+  [5249]). `/b/<id>` alone is the block itself (replace swaps it, remove takes it out, add inserts before
+  it), and `/i/<id>` alone the item. Paths go through ids: `/b/<id>/…` addresses a block by its `id` wherever it is in the
   tree, and `/i/<id>/…` a board's item, so a patch doesn't break when a list above it grows. A plain
   pointer from the top (`/board/items/-`) is allowed too, for adding to a top-level list. `add` on an
   object member sets it whether or not it was there (a first `tone`), as RFC 6902 says (patchbay, 5179
