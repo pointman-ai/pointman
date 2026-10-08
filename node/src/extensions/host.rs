@@ -7,6 +7,9 @@
 //! - **Extension to node:** notifications `progress`, `output`, `done`, `failed` (a command's),
 //!   `checkpoint` and `event`; requests the node answers (`secret.get`, `secret.list`, `files.publish`,
 //!   `core.call`) through [`NodeMethods`], which checks the extension's permissions first.
+//! - **Panes** (docs/dev/panes.md): `pane.open` and `pane.input` are requests, `pane.context` and
+//!   `pane.close` notifications; the extension's `pane.set`, `pane.patch`, `pane.title` and
+//!   `pane.closed` go, in the order it sent them, to whoever watches that pane ([`Host::watch_pane`]).
 //! - **It never holds a token:** its environment is a short list (ENV_KEEP) plus what its manifest
 //!   is given, and files reach core through the node.
 
@@ -21,7 +24,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Map, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot, watch};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use super::manifest::Manifest;
 
@@ -84,6 +87,22 @@ pub struct Finished {
     pub result: Value,
 }
 
+/// What an open pane hears from its extension: its notifications in order, then the process
+/// stopping, if it does.
+#[derive(Debug)]
+pub enum PaneNote {
+    /// `pane.set`, `pane.patch`, `pane.title` or `pane.closed`, and its params
+    Note(String, Value),
+    Stopped(String),
+}
+
+/// A request sent and not yet answered ([`Host::ask`]).
+pub struct Asked {
+    id: u64,
+    method: String,
+    rx: oneshot::Receiver<Result<Value, HostError>>,
+}
+
 /// What a running command hears from the extension.
 enum RunMsg {
     Progress(Option<f64>, Option<String>, Value),
@@ -99,6 +118,7 @@ struct Inner {
     tx: Option<mpsc::UnboundedSender<String>>,
     pending: HashMap<u64, oneshot::Sender<Result<Value, HostError>>>,
     runs: HashMap<String, mpsc::UnboundedSender<RunMsg>>,
+    panes: HashMap<String, mpsc::UnboundedSender<PaneNote>>,
     pid: Option<u32>,
 }
 
@@ -159,6 +179,7 @@ impl Host {
                 tx: None,
                 pending: HashMap::new(),
                 runs: HashMap::new(),
+                panes: HashMap::new(),
                 pid: None,
             }),
             ids: AtomicU64::new(1),
@@ -394,6 +415,13 @@ impl Host {
     }
 
     pub async fn request(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, HostError> {
+        let asked = self.ask(method, params)?;
+        self.answer(asked, timeout).await
+    }
+
+    /// A request sent now, its answer waited for later ([`Host::answer`]): requests asked one after
+    /// another reach the extension in that order (a pane's inputs).
+    pub fn ask(&self, method: &str, params: Value) -> Result<Asked, HostError> {
         let id = self.ids.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.inner.lock().unwrap().pending.insert(id, tx);
@@ -401,6 +429,11 @@ impl Host {
             self.inner.lock().unwrap().pending.remove(&id);
             return Err(e);
         }
+        Ok(Asked { id, method: method.to_string(), rx })
+    }
+
+    pub async fn answer(&self, asked: Asked, timeout: Duration) -> Result<Value, HostError> {
+        let Asked { id, method, rx } = asked;
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(answer)) => answer,
             Ok(Err(_)) => Err(HostError::retry(format!("{} stopped before answering {method}", self.id))),
@@ -411,8 +444,25 @@ impl Host {
         }
     }
 
+    /// A notification to it (`pane.context`, `pane.close`).
+    pub fn notify(&self, method: &str, params: Value) -> Result<(), HostError> {
+        self.send(&json!({"jsonrpc": "2.0", "method": method, "params": params}))
+    }
+
+    /// From now on the pane's notifications come here, in order, and [`PaneNote::Stopped`] if the
+    /// process stops. Watched before `pane.open` is asked, so nothing it sends while opening is lost.
+    pub fn watch_pane(&self, pane: &str) -> mpsc::UnboundedReceiver<PaneNote> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.inner.lock().unwrap().panes.insert(pane.to_string(), tx);
+        rx
+    }
+
+    pub fn unwatch_pane(&self, pane: &str) {
+        self.inner.lock().unwrap().panes.remove(pane);
+    }
+
     fn read(self: &Arc<Self>, line: &str) {
-        let Ok(msg) = serde_json::from_str::<Value>(line) else {
+        let Ok(mut msg) = serde_json::from_str::<Value>(line) else {
             warn!("extension {}: a line that isn't JSON on its stdout", self.id);
             return;
         };
@@ -442,12 +492,30 @@ impl Host {
                     let _ = me.send(&reply);
                 });
             }
-            (Some(method), None) => self.notification(&method, msg.get("params").cloned().unwrap_or_else(|| json!({}))),
+            // taken, not copied: a pane's `set` can be a megabyte
+            (Some(method), None) => {
+                let params = msg.get_mut("params").map(Value::take).filter(|p| !p.is_null());
+                self.notification(&method, params.unwrap_or_else(|| json!({})))
+            }
             (None, None) => {}
         }
     }
 
     fn notification(&self, method: &str, p: Value) {
+        if let Some(op) = method.strip_prefix("pane.") {
+            if !matches!(op, "set" | "patch" | "title" | "closed") {
+                return;
+            }
+            let pane = p.get("pane").and_then(Value::as_str).unwrap_or_default();
+            let tx = self.inner.lock().unwrap().panes.get(pane).cloned();
+            match tx {
+                Some(tx) => {
+                    let _ = tx.send(PaneNote::Note(method.to_string(), p));
+                }
+                None => debug!("extension {}: {method} for pane {pane:?}, which isn't open", self.id),
+            }
+            return;
+        }
         if method == "event" {
             let name = p.get("name").and_then(Value::as_str).unwrap_or("");
             if !name.starts_with(&format!("{}.", self.id)) {
@@ -502,6 +570,9 @@ impl Host {
         }
         for (_, tx) in i.runs.iter() {
             let _ = tx.send(RunMsg::Failed(error.clone()));
+        }
+        for (_, tx) in i.panes.drain() {
+            let _ = tx.send(PaneNote::Stopped(error.message.clone()));
         }
     }
 

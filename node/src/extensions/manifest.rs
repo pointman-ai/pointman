@@ -22,6 +22,8 @@ pub struct Manifest {
     #[serde(default)]
     pub credentials: Vec<Credential>,
     #[serde(default)]
+    pub panes: Vec<PaneDecl>,
+    #[serde(default)]
     pub mcp: Option<toml::Value>,
     #[serde(default)]
     pub behavior: Option<toml::Value>,
@@ -60,6 +62,16 @@ pub struct Sessions {
     pub clients: Vec<String>,
     #[serde(default)]
     pub env: Vec<String>,
+}
+
+/// One of the panes it opens (docs/dev/panes.md, "On the node: the extension's side").
+#[derive(Deserialize, Debug, Clone)]
+pub struct PaneDecl {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    /// `blocks`, `board` or `page` (what can open it, `opens`, is core's to check)
+    pub format: String,
 }
 
 fn claude_only() -> Vec<String> {
@@ -131,6 +143,10 @@ impl Manifest {
         self.commands.iter().find(|c| c.kind == kind)
     }
 
+    pub fn pane(&self, id: &str) -> Option<&PaneDecl> {
+        self.panes.iter().find(|p| p.id == id)
+    }
+
     /// Whether it may open the vault item `name`: listed, or under a listed `prefix.*` (manifest.py's
     /// Permissions.allows_secret).
     pub fn allows_secret(&self, name: &str) -> bool {
@@ -173,6 +189,18 @@ mod tests {
         assert!(m.binary() && m.runs_here());
         assert!(m.command("rota.status").is_some() && m.command("rota.swap").is_none());
         assert_eq!(m.sessions.unwrap().clients, ["claude"]);
+    }
+
+    #[test]
+    fn panes_are_read() {
+        let m = manifest(
+            "[[panes]]\nid = \"view\"\ntitle = \"GitHub\"\nformat = \"blocks\"\nopens = [\"link\", \"item\"]\n\
+             [[panes]]\nid = \"board\"\nformat = \"board\"\n",
+        );
+        let view = m.pane("view").unwrap();
+        assert_eq!((view.title.as_str(), view.format.as_str()), ("GitHub", "blocks"));
+        assert_eq!(m.pane("board").unwrap().format, "board");
+        assert!(m.pane("page").is_none() && manifest("").panes.is_empty());
     }
 
     #[test]

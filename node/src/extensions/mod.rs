@@ -16,9 +16,12 @@
 //!   panel's `{text, blocks}` as is).
 //! - **Agents' runs:** [`Extensions::prepare_session`] and [`Extensions::session_ended`] call the
 //!   extensions with `[sessions]` (rota) around every run the waker starts.
+//! - **Panes** (docs/dev/panes.md): `pane.open` is taken while a running extension has `[[panes]]`, and
+//!   each pane is fed from its extension ([`panes`]).
 
 pub mod host;
 pub mod manifest;
+pub mod panes;
 pub mod version;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -115,6 +118,7 @@ pub struct Extensions {
     have: Mutex<HashMap<String, HashMap<String, u32>>>,
     moving: tokio::sync::Mutex<()>,
     events: Mutex<Option<mpsc::UnboundedSender<(String, String)>>>,
+    panes: Arc<panes::Panes>,
 }
 
 fn read_json(path: &Path) -> Value {
@@ -183,6 +187,7 @@ fn expand(p: &str) -> PathBuf {
 
 impl Extensions {
     pub fn new(opts: Options, stream: Arc<Stream>, vault: Arc<Vault>) -> Arc<Extensions> {
+        let panes = panes::Panes::new(stream.clone(), opts.machine.clone());
         Arc::new(Extensions {
             opts,
             stream,
@@ -193,6 +198,7 @@ impl Extensions {
             have: Mutex::new(HashMap::new()),
             moving: tokio::sync::Mutex::new(()),
             events: Mutex::new(None),
+            panes,
         })
     }
 
@@ -328,6 +334,7 @@ impl Extensions {
 
     /// Starts what's wanted, and keeps up with it every 10 s; counts credentials every minute.
     pub fn start(self: &Arc<Self>) {
+        self.panes.start();
         let (tx, mut rx) = mpsc::unbounded_channel::<(String, String)>();
         *self.events.lock().unwrap() = Some(tx);
         let me = self.clone();
@@ -462,6 +469,9 @@ impl Extensions {
         if self.running().iter().any(|h| h.manifest.credentials.iter().any(|c| c.sign_in)) {
             out.extend(SIGN_IN_KINDS.iter().map(|k| k.to_string()));
         }
+        if self.running().iter().any(|h| !h.manifest.panes.is_empty()) {
+            out.insert(panes::OPEN_KIND.to_string());
+        }
         for h in self.running() {
             for c in &h.manifest.commands {
                 out.insert(c.kind.clone());
@@ -498,7 +508,7 @@ impl Extensions {
 
     /// Whether a job of this kind is one of its extensions'.
     pub fn takes(&self, kind: &str) -> bool {
-        SIGN_IN_KINDS.contains(&kind) || self.host_for(kind).is_some()
+        SIGN_IN_KINDS.contains(&kind) || kind == panes::OPEN_KIND || self.host_for(kind).is_some()
     }
 
     /// What the node reports of each in its heartbeat (`extensions`): {id, version, state, error,
@@ -692,6 +702,11 @@ impl Extensions {
     /// One job of an extension's kind: run in it, its progress PATCHed as it goes, its answer the
     /// job's result.
     pub async fn perform(&self, cmd: &Command) -> Outcome {
+        if cmd.kind == panes::OPEN_KIND {
+            let ext = cmd.params["extension"].as_str().unwrap_or_default();
+            let host = self.hosts.lock().unwrap().get(ext).cloned();
+            return self.panes.perform(host, cmd).await;
+        }
         if SIGN_IN_KINDS.contains(&cmd.kind.as_str()) {
             let out = if cmd.kind == "credential.sign_in" {
                 self.sign_in(&cmd.params).await

@@ -4,8 +4,9 @@
 //! Any task can [`Stream::call`] core; calls go out as `call` frames with their own ids and run side
 //! by side, and each reply finds its call by id, in whatever order core finishes them. [`Stream::run`]
 //! keeps the connection up: `hello`, `welcome`, pings, a deadline for silence, and reconnecting with
-//! a growing, jittered delay. Terminals' frames (`term`, `term_ctl`) aren't calls: they go to
-//! whoever took them ([`Stream::take_terminal_frames`]) and out with [`Stream::send_frame`].
+//! a growing, jittered delay. Terminals' frames (`term`, `term_ctl`) and panes' (`pane`, `pane_ctl`)
+//! aren't calls: they go to whoever took them ([`Stream::take_terminal_frames`],
+//! [`Stream::take_pane_frames`]) and out with [`Stream::send_frame`].
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -112,6 +113,8 @@ struct State {
     offered: u64,
     /// Where `term` and `term_ctl` frames from core go (the terminals), once someone takes them.
     terminals: Option<mpsc::UnboundedSender<Value>>,
+    /// Where `pane` and `pane_ctl` frames go (the extensions' panes).
+    panes: Option<mpsc::UnboundedSender<Value>>,
 }
 
 /// Who this node is, and where core is.
@@ -201,7 +204,12 @@ impl Stream {
         self.state.lock().unwrap().terminals = Some(sink);
     }
 
-    /// One frame that isn't a call (a terminal's), sent as is when the stream is up. False when it
+    /// From now on `pane` and `pane_ctl` frames from core go to `sink`.
+    pub fn take_pane_frames(&self, sink: mpsc::UnboundedSender<Value>) {
+        self.state.lock().unwrap().panes = Some(sink);
+    }
+
+    /// One frame that isn't a call (a terminal's or a pane's), sent as is when the stream is up. False when it
     /// wasn't sent: no stream, or over [`MAX_FRAME`].
     pub fn send_frame(&self, frame: String) -> bool {
         if frame.len() > MAX_FRAME {
@@ -514,13 +522,21 @@ impl Stream {
             t: std::borrow::Cow<'a, str>,
         }
         if let Ok(Kind { t }) = serde_json::from_str::<Kind>(text) {
-            if t == "term" || t == "term_ctl" {
-                let sink = self.state.lock().unwrap().terminals.clone();
+            let terminal = t == "term" || t == "term_ctl";
+            if terminal || t == "pane" || t == "pane_ctl" {
+                let (sink, runs) = {
+                    let st = self.state.lock().unwrap();
+                    if terminal {
+                        (st.terminals.clone(), "terminals")
+                    } else {
+                        (st.panes.clone(), "panes")
+                    }
+                };
                 match (sink, serde_json::from_str::<Value>(text)) {
                     (Some(sink), Ok(v)) => {
                         let _ = sink.send(v);
                     }
-                    (None, _) => debug!("a {t} frame, but this node runs no terminals"),
+                    (None, _) => debug!("a {t} frame, but this node runs no {runs}"),
                     (_, Err(e)) => warn!("a {t} frame that isn't JSON ({e})"),
                 }
                 return;

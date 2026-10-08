@@ -1,0 +1,488 @@
+//! Panes on the Rust node (docs/dev/panes.md; MB-340), end to end against the mock core: a stand-in
+//! extension (a small Python script speaking the pane RPC as the SDKs do) opens blocks, board and page
+//! panes, takes inputs, and dies; the node checks what it sends and closes what it must.
+
+mod mock;
+
+use std::path::Path;
+use std::time::Duration;
+
+use mock::{Ctl, Event, Mock, Node, Opts, Scratch, TOKEN};
+use serde_json::{json, Value};
+use tokio::sync::mpsc::UnboundedSender;
+
+const MANIFEST: &str = r#"
+[extension]
+id = "demo"
+name = "Demo"
+version = "0.3.0"
+
+[run]
+command = ["python", "demo.py"]
+runtime = "python3.12"
+
+[[panes]]
+id = "counter"
+title = "Counter"
+format = "blocks"
+opens = ["command"]
+
+[[panes]]
+id = "board"
+title = "Spark"
+format = "board"
+opens = ["link"]
+
+[[panes]]
+id = "page"
+title = "Page"
+format = "page"
+opens = ["link"]
+"#;
+
+const SCRIPT: &str = r#"
+import json, os, sys
+
+def send(o):
+    sys.stdout.write(json.dumps(o) + "\n")
+    sys.stdout.flush()
+
+def note(method, **params):
+    send({"jsonrpc": "2.0", "method": method, "params": params})
+
+state_dir, counts = ".", {}
+for line in sys.stdin:
+    m = json.loads(line)
+    meth, p, i = m.get("method"), m.get("params") or {}, m.get("id")
+    ok = lambda r: send({"jsonrpc": "2.0", "id": i, "result": r})
+    err = lambda why: send({"jsonrpc": "2.0", "id": i, "error": {"code": -32000, "message": why}})
+    if meth == "initialize":
+        state_dir = p["state_dir"]
+        ok({"protocol": 1})
+    elif meth == "pane.open":
+        pid, t = p["pane"], p.get("target") or {}
+        if p["open"] == "counter":
+            if t.get("fail"):
+                err("no such counter")
+                continue
+            counts[pid] = 0
+            blocks = [{"type": "stat", "id": "count", "label": "Taps", "value": 0},
+                      {"type": "text", "id": "seen", "markdown": "Looking at " + str((p.get("context") or {}).get("thread"))},
+                      {"type": "actions", "id": "plus", "buttons": [{"id": "plus", "title": "+"}]}]
+            if t.get("bad"):
+                blocks.append({"type": "stat", "id": "broken"})
+            ok({"format": "blocks", "title": "Counter", "blocks": blocks})
+            note("pane.title", pane=pid, title="Counter from 0")   # sent while opening: it follows the answer
+        elif p["open"] == "board":
+            ok({"format": "board", "title": "Spark", "board": {
+                "project": {"key": "ALA", "title": "Spark", "leading_tool": "linear"},
+                "states": [{"name": "In Progress", "category": "active"}, {"name": "Done", "category": "done"}],
+                "items": [{"id": "lin_1", "ref": "ALA-1", "title": "One", "state": "In Progress", "category": "active"},
+                          {"id": "lin_parent", "ref": "ALA-2", "title": "Parent", "state": "In Progress", "category": "active"}]}})
+        else:
+            ok({"format": "page", "title": "A page", "path": "pages/index.html"})
+    elif meth == "pane.input":
+        pid, ev = p["pane"], p["event"]
+        block = ev.get("block")
+        if ev.get("kind") == "move":
+            if ev["item"] == "lin_parent" and ev["to"] == "Done":
+                err("Linear decides when parents close")
+            else:
+                note("pane.patch", pane=pid, patch=[{"op": "add", "path": "/i/%s/state" % ev["item"], "value": ev["to"]},
+                                                    {"op": "add", "path": "/i/%s/category" % ev["item"], "value": "done"}])
+                ok({})
+        elif block == "plus":
+            counts[pid] += 1
+            note("pane.patch", pane=pid, patch=[{"op": "add", "path": "/b/count/value", "value": counts[pid]}])
+            ok({})
+        elif block == "big":
+            note("pane.set", pane=pid, blocks=[{"type": "text", "id": "t", "markdown": "x" * (1 << 20)}])
+            ok({})
+        elif block == "badblock":
+            note("pane.set", pane=pid, blocks=[{"type": "text", "id": "kept", "markdown": "kept"}, {"type": "stat", "id": "bad"}])
+            ok({})
+        elif block == "badpatch":
+            note("pane.patch", pane=pid, patch=[{"op": "add", "path": "/b/count/value", "value": 99},
+                                                {"op": "replace", "path": "/b/missing/value", "value": 1}])
+            ok({})
+        elif block == "move":
+            note("pane.patch", pane=pid, patch=[{"op": "move", "from": "/b/count", "path": "/b/plus"}])
+            ok({})
+        elif block == "stop":
+            ok({})
+            note("pane.closed", pane=pid, reason="stopped")
+        elif block == "die":
+            sys.exit(3)
+        else:
+            err("only + works here")
+    elif meth == "pane.context":
+        note("pane.patch", pane=p["pane"], patch=[{"op": "add", "path": "/b/seen/markdown",
+                                                   "value": "Looking at " + str(p["context"].get("thread"))}])
+    elif meth == "pane.close":
+        with open(os.path.join(state_dir, "closes.txt"), "a") as f:
+            f.write("%s %s\n" % (p["pane"], p["reason"]))
+    elif meth == "shutdown":
+        ok({})
+        break
+    elif i is not None:
+        err("no " + str(meth))
+"#;
+
+fn python() -> &'static str {
+    ["/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
+        .into_iter()
+        .find(|p| Path::new(p).exists())
+        .expect("a python3 for the stand-in extension")
+}
+
+fn setup(dir: &Scratch) {
+    let root = dir.path("ext/demo/0.3.0");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("extension.toml"), MANIFEST).unwrap();
+    std::fs::write(root.join("demo.py"), SCRIPT).unwrap();
+    std::fs::write(
+        dir.path("agent.toml"),
+        format!("extensions = [\"demo\"]\nextensions_dir = \"{}\"\n", dir.path("ext").display()),
+    )
+    .unwrap();
+    std::fs::write(dir.path("allow.toml"), "extensions = []\n").unwrap();
+    std::fs::create_dir_all(dir.path("state")).unwrap();
+    std::fs::create_dir_all(dir.path("sdk")).unwrap();
+}
+
+fn start(dir: &Scratch, core: &Mock) -> Node {
+    let (config, allow, state, sdk) =
+        (dir.path("agent.toml"), dir.path("allow.toml"), dir.path("state"), dir.path("sdk"));
+    Node::start_with_env(
+        dir,
+        &core.url(),
+        TOKEN,
+        &["--extensions", "--config", config.to_str().unwrap(), "--allow-file", allow.to_str().unwrap()],
+        &[
+            ("POINTMAN_AGENT_STATE", &state),
+            ("POINTMAN_EXTENSIONS_PYTHON", Path::new(python())),
+            ("POINTMAN_EXTENSIONS_SDK", &sdk),
+        ],
+    )
+}
+
+/// The node up, the stand-in running, and `pane.open` among what it takes.
+async fn ready(dir: &Scratch) -> (Mock, Node, UnboundedSender<Ctl>) {
+    setup(dir);
+    let mut core = Mock::start(Opts::default()).await;
+    let node = start(dir, &core);
+    let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
+    let update = frame(&mut core, 15.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    let update = update.unwrap_or_else(|| panic!("demo isn't running:\n{}", node.log_text()));
+    assert!(update["kinds"].as_array().unwrap().iter().any(|k| k == "pane.open"), "{update}");
+    (core, node, ctl)
+}
+
+/// The next frame the node sends matching `want`.
+async fn frame(core: &mut Mock, secs: f64, want: impl Fn(&Value) -> bool) -> Option<Value> {
+    core.wait(secs, |e| match e {
+        Event::Frame { frame, .. } if want(&frame) => Some(frame),
+        _ => None,
+    })
+    .await
+}
+
+/// The next `pane` or `pane_ctl` frame for this pane.
+async fn next(core: &mut Mock, node: &Node, pane: &str) -> Value {
+    let f = frame(core, 10.0, |f| (f["t"] == "pane" || f["t"] == "pane_ctl") && f["id"] == pane).await;
+    f.unwrap_or_else(|| panic!("nothing more for {pane}:\n{}", node.log_text()))
+}
+
+/// Nothing for this pane for a moment.
+async fn quiet(core: &mut Mock, pane: &str) {
+    let f = frame(core, 0.6, |f| (f["t"] == "pane" || f["t"] == "pane_ctl") && f["id"] == pane).await;
+    assert!(f.is_none(), "{f:?}");
+}
+
+fn open(ctl: &UnboundedSender<Ctl>, job: i64, pane: &str, which: &str, target: Value) {
+    let params = json!({"pane": pane, "extension": "demo", "open": which, "target": target,
+                        "context": {"thread": "thr_1"}, "viewer": {"person": "james"}});
+    ctl.send(Ctl::Send(json!({"t": "command", "id": job, "kind": "pane.open", "params": params}))).unwrap();
+}
+
+fn input(ctl: &UnboundedSender<Ctl>, pane: &str, seq: u64, event: Value) {
+    ctl.send(Ctl::Send(json!({"t": "pane", "id": pane, "seq": seq, "op": "input", "event": event}))).unwrap();
+}
+
+fn pane_ctl(ctl: &UnboundedSender<Ctl>, pane: &str, op: &str, extra: Value) {
+    let mut f = json!({"t": "pane_ctl", "id": pane, "op": op});
+    f.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    ctl.send(Ctl::Send(f)).unwrap();
+}
+
+fn tap(block: &str) -> Value {
+    json!({"kind": "tap", "block": block, "value": null})
+}
+
+async fn closes(dir: &Scratch, line: &str) -> bool {
+    for _ in 0..100 {
+        let text = std::fs::read_to_string(dir.path("state/extensions/demo/closes.txt")).unwrap_or_default();
+        if text.lines().any(|l| l == line) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    false
+}
+
+#[tokio::test]
+async fn a_blocks_pane_opens_takes_inputs_and_closes() {
+    let dir = Scratch::new("pane");
+    let (mut core, node, ctl) = ready(&dir).await;
+    let p = "pane_1";
+    open(&ctl, 801, p, "counter", json!({}));
+
+    // opened, then the content as seq 0, then what it sent while opening
+    let opened = next(&mut core, &node, p).await;
+    assert_eq!(opened, json!({"t": "pane_ctl", "id": p, "op": "opened", "format": "blocks", "title": "Counter"}));
+    let set = next(&mut core, &node, p).await;
+    assert_eq!((set["op"].as_str(), set["seq"].as_u64()), (Some("set"), Some(0)), "{set}");
+    assert_eq!(set["blocks"][1]["markdown"], "Looking at thr_1");
+    let title = next(&mut core, &node, p).await;
+    assert_eq!(title, json!({"t": "pane_ctl", "id": p, "op": "title", "title": "Counter from 0"}));
+
+    // an input that applies: its patch is the answer
+    input(&ctl, p, 0, tap("plus"));
+    let patch = next(&mut core, &node, p).await;
+    assert_eq!(
+        patch,
+        json!({"t": "pane", "id": p, "seq": 1, "op": "patch",
+               "patch": [{"op": "add", "path": "/b/count/value", "value": 1}]})
+    );
+    // the same seq again is dropped, never reaching the extension; one it refuses says why
+    input(&ctl, p, 0, tap("plus"));
+    input(&ctl, p, 1, tap("minus"));
+    let refused = next(&mut core, &node, p).await;
+    assert_eq!(
+        refused,
+        json!({"t": "pane", "id": p, "seq": 2, "op": "refused", "input": 1, "reason": "only + works here"})
+    );
+
+    // context goes to the extension, whose patch comes back
+    pane_ctl(&ctl, p, "context", json!({"context": {"thread": "thr_9"}}));
+    let patch = next(&mut core, &node, p).await;
+    assert_eq!((patch["seq"].as_u64(), &patch["patch"][0]["value"]), (Some(3), &json!("Looking at thr_9")));
+
+    // a patch that doesn't apply, or uses an op panes don't take, is dropped whole
+    input(&ctl, p, 2, tap("badpatch"));
+    input(&ctl, p, 3, tap("move"));
+    // a set over the limit is dropped too
+    input(&ctl, p, 4, tap("big"));
+    quiet(&mut core, p).await;
+    // resend: the content the node keeps, none of the dropped changes in it
+    pane_ctl(&ctl, p, "resend", json!({}));
+    let again = next(&mut core, &node, p).await;
+    assert_eq!((again["op"].as_str(), again["seq"].as_u64()), (Some("set"), Some(4)), "{again}");
+    assert_eq!(again["blocks"][0]["value"], 1);
+    assert_eq!(again["blocks"][1]["markdown"], "Looking at thr_9");
+    assert_eq!(again["blocks"].as_array().unwrap().len(), 3);
+    let log = node.log_text();
+    assert!(log.contains("demo's patch dropped: replace /b/missing/value: no block"), "{log}");
+    assert!(log.contains("demo's patch dropped: \"move\""), "{log}");
+    assert!(log.contains("demo's set dropped") && log.contains("over the"), "{log}");
+
+    // a block that doesn't check is left out of a set, and the rest goes
+    input(&ctl, p, 5, tap("badblock"));
+    let set = next(&mut core, &node, p).await;
+    assert_eq!(set["blocks"], json!([{"type": "text", "id": "kept", "markdown": "kept"}]));
+    assert_eq!(set["seq"], 5);
+
+    // closed in the app: the extension hears it, and the job ends
+    pane_ctl(&ctl, p, "close", json!({"reason": "closed in the app"}));
+    let done = core.call(10.0, |f| f["path"] == "/v1/node/requests/801" && f["body"]["status"].is_string()).await;
+    let done = done.unwrap_or_else(|| panic!("no report:\n{}", node.log_text()));
+    assert_eq!(done["body"]["status"], "done", "{done}");
+    assert!(done["body"]["message"].as_str().unwrap().ends_with("closed in the app"), "{done}");
+    assert_eq!(done["body"]["result"]["inputs"], 6);
+    assert!(closes(&dir, "pane_1 closed in the app").await);
+    // an input for it now goes nowhere
+    input(&ctl, p, 6, tap("plus"));
+    quiet(&mut core, p).await;
+    // and nothing it shows is logged
+    assert!(!node.log_text().contains("Looking at"));
+}
+
+#[tokio::test]
+async fn a_board_pane_moves_and_refuses() {
+    let dir = Scratch::new("paneb");
+    let (mut core, node, ctl) = ready(&dir).await;
+    let p = "pane_2";
+    open(&ctl, 802, p, "board", json!({"project": "ALA"}));
+    assert_eq!(next(&mut core, &node, p).await["format"], "board");
+    let set = next(&mut core, &node, p).await;
+    assert_eq!(set["board"]["items"].as_array().unwrap().len(), 2, "{set}");
+
+    input(&ctl, p, 0, json!({"kind": "move", "item": "lin_1", "to": "Done"}));
+    let patch = next(&mut core, &node, p).await;
+    assert_eq!(patch["patch"][0], json!({"op": "add", "path": "/i/lin_1/state", "value": "Done"}));
+    input(&ctl, p, 1, json!({"kind": "move", "item": "lin_parent", "to": "Done"}));
+    let refused = next(&mut core, &node, p).await;
+    assert_eq!((refused["op"].as_str(), refused["input"].as_u64()), (Some("refused"), Some(1)));
+    assert_eq!(refused["reason"], "Linear decides when parents close");
+
+    // the extension closes it itself
+    input(&ctl, p, 2, tap("stop"));
+    let closed = next(&mut core, &node, p).await;
+    assert_eq!(closed, json!({"t": "pane_ctl", "id": p, "op": "closed", "reason": "stopped"}));
+    let done = core.call(10.0, |f| f["path"] == "/v1/node/requests/802" && f["body"]["status"].is_string()).await;
+    assert_eq!(done.unwrap()["body"]["status"], "done");
+    // it said so itself: it isn't told again
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!closes(&dir, "pane_2 stopped").await);
+}
+
+#[tokio::test]
+async fn opens_that_fail_say_why() {
+    let dir = Scratch::new("panef");
+    let (mut core, node, ctl) = ready(&dir).await;
+
+    // the extension can't open it: the apps hear why, and the job fails
+    open(&ctl, 803, "pane_3", "counter", json!({"fail": true}));
+    let closed = next(&mut core, &node, "pane_3").await;
+    assert_eq!(closed, json!({"t": "pane_ctl", "id": "pane_3", "op": "closed", "reason": "no such counter"}));
+    let failed = core.call(10.0, |f| f["path"] == "/v1/node/requests/803" && f["body"]["status"].is_string()).await;
+    assert_eq!(failed.unwrap()["body"]["status"], "failed");
+
+    // not one of its panes, or an extension that isn't here
+    open(&ctl, 804, "pane_4", "nope", json!({}));
+    let closed = next(&mut core, &node, "pane_4").await;
+    assert!(closed["reason"].as_str().unwrap().contains("isn't one of demo's panes"), "{closed}");
+    let mut other = json!({"pane": "pane_5", "extension": "github", "open": "view", "target": {}});
+    other["context"] = json!({});
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 805, "kind": "pane.open", "params": other}))).unwrap();
+    let closed = next(&mut core, &node, "pane_5").await;
+    assert!(closed["reason"].as_str().unwrap().contains("github doesn't run on"), "{closed}");
+
+    // a bad block in its first content is left out; it opens with the rest
+    open(&ctl, 806, "pane_6", "counter", json!({"bad": true}));
+    next(&mut core, &node, "pane_6").await;
+    let set = next(&mut core, &node, "pane_6").await;
+    assert_eq!(set["blocks"].as_array().unwrap().len(), 3, "{set}");
+    assert!(node.log_text().contains("demo sent stat block \"broken\": label must be text; left out"));
+
+    // a page opens with its file
+    open(&ctl, 807, "pane_7", "page", json!({}));
+    let opened = next(&mut core, &node, "pane_7").await;
+    assert_eq!(
+        opened,
+        json!({"t": "pane_ctl", "id": "pane_7", "op": "opened", "format": "page", "title": "A page",
+               "path": "pages/index.html"})
+    );
+}
+
+#[tokio::test]
+async fn panes_close_when_the_extension_dies_or_the_stream_drops() {
+    let dir = Scratch::new("paned");
+    let (mut core, node, ctl) = ready(&dir).await;
+    open(&ctl, 808, "pane_8", "counter", json!({}));
+    next(&mut core, &node, "pane_8").await;
+    input(&ctl, "pane_8", 0, tap("die"));
+    let closed = frame(&mut core, 10.0, |f| f["t"] == "pane_ctl" && f["id"] == "pane_8" && f["op"] == "closed").await;
+    let closed = closed.unwrap_or_else(|| panic!("not closed:\n{}", node.log_text()));
+    assert!(closed["reason"].as_str().unwrap().starts_with("demo stopped"), "{closed}");
+    let done = core.call(10.0, |f| f["path"] == "/v1/node/requests/808" && f["body"]["status"].is_string()).await;
+    assert_eq!(done.unwrap()["body"]["status"], "done");
+
+    // it's started again; a pane on it then closes when the stream drops, and the extension hears why
+    frame(&mut core, 15.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running")
+        .await
+        .unwrap_or_else(|| panic!("not started again:\n{}", node.log_text()));
+    open(&ctl, 809, "pane_9", "counter", json!({}));
+    assert_eq!(next(&mut core, &node, "pane_9").await["op"], "opened");
+    ctl.send(Ctl::Close).unwrap();
+    assert!(closes(&dir, "pane_9 the node lost its connection to core").await, "{}", node.log_text());
+    // the job's end reaches core once the node is back
+    let (_, _, _, _ctl) = core.hello(10.0).await.expect("the node comes back");
+    let done = core.call(10.0, |f| f["path"] == "/v1/node/requests/809" && f["body"]["status"].is_string()).await;
+    assert_eq!(done.unwrap()["body"]["status"], "done");
+}
+
+/// The Rust SDK's own example (pointman-extension's examples/panes, MB-341) on this node: its counter,
+/// board, clock and page. Run with `PANES_EXAMPLE=<pointman-extension> cargo test --test panes --
+/// --ignored`, after `cargo build --example panes` there.
+#[tokio::test]
+#[ignore]
+async fn the_sdk_example_runs_here() {
+    let Some(repo) = std::env::var_os("PANES_EXAMPLE").map(std::path::PathBuf::from) else { return };
+    let dir = Scratch::new("panesx");
+    setup(&dir);
+    let root = dir.path("ext/panes/0.1.0");
+    std::fs::create_dir_all(root.join("bin")).unwrap();
+    std::fs::copy(repo.join("examples/panes/extension.toml"), root.join("extension.toml")).unwrap();
+    std::fs::copy(repo.join("target/debug/examples/panes"), root.join("bin/panes")).unwrap();
+    std::fs::write(
+        dir.path("agent.toml"),
+        format!("extensions = [\"panes\"]\nextensions_dir = \"{}\"\n", dir.path("ext").display()),
+    )
+    .unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let node = start(&dir, &core);
+    let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
+    frame(&mut core, 15.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running")
+        .await
+        .unwrap_or_else(|| panic!("the example isn't running:\n{}", node.log_text()));
+    let open = |job: i64, pane: &str, which: &str, target: Value| {
+        let params = json!({"pane": pane, "extension": "panes", "open": which, "target": target,
+                            "context": {"thread": "thr_1"}, "viewer": {"person": "james"}});
+        ctl.send(Ctl::Send(json!({"t": "command", "id": job, "kind": "pane.open", "params": params}))).unwrap();
+    };
+
+    // the counter: opened, its content, the title it set while opening
+    open(901, "pane_11", "counter", json!({"start": 2}));
+    let p = "pane_11";
+    assert_eq!(next(&mut core, &node, p).await["format"], "blocks");
+    let set = next(&mut core, &node, p).await;
+    assert_eq!(set["blocks"][0]["children"][0]["value"], 2, "{set}");
+    assert_eq!(next(&mut core, &node, p).await["title"], "Counter from 2");
+    input(&ctl, p, 0, tap("plus"));
+    let patch = next(&mut core, &node, p).await;
+    assert_eq!(patch["op"], "patch", "{patch}");
+    assert!(patch["patch"].as_array().unwrap().contains(&json!({"op": "add", "path": "/b/count/value", "value": 3})));
+    input(&ctl, p, 1, tap("minus"));
+    let refused = next(&mut core, &node, p).await;
+    assert_eq!((refused["input"].as_u64(), refused["reason"].as_str()), (Some(1), Some("only + works here")));
+    pane_ctl(&ctl, p, "context", json!({"context": {"thread": "thr_4159"}}));
+    let patch = next(&mut core, &node, p).await;
+    assert_eq!(patch["patch"][0]["value"], "Looking at thr_4159", "{patch}");
+    input(&ctl, p, 2, tap("broken"));
+    quiet(&mut core, p).await;
+    assert!(node.log_text().contains("panes's patch dropped: replace /b/missing/value: no block"));
+
+    // the board: a move settles, a refused one says why
+    open(902, "pane_12", "board", json!({}));
+    assert_eq!(next(&mut core, &node, "pane_12").await["format"], "board");
+    let board = next(&mut core, &node, "pane_12").await;
+    assert_eq!(board["board"]["items"].as_array().unwrap().len(), 2, "{board}");
+    input(&ctl, "pane_12", 0, json!({"kind": "move", "item": "lin_parent", "to": "Done"}));
+    let refused = next(&mut core, &node, "pane_12").await;
+    assert_eq!(refused["reason"], "Linear decides when parents close", "{refused}");
+    input(&ctl, "pane_12", 1, json!({"kind": "move", "item": "lin_1", "to": "Done"}));
+    let settled = next(&mut core, &node, "pane_12").await;
+    assert_eq!((settled["op"].as_str(), settled["seq"].as_u64()), (Some("patch"), Some(2)), "{settled}");
+
+    // the clock: its task keeps it current
+    open(903, "pane_13", "clock", json!({}));
+    next(&mut core, &node, "pane_13").await;
+    next(&mut core, &node, "pane_13").await;
+    let tick = next(&mut core, &node, "pane_13").await;
+    assert_eq!(
+        (tick["op"].as_str(), tick["patch"][0]["path"].as_str()),
+        (Some("patch"), Some("/b/ticks/value")),
+        "{tick}"
+    );
+
+    // the page: opened with its file
+    open(904, "pane_14", "page", json!({}));
+    let opened = next(&mut core, &node, "pane_14").await;
+    assert_eq!((opened["format"].as_str(), opened["path"].as_str()), (Some("page"), Some("pages/index.html")));
+
+    // closing the counter from the app ends its job
+    pane_ctl(&ctl, p, "close", json!({"reason": "closed in the app"}));
+    let done = core.call(10.0, |f| f["path"] == "/v1/node/requests/901" && f["body"]["status"].is_string()).await;
+    assert_eq!(done.unwrap()["body"]["status"], "done");
+}
