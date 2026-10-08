@@ -141,11 +141,6 @@ def _child(parent: Any, key: str | int, path: str) -> Any:
         raise PatchError(f"{path!r}: nothing at {key!r}") from None
 
 
-def _get(content, path):
-    parent, key = _locate(content, path)
-    return _child(parent, key, path)
-
-
 def _add(content, path, value):
     parent, key = _locate(content, path)
     if isinstance(parent, list):
@@ -167,9 +162,17 @@ def _remove(content, path):
     del parent[key]
 
 
+def _replace(content, path, value):
+    parent, key = _locate(content, path)
+    _child(parent, key, path)
+    parent[key] = value
+
+
 def apply_patch(content: list | dict, ops: list[dict]) -> list | dict:
-    """RFC 6902, as a pane's patch: the content with every operation applied, or PatchError and the
-    content as it was."""
+    """A pane's patch, as the node applies it: RFC 6902's add, replace and remove (a patch with any
+    other op is dropped whole). The content with every operation applied, or PatchError and the
+    content as it was. /b/<id> alone is the block itself: replace swaps it, remove takes it out, add
+    puts one before it."""
     out = copy.deepcopy(content)
     for op in ops:
         kind, path = op.get("op"), str(op.get("path", ""))
@@ -178,18 +181,9 @@ def apply_patch(content: list | dict, ops: list[dict]) -> list | dict:
         elif kind == "remove":
             _remove(out, path)
         elif kind == "replace":
-            _remove(out, path)
-            _add(out, path, copy.deepcopy(op.get("value")))
-        elif kind in ("move", "copy"):
-            value = copy.deepcopy(_get(out, str(op.get("from", ""))))
-            if kind == "move":
-                _remove(out, str(op.get("from", "")))
-            _add(out, path, value)
-        elif kind == "test":
-            if _get(out, path) != op.get("value"):
-                raise PatchError(f"{path!r}: test failed")
+            _replace(out, path, copy.deepcopy(op.get("value")))
         else:
-            raise PatchError(f"{kind!r} isn't an RFC 6902 operation")
+            raise PatchError(f"{kind!r} isn't one of add, replace and remove, which is all a pane's patch takes")
     return out
 
 

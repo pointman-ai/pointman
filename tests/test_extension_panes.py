@@ -284,16 +284,19 @@ def test_pointers_escape_and_patches_go_through_ids():
     out = apply_patch(blocks, [
         {"op": "add", "path": pointer("b", "a/b", "items", "-"), "value": {"id": "r1", "title": "Row"}},
         {"op": "add", "path": "/b/a~1b/items/0", "value": {"id": "r0", "title": "First"}},
-        {"op": "copy", "from": "/b/x/markdown", "path": "/b/a~1b/note"},
-        {"op": "test", "path": "/b/a~1b/note", "value": "hi"},
-        {"op": "move", "from": "/b/x/markdown", "path": "/b/x/text"},
+        {"op": "add", "path": "/b/a~1b/note", "value": "hi"},
+        {"op": "replace", "path": "/b/x/markdown", "value": "bye"},
         {"op": "remove", "path": "/b/t/tabs/0/children/0/items/1"},
     ])
     inner = out[0]["tabs"][0]["children"][0]
     assert inner["items"] == [{"id": "r0", "title": "First"}] and inner["note"] == "hi"
-    assert out[1] == {"type": "text", "id": "x", "text": "hi"}
+    assert out[1] == {"type": "text", "id": "x", "markdown": "bye"}
     assert blocks[1]["markdown"] == "hi"                    # the original is untouched
+    # /b/<id> alone is the block: remove takes it out, replace swaps it, add puts one before it
     assert apply_patch(blocks, [{"op": "remove", "path": "/b/x"}]) == blocks[:1]
+    assert apply_patch(blocks, [{"op": "replace", "path": "/b/x", "value": {"type": "text", "id": "z"}}])[1]["id"] == "z"
+    assert [b["id"] for b in apply_patch(blocks, [{"op": "add", "path": "/b/x", "value": {"type": "text", "id": "w"}}])] \
+        == ["t", "w", "x"]
     board = {"items": [{"id": "i1", "state": "Todo"}]}
     assert apply_patch(board, [{"op": "replace", "path": "/i/i1/state", "value": "Done"}])["items"][0]["state"] == "Done"
     # plain pointers from the top of the content, as a set sends it: {"blocks": […]} or {"board": {…}}
@@ -305,8 +308,8 @@ def test_pointers_escape_and_patches_go_through_ids():
     for bad, why in [({"op": "replace", "path": "/0/markdown", "value": 1}, "start /b/<block id>"),
                      ({"op": "replace", "path": "/b/nope/x", "value": 1}, "no block 'nope'"),
                      ({"op": "add", "path": "/b/a~1b/items/5", "value": 1}, "past the end"),
-                     ({"op": "test", "path": "/b/x/markdown", "value": "no"}, "test failed"),
-                     ({"op": "frob", "path": "/b/x"}, "isn't an RFC 6902")]:
+                     ({"op": "move", "from": "/b/x/markdown", "path": "/b/x/text"}, "isn't one of add"),
+                     ({"op": "test", "path": "/b/x/markdown", "value": "hi"}, "isn't one of add")]:
         with pytest.raises(PatchError, match=why):
             apply_patch(blocks, [bad])
 
