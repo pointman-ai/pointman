@@ -213,6 +213,13 @@ async fn next(core: &mut Mock, node: &Node, pane: &str) -> Value {
     f.unwrap_or_else(|| panic!("nothing more for {pane}:\n{}", node.log_text()))
 }
 
+/// A job's report, whenever it came: from core's history, so frames waited for before it don't hide it
+/// (the node's threads send a job's end and its pane's frames in either order).
+async fn report(core: &Mock, job: i64) -> Option<Value> {
+    let path = format!("/v1/node/requests/{job}");
+    core.seen(0, 10.0, |f| f["path"] == path.as_str() && f["body"]["status"].is_string()).await
+}
+
 /// Nothing for this pane for a moment.
 async fn quiet(core: &mut Mock, pane: &str) {
     let f = frame(core, 0.6, |f| (f["t"] == "pane" || f["t"] == "pane_ctl") && f["id"] == pane).await;
@@ -314,7 +321,7 @@ async fn a_blocks_pane_opens_takes_inputs_and_closes() {
 
     // closed in the app: the extension hears it, and the job ends
     pane_ctl(&ctl, p, "close", json!({"reason": "closed in the app"}));
-    let done = core.call(10.0, |f| f["path"] == "/v1/node/requests/801" && f["body"]["status"].is_string()).await;
+    let done = report(&core, 801).await;
     let done = done.unwrap_or_else(|| panic!("no report:\n{}", node.log_text()));
     assert_eq!(done["body"]["status"], "done", "{done}");
     assert!(done["body"]["message"].as_str().unwrap().ends_with("closed in the app"), "{done}");
@@ -349,7 +356,7 @@ async fn a_board_pane_moves_and_refuses() {
     input(&ctl, p, 2, tap("stop"));
     let closed = next(&mut core, &node, p).await;
     assert_eq!(closed, json!({"t": "pane_ctl", "id": p, "op": "closed", "reason": "stopped"}));
-    let done = core.call(10.0, |f| f["path"] == "/v1/node/requests/802" && f["body"]["status"].is_string()).await;
+    let done = report(&core, 802).await;
     assert_eq!(done.unwrap()["body"]["status"], "done");
     // it said so itself: it isn't told again
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -365,7 +372,7 @@ async fn opens_that_fail_say_why() {
     open(&ctl, 803, "pane_3", "counter", json!({"fail": true}));
     let closed = next(&mut core, &node, "pane_3").await;
     assert_eq!(closed, json!({"t": "pane_ctl", "id": "pane_3", "op": "closed", "reason": "no such counter"}));
-    let failed = core.call(10.0, |f| f["path"] == "/v1/node/requests/803" && f["body"]["status"].is_string()).await;
+    let failed = report(&core, 803).await;
     assert_eq!(failed.unwrap()["body"]["status"], "failed");
 
     // not one of its panes, or an extension that isn't here
@@ -407,7 +414,7 @@ async fn opens_that_fail_say_why() {
     open(&ctl, 813, "pane_13", "counter", json!({"format": "board"}));
     let closed = next(&mut core, &node, "pane_13").await;
     assert_eq!(closed["reason"], "demo opened it as board, and its manifest says blocks", "{closed}");
-    let failed = core.call(10.0, |f| f["path"] == "/v1/node/requests/813" && f["body"]["status"].is_string()).await;
+    let failed = report(&core, 813).await;
     assert_eq!(failed.unwrap()["body"]["status"], "failed");
 }
 
@@ -447,7 +454,7 @@ async fn panes_close_when_cancelled_or_closed_while_opening() {
     open(&ctl, 850, "pane_50", "counter", json!({"slow": 1.0}));
     tokio::time::sleep(Duration::from_millis(200)).await;
     pane_ctl(&ctl, "pane_50", "close", json!({"reason": "closed in the app"}));
-    let done = core.call(10.0, |f| f["path"] == "/v1/node/requests/850" && f["body"]["status"].is_string()).await;
+    let done = report(&core, 850).await;
     assert_eq!(done.unwrap()["body"]["status"], "done");
     assert!(closes(&dir, "pane_50 closed in the app").await, "{}", node.log_text());
     // its answer came after: it goes nowhere
@@ -459,7 +466,7 @@ async fn panes_close_when_cancelled_or_closed_while_opening() {
     ctl.send(Ctl::Send(json!({"t": "cancel", "id": 851}))).unwrap();
     let closed = frame(&mut core, 10.0, |f| f["t"] == "pane_ctl" && f["id"] == "pane_51" && f["op"] == "closed").await;
     assert_eq!(closed.unwrap_or_else(|| panic!("not closed:\n{}", node.log_text()))["reason"], "cancelled");
-    let done = core.call(10.0, |f| f["path"] == "/v1/node/requests/851" && f["body"]["status"].is_string()).await;
+    let done = report(&core, 851).await;
     assert_eq!(done.unwrap()["body"]["status"], "cancelled");
     assert!(closes(&dir, "pane_51 cancelled").await, "{}", node.log_text());
 
@@ -528,7 +535,7 @@ async fn panes_close_when_the_extension_dies_or_the_stream_drops() {
     let closed = frame(&mut core, 10.0, |f| f["t"] == "pane_ctl" && f["id"] == "pane_8" && f["op"] == "closed").await;
     let closed = closed.unwrap_or_else(|| panic!("not closed:\n{}", node.log_text()));
     assert!(closed["reason"].as_str().unwrap().starts_with("demo stopped"), "{closed}");
-    let done = core.call(10.0, |f| f["path"] == "/v1/node/requests/808" && f["body"]["status"].is_string()).await;
+    let done = report(&core, 808).await;
     assert_eq!(done.unwrap()["body"]["status"], "done");
 
     // it's started again; a pane on it then closes when the stream drops, and the extension hears why
@@ -541,7 +548,7 @@ async fn panes_close_when_the_extension_dies_or_the_stream_drops() {
     assert!(closes(&dir, "pane_9 the node lost its connection to core").await, "{}", node.log_text());
     // the job's end reaches core once the node is back
     let (_, _, _, _ctl) = core.hello(10.0).await.expect("the node comes back");
-    let done = core.call(10.0, |f| f["path"] == "/v1/node/requests/809" && f["body"]["status"].is_string()).await;
+    let done = report(&core, 809).await;
     assert_eq!(done.unwrap()["body"]["status"], "done");
 }
 
@@ -626,7 +633,7 @@ async fn the_sdk_example_runs_here() {
 
     // closing the counter from the app ends its job
     pane_ctl(&ctl, p, "close", json!({"reason": "closed in the app"}));
-    let done = core.call(10.0, |f| f["path"] == "/v1/node/requests/901" && f["body"]["status"].is_string()).await;
+    let done = report(&core, 901).await;
     assert_eq!(done.unwrap()["body"]["status"], "done");
 }
 

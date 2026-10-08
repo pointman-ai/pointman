@@ -885,10 +885,23 @@ impl Panes {
         }
     }
 
-    /// Sends a frame from [`frame`] or [`frame_of`] as the pane's next seq.
+    /// A `pane_ctl` of an open pane (`opened`, `title`): never after its `closed`, as [`Panes::emit`].
+    fn ctl_of(&self, live: &Live, op: &str, extra: Value) {
+        let _next = live.next.lock().unwrap();
+        if !*live.closed.borrow() {
+            self.ctl(&live.id, op, extra);
+        }
+    }
+
+    /// Sends a frame from [`frame`] or [`frame_of`] as the pane's next seq. Under the seq's lock, which
+    /// [`Panes::close`] takes to mark it closed: no frame of a pane leaves after its `closed`, whichever
+    /// thread sends it.
     fn emit(&self, live: &Live, mut frame: String) {
         use std::fmt::Write;
         let mut next = live.next.lock().unwrap();
+        if *live.closed.borrow() {
+            return;
+        }
         let _ = write!(frame, "{}}}", *next);
         *next += 1;
         if self.stream.send_frame(frame) {
@@ -906,7 +919,11 @@ impl Panes {
         let Some(live) = self.open.lock().unwrap().remove(id) else { return };
         let reason = short(reason, 200);
         *live.reason.lock().unwrap() = Some(reason.clone());
-        live.closed.send_replace(true);
+        {
+            // under the seq's lock, so a frame another thread is sending goes before `closed` or not at all
+            let _next = live.next.lock().unwrap();
+            live.closed.send_replace(true);
+        }
         live.host.unwatch_pane(id);
         if ext {
             let _ = live.host.notify("pane.close", json!({"pane": id, "reason": reason}));
@@ -1084,7 +1101,7 @@ impl Panes {
                 self.patch(live, view, ops)
             }
             "pane.title" => match take("title") {
-                Value::String(title) => self.ctl(&live.id, "title", json!({"title": short(&title, 200)})),
+                Value::String(title) => self.ctl_of(live, "title", json!({"title": short(&title, 200)})),
                 _ => self.drop_one(live, "title", "it isn't text"),
             },
             "pane.closed" => {
@@ -1187,11 +1204,14 @@ impl Panes {
         let _guard = CloseOnDrop(self, &id);
         let mut closed = live.closed.subscribe();
         let mut view = View::default();
+        // a close while it opens wins: it drops the pane's notes, which the open would take for its
+        // extension stopping (on the node's several threads either can come first; shipwright, 5179 [5337])
         let opened = tokio::select! {
-            r = self.open_one(&live, cmd, &mut notes, &mut view) => r,
+            biased;
             _ = closed.wait_for(|c| *c) => Ok(()),
+            r = self.open_one(&live, cmd, &mut notes, &mut view) => r,
         };
-        if let Err(why) = opened {
+        if let Err(why) = opened.or_else(|why| if *live.closed.borrow() { Ok(()) } else { Err(why) }) {
             warn!("pane {id} ({} {}) didn't open: {why}", live.ext, live.open);
             self.close(&id, &why, true, true);
             return Outcome { status: "failed", message: why, result: None };
@@ -1339,14 +1359,14 @@ impl Panes {
             }
             let folder = page_folder(host, answer.get("folder").and_then(Value::as_str))?;
             let _ = live.folder.set(folder);
-            self.ctl(&live.id, "opened", json!({"format": format, "title": title, "path": path}));
+            self.ctl_of(live, "opened", json!({"format": format, "title": title, "path": path}));
             return Ok(());
         }
         let content = answer.get_mut(format).map(Value::take).unwrap_or(Value::Null);
         // checked before `opened`, so a pane that can't be shown never looks open
         let (content, problems) = clean(live.format, content).map_err(|why| format!("{} sent {why}", live.ext))?;
         self.left_out(live, &problems);
-        self.ctl(&live.id, "opened", json!({"format": format, "title": title}));
+        self.ctl_of(live, "opened", json!({"format": format, "title": title}));
         view.content = Some(content);
         view.dirty = true;
         self.flush(live, view);
