@@ -34,13 +34,35 @@ struct TerminalPanel: View {
 
     /// This panel shows `s` now (nil: its opener again).
     private func take(_ s: TerminalSession?) {
-        nav.panels.set(panel.id, content: PanelContent(kind: .terminal, session: s?.id.uuidString))
+        // what it opens is kept, so a closed one can open again in one click
+        nav.panels.set(panel.id, content: PanelContent(kind: .terminal, session: s?.id.uuidString,
+                                                       pane: s.map { PanelLayoutBridge.terminalSpec($0.target) } ?? panel.content?.pane))
+    }
+
+    /// what the layout says this panel opened, when it isn't open now
+    private var saved: TerminalTarget? {
+        guard case .object(let t)? = panel.content?.pane?.raw["terminal"], let machine = t["machine"]?.string else { return nil }
+        let thread = t["thread"]?.string.flatMap { Int($0.replacingOccurrences(of: "thr_", with: "")) }
+        if t["kind"]?.string == "session", let handle = t["handle"]?.string { return .session(handle, on: machine, thread: thread) }
+        return .shell(on: machine, in: t["folder"]?.string)
     }
 
     private var opener: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.m) {
                 Label("Open a terminal", systemImage: "apple.terminal").font(.headline)
+                if let again = saved, model.canOpenTerminals {
+                    // the layout had one here (from core, or before a relaunch): one click opens it again
+                    Button {
+                        Task { await model.openTerminal(again) { take($0) } }
+                    } label: {
+                        Label("Open \(again.title)", systemImage: "arrow.clockwise")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("terminal-reopen")
+                }
                 if !model.canOpenTerminals {
                     Text("Only the workspace's owners open terminals.").foregroundStyle(.secondary)
                 } else if model.machines.isEmpty {

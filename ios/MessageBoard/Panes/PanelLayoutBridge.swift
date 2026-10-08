@@ -15,16 +15,8 @@ enum PanelLayoutBridge {
         case .thread:
             return .thread(c.thread.map { "thr_\($0)" })
         case .terminal:
-            if let kept = c.pane, c.session == nil { return kept }
-            var t: [String: JSONValue] = [:]
-            if let s = c.session, let target = terminal(s) {
-                t["kind"] = .string(target.kind.rawValue)
-                t["machine"] = .string(target.machine)
-                if let h = target.handle { t["handle"] = .string(h) }
-                if let th = target.thread { t["thread"] = .string("thr_\(th)") }
-                if let f = target.folder { t["folder"] = .string(f) }
-            }
-            return PaneLayout.Spec(["kind": .string("terminal"), "terminal": .object(t)])
+            if let s = c.session, let target = terminal(s) { return terminalSpec(target) }
+            return c.pane ?? PaneLayout.Spec(["kind": .string("terminal"), "terminal": .object([:])])
         case .github:
             return .ext("github", open: "view", target: .object(c.url.map { ["url": .string($0)] } ?? [:]))
         case .accounts:
@@ -45,6 +37,15 @@ enum PanelLayoutBridge {
         case .pane:
             return c.pane ?? .thread(nil)
         }
+    }
+
+    /// How a terminal opens again: an agent's session, or a shell on a machine (in a folder).
+    static func terminalSpec(_ target: TerminalTarget) -> PaneLayout.Spec {
+        var t: [String: JSONValue] = ["kind": .string(target.kind.rawValue), "machine": .string(target.machine)]
+        if let h = target.handle { t["handle"] = .string(h) }
+        if let th = target.thread { t["thread"] = .string("thr_\(th)") }
+        if let f = target.folder { t["folder"] = .string(f) }
+        return PaneLayout.Spec(["kind": .string("terminal"), "terminal": .object(t)])
     }
 
     /// A layout pane as a panel's content. A thread with none named is a panel asking what goes in it.
