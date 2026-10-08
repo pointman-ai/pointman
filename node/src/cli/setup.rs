@@ -317,21 +317,18 @@ pub fn init(
             }
         }
     }
-    // `agent init`'s part: agent.toml
+    // `agent init`'s part: agent.toml (with neither, it wrote `server = "None"`: thread 4740 [4785])
+    let (Some(server), Some(token)) = (a.server.filter(|s| !s.is_empty()), a.token.filter(|t| !t.is_empty())) else {
+        bail!("pointman init needs --server (your core's address) and --token (this node's token)")
+    };
     if p.agent_toml.exists() && !a.force {
         bail!("{} exists; pass --force to overwrite", p.agent_toml.display());
     }
     let root = publish_root(a.root, &p.home, m)?;
-    // (as Python's: a server or token left out is written as None)
-    write_template(&p.agent_toml, a.server.unwrap_or("None"), a.token.unwrap_or("None"), &root)?;
+    write_template(&p.agent_toml, server, token, &root)?;
     writeln!(out, "wrote {}", p.agent_toml.display())?;
     if let Some(name) = &name {
-        // among the top-level keys: Python's `init` added it at the end, where TOML reads it as the last
-        // [[rules]] entry's, so the node kept the computer's name
-        let text = std::fs::read_to_string(&p.agent_toml)?;
-        let at = text.find("\n\n").map(|i| i + 1).unwrap_or(text.len());
-        let text = format!("{}\n# this node, as `--node` names it\nname = \"{name}\"\n{}", &text[..at], &text[at..]);
-        std::fs::write(&p.agent_toml, text)?;
+        set_name(&p.agent_toml, name)?;
     }
     if !trust_devices(a.trust_device, &p.allow_file, m, out, trust)? {
         return Ok(false);
@@ -430,6 +427,23 @@ fn write_template(path: &Path, server: &str, token: &str, root: &Path) -> Result
     f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     f.write_all(template(server, token, root).as_bytes())?;
     Ok(())
+}
+
+/// config.py's `set_name`: agent.toml's top-level `name` (`init --node`), before its first table, where
+/// TOML reads it as the file's own (a `name` already above it goes). Appended at the end it went under the
+/// template's `[[rules]]`, and the node kept the computer's name (thread 4740 [4785]).
+fn set_name(path: &Path, name: &str) -> Result<()> {
+    let text = std::fs::read_to_string(path)?;
+    let first_table =
+        |lines: &[&str]| lines.iter().position(|l| l.trim_start().starts_with('[')).unwrap_or(lines.len());
+    let named = |l: &str| l.trim_start().strip_prefix("name").is_some_and(|r| r.trim_start().starts_with('='));
+    let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let at = first_table(&lines);
+    lines = lines.into_iter().enumerate().filter(|(i, l)| *i >= at || !named(l)).map(|(_, l)| l).collect();
+    let at = first_table(&lines);
+    let line = format!("name = \"{name}\"\n");
+    lines.splice(at..at, ["# this node, as `--node` names it\n", line.as_str(), "\n"]);
+    std::fs::write(path, lines.concat()).with_context(|| format!("writing {}", path.display()))
 }
 
 /// A fingerprint's hex digits alone, upper case, to compare two however they're written.
@@ -2059,13 +2073,14 @@ mod tests {
         let trust = Trust { listed: &mut listed, pin: &mut pin };
         assert!(init(&a, &p, &mut m, &mut out, trust, Some(&python)).unwrap());
 
+        // the name before the first table, as config.py's set_name puts it
         let toml = std::fs::read_to_string(&p.agent_toml).unwrap();
-        let head = AGENT_TOML_HEAD.replace("/h/work", &work.to_string_lossy()).replacen(
-            "\n\n",
-            "\n\n# this node, as `--node` names it\nname = \"render-2\"\n\n",
+        let want = template("https://core.example", "mbn_t", &work).replacen(
+            "\n[video]\n",
+            "\n# this node, as `--node` names it\nname = \"render-2\"\n\n[video]\n",
             1,
         );
-        assert!(toml.starts_with(&head) && toml.ends_with(AGENT_TOML_TAIL), "{toml}");
+        assert_eq!(toml, want);
         assert_eq!(std::fs::metadata(&p.agent_toml).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(node_here(&p.agent_toml).unwrap(), "render-2");
 
@@ -2136,6 +2151,24 @@ mod tests {
             again(Some("M4 Max"), true, &mut m, &mut listed, &mut pin).unwrap_err(),
             "a node's name is letters, digits, - and _ only, like mac or render-2: not 'M4 Max'"
         );
+        // a server and a token, or nothing's written
+        let mut no = |server, token| {
+            let a = Init { server, token, force: true, no_service: true, ..Init { root: Some("~/work"), ..a } };
+            init(&a, &p, &mut m, &mut Vec::new(), Trust { listed: &mut listed, pin: &mut pin }, Some(&python))
+                .unwrap_err()
+                .to_string()
+        };
+        let needs = "pointman init needs --server (your core's address) and --token (this node's token)";
+        assert_eq!(no(None, Some("t")), needs);
+        assert_eq!(no(Some("https://c"), Some("")), needs);
+        assert_eq!(node_here(&p.agent_toml).unwrap(), "render-2");
+        // again with --force and another name: one name, the new one
+        assert!(again(Some("render-3"), true, &mut m, &mut listed, &mut pin).unwrap());
+        let toml = std::fs::read_to_string(&p.agent_toml).unwrap();
+        assert_eq!((node_here(&p.agent_toml).unwrap().as_str(), toml.matches("name =").count()), ("render-3", 1));
+        set_name(&p.agent_toml, "render-4").unwrap();
+        let toml = std::fs::read_to_string(&p.agent_toml).unwrap();
+        assert_eq!((node_here(&p.agent_toml).unwrap().as_str(), toml.matches("name =").count()), ("render-4", 1));
         // --no-service only writes agent.toml (the helper's already built, so it's never built twice)
         assert!(again(None, true, &mut m, &mut listed, &mut pin).unwrap());
         assert!(m.ran.is_empty() && node_here(&p.agent_toml).unwrap() == config::short_hostname().unwrap());
