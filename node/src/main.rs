@@ -878,6 +878,7 @@ async fn run(a: RunArgs) -> Result<()> {
             }),
             allow_file: allow_file.clone(),
             wake_toml: cli::setup::wake_path(),
+            agents_dir: config::home().join(".config/message-board/agents"),
             disk: config::home().join(if cfg!(target_os = "macos") {
                 "Library/Caches/message-board"
             } else {

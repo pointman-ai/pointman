@@ -253,6 +253,23 @@ pub fn detected(table: &Value, allowed: &[String]) -> Vec<String> {
     out
 }
 
+/// The agents this machine wakes, by handle: wake.toml's and those with a token file here (an agent the
+/// Rust node spawned has only that, MB-349), each once, sorted.
+pub fn agents(wake_toml: &Path, agents_dir: &Path) -> Vec<String> {
+    let mut out: Vec<String> = crate::cli::setup::load_wake(wake_toml, &crate::config::home())
+        .map(|w| w.agents.into_iter().map(|a| a.handle).collect())
+        .unwrap_or_default();
+    for e in std::fs::read_dir(agents_dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if let Some(handle) = name.strip_suffix(".token").filter(|h| !h.is_empty() && !h.starts_with('.')) {
+            out.push(handle.to_string());
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// The dailies' folder status (its `dailies.status` event) as the Python node's own publishing said it.
 fn publishing(extensions: &Value) -> Option<Map<String, Value>> {
     let status = extensions.as_array()?.iter().find(|e| e["id"] == "dailies")?["events"].get("dailies.status")?;
@@ -282,6 +299,8 @@ pub struct Reports {
     pub allow_file: PathBuf,
     /// wake.toml: the agents this machine wakes, by handle.
     pub wake_toml: PathBuf,
+    /// The agents' token files (`<handle>.token`): those the Rust node spawned are only there.
+    pub agents_dir: PathBuf,
     /// Where free disk is measured (the node's cache).
     pub disk: PathBuf,
 }
@@ -310,9 +329,7 @@ impl Reports {
     pub fn info(&self, platform: &str, detect: &Value) -> Value {
         let allow = crate::wakes::Allow::load(&self.allow_file).unwrap_or_default();
         let extensions = self.extensions.as_ref().map(|s| s()).unwrap_or_else(|| json!([]));
-        let agents: Vec<String> = crate::cli::setup::load_wake(&self.wake_toml, &crate::config::home())
-            .map(|w| w.agents.into_iter().map(|a| a.handle).collect())
-            .unwrap_or_default();
+        let agents = agents(&self.wake_toml, &self.agents_dir);
         let disk = if self.disk.exists() { self.disk.clone() } else { crate::config::home() };
         let mut info = json!({"hostname": self.machine, "version": crate::proto::VERSION, "node": "rust",
                               "platform": platform, "disk_free_gb": disk_free_gb(&disk),
@@ -462,6 +479,14 @@ mod tests {
         assert!(p.starts_with("macOS-") || p.starts_with("Linux-"), "{p}");
         assert!(disk_free_gb(&d).is_some_and(|g| g > 0.0));
         assert_eq!(disk_free_gb(&d.join("nope")), None);
+        // wake.toml's agents and those the Rust node spawned (only a token file), each once
+        std::fs::write(d.join("wake.toml"), "[[agents]]\nhandle = \"scene\"\ndir = \"/tmp/scene\"\n").unwrap();
+        std::fs::create_dir_all(d.join("agents")).unwrap();
+        for f in ["scene.token", "rsreports.token", ".tmp.token", "notes.txt"] {
+            std::fs::write(d.join("agents").join(f), "t").unwrap();
+        }
+        assert_eq!(agents(&d.join("wake.toml"), &d.join("agents")), ["rsreports", "scene"]);
+        assert!(agents(&d.join("none.toml"), &d.join("none")).is_empty());
         // the dailies' folder status, where the Machines page reads the Python node's publishing
         let status = json!({"root": "/Users/x/Dailies", "queue": {"waiting": 1, "queued": 2, "active": [],
                             "published": 9, "failed": 0}, "failures": [], "syncs": 1, "last_scan": 5.0,
