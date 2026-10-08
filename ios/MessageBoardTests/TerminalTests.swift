@@ -285,6 +285,17 @@ final class TerminalTests: XCTestCase {
         XCTAssertNotNil(id.wholeMatch(of: /[A-Za-z0-9_-]{16,64}/), id)
     }
 
+    /// A closed terminal offers the commands its reason names, to copy (4841 [5169]): the node's words for
+    /// a device it doesn't trust yet (node/src/signed.rs `untrusted`).
+    func testTheFixToCopy() {
+        let why = "mac-m4 doesn't trust this device (293E-1A2B-3C4D-5E6F) yet: approve it from iPhone in the app (Settings › Devices), or run `pointman allow --device 293E-1A2B-3C4D-5E6F` on mac-m4"
+        XCTAssertEqual(TerminalClosedReason.commands(in: why), ["pointman allow --device 293E-1A2B-3C4D-5E6F"])
+        XCTAssertEqual(TerminalClosedReason.commands(in: "nixos trusts no device yet: run `pointman init` or `pointman allow --device AB` on nixos"),
+                       ["pointman init", "pointman allow --device AB"])
+        XCTAssertEqual(TerminalClosedReason.commands(in: "The terminal ended."), [])
+        XCTAssertEqual(TerminalClosedReason.commands(in: "a `stray"), [], "an unclosed backtick names nothing")
+    }
+
     /// The app seals only to a machine key the person confirmed here (S4): approved in Settings, or
     /// checked the first time; core can't swap in a key of its own.
     func testOnlyConfirmedMachineKeys() {

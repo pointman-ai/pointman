@@ -900,6 +900,53 @@ struct LiveDot: View {
 }
 
 /// Open session / Open terminal: owners only, each asking for Face ID first. A label that says so.
+/// Why a terminal closed, and each command the reason names in backticks (a node's "run `pointman allow
+/// --device …` on mac-m4") on a row of its own with Copy, so the fix is a paste away (James, 4841 [5169]).
+/// White on the terminal's dark, in both apps.
+struct TerminalClosedReason: View {
+    let why: String
+    @State private var copied: String?
+
+    /// the `pointman …` commands in a reason, in order
+    static func commands(in why: String) -> [String] {
+        why.components(separatedBy: "`").enumerated()
+            .compactMap { $0.offset % 2 == 1 ? $0.element.trimmingCharacters(in: .whitespaces) : nil }
+            .filter { $0.hasPrefix("pointman ") }
+    }
+
+    var body: some View {
+        VStack(spacing: Space.m) {
+            Text(LocalizedStringKey(why))                  // the backticks drawn as code
+                .foregroundStyle(.white).multilineTextAlignment(.center)
+                .textSelection(.enabled)
+            ForEach(Self.commands(in: why), id: \.self) { command in
+                HStack(spacing: Space.s) {
+                    Text(command).font(.callout.monospaced()).foregroundStyle(.white)
+                        .textSelection(.enabled).lineLimit(2).minimumScaleFactor(0.7)
+                    Spacer(minLength: Space.s)
+                    Button(copied == command ? "Copied" : "Copy") { copy(command) }
+                        .buttonStyle(.bordered).tint(.white).clickable()
+                        .accessibilityLabel(copied == command ? "Copied" : "Copy \(command)")
+                        .accessibilityIdentifier("terminal-copy-command")
+                }
+                .padding(.horizontal, Space.m).padding(.vertical, Space.s)
+                .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+                .frame(maxWidth: 520)
+            }
+        }
+    }
+
+    private func copy(_ command: String) {
+        #if os(iOS)
+        UIPasteboard.general.string = command
+        #else
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(command, forType: .string)
+        #endif
+        copied = command
+    }
+}
+
 struct TerminalButtonLabel: View {
     let title: String
     let symbol: String

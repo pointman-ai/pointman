@@ -48,7 +48,7 @@ struct TerminalPane: View {
         case .closed(let why):
             VStack(spacing: Space.m) {
                 Image(systemName: "apple.terminal").font(.largeTitle).foregroundStyle(.white.opacity(0.6))
-                Text(why).font(.callout).foregroundStyle(.white).multilineTextAlignment(.center)
+                TerminalClosedReason(why: why).font(.callout)
                 HStack(spacing: Space.m) {
                     Button("Open again") {
                         let old = session

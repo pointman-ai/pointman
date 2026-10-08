@@ -67,7 +67,7 @@ struct TerminalSheet: View {
         case .closed(let why):
             VStack(spacing: Space.m) {
                 Image(systemName: "terminal").font(.largeTitle).foregroundStyle(.white.opacity(0.6))
-                Text(why).font(.subheadline).foregroundStyle(.white).multilineTextAlignment(.center)
+                TerminalClosedReason(why: why).font(.subheadline)
                 HStack(spacing: Space.m) {
                     Button("Open again") { Task { await model.openTerminal(session.target) } }
                         .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)   // on the terminal's dark, in any theme
