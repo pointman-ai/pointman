@@ -126,6 +126,10 @@ back, exactly like `term` frames.
 - **Core closes a pane** for the same reasons as a terminal: idle 30 minutes, the node gone (its stream
   dropped), the app gone for 30 s, 24 hours old, no node took it in 60 s, or core restarted. A
   `blocks` pane that closes because its node left keeps its last content (below).
+- **A frame for a pane core doesn't hold** (it closed while the app was away and the `closed` was
+  lost, core restarted, or it was never this person's) gets `closed {reason: "gone"}` back, the same
+  answer in every case. An app still showing that pane reopens it (`POST …/panes` again), so a pane
+  never sits frozen after a reconnect: on coming back, an app sends `resend` for each pane it shows.
 
 ## Blocks, version 2
 

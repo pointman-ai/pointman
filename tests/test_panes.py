@@ -230,6 +230,29 @@ def test_frames_that_dont_check_are_dropped(core):
         assert next_of(app, "pane")["seq"] == 3               # the node checked it: passed on, the snapshot waits
 
 
+def test_a_frame_for_a_pane_core_doesnt_hold_says_its_gone(core):
+    """A review of the apps (868, 9 Oct): a pane closed while the app was away (or by a core restart) took
+    the app's frames in silence, so it stayed on screen frozen. Now the app hears `gone` and reopens it."""
+    c, james = core["c"], core["james"]
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
+        pid = opened(core, node, app)
+        assert c.delete(f"/v1/workspaces/ws_1/panes/{pid}", headers=james).status_code == 204
+        assert next_of(app, "pane_ctl")["op"] == "closed"
+        gone = {"t": "pane_ctl", "id": pid, "op": "closed", "reason": "gone"}
+        app.send_json({"t": "pane_ctl", "id": pid, "op": "resend"})
+        assert next_of(app, "pane", "pane_ctl") == gone
+        app.send_json({"t": "pane", "id": pid, "seq": 9, "op": "input", "event": {"kind": "select", "value": "x"}})
+        assert next_of(app, "pane", "pane_ctl") == gone
+        app.send_json({"t": "pane_ctl", "id": "pane_999999", "op": "resend"})           # never was
+        assert next_of(app, "pane", "pane_ctl") == {**gone, "id": "pane_999999"}
+        mine = opened(core, node, app)
+        with stream(c, core["editor"], APP) as theirs:                                     # someone else's: the same
+            theirs.send_json({"t": "pane_ctl", "id": mine, "op": "resend"})
+            assert next_of(theirs, "pane", "pane_ctl") == {**gone, "id": mine}
+        app.send_json({"t": "pane_ctl", "id": mine, "op": "resend"})                       # still live for James
+        assert next_of(node, "pane_ctl")["op"] == "resend"
+
+
 def test_content_nested_too_deep_is_dropped_and_the_streams_stay_up(core):
     """A review of P2 (5179 [5294]): content nested past Python's limit raised RecursionError in core's
     receive loop, which dropped the node's whole stream (its panes, terminals and calls)."""

@@ -489,9 +489,15 @@ class Relay:
 
     async def from_app(self, app, msg: dict) -> None:
         got = frame(msg, "app")
-        p = self.live.get(got[0]) if got else None
+        if got is None:
+            return
+        p = self.live.get(got[0])
         if p is None or app.member_id != p.member_id:
-            return                        # not one of this person's panes: dropped
+            # not one core holds for this person: closed while the app was away, core restarted, or never
+            # theirs. Said, so the app reopens it rather than showing it frozen (the same answer either way)
+            if app.send is not None and got[1].get("op") != "close":
+                await app.send({"t": "pane_ctl", "id": got[1]["id"], "op": "closed", "reason": "gone"})
+            return
         out = got[1]
         if out["t"] == "pane":
             if out["seq"] <= p.up.get(app.conn_id, -1):
