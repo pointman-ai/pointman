@@ -327,18 +327,35 @@ UNREAD_THREAD = """
 """
 
 
+# a channel's (c) badges for a member (:me): threads with new posts from someone else, and unread posts
+# that @mention them
+CHANNEL_UNREAD = f"""(SELECT COUNT(*) FROM messages t WHERE t.channel_id = c.id AND t.thread_id IS NULL AND t.deleted = 0
+                AND {UNREAD_THREAD})"""
+CHANNEL_MENTIONED = """(SELECT COUNT(*) FROM mentions x JOIN messages r ON r.id = x.message_id
+                WHERE x.member_id = :me AND r.channel_id = c.id AND r.deleted = 0
+                AND r.id > COALESCE((SELECT last_read FROM thread_reads
+                                     WHERE thread_id = COALESCE(r.thread_id, r.id) AND member_id = :me), 0))"""
+
+
+def channel_counts(conn, member_id: int, channel_ids: list[int]) -> dict[int, tuple[int, int]]:
+    """These channels' (unread, mentioned) for a member, as channels_for counts them: what an event that
+    changes them carries, so the apps' badges needn't ask again (loupe, thread 2800 [4806])."""
+    if not channel_ids:
+        return {}
+    marks = ",".join(f":c{i}" for i in range(len(channel_ids)))
+    rows = conn.execute(f"SELECT c.id, {CHANNEL_UNREAD} AS unread, {CHANNEL_MENTIONED} AS mentioned "
+                        f"FROM channels c WHERE c.id IN ({marks})",
+                        {"me": member_id, **{f"c{i}": cid for i, cid in enumerate(channel_ids)}}).fetchall()
+    return {r["id"]: (r["unread"], r["mentioned"]) for r in rows}
+
+
 def channels_for(conn, member_id: int) -> list[dict]:
     """Categories (channels and DMs) as the forum shows them: unread = threads with new
     posts from someone else, mentioned = unread posts that @mention you."""
     rows = conn.execute(f"""
         SELECT c.*, COALESCE(cm.last_read, 0) AS last_read,
-            (SELECT COUNT(*) FROM messages t WHERE t.channel_id = c.id AND t.thread_id IS NULL AND t.deleted = 0
-                AND {UNREAD_THREAD}) AS unread,
-            (SELECT COUNT(*) FROM mentions x JOIN messages r ON r.id = x.message_id
-                WHERE x.member_id = :me AND r.channel_id = c.id AND r.deleted = 0
-                AND r.id > COALESCE((SELECT last_read FROM thread_reads
-                                     WHERE thread_id = COALESCE(r.thread_id, r.id) AND member_id = :me), 0))
-                AS mentioned,
+            {CHANNEL_UNREAD} AS unread,
+            {CHANNEL_MENTIONED} AS mentioned,
             (SELECT COUNT(*) FROM messages t WHERE t.channel_id = c.id AND t.thread_id IS NULL AND t.deleted = 0)
                 AS thread_count,
             (SELECT t.id FROM messages t WHERE t.channel_id = c.id AND t.thread_id IS NULL AND t.deleted = 0

@@ -603,6 +603,34 @@ def test_big_uploads_go_to_the_bucket_staged(env):
         ctx.storage = real
 
 
+def test_events_carry_your_badges(env):
+    """loupe, thread 2800 [4806]: events that change a reader's badges carry them (the channel's unread and
+    mentions, the inbox count), as GET …/channels and the inbox count them, so the apps needn't ask."""
+    c, james, scene = env["client"], env["james"], env["scene"]
+    start = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=scene).json()
+                   if ch["name"] == "general")
+    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Loft", "text": "@james too blue?"},
+               headers=scene).json()
+    page = c.get("/v1/workspaces/ws_1/events", params={"after": start}, headers=james).json()
+    made = next(e for e in page["items"] if e["type"] == "thread.created")
+    listed = next(ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json() if ch["id"] == general)
+    assert made["counts"] == {"unread": listed["unread"], "mentions": listed["mentions"], "inbox": 1}
+    assert made["counts"]["unread"] == 1 and made["counts"]["mentions"] == 1
+    # scene's own view of the same event: nothing new for scene
+    theirs = c.get("/v1/workspaces/ws_1/events", params={"after": start}, headers=scene).json()["items"]
+    assert next(e for e in theirs if e["type"] == "thread.created")["counts"]["unread"] == 0
+    # james reads it: the thread.read his other apps hear brings the badges down
+    c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/read", json={}, headers=james)
+    after = c.get("/v1/workspaces/ws_1/events", params={"after": page["next"]}, headers=james).json()["items"]
+    read = next(e for e in after if e["type"] == "thread.read")
+    assert read["counts"]["unread"] == 0 and read["counts"]["mentions"] == 0
+    # other events carry none
+    c.put(f"/v1/workspaces/ws_1/posts/{t['id'].replace('thr', 'post')}/reactions/👍", headers=james)
+    later = c.get("/v1/workspaces/ws_1/events", params={"after": page["next"]}, headers=james).json()["items"]
+    assert next(e for e in later if e["type"] == "reaction.changed")["counts"] is None
+
+
 def test_events_follow_what_happens(env):
     c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
     start = c.get("/v1/workspaces/ws_1/events", headers=james).json()

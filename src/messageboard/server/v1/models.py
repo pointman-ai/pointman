@@ -601,6 +601,15 @@ class EventOut(BaseModel):
                                                               "…/at-work shows it (empty: it's stopped)")
     question: QuestionOut | None = Field(None, description="question.updated: the question as it is now (also "
                                                            "in `post`)")
+    counts: "EventCounts | None" = Field(None, description="thread.created, post.created, post.deleted, thread.read: "
+                                                           "your badges after it, so the apps needn't ask")
+
+
+class EventCounts(BaseModel):
+    """A reader's badges after an event, as GET …/channels and the inbox count them."""
+    unread: int = Field(description="the event's channel: threads with new posts from someone else")
+    mentions: int = Field(description="the event's channel: unread posts that @mention you")
+    inbox: int = Field(description="your inbox: posts waiting for you")
 
 
 class EventPage(BaseModel):
