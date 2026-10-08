@@ -885,6 +885,18 @@ async fn run(a: RunArgs) -> Result<()> {
             }),
         };
         reports.start();
+        // the machine's token use and working time, and which session made a board call (MB-350)
+        let claude = config::home().join(".claude");
+        usage::Usage { stream: stream.clone(), machine: machine_name.clone(), projects: claude.join("projects") }
+            .start();
+        lookups::Lookups {
+            stream: stream.clone(),
+            machine: machine_name.clone(),
+            projects: claude.join("projects"),
+            registry: claude.join("sessions"),
+            claude_json: config::home().join(".claude.json"),
+        }
+        .start();
     }
     let health = a.reports.then(|| {
         let h = health::report::Health::new(health::report::Options {

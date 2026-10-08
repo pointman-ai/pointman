@@ -25,6 +25,12 @@ while IFS= read -r line; do
 done
 "#;
 
+/// Now as an ISO 8601 time, as Claude Code's transcripts stamp their lines.
+fn chrono_now() -> String {
+    let out = std::process::Command::new("date").args(["-u", "+%Y-%m-%dT%H:%M:%S.000Z"]).output().unwrap();
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
 fn body_of(f: &Value) -> Value {
     f["body"].clone()
 }
@@ -186,6 +192,18 @@ async fn with_reports_the_node_sends_its_heartbeat_sessions_and_metrics() {
         json!({"mcpServers": {"pointman": {"env": {"MB_BOARD_TOKEN": "t"}}}}).to_string(),
     )
     .unwrap();
+    let projects = home.join(".claude/projects/-Users-x-Documents-scene");
+    std::fs::create_dir_all(&projects).unwrap();
+    let stamp = chrono_now();
+    std::fs::write(
+        projects.join("s-1.jsonl"),
+        format!(
+            "{}\n",
+            json!({"type": "assistant", "timestamp": stamp, "cwd": "/Users/x/Documents/scene",
+                   "message": {"id": "m1", "model": "claude-x", "usage": {"input_tokens": 3, "output_tokens": 7}}})
+        ),
+    )
+    .unwrap();
     let mut core = Mock::start(Opts::default()).await;
     let _node = Node::start_with_env(&dir, &core.url(), TOKEN, &["--reports"], &[("HOME", home.as_path())]);
     core.hello(5.0).await.expect("hello");
@@ -198,6 +216,15 @@ async fn with_reports_the_node_sends_its_heartbeat_sessions_and_metrics() {
     assert!(sessions["body"]["sessions"][0]["token_hash"].as_str().is_some_and(|h| h.len() == 64));
     let metrics = core.seen(0, 15.0, |f| f["path"] == "/v1/node/agent/metrics").await.expect("metrics");
     assert!(metrics["body"]["samples"][0]["t"].as_f64().is_some());
+    // MB-350: token use from the transcripts, and core's "which session made this call?"
+    let usage = core.seen(0, 10.0, |f| f["path"] == "/v1/node/agent/usage").await.expect("usage");
+    let row = &usage["body"]["rows"][0];
+    assert_eq!(
+        (row["session_id"].clone(), row["model"].clone(), row["output"].clone()),
+        (json!("s-1"), json!("claude-x"), json!(7))
+    );
+    let asked = core.seen(0, 10.0, |f| f["path"] == "/v1/node/agent/lookups").await.expect("a lookups poll");
+    assert_eq!(asked["method"], "GET");
 }
 
 /// MB-350: with `--reports` the node says all the Python node's heartbeat did, and reports node health
