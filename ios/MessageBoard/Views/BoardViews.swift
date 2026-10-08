@@ -1295,6 +1295,7 @@ struct InboxView: View {
     /// Off the list (dealt with somewhere else); back on it if the board didn't take it.
     private func done(_ item: NeedsYouItem) async {
         withAnimation { needs.removeAll { $0.id == item.id } }
+        model.needsYouCache?.removeAll { $0.id == item.id }
         model.needsYou = max(0, model.needsYou - 1)
         do {
             try await model.api?.needsYouDone(item.id)

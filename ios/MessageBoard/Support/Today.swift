@@ -46,6 +46,12 @@ struct TodayState: Equatable {
     }
 
     /// Today's posts to you that are results (✅), newest first, each once.
+    /// What a reload read (the newest), over what was read before: each post once, the reload's copy.
+    static func merged(_ newer: [InboxItem], into older: [InboxItem]) -> [InboxItem] {
+        let ids = Set(newer.map(\.message.id))
+        return newer + older.filter { !ids.contains($0.message.id) }
+    }
+
     static func results(_ items: [InboxItem], since midnight: Double) -> [InboxItem] {
         var seen = Set<Int>()
         return items.filter { $0.message.createdAt >= midnight && isResult($0.message.body) && seen.insert($0.message.id).inserted }
@@ -152,6 +158,11 @@ struct TodayView: View {
     @State private var state: TodayState
     @State private var loaded: Bool
     @State private var showWorking = false
+    /// today's inbox as read so far, so a reload asks only for what's newer (one page, not every
+    /// page back to midnight), and the done tasks; both read whole every 5 minutes and each new day
+    @State private var inboxToday: [InboxItem] = []
+    @State private var closed: [BoardV1.Item] = []
+    @State private var wholeAt: (day: Double, at: Date)?
 
     /// `showing`: a day to draw as it is (renders, previews), without asking core.
     init(showing: TodayState? = nil, open: @escaping (Route) -> Void, go: @escaping (TodayPlace) -> Void) {
@@ -191,10 +202,19 @@ struct TodayView: View {
                 open(route)
             }
         }
-        .task(id: model.needsYou) {
+        .task {
             while !Task.isCancelled {
                 await load()
                 try? await Task.sleep(for: .seconds(30))
+            }
+        }
+        // the count moved: the list came with it (keepNeedsYou), or one was dealt with here; reloading
+        // the whole page for it ran three times in the launch's first 6 s (thread 2800 [5067])
+        .onChange(of: model.needsYou) { _, count in
+            if let list = model.needsYouCache, list.count == count {
+                if list != state.needs { state.needs = list }
+            } else {
+                Task { if let n = try? await model.api?.needsYou() { state.needs = n } }
             }
         }
     }
@@ -205,16 +225,24 @@ struct TodayView: View {
         if !loaded, let cached = model.needsYouCache { state.needs = cached }
         async let needs = try? api.needsYou()
         let midnight = Calendar.current.startOfDay(for: .now).timeIntervalSince1970
-        async let inbox = try? api.inbox(since: midnight)
-        async let closed = closedTasks(api)
+        let whole = wholeAt.map { $0.day != midnight || Date().timeIntervalSince($0.at) > 300 } ?? true
+        let newest = whole ? midnight : inboxToday.map(\.message.createdAt).max() ?? midnight
+        async let inbox = try? api.inbox(since: newest)
+        async let tasks: [BoardV1.Item]? = whole ? await closedTasks(api) : nil
         async let working = try? api.activeRuns()
         async let recent = try? api.recentRuns(limit: 50)
         var next = state
         if let n = await needs { next.needs = n }
         if let w = await working { next.working = w }
         if let r = await recent { next.today = r.filter { $0.startedAt >= midnight } }
-        if let items = await inbox { next.done = TodayState.results(items, since: midnight) }
-        if let tasks = await closed { next.closed = TodayState.closedToday(tasks, since: midnight) }
+        let items = await inbox, done = await tasks
+        if let items {
+            inboxToday = whole ? items : TodayState.merged(items, into: inboxToday)
+            next.done = TodayState.results(inboxToday, since: midnight)
+        }
+        if let done { closed = done }
+        next.closed = TodayState.closedToday(closed, since: midnight)
+        if whole, items != nil, done != nil { wholeAt = (midnight, Date()) }
         next.machines = model.machines.count
         next.machinesOnline = model.machines.filter(\.online).count
         if next != state { withAnimation(loaded ? .default : nil) { state = next } }

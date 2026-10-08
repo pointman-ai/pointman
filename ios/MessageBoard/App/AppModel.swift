@@ -401,7 +401,7 @@ final class AppModel {
             if members.isEmpty { learn(await people) }
             async let chans = api.channels()
             async let unread = api.unreadInbox()
-            async let waiting = try? api.needsYou().count
+            async let waiting = try? api.needsYou()
             async let who = needMe ? (try? await api.whoami())?.member : nil
             let list = try await chans
             if list != channels {
@@ -410,7 +410,7 @@ final class AppModel {
             }
             let before = inboxUnread
             inboxUnread = try await unread
-            if let n = await waiting { needsYou = n }
+            if let n = await waiting { keepNeedsYou(n) }
             prefetchLists(inboxChanged: inboxUnread != before)
             if let w = await who { me = w }
             learn(await people)
@@ -567,9 +567,16 @@ final class AppModel {
             needsYouReload = nil
             needsYouAt = Date()
             guard !Task.isCancelled, let api else { return }
-            if let n = try? await api.needsYou().count, n != needsYou { needsYou = n }
+            if let n = try? await api.needsYou() { keepNeedsYou(n) }
             if inboxMoved { inboxMoved = false; prefetchLists(inboxChanged: true) }
         }
+    }
+
+    /// Needs you as core sent it: its count for the badge, and the list for its screens (Today shows
+    /// it when the count moves, rather than asking again: three asks at launch were one, thread 2800).
+    func keepNeedsYou(_ list: [NeedsYouItem]) {
+        if list != needsYouCache { needsYouCache = list }
+        if list.count != needsYou { needsYou = list.count }
     }
 
     /// Machines and runs, at most every 10 s while run and job events come: runs update their

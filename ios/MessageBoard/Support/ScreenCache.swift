@@ -61,16 +61,13 @@ extension AppModel {
 }
 
 extension AppModel {
-    /// The inbox, Needs you and the two busiest channels ahead (after launch, and when the inbox
-    /// changes), so even their first open is instant.
+    /// The inbox and the two busiest channels ahead (after launch, and when the inbox changes), so even
+    /// their first open is instant. Needs you's list comes with its count (keepNeedsYou).
     func prefetchLists(inboxChanged: Bool) {
         guard let api else { return }
         if inboxCache == nil || inboxChanged {
             Task(priority: .utility) {
-                async let inbox = try? api.inbox()
-                async let needs = try? api.needsYou()
-                if let i = await inbox { inboxCache = i }
-                if let n = await needs { needsYouCache = n }
+                if let i = try? await api.inbox() { inboxCache = i }
             }
         }
         let busiest = channels.filter { !$0.isDM && channelCache[$0.id] == nil }.sorted { $0.activity > $1.activity }.prefix(2)

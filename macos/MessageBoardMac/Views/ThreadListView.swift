@@ -507,6 +507,7 @@ struct NeedsYouListView: View {
             items.remove(at: i)
             if selection == item.id { selection = items.indices.contains(i) ? items[i].id : items.last?.id }
         }
+        model.needsYouCache?.removeAll { $0.id == item.id }
         model.needsYou = max(0, model.needsYou - 1)
         do {
             try await model.api?.needsYouDone(item.id)
