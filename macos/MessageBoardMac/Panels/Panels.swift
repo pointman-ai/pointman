@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 /// Navigator's `thread`, so the list, the menus and ⌘J act on it as they did on the one thread.
 @MainActor
 @Observable
-final class Panels {
+final class Panels: TileTree {
     private(set) var tree: PanelNode
     private(set) var focused: UUID
     /// one panel filling the window (⇧⌘↩); the others keep their places

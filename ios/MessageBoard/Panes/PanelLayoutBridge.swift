@@ -1,11 +1,11 @@
 import Foundation
 
-// The Mac's tiles as core's layout (docs/dev/panes.md, "Layouts"; MB-342): a tab's tree of panes,
+// Tiles (the Mac's, the iPad's) as core's layout (docs/dev/panes.md, "Layouts"; MB-342): a tab's tree of panes,
 // saved to core so the iPad and an agent see the same, and read back when they change it. The tiles
 // split in two (first, second); core's splits take up to 8, so a longer row becomes nested halves
 // with the room shared out evenly. Core's layout has no ids: a layout read back keeps the panels it
 // can match (same content, in reading order), so an open terminal or thread stays open and a panel
-// that moved glides there instead of being drawn anew.
+// that moved glides there instead of being drawn anew. Shared with the Mac.
 
 enum PanelLayoutBridge {
     /// How to open a panel's content again, as core's layout says it (never what's open in it now).

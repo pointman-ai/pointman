@@ -5,8 +5,8 @@ import Foundation
 // way. A panel shows one thing (a thread, the Claude accounts, a file, an artifact, a web page, Inbox,
 // a GitHub link's diff); a split puts two side by side (h) or one over the other (v), the first taking
 // `ratio` of the room. With one panel it's the app as it always was. Everything here is plain values,
-// so it's tested on its own (PanelTreeTests); Panels.swift keeps the window's tree, and PanelsView.swift
-// draws it.
+// so it's tested on its own (PanelTreeTests); the Mac's Panels.swift keeps the window's tree, and
+// PanelsView.swift draws it. Shared with the iPad (MB-290).
 
 /// What a panel shows.
 enum PanelKind: String, Codable, CaseIterable, Identifiable {

@@ -1,10 +1,21 @@
 import SwiftUI
 
-// The Mac's tiles and core's layout kept as one (docs/dev/panes.md, "Layouts"; MB-342, MB-345): what
+// Tiles (the Mac's window, the iPad's panes) and core's layout kept as one (docs/dev/panes.md,
+// "Layouts"; MB-342, MB-345, MB-290): what
 // you change shows at once and is saved a moment later (a drag of a divider is one save, not fifty);
 // a change from another of your apps or an agent comes as layout.updated, and the tiles glide to it,
 // keeping the panels they can match. A change someone else made can be undone. With a core that has
-// no layouts, the tiles stay this Mac's own, as before.
+// no layouts, the tiles stay this device's own, as before. Shared with the Mac.
+
+/// What keeps a window's tiles: the Mac's Panels, the iPad's.
+@MainActor
+protocol TileTree: AnyObject {
+    var tree: PanelNode { get }
+    /// told after each change made here
+    var changed: (() -> Void)? { get set }
+    /// core's tree, the panels matched keeping their ids, with no `changed`
+    func adopt(_ tree: PanelNode)
+}
 
 @MainActor
 @Observable
@@ -13,14 +24,14 @@ final class LayoutSync {
     /// tiles before it
     private(set) var arranged: (by: String, before: PanelNode)?
 
-    @ObservationIgnored private let panels: Panels
+    @ObservationIgnored private let panels: TileTree
     @ObservationIgnored private let model: AppModel
     @ObservationIgnored private var saving: Task<Void, Never>?
     /// what core has as this tab now, as far as this app knows: nothing to save if the tiles say the same
     @ObservationIgnored private var inCore: PaneLayout.Node?
     @ObservationIgnored private var started = false
 
-    init(panels: Panels, model: AppModel) {
+    init(panels: TileTree, model: AppModel) {
         self.panels = panels
         self.model = model
     }
