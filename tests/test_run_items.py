@@ -53,3 +53,20 @@ def test_a_run_says_which_item_it_works_on(env):  # noqa: F811
     plain = run_in(general, int(c.post(f"{base}/channels/ch_{general}/threads", json={"title": "Chat", "text": "hi"},
                                        headers=james).json()["id"][4:]), None)
     assert item(plain) is None
+    # the first ref a post names that is an item, however many it names: looked up together, so the list
+    # costs the same for a post naming twenty as for one naming one (loupe, thread 2800 [5063]: 74 lookups)
+    import re
+
+    def statements() -> int:
+        r = c.get(f"{base}/runs", headers=james)
+        return int(re.search(r'desc="(\d+) statements"', r.headers["server-timing"])[1])
+
+    one = c.post(f"{base}/channels/ch_{general}/threads", json={"title": "One", "text": "MB-3 please"}, headers=james)
+    run_in(general, int(one.json()["id"][4:]), int(one.json()["id"][4:]))
+    statements()                                              # the token's first call notes it was seen
+    before = statements()
+    many = c.post(f"{base}/channels/ch_{general}/threads", headers=james, json={
+        "title": "Refs", "text": "UTF-8, ISO-8601, MB-99, " + ", ".join(f"XY-{i}" for i in range(20)) + ", MB-2, MB-3"})
+    lots = run_in(general, int(many.json()["id"][4:]), int(many.json()["id"][4:]))
+    assert (item(lots)["ref"], item(lots)["how"]) == ("MB-2", "mentioned")
+    assert statements() == before

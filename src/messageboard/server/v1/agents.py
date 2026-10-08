@@ -56,13 +56,19 @@ def run_items(c: sqlite3.Connection, rows) -> dict[int, RunItemOut]:
     if woke:
         posts = [r["trigger_message_id"] for r in woke.values()]
         bodies = dict(c.execute(f"SELECT id, body FROM messages WHERE id IN ({marks(posts)})", posts).fetchall())
+        named = {rid: REF.findall(bodies.get(r["trigger_message_id"]) or "") for rid, r in woke.items()}
+        # every ref the posts name, looked up at once: one by one, a post naming many refs (or words that
+        # look like one, "UTF-8") cost a statement each, 74 in one list at the apps' launch (loupe, [5063])
+        refs = list({ref for found_refs in named.values() for ref in found_refs})
+        spaces = list({r["run_workspace"] for r in woke.values()})
+        known = {(i["workspace_id"], i["ref"]): i["id"] for i in c.execute(
+            f"SELECT id, workspace_id, ref FROM items WHERE workspace_id IN ({marks(spaces)}) AND ref IN ({marks(refs)})",
+            [*spaces, *refs])} if refs else {}
         for rid, r in woke.items():
-            for ref in REF.findall(bodies.get(r["trigger_message_id"]) or ""):
-                row = c.execute("SELECT id FROM items WHERE workspace_id = ? AND ref = ?",
-                                (r["run_workspace"], ref)).fetchone()
-                if row:
-                    found[rid] = (row[0], "mentioned")
-                    break
+            iid = next((known[(r["run_workspace"], ref)] for ref in named[rid] if (r["run_workspace"], ref) in known),
+                       None)
+            if iid is not None:
+                found[rid] = (iid, "mentioned")
     if not found:
         return {}
     ids = list({iid for iid, _ in found.values()})
