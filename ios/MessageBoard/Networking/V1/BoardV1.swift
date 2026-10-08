@@ -90,24 +90,39 @@ struct BoardV1 {
     }
 
     /// This app's workspace (the first of GET /me's) and your role in it: asked of core once per
-    /// token, then kept for every call after.
+    /// token, then kept for every call after. The calls that come while it's being asked wait for that
+    /// answer: at launch each screen's first request asked GET /me again (18 in a minute, MB-311).
     func workspace() async throws -> Workspace {
         if let known = await BoardV1.workspaces.get(token) { return known }
-        let me = try await me()
-        Directory.shared.learn(me: me.handle)
-        guard let first = me.workspaces.first else {
-            throw Failure(status: 404, code: "not_found", message: "You're not in a workspace on this board.")
+        let ask = self
+        return try await BoardV1.workspaces.asking(token) {
+            let me = try await ask.me()
+            Directory.shared.learn(me: me.handle)
+            guard let first = me.workspaces.first else {
+                throw Failure(status: 404, code: "not_found", message: "You're not in a workspace on this board.")
+            }
+            return first
         }
-        await BoardV1.workspaces.set(token, first)
-        return first
     }
 
     private static let workspaces = Workspaces()
 
     private actor Workspaces {
         private var known: [String: Workspace] = [:]
+        private var inflight: [String: Task<Workspace, Error>] = [:]
         func get(_ token: String) -> Workspace? { known[token] }
-        func set(_ token: String, _ w: Workspace) { known[token] = w }
+
+        /// The token's workspace from `ask`, asked once however many want it meanwhile.
+        func asking(_ token: String, _ ask: @escaping @Sendable () async throws -> Workspace) async throws -> Workspace {
+            if let w = known[token] { return w }
+            if let going = inflight[token] { return try await going.value }
+            let going = Task { try await ask() }
+            inflight[token] = going
+            defer { inflight[token] = nil }
+            let w = try await going.value
+            known[token] = w
+            return w
+        }
     }
 
     // MARK: a workspace

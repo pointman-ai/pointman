@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import Message_Board
 
@@ -32,5 +34,25 @@ final class SpeedTests: XCTestCase {
         model.settleOutbox(5, with: [message(2, by: 9, "on it\n")])          // yours, from the stream: one goes
         XCTAssertEqual(model.outbox[5]?.map(\.body), ["on it", "something else"])
         XCTAssertEqual(model.outbox[5]?.last?.id, other)
+    }
+}
+
+/// MB-308: which posts of a real thread are slow to draw. Local only: it reads a copy of a thread's
+/// disk cache at /tmp/loupe-649.json (skipped where there's none).
+@MainActor
+final class RealThreadDrawTests: XCTestCase {
+    func testWhichPostsAreSlowToDraw() throws {
+        let path = ProcessInfo.processInfo.environment["MB_THREAD_JSON"] ?? "/tmp/loupe-649.json"
+        guard let data = FileManager.default.contents(atPath: path) else { throw XCTSkip("no \(path)") }
+        let detail = try JSONDecoder().decode(ThreadDetail.self, from: data)
+        let model = AppModel()
+        let posts = Array(detail.posts.suffix(50))
+        _ = PostFixtures.timeToDraw(Array(posts.prefix(3)), lazy: true, model: model)        // warm up
+        var each: [(Double, Message)] = []
+        for m in posts { each.append((PostFixtures.timeToDraw([m], lazy: false, model: model), m)) }
+        for (ms, m) in each.sorted(by: { $0.0 > $1.0 }).prefix(8) {
+            print(String(format: "DRAW %.0f ms post %d: %@", ms, m.id, PerfDrawn.thread(m.id, [m])))
+        }
+        print(String(format: "DRAW all 50, lazy: %.0f ms", PostFixtures.timeToDraw(posts, lazy: true, model: model)))
     }
 }

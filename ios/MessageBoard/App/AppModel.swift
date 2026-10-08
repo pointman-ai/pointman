@@ -93,6 +93,7 @@ final class AppModel {
     @ObservationIgnored var prefetching: Set<Int> = []
     /// a reload of the badges asked for by events, a moment after the last of a burst
     @ObservationIgnored private var boardReload: Task<Void, Never>?
+    @ObservationIgnored private var boardReloadedAt = Date.distantPast
     /// the board refresh going on, and the one waiting to follow it (refreshBoard)
     @ObservationIgnored private var boardRunning: Task<Void, Never>?
     @ObservationIgnored private var boardNext: Task<Void, Never>?
@@ -508,12 +509,12 @@ final class AppModel {
         }
     }
 
-    /// Machines and runs, once a burst of run and job events has passed: runs update their activity
-    /// every few seconds, and each refresh is three requests (MB-311).
+    /// Machines and runs, at most every 10 s while run and job events come: runs update their
+    /// activity every few seconds, and each refresh is five requests (16 a minute, MB-311).
     private func refreshStatusSoon() {
         guard statusReload == nil else { return }       // one already waiting covers these too
         statusReload = Task {
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(for: .seconds(10))
             statusReload = nil
             if !Task.isCancelled { await refreshStatus() }
         }
@@ -521,9 +522,13 @@ final class AppModel {
 
     /// The channels' counts, the inbox and Needs you, once a burst of events has passed.
     func reloadBoardSoon() {
-        boardReload?.cancel()
+        // after a burst, and at most every 5 s while events keep coming: it was 20 a minute (MB-311)
+        guard boardReload == nil else { return }       // one already waiting covers these too
+        let wait = max(0.4, 5 - Date().timeIntervalSince(boardReloadedAt))
         boardReload = Task {
-            try? await Task.sleep(for: .milliseconds(400))
+            try? await Task.sleep(for: .seconds(wait))
+            boardReload = nil
+            boardReloadedAt = Date()
             if !Task.isCancelled { await refreshBoard() }
         }
     }
