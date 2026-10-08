@@ -43,6 +43,14 @@
       "title": "Model",
       "type": "string"
      },
+     "permissions": {
+      "description": "Claude Code permission rules, the whole list; [] or null for none",
+      "items": {
+       "type": "string"
+      },
+      "title": "Permissions",
+      "type": "array"
+     },
      "resident": {
       "title": "Resident",
       "type": "boolean"
@@ -143,6 +151,15 @@
      "name": {
       "title": "Name",
       "type": "string"
+     },
+     "permissions": {
+      "default": [],
+      "description": "Claude Code permission rules a person granted it (\"Bash(gh pr merge:*)\"): its runs may do these without asking",
+      "items": {
+       "type": "string"
+      },
+      "title": "Permissions",
+      "type": "array"
      },
      "resident": {
       "default": false,
@@ -835,7 +852,7 @@
       "type": "string"
      },
      "verbs": {
-      "description": "an extension's: each verb (the first argument) and what it does",
+      "description": "an extension's: each verb (the first argument), what it does, and `form`, the credentials form it opens in the apps",
       "items": {
        "additionalProperties": true,
        "type": "object"
@@ -6580,6 +6597,11 @@
       "title": "Created At",
       "type": "string"
      },
+     "earlier": {
+      "description": "include=posts: the cursor for the posts before those (the posts list's `after`, with order=newest), when there are more",
+      "title": "Earlier",
+      "type": "string"
+     },
      "file_count": {
       "default": 0,
       "description": "files on the first post",
@@ -6610,6 +6632,22 @@
       "title": "Mentions",
       "type": "integer"
      },
+     "pins": {
+      "description": "include=pins: links pinned to it, first first",
+      "items": {
+       "$ref": "#/components/schemas/PinOut"
+      },
+      "title": "Pins",
+      "type": "array"
+     },
+     "posts": {
+      "description": "include=posts: the newest `limit` posts, oldest first",
+      "items": {
+       "$ref": "#/components/schemas/PostOut"
+      },
+      "title": "Posts",
+      "type": "array"
+     },
      "present": {
       "description": "who's in it now (one thread's read only; `thread.present` events keep it current)",
       "items": {
@@ -6631,6 +6669,14 @@
      "replies": {
       "title": "Replies",
       "type": "integer"
+     },
+     "runs": {
+      "description": "include=runs: agents' runs going on in it, newest first",
+      "items": {
+       "$ref": "#/components/schemas/RunOut"
+      },
+      "title": "Runs",
+      "type": "array"
      },
      "started_by": {
       "$ref": "#/components/schemas/AuthorOut"
@@ -11250,7 +11296,7 @@
   },
   "/workspaces/{ws}/items": {
    "get": {
-    "description": "Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer\n(handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`.",
+    "description": "Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer\n(handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`. With\n`q`, the best matches first instead, in one page.",
     "operationId": "listItems",
     "parameters": [
      {
@@ -11364,6 +11410,30 @@
        "description": "only items you own or do",
        "title": "Mine",
        "type": "boolean"
+      }
+     },
+     {
+      "description": "only open items (not done or cancelled)",
+      "in": "query",
+      "name": "open",
+      "required": false,
+      "schema": {
+       "default": false,
+       "description": "only open items (not done or cancelled)",
+       "title": "Open",
+       "type": "boolean"
+      }
+     },
+     {
+      "description": "search: a number or ref (MB-28) matches refs as typed, words match titles, refs, labels and bodies; best first, open first, in one page",
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "description": "search: a number or ref (MB-28) matches refs as typed, words match titles, refs, labels and bodies; best first, open first, in one page",
+       "maxLength": 200,
+       "title": "Q",
+       "type": "string"
       }
      },
      {
@@ -15449,7 +15519,7 @@
   },
   "/workspaces/{ws}/threads/{thr}": {
    "get": {
-    "description": "A thread, with what's unread for you, where you've read to, and who's in it now.",
+    "description": "A thread, with what's unread for you, where you've read to, and who's in it now; with `include`, its\nposts, pins and runs too, so a thread's screen is one request (MB-313).",
     "operationId": "getThread",
     "parameters": [
      {
@@ -15468,6 +15538,31 @@
       "schema": {
        "title": "Ws",
        "type": "string"
+      }
+     },
+     {
+      "description": "what else comes in the same answer, comma separated: posts (the newest `limit`), pins, runs (agents' runs going on in it)",
+      "in": "query",
+      "name": "include",
+      "required": false,
+      "schema": {
+       "description": "what else comes in the same answer, comma separated: posts (the newest `limit`), pins, runs (agents' runs going on in it)",
+       "title": "Include",
+       "type": "string"
+      }
+     },
+     {
+      "description": "include=posts: how many",
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "description": "include=posts: how many",
+       "maximum": 200,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
       }
      }
     ],

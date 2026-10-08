@@ -51,7 +51,7 @@ extension AppModel {
             prefetching.insert(t.id)
             Task(priority: .utility) {
                 defer { prefetching.remove(t.id) }
-                if let detail = try? await api.forumThread(t.id) {
+                if let detail = try? await api.threadScreen(t.id).detail {   // one request where core can (MB-313)
                     remember(detail)
                     prefetchedThreads.insert(t.id)      // its first open counts as "prefetched" (Perf)
                 }

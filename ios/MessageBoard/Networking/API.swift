@@ -110,6 +110,18 @@ struct API {
         try await v1.threadDetail(id, in: try await ws()).orThrow()
     }
 
+    /// A thread's screen, in one request where core can (MB-313): the thread with its newest posts and
+    /// pins, and the runs going on in it (nil from an older core: ask `activeRuns` as before).
+    func threadScreen(_ id: Int) async throws -> (detail: ThreadDetail, runs: [AgentRun]?) {
+        let got = try await v1.threadScreen(id, in: try await ws())
+        return (try got.detail.orThrow(), got.runs)
+    }
+
+    /// The runs going on in a thread, in one request where core can; nil from an older core.
+    func threadRuns(_ id: Int) async throws -> [AgentRun]? {
+        try await v1.threadRuns(id, in: try await ws())
+    }
+
     /// A thread with only the posts after `post`, oldest first; `more` when there are over a page of them.
     func forumThread(_ id: Int, after post: Int) async throws -> (detail: ThreadDetail, more: Bool) {
         let got = try await v1.threadDetail(id, in: try await ws(), after: post)

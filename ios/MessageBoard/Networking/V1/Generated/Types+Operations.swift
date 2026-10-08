@@ -13434,7 +13434,8 @@ internal enum Operations {
     /// List Items
     ///
     /// Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer
-    /// (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`.
+    /// (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`. With
+    /// `q`, the best matches first instead, in one page.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/items`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/items/get(listItems)`.
@@ -13482,6 +13483,14 @@ internal enum Operations {
                 ///
                 /// - Remark: Generated from `#/paths/workspaces/{ws}/items/GET/query/mine`.
                 internal var mine: Swift.Bool?
+                /// only open items (not done or cancelled)
+                ///
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/items/GET/query/open`.
+                internal var open: Swift.Bool?
+                /// search: a number or ref (MB-28) matches refs as typed, words match titles, refs, labels and bodies; best first, open first, in one page
+                ///
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/items/GET/query/q`.
+                internal var q: Swift.String?
                 /// - Remark: Generated from `#/paths/workspaces/{ws}/items/GET/query/after`.
                 internal var after: Swift.String?
                 /// - Remark: Generated from `#/paths/workspaces/{ws}/items/GET/query/limit`.
@@ -13500,6 +13509,8 @@ internal enum Operations {
                 ///   - parent:
                 ///   - ready: only open items that aren't held or blocked
                 ///   - mine: only items you own or do
+                ///   - open: only open items (not done or cancelled)
+                ///   - q: search: a number or ref (MB-28) matches refs as typed, words match titles, refs, labels and bodies; best first, open first, in one page
                 ///   - after:
                 ///   - limit:
                 internal init(
@@ -13514,6 +13525,8 @@ internal enum Operations {
                     parent: Swift.String? = nil,
                     ready: Swift.Bool? = nil,
                     mine: Swift.Bool? = nil,
+                    open: Swift.Bool? = nil,
+                    q: Swift.String? = nil,
                     after: Swift.String? = nil,
                     limit: Swift.Int? = nil
                 ) {
@@ -13528,6 +13541,8 @@ internal enum Operations {
                     self.parent = parent
                     self.ready = ready
                     self.mine = mine
+                    self.open = open
+                    self.q = q
                     self.after = after
                     self.limit = limit
                 }
@@ -26195,7 +26210,8 @@ internal enum Operations {
     }
     /// Get Thread
     ///
-    /// A thread, with what's unread for you, where you've read to, and who's in it now.
+    /// A thread, with what's unread for you, where you've read to, and who's in it now; with `include`, its
+    /// posts, pins and runs too, so a thread's screen is one request (MB-313).
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/get(getThread)`.
@@ -26222,6 +26238,30 @@ internal enum Operations {
                 }
             }
             internal var path: Operations.GetThread.Input.Path
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/threads/{thr}/GET/query`.
+            internal struct Query: Sendable, Hashable {
+                /// what else comes in the same answer, comma separated: posts (the newest `limit`), pins, runs (agents' runs going on in it)
+                ///
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/threads/{thr}/GET/query/include`.
+                internal var include: Swift.String?
+                /// include=posts: how many
+                ///
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/threads/{thr}/GET/query/limit`.
+                internal var limit: Swift.Int?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - include: what else comes in the same answer, comma separated: posts (the newest `limit`), pins, runs (agents' runs going on in it)
+                ///   - limit: include=posts: how many
+                internal init(
+                    include: Swift.String? = nil,
+                    limit: Swift.Int? = nil
+                ) {
+                    self.include = include
+                    self.limit = limit
+                }
+            }
+            internal var query: Operations.GetThread.Input.Query
             /// - Remark: Generated from `#/paths/workspaces/{ws}/threads/{thr}/GET/header`.
             internal struct Headers: Sendable, Hashable {
                 internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.GetThread.AcceptableContentType>]
@@ -26238,12 +26278,15 @@ internal enum Operations {
             ///
             /// - Parameters:
             ///   - path:
+            ///   - query:
             ///   - headers:
             internal init(
                 path: Operations.GetThread.Input.Path,
+                query: Operations.GetThread.Input.Query = .init(),
                 headers: Operations.GetThread.Input.Headers = .init()
             ) {
                 self.path = path
+                self.query = query
                 self.headers = headers
             }
         }

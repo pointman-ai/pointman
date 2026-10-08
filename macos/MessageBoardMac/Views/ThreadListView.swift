@@ -114,7 +114,7 @@ struct ThreadListView: View {
         .onReceive(NotificationCenter.default.publisher(for: .refresh)) { _ in Task { await load() } }
         .task {
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(model.liveUpdates ? 60 : 8))
+                try? await Task.sleep(for: .seconds(model.liveUpdates ? 180 : 8))   // a backstop to live events (MB-311)
                 await load()
             }
         }
@@ -324,7 +324,7 @@ struct InboxListView: View {
         .task {
             while !Task.isCancelled {
                 await load()
-                try? await Task.sleep(for: .seconds(model.liveUpdates ? 60 : 8))
+                try? await Task.sleep(for: .seconds(model.liveUpdates ? 180 : 8))   // a backstop to live events (MB-311)
             }
         }
     }
@@ -402,7 +402,7 @@ struct MachinesListView: View {
             while !Task.isCancelled {
                 await model.refreshStatus()
                 await model.refreshNewAgents()
-                try? await Task.sleep(for: .seconds(5))
+                try? await Task.sleep(for: .seconds(model.liveUpdates ? 20 : 5))   // run and job events refresh it too (MB-311)
             }
         }
     }
@@ -483,7 +483,7 @@ struct NeedsYouListView: View {
         .task {
             while !Task.isCancelled {
                 await load()
-                try? await Task.sleep(for: .seconds(model.liveUpdates ? 60 : 8))
+                try? await Task.sleep(for: .seconds(model.liveUpdates ? 180 : 8))   // a backstop to live events (MB-311)
             }
         }
     }

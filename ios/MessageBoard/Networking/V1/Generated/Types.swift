@@ -600,7 +600,8 @@ internal protocol APIProtocol: Sendable {
     /// List Items
     ///
     /// Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer
-    /// (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`.
+    /// (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`. With
+    /// `q`, the best matches first instead, in one page.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/items`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/items/get(listItems)`.
@@ -1092,7 +1093,8 @@ internal protocol APIProtocol: Sendable {
     func openTerminal(_ input: Operations.OpenTerminal.Input) async throws -> Operations.OpenTerminal.Output
     /// Get Thread
     ///
-    /// A thread, with what's unread for you, where you've read to, and who's in it now.
+    /// A thread, with what's unread for you, where you've read to, and who's in it now; with `include`, its
+    /// posts, pins and runs too, so a thread's screen is one request (MB-313).
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/get(getThread)`.
@@ -2385,7 +2387,8 @@ extension APIProtocol {
     /// List Items
     ///
     /// Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer
-    /// (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`.
+    /// (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`. With
+    /// `q`, the best matches first instead, in one page.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/items`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/items/get(listItems)`.
@@ -3471,16 +3474,19 @@ extension APIProtocol {
     }
     /// Get Thread
     ///
-    /// A thread, with what's unread for you, where you've read to, and who's in it now.
+    /// A thread, with what's unread for you, where you've read to, and who's in it now; with `include`, its
+    /// posts, pins and runs too, so a thread's screen is one request (MB-313).
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/get(getThread)`.
     internal func getThread(
         path: Operations.GetThread.Input.Path,
+        query: Operations.GetThread.Input.Query = .init(),
         headers: Operations.GetThread.Input.Headers = .init()
     ) async throws -> Operations.GetThread.Output {
         try await getThread(Operations.GetThread.Input(
             path: path,
+            query: query,
             headers: headers
         ))
     }

@@ -93,6 +93,11 @@ final class AppModel {
     @ObservationIgnored var prefetching: Set<Int> = []
     /// a reload of the badges asked for by events, a moment after the last of a burst
     @ObservationIgnored private var boardReload: Task<Void, Never>?
+    /// the board refresh going on, and the one waiting to follow it (refreshBoard)
+    @ObservationIgnored private var boardRunning: Task<Void, Never>?
+    @ObservationIgnored private var boardNext: Task<Void, Never>?
+    /// a machines-and-runs refresh waiting for a burst of run events to pass (refreshStatusSoon)
+    @ObservationIgnored private var statusReload: Task<Void, Never>?
 
     /// "Moved to board.aurelio.ai" after following the board to its new address.
     var notice: String?
@@ -343,7 +348,32 @@ final class AppModel {
         await Timings.flush(api: api, ws: ws, device: deviceName, now: now)
     }
 
+    /// The channels, their counts, the inbox and Needs you. One at a time: a call while one runs waits
+    /// for the next, which starts once that one's done and covers every call meanwhile, so a burst of
+    /// reasons to refresh is two requests' worth, not one per reason (MB-311).
     func refreshBoard() async {
+        if let next = boardNext { return await next.value }
+        if let running = boardRunning {
+            let next = Task { @MainActor [weak self] in
+                _ = await running.value
+                guard let self else { return }
+                self.boardNext = nil
+                await self.runBoardRefresh()
+            }
+            boardNext = next
+            return await next.value
+        }
+        await runBoardRefresh()
+    }
+
+    private func runBoardRefresh() async {
+        let task = Task { @MainActor [weak self] in _ = await self?.loadBoard() }
+        boardRunning = task
+        await task.value
+        if boardRunning == task { boardRunning = nil }   // the next may have started already
+    }
+
+    private func loadBoard() async {
         guard let api else { return }
         await flushTimings()
         do {
@@ -473,12 +503,23 @@ final class AppModel {
         }
         reloadBoardSoon()
         if events.contains(where: { $0._type == "run.updated" || $0._type == "job.updated" }) {
-            Task { await refreshStatus() }
+            refreshStatusSoon()
+        }
+    }
+
+    /// Machines and runs, once a burst of run and job events has passed: runs update their activity
+    /// every few seconds, and each refresh is three requests (MB-311).
+    private func refreshStatusSoon() {
+        guard statusReload == nil else { return }       // one already waiting covers these too
+        statusReload = Task {
+            try? await Task.sleep(for: .seconds(3))
+            statusReload = nil
+            if !Task.isCancelled { await refreshStatus() }
         }
     }
 
     /// The channels' counts, the inbox and Needs you, once a burst of events has passed.
-    private func reloadBoardSoon() {
+    func reloadBoardSoon() {
         boardReload?.cancel()
         boardReload = Task {
             try? await Task.sleep(for: .milliseconds(400))

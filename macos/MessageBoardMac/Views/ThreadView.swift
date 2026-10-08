@@ -56,6 +56,9 @@ struct ThreadView: View {
     /// the newest post core gave (not ones sent from here or drawn from events): a new post's reload
     /// asks only for what's after it; and a tick per run change, for one fetch of the runs after a burst
     @State private var loadedThrough: Int?
+    /// when the thread was last asked of core in full, and its read mark waiting to go (MB-311)
+    @State private var loadedAt = Date.distantPast
+    @State private var readMark: Task<Void, Never>?
     @State private var runsChanged = 0
 
     private var mine: Bool { thread?.author?.id == model.me?.id }
@@ -288,11 +291,14 @@ struct ThreadView: View {
                 pinStart()
             }
         }
-        .onChange(of: active) { _, now in if now == .key { Task { await load() } } }
+        // back in front: with live events it's current, so only after a while away (MB-311)
+        .onChange(of: active) { _, now in
+            if now == .key, !model.liveUpdates || Date().timeIntervalSince(loadedAt) > 120 { Task { await load() } }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .refresh)) { _ in Task { await load() } }
         .task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(model.liveUpdates ? 60 : 4))
+            while !Task.isCancelled {               // a backstop: live events bring what changes
+                try? await Task.sleep(for: .seconds(model.liveUpdates ? 300 : 4))
                 await load()
             }
         }
@@ -439,7 +445,8 @@ struct ThreadView: View {
         guard let api = model.api else { return }
         do {
             let knownBefore = posts.last?.id   // what came after it while core answered stays (your post, say)
-            let t = try await api.forumThread(threadId)
+            loadedAt = Date()
+            let (t, screenRuns) = try await api.threadScreen(threadId)    // one request where core can (MB-313)
             let opening = readUpTo == 0        // before this load marks it read
             var page = ThreadPages.merged(.init(posts: posts, earlier: earlier), newest: .init(posts: t.posts, earlier: t.earlier),
                                           knownBefore: knownBefore)
@@ -462,7 +469,9 @@ struct ThreadView: View {
             }
             if (t.present ?? []) != present { present = t.present ?? [] }
             if (t.status ?? []) != status { status = t.status ?? [] }
-            let active = (try? await api.activeRuns(channel: t.thread.channelId))?.filter { $0.threadId == t.thread.id } ?? []
+            let active: [AgentRun]
+            if let screenRuns { active = screenRuns }            // in the thread's answer (MB-313)
+            else { active = (try? await api.activeRuns(channel: t.thread.channelId))?.filter { $0.threadId == t.thread.id } ?? [] }
             if active != runs { runs = active }
             failure = nil
             var seen = ThreadDetail(thread: t.thread, posts: page.posts, present: t.present, status: t.status,
@@ -472,8 +481,7 @@ struct ThreadView: View {
             model.remember(seen)
             if self.active == .key || readUpTo == 0, let last = page.posts.last?.id, last > readUpTo {
                 readUpTo = last
-                try? await api.markThreadRead(threadId, upTo: last)
-                await model.refreshBoard()
+                markRead(last)
             }
         } catch { failure = LoadFailure(error) }
     }
@@ -502,17 +510,30 @@ struct ThreadView: View {
             model.remember(seen)
             if self.active == .key, let last = all.last?.id, last > readUpTo {
                 readUpTo = last
-                try? await api.markThreadRead(threadId, upTo: last)
-                await model.refreshBoard()
+                markRead(last)
             }
         } catch { failure = LoadFailure(error) }
     }
 
-    /// The agents at work here, after their runs change.
+    /// The agents at work here, after their runs change: the thread's own, in one request where core can.
     private func loadRuns() async {
-        guard let api = model.api, let thread,
-              let active = try? await api.activeRuns(channel: thread.channelId).filter({ $0.threadId == thread.id }) else { return }
-        if active != runs { runs = active }
+        guard let api = model.api, let thread else { return }
+        let mine: [AgentRun]?
+        if let here = try? await api.threadRuns(threadId) { mine = here }
+        else { mine = try? await api.activeRuns(channel: thread.channelId).filter { $0.threadId == thread.id } }
+        if let mine, mine != runs { runs = mine }
+    }
+
+    /// Read up to `post`, told to core once a burst of posts has passed rather than for each (MB-311),
+    /// and the badges after it, with everything else that changed them (AppModel.reloadBoardSoon).
+    private func markRead(_ post: Int) {
+        readMark?.cancel()
+        readMark = Task {
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled, let api = model.api else { return }
+            try? await api.markThreadRead(threadId, upTo: post)
+            model.reloadBoardSoon()
+        }
     }
 
     /// The posts before the earliest loaded, put above it, while you're near the top of what's

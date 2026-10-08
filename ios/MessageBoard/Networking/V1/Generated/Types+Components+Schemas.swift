@@ -36,6 +36,10 @@ extension Components {
             internal var mcpServers: [Swift.String]?
             /// - Remark: Generated from `#/components/schemas/AgentChanges/model`.
             internal var model: Swift.String?
+            /// Claude Code permission rules, the whole list; [] or null for none
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentChanges/permissions`.
+            internal var permissions: [Swift.String]?
             /// - Remark: Generated from `#/components/schemas/AgentChanges/resident`.
             internal var resident: Swift.Bool?
             /// Creates a new `AgentChanges`.
@@ -49,6 +53,7 @@ extension Components {
             ///   - mcp:
             ///   - mcpServers: MCP servers' names, the whole list; [] or null for none
             ///   - model:
+            ///   - permissions: Claude Code permission rules, the whole list; [] or null for none
             ///   - resident:
             internal init(
                 behaviors: [Swift.String]? = nil,
@@ -59,6 +64,7 @@ extension Components {
                 mcp: Swift.String? = nil,
                 mcpServers: [Swift.String]? = nil,
                 model: Swift.String? = nil,
+                permissions: [Swift.String]? = nil,
                 resident: Swift.Bool? = nil
             ) {
                 self.behaviors = behaviors
@@ -69,6 +75,7 @@ extension Components {
                 self.mcp = mcp
                 self.mcpServers = mcpServers
                 self.model = model
+                self.permissions = permissions
                 self.resident = resident
             }
             internal enum CodingKeys: String, CodingKey {
@@ -80,6 +87,7 @@ extension Components {
                 case mcp
                 case mcpServers = "mcp_servers"
                 case model
+                case permissions
                 case resident
             }
         }
@@ -156,6 +164,10 @@ extension Components {
             internal var model: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AgentOut/name`.
             internal var name: Swift.String
+            /// Claude Code permission rules a person granted it ("Bash(gh pr merge:*)"): its runs may do these without asking
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentOut/permissions`.
+            internal var permissions: [Swift.String]?
             /// lives in an open session (herdr) instead of a run per wake
             ///
             /// - Remark: Generated from `#/components/schemas/AgentOut/resident`.
@@ -189,6 +201,7 @@ extension Components {
             ///   - mcpServers: MCP servers from its machine's Claude Code config that its runs get besides the board (granted by a person)
             ///   - model:
             ///   - name:
+            ///   - permissions: Claude Code permission rules a person granted it ("Bash(gh pr merge:*)"): its runs may do these without asking
             ///   - resident: lives in an open session (herdr) instead of a run per wake
             ///   - source: node: as its machine's wake.toml says | core: edited here | none: not set up
             ///   - updatedAt:
@@ -207,6 +220,7 @@ extension Components {
                 mcpServers: [Swift.String]? = nil,
                 model: Swift.String? = nil,
                 name: Swift.String,
+                permissions: [Swift.String]? = nil,
                 resident: Swift.Bool? = nil,
                 source: Swift.String? = nil,
                 updatedAt: Swift.String? = nil,
@@ -225,6 +239,7 @@ extension Components {
                 self.mcpServers = mcpServers
                 self.model = model
                 self.name = name
+                self.permissions = permissions
                 self.resident = resident
                 self.source = source
                 self.updatedAt = updatedAt
@@ -244,6 +259,7 @@ extension Components {
                 case mcpServers = "mcp_servers"
                 case model
                 case name
+                case permissions
                 case resident
                 case source
                 case updatedAt = "updated_at"
@@ -1155,11 +1171,11 @@ extension Components {
                     try encoder.encodeAdditionalProperties(additionalProperties)
                 }
             }
-            /// an extension's: each verb (the first argument) and what it does
+            /// an extension's: each verb (the first argument), what it does, and `form`, the credentials form it opens in the apps
             ///
             /// - Remark: Generated from `#/components/schemas/CommandOut/verbs`.
             internal typealias VerbsPayload = [Components.Schemas.CommandOut.VerbsPayloadPayload]
-            /// an extension's: each verb (the first argument) and what it does
+            /// an extension's: each verb (the first argument), what it does, and `form`, the credentials form it opens in the apps
             ///
             /// - Remark: Generated from `#/components/schemas/CommandOut/verbs`.
             internal var verbs: Components.Schemas.CommandOut.VerbsPayload?
@@ -1172,7 +1188,7 @@ extension Components {
             ///   - _private: never posted: send it to POST …/commands/run, and show the answer to the person who ran it only (MB-224: /member, /token, /machine, /pair)
             ///   - summary:
             ///   - usage:
-            ///   - verbs: an extension's: each verb (the first argument) and what it does
+            ///   - verbs: an extension's: each verb (the first argument), what it does, and `form`, the credentials form it opens in the apps
             internal init(
                 args: [Components.Schemas.CommandArgOut]? = nil,
                 _extension: Swift.String? = nil,
@@ -8745,6 +8761,10 @@ extension Components {
             internal var channel: Swift.String
             /// - Remark: Generated from `#/components/schemas/ThreadOut/created_at`.
             internal var createdAt: Swift.String
+            /// include=posts: the cursor for the posts before those (the posts list's `after`, with order=newest), when there are more
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThreadOut/earlier`.
+            internal var earlier: Swift.String?
             /// files on the first post
             ///
             /// - Remark: Generated from `#/components/schemas/ThreadOut/file_count`.
@@ -8763,6 +8783,14 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ThreadOut/mentions`.
             internal var mentions: Swift.Int?
+            /// include=pins: links pinned to it, first first
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThreadOut/pins`.
+            internal var pins: [Components.Schemas.PinOut]?
+            /// include=posts: the newest `limit` posts, oldest first
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThreadOut/posts`.
+            internal var posts: [Components.Schemas.PostOut]?
             /// who's in it now (one thread's read only; `thread.present` events keep it current)
             ///
             /// - Remark: Generated from `#/components/schemas/ThreadOut/present`.
@@ -8777,6 +8805,10 @@ extension Components {
             internal var readThrough: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ThreadOut/replies`.
             internal var replies: Swift.Int
+            /// include=runs: agents' runs going on in it, newest first
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThreadOut/runs`.
+            internal var runs: [Components.Schemas.RunOut]?
             /// - Remark: Generated from `#/components/schemas/ThreadOut/started_by`.
             internal var startedBy: Components.Schemas.AuthorOut?
             /// what's going on in it (one thread's read only; `thread.status` events say when to read it again): empty when nothing is
@@ -8796,16 +8828,20 @@ extension Components {
             /// - Parameters:
             ///   - channel:
             ///   - createdAt:
+            ///   - earlier: include=posts: the cursor for the posts before those (the posts list's `after`, with order=newest), when there are more
             ///   - fileCount: files on the first post
             ///   - firstFile:
             ///   - id:
             ///   - lastPost: the newest reply (none until there's one)
             ///   - lastPostAt:
             ///   - mentions: unread posts that @mention you
+            ///   - pins: include=pins: links pinned to it, first first
+            ///   - posts: include=posts: the newest `limit` posts, oldest first
             ///   - present: who's in it now (one thread's read only; `thread.present` events keep it current)
             ///   - preview: the start of the first post's words
             ///   - readThrough: the last post you've read: open at the one after
             ///   - replies:
+            ///   - runs: include=runs: agents' runs going on in it, newest first
             ///   - startedBy:
             ///   - status: what's going on in it (one thread's read only; `thread.status` events say when to read it again): empty when nothing is
             ///   - sync:
@@ -8814,16 +8850,20 @@ extension Components {
             internal init(
                 channel: Swift.String,
                 createdAt: Swift.String,
+                earlier: Swift.String? = nil,
                 fileCount: Swift.Int? = nil,
                 firstFile: Components.Schemas.AttachedFileOut? = nil,
                 id: Swift.String,
                 lastPost: Components.Schemas.LastPostOut? = nil,
                 lastPostAt: Swift.String? = nil,
                 mentions: Swift.Int? = nil,
+                pins: [Components.Schemas.PinOut]? = nil,
+                posts: [Components.Schemas.PostOut]? = nil,
                 present: [Components.Schemas.PresentOut]? = nil,
                 preview: Swift.String? = nil,
                 readThrough: Swift.String? = nil,
                 replies: Swift.Int,
+                runs: [Components.Schemas.RunOut]? = nil,
                 startedBy: Components.Schemas.AuthorOut? = nil,
                 status: [Components.Schemas.StatusLineOut]? = nil,
                 sync: Components.Schemas.SyncOut? = nil,
@@ -8832,16 +8872,20 @@ extension Components {
             ) {
                 self.channel = channel
                 self.createdAt = createdAt
+                self.earlier = earlier
                 self.fileCount = fileCount
                 self.firstFile = firstFile
                 self.id = id
                 self.lastPost = lastPost
                 self.lastPostAt = lastPostAt
                 self.mentions = mentions
+                self.pins = pins
+                self.posts = posts
                 self.present = present
                 self.preview = preview
                 self.readThrough = readThrough
                 self.replies = replies
+                self.runs = runs
                 self.startedBy = startedBy
                 self.status = status
                 self.sync = sync
@@ -8851,16 +8895,20 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case channel
                 case createdAt = "created_at"
+                case earlier
                 case fileCount = "file_count"
                 case firstFile = "first_file"
                 case id
                 case lastPost = "last_post"
                 case lastPostAt = "last_post_at"
                 case mentions
+                case pins
+                case posts
                 case present
                 case preview
                 case readThrough = "read_through"
                 case replies
+                case runs
                 case startedBy = "started_by"
                 case status
                 case sync

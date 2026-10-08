@@ -6561,7 +6561,8 @@ internal struct Client: APIProtocol {
     /// List Items
     ///
     /// Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer
-    /// (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`.
+    /// (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`. With
+    /// `q`, the best matches first instead, in one page.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/items`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/items/get(listItems)`.
@@ -6657,6 +6658,20 @@ internal struct Client: APIProtocol {
                     explode: true,
                     name: "mine",
                     value: input.query.mine
+                )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "open",
+                    value: input.query.open
+                )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "q",
+                    value: input.query.q
                 )
                 try converter.setQueryItemAsURI(
                     in: &request,
@@ -12642,7 +12657,8 @@ internal struct Client: APIProtocol {
     }
     /// Get Thread
     ///
-    /// A thread, with what's unread for you, where you've read to, and who's in it now.
+    /// A thread, with what's unread for you, where you've read to, and who's in it now; with `include`, its
+    /// posts, pins and runs too, so a thread's screen is one request (MB-313).
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/get(getThread)`.
@@ -12663,6 +12679,20 @@ internal struct Client: APIProtocol {
                     method: .get
                 )
                 suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "include",
+                    value: input.query.include
+                )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "limit",
+                    value: input.query.limit
+                )
                 converter.setAcceptHeader(
                     in: &request.headerFields,
                     contentTypes: input.headers.accept
