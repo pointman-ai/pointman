@@ -135,5 +135,9 @@ cat > "$PLIST" <<PLIST
 PLIST
 
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+# bootout returns before launchd has let go of the job, and a bootstrap then fails with 37 ("Operation
+# already in progress"), leaving no node: 8 Oct, James's install. Wait for it to go, up to 10 s
+i=0
+while launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 && [ $i -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 echo "running $LABEL: $BIN, taking $KINDS; log: $LOG"
