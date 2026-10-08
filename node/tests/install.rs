@@ -1,0 +1,480 @@
+//! Adding and removing extensions from the apps on the Rust node (MB-351), end to end: core asks over the
+//! stream (`extension.install`, `extension.remove`), and the node fetches the package from the same core
+//! over HTTP, checks it, unpacks it in a scratch extensions folder and starts it, if its own allowlist
+//! names it. Each test has its own home, state folder, allowlist and agent.toml: never this machine's.
+
+mod mock;
+
+use std::collections::HashMap;
+use std::io::Write;
+use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use mock::{Ctl, Event, Mock, Node, Opts, Scratch, TOKEN};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+const SCRIPT: &str = r#"
+import json, sys
+for line in sys.stdin:
+    m = json.loads(line)
+    meth, p, i = m.get("method"), m.get("params") or {}, m.get("id")
+    say = lambda r: (sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": i, "result": r}) + "\n"), sys.stdout.flush())
+    if meth == "initialize":
+        say({"protocol": 1})
+    elif meth == "command.start":
+        say({})
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "method": "done",
+                                     "params": {"id": p["id"], "result": {"text": "echo"}}}) + "\n")
+        sys.stdout.flush()
+    elif meth == "shutdown":
+        say({}); break
+    elif i is not None:
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": i, "error": {"code": -32601, "message": "no"}}) + "\n")
+        sys.stdout.flush()
+"#;
+
+/// One that exits as soon as it starts.
+const BROKEN: &str = "import sys\nsys.exit(3)\n";
+
+fn manifest(version: &str) -> String {
+    format!(
+        "[extension]\nid = \"demo\"\nname = \"Demo\"\nversion = \"{version}\"\npublisher = \"aurelio\"\nsummary = \"x\"\n\n\
+         [run]\ncommand = [\"python\", \"demo.py\"]\nruntime = \"python3.12\"\n\n\
+         [[commands]]\nkind = \"demo.echo\"\ntitle = \"Echo\"\nparams = {{ type = \"object\" }}\n"
+    )
+}
+
+/// A tar entry's header (ustar), its checksum filled in.
+fn header(name: &str, size: usize) -> Vec<u8> {
+    let mut h = vec![0u8; 512];
+    h[..name.len()].copy_from_slice(name.as_bytes());
+    h[100..107].copy_from_slice(b"0000644");
+    h[124..135].copy_from_slice(format!("{size:011o}").as_bytes());
+    h[156] = b'0';
+    h[257..263].copy_from_slice(b"ustar\0");
+    h[148..156].copy_from_slice(b"        ");
+    let sum: u32 = h.iter().map(|b| *b as u32).sum();
+    h[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
+    h
+}
+
+/// demo's package, as core packs one: its files in a .tar.gz.
+fn package(version: &str, script: &str) -> Vec<u8> {
+    let mut tar = vec![];
+    for (path, data) in [("extension.toml", manifest(version)), ("demo.py", script.to_string())] {
+        tar.extend(header(path, data.len()));
+        tar.extend(data.as_bytes());
+        tar.resize(tar.len().div_ceil(512) * 512, 0);
+    }
+    tar.extend([0u8; 1024]);
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gz.write_all(&tar).unwrap();
+    gz.finish().unwrap()
+}
+
+fn sha(b: &[u8]) -> String {
+    Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
+}
+
+#[derive(Clone)]
+struct Resp {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+fn answer(v: Value) -> Resp {
+    Resp {
+        status: 200,
+        headers: vec![("Content-Type".into(), "application/json".into())],
+        body: v.to_string().into_bytes(),
+    }
+}
+
+/// The package as core serves it: its hash and version in headers.
+fn served(version: &str, script: &str) -> Resp {
+    let body = package(version, script);
+    Resp {
+        status: 200,
+        headers: vec![("X-MB-SHA256".into(), sha(&body)), ("X-MB-Version".into(), version.into())],
+        body,
+    }
+}
+
+/// Core on one port, as the node sees it: `/v1/stream` goes through to the mock core, and anything else
+/// (packages, versions) is answered from `routes` ("GET /path", without the query), else 404.
+struct Front {
+    url: String,
+    routes: Arc<Mutex<HashMap<String, Resp>>>,
+    got: Arc<Mutex<Vec<String>>>,
+}
+
+impl Front {
+    async fn start(stream: SocketAddr) -> Front {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (routes, got) = (Arc::new(Mutex::new(HashMap::<String, Resp>::new())), Arc::new(Mutex::new(vec![])));
+        let (r, seen) = (routes.clone(), got.clone());
+        tokio::spawn(async move {
+            loop {
+                let (tcp, _) = listener.accept().await.unwrap();
+                tokio::spawn(serve(tcp, stream, r.clone(), seen.clone()));
+            }
+        });
+        Front { url, routes, got }
+    }
+
+    fn set(&self, key: &str, resp: Resp) {
+        self.routes.lock().unwrap().insert(key.to_string(), resp);
+    }
+
+    /// What was asked over HTTP since the last look: "GET /v1/…?…" each.
+    fn calls(&self) -> Vec<String> {
+        self.got.lock().unwrap().drain(..).collect()
+    }
+}
+
+async fn serve(
+    mut tcp: TcpStream,
+    stream: SocketAddr,
+    routes: Arc<Mutex<HashMap<String, Resp>>>,
+    got: Arc<Mutex<Vec<String>>>,
+) {
+    let mut head = vec![];
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = tcp.peek(&mut buf).await.unwrap_or(0);
+        if n == 0 {
+            return;
+        }
+        if buf[..n].windows(4).any(|w| w == b"\r\n\r\n") || n == buf.len() {
+            head.extend_from_slice(&buf[..n]);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let text = String::from_utf8_lossy(&head).into_owned();
+    let line = text.lines().next().unwrap_or("");
+    let mut parts = line.split_whitespace();
+    let (method, path) = (parts.next().unwrap_or("").to_string(), parts.next().unwrap_or("").to_string());
+    if path == "/v1/stream" {
+        let Ok(mut mock) = TcpStream::connect(stream).await else { return };
+        let _ = tokio::io::copy_bidirectional(&mut tcp, &mut mock).await;
+        return;
+    }
+    let end = text.find("\r\n\r\n").map(|i| i + 4).unwrap_or(head.len());
+    let mut drop_head = vec![0u8; end];
+    let _ = tcp.read_exact(&mut drop_head).await;
+    got.lock().unwrap().push(format!("{method} {path}"));
+    let key = format!("{method} {}", path.split('?').next().unwrap_or(""));
+    let resp = routes.lock().unwrap().get(&key).cloned().unwrap_or_else(|| Resp {
+        status: 404,
+        headers: vec![],
+        body: json!({"error": {"code": "not_found", "message": format!("no {key}")}}).to_string().into_bytes(),
+    });
+    let mut out = format!("HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: close\r\n", resp.status, resp.body.len());
+    for (k, v) in &resp.headers {
+        out += &format!("{k}: {v}\r\n");
+    }
+    let _ = tcp.write_all(format!("{out}\r\n").as_bytes()).await;
+    let _ = tcp.write_all(&resp.body).await;
+}
+
+fn python() -> &'static str {
+    ["/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
+        .into_iter()
+        .find(|p| Path::new(p).exists())
+        .expect("a python3 for the stand-in extension")
+}
+
+/// A scratch machine called studio: agent.toml (`extra` added), its allowlist, an empty extensions folder.
+fn setup(dir: &Scratch, extra: &str, allow: Option<&str>) {
+    for d in ["ext", "state", "sdk", "home"] {
+        std::fs::create_dir_all(dir.path(d)).unwrap();
+    }
+    std::fs::write(
+        dir.path("agent.toml"),
+        format!("name = \"studio\"\nextensions_dir = \"{}\"\n{extra}", dir.path("ext").display()),
+    )
+    .unwrap();
+    if let Some(text) = allow {
+        std::fs::write(dir.path("allow.toml"), text).unwrap();
+    }
+}
+
+/// demo `version` installed by hand and turned on in agent.toml.
+fn installed(dir: &Scratch, version: &str) {
+    let root = dir.path(&format!("ext/demo/{version}"));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("extension.toml"), manifest(version)).unwrap();
+    std::fs::write(root.join("demo.py"), SCRIPT).unwrap();
+}
+
+fn start(dir: &Scratch, front: &Front) -> Node {
+    let (config, allow) = (dir.path("agent.toml"), dir.path("allow.toml"));
+    let (state, sdk, home) = (dir.path("state"), dir.path("sdk"), dir.path("home"));
+    Node::start_with_env(
+        dir,
+        &front.url,
+        TOKEN,
+        &["--extensions", "--config", config.to_str().unwrap(), "--allow-file", allow.to_str().unwrap()],
+        &[
+            ("HOME", &home),
+            ("POINTMAN_AGENT_STATE", &state),
+            ("POINTMAN_EXTENSIONS_PYTHON", Path::new(python())),
+            ("POINTMAN_EXTENSIONS_SDK", &sdk),
+        ],
+    )
+}
+
+/// The next frame the node sends matching `want`.
+async fn frame(core: &mut Mock, secs: f64, want: impl Fn(&Value) -> bool) -> Option<Value> {
+    core.wait(secs, |e| match e {
+        Event::Frame { frame, .. } if want(&frame) => Some(frame),
+        _ => None,
+    })
+    .await
+}
+
+fn takes(f: &Value, kind: &str) -> bool {
+    f["kinds"].as_array().is_some_and(|k| k.iter().any(|x| x == kind))
+}
+
+/// Whether the node takes the apps' adds and removes: said in its hello, or in an update soon after.
+async fn manages(core: &mut Mock, hello: &Value) -> bool {
+    let both = |f: &Value| takes(f, "extension.install") && takes(f, "extension.remove");
+    both(hello) || frame(core, 15.0, |f| f["t"] == "update" && both(f)).await.is_some()
+}
+
+/// Core asks for one job, and the node's report of its end: (status, message).
+async fn job(
+    core: &mut Mock,
+    ctl: &tokio::sync::mpsc::UnboundedSender<Ctl>,
+    node: &Node,
+    id: i64,
+    kind: &str,
+    params: Value,
+) -> (String, String) {
+    ctl.send(Ctl::Send(json!({"t": "command", "id": id, "kind": kind, "params": params}))).unwrap();
+    let path = format!("/v1/node/requests/{id}");
+    let done = core
+        .call(60.0, |f| f["path"] == path.as_str() && f["body"]["status"].is_string())
+        .await
+        .unwrap_or_else(|| panic!("no report of {kind}:\n{}", node.log_text()));
+    (done["body"]["status"].as_str().unwrap().into(), done["body"]["message"].as_str().unwrap().into())
+}
+
+fn state(dir: &Scratch, file: &str) -> Value {
+    std::fs::read_to_string(dir.path(&format!("state/extensions/{file}")))
+        .map(|t| serde_json::from_str(&t).unwrap())
+        .unwrap_or(Value::Null)
+}
+
+async fn socket_op(path: &Path, op: Value) -> Value {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let (r, mut w) = tokio::net::UnixStream::connect(path).await.unwrap().into_split();
+    w.write_all(format!("{op}\n").as_bytes()).await.unwrap();
+    let mut lines = BufReader::new(r).lines();
+    let line = tokio::time::timeout(Duration::from_secs(20), lines.next_line()).await.unwrap().unwrap().unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+
+#[tokio::test]
+async fn installed_from_the_apps_started_and_removed() {
+    let dir = Scratch::new("inst");
+    setup(&dir, "", Some("extensions = [\"demo\"]\n"));
+    let mut core = Mock::start(Opts::default()).await;
+    let front = Front::start(core.addr).await;
+    front.set("GET /v1/extensions/demo/package", served("0.2.0", SCRIPT));
+    front.set("GET /v1/extensions/demo/versions", answer(json!({"id": "demo", "versions": ["0.2.0", "0.1.0"]})));
+    let node = start(&dir, &front);
+    let (_, hello, _, ctl) = core.hello(5.0).await.expect("hello");
+
+    // the only node here (no `moved`): it takes the apps' adds and removes
+    assert!(manages(&mut core, &hello).await, "never offered:\n{}", node.log_text());
+
+    let got = job(&mut core, &ctl, &node, 801, "extension.install", json!({"id": "demo", "version": "0.2.0"})).await;
+    assert_eq!(got, ("done".into(), "Demo 0.2.0 is running on studio".into()));
+    let calls = front.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}"); // no range kept: core's newest, no versions asked for
+    assert!(calls[0].starts_with("GET /v1/extensions/demo/package?platform="), "{calls:?}");
+    assert!(dir.path("ext/demo/0.2.0/demo.py").exists());
+    assert_eq!(state(&dir, "enabled.json"), json!({"on": ["demo"], "off": []}));
+    let f = frame(&mut core, 10.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    let f = f.unwrap_or_else(|| panic!("demo never running:\n{}", node.log_text()));
+    assert_eq!(f["extensions"], json!([{"id": "demo", "version": "0.2.0", "state": "running"}]));
+    assert!(takes(&f, "demo.echo") && takes(&f, "extension.install"), "{f}");
+    assert_eq!(job(&mut core, &ctl, &node, 802, "demo.echo", json!({})).await.0, "done");
+
+    // removed: stopped, turned off, its kinds gone; the files stay
+    let got = job(&mut core, &ctl, &node, 803, "extension.remove", json!({"id": "demo"})).await;
+    assert_eq!(got, ("done".into(), "demo is off on studio".into()));
+    assert_eq!(state(&dir, "enabled.json"), json!({"on": [], "off": ["demo"]}));
+    let f = frame(&mut core, 10.0, |f| f["t"] == "update" && f["extensions"] == json!([])).await.expect("gone");
+    assert!(!takes(&f, "demo.echo") && takes(&f, "extension.install"), "{f}");
+    assert!(dir.path("ext/demo/0.2.0/demo.py").exists());
+
+    // added again, kept to a range: core's newest in it, and running again
+    let got = job(&mut core, &ctl, &node, 804, "extension.install", json!({"id": "demo", "want": "==0.2.0"})).await;
+    assert_eq!(got, ("done".into(), "Demo 0.2.0 is running on studio".into()));
+    let calls = front.calls();
+    assert_eq!(calls[0], "GET /v1/extensions/demo/versions", "{calls:?}");
+    assert!(calls[1].contains("/package?platform=") && calls[1].ends_with("&version=0.2.0"), "{calls:?}");
+    assert_eq!(state(&dir, "requirements.json"), json!({"demo": "==0.2.0"}));
+    assert_eq!(state(&dir, "enabled.json"), json!({"on": ["demo"], "off": []}));
+    let got = socket_op(&node.socket, json!({"id": 1, "op": "node.extensions"})).await;
+    assert_eq!(
+        (got["extensions"][0]["id"].as_str(), got["extensions"][0]["state"].as_str()),
+        (Some("demo"), Some("running"))
+    );
+    assert!(!node.log_text().contains(TOKEN));
+}
+
+#[tokio::test]
+async fn only_what_its_own_allowlist_names() {
+    let dir = Scratch::new("allow");
+    setup(&dir, "", None); // no allowlist at all
+    let mut core = Mock::start(Opts::default()).await;
+    let front = Front::start(core.addr).await;
+    front.set("GET /v1/extensions/demo/package", served("0.2.0", SCRIPT));
+    let node = start(&dir, &front);
+    let (_, hello, _, ctl) = core.hello(5.0).await.expect("hello");
+    assert!(manages(&mut core, &hello).await, "never offered:\n{}", node.log_text());
+
+    let allow = dir.path("allow.toml");
+    let refused = format!("not allowed on this machine: add demo to extensions in {}", allow.display());
+    let mut id = 900;
+    for text in [
+        None,
+        Some(""),
+        Some("folders = [\"/tmp\"]\n"),
+        Some("extensions = []\n"),
+        Some("extensions = [\"other\"]\n"),
+        Some("not toml ["),
+    ] {
+        if let Some(t) = text {
+            std::fs::write(&allow, t).unwrap();
+        }
+        id += 1;
+        let got = job(&mut core, &ctl, &node, id, "extension.install", json!({"id": "demo", "version": "0.2.0"})).await;
+        assert_eq!(got, ("failed".into(), refused.clone()), "allowlist {text:?}");
+    }
+    // nothing fetched, nothing installed or turned on
+    assert_eq!(front.calls(), Vec::<String>::new());
+    assert!(!dir.path("ext/demo").exists() && state(&dir, "enabled.json").is_null());
+    // not an extension's id at all
+    let got = job(&mut core, &ctl, &node, 950, "extension.install", json!({"id": "../demo"})).await;
+    assert_eq!(got, ("failed".into(), "no extension '../demo'".into()));
+}
+
+#[tokio::test]
+async fn a_package_that_isnt_what_core_says_is_refused() {
+    let dir = Scratch::new("bad");
+    setup(&dir, "", Some("extensions = [\"demo\"]\n"));
+    let mut core = Mock::start(Opts::default()).await;
+    let front = Front::start(core.addr).await;
+    let node = start(&dir, &front);
+    let (_, hello, _, ctl) = core.hello(5.0).await.expect("hello");
+    assert!(manages(&mut core, &hello).await, "never offered:\n{}", node.log_text());
+
+    // the bytes changed on the way
+    let mut tampered = served("0.2.0", SCRIPT);
+    tampered.body.push(b'x');
+    front.set("GET /v1/extensions/demo/package", tampered);
+    let got = job(&mut core, &ctl, &node, 1001, "extension.install", json!({"id": "demo"})).await;
+    assert_eq!(got, ("failed".into(), "the package doesn't match its hash; not installed".into()));
+    // a version that would name a path
+    let mut lying = served("0.2.0", SCRIPT);
+    lying.headers[1].1 = "../../escaped".into();
+    front.set("GET /v1/extensions/demo/package", lying);
+    let got = job(&mut core, &ctl, &node, 1002, "extension.install", json!({"id": "demo"})).await;
+    assert_eq!(got, ("failed".into(), "core gave a version that isn't one: '../../escaped'".into()));
+    // not in core's catalogue
+    front.routes.lock().unwrap().clear();
+    let got = job(&mut core, &ctl, &node, 1003, "extension.install", json!({"id": "demo"})).await;
+    assert_eq!(got, ("failed".into(), "demo isn't in core's catalogue".into()));
+    assert!(!dir.path("escaped").exists() && !dir.path("ext/escaped").exists());
+    let left: Vec<_> = std::fs::read_dir(dir.path("ext/demo"))
+        .map(|d| d.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default();
+    assert!(left.is_empty(), "{left:?}");
+    assert!(state(&dir, "enabled.json").is_null());
+}
+
+#[tokio::test]
+async fn a_new_version_takes_over_once_it_runs_and_one_that_doesnt_start_leaves_the_old() {
+    let dir = Scratch::new("move");
+    setup(&dir, "extensions = [\"demo\"]\n", Some("extensions = [\"demo\"]\n"));
+    installed(&dir, "0.1.0");
+    let mut core = Mock::start(Opts::default()).await;
+    let front = Front::start(core.addr).await;
+    let node = start(&dir, &front);
+    let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
+    frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running")
+        .await
+        .expect("0.1.0 running");
+
+    front.set("GET /v1/extensions/demo/package", served("0.2.0", SCRIPT));
+    let got = job(&mut core, &ctl, &node, 1101, "extension.install", json!({"id": "demo"})).await;
+    assert_eq!(got, ("done".into(), "Demo 0.2.0 is running on studio".into()));
+    let f = frame(&mut core, 10.0, |f| f["t"] == "update" && f["extensions"][0]["version"] == "0.2.0")
+        .await
+        .expect("moved");
+    assert_eq!(f["extensions"], json!([{"id": "demo", "version": "0.2.0", "state": "running"}]));
+
+    front.set("GET /v1/extensions/demo/package", served("0.3.0", BROKEN));
+    let (status, message) = job(&mut core, &ctl, &node, 1102, "extension.install", json!({"id": "demo"})).await;
+    assert_eq!(status, "failed");
+    assert!(
+        message.starts_with("Demo 0.3.0 installed but didn't start (") && message.ends_with("); 0.2.0 goes on"),
+        "{message}"
+    );
+    assert!(state(&dir, "failed.json")["demo"]["0.3.0"].is_string(), "{}", state(&dir, "failed.json"));
+    // 0.2.0 goes on, and isn't started again by the node's next look (a 10 s round)
+    tokio::time::sleep(Duration::from_secs(11)).await;
+    let got = socket_op(&node.socket, json!({"id": 1, "op": "node.extensions"})).await;
+    assert_eq!(
+        (got["extensions"][0]["version"].as_str(), got["extensions"][0]["state"].as_str()),
+        (Some("0.2.0"), Some("running")),
+        "{got}"
+    );
+    assert!(!node.log_text().contains("moved demo to 0.2.0"), "{}", node.log_text());
+    assert_eq!(job(&mut core, &ctl, &node, 1103, "demo.echo", json!({})).await.0, "done");
+}
+
+#[tokio::test]
+async fn beside_the_python_node_only_once_extensions_have_moved() {
+    let dir = Scratch::new("moved");
+    setup(&dir, "moved = [\"rota\"]\n", Some("extensions = [\"demo\"]\n"));
+    let mut core = Mock::start(Opts::default()).await;
+    let front = Front::start(core.addr).await;
+    let node = start(&dir, &front);
+    let (_, hello, _, _ctl) = core.hello(5.0).await.expect("hello");
+    assert!(!takes(&hello, "extension.install"), "{hello}");
+    // the Python node takes them until agent.toml's `moved` has "extensions"; then this one does, within a round
+    std::fs::write(
+        dir.path("agent.toml"),
+        format!(
+            "name = \"studio\"\nextensions_dir = \"{}\"\nmoved = [\"rota\", \"extensions\"]\n",
+            dir.path("ext").display()
+        ),
+    )
+    .unwrap();
+    let f = frame(&mut core, 15.0, |f| f["t"] == "update" && takes(f, "extension.install")).await;
+    let f = f.unwrap_or_else(|| panic!("never offered after the move:\n{}", node.log_text()));
+    assert!(takes(&f, "extension.remove"), "{f}");
+    // and back
+    std::fs::write(
+        dir.path("agent.toml"),
+        format!("name = \"studio\"\nextensions_dir = \"{}\"\nmoved = [\"rota\"]\n", dir.path("ext").display()),
+    )
+    .unwrap();
+    frame(&mut core, 15.0, |f| f["t"] == "update" && !takes(f, "extension.install"))
+        .await
+        .unwrap_or_else(|| panic!("still offered after moving back:\n{}", node.log_text()));
+}

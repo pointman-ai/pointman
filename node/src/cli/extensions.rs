@@ -1064,7 +1064,7 @@ fn added(here: &Here, got: &Manifest, dest: &Path) -> Result<String> {
 }
 
 /// When what was just installed takes effect, by its kind (as the apps' install says it).
-fn when_it_runs(got: &Manifest, upgrade: bool) -> &'static str {
+pub(crate) fn when_it_runs(got: &Manifest, upgrade: bool) -> &'static str {
     if got.id() == "resolve" {
         "it takes over from the built-in bridge when the node next starts (`pointman node restart`)"
     } else if got.mcp.is_some() {
@@ -1088,6 +1088,37 @@ fn needs_you(got: &Manifest) {
             got.id()
         );
     }
+}
+
+// ------------------------------------------------------------------------------- the apps' install, on the node
+
+/// The apps' install (`extension.install`, MB-351) as the running node does it, up to starting it: the newest
+/// within `want` (None: the range it kept to before; "": any), core's package fetched with the node's token,
+/// checked and unpacked as `pointman add` does, the range kept from then on, and turned on (extensions.py's
+/// `install`). The node has checked its own allowlist first. Blocking: the node runs it off its runtime.
+pub(crate) fn install_for_node(
+    server: &str,
+    token: &str,
+    id: &str,
+    want: Option<&str>,
+    extensions_dir: &Path,
+    state_dir: &Path,
+) -> Result<(Manifest, PathBuf)> {
+    let want = match want {
+        Some(w) => Some(w.to_string()),
+        None => requirements(state_dir).remove(id),
+    };
+    let raw = Raw::new(server, token)?;
+    let pick = resolve(&raw, id, want.as_deref())?;
+    let (got, dest) = from_core(&raw, id, extensions_dir, state_dir, pick.as_deref())?;
+    set_requirement(state_dir, id, want.as_deref())?;
+    turn(state_dir, id, true)?;
+    Ok((got, dest))
+}
+
+/// The apps' remove (`extension.remove`): turned off here, so neither node starts it again.
+pub(crate) fn turn_off(state_dir: &Path, id: &str) -> Result<()> {
+    turn(state_dir, id, false)
 }
 
 // ------------------------------------------------------------------------------- pointman add
