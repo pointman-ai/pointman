@@ -3,7 +3,7 @@
 # install-macos.sh does on a Mac.
 #   node/packaging/install-linux.sh [--with-wakes] [--with-terminals] [--build] [--print] [kinds]   install or update, then (re)start it
 #   node/packaging/install-linux.sh --uninstall              stop it and remove the unit (the binary stays)
-# The binary is core's build for this machine, which `pointman node update` puts at ~/.local/bin/pointman-node
+# The binary is core's build for this machine, which `pointman upgrade` puts at ~/.local/bin/pointman-node
 # (static, so NixOS runs it as it is). --build builds this checkout with cargo instead (on NixOS:
 # nix-shell -p cargo rustc gcc --run "node/packaging/install-linux.sh --build …") and puts it there.
 # --with-wakes: it also takes core's wakes (agent.wake/prompt/stop, docs/dev/sessions.md), for every agent
@@ -80,7 +80,7 @@ if [ "$BUILD" = yes ]; then
     # a new file, then a rename: a running node keeps its old binary until it restarts
     cp "$HERE/target/release/pointman" "$BIN.new" && mv -f "$BIN.new" "$BIN"
 elif [ ! -x "$BIN" ]; then
-    echo "no $BIN: run \`pointman node update\` (core's build), or this with --build" >&2
+    echo "no $BIN: run \`pointman upgrade\` (core's build), or this with --build" >&2
     exit 1
 fi
 

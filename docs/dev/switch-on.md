@@ -47,7 +47,7 @@ node/packaging/install-macos.sh --with-wakes --with-terminals
   Settings › This device. From then on shells, typing and answers there need that device's
   signature.
 - **On Linux** (nixos): `node/packaging/install-linux.sh`, with the same flags, makes it a systemd user
-  service (`pointman-rust-node`) running core's build, which `pointman node update` puts at
+  service (`pointman-rust-node`) running core's build, which `pointman upgrade` puts at
   `~/.local/bin/pointman-node` (`--build` builds the checkout instead). For a shell from the apps
   alone: `node/packaging/install-linux.sh --with-terminals node_ping`. Log: `journalctl --user -u
   pointman-rust-node -f`. Undo: `--uninstall`.

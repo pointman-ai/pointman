@@ -658,7 +658,7 @@ apps (James, thread 2255; core's side is in [core.md](core.md#node-health-thread
 node's side is [`agent/health.py`](../../src/messageboard/agent/health.py).
 
 - **What it reports,** hourly, after each fix and on a `health.check` job (`POST /v1/node/health`):
-  - `node`: its commit, the one core's package carries (`mb node update`, MB-107), or else the HEAD
+  - `node`: its commit, the one core's package carries (`pointman upgrade`, MB-107), or else the HEAD
     of the checkout it was installed from. Behind when core runs a commit it doesn't have (MB-98).
   - `client/claude`, `client/codex`, `client/gemini`: the version (an npm package's from its
     package.json), the newest from wherever it was installed from (Homebrew, npm), and whether it's
@@ -689,7 +689,7 @@ node's side is [`agent/health.py`](../../src/messageboard/agent/health.py).
 
   | Part | update | restart | auth |
   |---|---|---|---|
-  | node | installs core's package (`mb node update`), then restarts onto it | stops, and launchd or systemd starts it again; waits for agent runs, jobs and publishing unless forced | none |
+  | node | installs core's package (as `pointman upgrade` does), then restarts onto it | stops, and launchd or systemd starts it again; waits for agent runs, jobs and publishing unless forced | none |
   | client | `brew upgrade [--cask]`, `npm install -g`, or `claude update`, by where it's installed; then Claude Code's open resident sessions are put away, to resume on it | Claude Code's open resident sessions are put away, and the next post resumes each; otherwise none: each run starts its own | "Sign in on studio: run `claude auth login` there" |
   | extension | the newest package from core (the allowlist's `extensions` still apply), then a restart | stops and starts it, waiting for its jobs unless forced | per person, under it |
   | an extension's own | its `health.fix` | its `health.fix` | an `mcp` extension's: the sign-in link, only for the person it is; others: its `health.fix` |

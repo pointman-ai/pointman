@@ -150,7 +150,7 @@ def test_pm_is_a_quiet_shortcut_only_where_the_name_is_free(tmp_path):
 
 
 # One `pointman upgrade` (James, thread 4555 [4564]): the extensions, then the node, when core runs another
-# build. `node update` was a second command for the node; it stays, and still installs even when level.
+# build. `node update` was a second command for the node, removed in [4662].
 
 NEWER = "d" * 40
 
@@ -343,8 +343,17 @@ def test_node_restart_restarts_both_nodes(monkeypatch, capsys):
     cli.main(["node", "restart"])
     assert ran == ["gui/501/ai.aurelio.messageboard.agent", "gui/501/ai.aurelio.messageboard.node"]
     assert capsys.readouterr().out == "The node is restarting: it's back in about 10 s, and woken runs carry on.\n"
-    with pytest.raises(SystemExit, match="pointman node restart: Could not find service"):
+    with pytest.raises(SystemExit, match="pointman restart: Could not find service"):
         cli.main(["node", "restart"])
+
+
+def test_node_update_is_gone(capsys):
+    """James, thread 4555 [4662]: `pointman upgrade` is the one way to update the node."""
+    from messageboard import cli
+
+    with pytest.raises(SystemExit) as e:
+        cli.main(["node", "update"])
+    assert e.value.code == 2 and "invalid choice: 'update'" in capsys.readouterr().err
 
 
 def test_node_services_from_launchd_and_systemd(tmp_path, monkeypatch):

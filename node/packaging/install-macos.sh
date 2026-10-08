@@ -48,7 +48,7 @@ if [ "$TERMINALS" = yes ]; then KINDS="$KINDS,terminal.open,session.answer"; fi
 cargo build --release --manifest-path "$HERE/Cargo.toml"
 mkdir -p "$HOME/.local/bin" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 # a new file, then a rename: a running node keeps its old binary until it restarts. The binary is
-# `pointman` (MB-114), installed as `pointman-node` (MB-286), the name `pointman node update` gives it too
+# `pointman` (MB-114), installed as `pointman-node` (MB-286), the name `pointman upgrade` gives it too
 cp "$HERE/target/release/pointman" "$BIN.new" && mv -f "$BIN.new" "$BIN"
 
 if [ "$WAKES" = yes ]; then
@@ -80,7 +80,7 @@ if [ "$EXTENSIONS" = yes ]; then
     PY="$HOME/.local/share/uv/tools/message-board/bin/python3"
     # the Python node must know `moved` (b98fcab), or it would go on running rota beside this one
     if ! "$PY" -c "from messageboard.agent.config import moved" 2>/dev/null; then
-        echo "the Python node predates agent.toml's moved: run \`pointman node update\` first" >&2
+        echo "the Python node predates agent.toml's moved: run \`pointman upgrade\` first" >&2
         exit 1
     fi
     "$PY" - "${MB_AGENT_CONFIG:-$HOME/.config/message-board/agent.toml}" <<'PY'

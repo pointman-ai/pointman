@@ -111,7 +111,7 @@ def node_binaries() -> dict[str, Path]:
 
 @router.get("/node/binary/{platform}", include_in_schema=False)
 def node_binary(platform: str, p=Depends(node)):
-    """`pointman` for a node's platform (MB-191), as `pointman-<arch>-<os>`: `node update` installs it
+    """`pointman` for a node's platform (MB-191), as `pointman-<arch>-<os>`: `pointman upgrade` installs it
     beside the Python node. `X-MB-SHA256` is its hash for the node to check, and `X-MB-Version` the
     commit it was built from."""
     found = node_binaries()
@@ -128,7 +128,7 @@ def node_binary(platform: str, p=Depends(node)):
 @router.get("/node/package", include_in_schema=False)
 def node_package(p=Depends(node)):
     """The node package for this core (patchbay, thread 2255 [2670]; MB-107): a node updates from it rather
-    than from git, with `mb node update` or the Update button on Machines. The wheel's SHA-256 is in
+    than from git, with `pointman upgrade` or the Update button on Machines. The wheel's SHA-256 is in
     `X-MB-SHA256` for the node to check, and `X-MB-Version` is the commit core runs (its version from a
     checkout); the wheel carries the commit too (messageboard/DEPLOYED)."""
     found = node_wheel()

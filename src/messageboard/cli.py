@@ -1,10 +1,10 @@
 """Pointman's command line: `pointman` (`mb` and `dailies` are gone: MB-232; James, thread 2318 [3240]).
 
     pointman add <name>[==0.3.0]    an extension: on this node (or --node's), or in core; versions as uv's
-    pointman upgrade [<name>]       to the newest within each one's range
+    pointman upgrade [<name>]       to the newest within each one's range, then the node to core's build
     pointman remove <name>          off this node (or --node's)
     pointman node agents add|list|remove|grant|revoke   agents this node wakes, and their MCP servers
-    pointman node update | restart | status | list
+    pointman node restart | status | list
     pointman node service install | remove   the node's background service (starts it at login)
     pointman push <path>...         publish files now (e.g. from a Claude session)
     pointman post '#general' 'text' post from a script
@@ -829,9 +829,10 @@ def cmd_upgrade(args) -> None:
     set it; none: core's newest), as `uv tool upgrade` does. Where that's newer than the one the node
     runs, its package is fetched, checked and unpacked beside it (from_core); the running node starts it
     and stops the old version once it's running, or keeps the old one if it doesn't start. A development
-    copy is left as it is. With no names it's the node too (James, thread 4555 [4564]; `node update` was
-    a second command for it), after the extensions: when core runs another build, it's installed over
-    this one and the node restarts. With `--node`, that machine's node does the same, by jobs."""
+    copy is left as it is. With no names it's the node too, after the extensions (James, thread 4555
+    [4564]; `node update`, a second command for it, went in [4662]): when core runs another build, it's
+    installed over this one and the node restarts. With `--node`, that machine's node does the same, by
+    jobs."""
     from .agent import config
 
     for n in args.names:
@@ -940,7 +941,7 @@ def _upgrade_there(owner, node: str, names: list[str]) -> None:
 
 def _upgrade_node(cfg) -> bool:
     """`pointman upgrade`'s last line (James, thread 4555 [4564]): when core runs another build than this
-    node, core's package goes over it and its Rust `pointman-node` beside it, as `node update` does, and
+    node, core's package goes over it and its Rust `pointman-node` beside it (node_update.install), and
     each node service here whose build changed restarts; woken runs carry on. Asked by headers, so a node
     that's level fetches nothing. One installed from a checkout is left as it is, as a development copy
     of an extension is. Returns whether it went wrong."""
@@ -952,7 +953,7 @@ def _upgrade_node(cfg) -> bool:
 
     mine = deployed_commit()
     if not mine:
-        print("node: installed from a checkout, so left as it is (`pointman node update` puts core's over it)")
+        print("node: installed from a checkout, so left as it is")
         return False
     services = _node_services()
     binary = tool_bin_dir() / "pointman-node"
@@ -1070,9 +1071,9 @@ def cmd_remove(args) -> None:
 
 
 def cmd_node(args) -> None:
-    """This machine's node: `mb node update` installs the node core serves over this one (MB-107), then
-    restarts it; `mb node restart` only restarts it. Its service starts it again (launchd on a Mac,
-    systemd elsewhere), and woken runs carry on through it. `add`, `remove` and `list` are its extensions."""
+    """This machine's node: `pointman node restart` restarts it, Python's and Rust's. Their services start
+    them again (launchd on a Mac, systemd elsewhere), and woken runs carry on. Updating it is `pointman
+    upgrade`'s (James, thread 4555 [4662]). `add`, `remove` and `list` are its extensions."""
     if args.action in ("add", "upgrade", "remove") and sys.stderr.isatty():
         print(f"(`pointman node {args.action}` is now `pointman {args.action}`; the old name keeps working)",
               file=sys.stderr)
@@ -1108,26 +1109,7 @@ def cmd_node(args) -> None:
         if not rows:
             print("  nothing added yet: pointman node add <name>")
         return
-    if args.action == "update":
-        from .agent import config
-        from .agent.client import Client
-        from .agent.node_update import UpdateError, install
-        if sys.stderr.isatty():
-            print("(`pointman upgrade` updates the node now, when core runs another build, and the extensions "
-                  "with it; this installs core's node even when it's level)", file=sys.stderr)
-        cfg = config.load()
-        try:
-            commit = install(Client(cfg.server, cfg.token))
-        except UpdateError as e:
-            raise SystemExit(f"pointman node update: {e}") from None
-        print(f"Installed the node core runs{' (' + commit[:7] + ')' if commit else ''}.")
-        from .agent.node_update import install_pm, tool_bin_dir
-        try:
-            if note := install_pm(tool_bin_dir()):
-                print(note)
-        except OSError:
-            pass
-    _restart_nodes(None, f"pointman node {args.action}")      # Python's and Rust's, where both run
+    _restart_nodes(None, "pointman restart")                 # Python's and Rust's, where both run
     print("The node is restarting: it's back in about 10 s, and woken runs carry on.")
 
 
@@ -2431,8 +2413,6 @@ def main(argv: list[str] | None = None) -> None:
     nr = nosub.add_parser("remove", help="stop an extension and take it off this node's allowlist")
     nr.add_argument("name")
     nosub.add_parser("list", help="what's installed here: versions, kinds, on or off, and core's latest")
-    nosub.add_parser("update", help="now part of `pointman upgrade`: this one installs the node core runs "
-                                     "even when it's level, then restarts it")
     nosub.add_parser("restart", help="restart it, Python's and Rust's (launchd or systemd starts each again); "
                                       "woken runs carry on")
     nop = nosub.add_parser("open", help="open Claude Code as one of this machine's agents, through the node: in "

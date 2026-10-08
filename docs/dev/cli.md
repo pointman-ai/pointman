@@ -24,7 +24,7 @@ subcommand, wired up in `main()` with argparse.
 | [`pointman secrets add\|list\|remove\|allow\|disallow`](#pointman-secrets-addlistremoveallowdisallow) | anywhere with `agent.toml` | The vault as you: a value sealed here; who may use one |
 | [`mb vault run`](#mb-vault-run-also-pointman-secrets-run) | each machine | Runs one command with a vault secret |
 | [`pointman add\|upgrade\|remove`](#pointman-add-upgrade-remove) | each machine | Adds an extension where it runs (this node, `--node`'s, or core), with versions as uv's; `upgrade` moves them within those, then the node to the build core runs |
-| [`pointman node restart`](#mb-node-restart) | each machine | Restarts this machine's nodes, Python's and Rust's; woken runs carry on (`node update` is now part of `upgrade`) |
+| [`pointman restart`](#mb-node-restart) | each machine | Restarts this machine's nodes, Python's and Rust's; woken runs carry on (updating them is `pointman upgrade`'s) |
 | [`pointman node service install\|remove`](#mb-launchd) | each machine | The node's background service: starts it at login and again if it stops |
 | [`mb status`](#mb-status) | anywhere with `agent.toml` | Server, agents, queue, Resolve |
 | [`mb launchd install\|uninstall`](#mb-launchd) | the Mac | Background jobs at login |
@@ -46,7 +46,7 @@ mb node add <name>                         install an extension or behaviour fro
 mb node upgrade [<name>]                   move one, or every one, to core's latest version
 mb node remove <name>                      stop it and take it off this node's allowlist (its files stay)
 mb node list                               what's installed here: versions, kinds, on or off, and core's latest
-mb node restart                            restart it, Python's and Rust's (update: now `pointman upgrade`)
+mb node restart                            restart it, Python's and Rust's (updates: `pointman upgrade`)
 mb node open <agent>                       Claude Code as one of this machine's agents, through the node (MB-94)
 mb node agents add|list|remove|grant|revoke   agents this node wakes, and MCP servers for their runs (was wake)
 mb node status                             connected?, its agents and runs, the queue               (was status)
@@ -76,8 +76,8 @@ old ones (`mb node agents --help` is `mb wake`'s); `OLD_NAMES` is the hint.
 James chose to move the command line off Python, "fast, native, and lightweight… usable anywhere",
 and to grow it from the Rust node (thread 2255 [2811], [2919]). So `pointman` is one binary
 (`node/`, [`node/README.md`](../../node/README.md)) that is both the node and the command line.
-`pyproject.toml` still installs a Python `pointman` beside `mb`; `pointman node update` then puts the
-binary over it, for each platform core has a build for (below, "mb node update").
+`pyproject.toml` still installs a Python `pointman`; `pointman upgrade` puts the binary beside it as
+`pointman-node`, for each platform core has a build for (below, "Updating the node").
 
 - **In Rust now:** `pointman node run | allow | status | restart`, `post`, `health [show|check|fix]`,
   `nodes`, `integrations` (`list --all`'s old name), `machine list|rename|approve|reject|fingerprint`, `member list|add|remove`,
@@ -477,10 +477,10 @@ node health reports the range as the part's `want`, with core's `latest` the new
   node runs, it's fetched, checked and unpacked beside the old one, and it prints `rota 0.5.1 → 0.6.0`;
   otherwise `rota 0.6.0: up to date`. A development copy, and one core's catalogue doesn't have, is left
   as it is. It takes names only: a range is set with `add`, as `uv tool upgrade` does.
-- **With no names it's the node too, last** (James, thread 4555 [4564]: `node update` was a second
-  command for it). It asks core which build it runs from the headers of `GET /v1/node/package` and
+- **With no names it's the node too, last** (James, thread 4555 [4564]; `node update`, a second
+  command for it, went in [4662]). It asks core which build it runs from the headers of `GET /v1/node/package` and
   `GET /v1/node/binary/<arch>-<os>`, fetching nothing, and prints `node 0b40dce: up to date`. When core
-  runs another commit, it installs core's node over this one as `node update` did (below) and prints
+  runs another commit, it installs core's node over this one (below, "Updating the node") and prints
   `node 0b40dce → 0b87249`. When only core's Rust build differs from the file the Rust node's service
   runs, just that goes in. Then each node service whose build changed restarts, and woken runs carry
   on. A node installed from a checkout is left as it is, as a development copy of an extension is. A
@@ -527,20 +527,20 @@ written into the folder. Claude Code agents only, so far.
 
 ### `mb node restart`
 
-`pointman node restart` stops this machine's nodes, and their services start them again: `launchctl
-kickstart -k` on the Mac's `ai.aurelio.messageboard.agent` (Python) and `ai.aurelio.messageboard.node`
-(Rust), `systemctl --user restart` of `pointman-node` (or `mb-agent`) and `pointman-rust-node`
-elsewhere, each where it's installed. Woken runs keep going; the node picks them up when it's back,
+`pointman restart` (was `node restart`) stops this machine's nodes, and their services start them
+again: `launchctl kickstart -k` on the Mac's `ai.aurelio.messageboard.agent` (Python) and
+`ai.aurelio.messageboard.node` (Rust), `systemctl --user restart` of `pointman-node` (or `mb-agent`)
+and `pointman-rust-node` elsewhere, each where it's installed. Woken runs keep going; the node picks them up when it's back,
 about 10 s later. Adding an extension doesn't need it any more (above).
 
-`pointman upgrade` updates the node now, when core runs another build (above). `pointman node update`
-stays for installing it even so. Both install the node core runs over this one (MB-107, thread 2255
-[2670]): they fetch `GET /v1/node/package` with the node's token, check the wheel against `X-MB-SHA256`,
-and install it with `uv tool install --force`, keeping what the node was installed with (`--with
-boto3`, extras) from uv's receipt. Then the node restarts. No checkout or git on the machine. The
-wheel carries `messageboard/DEPLOYED`, so the node knows its commit and node health can tell it's
-behind. Machines' Update button on the node
-does the same (`health.fix`), if the machine's `node-allow.toml` has `upkeep = ["update"]`.
+**Updating the node** is `pointman upgrade`'s, when core runs another build (above; `node update`
+went, James in thread 4555 [4662]). It installs the node core runs over this one (MB-107, thread 2255
+[2670]): it fetches `GET /v1/node/package` with the node's token, checks the wheel against
+`X-MB-SHA256`, and installs it with `uv tool install --force`, keeping what the node was installed with
+(`--with boto3`, extras) from uv's receipt. Then the node restarts. No checkout or git on the machine.
+The wheel carries `messageboard/DEPLOYED`, so the node knows its commit and node health can tell it's
+behind. Machines' Update button on the node does the same (`health.fix`), if the machine's
+`node-allow.toml` has `upkeep = ["update"]`.
 
 Then it installs `pointman` in Rust (MB-191): `GET /v1/node/binary/<arch>-<os>` (`aarch64-macos`,
 `x86_64-linux`, …) with the node's token, checked against `X-MB-SHA256` and named `pointman`, goes

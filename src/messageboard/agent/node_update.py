@@ -1,7 +1,7 @@
 """Updating a node from core (MB-107, James in thread 2255 [2667]): core serves the package of the code it
 runs, and the node fetches it with its own token, checks its hash, installs it with uv over itself, and
-restarts. No checkout or git on the node. `pointman upgrade` (when core runs another build; `node update`
-is its old name, which always installs) and node health's update fix both come here.
+restarts. No checkout or git on the node. `pointman upgrade` (when core runs another build) and node
+health's update fix both come here.
 
 Core's side (shipwright): `GET /v1/node/package` answers with the wheel, `X-MB-SHA256` and `X-MB-Version`
 (the commit), as extension packages do. The wheel carries messageboard/DEPLOYED, so the node knows the
@@ -100,12 +100,12 @@ def install(client, *, run=subprocess.run, uv: str | None = None, receipt_path: 
     try:
         install_binary(client, bin_dir or tool_bin_dir())
     except (UpdateError, OSError) as e:          # the node itself is updated: the binary can wait
-        log.warning("node update: pointman's binary wasn't installed: %s", e)
+        log.warning("node: pointman's binary wasn't installed: %s", e)
     try:
         if note := install_pm(bin_dir or tool_bin_dir()):
-            log.info("node update: %s", note)
+            log.info("node: %s", note)
     except OSError as e:
-        log.warning("node update: pm wasn't linked: %s", e)
+        log.warning("node: pm wasn't linked: %s", e)
     return commit
 
 
