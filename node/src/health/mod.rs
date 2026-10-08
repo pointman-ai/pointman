@@ -22,12 +22,11 @@ use crate::sessions::Sessions;
 pub const NODE_PART: &str = "node/pointman-node";
 pub const HERDR_PART: &str = "herdr";
 
-/// The first version-looking run of digits and dots in a program's `--version` line.
-pub fn version_in(text: &str) -> Option<String> {
-    text.split(|c: char| !(c.is_ascii_digit() || c == '.'))
-        .find(|w| w.contains('.') && w.split('.').all(|x| !x.is_empty()))
-        .map(str::to_string)
-}
+pub mod clients;
+pub mod common;
+pub mod mcp;
+
+pub use common::version_in;
 
 fn part(id: &str, kind: &str, name: &str, version: Option<String>, state: &str, why: Option<String>) -> Value {
     json!({"id": id, "kind": kind, "parent": if id == NODE_PART { Some("node") } else { None },
@@ -45,7 +44,8 @@ async fn herdr_version(bin: &Path) -> Result<Option<String>, String> {
 
 /// `node.health`: this node's parts.
 pub async fn parts(sessions: &Sessions) -> Value {
-    let mut out = vec![part(NODE_PART, "node", "pointman-node", Some(env!("CARGO_PKG_VERSION").to_string()), "ok", None)];
+    let mut out =
+        vec![part(NODE_PART, "node", "pointman-node", Some(env!("CARGO_PKG_VERSION").to_string()), "ok", None)];
     let herdr = match herdr_version(sessions.herdr_bin()).await {
         Err(e) => part(
             HERDR_PART,
