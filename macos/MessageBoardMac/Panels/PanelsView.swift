@@ -288,7 +288,10 @@ private struct PanelBody: View {
         case .artifact?:
             if let asset = panel.content?.asset { ArtifactPanel(asset: asset) }
         case .accounts?:
-            AccountsPanel(source: panel.content?.source)
+            // rota's own pane where a node runs it (P5), else the app's
+            PaneOrNative(slot: panel.id, request: .accounts(source: panel.content?.source)) {
+                AccountsPanel(source: panel.content?.source)
+            }
         case .terminal?:
             TerminalPanel(panel: panel)
         case .page?:
@@ -299,14 +302,23 @@ private struct PanelBody: View {
         case .pane?:
             PanePanel(panel: panel)
         case .github?:
-            if let view = nav.panels.gitHubView(panel) {
-                GitHubViewerView(load: view) { url in        // the GitHub App can't see it: GitHub's own page instead
-                    GitHubViewer.openOutside(url)
-                    withAnimation(.snappy(duration: 0.2)) { nav.panels.close(panel.id) }
-                }
-                .safeAreaInset(edge: .top, spacing: 0) { if !inPanel { GitHubAloneBar(view: view) } }
-                .id(ObjectIdentifier(view))
+            if let url = panel.content?.url.flatMap(URL.init(string:)) {
+                // the github extension's view pane where a node runs it (P5), else the app's own viewer
+                PaneOrNative(slot: panel.id, request: .gitHub(url)) { gitHubViewer }
             }
+        }
+    }
+}
+
+extension PanelBody {
+    @ViewBuilder var gitHubViewer: some View {
+        if let view = nav.panels.gitHubView(panel) {
+            GitHubViewerView(load: view) { url in        // the GitHub App can't see it: GitHub's own page instead
+                GitHubViewer.openOutside(url)
+                withAnimation(.snappy(duration: 0.2)) { nav.panels.close(panel.id) }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) { if !inPanel { GitHubAloneBar(view: view) } }
+            .id(ObjectIdentifier(view))
         }
     }
 }

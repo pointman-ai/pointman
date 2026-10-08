@@ -23,6 +23,7 @@
 		2219F9A3E5CECF3F6FE58C4B /* PanelLayoutBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30855856C27EC599CF0B2E86 /* PanelLayoutBridge.swift */; };
 		225F757540114304BAF7F604 /* Types.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B1559D0C8511D067501AA3B /* Types.swift */; };
 		230C22CB34D1AEB5AA51819E /* PanePageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CF27AF880B2E1575ED5BB46 /* PanePageTests.swift */; };
+		239F4A435FE783D0FAAC0343 /* PaneOrNative.swift in Sources */ = {isa = PBXBuildFile; fileRef = 586437A46FB7EF8086499807 /* PaneOrNative.swift */; };
 		262F7D86BFCEB6BE25C403EA /* TouchTiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F9635FFC4623DDA78F811B3 /* TouchTiles.swift */; };
 		29AA5A002629ECB366D0F2A0 /* OpenAPIURLSession in Frameworks */ = {isa = PBXBuildFile; productRef = 9583507BC49028AF93357950 /* OpenAPIURLSession */; };
 		2AC754F7CC3312EBD50ADA9B /* Looks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E9635D047130CE729093FDC /* Looks.swift */; };
@@ -231,6 +232,7 @@
 		55FCFEE70D1D3023F0FDE80B /* TerminalSigning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSigning.swift; sourceTree = "<group>"; };
 		5759D9666B3278AAEA310711 /* PostActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostActions.swift; sourceTree = "<group>"; };
 		57C1E2A994D798C3C2D596BD /* ChartTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChartTests.swift; sourceTree = "<group>"; };
+		586437A46FB7EF8086499807 /* PaneOrNative.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneOrNative.swift; sourceTree = "<group>"; };
 		59D00834FE044003403954B3 /* MessageViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageViews.swift; sourceTree = "<group>"; };
 		6068ED99D0434038743E80E1 /* AssetPager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssetPager.swift; sourceTree = "<group>"; };
 		622CAD88C815AEC2C13774BB /* chart-specs.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "chart-specs.json"; sourceTree = "<group>"; };
@@ -420,6 +422,7 @@
 				B91728CC30953E8BCE9ADA6A /* PaneLayout.swift */,
 				30855856C27EC599CF0B2E86 /* PanelLayoutBridge.swift */,
 				E104C6742175D3AF01E6E0A6 /* PanelTree.swift */,
+				586437A46FB7EF8086499807 /* PaneOrNative.swift */,
 				E7A332D40CC250143AC50E58 /* PanePage.swift */,
 				4D092ADFCCD15214EEB14BF4 /* PanePatch.swift */,
 				1CFB4D1A12065F69CE76111B /* PaneSession.swift */,
@@ -851,6 +854,7 @@
 				FA23AB5E4E5490AF82622D3F /* PaneBoard.swift in Sources */,
 				38821F6DD44ED4316D140FB7 /* PaneHub.swift in Sources */,
 				01ED8FB44E89F2070EB962AD /* PaneLayout.swift in Sources */,
+				239F4A435FE783D0FAAC0343 /* PaneOrNative.swift in Sources */,
 				BA56CDEC939FF5D7CA1DD81C /* PanePage.swift in Sources */,
 				7F049FF588D2E4D32FCC2D22 /* PanePatch.swift in Sources */,
 				8CFE1D6E9B66502A7F3B21B3 /* PaneSession.swift in Sources */,

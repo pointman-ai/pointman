@@ -1,0 +1,63 @@
+import SwiftUI
+
+// The first panes (P5, MB-343; docs/dev/panes.md, "Moving what's there onto panes"): the GitHub viewer
+// becomes the `github` extension's `view` pane, and the Claude accounts rota's `accounts` pane, drawn
+// alike on every app. Until a node runs those, the app's own views stay: this asks core for the pane
+// and shows it where one opens, else the native view (and remembers for 10 minutes not to ask again).
+// Shared with the Mac.
+
+struct PaneOrNative<Native: View>: View {
+    @Environment(AppModel.self) private var model
+    /// the panel's id: the pane's slot
+    let slot: UUID
+    let request: PaneRequest
+    @ViewBuilder let native: () -> Native
+    @State private var useNative = false
+
+    private var hub: PaneHub? { model.paneHub }
+    private var pane: PaneSession? { hub?.session(slot).flatMap { $0.request == request ? $0 : nil } }
+
+    var body: some View {
+        Group {
+            if let pane, !useNative {
+                PaneView(pane: pane, connected: hub?.connected ?? false)
+            } else if useNative || hub == nil || hub?.isUnavailable(request.ext) == true {
+                native()
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .task(id: request) { await open() }
+        .onChange(of: pane?.phase) { _, phase in
+            // a pane the node closed before it opened (it couldn't show that link): the native view
+            if case .closed? = phase, pane?.format == nil { useNative = true }
+        }
+    }
+
+    private func open() async {
+        guard let hub, !hub.isUnavailable(request.ext) else { useNative = true; return }
+        if pane != nil { return }
+        do {
+            try await hub.open(request, in: slot)
+            if hub.session(slot)?.unopened == true { useNative = true }     // its node is away: the app's own, live
+        } catch is CancellationError {
+            return
+        } catch {
+            hub.markUnavailable(request.ext)                                  // no node runs it here (yet)
+            useNative = true
+        }
+    }
+}
+
+extension PaneRequest {
+    /// The `github` extension's view of a GitHub link (pointman-github's README, "The view pane").
+    static func gitHub(_ url: URL) -> PaneRequest {
+        PaneRequest(ext: "github", open: "view", target: .object(["url": .string(url.absoluteString)]))
+    }
+
+    /// rota's Claude accounts on a machine: `rota/accounts@mac-m4`, or the first that runs it.
+    static func accounts(source: String?) -> PaneRequest {
+        let machine = source?.split(separator: "@", maxSplits: 1).dropFirst().first.map(String.init)
+        return PaneRequest(ext: "rota", open: "accounts", target: .object([:]), machine: machine)
+    }
+}

@@ -42,7 +42,9 @@ struct TileContent: View {
                 AssetDetailView(assetId: asset, initialVersion: panel.content?.version)
             }
         case .accounts?:
-            TileAccounts(source: panel.content?.source)
+            PaneOrNative(slot: panel.id, request: .accounts(source: panel.content?.source)) {      // rota's pane (P5)
+                TileAccounts(source: panel.content?.source)
+            }
         case .terminal?:
             TerminalTile(panel: panel)
         case .page?:
@@ -50,7 +52,9 @@ struct TileContent: View {
                 SafariView(url: url).id(url).ignoresSafeArea(edges: .bottom)
             }
         case .github?:
-            if let url = panel.content?.url.flatMap(URL.init(string:)) { TileGitHub(url: url).id(url) }
+            if let url = panel.content?.url.flatMap(URL.init(string:)) {
+                PaneOrNative(slot: panel.id, request: .gitHub(url)) { TileGitHub(url: url).id(url) }   // github's pane (P5)
+            }
         case .pane?:
             PaneTile(panel: panel)
         }

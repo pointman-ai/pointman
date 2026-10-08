@@ -91,4 +91,17 @@ final class PaneHubTests: XCTestCase {
         XCTAssertEqual((body["context"] as? [String: Any])?["thread"] as? String, "thr_4159")
         XCTAssertEqual((body["target"] as? [String: Any])?["url"] as? String, "https://github.com/x/y/pull/1")
     }
+
+    /// P5: the first panes' requests, and an extension no node runs is left alone for a while.
+    func testTheFirstPanesAndAnExtensionNoNodeRuns() {
+        XCTAssertEqual(PaneRequest.gitHub(URL(string: "https://github.com/a/b/pull/42")!),
+                       PaneRequest(ext: "github", open: "view", target: .object(["url": .string("https://github.com/a/b/pull/42")])))
+        XCTAssertEqual(PaneRequest.accounts(source: "rota/accounts@mac-m4").machine, "mac-m4")
+        XCTAssertNil(PaneRequest.accounts(source: nil).machine)
+        let hub = hub()
+        XCTAssertFalse(hub.isUnavailable("github"))
+        hub.markUnavailable("github")
+        XCTAssertTrue(hub.isUnavailable("github"))
+        XCTAssertFalse(hub.isUnavailable("rota"))
+    }
 }

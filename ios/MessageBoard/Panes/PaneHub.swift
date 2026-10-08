@@ -55,6 +55,14 @@ final class PaneHub: PaneLink {
 
     func session(_ slot: UUID) -> PaneSession? { panes[slot] }
 
+    /// Extensions no node would open a pane for, a little while ago: the app's own view shows instead
+    /// for 10 minutes before it asks again (PaneOrNative).
+    @ObservationIgnored private var unavailable: [String: Date] = [:]
+
+    func isUnavailable(_ ext: String) -> Bool { unavailable[ext].map { Date().timeIntervalSince($0) < 600 } ?? false }
+
+    func markUnavailable(_ ext: String) { unavailable[ext] = Date() }
+
     /// Opens a pane in a slot (a new one by default). The stream comes first, so no frame is missed.
     @discardableResult
     func open(_ r: PaneRequest, in slot: UUID = UUID()) async throws -> UUID {
