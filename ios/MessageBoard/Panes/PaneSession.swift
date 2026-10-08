@@ -96,6 +96,8 @@ final class PaneSession: Identifiable {
     let request: PaneRequest?
     let ext: String
     let machine: String?
+    /// who opened it (a handle): an agent's pane says so
+    let openedBy: String?
     private(set) var phase: Phase
     private(set) var format: PaneFormat?
     private(set) var title: String?
@@ -131,6 +133,7 @@ final class PaneSession: Identifiable {
         self.request = request
         ext = opened.extension
         machine = opened.machine
+        openedBy = opened.openedBy
         format = opened.format ?? opened.snapshot?.format
         title = opened.title ?? opened.snapshot?.title
         content = opened.snapshot.flatMap { $0.blocks ?? $0.board }
