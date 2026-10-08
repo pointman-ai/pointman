@@ -5,11 +5,11 @@ import Security
 import SwiftUI
 
 // This install's device key (MB-271, signing step S1: docs/dev/terminals-signing.md; the review's B3):
-// a P-256 key made in the Secure Enclave that signs only after Face ID or Touch ID, so the private
-// half never leaves the chip. Its public half goes to core (`POST /v1/me/devices`), and the person
-// pins it on each machine by its fingerprint (`pointman-node allow --device …`, S6), never through
-// core. A node then does what a request signed by it asks (a shell, the keys, an answer), and nothing
-// core asks on its own. Shared with the Mac.
+// a P-256 key made in the Secure Enclave that signs only after Face ID or Touch ID (a Mac's, after
+// whatever unlocks the Mac), so the private half never leaves the chip. Its public half goes to core
+// (`POST /v1/me/devices`), and the person pins it on each machine by its fingerprint
+// (`pointman-node allow --device …`, S6), never through core. A node then does what a request signed
+// by it asks (a shell, the keys, an answer), and nothing core asks on its own. Shared with the Mac.
 
 /// What signs: the Secure Enclave's key, or (debug builds on a simulator, which has no enclave) a
 /// key kept in the Keychain.
@@ -73,11 +73,22 @@ enum DeviceKey {
         #endif
     }
 
-    /// Face ID or Touch ID for every signature (enrolling a new face or finger voids the key); a Mac
-    /// without Touch ID, or a phone without Face ID set up, asks for its password instead.
+    /// Face ID or Touch ID for every signature (enrolling a new face or finger voids the key), the
+    /// passcode on a phone or iPad without either set up. A Mac's key takes whatever unlocks the Mac,
+    /// Touch ID, its password or a Watch (James, 649 [4543]): Touch ID is off while the lid is closed
+    /// (MB-303).
     static func accessControl(biometry: Bool) -> SecAccessControl? {
         let flags: SecAccessControlCreateFlags = biometry ? [.privateKeyUsage, .biometryCurrentSet] : [.privateKeyUsage, .userPresence]
         return SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, flags, nil)
+    }
+
+    /// A new key needs Face ID or Touch ID where one's set up, except on a Mac (accessControl).
+    static var newKeysNeedBiometry: Bool {
+        #if os(macOS)
+        return false
+        #else
+        return LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        #endif
     }
 
     /// The key signs only after Face ID or Touch ID, so the passcode won't do (MB-303: a Mac with its
@@ -110,7 +121,7 @@ enum DeviceKey {
         if let blob = try stored()?.blob {
             return try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob, authenticationContext: context)
         }
-        let biometry = LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        let biometry = newKeysNeedBiometry
         guard let access = accessControl(biometry: biometry) else { throw Problem.keychain(errSecParam) }
         let key = try SecureEnclave.P256.Signing.PrivateKey(compactRepresentable: false, accessControl: access,
                                                             authenticationContext: context)
@@ -138,6 +149,15 @@ enum DeviceKey {
         } catch let e as LAError where [.userCancel, .appCancel, .systemCancel].contains(e.code) {
             throw TerminalGate.biometryOff.map(Problem.biometryOff) ?? Problem.cancelled   // a Mac's lid closed: say so
         }
+    }
+
+    /// A Mac's key made for Touch ID only (before 8 Oct) is forgotten once, so the next use makes one
+    /// that takes the password too; registering it removes the old one from core.
+    static func retireBiometryOnly() {
+        #if os(macOS)
+        guard enclave, (try? stored()) != nil, needsBiometry else { return }
+        SecItemDelete(query() as CFDictionary)
+        #endif
     }
 
     /// Forgets the key (a reset, or one the enclave voided): the next use makes a new one.
@@ -202,6 +222,7 @@ enum DeviceRegistration {
     static let registeredKey = "deviceKeyRegistered"     // the fingerprint core has
 
     struct Device: Decodable { let id: String; let name: String?; let fingerprint: String }
+    struct NoContent: Decodable {}
 
     /// What it's called in the person's device list: the device's own name where the system gives it.
     static var name: String {
@@ -215,17 +236,28 @@ enum DeviceRegistration {
     }
 
     /// Makes the key if there isn't one and tells core its public half, once (again only when the key
-    /// changed). Quietly does nothing where there's no key to be had, or on a core without the route.
+    /// changed, and then the old one goes). Quietly does nothing where there's no key to be had, or on
+    /// a core without the route.
     static func ensure(_ api: API) async {
+        let before = UserDefaults.standard.string(forKey: registeredKey)
         guard DeviceKey.available, let key = try? DeviceKey.key(),
-              UserDefaults.standard.string(forKey: registeredKey) != DeviceKey.fingerprint(of: key.publicKeyX963) else { return }
+              before != DeviceKey.fingerprint(of: key.publicKeyX963) else { return }
         do {
             let made: Device = try await send("POST", "v1/me/devices",
                                               ["name": name, "key": key.publicKeyX963.base64EncodedString()], api: api)
             UserDefaults.standard.set(made.fingerprint, forKey: registeredKey)
+            if let before { await remove(before, api: api) }
         } catch {
             // a core before MB-272 answers 404: tried again next launch
         }
+    }
+
+    /// This device's last key, gone from the Keychain: off the person's device list in core too.
+    /// Nodes that pinned it keep it until it's unpinned there, though it can't sign any more.
+    static func remove(_ fingerprint: String, api: API) async {
+        guard let mine: [Device] = try? await send("GET", "v1/me/devices", nil, api: api),
+              let old = mine.first(where: { $0.fingerprint == fingerprint }) else { return }
+        let _: NoContent? = try? await send("DELETE", "v1/me/devices/\(old.id)", nil, api: api)
     }
 
     static var registered: Bool {
@@ -249,14 +281,18 @@ enum DeviceRegistration {
         guard (200..<300).contains(status) else {
             throw VaultWrite.Problem((try? JSONDecoder().decode(Envelope.self, from: data))?.error.message ?? "Core answered \(status).")
         }
+        if data.isEmpty, let none = NoContent() as? T { return none }      // 204
         return try JSONDecoder().decode(T.self, from: data)
     }
 }
 
 extension AppModel {
     /// At launch: an owner's app makes its device key and tells core its public half (once per key).
+    /// Never under XCTest: the Mac's test host is a Debug Pointman with the app's own defaults.
     func registerDevice() async {
+        guard NSClassFromString("XCTestCase") == nil else { return }
         guard let api, (try? await workspaceID(BoardV1(api))) != nil, canOpenTerminals else { return }
+        DeviceKey.retireBiometryOnly()
         await DeviceRegistration.ensure(api)
     }
 }

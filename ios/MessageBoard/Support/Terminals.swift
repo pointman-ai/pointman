@@ -181,10 +181,10 @@ enum TermKey: String, CaseIterable, Identifiable {
 /// Face ID or Touch ID before a terminal opens (MB-259 safety), the device's passcode if those aren't
 /// set up. Debug builds skip it with `-MBSkipUnlock YES`, for UI tests and renders.
 enum TerminalGate {
-    /// Face ID or Touch ID (the passcode where neither is set up), then the context it was done in,
-    /// so the device key signs with it and doesn't ask again. Its key asks for biometry when the device
-    /// has it, so then the passcode doesn't count, and while biometry is off (a Mac's lid closed) it
-    /// says why rather than take a passcode the key would refuse (MB-303).
+    /// What the device key takes, then the context it was done in, so the key signs with it and
+    /// doesn't ask again: Face ID when the key needs it (then the passcode doesn't count, and while it's
+    /// off the gate says why rather than take a passcode the key would refuse, MB-303), otherwise
+    /// whatever unlocks the device (a Mac: Touch ID, its password or a Watch).
     @discardableResult
     static func unlock(_ reason: String) async throws -> LAContext {
         let context = LAContext()
@@ -198,7 +198,8 @@ enum TerminalGate {
            let code = off.flatMap({ LAError.Code(rawValue: $0.code) }), let why = offReason(code) {
             throw TerminalProblem(why)
         }
-        let policy: LAPolicy = biometry && DeviceKey.enclave ? .deviceOwnerAuthenticationWithBiometrics : .deviceOwnerAuthentication
+        let policy: LAPolicy = biometry && DeviceKey.enclave && DeviceKey.needsBiometry
+            ? .deviceOwnerAuthenticationWithBiometrics : .deviceOwnerAuthentication
         var error: NSError?
         guard context.canEvaluatePolicy(policy, error: &error) else {
             throw TerminalProblem("Terminals need Face ID, Touch ID or a passcode on this device.")

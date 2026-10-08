@@ -345,9 +345,11 @@ trusts it in Xcode.
 - **This device's key** (MB-271, signing step S1 of [terminals-signing.md](terminals-signing.md);
   `Support/DeviceKey.swift`):
   - A P-256 key made in the Secure Enclave. It signs only after Face ID or Touch ID
-    (`.biometryCurrentSet`; `.userPresence` where there's no biometry). The enclave's handle to it is
-    in the Keychain, this device only, with what it asks for ("biometry" or "presence") as the item's
-    description.
+    (`.biometryCurrentSet`; `.userPresence` where there's no biometry). A Mac's is `.userPresence`
+    always: Touch ID, the password or a Watch, as unlocking the Mac (MB-303). A Mac's key from before
+    that (Touch ID only) is replaced once at launch, and the old one is removed from core. The
+    enclave's handle to it is in the Keychain, this device only, with what it asks for ("biometry" or
+    "presence") as the item's description.
   - At launch an owner's app sends its public half (X9.63, base64) to `POST /v1/me/devices`, once per
     key.
   - Settings › This device shows its fingerprint, the first 16 hex of SHA-256 over the 65 bytes.

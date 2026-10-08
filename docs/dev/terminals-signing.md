@@ -14,7 +14,9 @@ same device keys, pinned the same way, later sign machine approvals and seals to
 ### 1. Each app has a device key
 - On first launch after this update, each app install makes a P-256 key in the Secure Enclave (iPhone, iPad,
   Apple-silicon Mac), with an access control that needs Face ID or Touch ID for every signature
-  (`.biometryCurrentSet`; `.userPresence` on a Mac without Touch ID). The private key never leaves the chip.
+  (`.biometryCurrentSet`; `.userPresence` where neither is set up). A Mac's key is `.userPresence` always,
+  so whatever unlocks the Mac signs: Touch ID, its password or an Apple Watch. Touch ID is off while the lid
+  is closed (MB-303; James, thread 649 [4543]). The private key never leaves the chip.
 - The app registers its public key with core: `POST /v1/me/devices {name, key}` (person's paired-app token
   only). Core keeps device keys per person and shows them in Settings › Devices. Core stores and relays them;
   it can't sign with them.
