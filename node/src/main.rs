@@ -41,8 +41,8 @@ use tracing_subscriber::filter::LevelFilter;
     name = "pointman",
     version,
     about = "Pointman: this machine's node, and the board from the command line",
-    after_help = "Other commands (projects, sync, push, pair, core, …) still run on the Python `pointman`, \
-                  which this hands them to."
+    after_help = "Core's own commands (`pointman core …`), `projects check`, `agent run|retry` and old names \
+                  still run on the Python `pointman`, which this hands them to."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -212,8 +212,8 @@ struct NodeArgs {
 }
 
 #[derive(Subcommand)]
-#[command(after_help = "add, remove, list, update and upgrade still run on the Python `pointman` (`pointman \
-                        node …`).")]
+#[command(after_help = "`node add`, `upgrade`, `remove` and `list` are old names of `pointman add` and the \
+                        others: the Python `pointman` still runs them.")]
 enum NodeCmd {
     /// Connect to core and stay connected: take jobs, and carry sessions' MCP calls from the socket.
     Run(Box<RunArgs>),

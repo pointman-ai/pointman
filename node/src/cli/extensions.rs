@@ -645,7 +645,10 @@ fn disallow(file: &Path, id: &str) -> Result<bool> {
 }
 
 /// Replace a file in one step, keeping its permissions (health.py's `_write`); a new one gets `mode`.
+/// A symlink (dotfiles, home-manager) stays one: the file it points to is the one replaced.
 fn write_keeping(path: &Path, text: &str, mode: u32) -> Result<()> {
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let path = real.as_path();
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
     }
@@ -1734,8 +1737,7 @@ fn install(raw: &Raw, bin_dir: &Path) -> Result<String> {
         bail!("core gave a package that isn't a wheel: {}", repr(&name));
     }
     let commit = Some(r.header("x-mb-version")).filter(|c| is_sha(c)).unwrap_or("").to_string();
-    let tmp = std::env::temp_dir().join(format!("pointman-node-update-{}", std::process::id()));
-    std::fs::create_dir_all(&tmp)?;
+    let tmp = fresh_dir("pointman-node-update")?;
     let wheel = tmp.join(&name);
     let done = (|| {
         std::fs::write(&wheel, &r.body)?;
@@ -1765,6 +1767,23 @@ fn install(raw: &Raw, bin_dir: &Path) -> Result<String> {
     }
     let _ = install_pm(bin_dir);
     Ok(commit)
+}
+
+/// A folder of its own in the temp folder, as tempfile.TemporaryDirectory makes one: made here (never one
+/// that was there already, or a link), and only this user's, so nobody else on the machine can change the
+/// wheel between its hash check and uv.
+fn fresh_dir(prefix: &str) -> Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    for n in 0..100u32 {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+        let dir = std::env::temp_dir().join(format!("{prefix}-{}-{nanos:x}{n}", std::process::id()));
+        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e).with_context(|| format!("making {}", dir.display())),
+        }
+    }
+    bail!("couldn't make a folder of its own in {}", std::env::temp_dir().display())
 }
 
 /// `message_board-<version>-py3-none-any.whl`, and nothing that could be a path.
@@ -2177,6 +2196,24 @@ mod tests {
         assert_eq!(g("a/.git").as_deref(), Some("a .git"));
         assert_eq!(g("a/b/c"), None);
         assert_eq!(g("rota"), None);
+    }
+
+    #[test]
+    fn an_allowlist_behind_a_link_stays_a_link_and_updates_get_their_own_folder() {
+        let d = scratch("links");
+        let (real, link) = (d.join("dotfiles-allow.toml"), d.join("node-allow.toml"));
+        std::fs::write(&real, "# mine\nextensions = [\"blender\"]\n").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(allow(&link, "resolve").unwrap());
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "# mine\nextensions = [\"blender\", \"resolve\"]\n");
+
+        let (a, b) = (fresh_dir("pointman-ext-fresh").unwrap(), fresh_dir("pointman-ext-fresh").unwrap());
+        assert_ne!(a, b, "never one that was there already");
+        assert_eq!(std::fs::metadata(&a).unwrap().permissions().mode() & 0o777, 0o700);
+        for x in [a, b, d] {
+            std::fs::remove_dir_all(x).unwrap();
+        }
     }
 
     #[test]

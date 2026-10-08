@@ -25,7 +25,9 @@ p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"]
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value"] }
+# preserve_order: `pointman add|remove` edit Gemini's settings keeping its keys in order (pointman-vault turns
+# it on too)
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 sha2 = "0.10"
 tokio = { version = "1", default-features = false, features = ["rt", "macros", "net", "io-util", "io-std", "time", "sync", "signal", "process"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
