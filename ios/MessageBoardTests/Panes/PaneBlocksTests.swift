@@ -95,7 +95,8 @@ final class PaneBlocksTests: XCTestCase {
         XCTAssertEqual(stats.map(\.id), ["adds", "dels"])
         XCTAssertEqual(gap, 8)
         XCTAssertEqual(byID["adds"]?.kind, .stat(label: "Added", value: "120", delta: "+12", tone: .done))
-        XCTAssertEqual(byID["dels"]?.kind, .stat(label: "Removed", value: "30.5", delta: nil, tone: .needsYou))
+        XCTAssertEqual(byID["dels"]?.kind, .stat(label: "Removed", value: 30.5.formatted(.number.precision(.fractionLength(0...2))),
+                                                  delta: nil, tone: .needsYou))     // "30,5" where that's how it's written
         XCTAssertEqual(byID["five"]?.kind, .meter(label: "5 hours", value: 3.2, max: 5, tone: .warm, note: "resets 14:30"))
 
         guard case .tabs(let tabs, let selected)? = byID["tabs"]?.kind else { return XCTFail("tabs") }

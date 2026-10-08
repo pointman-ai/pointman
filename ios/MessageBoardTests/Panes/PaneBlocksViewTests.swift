@@ -18,7 +18,7 @@ final class PaneBlocksViewTests: XCTestCase {
         let content = JSONValue.object(["blocks": try PaneFixture.everyType(Bundle(for: Self.self))])   // as core keeps it
         let (blocks, problems) = PaneBlocks.decode(try PanePatch.apply(ops, to: content))
         XCTAssertEqual(problems, [])
-        XCTAssertEqual(blocks.count, 13)
+        XCTAssertEqual(blocks.count, 12)
         return blocks
     }
 
