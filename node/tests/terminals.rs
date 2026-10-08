@@ -1106,9 +1106,21 @@ async fn a_permission_rule_goes_in_only_when_a_pinned_device_signs_it() {
     let s: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
     assert_eq!(s["permissions"]["allow"], json!([rule]));
     assert_eq!((s["model"].clone(), s["permissions"]["deny"].clone()), (json!("opus"), json!(["Bash(rm:*)"])));
-    // the same signature again, and the same request freshly signed
-    refused(&mut core, &ctl, 6, cmd("perm_1", ok), "used before").await;
-    refused(&mut core, &ctl, 7, cmd("perm_1", mac.sign(&pay(5, "perm_1", unix_now()))), "added here before").await;
+    // the same job again (core sends running jobs again after a reconnect): done, nothing written
+    let written = std::fs::read_to_string(&settings).unwrap();
+    let mut job = cmd("perm_1", ok);
+    job["id"] = json!(6);
+    ctl.send(Ctl::Send(job)).unwrap();
+    let r = report(&mut core, 6).await;
+    assert_eq!((r["status"].clone(), r["result"]["added"].clone()), (json!("done"), json!(false)), "{r}");
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), written);
+    // a fresh signature for another request, replayed: refused once used
+    let fresh = mac.sign(&pay(5, "perm_2", unix_now()));
+    let mut job = cmd("perm_2", fresh.clone());
+    job["id"] = json!(7);
+    ctl.send(Ctl::Send(job)).unwrap();
+    assert_eq!(report(&mut core, 7).await["status"], "done");
+    refused(&mut core, &ctl, 9, cmd("perm_3", fresh), "used before").await;
 
     // the lists, unsigned, and nothing else from the file
     std::fs::write(&settings, {
@@ -1117,9 +1129,9 @@ async fn a_permission_rule_goes_in_only_when_a_pinned_device_signs_it() {
         s.to_string()
     })
     .unwrap();
-    ctl.send(Ctl::Send(json!({"t": "command", "id": 8, "kind": "permission.list", "machine": MACHINE, "params": {}})))
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 10, "kind": "permission.list", "machine": MACHINE, "params": {}})))
         .unwrap();
-    let r = report(&mut core, 8).await;
+    let r = report(&mut core, 10).await;
     assert_eq!(r["status"], "done", "{r}");
     assert_eq!(r["result"]["lists"]["permissions.allow"], json!([rule]));
     assert_eq!(r["result"]["lists"]["permissions.deny"], json!(["Bash(rm:*)"]));

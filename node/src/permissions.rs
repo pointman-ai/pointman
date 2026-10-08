@@ -10,7 +10,7 @@
 //! `permission.list` reads the five lists for the apps (James, [5142]), and nothing else in the file:
 //! its `env` can hold secrets.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -243,24 +243,33 @@ pub fn log_file(state_dir: &Path) -> PathBuf {
     state_dir.join("permissions.log")
 }
 
-/// Requests added before, on disk (owner-only, one id a line): each is added once, ever.
+/// Requests added before, on disk (owner-only JSON lines: the request, its list and rule): each is added
+/// once, ever. Core sends a node's running jobs again after its stream drops, so the same request again,
+/// for the same rule, answers that it's in, and writes nothing.
 struct Used {
     file: PathBuf,
-    seen: HashSet<String>,
+    seen: HashMap<String, (String, String)>,
 }
 
 impl Used {
     fn load(file: PathBuf) -> Used {
-        let seen =
-            std::fs::read_to_string(&file).unwrap_or_default().lines().map(str::trim).map(str::to_string).collect();
+        let seen = std::fs::read_to_string(&file)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .filter_map(|v| {
+                let s = |k: &str| v[k].as_str().map(str::to_string);
+                Some((s("request")?, (s("list")?, s("rule")?)))
+            })
+            .collect();
         Used { file, seen }
     }
 
-    fn has(&self, request: &str) -> bool {
-        self.seen.contains(request)
+    fn get(&self, request: &str) -> Option<&(String, String)> {
+        self.seen.get(request)
     }
 
-    fn mark(&mut self, request: &str) -> Result<(), String> {
+    fn mark(&mut self, request: &str, list: &str, rule: &str) -> Result<(), String> {
         if let Some(dir) = self.file.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
@@ -270,11 +279,11 @@ impl Used {
             .mode(0o600)
             .open(&self.file)
             .and_then(|mut f| {
-                writeln!(f, "{request}")?;
+                writeln!(f, "{}", json!({"request": request, "list": list, "rule": rule}))?;
                 f.sync_all()
             })
             .map_err(|e| format!("{}: {e}", self.file.display()))?;
-        self.seen.insert(request.to_string());
+        self.seen.insert(request.to_string(), (list.to_string(), rule.to_string()));
         Ok(())
     }
 }
@@ -333,6 +342,21 @@ impl Permissions {
         if let Some(other) = cmd.machine.as_deref().filter(|x| x != m) {
             return Err(format!("this is for machine {other}; this node is on {m}"));
         }
+        let field = |k: &str| cmd.params.get(k).cloned().unwrap_or(Value::Null);
+        let text = |k: &str| field(k).as_str().unwrap_or_default().to_string();
+        // the same job again (core sends running ones again after a reconnect): it's in, nothing to write
+        if let Some((list, rule)) = self.used.lock().unwrap().get(&text("request")) {
+            if (list.as_str(), rule.as_str()) != (text("list").as_str(), text("rule").as_str()) {
+                return Err(format!("request {} was added here before, for another rule", text("request")));
+            }
+            let message =
+                format!("`{rule}` is in {list} in {FILE} on {m}: request {} was added before", text("request"));
+            return Ok((
+                message,
+                json!({"request": text("request"), "rule": rule, "list": list, "file": FILE,
+                                       "added": false, "again": true}),
+            ));
+        }
         let allow = Allow::load(&self.opts.allow_file)?;
         if allow.permission_grants == Some(false) {
             return Err(format!(
@@ -346,7 +370,6 @@ impl Permissions {
             .ok_or_else(|| format!("adding a permission rule has to be signed by a device {m} trusts"))?;
         let here = Here { machine: m, workspace: allow.workspace.as_deref(), devices: &allow.devices };
         let v = signed::verify(signed, KIND, &here, &self.opts.nonces)?;
-        let field = |k: &str| cmd.params.get(k).cloned().unwrap_or(Value::Null);
         v.matches(&[
             ("request", field("request")),
             ("rule", field("rule")),
@@ -362,11 +385,11 @@ impl Permissions {
         split_list(&list)?;
         let rule = clean_rule(field("rule").as_str().unwrap_or_default())?;
         let mut used = self.used.lock().unwrap();
-        if used.has(&request) {
+        if used.get(&request).is_some() {
             return Err(format!("request {request} was added here before"));
         }
         let added = add(&self.opts.settings, &list, &rule)?;
-        used.mark(&request)?;
+        used.mark(&request, &list, &rule)?;
         drop(used);
         let by = &v.device;
         log(
@@ -544,10 +567,16 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(f.dir.join("home/.claude/settings.json")).unwrap()).unwrap();
         assert_eq!(s["permissions"]["allow"], json!(["Edit(//**/DeviceKey.swift)"]));
         assert!(std::fs::read_to_string(f.dir.join("state/permissions.log")).unwrap().contains("perm_12"));
-        // the same request again, freshly signed: refused
+        // the same request again (core sends a running job again after a reconnect): in, nothing written
+        let written = std::fs::read_to_string(f.dir.join("home/.claude/settings.json")).unwrap();
         let again = f.perms.perform(&job(2, sign(&f.sk, &f.fp, &payload(&n(2))), |_| {})).await;
-        assert_eq!(again.status, "failed");
-        assert!(again.message.contains("before"), "{}", again.message);
+        assert_eq!(again.status, "done", "{}", again.message);
+        assert_eq!(again.result.unwrap()["added"], json!(false));
+        assert_eq!(std::fs::read_to_string(f.dir.join("home/.claude/settings.json")).unwrap(), written);
+        // that request for another rule: refused, signed or not
+        let other = f.perms.perform(&job(4, Value::Null, |p| p["rule"] = json!("Bash"))).await;
+        assert_eq!(other.status, "failed");
+        assert!(other.message.contains("another rule"), "{}", other.message);
         // and after a restart, from the record on disk
         let reloaded = Permissions::new(Options {
             allow_file: f.dir.join("node-allow.toml"),
@@ -556,8 +585,11 @@ mod tests {
             state_dir: f.dir.join("state"),
             nonces: Arc::new(Nonces::default()),
         });
-        let out = reloaded.perform(&job(3, sign(&f.sk, &f.fp, &payload(&n(3))), |_| {})).await;
-        assert!(out.message.contains("before"), "{}", out.message);
+        let out = reloaded.perform(&job(3, Value::Null, |_| {})).await;
+        assert_eq!(out.status, "done", "{}", out.message);
+        assert!(out.message.contains("added before"), "{}", out.message);
+        let other = reloaded.perform(&job(5, Value::Null, |p| p["list"] = json!("autoMode.allow"))).await;
+        assert!(other.message.contains("another rule"), "{}", other.message);
     }
 
     #[tokio::test]
