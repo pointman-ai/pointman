@@ -20,9 +20,10 @@ struct PaneView: View {
         VStack(spacing: 0) {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .saturation(dim ? 0 : 1)
-                .opacity(dim ? 0.6 : 1)
-                .allowsHitTesting(live)
+                // blocks grey themselves (they still scroll); the rest is greyed here
+                .saturation(dim && pane.format != .blocks ? 0 : 1)
+                .opacity(dim && pane.format != .blocks ? 0.6 : 1)
+                .allowsHitTesting(live || pane.format == .blocks)
             if let note {
                 Text(note)
                     .font(.caption).foregroundStyle(.secondary)
@@ -43,9 +44,15 @@ struct PaneView: View {
         case .page?:
             if let path = pane.pagePath { PanePageView(pane: pane, path: path) }
             else { opening }
-        case .blocks?, .board?:
+        case .blocks?:
+            let decoded = PaneBlocks.decode(pane.content ?? .array([]))
+            PaneBlocksView(blocks: decoded.blocks, enabled: live, revision: pane.revision, refusal: pane.refusal,
+                           problems: decoded.problems) { pane.send($0) }
+                // a patch changes what it names in place: rows slide, values move, nothing flashes
+                .animation(.snappy(duration: 0.22), value: pane.revision)
+        case .board?:
             ScrollView {
-                Text(pane.content.map { "\($0)" } ?? "")              // stand-in until blocks2's and paneboard's views land
+                Text(pane.content.map { "\($0)" } ?? "")              // stand-in until paneboard's view lands
                     .font(.caption.monospaced())
                     .padding()
             }
@@ -67,7 +74,8 @@ struct PaneView: View {
 
     /// what the footer says: how old the content is and why, a refusal, or nothing
     private var note: String? {
-        if let refusal = pane.refusal { return refusal }
+        // blocks say a refusal under the block that sent it; the board snaps the card back with its own
+        if let refusal = pane.refusal, pane.format == .page { return refusal }
         switch pane.phase {
         case .away(let at):
             let when = at.map { $0.formatted(date: .omitted, time: .shortened) } ?? "a while ago"
