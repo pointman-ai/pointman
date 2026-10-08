@@ -19,7 +19,7 @@
 //! - **Panes** (docs/dev/panes.md): `pane.open` is taken while a running extension has `[[panes]]`, and
 //!   each pane is fed from its extension ([`panes`]).
 //! - **Added and removed from the apps** (`extension.install`, `extension.remove`), when the node's own
-//!   allowlist names the extension ([`install`]); and what this machine could add, for the heartbeat.
+//!   allowlist names the extension ([`install`]).
 
 pub mod host;
 pub mod install;
@@ -127,8 +127,6 @@ pub struct Extensions {
     offering: Mutex<()>,
     /// core's URL and the node's token, for packages (install.rs)
     core: Mutex<Option<(String, String)>>,
-    /// core's detect paths by extension, and when they were asked for (and whether core gave them)
-    detect: Mutex<(Option<(Instant, bool)>, Value)>,
     /// whether the last offer had the apps' adds and removes ([`Extensions::manages`])
     managing: AtomicBool,
 }
@@ -213,7 +211,6 @@ impl Extensions {
             panes,
             offering: Mutex::new(()),
             core: Mutex::new(None),
-            detect: Mutex::new((None, Value::Null)),
             managing: AtomicBool::new(false),
         })
     }
@@ -368,7 +365,6 @@ impl Extensions {
                 tokio::time::sleep(FOLLOW_EVERY).await;
             }
         });
-        self.watch_detect();
         let me = self.clone();
         tokio::spawn(async move {
             // a state change (running, failed) changes what the node takes: say so

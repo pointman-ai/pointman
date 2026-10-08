@@ -1121,16 +1121,6 @@ pub(crate) fn turn_off(state_dir: &Path, id: &str) -> Result<()> {
     turn(state_dir, id, false)
 }
 
-/// Each extension's detect paths by platform, from core's catalogue (`GET /v1/extensions/detect`), for what
-/// this machine could add. Blocking.
-pub(crate) fn detect_table(server: &str, token: &str) -> Result<Value> {
-    let r = Raw::new(server, token)?.get("/v1/extensions/detect", Duration::from_secs(20), true)?;
-    if r.status != 200 {
-        bail!("core didn't give the detect paths: {} {}", r.status, r.text(200));
-    }
-    Ok(r.json())
-}
-
 // ------------------------------------------------------------------------------- pointman add
 
 /// `pointman add <name>` (James, thread 2255 [3341]): one command where `pointman core ext add` and

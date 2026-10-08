@@ -107,7 +107,7 @@ fn served(version: &str, script: &str) -> Resp {
 }
 
 /// Core on one port, as the node sees it: `/v1/stream` goes through to the mock core, and anything else
-/// (packages, versions, detect paths) is answered from `routes` ("GET /path", without the query), else 404.
+/// (packages, versions) is answered from `routes` ("GET /path", without the query), else 404.
 struct Front {
     url: String,
     routes: Arc<Mutex<HashMap<String, Resp>>>,
@@ -133,10 +133,9 @@ impl Front {
         self.routes.lock().unwrap().insert(key.to_string(), resp);
     }
 
-    /// What was asked over HTTP since the last look, but the detect paths the node asks for on its own: "GET
-    /// /v1/…?…" each.
+    /// What was asked over HTTP since the last look: "GET /v1/…?…" each.
     fn calls(&self) -> Vec<String> {
-        self.got.lock().unwrap().drain(..).filter(|c| c != "GET /v1/extensions/detect").collect()
+        self.got.lock().unwrap().drain(..).collect()
     }
 }
 
@@ -343,9 +342,6 @@ async fn only_what_its_own_allowlist_names() {
     let mut core = Mock::start(Opts::default()).await;
     let front = Front::start(core.addr).await;
     front.set("GET /v1/extensions/demo/package", served("0.2.0", SCRIPT));
-    // what this machine could add: demo and other are both "found" here
-    let here = dir.path("ext").to_string_lossy().into_owned();
-    front.set("GET /v1/extensions/detect", answer(json!({"demo": {std::env::consts::OS: [here]}, "other": {std::env::consts::OS: [here]}, "gone": {std::env::consts::OS: ["/no/such/place"]}})));
     let node = start(&dir, &front);
     let (_, hello, _, ctl) = core.hello(5.0).await.expect("hello");
     assert!(manages(&mut core, &hello).await, "never offered:\n{}", node.log_text());
@@ -371,12 +367,6 @@ async fn only_what_its_own_allowlist_names() {
     // nothing fetched, nothing installed or turned on
     assert_eq!(front.calls(), Vec::<String>::new());
     assert!(!dir.path("ext/demo").exists() && state(&dir, "enabled.json").is_null());
-    // nor offered to the apps: only what the allowlist names, found here
-    let got = socket_op(&node.socket, json!({"id": 1, "op": "node.extensions"})).await;
-    assert_eq!(got["detected"], json!([]), "{got}");
-    std::fs::write(&allow, "extensions = [\"demo\", \"gone\"]\n").unwrap();
-    let got = socket_op(&node.socket, json!({"id": 2, "op": "node.extensions"})).await;
-    assert_eq!(got["detected"], json!(["demo"]), "{got}");
     // not an extension's id at all
     let got = job(&mut core, &ctl, &node, 950, "extension.install", json!({"id": "../demo"})).await;
     assert_eq!(got, ("failed".into(), "no extension '../demo'".into()));

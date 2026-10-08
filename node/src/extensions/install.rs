@@ -2,29 +2,22 @@
 //! owner asks core (`extension.install`, `extension.remove`) and this machine's node does it, if its own
 //! allowlist names the extension. Core's package is fetched, checked and unpacked as `pointman add` does
 //! (cli/extensions.rs), turned on in `extensions/enabled.json`, and started here: a version already running
-//! goes on until the new one is. Removing stops it and turns it off. Also what this machine could add, for
-//! the heartbeat's `detected` (the apps' "could add").
+//! goes on until the new one is. Removing stops it and turns it off. What this machine could add (the
+//! heartbeat's `detected`) is reports.rs's.
 
-use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tracing::{info, warn};
 
 use super::host::Host;
-use super::{strings, Extensions, START_WAIT};
-use crate::cli::extensions::{detect_table, install_for_node, turn_off, when_it_runs};
+use super::{Extensions, START_WAIT};
+use crate::cli::extensions::{install_for_node, turn_off, when_it_runs};
 use crate::jobs::Outcome;
 use crate::proto::Command;
 
 /// The apps' kinds for adding an extension to this machine and taking it off.
 pub const KINDS: &[&str] = &["extension.install", "extension.remove"];
-
-/// How often core's detect paths are asked for (once an hour, as the Python node), and again after a try
-/// that didn't get them.
-const DETECT_EVERY: Duration = Duration::from_secs(3600);
-const DETECT_RETRY: Duration = Duration::from_secs(60);
 
 impl Extensions {
     /// Core's URL and the node's token, for core's packages: their bytes come over HTTPS, never the stream.
@@ -155,56 +148,6 @@ impl Extensions {
         turn_off(&self.opts.state_dir, id).map_err(|e| format!("{e:#}"))?;
         self.offer();
         Ok(format!("{id} is off on {}", self.opts.machine))
-    }
-
-    /// Extensions this machine could run, by their manifests' detect paths (core's catalogue, asked for
-    /// once an hour), that its allowlist lets core install: what the apps offer to add (the heartbeat's
-    /// `detected`). Never waits on core.
-    pub fn detected(&self) -> Vec<String> {
-        let table = self.detect.lock().unwrap().1.clone();
-        let ok = self.allowed();
-        let mut out: Vec<String> = table
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter(|(id, d)| {
-                ok.contains(id) && strings(d.get(std::env::consts::OS)).iter().any(|p| Path::new(p).exists())
-            })
-            .map(|(id, _)| id.clone())
-            .collect();
-        out.sort();
-        out
-    }
-
-    /// Keeps core's detect paths, for [`Extensions::detected`].
-    pub(super) fn watch_detect(self: &Arc<Self>) {
-        let me = self.clone();
-        tokio::spawn(async move {
-            loop {
-                me.refresh_detect().await;
-                tokio::time::sleep(DETECT_RETRY).await;
-            }
-        });
-    }
-
-    /// Asks core for its detect paths when they're an hour old (a minute, after a try that failed).
-    pub(super) async fn refresh_detect(&self) {
-        let due = match self.detect.lock().unwrap().0 {
-            None => true,
-            Some((at, ok)) => at.elapsed() >= if ok { DETECT_EVERY } else { DETECT_RETRY },
-        };
-        let Some((server, token)) = self.core.lock().unwrap().clone().filter(|_| due) else { return };
-        let got = tokio::task::spawn_blocking(move || detect_table(&server, &token)).await;
-        let mut detect = self.detect.lock().unwrap();
-        match got {
-            Ok(Ok(table)) if table.is_object() => *detect = (Some((Instant::now(), true)), table),
-            Ok(Ok(_)) => detect.0 = Some((Instant::now(), false)),
-            Ok(Err(e)) => {
-                info!("core's detect paths: {e:#}");
-                detect.0 = Some((Instant::now(), false));
-            }
-            Err(_) => detect.0 = Some((Instant::now(), false)),
-        }
     }
 }
 

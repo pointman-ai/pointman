@@ -559,8 +559,7 @@ shipwright's part; what it needs from the manifest:
   unpack (`cli/extensions.rs`); the package comes over HTTPS with the node's token, never the stream. It
   offers `extension.install` and `extension.remove` itself (no `--kinds` entry) once `agent.toml`'s
   `moved` has `"extensions"`, or has no `moved` (it's the machine's only node); until then the Python
-  node takes them. Its `detected` list is `Extensions::detected()`, also in `node.extensions` on its
-  socket.
+  node takes them. Its heartbeat's `detected` is reports.rs's (MB-350).
 - **Not sandboxed at first:** an extension runs as the machine's user, like the node. Trust comes from
   the node's allowlist and core (and later the signature), so only ours run. Declared permissions are shown at install, and
   the node enforces the ones it can (secrets, folders it hands out). A sandbox comes with
