@@ -63,6 +63,9 @@ def _no_real_services(monkeypatch):
     from messageboard.agent import config
 
     monkeypatch.setattr(config, "CONFIG_PATH", Path(tempfile.gettempdir()) / "no-such-agent.toml")
+    # load()'s default is the path as it was at import: without this a bare config.load() read the real
+    # agent.toml, and a `pointman init` test asked production core with its token (2026-10-08)
+    monkeypatch.setattr(config.load, "__defaults__", (Path(tempfile.gettempdir()) / "no-such-agent.toml",))
     # (a test of the Keychain passes keychain's functions a fake `run`)
     from messageboard.agent import keychain
 

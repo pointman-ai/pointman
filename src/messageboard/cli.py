@@ -1983,7 +1983,7 @@ def cmd_init(args) -> None:
 
     name = node_name(args.node) if args.node else None
     if name and config.CONFIG_PATH.exists() and not args.force:
-        have = config.load().name
+        have = config.load(config.CONFIG_PATH).name
         if have != name:
             raise SystemExit(f"this machine already runs the node {have} ({config.CONFIG_PATH}). One node per "
                              "machine for now; --force replaces it")
@@ -1992,14 +1992,94 @@ def cmd_init(args) -> None:
     if name:
         with config.CONFIG_PATH.open("a", encoding="utf-8") as f:
             f.write(f'\n# this node, as `--node` names it\nname = "{name}"\n')
+    _trust_devices(args.trust_device, ask=sys.stdin.isatty())
     if args.no_service:
         return
     if sys.platform == "darwin":
         from . import launchd
 
-        launchd.install(server=False, agent=True, port=DEFAULT_PORT, root=config.load().root)
+        launchd.install(server=False, agent=True, port=DEFAULT_PORT, root=config.load(config.CONFIG_PATH).root)
     else:
         print(systemd_unit())
+
+
+def _trust_devices(named: list[str] | None, ask: bool, cfg=None) -> None:
+    """`pointman init`'s devices (MB-324; James, thread 4555 [4716]): a terminal from the apps opens here only
+    for a device this machine trusts, pinned on the machine itself so core can't add one. Core lists the
+    workspace owners' devices, and each one you say yes to, after comparing its fingerprint with
+    Settings › This device on it, is `pointman allow --device`. `--trust-device FP` names them without
+    asking. The Rust node does the pinning, so where it isn't here yet, core's build goes in first; a
+    platform core has no build for gets no terminals, and nothing is asked."""
+    import tomllib
+
+    import httpx
+
+    from .agent import config
+    from .agent.client import Client
+    from .agent.extensions import allow_file
+    from .agent.node_update import UpdateError, install_binary, tool_bin_dir
+
+    if cfg is None:
+        try:
+            cfg = config.load(config.CONFIG_PATH)        # the one init just wrote (load's default is fixed)
+        except (SystemExit, KeyError, ValueError, OSError):
+            return                                      # none written, or not whole: nothing to ask core
+
+    def bare(fp: str) -> str:
+        return "".join(c for c in fp.upper() if c in "0123456789ABCDEF")
+
+    node = tool_bin_dir() / "pointman-node"
+    found = str(node) if node.exists() else shutil.which("pointman-node")
+    if not found:
+        try:
+            if install_binary(Client(cfg.server, cfg.token), tool_bin_dir()) is None:
+                return                                  # no Rust build for this platform: no terminals here
+        except (UpdateError, OSError, httpx.HTTPError) as e:
+            print(f"(the node's Rust build didn't install, so no device is trusted here yet: {e}. "
+                  "pointman upgrade, then pointman allow --device <fingerprint>)")
+            return
+        found = str(node)
+
+    def pin(fp: str) -> bool:
+        r = subprocess.run([found, "allow", "--device", fp], capture_output=True, text=True, timeout=60)
+        print((r.stdout or r.stderr).strip())
+        return r.returncode == 0
+
+    if named:
+        if not all([pin(fp) for fp in named]):
+            raise SystemExit(1)
+        return
+    try:
+        with _core(cfg) as http:
+            r = http.get("/v1/node/devices")
+            listed = r.json().get("devices") if r.status_code == 200 else None
+    except (httpx.HTTPError, ValueError, AttributeError):
+        listed = None
+    if not isinstance(listed, list):
+        print("(core didn't list your devices: pointman allow --device <fingerprint> trusts one here later)")
+        return
+    try:
+        pinned = {bare(d.get("fingerprint", "")) for d in tomllib.loads(allow_file().read_text()).get("devices", [])}
+    except (OSError, ValueError, AttributeError):
+        pinned = set()
+    new = [d for d in listed if isinstance(d, dict) and d.get("fingerprint") and bare(d["fingerprint"]) not in pinned]
+    if not new:
+        if not pinned:
+            print("No phone or Mac of yours has its app set up yet. Once one has: pointman allow --device "
+                  "<fingerprint> here (it's under Settings › This device)")
+        return
+    if not ask:
+        print("Your devices can open terminals here once this machine trusts them. Compare each fingerprint "
+              "with Settings › This device on it, then: pointman allow --device <fingerprint>")
+        for d in new:
+            print(f"  {d['fingerprint']}  {d.get('name') or ''}")
+        return
+    print("Terminals from the apps open here only from devices this machine trusts. Compare each fingerprint "
+          "with Settings › This device on that phone or Mac.")
+    for d in new:
+        if input(f"Trust {d.get('name') or 'a device'} ({d['fingerprint']}) here? [y/N] ").strip().lower() \
+                in ("y", "yes"):
+            pin(d["fingerprint"])
 
 
 def cmd_run(args) -> None:
@@ -2262,6 +2342,9 @@ def main(argv: list[str] | None = None) -> None:
     it.add_argument("--root", help="the folder whose new work this machine publishes (asked for if left out)")
     it.add_argument("--force", action="store_true", help="replace this machine's agent.toml")
     it.add_argument("--no-service", action="store_true", help="only write agent.toml")
+    it.add_argument("--trust-device", action="append", metavar="FINGERPRINT",
+                    help="trust this device of yours to open terminals here, without asking (repeatable; "
+                         "its fingerprint is under Settings › This device)")
     it.set_defaults(func=cmd_init)
     rn = sub.add_parser("run", help="the node, in the foreground (its background service runs this)")
     rn.add_argument("--node", help="which node (this machine's)")

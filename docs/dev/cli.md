@@ -10,6 +10,8 @@ subcommand, wired up in `main()` with argparse.
 |---|---|---|
 | [`mb serve`](#mb-serve) | the server (or a Mac) | Runs the board (FastAPI under uvicorn) |
 | [`mb agent init\|run\|retry`](#mb-agent) | each machine | Writes `agent.toml`, runs the machine agent, retries failed publishes |
+| [`pointman init [--trust-device FP]`](#pointman-allow) | each machine | A new node: `agent.toml`, its service, and which of your devices may open terminals here |
+| [`pointman allow`](#pointman-allow) | each machine | What this node allows: devices, terminals and questions, folders (the Rust node's own `allow`) |
 | [`mb push`](#mb-push) | the Mac | Publishes files now, and optionally posts them |
 | [`mb sync add\|list\|remove`](#mb-sync) | anywhere with `agent.toml` | Folders published into a thread whenever they change |
 | [`mb post`](#mb-post) | anywhere with `agent.toml` | Posts a message from a script |
@@ -548,6 +550,22 @@ where uv puts its commands (`~/.local/bin`) as `pointman-node` (MB-286), beside 
 uv linked there; the Rust node's service runs it. Core may have no build for a machine's platform (it
 serves the image's Linux build and the Mac build push.sh sends); then there's no Rust node to update.
 A binary that doesn't install leaves the update done and is logged.
+
+### `pointman allow`
+
+What this machine's node allows (James, thread 4555 [4708]): `--device <fingerprint>` trusts a device of
+yours to open terminals and answer questions here, `--device-remove` and `--devices` unpin and list,
+`--terminals session,shell|off` and `--questions on|off` turn those on or off, `--folder` adds a folder
+agents may run in. It's the Rust node's own `allow` (node/README.md), which the Python CLI runs under the
+name `pointman` until `pointman` is the Rust build itself, so nobody types `pointman-node`. Agents' runs
+can't use it without asking.
+
+`pointman init` ends with the devices (MB-324, docs/dev/terminals-signing.md D4). It lists the workspace
+owners' devices from core (`GET /v1/node/devices`), and at a terminal asks whether to trust each one not
+trusted yet, after you compare its fingerprint with Settings › This device. Elsewhere it prints them with
+the command. `--trust-device FP` (repeatable) pins without asking. Where the Rust node isn't installed
+yet, core's build for the platform goes in first; a platform with none has no terminals, so nothing is
+asked.
 
 ### `pointman secrets add|list|remove|allow|disallow`
 

@@ -16,6 +16,7 @@ def calls(monkeypatch):
     got = []
     for name in ("cmd_wake", "cmd_serve", "cmd_agent", "cmd_status", "cmd_token"):
         monkeypatch.setattr(cli, name, lambda args, name=name: got.append((name, args)))
+    monkeypatch.setattr(cli, "_trust_devices", lambda named, ask: None)     # init's devices: their own tests
     return got
 
 
@@ -164,6 +165,11 @@ def test_the_node_commands_are_at_the_top(calls, monkeypatch, tmp_path, capsys):
     installed = []
     monkeypatch.setattr(launchd, "install", lambda **k: installed.append(k))
     monkeypatch.setattr(cli.sys, "platform", "darwin")
+    def agent(args):                    # what `agent init` writes, so init reads its own file, not this Mac's
+        calls.append(("cmd_agent", args))
+        if args.action == "init":
+            (tmp_path / "agent.toml").write_text(f'server = "https://core.example"\ntoken = "t"\nroot = "{tmp_path}"\n')
+    monkeypatch.setattr(cli, "cmd_agent", agent)
     cli.main(["init", "--node", "render-2", "--server", "https://core.example", "--token", "t", "--root", str(tmp_path)])
     assert calls[-1][0] == "cmd_agent" and calls[-1][1].action == "init"          # agent.toml, as before
     assert installed and installed[0]["agent"] and not installed[0]["server"]       # and its background service
@@ -233,3 +239,121 @@ def test_allow_is_the_rust_nodes_own(tmp_path, monkeypatch):
     assert ran == [(str(tmp_path / "pointman-node"), ["pointman", "allow", "--device", "293E-AAAA-BBBB-CCCC"]),
                    (str(tmp_path / "pointman-node"), ["pointman", "allow", "--help"])]
     assert not any(t.startswith(("Bash(pointman allow", "Bash(pointman-node")) for t in wake.session_tools([]))
+
+
+@pytest.fixture
+def devices_here(tmp_path, monkeypatch):
+    """`pointman init`'s device step on a machine with the Rust node, against a fake core."""
+    import shutil
+    import subprocess
+
+    from messageboard.agent import extensions, node_update
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "pointman-node").write_text("#!/bin/sh\n")
+    monkeypatch.setattr(node_update, "tool_bin_dir", lambda: bin_dir)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    monkeypatch.setattr(extensions, "allow_file", lambda: tmp_path / "node-allow.toml")
+    got = types.SimpleNamespace(pinned=[], listed=[{"fingerprint": "AAAA-1111-2222-3333", "name": "James's iPhone"},
+                                                   {"fingerprint": "BBBB-4444-5555-6666", "name": "James's Mac"}],
+                                status=200, bin_dir=bin_dir, allow=tmp_path / "node-allow.toml")
+
+    def run(argv, **kw):
+        got.pinned.append(argv[-1])
+        ok = not argv[-1].startswith("DEAD")
+        return subprocess.CompletedProcess(argv, 0 if ok else 1, f"pinned {argv[-1]}" if ok else "",
+                                           "" if ok else f"no device {argv[-1]} among the owners' devices")
+    monkeypatch.setattr(subprocess, "run", run)
+
+    class Core:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def get(self, path):
+            assert path == "/v1/node/devices"
+            return types.SimpleNamespace(status_code=got.status, json=lambda: {"ws": "ws_1", "devices": got.listed})
+    monkeypatch.setattr(cli, "_core", lambda cfg: Core())
+    got.cfg = types.SimpleNamespace(server="http://x", token="t")
+    return got
+
+
+def test_init_trusts_the_devices_you_confirm(devices_here, monkeypatch, capsys):
+    """MB-324 (James picked it, thread 4555 [4716]): the first devices are pinned at the machine, by
+    `pointman init`, each after its fingerprint is compared; the ones pinned already aren't asked about."""
+    import builtins
+
+    devices_here.allow.write_text('[[devices]]\nfingerprint = "bbbb-4444-5555-6666"\nname = "James\'s Mac"\n')
+    asked = []
+    monkeypatch.setattr(builtins, "input", lambda q: asked.append(q) or "y")
+    cli._trust_devices(None, ask=True, cfg=devices_here.cfg)
+    assert asked == ["Trust James's iPhone (AAAA-1111-2222-3333) here? [y/N] "]
+    assert devices_here.pinned == ["AAAA-1111-2222-3333"]
+    assert "pinned AAAA-1111-2222-3333" in capsys.readouterr().out
+
+    monkeypatch.setattr(builtins, "input", lambda q: "")              # no, by default
+    devices_here.pinned.clear()
+    cli._trust_devices(None, ask=True, cfg=devices_here.cfg)
+    assert devices_here.pinned == []
+
+    # not at a terminal: the list and the command, nothing asked
+    cli._trust_devices(None, ask=False, cfg=devices_here.cfg)
+    out = capsys.readouterr().out
+    assert "pointman allow --device <fingerprint>" in out and "AAAA-1111-2222-3333  James's iPhone" in out
+    assert "BBBB" not in out and devices_here.pinned == []
+
+    # none set up yet, or core not answering: what to do later
+    devices_here.allow.unlink()
+    devices_here.listed = []
+    cli._trust_devices(None, ask=True, cfg=devices_here.cfg)
+    assert "No phone or Mac of yours has its app set up yet" in capsys.readouterr().out
+    devices_here.status = 502
+    cli._trust_devices(None, ask=True, cfg=devices_here.cfg)
+    assert "core didn't list your devices" in capsys.readouterr().out
+
+
+def test_init_trust_device_pins_without_asking(devices_here, monkeypatch, capsys):
+    import builtins
+
+    monkeypatch.setattr(builtins, "input", lambda q: pytest.fail("asked"))
+    cli._trust_devices(["AAAA-1111-2222-3333", "BBBB-4444-5555-6666"], ask=True, cfg=devices_here.cfg)
+    assert devices_here.pinned == ["AAAA-1111-2222-3333", "BBBB-4444-5555-6666"]
+    with pytest.raises(SystemExit):                       # one core doesn't list: said, and init fails
+        cli._trust_devices(["DEAD-0000-0000-0000", "AAAA-1111-2222-3333"], ask=True, cfg=devices_here.cfg)
+    assert devices_here.pinned[-2:] == ["DEAD-0000-0000-0000", "AAAA-1111-2222-3333"]
+    assert "no device DEAD-0000-0000-0000" in capsys.readouterr().out
+
+
+def test_init_installs_the_rust_build_to_pin_with(devices_here, monkeypatch, capsys):
+    """The pinning is the Rust node's: where it isn't here yet, core's build goes in first; with none for
+    this platform there are no terminals here, and nothing is asked."""
+    from messageboard.agent import node_update
+
+    (devices_here.bin_dir / "pointman-node").unlink()
+    monkeypatch.setattr(node_update, "install_binary", lambda client, d: None)
+    cli._trust_devices(None, ask=True, cfg=devices_here.cfg)
+    assert capsys.readouterr().out == "" and devices_here.pinned == []
+
+    def installs(client, d):
+        (d / "pointman-node").write_text("#!/bin/sh\n")
+        return "aarch64-macos"
+    monkeypatch.setattr(node_update, "install_binary", installs)
+    cli._trust_devices(["AAAA-1111-2222-3333"], ask=False, cfg=devices_here.cfg)
+    assert devices_here.pinned == ["AAAA-1111-2222-3333"]
+
+
+def test_init_takes_trust_device(monkeypatch):
+    seen = []
+    monkeypatch.setattr(cli, "cmd_agent", lambda args: None)
+    monkeypatch.setattr(cli, "_trust_devices", lambda named, ask: seen.append(named))
+    cli.main(["init", "--no-service", "--trust-device", "AAAA-1111-2222-3333", "--trust-device", "BBBB"])
+    assert seen == [["AAAA-1111-2222-3333", "BBBB"]]
+
+
+def test_init_without_agent_toml_trusts_nothing(monkeypatch, capsys):
+    """No agent.toml written (here, as in other tests, the conftest's path has none): no core to ask."""
+    cli._trust_devices(None, ask=True)
+    assert capsys.readouterr().out == ""
