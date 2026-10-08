@@ -859,13 +859,26 @@ class Agent:
                       "published": counts.get("published", 0), "failed": counts.get("failed", 0)},
             "failures": self.state.failures(5),
             "resolve": self.resolve_status if self.bridge else {"connected": False, "reason": "off"},
-            "extensions": self.ext_jobs.status() + self.integrations.status(),
+            "extensions": self.ext_jobs.status() + self.integrations.status() + self.moved_extensions(),
             "detected": self.ext_jobs.detected(),
             "last_scan": self.last_scan, "baseline": self.baseline, "last_error": self.last_error,
             "wake": {"agents": [a.handle for a in self.waker.cfg.agents],
                      "running": [{"handle": r.handle, "run_id": r.run_id, "started": r.started}
                                  for r in list(self.waker.runs.values())]},
         }
+
+    def moved_extensions(self) -> list[dict]:
+        """The status of the extensions the Rust node runs (agent.toml's `moved`, MB-191): rota's accounts
+        and its credentials form. Both nodes have the machine's one token and core keeps one heartbeat per
+        token, so theirs go in this one: it answers `node.extensions` on its socket (1018 [4458])."""
+        if not self.cfg.moved or not wake.NODE_SOCKET.exists():
+            return []
+        try:
+            got = wake.node_op("node.extensions", timeout=5)
+        except wake.NodeError as e:
+            log.debug("heartbeat: the Rust node didn't say its extensions: %s", e)
+            return []
+        return [e for e in got.get("extensions") or [] if isinstance(e, dict) and moved(self.cfg, str(e.get("id")))]
 
     def heartbeat_loop(self) -> None:
         while not self.stop.is_set():

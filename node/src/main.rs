@@ -634,7 +634,9 @@ async fn run(a: RunArgs) -> Result<()> {
         waker.runs.set_hooks(x.clone());
         x
     });
-    if a.reports || extensions.is_some() {
+    // beside the Python node, which sends the heartbeat with these extensions' status in it (`node.extensions`
+    // on the socket): two heartbeats on one token would each replace the other's
+    if a.reports {
         let reports = reports::Reports {
             stream: stream.clone(),
             machine: machine_name.clone(),
@@ -647,11 +649,7 @@ async fn run(a: RunArgs) -> Result<()> {
                 status
             }),
         };
-        if a.reports {
-            reports.start();
-        } else {
-            reports.start_heartbeat(); // only the extensions' status: the Python node reports the rest
-        }
+        reports.start();
     }
     let nonces = std::sync::Arc::new(signed::Nonces::default());
     let terminals = terminals::Terminals::new(

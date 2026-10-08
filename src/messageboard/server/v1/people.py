@@ -345,16 +345,23 @@ def _credentials(raw) -> list[dict]:
 def node_extensions(s: dict | None, info: dict) -> list[dict]:
     """What a node runs (`pointman nodes`, the Machines page): its extensions as it said on the stream,
     then the Python node's from its heartbeat, each {id, version, state}, with `credentials` when it has
-    forms for a person to fill in."""
-    out = list(s.get("extensions") or []) if s else []
-    have = {e.get("id") for e in out}
+    forms for a person to fill in. The stream says only {id, version, state}, so one there takes its forms
+    from the heartbeat (rota, since the Rust node runs it: thread 1018 [4458])."""
+    out = [dict(e) for e in s.get("extensions") or []] if s else []
+    have = {e.get("id"): e for e in out}
     for e in info.get("extensions") or []:
-        if isinstance(e, dict) and e.get("id") and e["id"] not in have:
-            ext = {"id": e["id"], "version": e.get("version"), "state": e.get("state")}
-            if forms := _credentials(e.get("credentials")):
-                ext["credentials"] = forms
-            out.append(ext)
-            have.add(e["id"])
+        if not isinstance(e, dict) or not e.get("id"):
+            continue
+        forms = _credentials(e.get("credentials"))
+        if e["id"] in have:
+            if forms:
+                have[e["id"]].setdefault("credentials", forms)
+            continue
+        ext = {"id": e["id"], "version": e.get("version"), "state": e.get("state")}
+        if forms:
+            ext["credentials"] = forms
+        out.append(ext)
+        have[e["id"]] = ext
     return out
 
 

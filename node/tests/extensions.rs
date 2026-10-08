@@ -217,6 +217,10 @@ async fn an_extension_runs_and_its_jobs_are_done_and_reported() {
     assert_eq!((demo["state"].as_str(), demo["version"].as_str()), (Some("ok"), Some("0.2.0")), "{demo}");
     let fix = socket_op(&node.socket, json!({"id": 2, "op": "node.fix", "part": "extension/demo", "action": "restart"})).await;
     assert_eq!(fix["ok"], true, "{fix}");
+    // and its status for the Python node's heartbeat, its credentials form with it (thread 1018 [4458])
+    let got = socket_op(&node.socket, json!({"id": 3, "op": "node.extensions"})).await;
+    let demo = &got["extensions"][0];
+    assert_eq!((demo["id"].as_str(), demo["credentials"][0]["id"].as_str()), (Some("demo"), Some("account")), "{got}");
 
     // it runs without the node's token, from the newest version, with its log in its state folder
     assert!(dir.path("state/extensions/demo/extension.log").exists());

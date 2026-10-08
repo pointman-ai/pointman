@@ -145,6 +145,11 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
                 }
                 Ok(got)
             }
+            // the Python node's heartbeat carries the status of the extensions moved here (MB-191)
+            "node.extensions" => {
+                let status = ctx.extensions.as_ref().map(|x| x.status()).unwrap_or_else(|| serde_json::json!([]));
+                Ok(serde_json::json!({ "extensions": status }))
+            }
             "node.fix" => match (&ctx.extensions, crate::health::fix_part(line)) {
                 (Some(x), Some((part, action))) if part.starts_with("extension/") => x.fix(&part, &action).await,
                 _ => crate::health::fix(line, &ctx.machine),

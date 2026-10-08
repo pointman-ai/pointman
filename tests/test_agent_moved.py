@@ -137,3 +137,30 @@ def test_moved_extensions_leave_installs_to_the_rust_node(world, monkeypatch):
     agent.poll_requests()
     assert claimed and "extension.install" not in claimed[0] and "extension.remove" not in claimed[0]
     assert "publish" in claimed[0] and "spawn" in claimed[0]             # the dailies haven't moved
+
+
+def test_the_heartbeat_carries_the_moved_extensions_status(world, monkeypatch, tmp_path):
+    """Both nodes have the machine's one token and core keeps one heartbeat per token: the Rust node's
+    extensions (rota's accounts, its credentials form) go in this node's, from its socket (1018 [4458])."""
+    from messageboard.agent import wake
+
+    app, cfg, _root, _viewer = world
+    cfg.moved = ["rota"]
+    agent = make_agent(app, cfg)
+    rota = {"id": "rota", "version": "0.9.1", "state": "running", "events": {"rota.accounts": {"current": "default"}},
+            "credentials": [{"id": "account", "item": "rota.{label}", "needed": 1, "have": 1, "sign_in": True}]}
+    asked = []
+    monkeypatch.setattr(wake, "node_op", lambda op, **kw: asked.append(op) or {
+        "extensions": [rota, {"id": "opendesign", "state": "running"}, "junk"]})
+    monkeypatch.setattr(wake, "NODE_SOCKET", tmp_path / "none.sock")
+    assert "rota" not in [e.get("id") for e in agent.info()["extensions"]] and asked == []   # no Rust node here
+
+    (tmp_path / "node.sock").touch()
+    monkeypatch.setattr(wake, "NODE_SOCKET", tmp_path / "node.sock")
+    got = [e for e in agent.info()["extensions"] if e.get("id") in ("rota", "opendesign")]
+    assert got == [rota] and asked == ["node.extensions"]       # only what `moved` gave it
+
+    def old_node(op, **kw):
+        raise wake.NodeError("node.extensions: not an op line")
+    monkeypatch.setattr(wake, "node_op", old_node)
+    assert "rota" not in [e.get("id") for e in agent.info()["extensions"]]

@@ -275,6 +275,14 @@ def test_a_node_on_the_stream_says_so(env):
         n = c.get("/v1/workspaces/ws_1/nodes", headers=james).json()[0]
         assert n["via"] == "stream" and n["kinds"] == ["publish"] and n["version"] == "0.2.0-rust" and n["online"]
         assert n["extensions"] == [{"id": "resolve", "version": "0.1.0", "state": "ready"}]
+        # the stream says no more than that: an extension's forms still come from the heartbeat (1018 [4458])
+        form = {"id": "account", "title": "Claude account", "help": "Sign in as the account.", "item": "resolve.{label}",
+                "needed": 1, "have": 0, "sign_in": True}
+        c.post("/api/agent/heartbeat", json={"info": {"hostname": "studio", "version": "0.1.0", "extensions": [
+            {"id": "resolve", "version": "0.1.0", "state": "running", "credentials": [form]}]}}, headers=mac)
+        n = c.get("/v1/workspaces/ws_1/nodes", headers=james).json()[0]
+        assert n["extensions"] == [{"id": "resolve", "version": "0.1.0", "state": "ready", "credentials": [form]}]
+        assert node.extensions == [{"id": "resolve", "version": "0.1.0", "state": "ready"}]   # left as it said
     finally:
         streams.nodes.clear()
     assert c.get("/v1/workspaces/ws_1/nodes", headers=james).json()[0]["via"] == "http"
