@@ -190,11 +190,62 @@ GET/PUT /v1/workspaces/{ws}/layout
 ```
 
 - A layout names how to open each pane, never a pane's id. Opening one opens fresh panes, so a layout
-  is safe to share, and an agent can suggest one for a task ("this thread, its PR, its agent's
-  terminal").
+  is safe to share, and an agent can arrange one for a task ("this thread, its PR, its agent's
+  terminal"; [Agents drive panes](#agents-drive-panes)).
 - `thread` and `board` are native kinds: they're core's data, not a node's.
 - `version` guards against two devices saving over each other (409 with the newer one).
 - On the iPhone, a layout shows as a stack: one pane at a time, the rest a swipe away.
+
+## Agents drive panes
+
+James, in review: agents can open, move, create and close panes, and they do by default. Other people
+can't: a person's panes are theirs alone.
+
+- **Whose panes.** An agent drives the panes of the person it's working for: whoever's post woke its
+  run, or, for a session nobody woke, the person who owns the agent (who spawned it). Nobody else's.
+- **Its tools** (MCP), which work on the person's layout in core:
+
+  | Tool | Does |
+  |---|---|
+  | `open_pane(open, target, where?)` | Opens a pane: an extension's (`extension`, `open`, `target`), a thread, the board, or a terminal on an agent's session. `where` puts it beside a pane or in a new split; by default it goes beside the thread the agent is working in |
+  | `move_pane(pane, where)` | Moves one |
+  | `close_pane(pane)` | Closes one |
+  | `layout()` | The person's layout: kinds, titles and places, never what's in them |
+  | `set_layout(layout)` | Replaces it, with the `version` it read |
+
+- **How it shows.** Core saves the layout (a new `version`) and sends `layout.updated` to the person's
+  apps, which open, move or close panes to match. A pane an agent opened says so ("opened by @cairn"),
+  and each change comes with an Undo. On the iPhone, where one pane shows at a time, an agent's new
+  pane waits behind a badge unless the person is in the thread that agent is working in.
+- **An off switch.** A person can turn it off for themselves (Settings › Panes › "Let agents arrange
+  my panes") or for one agent, and the tools then say so to the agent.
+- **What an agent can't do with them:** see inside a pane; open anything for someone else; open a
+  shell on its own. A shell still needs the person's device to sign, so an agent's `open_pane` for one
+  shows as a request the person approves.
+
+## Terminals: built in, or your own
+
+James, in review: each person chooses whether terminals open in Pointman's own pane or in the
+terminal app they already use, beside Pointman and linked to it.
+
+- **The setting:** Settings › Terminals › "Open terminals in": Pointman (the default, and the only
+  choice on iPhone and iPad), or an app on this Mac: Ghostty, iTerm2, Terminal, WezTerm or kitty.
+- **Opening one outside.** The app opens the terminal as it does today (it signs the open and gets the
+  terminal's key), then starts `pointman attach <terminal>` in the chosen app (Ghostty:
+  `open -na Ghostty --args -e …`; iTerm2 and Terminal through AppleScript). The key reaches that
+  process once, through a private handoff (a 0600 file it deletes as it starts, or a pipe), and never
+  on a command line. `pointman attach` speaks the pane's `term` frames, so the node and core don't
+  change. On the Mac the session runs on, it attaches to the session directly, without core.
+- **Linked.** The pane keeps its place in the layout as a placeholder ("In Ghostty ↗") that brings
+  that window forward. `pointman attach` reports `opened`, `closed` and `resize` as the pane would, so
+  the app knows it's open, and closing either side closes both. The app never switches an outside
+  terminal to another session by itself.
+- **The engine inside Pointman.** The built-in pane draws with SwiftTerm today. libghostty, Ghostty's
+  terminal core, is the better long-term engine. libghostty-vt (parsing and terminal state, a C API on
+  macOS, Linux, Windows and WebAssembly) is usable now, and a Swift package with a Metal renderer for
+  it has been announced for macOS and iOS. It brings Ghostty's correctness and speed, and the same core
+  in any other client, since a Rust desktop app links the C API. Plan: keep SwiftTerm until that Swift
+  package ships, then swap the engine behind the terminal pane. The frames and the sealing don't change.
 
 ## Kept when the node is away
 
@@ -251,6 +302,8 @@ JSON-RPC over the extension's stdio (`extensions/host`), as its commands are:
   them by id only to the pane's opener and its node, and audits opens and closes, never content.
 - **Pages are sandboxed.** No navigation away, no network beyond their pane, no access to the app or its
   token.
+- **Agents arrange; they don't read.** The pane tools move panes about for the person an agent works
+  for, and see titles and places only. Every change is audited, shows who made it, and can be undone.
 
 ## Moving what's there onto panes
 
@@ -273,12 +326,17 @@ JSON-RPC over the extension's stdio (`extensions/host`), as its commands are:
 | P4 | Apps: one pane view, a blocks v2 renderer (Mac, iPhone, iPad), the board view fed by a pane as well as by core, the page web view, layouts from core | loupe | 2 days |
 | P5 | First panes: `github` `view` (replacing MB-300's Swift), then a Linear `board`, then rota | patchbay, loupe | 1½ days |
 | P6 | Tests at each layer: frames refused (wrong id, sender, seq, size), blocks that don't check, the node away (snapshot), a page that tries to navigate, an input to a `signed` command | each builder | with each task |
+| P7 | Agents drive panes: the MCP tools, `layout.updated`, whom an agent works for, the off switch, audit | shipwright | 1 day |
+| P8 | Apps: follow `layout.updated` (open, move, close, "opened by", Undo, the iPhone badge) and the off switch | loupe | 1 day |
+| P9 | Your own terminal: `pointman attach` (the key handoff, attaching locally) and the app's setting and launchers for Ghostty, iTerm2, Terminal, WezTerm and kitty | pm-cli (CLI), loupe (app) | 1½ days |
+| P10 | libghostty: swap SwiftTerm for libghostty-vt and its Swift renderer once that package ships | loupe | 1 day, later |
 
-## Open questions
+## Decided in review (James's comments on the space, 8 Oct)
 
-- **Sharing a pane** (multiplayer, as Superlogical does): who else may attach to one, and whether they
-  can also send input. Not in the first version.
-- **Panes that outlive their opener**, for an agent showing a person something. For now an agent
-  suggests a layout, and the person opens it.
-- **Renderers in other apps:** a Tauri or GPUI desktop client needs the same four renderers. Blocks v2
-  is kept small partly for that.
+- **Sharing a pane:** not with other people; agents, yes ([Agents drive panes](#agents-drive-panes)).
+- **Agents drive by default.** They open panes, not just suggest layouts.
+- **Pages stay.** Some, like Spacesheep, will never become blocks.
+- **Other desktop clients** (Tauri, GPUI) carry the same four renderers. Blocks v2 is kept small partly
+  for that.
+- **Terminals:** libghostty is the engine to move to, and each person picks the built-in pane or their
+  own terminal ([Terminals](#terminals-built-in-or-your-own)).
