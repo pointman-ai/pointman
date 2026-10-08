@@ -144,4 +144,29 @@ final class PaneSessionTests: XCTestCase {
         pane.close()
         do { _ = try await file; XCTFail("should fail") } catch {}
     }
+
+    /// Which closes open again (core's passing reasons) and which stay shut (the extension's, this app's).
+    func testWhichClosesReopen() {
+        for (code, reopens) in [("gone", true), ("idle", true), ("too long", true), ("no node took it", true), ("stopped", false)] {
+            let pane = open(Sent())
+            pane.receive(["t": "pane_ctl", "id": "pane_12", "op": "opened", "format": "page"])
+            pane.receive(["t": "pane_ctl", "id": "pane_12", "op": "closed", "reason": code])
+            XCTAssertEqual(pane.reopens, reopens, code)
+        }
+        let mine = open(Sent())
+        mine.close()
+        XCTAssertFalse(mine.reopens, "one this app closed")
+        XCTAssertEqual(PaneSession.reason("idle"), "Closed after 30 minutes with nothing done in it.")
+    }
+
+    /// The stream came up after the node's `opened`: the content's set still makes it live.
+    func testASetWhileOpeningMakesItLive() {
+        let link = Sent()
+        let pane = open(link)
+        pane.resend()
+        XCTAssertEqual(link.frames.last?["op"] as? String, "resend", "asks even before it knows its format")
+        pane.receive(["t": "pane", "id": "pane_12", "seq": 0, "op": "set", "board": ["items": []]])
+        XCTAssertEqual(pane.phase, .live)
+        XCTAssertEqual(pane.format, .board)
+    }
 }

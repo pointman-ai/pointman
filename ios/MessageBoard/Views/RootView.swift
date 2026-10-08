@@ -127,6 +127,14 @@ struct MainTabs: View {
         .onChange(of: phase) { _, new in
             if new == .active { Task { await model.refreshBoard() } }
             if new == .background { model.terminal?.wentAway() } else if new == .active { model.terminal?.cameBack() }
+            // panes too: after a while away core has closed them, so they open again (shipwright, 5179 [5451])
+            if new == .background { model.paneHubFor?.hub.wentAway() } else if new == .active {
+                Task { await model.paneHubFor?.hub.cameBack() }
+            }
+        }
+        // what you're looking at goes to every pane, and with each open
+        .onChange(of: model.detailRoot?.threadID, initial: true) { _, thread in
+            model.paneHubFor?.hub.context(PaneContext(thread: thread.map { "thr_\($0)" }))
         }
         .sheet(isPresented: $showSettings) { SettingsView() }
         .environment(\.showSettings, { showSettings = true })

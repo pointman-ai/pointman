@@ -11,6 +11,8 @@ struct PaneOrNative<Native: View>: View {
     /// the panel's id: the pane's slot
     let slot: UUID
     let request: PaneRequest
+    /// the panel is gone from the tiles (not just off screen): its pane closes with it
+    var isGone: () -> Bool = { false }
     @ViewBuilder let native: () -> Native
     @State private var useNative = false
 
@@ -30,7 +32,14 @@ struct PaneOrNative<Native: View>: View {
         .task(id: request) { await open() }
         .onChange(of: pane?.phase) { _, phase in
             // a pane the node closed before it opened (it couldn't show that link): the native view
-            if case .closed? = phase, pane?.format == nil { useNative = true }
+            if case .closed? = phase, pane?.format == nil, !(pane?.reopens ?? false) {
+                useNative = true
+                hub?.close(slot)
+            }
+        }
+        .onDisappear {                              // the panel closed: its pane closes with it (shipwright, [5451])
+            let hub = hub, slot = slot, gone = isGone
+            DispatchQueue.main.async { if gone() { hub?.close(slot) } }
         }
     }
 

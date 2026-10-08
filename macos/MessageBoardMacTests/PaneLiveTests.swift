@@ -123,25 +123,22 @@ final class PaneLiveTests: XCTestCase {
                                                                                                              target: .object(["start": .number(2)]))))))))
         var mine = try await api.paneLayout()
         mine.front.root = PanelLayoutBridge.node(tiles)
-        let saved = try await api.savePaneLayout(mine)
+        guard case .saved(let saved) = try await api.savePaneLayout(mine) else { return XCTFail("saved") }
         XCTAssertEqual(saved.version, mine.version + 1)
         let read = try await api.paneLayout()
         XCTAssertEqual(read.front.root, mine.front.root, "core keeps what the Mac saved")
         XCTAssertEqual(PanelLayoutBridge.tree(read.front.root, reusing: tiles), tiles, "and the same tiles come back")
 
-        // a save on the version before is refused
-        do {
-            _ = try await api.savePaneLayout(mine)
-            XCTFail("an old version should be a 409")
-        } catch APIError.http(let code, _) {
-            XCTAssertEqual(code, 409)
-        }
+        // a save on the version before is refused, with the newer one
+        guard case .newer(let current) = try await api.savePaneLayout(mine) else { return XCTFail("an old version is a 409") }
+        XCTAssertEqual(current.version, saved.version)
 
         // LayoutSync on a Mac whose idea of core is behind: its save lands on top of the newer one
         let panels = Panels()
         panels.adopt(.leaf(Panel(content: .thread(1))))
         let model = AppModel(api: api)
-        model.paneLayout = mine                                   // one version behind
+        model.me = Member(id: 1, handle: "james", name: "James", kind: "human", description: nil, lastSeen: nil, wake: nil)
+        model.paneLayout = mine                                   // one version behind: your other device saved since
         let sync = LayoutSync(panels: panels, model: model)
         await sync.save()
         let after = try await api.paneLayout()

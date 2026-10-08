@@ -96,6 +96,20 @@ struct BoardSplitView: View {
         .task { await model.followEvents() }        // others' posts the moment they're written
         .task { await model.registerDevice() }      // MB-271: this device's key, for signed terminals
         .task { await nav.layoutSync(model).start() }           // MB-342: the tiles as your layout in core
+        // panes after the Mac sleeps: core has closed them by then, so they open again (shipwright, 5179 [5451])
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in
+            model.paneHubFor?.hub.wentAway()
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
+            Task { await model.paneHubFor?.hub.cameBack() }
+        }
+        // what you're looking at goes to every pane, and with each open
+        .onChange(of: nav.thread, initial: true) { _, thread in
+            model.paneHubFor?.hub.context(PaneContext(thread: thread.map { "thr_\($0)" }, item: nav.item))
+        }
+        .onChange(of: nav.item) { _, item in
+            model.paneHubFor?.hub.context(PaneContext(thread: nav.thread.map { "thr_\($0)" }, item: item))
+        }
         .onChange(of: model.paneLayout) { _, l in if let l { nav.layoutSync(model).follow(l) } }
         .overlay(alignment: .bottom) { ArrangedToast(sync: nav.layoutSync(model)).animation(.smooth, value: nav.layoutSync(model).arranged?.by) }
         .machineKeyCheck(model)                     // MB-274: a machine key checked before sealing to it

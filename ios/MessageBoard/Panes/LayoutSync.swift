@@ -70,20 +70,26 @@ final class LayoutSync {
         guard node != inCore else { return }
         var l = model.paneLayout ?? PaneLayout()
         l.front.root = node
-        do {
-            let saved = try await api.savePaneLayout(l)
-            inCore = node
-            model.paneLayout = saved
-        } catch APIError.http(409, _) {
-            // another app or an agent saved first: what you just did goes on top of theirs
-            guard var newer = try? await api.paneLayout() else { return }
-            newer.front.root = node
-            if let saved = try? await api.savePaneLayout(newer) {
+        for _ in 0..<3 {
+            guard let answer = try? await api.savePaneLayout(l) else { return }   // kept here; the next change tries again
+            switch answer {
+            case .saved(let saved):
                 inCore = node
                 model.paneLayout = saved
+                return
+            case .newer(let current):
+                // saved first by another of your devices: what you just did here goes on top of it. By an
+                // agent (an open_pane in the moment before this save): theirs shows, and Undo brings yours
+                // back (shipwright, 5179 [5451])
+                if let me = model.me?.handle, current.updatedBy == me {
+                    l = current
+                    l.front.root = node
+                } else {
+                    model.paneLayout = current
+                    follow(current)
+                    return
+                }
             }
-        } catch {
-            return                                           // kept here; the next change tries again
         }
     }
 

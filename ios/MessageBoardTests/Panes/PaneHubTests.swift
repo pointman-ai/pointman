@@ -36,6 +36,7 @@ final class PaneHubTests: XCTestCase {
             return s
         }, open: { [unowned self] r in
             opens += 1
+            try? await Task.sleep(for: .milliseconds(20))               // the stream connects meanwhile
             if let early { sockets.last?.push(early) }                  // the node is quicker than core's answer
             try? await Task.sleep(for: .milliseconds(20))
             return PaneOpened(id: "pane_\(opens)", extension: r.ext, machine: "mac-m4", state: "opening", format: .blocks,
@@ -57,8 +58,49 @@ final class PaneHubTests: XCTestCase {
         hub.close(a)
         XCTAssertEqual(sockets[0].sent.last?["op"] as? String, "close")
         XCTAssertFalse(sockets[0].closed)
+        PaneHub.lingerFor = .milliseconds(50)
+        defer { PaneHub.lingerFor = .seconds(120) }
         hub.close(b)
-        XCTAssertTrue(sockets[0].closed, "the stream goes with the last pane")
+        XCTAssertFalse(sockets[0].closed, "the stream stays a while, so the next open is quick")
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertTrue(sockets[0].closed, "then goes, with no panes left")
+    }
+
+    /// shipwright, 5179 [5451]: a pane core no longer holds (`gone`, after a deploy or the app away)
+    /// opens again in its place; one its extension closed stays shut.
+    func testAGonePaneOpensAgainInItsSlot() async throws {
+        let hub = hub()
+        let slot = try await hub.open(Self.request)
+        sockets[0].push(["t": "pane_ctl", "id": "pane_1", "op": "opened", "format": "blocks"])
+        sockets[0].push(["t": "pane_ctl", "id": "pane_1", "op": "closed", "reason": "gone"])
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(opens, 2)
+        XCTAssertEqual(hub.session(slot)?.id, "pane_2", "the same slot, opened again")
+
+        sockets[0].push(["t": "pane_ctl", "id": "pane_2", "op": "closed", "reason": "stopped"])
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(opens, 2, "the extension's own close stays shut")
+    }
+
+    /// What the person is looking at goes with each open and to each pane.
+    func testContextGoesWithOpensAndToPanes() async throws {
+        var asked: [PaneRequest] = []
+        let hub = PaneHub(connect: { [unowned self] in
+            let s = FakeSocket()
+            sockets.append(s)
+            return s
+        }, open: { r in
+            asked.append(r)
+            return PaneOpened(id: "pane_\(asked.count)", extension: r.ext, state: "opening", format: .blocks)
+        })
+        hub.context(PaneContext(thread: "thr_4159"))
+        _ = try await hub.open(Self.request)
+        XCTAssertEqual(asked.first?.context.thread, "thr_4159")
+        sockets[0].push(["t": "pane_ctl", "id": "pane_1", "op": "opened", "format": "blocks"])
+        try await Task.sleep(for: .milliseconds(50))
+        hub.context(PaneContext(thread: "thr_5179"))
+        let sent = sockets[0].sent.last { $0["op"] as? String == "context" }
+        XCTAssertEqual((sent?["context"] as? [String: Any])?["thread"] as? String, "thr_5179")
     }
 
     func testAFrameBeforeTheOpensAnswerWaitsForIt() async throws {

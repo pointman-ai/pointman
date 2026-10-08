@@ -11,10 +11,21 @@ enum PanelLayoutBridge {
     /// How to open a panel's content again, as core's layout says it (never what's open in it now).
     static func spec(_ c: PanelContent?, terminal: (String) -> TerminalTarget? = { _ in nil }) -> PaneLayout.Spec {
         guard let c else { return .thread(nil) }
+        let made = computed(c, terminal: terminal)
+        // what core added to it (`opened_by` on an agent's pane) stays while the panel still shows the same
+        // thing, so a layout read back matches it and nothing is opened again (shipwright, 5179 [5451])
+        if c.kind != .pane, let kept = c.pane, kept != made, covers(kept, made) { return kept }
+        return made
+    }
+
+    /// `kept` says everything `made` does (and maybe more)
+    static func covers(_ kept: PaneLayout.Spec, _ made: PaneLayout.Spec) -> Bool {
+        made.raw.allSatisfy { kept.raw[$0.key] == $0.value }
+    }
+
+    private static func computed(_ c: PanelContent, terminal: (String) -> TerminalTarget?) -> PaneLayout.Spec {
         switch c.kind {
         case .thread:
-            // as core sent it (who opened it with it) while it still shows that thread
-            if let kept = c.pane, kept.kind == "thread", kept.raw["thread"]?.string == c.thread.map({ "thr_\($0)" }) { return kept }
             return .thread(c.thread.map { "thr_\($0)" })
         case .terminal:
             if let s = c.session, let target = terminal(s) { return terminalSpec(target) }
@@ -51,15 +62,21 @@ enum PanelLayoutBridge {
     }
 
     /// A layout pane as a panel's content. A thread with none named is a panel asking what goes in it.
+    /// Whatever core says beyond what the panel shows (who opened it) is kept with it.
     static func content(_ s: PaneLayout.Spec) -> PanelContent? {
+        guard var c = mapped(s) else { return nil }
+        if c.kind != .pane, c.kind != .terminal, computed(c, terminal: { _ in nil }) != s { c.pane = s }
+        return c
+    }
+
+    private static func mapped(_ s: PaneLayout.Spec) -> PanelContent? {
         let raw = s.raw
         func number(_ key: String, _ prefix: String) -> Int? {
             raw[key]?.string.flatMap { Int($0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : $0) } ?? raw[key]?.int
         }
         switch s.kind {
         case "thread":
-            // an agent's keeps the spec, so the panel says who opened it (the iPhone's badge)
-            return number("thread", "thr_").map { PanelContent(kind: .thread, thread: $0, pane: raw["opened_by"] == nil ? nil : s) }
+            return number("thread", "thr_").map(PanelContent.thread)
         case "terminal":
             return PanelContent(kind: .terminal, pane: s)
         case "inbox":

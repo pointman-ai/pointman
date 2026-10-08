@@ -110,6 +110,8 @@ final class PaneSession: Identifiable {
     /// a patch didn't apply: what shows may be wrong until the node sends the whole content again
     private(set) var stale = false
     private(set) var asOf: Date?
+    /// why core or the node closed it, as the code came (`gone`, `node_gone`, `idle`…)
+    private(set) var closedCode: String?
     /// a page pane's file under the pane (`opened`'s `path`)
     private(set) var pagePath: String?
 
@@ -169,6 +171,8 @@ final class PaneSession: Identifiable {
         switch frame["op"] as? String {
         case "set":
             guard let new = PaneJSON.value(frame["blocks"] ?? frame["board"]) else { return }
+            if format == nil { format = frame["board"] != nil ? .board : .blocks }   // its opened came before the stream did
+            if phase == .opening { phase = .live }
             content = new
             stale = false
             fresh()
@@ -207,12 +211,13 @@ final class PaneSession: Identifiable {
             if let t = frame["title"] as? String { title = t }
         case "closed":
             let reason = frame["reason"] as? String
+            closedCode = reason
             let keeps = format == .blocks || format == .board
             if reason == "node_gone", keeps, content != nil {
                 if let at = PaneTime.date(TermFrame.field(frame, "as_of")) { asOf = at }
                 phase = .away(asOf: asOf ?? Date())
             } else {
-                phase = .closed(TermFrame.reason(reason))
+                phase = .closed(Self.reason(reason))
             }
             dropFiles()
         default:
@@ -268,10 +273,32 @@ final class PaneSession: Identifiable {
         seqOut += 1
     }
 
+    /// Closed by core for a reason that passes (its node or this app away, idle, core restarted): the hub
+    /// opens it again in its place. One the node or extension closed itself, or this app did, stays shut.
+    var reopens: Bool {
+        if case .away = phase { return true }
+        guard case .closed = phase, let code = closedCode else { return false }
+        return Self.passing.contains(code)
+    }
+
+    static let passing: Set<String> = ["gone", "node_gone", "idle", "too long", "app gone", "app_gone", "no node took it"]
+
+    /// A pane's close reasons in words (core's sweep and the node's; terminals keep their own).
+    static func reason(_ code: String?) -> String {
+        switch code {
+        case "idle": return "Closed after 30 minutes with nothing done in it."
+        case "too long": return "Closed after 24 hours open."
+        case "gone", "app gone", "app_gone": return "It closed while this app was away."
+        case "no node took it": return "No machine took it in time."
+        case "node_gone": return "The machine's node went offline."
+        default: return TermFrame.reason(code)
+        }
+    }
+
     /// Ask the node for the whole content again: a patch didn't apply, or frames may have been missed
     /// while the stream was down.
     func resend() {
-        guard format == .blocks || format == .board, phase.takesInput || phase == .opening else { return }
+        guard phase.takesInput || phase == .opening, format == nil || format == .blocks || format == .board else { return }
         link?.send(["t": "pane_ctl", "id": id, "op": "resend"])
     }
 

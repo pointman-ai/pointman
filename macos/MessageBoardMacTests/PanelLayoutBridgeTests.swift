@@ -69,4 +69,27 @@ final class PanelLayoutBridgeTests: XCTestCase {
         XCTAssertEqual(PanelLayoutBridge.spec(moved), .thread("thr_13"), "another thread picked there is yours")
         XCTAssertEqual(PanelLayoutBridge.content(.thread("thr_5"))?.pane, nil)
     }
+
+    /// An agent's GitHub pane, accounts or terminal reads back as the same panel, so it isn't opened
+    /// again on every layout.updated (shipwright, 5179 [5451]).
+    func testWhatCoreAddsKeepsThePanel() {
+        let gh = PaneLayout.Spec(["extension": .string("github"), "open": .string("view"),
+                                  "target": .object(["url": .string("https://github.com/a/b/pull/1")]), "opened_by": .string("cairn")])
+        let c = PanelLayoutBridge.content(gh)
+        XCTAssertEqual(c?.kind, .github)
+        XCTAssertEqual(PanelLayoutBridge.spec(c), gh, "back to core as it came")
+        let old: PanelNode = .leaf(Panel(content: c))
+        XCTAssertEqual(PanelLayoutBridge.tree(.pane(gh), reusing: old).leaves[0].id, old.leaves[0].id, "matched: not opened again")
+
+        let shell = TerminalTarget.shell(on: "mac-m4", in: nil)
+        var t = PanelLayoutBridge.terminalSpec(shell)
+        t.raw["opened_by"] = .string("cairn")
+        var panel = PanelLayoutBridge.content(t)
+        panel?.session = "s1"
+        XCTAssertEqual(PanelLayoutBridge.spec(panel) { $0 == "s1" ? shell : nil }, t, "an open terminal keeps who opened it")
+
+        let acct = PaneLayout.Spec(["extension": .string("rota"), "open": .string("accounts"), "target": .object([:]),
+                                    "opened_by": .string("cairn")])
+        XCTAssertEqual(PanelLayoutBridge.spec(PanelLayoutBridge.content(acct)), acct)
+    }
 }

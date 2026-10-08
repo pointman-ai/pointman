@@ -7,6 +7,7 @@ import SwiftUI
 
 struct TileContent: View {
     @Environment(AppModel.self) private var model
+    @Environment(TouchTiles.self) private var tiles
     let panel: Panel
     var focused = true
 
@@ -42,7 +43,8 @@ struct TileContent: View {
                 AssetDetailView(assetId: asset, initialVersion: panel.content?.version)
             }
         case .accounts?:
-            PaneOrNative(slot: panel.id, request: .accounts(source: panel.content?.source)) {      // rota's pane (P5)
+            PaneOrNative(slot: panel.id, request: .accounts(source: panel.content?.source),     // rota's pane (P5)
+                         isGone: { [tiles, id = panel.id] in tiles.tree.panel(id) == nil }) {
                 TileAccounts(source: panel.content?.source)
             }
         case .terminal?:
@@ -53,7 +55,8 @@ struct TileContent: View {
             }
         case .github?:
             if let url = panel.content?.url.flatMap(URL.init(string:)) {
-                PaneOrNative(slot: panel.id, request: .gitHub(url)) { TileGitHub(url: url).id(url) }   // github's pane (P5)
+                PaneOrNative(slot: panel.id, request: .gitHub(url),                                   // github's pane (P5)
+                             isGone: { [tiles, id = panel.id] in tiles.tree.panel(id) == nil }) { TileGitHub(url: url).id(url) }
             }
         case .pane?:
             PaneTile(panel: panel)

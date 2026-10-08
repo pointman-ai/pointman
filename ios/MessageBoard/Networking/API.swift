@@ -600,11 +600,26 @@ struct API {
         try JSONDecoder().decode(PaneLayout.self, from: try await fetch(request("GET", "/v1/workspaces/\(try await ws())/layout")))
     }
 
-    /// Saves your layout with the version it was made on, and answers with core's (its new version).
-    /// 409: another device or an agent saved first.
-    func savePaneLayout(_ layout: PaneLayout) async throws -> PaneLayout {
+    /// What saving a layout came to: saved (core's, with its new version), or another device or an agent
+    /// saved first, and here's theirs (the 409's `current`).
+    enum LayoutSave {
+        case saved(PaneLayout)
+        case newer(PaneLayout)
+    }
+
+    /// Saves your layout with the version it was made on.
+    func savePaneLayout(_ layout: PaneLayout) async throws -> LayoutSave {
         let body = try JSONEncoder().encode(layout)
-        return try JSONDecoder().decode(PaneLayout.self, from: try await fetch(request("PUT", "/v1/workspaces/\(try await ws())/layout", body: body)))
+        let req = request("PUT", "/v1/workspaces/\(try await ws())/layout", body: body)
+        let (data, response) = try await Wire.shared.data(for: req)
+        // core's 409 carries the newer layout in its error: {"error": {code, message, current}}
+        if (response as? HTTPURLResponse)?.statusCode == 409,
+           let error = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? [String: Any],
+           let current = error["current"], let raw = try? JSONSerialization.data(withJSONObject: current),
+           let newer = try? JSONDecoder().decode(PaneLayout.self, from: raw) {
+            return .newer(newer)
+        }
+        return .saved(try JSONDecoder().decode(PaneLayout.self, from: try checked(data, response)))
     }
 
     /// Whether agents may arrange your panes, and which may not (GET /v1/me/panes).
@@ -647,6 +662,11 @@ struct API {
     /// The response's body, once it's known to be a success.
     private func fetch(_ req: URLRequest) async throws -> Data {
         let (data, response) = try await Wire.shared.data(for: req)
+        return try checked(data, response)
+    }
+
+    /// A response's body, once it's known to be a success.
+    private func checked(_ data: Data, _ response: URLResponse) throws -> Data {
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         // the old server answers everything with the board's new address (see `mb serve --moved-to`)
         if let moved = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-MB-Moved-To"),

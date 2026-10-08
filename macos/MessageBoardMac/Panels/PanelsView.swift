@@ -289,7 +289,8 @@ private struct PanelBody: View {
             if let asset = panel.content?.asset { ArtifactPanel(asset: asset) }
         case .accounts?:
             // rota's own pane where a node runs it (P5), else the app's
-            PaneOrNative(slot: panel.id, request: .accounts(source: panel.content?.source)) {
+            PaneOrNative(slot: panel.id, request: .accounts(source: panel.content?.source),
+                         isGone: { [panels = nav.panels, id = panel.id] in panels.tree.panel(id) == nil }) {
                 AccountsPanel(source: panel.content?.source)
             }
         case .terminal?:
@@ -304,7 +305,8 @@ private struct PanelBody: View {
         case .github?:
             if let url = panel.content?.url.flatMap(URL.init(string:)) {
                 // the github extension's view pane where a node runs it (P5), else the app's own viewer
-                PaneOrNative(slot: panel.id, request: .gitHub(url)) { gitHubViewer }
+                PaneOrNative(slot: panel.id, request: .gitHub(url),
+                             isGone: { [panels = nav.panels, id = panel.id] in panels.tree.panel(id) == nil }) { gitHubViewer }
             }
         }
     }
