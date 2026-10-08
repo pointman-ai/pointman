@@ -16,16 +16,20 @@ node, the Python node retired) is shipwright's MB-283. This is the command line'
 
 ## The order
 
-1. **Switch the command first** (S1, pm-cli with shipwright). Because unported verbs pass through,
-   `pointman` can be the Rust build before every verb is native:
-   - the Python package's entry point becomes `pointman-py` on nodes (core's image keeps `pointman`), so
-     `uv tool install` stops writing `~/.local/bin/pointman`;
-   - `pointman upgrade` (node_update) links `~/.local/bin/pointman` to `pointman-node`;
-   - `cli::python` finds `pointman-py` (beside it, then the uv tool's own bin, then PATH);
-   - the people's own Claude Code entries that run `pointman mcp` then reach the node's socket through
-     the Rust relay, which needs the Rust node running on that machine (it is, everywhere).
-2. **Port the verbs** (P1–P4, in parallel, below). Each one moves from passthrough to native when it's
-   done, with nothing else changing for the person.
+1. **Port the verbs** (P1–P4, in parallel, below). Each one moves from passthrough to native when it's
+   done, tried as `pointman-node <verb>`.
+2. **Then switch the command** (S1, MB-329, pm-cli with shipwright), once the parts are in. Before then
+   the Rust `--help` lists only what's native, and its `node restart` restarts only the Python node (P2
+   fixes that). So switching first would show a thinner `pointman` for a while. S1 is ready on the branch
+   `pmcli/s1-switch`:
+   - the Python package also installs its CLI as `pointman-py` (core's image keeps `pointman`);
+   - `pointman upgrade` (node_update.link_rust_cli) links `~/.local/bin/pointman` to `pointman-node` where
+     core's Rust build is installed, over the link uv writes, and says so once;
+   - `cli::python` finds `pointman-py` (beside it, then on PATH), then the uv tool's own `pointman`;
+   - the Python node, and everything it writes for other programs (MCP entries, launchd jobs, the systemd
+     unit), uses the uv tool's own path (`agent/cli_path.py`), so none of that changes;
+   - people's own Claude Code entries that run `pointman mcp` then reach the node's socket through the Rust
+     relay, which needs the Rust node running on that machine. It is, everywhere.
 3. **Retire the passthrough** once nothing on a node calls it, and MB-283 has retired the Python node.
    `projects check` (offline, on cairn's Python parser) is decided then: port it, or check through core.
 
