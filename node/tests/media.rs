@@ -69,7 +69,8 @@ got = [nx.publish(o, outs, spec["req"], spec["result"], work) for o in outs if o
 print(json.dumps([g for g in got if g]))
 "#;
 
-fn manifest(dailies: &Path) -> String {
+/// The stand-in's manifest, with `folder` its one folder.
+fn manifest(folder: &Path) -> String {
     format!(
         r#"
 [extension]
@@ -93,7 +94,7 @@ title = "Make"
 params = {{ type = "object" }}
 outputs = ["page", "image", "video", "sequence"]
 "#,
-        dailies.display()
+        folder.display()
     )
 }
 
@@ -210,10 +211,11 @@ fn make(dir: &Scratch) -> Made {
     Made { dailies, video, image, frames: own.join("frames"), page, still, model, model_poster, text }
 }
 
-fn setup(dir: &Scratch, dailies: &Path) {
+/// The extension installed with `folder` as its folder, and the node's dailies at `dailies`.
+fn setup(dir: &Scratch, dailies: &Path, folder: &Path) {
     let root = dir.path("ext/opendesign/0.1.0");
     std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(root.join("extension.toml"), manifest(dailies)).unwrap();
+    std::fs::write(root.join("extension.toml"), manifest(folder)).unwrap();
     std::fs::write(root.join("studio.py"), SCRIPT).unwrap();
     std::fs::write(
         dir.path("agent.toml"),
@@ -326,7 +328,7 @@ async fn extensions_outputs_get_the_python_nodes_builds() {
     }
     let dir = Scratch::new("media");
     let made = make(&dir);
-    setup(&dir, &made.dailies);
+    setup(&dir, &made.dailies, &made.dailies);
     let opts = Opts::default();
     let blobs = opts.blobs.clone();
     let mut core = Mock::start(opts).await;
@@ -511,7 +513,7 @@ async fn without_ffmpeg_a_job_says_why_it_couldnt_publish() {
     }
     let dir = Scratch::new("noff");
     let made = make(&dir);
-    setup(&dir, &made.dailies);
+    setup(&dir, &made.dailies, &made.dailies);
     let mut core = Mock::start(Opts::default()).await;
     // a PATH without ffmpeg (the stand-in's Python is named in full)
     let bare = dir.path("bin");
@@ -530,7 +532,7 @@ async fn an_output_outside_the_extensions_folders_isnt_built() {
     let dir = Scratch::new("outside");
     let dailies = dir.path("dailies");
     std::fs::create_dir_all(&dailies).unwrap();
-    setup(&dir, &dailies);
+    setup(&dir, &dailies, &dailies);
     let elsewhere = dir.path("elsewhere.png");
     std::fs::write(&elsewhere, b"not for the board").unwrap();
     let mut core = Mock::start(Opts::default()).await;
@@ -540,4 +542,26 @@ async fn an_output_outside_the_extensions_folders_isnt_built() {
     assert_eq!(end["body"]["status"], "failed", "{end}");
     assert!(end["body"]["message"].as_str().unwrap().contains("isn't in a folder the extension may publish from"));
     assert!(publishes(&core, 801).is_empty());
+}
+
+#[tokio::test]
+async fn an_output_in_the_dailies_publishes_as_the_dailies_place_it() {
+    // the dailies aren't among the extension's folders, but the node gives it them to write in (a
+    // render beside its .blend), so what it makes there is published, placed as the dailies place it
+    let dir = Scratch::new("indailies");
+    let (dailies, own) = (dir.path("dailies"), dir.path("own"));
+    std::fs::create_dir_all(dailies.join("ep2/renders")).unwrap();
+    std::fs::create_dir_all(&own).unwrap();
+    setup(&dir, &dailies, &own);
+    let notes = dailies.join("ep2/renders/notes.txt");
+    std::fs::write(&notes, "frame 12 needs another pass\n").unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let node = start(&dir, &core, None);
+    let ctl = running(&mut core, &node).await;
+    let end = job(&mut core, &ctl, &node, 901, json!({"outputs": [{"path": notes, "kind": "text"}]})).await;
+    assert_eq!(end["body"]["status"], "done", "{end}\n{}", node.log_text());
+    let p = publishes(&core, 901);
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert_eq!(p[0]["asset"], json!({"path": "ep2/renders/notes.txt", "title": "notes.txt", "kind": "other"}));
+    assert_eq!(p[0]["project"], json!({"slug": "ep2", "name": "ep2"}));
 }

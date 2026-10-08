@@ -885,10 +885,12 @@ impl Extensions {
         let Some(files) = self.files.lock().unwrap().clone() else {
             anyhow::bail!("this node can't publish files yet");
         };
-        // what it may publish itself (files.publish), and where the dailies are
+        // what it may write (its folders, its state and the dailies, as make() gives it), and where
+        // the dailies are
         let mut roots: Vec<PathBuf> = host.manifest.permissions.folders.iter().map(|f| expand(f)).collect();
         roots.push(host.state_dir.clone());
         let dailies = self.agent_toml().get("root").and_then(|r| r.as_str()).map(expand);
+        roots.extend(dailies.clone());
         outputs::publish(files.as_ref(), cmd, done, roots, dailies, &self.opts.node).await
     }
 

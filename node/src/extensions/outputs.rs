@@ -27,7 +27,7 @@ pub struct Placed {
 
 /// Each main output of a finished command built, uploaded and published; the first one published
 /// is the job's result (None when none could be). Every output must be in one of
-/// `roots` (the extension's own folders), or nothing of it is built. `dailies` is agent.toml's `root`:
+/// `roots` (the extension's own folders and the dailies), or nothing of it is built. `dailies` is agent.toml's `root`:
 /// an output under it is placed as the dailies would place it.
 pub async fn publish(
     files: &dyn Files,
