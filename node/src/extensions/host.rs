@@ -87,13 +87,25 @@ pub struct Finished {
     pub result: Value,
 }
 
-/// What an open pane hears from its extension: its notifications in order, then the process
-/// stopping, if it does.
+/// What an open pane hears from its extension: its notifications and the answer to its `pane.open`
+/// in the order it sent them, then the process stopping, if it does.
 #[derive(Debug)]
 pub enum PaneNote {
     /// `pane.set`, `pane.patch`, `pane.title` or `pane.closed`, and its params
     Note(String, Value),
+    /// The answer to a request asked with [`Host::ask_pane`]
+    Answer(Result<Value, HostError>),
     Stopped(String),
+}
+
+/// What a pane holds of its extension's notifications, at most. Past that the extension's output isn't
+/// read until the pane takes one, so a flood waits in the extension (shipwright, 5179 [5294]).
+pub const PANE_NOTES: usize = 16;
+
+/// Who waits for a request's answer: a task ([`Host::answer`]), or a pane ([`Host::ask_pane`]).
+enum Waiter {
+    Task(oneshot::Sender<Result<Value, HostError>>),
+    Pane(String),
 }
 
 /// A request sent and not yet answered ([`Host::ask`]).
@@ -116,9 +128,9 @@ struct Inner {
     error: Option<String>,
     events: Map<String, Value>,
     tx: Option<mpsc::UnboundedSender<String>>,
-    pending: HashMap<u64, oneshot::Sender<Result<Value, HostError>>>,
+    pending: HashMap<u64, Waiter>,
     runs: HashMap<String, mpsc::UnboundedSender<RunMsg>>,
-    panes: HashMap<String, mpsc::UnboundedSender<PaneNote>>,
+    panes: HashMap<String, mpsc::Sender<PaneNote>>,
     pid: Option<u32>,
 }
 
@@ -357,7 +369,10 @@ impl Host {
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                me.read(&line);
+                // a pane's, waited for while the pane is behind: nothing more is read until it's taken
+                if let Some((pane, note)) = me.read(&line) {
+                    let _ = pane.send(note).await;
+                }
             }
         });
         let init = json!({
@@ -422,25 +437,48 @@ impl Host {
     /// A request sent now, its answer waited for later ([`Host::answer`]): requests asked one after
     /// another reach the extension in that order (a pane's inputs).
     pub fn ask(&self, method: &str, params: Value) -> Result<Asked, HostError> {
-        let id = self.ids.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
-        self.inner.lock().unwrap().pending.insert(id, tx);
-        if let Err(e) = self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})) {
-            self.inner.lock().unwrap().pending.remove(&id);
-            return Err(e);
-        }
+        let id = self.ask_for(Waiter::Task(tx), method, params)?;
         Ok(Asked { id, method: method.to_string(), rx })
     }
 
+    /// A request whose answer comes to the pane's watcher ([`Host::watch_pane`]) as [`PaneNote::Answer`],
+    /// in order with its notifications: what the extension sent before answering is older than the
+    /// answer. [`Host::forget`] it once nothing waits for it.
+    pub fn ask_pane(&self, pane: &str, method: &str, params: Value) -> Result<u64, HostError> {
+        self.ask_for(Waiter::Pane(pane.to_string()), method, params)
+    }
+
+    fn ask_for(&self, waiter: Waiter, method: &str, params: Value) -> Result<u64, HostError> {
+        let id = self.ids.fetch_add(1, Ordering::Relaxed);
+        self.inner.lock().unwrap().pending.insert(id, waiter);
+        if let Err(e) = self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})) {
+            self.forget(id);
+            return Err(e);
+        }
+        Ok(id)
+    }
+
+    /// Nothing waits for this request's answer any more: dropped when it comes.
+    pub fn forget(&self, id: u64) {
+        self.inner.lock().unwrap().pending.remove(&id);
+    }
+
+    /// The answer to [`Host::ask`]. Forgotten when this stops waiting, timed out or dropped (a pane
+    /// closed while an input waited).
     pub async fn answer(&self, asked: Asked, timeout: Duration) -> Result<Value, HostError> {
         let Asked { id, method, rx } = asked;
+        struct Forget<'a>(&'a Host, u64);
+        impl Drop for Forget<'_> {
+            fn drop(&mut self) {
+                self.0.forget(self.1);
+            }
+        }
+        let _forget = Forget(self, id);
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(answer)) => answer,
             Ok(Err(_)) => Err(HostError::retry(format!("{} stopped before answering {method}", self.id))),
-            Err(_) => {
-                self.inner.lock().unwrap().pending.remove(&id);
-                Err(HostError::retry(format!("{} didn't answer {method} in {} s", self.id, timeout.as_secs())))
-            }
+            Err(_) => Err(HostError::retry(format!("{} didn't answer {method} in {} s", self.id, timeout.as_secs()))),
         }
     }
 
@@ -451,8 +489,8 @@ impl Host {
 
     /// From now on the pane's notifications come here, in order, and [`PaneNote::Stopped`] if the
     /// process stops. Watched before `pane.open` is asked, so nothing it sends while opening is lost.
-    pub fn watch_pane(&self, pane: &str) -> mpsc::UnboundedReceiver<PaneNote> {
-        let (tx, rx) = mpsc::unbounded_channel();
+    pub fn watch_pane(&self, pane: &str) -> mpsc::Receiver<PaneNote> {
+        let (tx, rx) = mpsc::channel(PANE_NOTES);
         self.inner.lock().unwrap().panes.insert(pane.to_string(), tx);
         rx
     }
@@ -461,24 +499,34 @@ impl Host {
         self.inner.lock().unwrap().panes.remove(pane);
     }
 
-    fn read(self: &Arc<Self>, line: &str) {
+    /// One line from the extension. A pane's notification or answer comes back, for the reading task to
+    /// hand over: it waits while that pane is behind.
+    fn read(self: &Arc<Self>, line: &str) -> Option<(mpsc::Sender<PaneNote>, PaneNote)> {
         let Ok(mut msg) = serde_json::from_str::<Value>(line) else {
             warn!("extension {}: a line that isn't JSON on its stdout", self.id);
-            return;
+            return None;
         };
         let method = msg.get("method").and_then(Value::as_str).map(str::to_string);
         match (method, msg.get("id").cloned()) {
             (None, Some(id)) => {
                 // an answer to one of ours
-                let Some(id) = id.as_u64() else { return };
-                let Some(tx) = self.inner.lock().unwrap().pending.remove(&id) else { return };
+                let waiter = self.inner.lock().unwrap().pending.remove(&id.as_u64()?)?;
                 let answer = match msg.get("error") {
                     Some(e) => Err(HostError::new(
                         e.get("message").and_then(Value::as_str).unwrap_or("the extension failed").to_string(),
                     )),
-                    None => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
+                    // taken, not copied: a pane's open answer can be a megabyte
+                    None => Ok(msg.get_mut("result").map(Value::take).unwrap_or(Value::Null)),
                 };
-                let _ = tx.send(answer);
+                match waiter {
+                    Waiter::Task(tx) => {
+                        let _ = tx.send(answer);
+                    }
+                    Waiter::Pane(pane) => {
+                        let tx = self.inner.lock().unwrap().panes.get(&pane).cloned()?;
+                        return Some((tx, PaneNote::Answer(answer)));
+                    }
+                }
             }
             (Some(method), Some(id)) => {
                 // it asks the node something: answered off the reading task
@@ -495,48 +543,46 @@ impl Host {
             // taken, not copied: a pane's `set` can be a megabyte
             (Some(method), None) => {
                 let params = msg.get_mut("params").map(Value::take).filter(|p| !p.is_null());
-                self.notification(&method, params.unwrap_or_else(|| json!({})))
+                return self.notification(&method, params.unwrap_or_else(|| json!({})));
             }
             (None, None) => {}
         }
+        None
     }
 
-    fn notification(&self, method: &str, p: Value) {
+    fn notification(&self, method: &str, p: Value) -> Option<(mpsc::Sender<PaneNote>, PaneNote)> {
         if let Some(op) = method.strip_prefix("pane.") {
             if !matches!(op, "set" | "patch" | "title" | "closed") {
-                return;
+                return None;
             }
             let pane = p.get("pane").and_then(Value::as_str).unwrap_or_default();
             let tx = self.inner.lock().unwrap().panes.get(pane).cloned();
-            match tx {
-                Some(tx) => {
-                    let _ = tx.send(PaneNote::Note(method.to_string(), p));
-                }
-                None => debug!("extension {}: {method} for pane {pane:?}, which isn't open", self.id),
+            if tx.is_none() {
+                debug!("extension {}: {method} for pane {pane:?}, which isn't open", self.id);
             }
-            return;
+            return Some((tx?, PaneNote::Note(method.to_string(), p)));
         }
         if method == "event" {
             let name = p.get("name").and_then(Value::as_str).unwrap_or("");
             if !name.starts_with(&format!("{}.", self.id)) {
-                return;
+                return None;
             }
             let data = p.get("data").cloned().unwrap_or_else(|| json!({}));
             self.inner.lock().unwrap().events.insert(name.to_string(), data);
             if let Some(tx) = &self.on_event {
                 let _ = tx.send((self.id.clone(), name.to_string()));
             }
-            return;
+            return None;
         }
         let cid = match p.get("id") {
             Some(Value::String(s)) => s.clone(),
             Some(other) => other.to_string(),
-            None => return,
+            None => return None,
         };
         if method == "checkpoint" {
             // kept even if no one's waiting: the command resumes from it
             self.save_checkpoint(&cid, p.get("state").cloned().unwrap_or(Value::Null));
-            return;
+            return None;
         }
         let msg = match method {
             "progress" => RunMsg::Progress(
@@ -556,23 +602,28 @@ impl Host {
                 retry: p.get("retry").and_then(Value::as_bool).unwrap_or(false),
                 cancelled: p.get("cancelled").and_then(Value::as_bool).unwrap_or(false),
             }),
-            _ => return,
+            _ => return None,
         };
         if let Some(tx) = self.inner.lock().unwrap().runs.get(&cid) {
             let _ = tx.send(msg);
         }
+        None
     }
 
     fn fail_all(&self, error: HostError) {
         let mut i = self.inner.lock().unwrap();
-        for (_, tx) in i.pending.drain() {
-            let _ = tx.send(Err(error.clone()));
+        for (_, waiter) in i.pending.drain() {
+            // a pane's hears it below
+            if let Waiter::Task(tx) = waiter {
+                let _ = tx.send(Err(error.clone()));
+            }
         }
         for (_, tx) in i.runs.iter() {
             let _ = tx.send(RunMsg::Failed(error.clone()));
         }
+        // a pane whose notes are full hears it as its notes ending, once it's taken them
         for (_, tx) in i.panes.drain() {
-            let _ = tx.send(PaneNote::Stopped(error.message.clone()));
+            let _ = tx.try_send(PaneNote::Stopped(error.message.clone()));
         }
     }
 

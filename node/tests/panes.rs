@@ -41,7 +41,7 @@ opens = ["link"]
 "#;
 
 const SCRIPT: &str = r#"
-import json, os, sys
+import json, os, sys, time
 
 def send(o):
     sys.stdout.write(json.dumps(o) + "\n")
@@ -71,7 +71,16 @@ for line in sys.stdin:
                       {"type": "actions", "id": "plus", "buttons": [{"id": "plus", "title": "+"}]}]
             if t.get("bad"):
                 blocks.append({"type": "stat", "id": "broken"})
-            ok({"format": "blocks", "title": "Counter", "blocks": blocks})
+            if t.get("slow"):
+                time.sleep(t["slow"])
+            answer = {"format": t.get("format", "blocks"), "title": "Counter", "blocks": blocks}
+            if t.get("early"):
+                # older than the answer: dropped, but for a title the answer doesn't give
+                note("pane.set", pane=pid, blocks=[{"type": "text", "id": "old", "markdown": "old"}])
+                note("pane.patch", pane=pid, patch=[{"op": "add", "path": "/b/count/value", "value": 41}])
+                note("pane.title", pane=pid, title="Early")
+                del answer["title"]
+            ok(answer)
             note("pane.title", pane=pid, title="Counter from 0")   # sent while opening: it follows the answer
         elif p["open"] == "board":
             ok({"format": "board", "title": "Spark", "board": {
@@ -82,7 +91,8 @@ for line in sys.stdin:
         else:
             answer = {"format": "page", "title": "A page", "path": t.get("path", "pages/index.html")}
             if t.get("folder"):
-                answer["folder"] = state_dir if t["folder"] == "state" else t["folder"]
+                f = t["folder"]
+                answer["folder"] = state_dir + f[len("state"):] if f.startswith("state") else f
             ok(answer)
     elif meth == "pane.input":
         pid, ev = p["pane"], p["event"]
@@ -98,6 +108,11 @@ for line in sys.stdin:
             counts[pid] += 1
             note("pane.patch", pane=pid, patch=[{"op": "add", "path": "/b/count/value", "value": counts[pid]}])
             ok({})
+        elif block == "flood":
+            ok({})
+            for n in range(ev.get("value") or 200):
+                note("pane.set", pane=pid, blocks=[{"type": "text", "id": "t", "markdown": "%d %s" % (n, "x" * (900 << 10))}])
+            open(os.path.join(state_dir, "flooded.txt"), "w").write("done")
         elif block == "big":
             note("pane.set", pane=pid, blocks=[{"type": "text", "id": "t", "markdown": "x" * (1 << 20)}])
             ok({})
@@ -286,10 +301,10 @@ async fn a_blocks_pane_opens_takes_inputs_and_closes() {
     assert_eq!(again["blocks"][0]["value"], 1);
     assert_eq!(again["blocks"][1]["markdown"], "Looking at thr_9");
     assert_eq!(again["blocks"].as_array().unwrap().len(), 3);
+    // the first is logged; the next few seconds' are only counted (shipwright, 5179 [5294])
     let log = node.log_text();
     assert!(log.contains("demo's patch dropped: replace /b/missing/value: no block"), "{log}");
-    assert!(log.contains("demo's patch dropped: \"move\""), "{log}");
-    assert!(log.contains("demo's set dropped") && log.contains("over the"), "{log}");
+    assert!(!log.contains("demo's patch dropped: \"move\"") && !log.contains("demo's set dropped"), "{log}");
 
     // a block that doesn't check is left out of a set, and the rest goes
     input(&ctl, p, 5, tap("badblock"));
@@ -303,7 +318,7 @@ async fn a_blocks_pane_opens_takes_inputs_and_closes() {
     let done = done.unwrap_or_else(|| panic!("no report:\n{}", node.log_text()));
     assert_eq!(done["body"]["status"], "done", "{done}");
     assert!(done["body"]["message"].as_str().unwrap().ends_with("closed in the app"), "{done}");
-    assert_eq!(done["body"]["result"]["inputs"], 6);
+    assert_eq!((&done["body"]["result"]["inputs"], &done["body"]["result"]["dropped"]), (&json!(6), &json!(3)));
     assert!(closes(&dir, "pane_1 closed in the app").await);
     // an input for it now goes nowhere
     input(&ctl, p, 6, tap("plus"));
@@ -378,6 +393,129 @@ async fn opens_that_fail_say_why() {
         json!({"t": "pane_ctl", "id": "pane_7", "op": "opened", "format": "page", "title": "A page",
                "path": "pages/index.html"})
     );
+
+    // a page whose file is outside it, or hidden
+    for (job, pane, path) in
+        [(810, "pane_10", "../demo.py"), (811, "pane_11", "pages/../../x.html"), (812, "pane_12", ".env")]
+    {
+        open(&ctl, job, pane, "page", json!({"path": path}));
+        let closed = next(&mut core, &node, pane).await;
+        assert!(closed["reason"].as_str().unwrap().contains("a file under the pane, never .."), "{closed}");
+    }
+
+    // an answer in another format than its manifest says
+    open(&ctl, 813, "pane_13", "counter", json!({"format": "board"}));
+    let closed = next(&mut core, &node, "pane_13").await;
+    assert_eq!(closed["reason"], "demo opened it as board, and its manifest says blocks", "{closed}");
+    let failed = core.call(10.0, |f| f["path"] == "/v1/node/requests/813" && f["body"]["status"].is_string()).await;
+    assert_eq!(failed.unwrap()["body"]["status"], "failed");
+}
+
+/// What the extension sends before its open answer is older than the answer's content (shipwright,
+/// 5179 [5294]); inputs while it opens wait their turn.
+#[tokio::test]
+async fn opening_keeps_the_answers_content() {
+    let dir = Scratch::new("paneo");
+    let (mut core, node, ctl) = ready(&dir).await;
+    // a set, a patch and a title before the answer: only the title stands, as the answer gives none
+    open(&ctl, 840, "pane_40", "counter", json!({"early": true}));
+    let opened = next(&mut core, &node, "pane_40").await;
+    assert_eq!(opened["title"], "Early", "{opened}");
+    let set = next(&mut core, &node, "pane_40").await;
+    assert_eq!((set["op"].as_str(), set["seq"].as_u64()), (Some("set"), Some(0)), "{set}");
+    assert_eq!((&set["blocks"][0]["id"], &set["blocks"][0]["value"]), (&json!("count"), &json!(0)), "{set}");
+    assert_eq!(next(&mut core, &node, "pane_40").await["title"], "Counter from 0");
+    quiet(&mut core, "pane_40").await;
+
+    // an input while it opens: taken after the answer, its patch after the content
+    open(&ctl, 841, "pane_41", "counter", json!({"slow": 0.5}));
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    input(&ctl, "pane_41", 0, tap("plus"));
+    assert_eq!(next(&mut core, &node, "pane_41").await["op"], "opened");
+    assert_eq!(next(&mut core, &node, "pane_41").await["seq"], 0);
+    assert_eq!(next(&mut core, &node, "pane_41").await["op"], "title");
+    let patch = next(&mut core, &node, "pane_41").await;
+    assert_eq!((patch["seq"].as_u64(), &patch["patch"][0]["value"]), (Some(1), &json!(1)), "{patch}");
+}
+
+/// Closed while it opens, cancelled, and no more than MAX_OPEN at once.
+#[tokio::test]
+async fn panes_close_when_cancelled_or_closed_while_opening() {
+    let dir = Scratch::new("panec");
+    let (mut core, node, ctl) = ready(&dir).await;
+    // core's close while the extension's still opening it: never `opened`, and the extension hears it
+    open(&ctl, 850, "pane_50", "counter", json!({"slow": 1.0}));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    pane_ctl(&ctl, "pane_50", "close", json!({"reason": "closed in the app"}));
+    let done = core.call(10.0, |f| f["path"] == "/v1/node/requests/850" && f["body"]["status"].is_string()).await;
+    assert_eq!(done.unwrap()["body"]["status"], "done");
+    assert!(closes(&dir, "pane_50 closed in the app").await, "{}", node.log_text());
+    // its answer came after: it goes nowhere
+    quiet(&mut core, "pane_50").await;
+
+    // the job cancelled: the apps and the extension hear it
+    open(&ctl, 851, "pane_51", "counter", json!({}));
+    assert_eq!(next(&mut core, &node, "pane_51").await["op"], "opened");
+    ctl.send(Ctl::Send(json!({"t": "cancel", "id": 851}))).unwrap();
+    let closed = frame(&mut core, 10.0, |f| f["t"] == "pane_ctl" && f["id"] == "pane_51" && f["op"] == "closed").await;
+    assert_eq!(closed.unwrap_or_else(|| panic!("not closed:\n{}", node.log_text()))["reason"], "cancelled");
+    let done = core.call(10.0, |f| f["path"] == "/v1/node/requests/851" && f["body"]["status"].is_string()).await;
+    assert_eq!(done.unwrap()["body"]["status"], "cancelled");
+    assert!(closes(&dir, "pane_51 cancelled").await, "{}", node.log_text());
+
+    // 64 open at once, and no more
+    for n in 0..64 {
+        open(&ctl, 900 + n, &format!("pane_{}", 100 + n), "counter", json!({}));
+    }
+    let mut opened = 0;
+    while opened < 64 {
+        let f = frame(&mut core, 10.0, |f| f["t"] == "pane_ctl" && f["op"] == "opened").await;
+        f.unwrap_or_else(|| panic!("{opened} opened:\n{}", node.log_text()));
+        opened += 1;
+    }
+    open(&ctl, 999, "pane_999", "counter", json!({}));
+    let closed = next(&mut core, &node, "pane_999").await;
+    assert_eq!(closed["reason"], "this node has 64 panes open already: close one first", "{closed}");
+    // one closes: there's room again
+    pane_ctl(&ctl, "pane_100", "close", json!({}));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    open(&ctl, 998, "pane_998", "counter", json!({}));
+    assert_eq!(next(&mut core, &node, "pane_998").await["op"], "opened");
+}
+
+/// The node's memory, in KB.
+fn rss(node: &Node) -> u64 {
+    let out =
+        std::process::Command::new("ps").args(["-o", "rss=", "-p", &node.child.id().to_string()]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
+}
+
+/// An extension that floods a pane while core isn't reading: the node keeps the latest content, not
+/// every set (shipwright, 5179 [5294]: 900 KB sets every 10 ms grew it by GBs).
+#[tokio::test]
+async fn a_flood_while_core_is_behind_doesnt_pile_up() {
+    let dir = Scratch::new("panefl");
+    let (mut core, node, ctl) = ready(&dir).await;
+    open(&ctl, 860, "pane_60", "counter", json!({}));
+    assert_eq!(next(&mut core, &node, "pane_60").await["op"], "opened");
+    next(&mut core, &node, "pane_60").await;
+    next(&mut core, &node, "pane_60").await;
+    let before = rss(&node);
+    // 200 sets of 900 KB: 180 MB if each were queued
+    input(&ctl, "pane_60", 0, json!({"kind": "tap", "block": "flood", "value": 200}));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    ctl.send(Ctl::Silence).unwrap();
+    let flooded = dir.path("state/extensions/demo/flooded.txt");
+    for _ in 0..600 {
+        if flooded.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(flooded.exists(), "the flood didn't finish:\n{}", node.log_text());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let grew = rss(&node).saturating_sub(before);
+    assert!(grew < 64 << 10, "the node grew {} MB", grew >> 10);
 }
 
 #[tokio::test]
@@ -501,6 +639,7 @@ async fn a_page_serves_its_files_in_parts() {
     let root = dir.path("ext/demo/0.3.0");
     let big: Vec<u8> = (0..(2u32 << 20) + 7).map(|i| (i * 31 % 251) as u8).collect();
     std::fs::write(root.join("pages/big.bin"), &big).unwrap();
+    std::fs::write(root.join("pages/.env"), "TOKEN=x").unwrap();
     std::os::unix::fs::symlink(dir.path("agent.toml"), root.join("pages/out")).unwrap();
     std::fs::File::create(root.join("pages/huge.bin")).unwrap().set_len((64 << 20) + 1).unwrap();
     let p = "pane_20";
@@ -519,7 +658,7 @@ async fn a_page_serves_its_files_in_parts() {
     assert_eq!(base64::engine::general_purpose::STANDARD.decode(f["data"].as_str().unwrap()).unwrap(), b"<h1>Hi</h1>");
 
     // a big one in parts, each under the frame limit, that make the file again
-    get(2, "/pages/big.bin");
+    get(2, "pages/big.bin");
     let mut got = vec![];
     for part in 0..3u64 {
         let f = next(&mut core, &node, p).await;
@@ -539,6 +678,8 @@ async fn a_page_serves_its_files_in_parts() {
         (5, "pages/nope.html", 404),
         (6, "pages", 404),
         (7, "pages/huge.bin", 413),
+        (8, "/pages/index.html", 404),
+        (9, "pages/.env", 404),
     ] {
         get(req, path);
         let f = next(&mut core, &node, p).await;
@@ -546,13 +687,52 @@ async fn a_page_serves_its_files_in_parts() {
         assert_eq!((f["last"].as_bool(), f["data"].as_str()), (Some(true), Some("")));
     }
 
-    // a folder of its own (its state folder) is fine; one that isn't its own isn't
-    std::fs::write(dir.path("state/extensions/demo/live.html"), "live").unwrap();
-    open(&ctl, 821, "pane_21", "page", json!({"folder": "state", "path": "live.html"}));
+    // many at once: each comes whole, its parts in order, and the pane's seq counts every frame;
+    // inputs refused meanwhile take their turn in it
+    for req in 10..30 {
+        get(req, "pages/big.bin");
+    }
+    for seq in 0..5 {
+        input(&ctl, p, seq, tap("nothing"));
+    }
+    let (mut files, mut refused, mut seqs) = (std::collections::HashMap::<u64, Vec<u8>>::new(), 0, vec![]);
+    while files.values().filter(|f| f.len() == big.len()).count() < 20 || refused < 5 {
+        let f = next(&mut core, &node, p).await;
+        seqs.push(f["seq"].as_u64().unwrap());
+        if f["op"] == "refused" {
+            refused += 1;
+            continue;
+        }
+        let got = files.entry(f["req"].as_u64().unwrap()).or_default();
+        assert_eq!(f["part"].as_u64(), Some((got.len() / (704 << 10)) as u64), "{}", f["req"]);
+        got.extend(base64::engine::general_purpose::STANDARD.decode(f["data"].as_str().unwrap()).unwrap());
+    }
+    assert!(files.values().all(|f| *f == big));
+    assert!(seqs.windows(2).all(|w| w[1] == w[0] + 1), "{seqs:?}");
+
+    // a folder inside its state folder is fine; that folder itself (its log) or one that isn't its own isn't
+    std::fs::create_dir_all(dir.path("state/extensions/demo/pages")).unwrap();
+    std::fs::write(dir.path("state/extensions/demo/pages/live.html"), "live").unwrap();
+    open(&ctl, 821, "pane_21", "page", json!({"folder": "state/pages", "path": "live.html"}));
     assert_eq!(next(&mut core, &node, "pane_21").await["op"], "opened");
     pane_ctl(&ctl, "pane_21", "get", json!({"req": 1, "path": "live.html"}));
     assert_eq!(next(&mut core, &node, "pane_21").await["status"], 200);
-    open(&ctl, 822, "pane_22", "page", json!({"folder": "/etc"}));
-    let closed = next(&mut core, &node, "pane_22").await;
-    assert!(closed["reason"].as_str().unwrap().contains("isn't one of its own"), "{closed}");
+    for (job, pane, folder) in [(822, "pane_22", "/etc"), (823, "pane_23", "state")] {
+        open(&ctl, job, pane, "page", json!({"folder": folder, "path": "extension.log"}));
+        let closed = next(&mut core, &node, pane).await;
+        assert!(closed["reason"].as_str().unwrap().contains("isn't one of its own"), "{closed}");
+    }
+
+    // closed: a get goes nowhere
+    pane_ctl(&ctl, "pane_21", "close", json!({}));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    pane_ctl(&ctl, "pane_21", "get", json!({"req": 2, "path": "live.html"}));
+    quiet(&mut core, "pane_21").await;
+    // a blocks pane has no files
+    open(&ctl, 824, "pane_24", "counter", json!({}));
+    for _ in 0..3 {
+        next(&mut core, &node, "pane_24").await;
+    }
+    pane_ctl(&ctl, "pane_24", "get", json!({"req": 1, "path": "pages/index.html"}));
+    assert_eq!(next(&mut core, &node, "pane_24").await["status"], 404);
 }

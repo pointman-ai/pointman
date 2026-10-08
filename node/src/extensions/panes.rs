@@ -9,6 +9,10 @@
 //!   or none (RFC 6902's add, replace and remove; paths `/b/<block id>/…`, `/i/<item id>/…`, or from the
 //!   frame's own object, `/blocks/…` and `/board/…`), and the result checked. One that doesn't apply or
 //!   check is dropped whole. The kept content answers `resend`.
+//!   Ids are unique and blocks checked wherever `/b/<id>` can reach them (every block's `children`
+//!   and its `tabs`' `children`, whatever its type), and content nests at most [`MAX_JSON_DEPTH`] deep.
+//! - **Opening:** the extension's answer to `pane.open` comes in order with what it sends, so what came
+//!   before it, older than its content, is dropped (a title stands in for an answer without one).
 //! - **Inputs** become `pane.input` requests, sent in the order they came. An error answer is the apps'
 //!   `refused {input, reason}`. `context` and `close` become the `pane.context` and `pane.close`
 //!   notifications.
@@ -16,27 +20,34 @@
 //!   seq isn't above the last one taken is dropped.
 //! - **Fast** (James, 5179 [5216]): nothing on a frame's path touches the disk or waits on another
 //!   pane, and a patch goes out as soon as it has applied.
+//! - **Never piling up** (shipwright, 5179 [5294]): while more than [`BACKLOG`] waits to go to core, a
+//!   pane's sets and patches change only the content it keeps, and one `set` goes once there's room. A
+//!   pane holds a few of its extension's notifications; past that the node reads no more of the
+//!   extension's output until it's taken them. Dropped frames are logged once every few seconds.
 //! - **Pages** (shipwright, 5179 [5267], [5271]): the app asks for each file with `pane_ctl {op: "get",
 //!   path, req}`; the node answers with `pane {op: "file", req, path, status, type, part, last, data}`,
 //!   `data` base64 in parts of at most [`PART`] bytes. Only regular files under the pane's folder (the
-//!   `folder` its open answered, inside the extension's package, state folder or permitted folders;
-//!   the package when it gave none), symlinks resolved before that's checked; 404 for anything else,
-//!   413 for a file over [`MAX_FILE`]. Files are read off the frame path, and a big one waits while the
-//!   stream is backed up, so the pane's patches never queue behind it.
+//!   `folder` its open answered: in the extension's package, a folder its permissions list, relative
+//!   ones the package's, or a folder inside its state folder; the package when it gave none), symlinks
+//!   resolved before that's checked and none followed after, no part of the path starting with `.`;
+//!   404 for anything else, 413 for a file over [`MAX_FILE`]. Files are read off the frame path a part
+//!   at a time, [`SERVES`] at once, and wait while the stream is backed up (sooner than a pane's changes
+//!   do), so the pane's patches never queue behind them.
 //! - **Closing:** when either side says so, when the extension stops, or when the stream drops (core
 //!   closes the pane then too). The job lasts as long as the pane, as `terminal.open`'s does. Logs say
 //!   which pane and how many frames, never what's in them.
 
 use std::collections::{HashMap, HashSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use serde_json::{json, Map, Value};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, Notify, Semaphore};
 use tokio::time::Instant;
 use tracing::{debug, info, warn};
 
@@ -54,8 +65,17 @@ pub const MAX_OPEN: usize = 64;
 /// A page's file, at most; and the most of one a `file` frame carries (its base64 under the frame limit).
 pub const MAX_FILE: u64 = 64 << 20;
 pub const PART: usize = 704 << 10;
-/// While this much waits to go to core, a page's file waits to send its next part.
+/// While this much waits to go to core, a pane's changes are kept and not sent: one `set` goes once it's
+/// below (terminals' output waits at the same).
 const BACKLOG: usize = 4 << 20;
+/// A page's file waits to send its next part at this, lower, so a pane's changes always go first.
+const FILE_BACKLOG: usize = 1 << 20;
+/// A page's files read at once: each holds one part in memory, never the whole file.
+const SERVES: usize = 4;
+/// How often a pane whose changes wait looks for room on the stream.
+const FLUSH_EVERY: Duration = Duration::from_millis(20);
+/// A pane's dropped frames are logged at most this often.
+const WARN_EVERY: Duration = Duration::from_secs(5);
 /// How long an extension has to answer `pane.open`, and an input.
 const OPEN_WAIT: Duration = Duration::from_secs(30);
 const INPUT_WAIT: Duration = Duration::from_secs(60);
@@ -65,6 +85,8 @@ const START_WAIT: Duration = Duration::from_secs(10);
 const MAX_OPS: usize = 1000;
 /// Blocks inside blocks, at most.
 const MAX_DEPTH: usize = 32;
+/// How deep a pane's content nests as JSON, at most (core's MAX_DEPTH): `[]` is 1 deep.
+const MAX_JSON_DEPTH: usize = 64;
 const MAX_ID: usize = 128;
 /// A board's categories (projects.md): the apps' columns.
 const CATEGORIES: [&str; 7] = ["triage", "backlog", "todo", "active", "review", "done", "dropped"];
@@ -102,13 +124,14 @@ pub fn valid_pane_id(id: &str) -> bool {
     id.strip_prefix("pane_").is_some_and(|n| (1..=18).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// A page's file, under its pane: core's PAGE_PATH, and never `..`.
+/// A page's file, under its pane: core's PAGE_PATH, no leading `/` (core never forwards one), and no
+/// part that starts with `.` (`..`, `.env`) or is empty.
 pub fn valid_page_path(p: &str) -> bool {
     let ok_char = |c: char| c.is_ascii_alphanumeric() || "_./-".contains(c);
     (1..=256).contains(&p.len())
         && p.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
         && p.chars().all(ok_char)
-        && !p.split('/').any(|part| part == "..")
+        && p.split('/').all(|part| !part.is_empty() && !part.starts_with('.'))
 }
 
 // ------------------------------------------------------------------------------- blocks v2
@@ -248,28 +271,35 @@ fn block_fields(b: &Map<String, Value>) -> Result<(), String> {
     }
 }
 
-/// A block's lists of child blocks: a stack's children, each of a tab block's tabs'.
+/// A block's lists of child blocks, whatever its type: its `children`, and each of its `tabs`'
+/// `children`. The same tree `/b/<id>` searches ([`find_block`]), so ids are unique and blocks checked
+/// wherever a patch can reach them, in a block type the node doesn't know too (shipwright, 5179 [5294]).
 fn child_lists_mut(b: &mut Map<String, Value>) -> Vec<&mut Vec<Value>> {
-    match b.get("type").and_then(Value::as_str) {
-        Some("stack") => b.get_mut("children").and_then(Value::as_array_mut).into_iter().collect(),
-        Some("tabs") => b
-            .get_mut("tabs")
-            .and_then(Value::as_array_mut)
-            .map(|tabs| tabs.iter_mut().filter_map(|t| t.get_mut("children").and_then(Value::as_array_mut)).collect())
-            .unwrap_or_default(),
-        _ => vec![],
+    let mut lists = vec![];
+    for (k, v) in b.iter_mut() {
+        match (k.as_str(), v) {
+            ("children", Value::Array(children)) => lists.push(children),
+            ("tabs", Value::Array(tabs)) => {
+                lists.extend(tabs.iter_mut().filter_map(|t| t.get_mut("children").and_then(Value::as_array_mut)))
+            }
+            _ => {}
+        }
     }
+    lists
 }
 
-fn child_lists(b: &Map<String, Value>) -> Vec<&Vec<Value>> {
-    match b.get("type").and_then(Value::as_str) {
-        Some("stack") => b.get("children").and_then(Value::as_array).into_iter().collect(),
-        Some("tabs") => b
-            .get("tabs")
-            .and_then(Value::as_array)
-            .map(|tabs| tabs.iter().filter_map(|t| t.get("children").and_then(Value::as_array)).collect())
-            .unwrap_or_default(),
-        _ => vec![],
+fn child_lists(b: &Map<String, Value>) -> impl Iterator<Item = &Vec<Value>> {
+    let tabs = b.get("tabs").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let in_tabs = tabs.iter().filter_map(|t| t.get("children").and_then(Value::as_array));
+    b.get("children").and_then(Value::as_array).into_iter().chain(in_tabs)
+}
+
+/// Whether `v` nests deeper than `max` as JSON (`[]` and `{}` are 1 deep), looking no further down.
+fn deeper_than(v: &Value, max: usize) -> bool {
+    match v {
+        Value::Array(a) => max == 0 || a.iter().any(|x| deeper_than(x, max - 1)),
+        Value::Object(o) => max == 0 || o.values().any(|x| deeper_than(x, max - 1)),
+        _ => false,
     }
 }
 
@@ -371,6 +401,9 @@ fn board_frame(o: &Map<String, Value>) -> Result<(), String> {
 /// A `set`'s content as the node passes it on: what doesn't check left out, and why. Err when it
 /// can't be shown at all (not a list of blocks, not a board, too big).
 pub fn clean(format: Format, mut content: Value) -> Result<(Value, Vec<String>), String> {
+    if deeper_than(&content, MAX_JSON_DEPTH) {
+        return Err(format!("content nested more than {MAX_JSON_DEPTH} deep"));
+    }
     let mut problems = vec![];
     match format {
         Format::Blocks => {
@@ -409,6 +442,9 @@ pub fn clean(format: Format, mut content: Value) -> Result<(Value, Vec<String>),
 
 /// The first problem in content as it is, or none: what a patch's result must pass.
 pub fn check(format: Format, content: &Value) -> Result<(), String> {
+    if deeper_than(content, MAX_JSON_DEPTH) {
+        return Err(format!("content nested more than {MAX_JSON_DEPTH} deep"));
+    }
     match format {
         Format::Blocks => check_list(content.as_array().ok_or("blocks must be a list")?, &mut HashSet::new(), 0)?,
         Format::Board => {
@@ -637,11 +673,14 @@ pub fn apply(content: &mut Value, format: Format, ops: Vec<Value>) -> Result<(),
 
 // ------------------------------------------------------------------------------- one pane
 
-struct Out {
-    /// The content now, as the apps have it: blocks (a list) or a board. None for a page.
+/// A pane's content as its own task keeps it (no other task touches it): what the apps have, or will
+/// once the stream has room.
+#[derive(Default)]
+struct View {
+    /// Blocks (a list) or a board. None for a page, and until it's opened.
     content: Option<Value>,
-    /// The seq of the next `pane` frame.
-    next: u64,
+    /// Changed since the apps last had all of it: one `set` goes once the stream has room.
+    dirty: bool,
 }
 
 struct Live {
@@ -650,15 +689,22 @@ struct Live {
     open: String,
     format: Format,
     host: Arc<Host>,
-    /// Held while content changes and its frame is handed to the stream (never across I/O), so frames
-    /// leave in seq order and `resend` sends what the apps would have.
-    out: Mutex<Out>,
+    /// The seq of the next `pane` frame. Held only while a built frame is handed to the stream, so
+    /// frames leave in seq order.
+    next: Mutex<u64>,
+    /// The apps asked for all of it again: the pane's task sends it, woken by `wake`.
+    resend: AtomicBool,
+    wake: Notify,
     /// The last input seq taken from the apps.
     last_in: Mutex<Option<u64>>,
     closed: watch::Sender<bool>,
     reason: Mutex<Option<String>>,
     /// A page's folder, resolved: the only place its files come from.
     folder: OnceLock<PathBuf>,
+    /// A page's files being read now, at most [`SERVES`].
+    serving: Semaphore,
+    /// When a line about its dropped frames was last logged, and how many weren't since.
+    warned: Mutex<(Option<Instant>, u64)>,
     opened: Instant,
     inputs: AtomicU64,
     sent: AtomicU64,
@@ -671,42 +717,76 @@ pub struct Panes {
     open: Mutex<HashMap<String, Arc<Live>>>,
 }
 
-/// A page's folder: the one its extension named (absolute, or under its package), or its package. It
-/// has to be inside the package, the extension's state folder or a folder its permissions list.
+/// Forgets a request to the extension once nothing waits for its answer (a pane closed while opening).
+struct Forget<'a>(&'a Host, u64);
+
+impl Drop for Forget<'_> {
+    fn drop(&mut self) {
+        self.0.forget(self.1);
+    }
+}
+
+/// A page's folder: the one its extension named, or its package. It has to be inside the package, a
+/// folder its permissions list, or a folder inside its state folder (never that folder itself, where the
+/// node keeps its log and checkpoints). Relative names, the folder's and the permissions', are under
+/// the package, never the node's working folder (`/` under launchd; shipwright, 5179 [5296]).
 fn page_folder(host: &Host, named: Option<&str>) -> Result<PathBuf, String> {
-    let named = named.filter(|f| !f.is_empty()).map(|f| host.root.join(crate::config::expand(Path::new(f))));
-    let folder = named.unwrap_or_else(|| host.root.clone());
+    let in_package = |f: &str| host.root.join(crate::config::expand(Path::new(f)));
+    let folder = named.filter(|f| !f.is_empty()).map(in_package).unwrap_or_else(|| host.root.clone());
     let real = folder.canonicalize().ok().filter(|f| f.is_dir());
     let real = real.ok_or_else(|| format!("{}'s page folder {} isn't a folder", host.id, folder.display()))?;
-    let mut homes = vec![host.root.clone(), host.state_dir.clone()];
-    homes.extend(host.manifest.permissions.folders.iter().map(|f| crate::config::expand(Path::new(f))));
-    if homes.iter().filter_map(|h| h.canonicalize().ok()).any(|h| real.starts_with(h)) {
+    let mut homes = vec![host.root.clone()];
+    homes.extend(host.manifest.permissions.folders.iter().map(|f| in_package(f)));
+    let in_state = host.state_dir.canonicalize().is_ok_and(|s| real.starts_with(&s) && real != s);
+    if in_state || homes.iter().filter_map(|h| h.canonicalize().ok()).any(|h| real.starts_with(h)) {
         Ok(real)
     } else {
         Err(format!("{}'s page folder {} isn't one of its own", host.id, folder.display()))
     }
 }
 
-/// One of a page's files: its bytes and type, or the status to answer (404, 413).
-fn read_page_file(folder: &Path, path: &str) -> Result<(Vec<u8>, &'static str), u16> {
-    let rel = path.trim_start_matches('/');
-    if !valid_page_path(rel) {
-        return Err(404);
+/// One of a page's files, open: read a part at a time, and never past the size it had when opened.
+struct PageFile {
+    file: std::io::Take<std::fs::File>,
+    mime: &'static str,
+}
+
+impl PageFile {
+    /// The file, or the status to answer (404, 413).
+    fn open(folder: &Path, path: &str) -> Result<PageFile, u16> {
+        use std::os::unix::fs::OpenOptionsExt;
+        if !valid_page_path(path) {
+            return Err(404);
+        }
+        // symlinks resolved first, so none leads out of the folder
+        let real = folder.join(path).canonicalize().map_err(|_| 404u16)?;
+        if !real.starts_with(folder) {
+            return Err(404);
+        }
+        // the path checked, as it is now: a link put there since isn't followed, and a FIFO isn't waited on
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&real)
+            .map_err(|_| 404u16)?;
+        // what's checked is what's open
+        let meta = file.metadata().map_err(|_| 404u16)?;
+        if !meta.is_file() {
+            return Err(404);
+        }
+        if meta.len() > MAX_FILE {
+            return Err(413);
+        }
+        Ok(PageFile { file: file.take(meta.len()), mime: mime_of(&real) })
     }
-    // symlinks resolved first, so none leads out of the folder
-    let real = folder.join(rel).canonicalize().map_err(|_| 404u16)?;
-    if !real.starts_with(folder) {
-        return Err(404);
+
+    /// The next part, at most [`PART`] bytes, and whether it's the last: short when the file shrank.
+    fn next_part(&mut self) -> std::io::Result<(Vec<u8>, bool)> {
+        let mut part = Vec::with_capacity(PART.min(self.file.limit() as usize));
+        (&mut self.file).take(PART as u64).read_to_end(&mut part)?;
+        let last = part.len() < PART || self.file.limit() == 0;
+        Ok((part, last))
     }
-    let meta = std::fs::metadata(&real).map_err(|_| 404u16)?;
-    if !meta.is_file() {
-        return Err(404);
-    }
-    if meta.len() > MAX_FILE {
-        return Err(413);
-    }
-    let bytes = std::fs::read(&real).map_err(|_| 404u16)?;
-    Ok((bytes, mime_of(&real)))
 }
 
 /// A file's type from its extension, for the web view.
@@ -740,9 +820,27 @@ pub fn mime_of(path: &Path) -> &'static str {
     }
 }
 
-/// A `pane` frame around content already JSON.
-fn pane_frame(id: &str, seq: u64, op: &str, key: &str, raw: &str) -> String {
-    format!(r#"{{"t":"pane","id":{},"seq":{seq},"op":"{op}","{key}":{raw}}}"#, Value::from(id))
+/// A `pane` frame but its seq, which [`Panes::emit`] adds last as it's sent: `{"t":"pane","id":…,
+/// "op":…,"<key>":<value>,"seq":`. Built outside the pane's lock: a set can be a megabyte.
+fn frame(id: &str, op: &str, key: &str, value: &impl serde::Serialize) -> String {
+    let mut f = format!(r#"{{"t":"pane","id":{},"op":"{op}","{key}":"#, Value::from(id)).into_bytes();
+    serde_json::to_writer(&mut f, value).expect("JSON always encodes");
+    f.extend_from_slice(br#","seq":"#);
+    f.reserve(24);
+    String::from_utf8(f).expect("JSON is UTF-8")
+}
+
+/// The same for a frame of several fields (`refused`, `file`), given as an object.
+fn frame_of(id: &str, op: &str, fields: Value) -> String {
+    let mut f = json!({"t": "pane", "id": id, "op": op});
+    if let (Some(f), Value::Object(more)) = (f.as_object_mut(), fields) {
+        f.extend(more);
+    }
+    let mut f = f.to_string();
+    f.pop(); // its closing brace: the seq goes last
+    f.push_str(r#","seq":"#);
+    f.reserve(24);
+    f
 }
 
 fn short(s: &str, n: usize) -> String {
@@ -787,13 +885,20 @@ impl Panes {
         }
     }
 
-    /// A `pane` frame with the pane's next seq. `out` is the pane's, locked by the caller.
-    fn emit(&self, live: &Live, out: &mut Out, frame: impl FnOnce(u64) -> String) {
-        let seq = out.next;
-        out.next += 1;
-        if self.stream.send_frame(frame(seq)) {
+    /// Sends a frame from [`frame`] or [`frame_of`] as the pane's next seq.
+    fn emit(&self, live: &Live, mut frame: String) {
+        use std::fmt::Write;
+        let mut next = live.next.lock().unwrap();
+        let _ = write!(frame, "{}}}", *next);
+        *next += 1;
+        if self.stream.send_frame(frame) {
             live.sent.fetch_add(1, Ordering::Relaxed);
         }
+    }
+
+    /// Whether the stream has room for a pane's changes.
+    fn room(&self) -> bool {
+        self.stream.backlog() <= BACKLOG
     }
 
     /// Closes one: its job ends, the extension is told when `ext`, and the apps when `apps`.
@@ -820,94 +925,141 @@ impl Panes {
         );
     }
 
-    fn drop_one(&self, live: &Live, what: &str, why: &str) {
-        live.dropped.fetch_add(1, Ordering::Relaxed);
-        warn!("pane {}: {}'s {what} dropped: {why}", live.id, live.ext);
+    /// A line about what the extension sent, at most once every [`WARN_EVERY`] for each pane: the next
+    /// says how many weren't logged.
+    fn warn(&self, live: &Live, line: impl FnOnce() -> String) {
+        let quiet = {
+            let mut w = live.warned.lock().unwrap();
+            if w.0.is_some_and(|t| t.elapsed() < WARN_EVERY) {
+                w.1 += 1;
+                return;
+            }
+            w.0 = Some(Instant::now());
+            std::mem::take(&mut w.1)
+        };
+        match quiet {
+            0 => warn!("pane {}: {}", live.id, line()),
+            n => warn!("pane {}: {} ({n} more since, not logged)", live.id, line()),
+        }
     }
 
-    /// All of its content, checked, kept and sent.
-    fn set(&self, live: &Live, content: Value) {
+    fn drop_one(&self, live: &Live, what: &str, why: &str) {
+        live.dropped.fetch_add(1, Ordering::Relaxed);
+        self.warn(live, || format!("{}'s {what} dropped: {why}", live.ext));
+    }
+
+    fn left_out(&self, live: &Live, problems: &[String]) {
+        if let Some(first) = problems.first() {
+            let more = match problems.len() - 1 {
+                0 => String::new(),
+                n => format!(" (and {n} more)"),
+            };
+            self.warn(live, || format!("{} sent {first}; left out{more}", live.ext));
+        }
+    }
+
+    /// All of its content: checked, kept, and sent as soon as the stream has room.
+    fn set(&self, live: &Live, view: &mut View, content: Value) {
         let (content, problems) = match clean(live.format, content) {
             Ok(c) => c,
             Err(why) => return self.drop_one(live, "set", &why),
         };
-        for p in problems.iter().take(5) {
-            warn!("pane {}: {} sent {p}; left out", live.id, live.ext);
-        }
-        let raw = serde_json::to_string(&content).expect("JSON always encodes");
-        let key = live.format.as_str();
-        let mut out = live.out.lock().unwrap();
-        out.content = Some(content);
-        self.emit(live, &mut out, |seq| pane_frame(&live.id, seq, "set", key, &raw));
+        self.left_out(live, &problems);
+        view.content = Some(content);
+        view.dirty = true;
+        self.flush(live, view);
     }
 
-    /// A patch, applied to the kept content and sent as it came, or dropped whole.
-    fn patch(&self, live: &Live, ops: Value) {
+    /// A patch, applied to the kept content or dropped whole. It goes as it came while the apps have
+    /// the rest and the stream has room; else the pane sends all of it as one `set` once there's room,
+    /// so an extension's flood never piles up on the stream (shipwright, 5179 [5294]).
+    fn patch(&self, live: &Live, view: &mut View, ops: Value) {
         let Value::Array(ops) = ops else { return self.drop_one(live, "patch", "it isn't a list") };
-        let raw = serde_json::to_string(&ops).expect("JSON always encodes");
-        if raw.len() > MAX_CONTENT {
-            return self.drop_one(live, "patch", "over the stream's frame limit");
-        }
-        let mut out = live.out.lock().unwrap();
-        let Some(content) = out.content.as_mut() else {
-            drop(out);
+        let Some(content) = view.content.as_mut() else {
             return self.drop_one(live, "patch", "there's no content to patch");
         };
+        let now = (!view.dirty && self.room()).then(|| frame(&live.id, "patch", "patch", &ops));
         if let Err(why) = apply(content, live.format, ops) {
-            drop(out);
             return self.drop_one(live, "patch", &why);
         }
-        self.emit(live, &mut out, |seq| pane_frame(&live.id, seq, "patch", "patch", &raw));
+        match now {
+            Some(f) if f.len() + 24 <= MAX_FRAME => self.emit(live, f),
+            _ => view.dirty = true,
+        }
     }
 
-    fn resend(&self, live: &Live) {
-        let mut out = live.out.lock().unwrap();
-        let Some(content) = &out.content else { return };
-        let raw = serde_json::to_string(content).expect("JSON always encodes");
-        let key = live.format.as_str();
-        self.emit(live, &mut out, |seq| pane_frame(&live.id, seq, "set", key, &raw));
+    /// All of the kept content as one `set`, when it changed since the apps had all of it (or they
+    /// asked for it again) and the stream has room.
+    fn flush(&self, live: &Live, view: &mut View) {
+        if live.resend.swap(false, Ordering::Relaxed) {
+            view.dirty = true;
+        }
+        if !view.dirty || !self.room() {
+            return;
+        }
+        view.dirty = false;
+        if let Some(content) = &view.content {
+            self.emit(live, frame(&live.id, "set", live.format.as_str(), content));
+        }
     }
 
-    /// A page's file for the app's `get`, read off the frame path and sent in parts.
+    /// A page's file for the app's `get`, read off the frame path a part at a time, a few files at once.
+    /// Each part waits while the stream is backed up, sooner than a pane's changes do, so the pane's
+    /// patches never queue behind it.
     fn serve(self: &Arc<Self>, live: Arc<Live>, req: u64, path: String) {
         let me = self.clone();
         tokio::spawn(async move {
-            let got = match live.folder.get().cloned() {
+            let mut closed = live.closed.subscribe();
+            let _turn = tokio::select! {
+                turn = live.serving.acquire() => turn,
+                _ = closed.wait_for(|c| *c) => return,
+            };
+            let opened = match live.folder.get().cloned() {
                 None => Err(404),
                 Some(folder) => {
                     let rel = path.clone();
-                    tokio::task::spawn_blocking(move || read_page_file(&folder, &rel)).await.unwrap_or(Err(500))
+                    tokio::task::spawn_blocking(move || PageFile::open(&folder, &rel)).await.unwrap_or(Err(500))
                 }
             };
-            let (bytes, mime) = match got {
+            let mut file = match opened {
                 Ok(file) => file,
                 Err(status) => {
                     debug!("pane {}: get {path:?}: {status}", live.id);
-                    let mut out = live.out.lock().unwrap();
-                    return me.emit(&live, &mut out, |seq| {
-                        json!({"t": "pane", "id": live.id, "seq": seq, "op": "file", "req": req, "path": path,
-                               "status": status, "type": "text/plain; charset=utf-8", "part": 0, "last": true,
-                               "data": ""})
-                        .to_string()
-                    });
+                    let fields = json!({"req": req, "path": path, "status": status,
+                                        "type": "text/plain; charset=utf-8", "part": 0, "last": true, "data": ""});
+                    return me.emit(&live, frame_of(&live.id, "file", fields));
                 }
             };
-            let parts = bytes.len().div_ceil(PART).max(1);
-            for part in 0..parts {
-                // a big file waits for the stream, so the pane's patches don't queue behind it
-                while me.stream.backlog() > BACKLOG && !*live.closed.borrow() {
+            for part in 0u64.. {
+                while me.stream.backlog() > FILE_BACKLOG && !*closed.borrow() {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
-                if *live.closed.borrow() {
+                if *closed.borrow() {
                     return;
                 }
-                let data = B64.encode(&bytes[(part * PART).min(bytes.len())..((part + 1) * PART).min(bytes.len())]);
-                let mut out = live.out.lock().unwrap();
-                me.emit(&live, &mut out, |seq| {
-                    json!({"t": "pane", "id": live.id, "seq": seq, "op": "file", "req": req, "path": path,
-                           "status": 200, "type": mime, "part": part, "last": part + 1 == parts, "data": data})
-                    .to_string()
+                let (id, p) = (live.id.clone(), path.clone());
+                let read = tokio::task::spawn_blocking(move || {
+                    let built = file.next_part().map(|(data, last)| {
+                        let mut fields = json!({"req": req, "path": p, "status": 200, "type": file.mime,
+                                                "part": part, "last": last});
+                        fields["data"] = Value::String(B64.encode(&data));
+                        (frame_of(&id, "file", fields), last)
+                    });
+                    (file, built)
                 });
+                let Ok((back, built)) = read.await else { return };
+                file = back;
+                // a file that can't be read on: what came of it, and the end
+                let (frame, last) = built.unwrap_or_else(|e| {
+                    debug!("pane {}: get {path:?}: {e}", live.id);
+                    let fields = json!({"req": req, "path": path, "status": 200, "type": file.mime,
+                                        "part": part, "last": true, "data": ""});
+                    (frame_of(&live.id, "file", fields), true)
+                });
+                me.emit(&live, frame);
+                if last {
+                    return;
+                }
             }
         });
     }
@@ -916,30 +1068,25 @@ impl Panes {
         if *live.closed.borrow() {
             return;
         }
-        let reason = short(reason, 200);
-        let mut out = live.out.lock().unwrap();
-        self.emit(live, &mut out, |seq| {
-            json!({"t": "pane", "id": live.id, "seq": seq, "op": "refused", "input": input, "reason": reason})
-                .to_string()
-        });
+        self.emit(live, frame_of(&live.id, "refused", json!({"input": input, "reason": short(reason, 200)})));
     }
 
     /// One notification from the extension, in the order it sent them.
-    fn note(&self, live: &Live, method: &str, mut p: Value) {
+    fn note(&self, live: &Live, view: &mut View, method: &str, mut p: Value) {
         let mut take = |k: &str| p.get_mut(k).map(Value::take).unwrap_or(Value::Null);
         match method {
             "pane.set" if live.format != Format::Page => {
                 let content = take(live.format.as_str());
-                self.set(live, content)
+                self.set(live, view, content)
             }
             "pane.patch" if live.format != Format::Page => {
                 let ops = take("patch");
-                self.patch(live, ops)
+                self.patch(live, view, ops)
             }
-            "pane.title" => {
-                let title = take("title");
-                self.ctl(&live.id, "title", json!({"title": short(title.as_str().unwrap_or_default(), 200)}));
-            }
+            "pane.title" => match take("title") {
+                Value::String(title) => self.ctl(&live.id, "title", json!({"title": short(&title, 200)})),
+                _ => self.drop_one(live, "title", "it isn't text"),
+            },
             "pane.closed" => {
                 let reason = take("reason");
                 let reason = reason.as_str().filter(|r| !r.is_empty()).unwrap_or("closed");
@@ -971,14 +1118,21 @@ impl Panes {
             }
             live.inputs.fetch_add(1, Ordering::Relaxed);
             let event = f["event"].take();
-            // asked now, in the order inputs came; answered whenever the extension does
+            // asked now, in the order inputs came; answered whenever the extension does, or not at all
+            // once the pane's closed
             match live.host.ask("pane.input", json!({"pane": id, "seq": seq, "event": event})) {
                 Err(e) => self.refused(&live, seq, &e.message),
                 Ok(asked) => {
                     let me = self.clone();
                     tokio::spawn(async move {
-                        if let Err(e) = live.host.answer(asked, INPUT_WAIT).await {
-                            me.refused(&live, seq, &e.message);
+                        let mut closed = live.closed.subscribe();
+                        tokio::select! {
+                            answer = live.host.answer(asked, INPUT_WAIT) => {
+                                if let Err(e) = answer {
+                                    me.refused(&live, seq, &e.message);
+                                }
+                            }
+                            _ = closed.wait_for(|c| *c) => {}
                         }
                     });
                 }
@@ -990,7 +1144,11 @@ impl Panes {
                 let context = f["context"].take();
                 let _ = live.host.notify("pane.context", json!({"pane": id, "context": context}));
             }
-            "resend" => self.resend(&live),
+            // a megabyte to encode: the pane's own task sends it, not this one, which takes every pane's frames
+            "resend" => {
+                live.resend.store(true, Ordering::Relaxed);
+                live.wake.notify_one();
+            }
             "get" => {
                 let (Some(req), Some(path)) = (f["req"].as_u64(), f["path"].as_str()) else {
                     debug!("pane {id}: a get without req or path");
@@ -1028,8 +1186,9 @@ impl Panes {
         }
         let _guard = CloseOnDrop(self, &id);
         let mut closed = live.closed.subscribe();
+        let mut view = View::default();
         let opened = tokio::select! {
-            r = self.open_one(&live, cmd) => r,
+            r = self.open_one(&live, cmd, &mut notes, &mut view) => r,
             _ = closed.wait_for(|c| *c) => Ok(()),
         };
         if let Err(why) = opened {
@@ -1042,12 +1201,16 @@ impl Panes {
                 biased;
                 _ = closed.wait_for(|c| *c) => break,
                 note = notes.recv() => match note {
-                    Some(PaneNote::Note(method, p)) => self.note(&live, &method, p),
+                    Some(PaneNote::Note(method, p)) => self.note(&live, &mut view, &method, p),
                     // why names the extension: "github stopped: exited with …"
                     Some(PaneNote::Stopped(why)) => self.close(&id, &why, true, false),
+                    Some(PaneNote::Answer(_)) => {}
                     None => self.close(&id, &format!("{} stopped", live.ext), true, false),
-                }
+                },
+                _ = live.wake.notified() => {}
+                _ = tokio::time::sleep(FLUSH_EVERY), if view.dirty => {}
             }
+            self.flush(&live, &mut view);
         }
         let reason = live.reason.lock().unwrap().clone().unwrap_or_else(|| "closed".into());
         let seconds = live.opened.elapsed().as_secs();
@@ -1069,7 +1232,7 @@ impl Panes {
         &self,
         host: Option<Arc<Host>>,
         cmd: &Command,
-    ) -> Result<(Arc<Live>, mpsc::UnboundedReceiver<PaneNote>), String> {
+    ) -> Result<(Arc<Live>, mpsc::Receiver<PaneNote>), String> {
         if let Some(m) = cmd.machine.as_deref().filter(|m| *m != self.machine) {
             return Err(format!("this pane is for machine {m}; this node is on {}", self.machine));
         }
@@ -1098,11 +1261,15 @@ impl Panes {
             open: open.to_string(),
             format,
             host,
-            out: Mutex::new(Out { content: None, next: 0 }),
+            next: Mutex::new(0),
+            resend: AtomicBool::new(false),
+            wake: Notify::new(),
             last_in: Mutex::new(None),
             closed: watch::channel(false).0,
             reason: Mutex::new(None),
             folder: OnceLock::new(),
+            serving: Semaphore::new(SERVES),
+            warned: Mutex::new((None, 0)),
             opened: Instant::now(),
             inputs: AtomicU64::new(0),
             sent: AtomicU64::new(0),
@@ -1112,8 +1279,17 @@ impl Panes {
         Ok((live, notes))
     }
 
-    /// Asks the extension for it, then says `opened` and sends its first content.
-    async fn open_one(&self, live: &Live, cmd: &Command) -> Result<(), String> {
+    /// Asks the extension for it, then says `opened` and sends its first content. Its answer comes in
+    /// order with what it sends, and what came first is older than the answer's content (shipwright,
+    /// 5179 [5294]): a set or patch then is dropped, a title stands in for an answer without one, and
+    /// its closing it stands.
+    async fn open_one(
+        &self,
+        live: &Live,
+        cmd: &Command,
+        notes: &mut mpsc::Receiver<PaneNote>,
+        view: &mut View,
+    ) -> Result<(), String> {
         let host = &live.host;
         if !host.wait_ready(START_WAIT).await {
             return Err(format!("{} isn't running: {}", live.ext, host.error().unwrap_or_else(|| "starting".into())));
@@ -1121,15 +1297,41 @@ impl Panes {
         let p = &cmd.params;
         let ask = json!({"pane": live.id, "open": live.open, "target": p["target"], "context": p["context"],
                          "viewer": p["viewer"]});
-        let asked = host.ask("pane.open", ask).map_err(|e| e.message)?;
-        let mut answer = host.answer(asked, OPEN_WAIT).await.map_err(|e| e.message)?;
+        let asked = host.ask_pane(&live.id, "pane.open", ask).map_err(|e| e.message)?;
+        let _forget = Forget(host, asked);
+        let mut early_title = None;
+        let answered = async {
+            loop {
+                match notes.recv().await {
+                    Some(PaneNote::Answer(answer)) => return answer.map_err(|e| e.message),
+                    Some(PaneNote::Note(method, mut p)) => match method.as_str() {
+                        "pane.title" => early_title = p.get_mut("title").map(Value::take),
+                        "pane.closed" => {
+                            return Err(p["reason"].as_str().filter(|r| !r.is_empty()).unwrap_or("closed").to_string())
+                        }
+                        _ => debug!(
+                            "pane {}: {}'s {method} came before its open answer, which replaces it",
+                            live.id, live.ext
+                        ),
+                    },
+                    Some(PaneNote::Stopped(why)) => return Err(why),
+                    None => return Err(format!("{} stopped", live.ext)),
+                }
+            }
+        };
+        let waited = tokio::time::timeout(OPEN_WAIT, answered).await;
+        let mut answer = waited
+            .unwrap_or_else(|_| Err(format!("{} didn't answer pane.open in {} s", live.ext, OPEN_WAIT.as_secs())))?;
         let format = live.format.as_str();
         if let Some(said) = answer.get("format").and_then(Value::as_str).filter(|f| *f != format) {
             return Err(format!("{} opened it as {said}, and its manifest says {format}", live.ext));
         }
-        let title = answer.get("title").and_then(Value::as_str).map(str::to_string);
-        let decl_title = host.manifest.pane(&live.open).map(|d| d.title.clone()).unwrap_or_default();
-        let title = short(&title.filter(|t| !t.is_empty()).unwrap_or(decl_title), 200);
+        let text = |v: Option<&Value>| v.and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_string);
+        let title = text(answer.get("title"))
+            .or_else(|| text(early_title.as_ref()))
+            .or_else(|| host.manifest.pane(&live.open).map(|d| d.title.clone()))
+            .unwrap_or_default();
+        let title = short(&title, 200);
         if live.format == Format::Page {
             let path = answer.get("path").and_then(Value::as_str).unwrap_or_default();
             if !valid_page_path(path) {
@@ -1143,14 +1345,11 @@ impl Panes {
         let content = answer.get_mut(format).map(Value::take).unwrap_or(Value::Null);
         // checked before `opened`, so a pane that can't be shown never looks open
         let (content, problems) = clean(live.format, content).map_err(|why| format!("{} sent {why}", live.ext))?;
-        for p in problems.iter().take(5) {
-            warn!("pane {}: {} sent {p}; left out", live.id, live.ext);
-        }
+        self.left_out(live, &problems);
         self.ctl(&live.id, "opened", json!({"format": format, "title": title}));
-        let raw = serde_json::to_string(&content).expect("JSON always encodes");
-        let mut out = live.out.lock().unwrap();
-        out.content = Some(content);
-        self.emit(live, &mut out, |seq| pane_frame(&live.id, seq, "set", format, &raw));
+        view.content = Some(content);
+        view.dirty = true;
+        self.flush(live, view);
         Ok(())
     }
 }
@@ -1353,6 +1552,19 @@ mod tests {
         assert_eq!(b["items"].as_array().unwrap().len(), 1);
     }
 
+    /// All of a page's file, as the parts come.
+    fn read_all(folder: &Path, path: &str) -> Result<(Vec<u8>, &'static str), u16> {
+        let mut file = PageFile::open(folder, path)?;
+        let mut all = vec![];
+        loop {
+            let (part, last) = file.next_part().unwrap();
+            all.extend(part);
+            if last {
+                return Ok((all, file.mime));
+            }
+        }
+    }
+
     #[test]
     fn page_files_come_only_from_the_folder() {
         let dir = std::env::temp_dir().join(format!("mbn-pagefiles-{}", std::process::id()));
@@ -1360,16 +1572,51 @@ mod tests {
         std::fs::create_dir_all(folder.join("css")).unwrap();
         std::fs::write(folder.join("index.html"), "<p>hi</p>").unwrap();
         std::fs::write(folder.join("css/a.css"), "p{}").unwrap();
+        std::fs::write(folder.join(".env"), "TOKEN=x").unwrap();
         std::fs::write(dir.join("secret.txt"), "no").unwrap();
         let _ = std::os::unix::fs::symlink(dir.join("secret.txt"), folder.join("link.txt"));
+        // a FIFO: refused, and never waited on for a writer
+        let fifo = std::ffi::CString::new(folder.join("fifo").to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
         let folder = folder.canonicalize().unwrap();
-        assert_eq!(read_page_file(&folder, "index.html").unwrap(), (b"<p>hi</p>".to_vec(), "text/html; charset=utf-8"));
-        assert_eq!(read_page_file(&folder, "/css/a.css").unwrap().1, "text/css; charset=utf-8");
-        for bad in ["../secret.txt", "css/../../secret.txt", "link.txt", "css", "nope.js", ""] {
-            assert_eq!(read_page_file(&folder, bad), Err(404), "{bad}");
+        assert_eq!(read_all(&folder, "index.html").unwrap(), (b"<p>hi</p>".to_vec(), "text/html; charset=utf-8"));
+        assert_eq!(read_all(&folder, "css/a.css").unwrap().1, "text/css; charset=utf-8");
+        for bad in
+            ["../secret.txt", "css/../../secret.txt", "link.txt", "css", "nope.js", "", "/css/a.css", ".env", "fifo"]
+        {
+            assert_eq!(read_all(&folder, bad).err(), Some(404), "{bad}");
         }
         assert_eq!(mime_of(Path::new("a.WOFF2")), "font/woff2");
         assert_eq!(mime_of(Path::new("a")), "application/octet-stream");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_page_file_is_read_as_it_was_opened() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("mbn-pagegrow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let folder = dir.canonicalize().unwrap();
+        let path = folder.join("log.txt");
+        // in parts of PART, the last one short
+        std::fs::write(&path, vec![b'a'; 2 * PART + 5]).unwrap();
+        let mut file = PageFile::open(&folder, "log.txt").unwrap();
+        let (first, last) = file.next_part().unwrap();
+        assert_eq!((first.len(), last), (PART, false));
+        // it grows while it's read: the rest is what it had when opened
+        std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(&[b'b'; 3 * PART]).unwrap();
+        assert_eq!(file.next_part().unwrap().0.len(), PART);
+        let (end, last) = file.next_part().unwrap();
+        assert_eq!((end, last), (b"aaaaa".to_vec(), true));
+        // it shrinks: it ends where the file does
+        std::fs::write(&path, vec![b'c'; 2 * PART]).unwrap();
+        let mut file = PageFile::open(&folder, "log.txt").unwrap();
+        assert!(!file.next_part().unwrap().1);
+        std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(PART as u64).unwrap();
+        assert_eq!(file.next_part().unwrap(), (vec![], true));
+        // an empty file is one empty last part
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(PageFile::open(&folder, "log.txt").unwrap().next_part().unwrap(), (vec![], true));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1381,9 +1628,244 @@ mod tests {
                 && !valid_pane_id("pane_1x")
                 && !valid_pane_id("term_1")
         );
-        assert!(valid_page_path("pages/index.html") && valid_page_path("_a/b.js"));
-        assert!(
-            !valid_page_path("../x") && !valid_page_path("a/../b") && !valid_page_path("/abs") && !valid_page_path("")
+        assert!(valid_page_path("pages/index.html") && valid_page_path("_a/b.js") && valid_page_path("a/b.c.js"));
+        for bad in ["../x", "a/../b", "/abs", "", ".env", "pages/.env", "a//b", "a/", "./a", "a/./b"] {
+            assert!(!valid_page_path(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn ids_are_unique_in_blocks_the_node_doesnt_know() {
+        // `/b/x` would find the first, inside the unknown block: the second is the one left out
+        let shadow = json!([
+            {"type": "hologram", "id": "h", "children": [{"type": "text", "id": "x", "markdown": "inside"}],
+             "tabs": [{"id": "t", "title": "T", "children": [{"type": "stat", "id": "bad"}]}]},
+            {"type": "text", "id": "x", "markdown": "outside"}
+        ]);
+        let (out, problems) = clean(Format::Blocks, shadow.clone()).unwrap();
+        assert_eq!(out.as_array().unwrap().len(), 1, "{out}");
+        assert_eq!(out[0]["children"][0]["markdown"], "inside");
+        assert_eq!(out[0]["tabs"][0]["children"], json!([]), "what's in an unknown block is checked too");
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(check(Format::Blocks, &shadow).unwrap_err().contains("stat block"));
+        assert!(check(Format::Blocks, &json!([shadow[0]["children"][0], shadow[1]])).is_err());
+        // and a patch can't make one
+        let mut c = out.clone();
+        let ops = vec![json!({"op": "add", "path": "/blocks/-", "value": {"type": "empty", "id": "x"}})];
+        assert!(apply(&mut c, Format::Blocks, ops).is_err());
+        assert_eq!(c, out);
+    }
+
+    #[test]
+    fn depth_is_capped_however_its_built() {
+        let nested = |n: usize| (0..n).fold(json!(1), |v, _| json!({"x": v}));
+        // the set's own JSON, past 64
+        let deep = json!([{"type": "chart", "id": "c", "spec": nested(63)}]);
+        assert!(clean(Format::Blocks, deep.clone()).unwrap_err().contains("nested more than 64"));
+        assert!(check(Format::Blocks, &deep).is_err());
+        let fine = json!([{"type": "chart", "id": "c", "spec": nested(62)}]);
+        clean(Format::Blocks, fine.clone()).unwrap();
+        check(Format::Blocks, &fine).unwrap();
+        // patches that each nest a little, until the next would pass it: that one's dropped whole
+        let mut c = json!([{"type": "chart", "id": "c", "spec": {}}]);
+        let mut path = "/b/c/spec".to_string();
+        let mut added = 0;
+        loop {
+            let before = c.clone();
+            let ops = vec![json!({"op": "add", "path": format!("{path}/y"), "value": nested(9)})];
+            if apply(&mut c, Format::Blocks, ops).is_err() {
+                assert_eq!(c, before);
+                break;
+            }
+            added += 1;
+            path += "/y";
+            path += &"/x".repeat(8);
+        }
+        assert!(!deeper_than(&c, MAX_JSON_DEPTH) && deeper_than(&c, MAX_JSON_DEPTH - 10), "{added} patches");
+        // a board too
+        let board = json!({"items": [{"id": "a", "title": "A", "extra": nested(63)}]});
+        assert!(check(Format::Board, &board).is_err());
+    }
+
+    // ---------------------------------------------------------------- a pane on a test stream
+
+    struct NoMethods;
+
+    impl super::super::host::NodeMethods for NoMethods {
+        fn answer<'a>(
+            &'a self,
+            _: &'a super::super::manifest::Manifest,
+            _: &'a str,
+            _: Value,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, String>> + Send + 'a>> {
+            Box::pin(async { Err("nothing here".to_string()) })
+        }
+    }
+
+    /// A blocks pane on an extension that isn't running, its frames on a test stream.
+    fn test_pane(name: &str) -> (Arc<Panes>, Arc<Live>, Arc<Stream>, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("mbn-{name}-{}", std::process::id()));
+        let root = dir.join("package");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("extension.toml"),
+            "[extension]\nid = \"demo\"\nname = \"Demo\"\nversion = \"0.1.0\"\n\n[run]\ncommand = [\"true\"]\nruntime = \"binary\"\n\n\
+             [[panes]]\nid = \"counter\"\ntitle = \"Counter\"\nformat = \"blocks\"\nopens = [\"command\"]\n",
+        )
+        .unwrap();
+        let manifest = super::super::manifest::Manifest::load(&root).unwrap();
+        let launch = super::super::host::Launch {
+            node: "n".into(),
+            machine: "m".into(),
+            settings: json!({}),
+            roots: vec![],
+            env: vec![],
+            python: None,
+            sdk: None,
+        };
+        let host = Host::new(root, manifest, &dir.join("state"), launch, Arc::new(NoMethods), None);
+        let stream = Stream::new(crate::proto::Offer::default());
+        let panes = Panes::new(stream.clone(), "m".into());
+        let cmd = Command {
+            id: 1,
+            kind: OPEN_KIND.into(),
+            params: json!({"pane": "pane_1", "extension": "demo", "open": "counter"}),
+            machine: None,
+            created_by: None,
+        };
+        let (live, _notes) = panes.register(Some(host), &cmd).unwrap();
+        (panes, live, stream, dir)
+    }
+
+    fn frames(rx: &mut mpsc::UnboundedReceiver<String>) -> Vec<Value> {
+        std::iter::from_fn(|| rx.try_recv().ok()).map(|f| serde_json::from_str(&f).unwrap()).collect()
+    }
+
+    #[tokio::test]
+    async fn a_flood_waits_in_the_pane_not_on_the_stream() {
+        let (panes, live, stream, dir) = test_pane("flood");
+        let mut rx = stream.connect_for_test();
+        let mut view = View::default();
+        let big = |n: usize| {
+            json!([{"type": "text", "id": "t", "markdown": format!("{n} {}", "x".repeat(900 << 10))},
+                                    {"type": "stat", "id": "n", "label": "n", "value": 0}])
+        };
+        // nothing drains the stream: it stops taking sets once the backlog's high, and the pane keeps
+        // up with what the extension sends
+        for n in 0..60 {
+            panes.note(&live, &mut view, "pane.set", json!({"pane": "pane_1", "blocks": big(n)}));
+            panes.flush(&live, &mut view);
+        }
+        let sent = frames(&mut rx);
+        assert!(stream.backlog() <= BACKLOG + MAX_FRAME, "{} bytes waiting", stream.backlog());
+        assert!((4..=6).contains(&sent.len()), "{} sets sent", sent.len());
+        assert!(view.dirty);
+        // patches while it's behind apply to what's kept, and aren't sent
+        panes.note(
+            &live,
+            &mut view,
+            "pane.patch",
+            json!({"pane": "pane_1", "patch": [{"op": "add", "path": "/b/n/value", "value": 7}]}),
         );
+        assert!(frames(&mut rx).is_empty());
+        // it drains: one set, all of it, the next seq
+        let mut rx = stream.connect_for_test();
+        panes.flush(&live, &mut view);
+        let after = frames(&mut rx);
+        assert_eq!(after.len(), 1);
+        assert_eq!((after[0]["op"].as_str(), after[0]["seq"].as_u64()), (Some("set"), Some(sent.len() as u64)));
+        assert!(after[0]["blocks"][0]["markdown"].as_str().unwrap().starts_with("59 "));
+        assert_eq!(after[0]["blocks"][1]["value"], 7);
+        // then patches go as they come again
+        panes.note(
+            &live,
+            &mut view,
+            "pane.patch",
+            json!({"pane": "pane_1", "patch": [{"op": "add", "path": "/b/n/value", "value": 8}]}),
+        );
+        let patch = frames(&mut rx);
+        assert_eq!((patch[0]["op"].as_str(), patch[0]["seq"].as_u64()), (Some("patch"), Some(sent.len() as u64 + 1)));
+        assert!(!view.dirty);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn resend_and_titles_go_through_the_panes_task() {
+        let (panes, live, stream, dir) = test_pane("resend");
+        let mut rx = stream.connect_for_test();
+        let mut view = View::default();
+        panes.note(&live, &mut view, "pane.set", json!({"pane": "pane_1", "blocks": [{"type": "empty", "id": "e"}]}));
+        assert_eq!(frames(&mut rx).len(), 1);
+        // the frames task only marks it; the pane's task sends it
+        panes.on_frame(json!({"t": "pane_ctl", "id": "pane_1", "op": "resend"}));
+        panes.on_frame(json!({"t": "pane_ctl", "id": "pane_1", "op": "resend"}));
+        assert!(frames(&mut rx).is_empty());
+        panes.flush(&live, &mut view);
+        let again = frames(&mut rx);
+        assert_eq!(again.len(), 1, "two asks, one set");
+        assert_eq!((again[0]["op"].as_str(), again[0]["seq"].as_u64()), (Some("set"), Some(1)));
+        // a title that isn't text is dropped, not sent empty
+        panes.note(&live, &mut view, "pane.title", json!({"pane": "pane_1", "title": 3}));
+        assert!(frames(&mut rx).is_empty());
+        assert_eq!(live.dropped.load(Ordering::Relaxed), 1);
+        panes.note(&live, &mut view, "pane.title", json!({"pane": "pane_1", "title": "Three"}));
+        assert_eq!(frames(&mut rx)[0], json!({"t": "pane_ctl", "id": "pane_1", "op": "title", "title": "Three"}));
+        // a get on a blocks pane: 404
+        panes.on_frame(json!({"t": "pane_ctl", "id": "pane_1", "op": "get", "req": 4, "path": "index.html"}));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let f = frames(&mut rx);
+        assert_eq!(
+            (f[0]["op"].as_str(), f[0]["status"].as_u64(), f[0]["seq"].as_u64()),
+            (Some("file"), Some(404), Some(2))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn page_folders_are_the_extensions_own() {
+        let (_panes, live, _stream, dir) = test_pane("folders");
+        let host = &live.host;
+        std::fs::create_dir_all(dir.join("package/pages")).unwrap();
+        std::fs::create_dir_all(dir.join("state/demo/pages")).unwrap();
+        let root = dir.join("package").canonicalize().unwrap();
+        assert_eq!(page_folder(host, None).unwrap(), root);
+        assert_eq!(page_folder(host, Some("pages")).unwrap(), root.join("pages"));
+        // inside its state folder, never that folder itself (its log, its checkpoints)
+        let state = dir.join("state/demo");
+        assert!(page_folder(host, Some(state.join("pages").to_str().unwrap())).is_ok());
+        assert!(page_folder(host, Some(state.to_str().unwrap())).unwrap_err().contains("isn't one of its own"));
+        // out of its package, or the node's working folder: never
+        assert!(page_folder(host, Some("..")).is_err());
+        assert!(page_folder(host, Some("/")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn relative_permitted_folders_are_the_packages() {
+        let dir = std::env::temp_dir().join(format!("mbn-permfolders-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("shared")).unwrap();
+        std::fs::write(
+            dir.join("extension.toml"),
+            "[extension]\nid = \"demo\"\nname = \"Demo\"\nversion = \"0.1.0\"\n\n[run]\ncommand = [\"true\"]\nruntime = \"binary\"\n\n\
+             [permissions]\nfolders = [\".\", \"shared\"]\n",
+        )
+        .unwrap();
+        let manifest = super::super::manifest::Manifest::load(&dir).unwrap();
+        assert_eq!(manifest.permissions.folders, [".", "shared"]);
+        let launch = super::super::host::Launch {
+            node: "n".into(),
+            machine: "m".into(),
+            settings: json!({}),
+            roots: vec![],
+            env: vec![],
+            python: None,
+            sdk: None,
+        };
+        let host = Host::new(dir.clone(), manifest, &dir.join("state"), launch, Arc::new(NoMethods), None);
+        // "." is the package, not the node's working folder (`/` under launchd)
+        let cwd = std::env::current_dir().unwrap();
+        assert!(page_folder(&host, Some(cwd.to_str().unwrap())).unwrap_err().contains("isn't one of its own"));
+        assert!(page_folder(&host, Some("shared")).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
