@@ -1792,6 +1792,13 @@ CREATE TABLE IF NOT EXISTS layouts (
     updated_by bigint REFERENCES members(id),
     PRIMARY KEY (member_id, workspace_id)
 );
+-- whether agents may arrange a person's panes (pane_agents.py, MB-344): on unless they turned it off
+CREATE TABLE IF NOT EXISTS pane_settings (
+    member_id bigint PRIMARY KEY REFERENCES members(id),
+    agents integer NOT NULL DEFAULT 1,
+    blocked text NOT NULL DEFAULT '[]',
+    updated_at double precision NOT NULL
+);
 CREATE OR REPLACE FUNCTION events_layout() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO events (at, workspace_id, member_id, kind, subject)

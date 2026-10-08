@@ -232,15 +232,17 @@ can't: a person's panes are theirs alone.
 
 - **Whose panes.** An agent drives the panes of the person it's working for: whoever's post woke its
   run, or, for a session nobody woke, the person who owns the agent (who spawned it). Nobody else's.
-- **Its tools** (MCP), which work on the person's layout in core:
+- **Its tools** (MCP, MB-344), which change the person's layout in core. Places are addresses
+  (`w1:t2:p3`; `t2` a whole tab):
 
   | Tool | Does |
   |---|---|
-  | `open_pane(open, target, where?)` | Opens a pane: an extension's (`extension`, `open`, `target`), a thread, the board, or a terminal on an agent's session. `where` puts it beside a pane or in a new split; by default it goes beside the thread the agent is working in |
-  | `move_pane(pane, where)` | Moves one |
+  | `open_pane(extension, pane, target \| thread_id \| terminal_of \| board_view, at?, split?, new_tab?)` | Opens one: an extension's pane, a thread, a terminal on an agent's session, or the board. Beside `at` (a pane, or into a tab), else beside the thread the agent is working in, else in the front tab; `new_tab` puts it in a new tab. Answers its address |
+  | `move_pane(pane, to, split?)` | Moves one beside another, or into a tab |
   | `close_pane(pane)` | Closes one |
-  | `layout()` | The person's layout: kinds, titles and places, never what's in them |
-  | `set_layout(layout)` | Replaces it, with the `version` it read |
+  | `read_layout()` | Each pane's address, tab and what it is, never what's in it |
+
+  `PUT /v1/me/panes {agents, blocked}` is the person's switch (all agents, or some by handle).
 
 - **How it shows.** Core saves the layout (a new `version`) and sends `layout.updated` to the person's
   apps, which open, move or close panes to match. A pane an agent opened says so ("opened by @cairn"),

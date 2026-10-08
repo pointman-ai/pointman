@@ -1,0 +1,146 @@
+"""Agents drive panes (pane_agents.py, docs/dev/panes.md; MB-344): an agent opens, moves and closes panes
+in the layout of the person it's working for, by its MCP tools, by default and for nobody else; places
+are addresses (w1:t2:p3)."""
+
+import json
+
+import pytest
+
+from messageboard.server import board, db, pane_agents
+from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
+from tests.test_server import make_token
+
+T = lambda n: {"pane": {"kind": "thread", "thread": n}}   # noqa: E731
+
+
+def layout(*tabs, front=0):
+    return {"windows": [{"tabs": [{"title": f"Tab {i + 1}", "root": r} for i, r in enumerate(tabs)], "tab": front}]}
+
+
+def test_addresses_name_window_tab_and_pane_in_reading_order():
+    lay = layout({"split": "h", "children": [T("thr_1"), {"split": "v", "children": [T("thr_2"), T("thr_3")]}]},
+                 T("thr_9"), front=1)
+    assert pane_agents.resolve(lay, "w1:t1:p3") == (0, 0, "1.1")
+    assert pane_agents.resolve(lay, "t1:p2") == (0, 0, "1.0")
+    assert pane_agents.resolve(lay, "p1") == (0, 1, "")              # the front tab
+    assert pane_agents.resolve(lay, "t2") == (0, 1, None)            # a whole tab
+    assert [x["address"] for x in pane_agents.places(lay)] == ["w1:t1:p1", "w1:t1:p2", "w1:t1:p3", "w1:t2:p1"]
+    for bad in ("w2:p1", "t3", "t1:p4", "p0", "x1", "", "w1:t1:p1:p2"):
+        with pytest.raises(pane_agents.Refused):
+            pane_agents.resolve(lay, bad)
+
+
+def test_panes_go_beside_one_another_and_splits_tidy_themselves():
+    root = {"split": "h", "children": [T("thr_1"), T("thr_2")]}
+    beside = pane_agents.insert(root, {"kind": "board"}, "0", split="h")       # same way: joins the split
+    assert [p.get("thread") or p["kind"] for _, p in pane_agents.tree_panes(beside)] == ["thr_1", "board", "thr_2"]
+    under = pane_agents.insert(root, {"kind": "board"}, "1", split="v")        # across: a new split there
+    assert under["children"][1] == {"split": "v", "children": [T("thr_2"), {"pane": {"kind": "board"}}]}
+    left, taken = pane_agents.remove(under, "1.1")
+    assert taken == {"kind": "board"} and left == root                         # the one-pane split went
+    only, taken = pane_agents.remove(T("thr_1"), "")
+    assert only is None and taken["thread"] == "thr_1"
+
+
+@pytest.fixture
+def woken(env):
+    """@scene at work for James: a run his post woke, in a thread."""
+    c, james = env["client"], env["james"]
+    conn = db.connect(env["data"] / "board.db")
+    ids = {h: conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0] for h in ("james", "scene")}
+    general = int(channel_id(c, james, "general"))
+    root = board.post(conn, general, ids["james"], "@scene show me PR 42")
+    conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, trigger_message_id, status, started_at)
+                    VALUES (?, ?, ?, ?, 'running', ?)""", (ids["scene"], general, root, root, db.now()))
+    return {**env, "conn": conn, "ids": ids, "root": root}
+
+
+def saved(env):
+    r = env["client"].get("/v1/workspaces/ws_1/layout", headers=env["james"]).json()
+    return r["version"], r["windows"]
+
+
+def test_an_agent_arranges_the_panes_of_the_person_it_works_for(woken):
+    c, james, scene = woken["client"], woken["james"], woken["scene"]
+    thread = f"thr_{woken['root']}"
+    c.put("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout(T(thread))["windows"]})
+    text, err = call(c, scene, "open_pane", extension="github", pane="view",
+                     target={"url": "https://github.com/pointman-ai/pointman/pull/42"})
+    assert not err and "w1:t1:p2" in text and "@james" in text, text      # beside the thread it works in
+    version, windows = saved(woken)
+    gh = windows[0]["tabs"][0]["root"]["children"][1]["pane"]
+    assert version == 2 and gh == {"extension": "github", "open": "view", "opened_by": "scene",
+                                   "target": {"url": "https://github.com/pointman-ai/pointman/pull/42"}}
+    text, err = call(c, scene, "open_pane", terminal_of="@scene", at="w1:t1:p2", split="v")
+    assert not err and "w1:t1:p3" in text, text
+    text, err = call(c, scene, "open_pane", board_view=True, new_tab="Board")
+    assert not err and "w1:t2:p1" in text, text
+    text, err = call(c, scene, "read_layout")
+    assert not err and "w1:t1:p1" in text and "github:view" in text and "terminal on @scene" in text, text
+    assert "w1:t2:p1 (Board, in front): board · opened by @scene" in text and "PR 42" not in text.split("github")[0]
+    text, err = call(c, scene, "move_pane", pane="w1:t1:p3", to="t2")      # the terminal into the board's tab
+    assert not err, text
+    _, windows = saved(woken)
+    assert [x["address"] + " " + (x.get("kind") or x.get("extension")) for x in pane_agents.places({"windows": windows})] \
+        == ["w1:t1:p1 thread", "w1:t1:p2 github", "w1:t2:p1 board", "w1:t2:p2 terminal"]
+    text, err = call(c, scene, "close_pane", pane="w1:t1:p2")
+    assert not err, text
+    _, windows = saved(woken)
+    assert windows[0]["tabs"][0]["root"] == T(thread)
+    text, err = call(c, scene, "close_pane", pane="w1:t1:p9")
+    assert err and "no pane 9" in text
+    audit = [r[0] for r in woken["conn"].execute("SELECT action FROM audit WHERE action LIKE 'layout.%' ORDER BY id")]
+    assert audit == ["layout.opened", "layout.opened", "layout.opened", "layout.moved", "layout.closed"]
+
+
+def test_a_shell_is_a_request_and_nobody_elses_panes_move(woken):
+    c, james, scene = woken["client"], woken["james"], woken["scene"]
+    text, err = call(c, scene, "open_pane", extension="github", target={"item": "MB-344"})
+    assert not err, text                                                    # with no layout yet: the first pane
+    pane = saved(woken)[1][0]["tabs"][0]["root"]["pane"]
+    assert pane["extension"] == "github" and pane["opened_by"] == "scene"
+    woken["conn"].execute("UPDATE pane_settings SET agents = 0")             # (none saved yet: a no-op)
+    olive = make_token(woken["data"], "olive", "member", "human")             # another person: untouched
+    assert c.get("/v1/workspaces/ws_1/layout", headers=olive).json()["version"] == 0
+    # off for scene only, then for every agent
+    assert c.put("/v1/me/panes", headers=james, json={"agents": True, "blocked": ["@Scene"]}).json() == {
+        "agents": True, "blocked": ["scene"]}
+    text, err = call(c, scene, "read_layout")
+    assert err and "turned off" in text
+    c.put("/v1/me/panes", headers=james, json={"agents": False, "blocked": []})
+    text, err = call(c, scene, "open_pane", board_view=True)
+    assert err and "turned off" in text
+    c.put("/v1/me/panes", headers=james, json={"agents": True, "blocked": []})
+    # a shell isn't opened by an agent: it's put there as a request James approves on his device
+    text, err = call(c, scene, "open_pane", terminal_of="scene", at="p1")
+    assert not err
+    woken["conn"].execute("UPDATE agent_runs SET status = 'done'")
+    text, err = call(c, scene, "read_layout")
+    assert err and "aren't working for anyone" in text                       # no run, and nobody spawned it
+
+
+def test_an_agent_spawned_by_a_person_works_for_them_between_runs(woken):
+    conn, c = woken["conn"], woken["client"]
+    conn.execute("UPDATE agent_runs SET status = 'done'")
+    gantt = make_token(woken["data"], "gantt", "member", "agent")
+    helper = make_token(woken["data"], "helper", "member", "agent")
+    ids = {h: conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0] for h in ("gantt", "helper")}
+    conn.execute("UPDATE members SET spawned_by = ? WHERE id = ?", (woken["ids"]["james"], ids["gantt"]))
+    conn.execute("UPDATE members SET spawned_by = ? WHERE id = ?", (ids["gantt"], ids["helper"]))   # gantt's helper
+    for who in (gantt, helper):
+        text, err = call(c, who, "open_pane", board_view=True)
+        assert not err and "@james" in text, text
+    assert pane_agents.person_for(conn, woken["ids"]["scene"]) is None
+
+
+def test_a_layout_an_agent_changed_reaches_the_persons_apps(woken):
+    c, james, scene = woken["client"], woken["james"], woken["scene"]
+    cursor = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]
+    call(c, scene, "open_pane", extension="linear", pane="board", target={"project": "ALA"})
+    events = c.get(f"/v1/workspaces/ws_1/events?after={cursor}", headers=james).json()["items"]
+    [e] = [e for e in events if e["type"] == "layout.updated"]
+    assert e["layout"]["updated_by"] == "scene"
+    assert json.dumps(e["layout"]["windows"]).count('"opened_by": "scene"') == 1
+    olive = make_token(woken["data"], "olive", "member", "human")
+    theirs = c.get(f"/v1/workspaces/ws_1/events?after={cursor}", headers=olive).json()["items"]
+    assert not [e for e in theirs if e["type"] == "layout.updated"]          # never someone else's

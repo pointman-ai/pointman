@@ -21,7 +21,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import audit, avatars, board, charts, db, decisions, design, ext_commands, ext_panels, github_app, github_watch, mcp_access, node_binding, permissions, pins, secret_requests, sessions, spawning, splits, terminals, thread_status, vault
+from . import audit, avatars, board, charts, db, decisions, design, ext_commands, ext_panels, github_app, github_watch, mcp_access, node_binding, pane_agents, panes, permissions, pins, secret_requests, sessions, spawning, splits, terminals, thread_status, vault
 from . import search as hybrid
 from .v1 import common as v1common
 from .v1 import items as v1items
@@ -1502,6 +1502,97 @@ def build(ctx) -> MCPServer:
             on = board.toggle_reaction(conn, message_id, p.member_id, emoji)
             board.in_thread(conn, p.member_id, message_id, "reacting")
             return f"{'Added' if on else 'Removed'} {emoji} on [{message_id}]."
+
+    def _for_person(conn, p) -> tuple[int, int, str]:
+        """(the person you're working for, the workspace, their handle), if they let agents arrange their
+        panes (pane_agents.py)."""
+        person = pane_agents.person_for(conn, p.member_id)
+        if person is None:
+            raise ToolError("you aren't working for anyone right now: panes are opened for the person whose post "
+                            "woke you, or who spawned you")
+        handle = board.member(conn, person)["handle"]
+        if not pane_agents.allowed(conn, person, p.handle):
+            raise ToolError(f"@{handle} has turned off agents arranging their panes")
+        ws = pane_agents.workspace_for(conn, p.member_id, person)
+        if ws is None:
+            raise ToolError(f"you and @{handle} share no workspace")
+        return person, ws, handle
+
+    @mcp.tool()
+    async def open_pane(context: Context, extension: str | None = None, pane: str = "view",
+                        target: dict | None = None, thread_id: int | None = None, terminal_of: str | None = None,
+                        board_view: bool = False, at: str | None = None, split: str = "h",
+                        new_tab: str | None = None) -> str:
+        """Open a pane on the screen of the person you're working for (whoever's post woke you), to show
+        them what you're talking about: an extension's pane (extension, pane = which of its [[panes]],
+        target as it takes it, like {"url": "https://github.com/…/pull/42"}), a thread (thread_id), the
+        board (board_view), or a terminal on an agent's session (terminal_of = its handle). It goes beside
+        `at` (w1:t2:p3, or a tab: t2), else beside the thread you're working in; split h or v; new_tab: in a
+        new tab with that title. They see it at once, marked as yours, with an Undo. Returns its address."""
+        async with session(context) as (conn, p, url):
+            person, ws, handle = _for_person(conn, p)
+            if extension:
+                spec = {"extension": extension.strip().lower(), "open": (pane or "view").strip().lower(),
+                        "target": target or {}}
+            elif thread_id:
+                m = board.message(conn, thread_id)
+                spec = {"kind": "thread", "thread": f"thr_{m['thread_id'] or m['id']}"}
+            elif terminal_of:
+                spec = {"kind": "terminal", "terminal": {"kind": "session", "handle": terminal_of.lstrip("@").lower()}}
+            elif board_view:
+                spec = {"kind": "board"}
+            else:
+                raise ToolError("say what to open: extension (+ pane, target), thread_id, terminal_of or board_view")
+            try:
+                version, address = pane_agents.open_pane(conn, p, person, ws, pane=spec, at=at, split=split,
+                                                         thread=pane_agents.working_in(conn, p.member_id), tab=new_tab)
+            except (pane_agents.Refused, panes.Refused) as e:
+                raise ToolError(e.message) from None
+            return f"Opened at {address} on @{handle}'s screen (their layout is at version {version})."
+
+    @mcp.tool()
+    async def move_pane(pane: str, to: str, context: Context, split: str = "h") -> str:
+        """Move a pane on the screen of the person you're working for: `pane` its address (w1:t2:p3, from
+        read_layout), `to` beside another pane's address, or into a tab (t2). split h or v."""
+        async with session(context) as (conn, p, url):
+            person, ws, handle = _for_person(conn, p)
+            try:
+                version = pane_agents.move_pane(conn, p, person, ws, pane, to, split=split)
+            except (pane_agents.Refused, panes.Refused) as e:
+                raise ToolError(e.message) from None
+            return f"Moved {pane} beside {to} on @{handle}'s screen (version {version}); read_layout for the new addresses."
+
+    @mcp.tool()
+    async def close_pane(pane: str, context: Context) -> str:
+        """Close a pane on the screen of the person you're working for, by its address (w1:t2:p3, from
+        read_layout). They can undo it."""
+        async with session(context) as (conn, p, url):
+            person, ws, handle = _for_person(conn, p)
+            try:
+                version = pane_agents.close_pane(conn, p, person, ws, pane)
+            except (pane_agents.Refused, panes.Refused) as e:
+                raise ToolError(e.message) from None
+            return f"Closed {pane} on @{handle}'s screen (version {version})."
+
+    @mcp.tool()
+    async def read_layout(context: Context) -> str:
+        """The panes on the screen of the person you're working for: each one's address (w1:t2:p3), tab and
+        what it is, never what's in it. Addresses are what open_pane, move_pane and close_pane take."""
+        async with session(context) as (conn, p, url):
+            person, ws, handle = _for_person(conn, p)
+            version, layout = pane_agents.current(conn, person, ws)
+            found = pane_agents.places(layout)
+            if not found:
+                return f"@{handle} has no panes open (layout version {version})."
+            lines = [f"@{handle}'s panes (layout version {version}):"]
+            for x in found:
+                what = (f"{x['extension']}:{x.get('open')} {json.dumps(x.get('target') or {})}" if x.get("extension")
+                        else x.get("thread") if x.get("kind") == "thread"
+                        else f"terminal on @{(x.get('terminal') or {}).get('handle')}" if x.get("kind") == "terminal"
+                        else x.get("kind"))
+                by = f" · opened by @{x['opened_by']}" if x.get("opened_by") else ""
+                lines.append(f"- {x['address']} ({x['tab']}{', in front' if x['front'] else ''}): {what}{by}")
+            return "\n".join(lines)
 
     @mcp.tool()
     async def who_is_available(context: Context, thread_id: int | None = None, channel: str | None = None) -> str:

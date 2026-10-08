@@ -1,0 +1,334 @@
+"""Agents drive panes (docs/dev/panes.md, "Agents drive panes"; James, in review; MB-344): an agent opens,
+moves and closes panes in the layout of the person it's working for, by default, and nobody else's.
+
+Whom it works for: the person whose post woke the run it's in; for a session nobody woke, the person
+who spawned it (through the agents that spawned it, if one did). A person can turn it off for
+themselves, or for one agent (pane_settings). The tools change the person's layout in core
+(panes.save_layout), which sends `layout.updated` to their apps; a pane an agent put there says so
+(`opened_by`), and the app offers an Undo. An agent sees kinds, titles and places, never what's in a
+pane, and a shell it asks for is a request the person approves (`ask: true`): a shell needs their
+device's signature.
+
+Places are addresses, as herdr names its panes (James, 5179 [5226]): `w1:t2:p3` is window 1, tab 2,
+pane 3, counting panes in reading order; `t2:p3` is in the front window, `w2:p3` in window 2's front
+tab, `p3` in the front tab, and `t2` (or `w1:t2`) a whole tab.
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+
+from . import audit, db, panes
+
+MAX_SPAWN_HOPS = 8
+ADDRESS = re.compile(r"^(?:w(\d{1,2}))?:?(?:t(\d{1,2}))?:?(?:p(\d{1,3}))?$")
+
+
+class Refused(Exception):
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.message = message
+
+
+# ---------------------------------------------------------------- whom, and whether
+
+
+def person_for(conn, agent_id: int) -> int | None:
+    """The person an agent is working for now: whoever's post woke its newest run going, else whoever
+    spawned it (through agents that spawned it)."""
+    run = conn.execute("""SELECT m.author_id FROM agent_runs r JOIN messages m ON m.id = r.trigger_message_id
+                          JOIN members a ON a.id = m.author_id
+                          WHERE r.member_id = ? AND r.status IN ('running', 'cancelling') AND a.kind = 'human'
+                          ORDER BY r.id DESC LIMIT 1""", (agent_id,)).fetchone()
+    if run is not None:
+        return run[0]
+    who = agent_id
+    for _ in range(MAX_SPAWN_HOPS):
+        row = conn.execute("SELECT spawned_by FROM members WHERE id = ?", (who,)).fetchone()
+        if row is None or row["spawned_by"] is None:
+            return None
+        who = row["spawned_by"]
+        kind = conn.execute("SELECT kind FROM members WHERE id = ?", (who,)).fetchone()
+        if kind is not None and kind["kind"] == "human":
+            return who
+    return None
+
+
+def settings(conn, person: int) -> dict:
+    row = conn.execute("SELECT agents, blocked FROM pane_settings WHERE member_id = ?", (person,)).fetchone()
+    return {"agents": True if row is None else bool(row["agents"]),
+            "blocked": [] if row is None else (db.loads(row["blocked"], []) or [])}
+
+
+def allowed(conn, person: int, agent_handle: str) -> bool:
+    """Whether the person lets this agent arrange their panes: yes, unless they turned it off."""
+    s = settings(conn, person)
+    return s["agents"] and agent_handle not in s["blocked"]
+
+
+def save_settings(conn, person: int, agents: bool, blocked: list[str]) -> dict:
+    blocked = sorted({h.lstrip("@").lower() for h in blocked if h.strip()})[:200]
+    conn.execute("""INSERT INTO pane_settings (member_id, agents, blocked, updated_at) VALUES (?, ?, ?, ?)
+                    ON CONFLICT (member_id) DO UPDATE SET agents = excluded.agents, blocked = excluded.blocked,
+                    updated_at = excluded.updated_at""", (person, 1 if agents else 0, db.dumps(blocked), db.now()))
+    return {"agents": agents, "blocked": blocked}
+
+
+# ---------------------------------------------------------------- a tab's tree (paths like "1.0")
+
+
+def node_at(root: dict, path: str):
+    """(the node at a tree path, its parent split, its index there): parent None for the root."""
+    node, parent, index = root, None, None
+    for part in [p for p in path.split(".") if p != ""]:
+        kids = node.get("children") if isinstance(node, dict) else None
+        if not isinstance(kids, list) or not part.isdigit() or int(part) >= len(kids):
+            raise Refused("that place isn't in the layout any more: read it again")
+        node, parent, index = kids[int(part)], node, int(part)
+    return node, parent, index
+
+
+def tree_panes(root: dict | None) -> list[tuple[str, dict]]:
+    """(tree path, pane) for each pane, in reading order."""
+    out: list[tuple[str, dict]] = []
+
+    def walk(node, path: str) -> None:
+        if not isinstance(node, dict):
+            return
+        if "pane" in node:
+            out.append((path, node["pane"]))
+        for i, child in enumerate(node.get("children") or []):
+            walk(child, f"{path}.{i}" if path else str(i))
+    if root:
+        walk(root, "")
+    return out
+
+
+def _collapse(root: dict) -> dict:
+    """Splits left with one child become that child; empty ones go. A mark on a split that goes passes
+    to what's left (move_pane)."""
+    if "split" not in root:
+        return root
+    kids = [_collapse(k) for k in root.get("children") or []]
+    kids = [k for k in kids if not ("split" in k and not k.get("children"))]
+    if len(kids) == 1:
+        return {**kids[0], "__to__": True} if root.get("__to__") else kids[0]
+    return {**root, "children": kids}
+
+
+def insert(root: dict | None, pane: dict, beside: str | None, side: str = "after", split: str = "h") -> dict:
+    """The tree with `pane` beside the node at `beside` (in a new split there, or the split it's already in
+    when that runs the same way), or beside everything with no place."""
+    leaf = {"pane": pane}
+    if root is None:
+        return leaf
+    root = copy.deepcopy(root)
+    if beside is None or beside == "":
+        return {"split": split, "children": [root, leaf] if side == "after" else [leaf, root]}
+    node, parent, index = node_at(root, beside)
+    if parent.get("split") == split:
+        parent["children"].insert(index + (1 if side == "after" else 0), leaf)
+        return root
+    parent["children"][index] = {"split": split, "children": [node, leaf] if side == "after" else [leaf, node]}
+    return root
+
+
+def remove(root: dict, path: str) -> tuple[dict | None, dict]:
+    """(the tree without the pane at `path`, the pane taken)."""
+    root = copy.deepcopy(root)
+    node, parent, index = node_at(root, path)
+    if "pane" not in node:
+        raise Refused("that's a split, not a pane")
+    if parent is None:
+        return None, node["pane"]
+    del parent["children"][index]
+    return _collapse(root), node["pane"]
+
+
+def _marked(root, path: str = "") -> str | None:
+    if isinstance(root, dict):
+        if root.get("__to__"):
+            return path
+        for i, child in enumerate(root.get("children") or []):
+            found = _marked(child, f"{path}.{i}" if path else str(i))
+            if found is not None:
+                return found
+    return None
+
+
+def _unmarked(root):
+    if isinstance(root, dict):
+        root = {k: v for k, v in root.items() if k != "__to__"}
+        if "children" in root:
+            root["children"] = [_unmarked(c) for c in root["children"]]
+    return root
+
+
+# ---------------------------------------------------------------- addresses
+
+
+def parse(address: str) -> tuple[int | None, int | None, int | None]:
+    """'w1:t2:p3' -> (0, 1, 2), each None when left out."""
+    m = ADDRESS.fullmatch((address or "").strip().lower())
+    if not m or not any(m.groups()):
+        raise Refused(f"{address!r} isn't a place: w1:t2:p3, t2:p3, w2:p3, p3, or a tab (t2)")
+    w, t, p = (int(g) - 1 if g else None for g in m.groups())
+    if any(x is not None and x < 0 for x in (w, t, p)):
+        raise Refused(f"{address!r}: places count from 1")
+    return w, t, p
+
+
+def resolve(layout: dict, address: str) -> tuple[int, int, str | None]:
+    """(window index, tab index, the pane's tree path, or None for the whole tab)."""
+    w, t, p = parse(address)
+    windows = layout["windows"]
+    wi = w or 0
+    if wi >= len(windows):
+        raise Refused(f"there's no window {wi + 1}: they have {len(windows)}")
+    tabs = windows[wi]["tabs"]
+    ti = t if t is not None else windows[wi].get("tab", 0)
+    if ti >= len(tabs):
+        raise Refused(f"window {wi + 1} has no tab {ti + 1}: it has {len(tabs)}")
+    if p is None:
+        return wi, ti, None
+    found = tree_panes(tabs[ti]["root"])
+    if p >= len(found):
+        raise Refused(f"w{wi + 1}:t{ti + 1} has no pane {p + 1}: it has {len(found)}")
+    return wi, ti, found[p][0]
+
+
+def address_of(layout: dict, wi: int, ti: int, path: str) -> str:
+    paths = [p for p, _ in tree_panes(layout["windows"][wi]["tabs"][ti]["root"])]
+    return f"w{wi + 1}:t{ti + 1}:p{paths.index(path) + 1}"
+
+
+def places(layout: dict | None) -> list[dict]:
+    """Every pane, its address and what it is (never what's in it), window by window, tab by tab."""
+    out: list[dict] = []
+    for wi, win in enumerate((layout or {}).get("windows") or []):
+        for ti, tab in enumerate(win.get("tabs") or []):
+            for n, (_, pane) in enumerate(tree_panes(tab.get("root"))):
+                what = {k: pane[k] for k in ("kind", "extension", "open", "target", "thread", "terminal", "title",
+                                             "opened_by") if k in pane}
+                out.append({"address": f"w{wi + 1}:t{ti + 1}:p{n + 1}", "tab": tab.get("title") or f"Tab {ti + 1}",
+                            "front": win.get("tab", 0) == ti, **what})
+    return out
+
+
+# ---------------------------------------------------------------- what the tools do
+
+
+def workspace_for(conn, agent_id: int, person: int) -> int | None:
+    row = conn.execute("""SELECT workspace_id FROM workspace_members WHERE member_id = ? AND workspace_id IN
+                          (SELECT workspace_id FROM workspace_members WHERE member_id = ?) ORDER BY workspace_id
+                          LIMIT 1""", (person, agent_id)).fetchone()
+    return row[0] if row else None
+
+
+def working_in(conn, agent_id: int) -> str | None:
+    """The thread of the agent's newest run going, as layouts name threads."""
+    row = conn.execute("""SELECT thread_id FROM agent_runs WHERE member_id = ? AND status IN ('running', 'cancelling')
+                          AND thread_id IS NOT NULL ORDER BY id DESC LIMIT 1""", (agent_id,)).fetchone()
+    return f"thr_{row[0]}" if row else None
+
+
+def current(conn, person: int, workspace_id: int) -> tuple[int, dict]:
+    """(version, layout): an empty one (a window with an empty tab) when none was saved."""
+    row = panes.layout(conn, person, workspace_id)
+    if row is None:
+        return 0, {"windows": [{"tabs": [{"title": "Panes", "root": None}], "tab": 0}]}
+    return row["version"], db.loads(row["layout"], {})
+
+
+def _save(conn, person: int, workspace_id: int, version: int, layout: dict, agent, what: str, detail: dict) -> int:
+    for win in layout["windows"]:
+        win["tabs"] = [t for t in win["tabs"] if t.get("root")] or win["tabs"][:1]
+        win["tab"] = min(win.get("tab", 0), len(win["tabs"]) - 1)
+    if not any(t.get("root") for w in layout["windows"] for t in w["tabs"]):
+        raise Refused("that would leave them no panes at all")
+    layout["windows"] = [w for w in layout["windows"] if any(t.get("root") for t in w["tabs"])]
+    new, _ = panes.save_layout(conn, member_id=person, workspace_id=workspace_id, version=version, layout=layout,
+                               by=agent.member_id)
+    audit.record(conn, agent.member_id, f"layout.{what}", f"mem_{person}", detail,
+                 token_id=getattr(agent, "token_id", None), token_kind=getattr(agent, "token_kind", None),
+                 workspace_id=workspace_id)
+    return new
+
+
+def _thread_place(layout: dict, thread: str | None) -> tuple[int, int, str] | None:
+    if not thread:
+        return None
+    for wi, win in enumerate(layout["windows"]):
+        for ti, tab in enumerate(win["tabs"]):
+            for path, pane in tree_panes(tab.get("root")):
+                if pane.get("kind") == "thread" and pane.get("thread") == thread:
+                    return wi, ti, path
+    return None
+
+
+def open_pane(conn, agent, person: int, workspace_id: int, *, pane: dict, at: str | None = None,
+              thread: str | None = None, split: str = "h", tab: str | None = None) -> tuple[int, str]:
+    """Puts a pane in the person's layout: in a new tab called `tab`; else beside `at` (a pane, or into a
+    whole tab); else beside the thread the agent is working in; else beside everything in the front tab.
+    (new version, its address)."""
+    pane = {**pane, "opened_by": agent.handle}
+    if pane.get("kind") == "terminal" and (pane.get("terminal") or {}).get("kind") == "shell":
+        pane["ask"] = True                          # a shell needs their device: the app asks them first
+    version, layout = current(conn, person, workspace_id)
+    layout = copy.deepcopy(layout)
+    if tab is not None:
+        win = layout["windows"][0]
+        win["tabs"].append({"title": tab[:100] or "Tab", "root": {"pane": pane}})
+        win["tab"] = len(win["tabs"]) - 1
+        wi, ti, path = 0, len(win["tabs"]) - 1, ""
+    else:
+        if at:
+            wi, ti, beside = resolve(layout, at)
+        elif (found := _thread_place(layout, thread)) is not None:
+            wi, ti, beside = found
+        else:
+            wi, ti, beside = 0, layout["windows"][0].get("tab", 0), None
+        t = layout["windows"][wi]["tabs"][ti]
+        t["root"] = insert(t.get("root"), pane, beside, split=split)
+        path = next(p for p, x in reversed(tree_panes(t["root"])) if x is pane or x == pane)
+    new = _save(conn, person, workspace_id, version, layout, agent, "opened", {"pane": _label(pane)})
+    return new, address_of(layout, wi, ti, path)
+
+
+def close_pane(conn, agent, person: int, workspace_id: int, address: str) -> int:
+    version, layout = current(conn, person, workspace_id)
+    layout = copy.deepcopy(layout)
+    wi, ti, path = resolve(layout, address)
+    if path is None:
+        raise Refused("name a pane (w1:t2:p3), not a tab")
+    t = layout["windows"][wi]["tabs"][ti]
+    t["root"], taken = remove(t["root"], path)
+    return _save(conn, person, workspace_id, version, layout, agent, "closed", {"pane": _label(taken)})
+
+
+def move_pane(conn, agent, person: int, workspace_id: int, address: str, to: str, split: str = "h") -> int:
+    """Moves a pane beside another (`to` a pane), or into a tab (`to` a tab)."""
+    version, layout = current(conn, person, workspace_id)
+    layout = copy.deepcopy(layout)
+    wi, ti, path = resolve(layout, address)
+    if path is None:
+        raise Refused("name the pane to move (w1:t2:p3)")
+    twi, tti, beside = resolve(layout, to)
+    if (wi, ti) == (twi, tti) and beside is not None and (beside == path or beside.startswith(path + ".")):
+        raise Refused("a pane can't go beside itself")
+    target_tab = layout["windows"][twi]["tabs"][tti]
+    if beside is not None:
+        node_at(target_tab["root"], beside)[0]["__to__"] = True
+    source = layout["windows"][wi]["tabs"][ti]
+    source["root"], taken = remove(source["root"], path)
+    root = target_tab.get("root")
+    to_path = _marked(root) if (beside is not None and root is not None) else None
+    target_tab["root"] = insert(_unmarked(root) if root else None, taken, to_path, split=split)
+    return _save(conn, person, workspace_id, version, layout, agent, "moved", {"pane": _label(taken), "to": to})
+
+
+def _label(pane: dict) -> str:
+    if pane.get("extension"):
+        return f"{pane['extension']}:{pane.get('open')}"
+    return str(pane.get("kind") or "pane")
