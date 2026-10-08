@@ -30,7 +30,8 @@ from .. import db as core_db
 from .common import CODES, ApiError, Workspace, caller, conn, encode, iso, not_found, person, workspace
 from .conversations import actor
 from .github import _error as github_error
-from .models import (ExtensionCommandOut, ExtensionFilesOut, ExtensionOnNodeOut, ExtensionOut, ExtensionSignInOut,
+from .models import (ExtensionCommandOut, ExtensionFilesOut, ExtensionOnNodeOut, ExtensionOut, ExtensionPaneOut,
+                     ExtensionSignInOut,
                      ExtensionSignInStart, ExtensionSignInStateOut, WorkspaceExtensionOut)
 from .secrets import person_in_app, sign_in_error, sign_in_out
 
@@ -45,7 +46,9 @@ def extension_out(m, source: dict | None = None) -> ExtensionOut:
     return ExtensionOut(id=e.id, name=e.name, version=e.version, summary=e.summary, platforms=list(e.platforms),
                         commands=[ExtensionCommandOut(kind=c.kind, title=c.title, outputs=[str(o) for o in c.outputs],
                                                       cancellable=c.cancellable) for c in m.commands],
-                        tools=[t.name for t in m.tools], settings=m.settings, source=source)
+                        tools=[t.name for t in m.tools], settings=m.settings, source=source,
+                        panes=[ExtensionPaneOut(id=p.id, title=p.title, format=p.format, opens=list(p.opens))
+                               for p in m.panes])
 
 
 @router.get("/extensions", response_model=list[ExtensionOut], tags=["extensions"])

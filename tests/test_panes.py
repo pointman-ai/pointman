@@ -414,6 +414,11 @@ def test_a_manifest_declares_its_panes():
     m = parse(MINIMAL + pane + pane.replace('"view"', '"board"').replace('"blocks"', '"board"'))
     assert [(p.id, p.format, list(p.opens)) for p in m.panes] == [("view", "blocks", ["link", "item"]),
                                                                   ("board", "board", ["link", "item"])]
+    # the apps see them in the extensions list, to know which pane a link opens (loupe, 5179 [5301])
+    from messageboard.server.v1.extensions import extension_out
+    assert [p.model_dump() for p in extension_out(m).panes] == [
+        {"id": "view", "title": "GitHub", "format": "blocks", "opens": ["link", "item"]},
+        {"id": "board", "title": "GitHub", "format": "board", "opens": ["link", "item"]}]
     for bad, why in ((MINIMAL + pane + pane, "panes id"), (SERVICE + pane, "need a process"),
                      (MINIMAL + pane.replace('"blocks"', '"video"'), "format"),
                      (MINIMAL + pane.replace('"view"', '"View Pane"'), "id")):

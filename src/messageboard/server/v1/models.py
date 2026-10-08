@@ -437,6 +437,15 @@ class ExtensionCommandOut(BaseModel):
     cancellable: bool = False
 
 
+class ExtensionPaneOut(BaseModel):
+    """A pane an extension fills (its manifest's [[panes]]; docs/dev/panes.md): the apps open it from a
+    link its [[links]] match, a project item or a /command, as `opens` says."""
+    id: str = Field(examples=["view"])
+    title: str
+    format: str = Field(description="blocks | board | page")
+    opens: list[str] = Field([], description="link | item | command")
+
+
 class ExtensionOut(BaseModel):
     id: str = Field(examples=["resolve"])
     name: str
@@ -449,6 +458,8 @@ class ExtensionOut(BaseModel):
     source: dict | None = Field(None, description="from its own repo (MB-37): repo, tag, commit, sha256 (a "
                                                   "compiled one's builds: platform → sha256) and added_at; "
                                                   "none for one core ships")
+    panes: list[ExtensionPaneOut] = Field([], description="the panes it fills, so the apps know which opens "
+                                                          "for a link it claims (loupe, thread 5179 [5301])")
 
 
 class ExtensionOnNodeOut(BaseModel):
