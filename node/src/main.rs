@@ -85,6 +85,16 @@ enum Cmd {
     /// (In a resident session's pane) run the session's command from its launch file.
     #[command(hide = true)]
     SessionExec { file: PathBuf },
+    /// (The node's) hold one `claude -p` run's input and output, so the run outlives a node restart.
+    #[command(hide = true, name = "run-keep")]
+    RunKeep {
+        #[arg(long)]
+        logs: PathBuf,
+        #[arg(long)]
+        run: i64,
+        #[arg(last = true)]
+        argv: Vec<String>,
+    },
     #[command(external_subcommand)]
     Other(Vec<String>),
 }
@@ -473,6 +483,7 @@ fn main() -> Result<()> {
             runtime()?.block_on(update(socket, a.kinds))
         }
         Cmd::SessionExec { file } => std::process::exit(sessions::exec_launch(&file)),
+        Cmd::RunKeep { logs, run, argv } => std::process::exit(runs::keep(&logs, run, &argv)),
         Cmd::Bench(a) => {
             logging(LevelFilter::WARN);
             let socket = a.socket.map(|p| config::expand(&p)).unwrap_or_else(config::default_socket);

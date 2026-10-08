@@ -9,6 +9,11 @@
 //!   (`PATCH /v1/node/runs/{id}` with `activity` and `steps`). Everything it says is kept in its log.
 //! - **End:** at its `result` the node closes its input, so the session ends; the run is done with the
 //!   result's text and cost, or failed with why. `agent.stop` ends it early, as cancelled.
+//! - **Restarts:** a keeper process holds each run's input and output ([`keep`], in a session of its own),
+//!   so a run carries on while the node restarts, and the node started next picks it up ([`Runs::adopt`]):
+//!   its steps, posts into it, and its end, even one that came while the node was down. On Linux, systemd
+//!   stops the unit's whole cgroup, keepers too: there the next node reports such a run failed rather
+//!   than leaving it running in core forever.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -16,8 +21,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{ChildStdin, Command};
+use tokio::process::Command;
 use tracing::{info, warn};
 
 use crate::jobs;
@@ -184,18 +188,125 @@ pub fn last_limits(log: &Path) -> Option<Value> {
     serde_json::from_str::<Value>(line).ok().map(|v| v["rate_limit_info"].clone()).filter(|v| !v.is_null())
 }
 
+/// A run's own files in the logs folder: `run-<id>.<ext>`.
+fn file(logs: &Path, run_id: i64, ext: &str) -> PathBuf {
+    logs.join(format!("run-{run_id}.{ext}"))
+}
+
+/// What a run's keeper is told to end its session with: its input closes, as at a `result`.
+const END_INPUT: &str = r#"{"type":"pointman.end_input"}"#;
+
+/// `pointman-node run-keep` (hidden): holds one `claude -p` run's input and output, so the run outlives a
+/// restart of the node (an update, a crash). The node starts it in a session of its own with the run's
+/// folder and environment; it starts the command after `--`, gives it `run-<id>.prompt` first, then each
+/// line written to the `run-<id>.in` pipe (`END_INPUT` closes its input), appends what it says to
+/// `run-<id>.json` and its errors to `run-<id>.log`, and writes its exit code to `run-<id>.exit`.
+pub fn keep(logs: &Path, run_id: i64, argv: &[String]) -> i32 {
+    use std::io::{BufRead, Write};
+    let p = |ext: &str| file(logs, run_id, ext);
+    let fail = |why: String| {
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p("log")) {
+            let _ = writeln!(f, "pointman: {why}");
+        }
+        let _ = std::fs::write(p("exit"), "1");
+        1
+    };
+    let Some(program) = argv.first() else { return fail("no command to run".into()) };
+    // read and write: the pipe never reads as closed while the node comes and goes
+    let input = match std::fs::OpenOptions::new().read(true).write(true).open(p("in")) {
+        Ok(f) => f,
+        Err(e) => return fail(format!("its input pipe: {e}")),
+    };
+    let err = match std::fs::OpenOptions::new().create(true).append(true).open(p("log")) {
+        Ok(f) => f,
+        Err(e) => return fail(format!("its log: {e}")),
+    };
+    let mut out = match std::fs::File::create(p("json")) {
+        Ok(f) => f,
+        Err(e) => return fail(format!("its output: {e}")),
+    };
+    let mut child = match std::process::Command::new(program)
+        .args(&argv[1..])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::from(err))
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => return fail(format!("starting {program}: {e}")),
+    };
+    let stdin = Arc::new(Mutex::new(child.stdin.take()));
+    if let (Ok(first), Some(s)) = (std::fs::read(p("prompt")), stdin.lock().unwrap().as_mut()) {
+        let _ = s.write_all(&first);
+        let _ = s.flush();
+    }
+    {
+        let stdin = stdin.clone();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(input).lines() {
+                let Ok(line) = line else { break };
+                let mut s = stdin.lock().unwrap();
+                if line == END_INPUT {
+                    s.take();
+                } else if let Some(s) = s.as_mut() {
+                    let _ = s.write_all(format!("{line}\n").as_bytes());
+                    let _ = s.flush();
+                }
+            }
+        });
+    }
+    if let Some(stdout) = child.stdout.take() {
+        for line in std::io::BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            let _ = out.write_all(format!("{line}\n").as_bytes());
+        }
+    }
+    let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+    let _ = std::fs::write(p("exit"), code.to_string());
+    code
+}
+
+/// A run's keeper, as the node watches it: its own child, or one a previous node started.
+enum Keeper {
+    Child(tokio::process::Child),
+    Pid(i32),
+}
+
+impl Keeper {
+    fn gone(&mut self) -> bool {
+        match self {
+            Keeper::Child(c) => !matches!(c.try_wait(), Ok(None)),
+            Keeper::Pid(pid) => unsafe { libc::kill(*pid, 0) != 0 },
+        }
+    }
+}
+
 struct Live {
     handle: String,
     thread: u64,
+    /// The keeper's: its process group is the run's (the session and what it started).
     pid: Option<u32>,
-    stdin: Arc<tokio::sync::Mutex<Option<ChildStdin>>>,
+    /// Until its `result`: posts can still go in.
+    open: Arc<std::sync::atomic::AtomicBool>,
     stopped: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// What a run's `run-<id>.meta.json` keeps, so a node started later picks it up.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Meta {
+    run_id: i64,
+    handle: String,
+    thread: u64,
+    account: Option<String>,
+    keeper: Option<u32>,
 }
 
 /// The node's `claude -p` runs, by run id.
 pub struct Runs {
     stream: Arc<Stream>,
     logs: PathBuf,
+    /// This program: each run's keeper is `<keeper> run-keep`.
+    keeper: PathBuf,
     live: Mutex<HashMap<i64, Live>>,
     hooks: Mutex<Option<Arc<dyn Hooks>>>,
 }
@@ -215,7 +326,8 @@ pub struct Start<'a> {
 
 impl Runs {
     pub fn new(stream: Arc<Stream>, logs: PathBuf) -> Arc<Runs> {
-        Arc::new(Runs { stream, logs, live: Mutex::default(), hooks: Mutex::default() })
+        let keeper = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("pointman-node"));
+        Arc::new(Runs { stream, logs, keeper, live: Mutex::default(), hooks: Mutex::default() })
     }
 
     /// The session hooks (the extension host), once it's running.
@@ -235,6 +347,27 @@ impl Runs {
         self.live.lock().unwrap().iter().find(|(_, l)| l.handle == handle && l.thread == thread).map(|(id, _)| *id)
     }
 
+    /// Picks up the runs a previous node started and didn't see end (their keepers kept them going); one
+    /// that ended meanwhile is reported now.
+    pub fn adopt(self: &Arc<Self>) {
+        let Ok(entries) = std::fs::read_dir(&self.logs) else { return };
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let Some(id) = name.strip_prefix("run-").and_then(|n| n.strip_suffix(".meta.json")) else { continue };
+            let Ok(meta) = std::fs::read(e.path())
+                .map_err(|_| ())
+                .and_then(|b| serde_json::from_slice::<Meta>(&b).map_err(|_| ()))
+            else {
+                warn!("run {id}: can't read what the node kept of it");
+                continue;
+            };
+            let Some(pid) = meta.keeper else { continue };
+            let stopped = file(&self.logs, meta.run_id, "stopped").exists();
+            info!("picking up run {} (@{}), which the node started before it restarted", meta.run_id, meta.handle);
+            self.follow(meta, Keeper::Pid(pid as i32), stopped);
+        }
+    }
+
     /// Starts one; it reports its own progress and end to core.
     pub async fn start(self: &Arc<Self>, s: Start<'_>) -> Result<u32, String> {
         std::fs::create_dir_all(&self.logs).map_err(|e| format!("the runs' logs: {e}"))?;
@@ -248,98 +381,166 @@ impl Runs {
             }
             None => Prepared::default(),
         };
-        let out_path = self.logs.join(format!("run-{}.json", s.run_id));
-        let err_path = self.logs.join(format!("run-{}.log", s.run_id));
-        let err_file = std::fs::File::create(&err_path).map_err(|e| format!("the run's log: {e}"))?;
-        let mut cmd = Command::new(&s.argv[0]);
-        cmd.args(&s.argv[1..])
+        let p = |ext: &str| file(&self.logs, s.run_id, ext);
+        std::fs::write(p("prompt"), user_line(s.prompt)).map_err(|e| format!("the run's prompt: {e}"))?;
+        let _ = std::fs::remove_file(p("in"));
+        let fifo = std::ffi::CString::new(p("in").as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+        if unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) } != 0 {
+            return Err(format!("the run's input pipe: {}", std::io::Error::last_os_error()));
+        }
+        let mut cmd = Command::new(&self.keeper);
+        cmd.arg("run-keep")
+            .arg("--logs")
+            .arg(&self.logs)
+            .arg("--run")
+            .arg(s.run_id.to_string())
+            .arg("--")
+            .args(&s.argv)
             .current_dir(s.folder)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::from(err_file))
-            .process_group(0);
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        // a session of its own: the run doesn't end with the node (launchd and a terminal stop the node's group)
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
         for k in API_KEY_VARS {
             cmd.env_remove(k);
         }
         cmd.envs(s.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         cmd.envs(prepared.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
-        let account = prepared.account.clone();
-        let handle = s.handle.to_string();
-        let mut child = cmd.spawn().map_err(|e| format!("starting {}: {e}", s.argv[0]))?;
+        let child = cmd.spawn().map_err(|e| format!("starting {}: {e}", s.argv[0]))?;
         let pid = child.id();
-        let mut stdin = child.stdin.take().ok_or("the run has no input")?;
-        stdin.write_all(user_line(s.prompt).as_bytes()).await.map_err(|e| format!("giving the run its prompt: {e}"))?;
-        stdin.flush().await.ok();
-        let stdin = Arc::new(tokio::sync::Mutex::new(Some(stdin)));
-        let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let stdout = child.stdout.take().ok_or("the run has no output")?;
+        let meta = Meta {
+            run_id: s.run_id,
+            handle: s.handle.into(),
+            thread: s.thread,
+            account: prepared.account.clone(),
+            keeper: pid,
+        };
+        let _ = std::fs::write(p("meta.json"), serde_json::to_vec(&meta).unwrap_or_default());
+        self.follow(meta, Keeper::Child(child), false);
+        Ok(pid.unwrap_or_default())
+    }
+
+    /// Follows a run's output to its end: its steps go to core as it works, and its ending when its
+    /// keeper is done.
+    fn follow(self: &Arc<Self>, meta: Meta, mut keeper: Keeper, stopped: bool) {
+        let open = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(stopped));
+        let run_id = meta.run_id;
         self.live.lock().unwrap().insert(
-            s.run_id,
-            Live { handle: s.handle.into(), thread: s.thread, pid, stdin: stdin.clone(), stopped: stopped.clone() },
+            run_id,
+            Live {
+                handle: meta.handle.clone(),
+                thread: meta.thread,
+                pid: meta.keeper,
+                open: open.clone(),
+                stopped: stop.clone(),
+            },
         );
         let me = self.clone();
-        let run_id = s.run_id;
         tokio::spawn(async move {
-            let mut log = std::fs::File::create(&out_path).ok(); // small writes: fine in this task
-            let mut lines = BufReader::new(stdout).lines();
+            let p = |ext: &str| file(&me.logs, run_id, ext);
+            let mut pos = 0u64;
+            let mut pending: Vec<u8> = Vec::new();
             let mut seen = Seen::default();
             let mut told: Option<(String, u64)> = None;
-            while let Ok(Some(line)) = lines.next_line().await {
-                if let Some(f) = log.as_mut() {
-                    let _ = std::io::Write::write_all(f, format!("{line}\n").as_bytes());
-                }
-                if seen.take(&line) {
-                    let now = (seen.activity.clone().unwrap_or_default(), seen.steps);
-                    if told.as_ref() != Some(&now) {
-                        let body = json!({"activity": now.0, "steps": now.1});
-                        let stream = me.stream.clone();
-                        tokio::spawn(async move {
-                            jobs::patch(&stream, &format!("/v1/node/runs/{run_id}"), &body, &format!("run {run_id}"))
+            let mut last_look = false;
+            loop {
+                let more = read_from(&p("json"), pos);
+                pos += more.len() as u64;
+                pending.extend_from_slice(&more);
+                while let Some(i) = pending.iter().position(|b| *b == b'\n') {
+                    let line: Vec<u8> = pending.drain(..=i).collect();
+                    let line = String::from_utf8_lossy(&line[..line.len() - 1]).into_owned();
+                    if seen.take(&line) {
+                        let now = (seen.activity.clone().unwrap_or_default(), seen.steps);
+                        if told.as_ref() != Some(&now) {
+                            let body = json!({"activity": now.0, "steps": now.1});
+                            let stream = me.stream.clone();
+                            tokio::spawn(async move {
+                                jobs::patch(
+                                    &stream,
+                                    &format!("/v1/node/runs/{run_id}"),
+                                    &body,
+                                    &format!("run {run_id}"),
+                                )
                                 .await
-                        });
-                        told = Some(now);
+                            });
+                            told = Some(now);
+                        }
+                    }
+                    if seen.result.is_some() && open.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                        say(&p("in"), END_INPUT); // its turn is over: closing its input ends the session
                     }
                 }
-                if seen.result.is_some() {
-                    stdin.lock().await.take(); // its turn is over: closing its input ends the session
+                if !more.is_empty() {
+                    continue;
                 }
+                if last_look {
+                    break;
+                }
+                if p("exit").exists() || keeper.gone() {
+                    last_look = true; // one more read for what it said last
+                    continue;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
             }
-            let _ = child.wait().await;
-            let tail = std::fs::read_to_string(&err_path).unwrap_or_default();
-            let tail: Vec<&str> = tail.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect();
+            if let Keeper::Child(c) = &mut keeper {
+                let _ = c.wait().await;
+            }
+            let tail = std::fs::read_to_string(p("log")).unwrap_or_default();
+            let mut tail: Vec<&str> = tail.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect();
+            if !p("exit").exists() && seen.result.is_none() && tail.is_empty() {
+                tail.push("its keeper ended without saying how the session did (the machine restarted?)");
+            }
             let (status, summary, error, cost) =
-                seen.ending(stopped.load(std::sync::atomic::Ordering::Relaxed), &tail.join(" | "));
+                seen.ending(stop.load(std::sync::atomic::Ordering::Relaxed), &tail.join(" | "));
             me.live.lock().unwrap().remove(&run_id);
             match &error {
                 Some(e) => info!("run {run_id} {status}: {e}"),
                 None => info!("run {run_id} {status}"),
             }
             let body = json!({"status": status, "summary": summary, "error": error, "cost_usd": cost});
-            jobs::patch(&me.stream, &format!("/v1/node/runs/{run_id}"), &body, &format!("run {run_id}")).await;
+            let reported =
+                jobs::patch(&me.stream, &format!("/v1/node/runs/{run_id}"), &body, &format!("run {run_id}")).await;
+            let hooks = me.hooks.lock().unwrap().clone();
             if let Some(h) = hooks {
-                h.ended(json!({"run": run_id, "handle": handle, "client": "claude", "account": account,
-                               "status": status, "error": error, "limits": last_limits(&out_path)}))
+                h.ended(json!({"run": run_id, "handle": meta.handle, "client": "claude", "account": meta.account,
+                               "status": status, "error": error, "limits": last_limits(&p("json"))}))
                     .await;
             }
+            if reported {
+                // kept otherwise: the node started next reports it again
+                for ext in ["meta.json", "in", "prompt", "exit", "stopped"] {
+                    let _ = std::fs::remove_file(p(ext));
+                }
+            }
         });
-        Ok(pid.unwrap_or_default())
     }
 
     /// New posts for a run going on: they reach the session at its next step.
     pub async fn prompt(&self, handle: &str, thread: u64, text: &str) -> Result<i64, String> {
-        let (run_id, stdin) = {
+        let (run_id, open) = {
             let live = self.live.lock().unwrap();
             let Some((id, l)) = live.iter().find(|(_, l)| l.handle == handle && l.thread == thread) else {
                 return Err(format!("@{handle} has no run going for thread {thread}"));
             };
-            (*id, l.stdin.clone())
+            (*id, l.open.load(std::sync::atomic::Ordering::Relaxed))
         };
-        let mut guard = stdin.lock().await;
-        let Some(input) = guard.as_mut() else {
+        if !open {
             return Err(format!("@{handle}'s run {run_id} has finished its turn"));
-        };
-        input.write_all(user_line(text).as_bytes()).await.map_err(|e| format!("giving run {run_id} the posts: {e}"))?;
-        input.flush().await.ok();
+        }
+        let line = user_line(text);
+        if !say(&file(&self.logs, run_id, "in"), line.trim_end()) {
+            return Err(format!("giving run {run_id} the posts: its input pipe is gone"));
+        }
         Ok(run_id)
     }
 
@@ -348,8 +549,9 @@ impl Runs {
         let live = self.live.lock().unwrap();
         let (id, l) = live.iter().find(|(_, l)| l.handle == handle && l.thread == thread)?;
         l.stopped.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = std::fs::write(file(&self.logs, *id, "stopped"), ""); // a node started later knows too
         if let Some(pid) = l.pid {
-            // the whole group: the session and what it started
+            // the whole group: the keeper, the session and what it started
             unsafe { libc::killpg(pid as i32, libc::SIGTERM) };
             let pid = pid as i32;
             tokio::spawn(async move {
@@ -360,6 +562,28 @@ impl Runs {
         warn!("run {id}: stopped");
         Some(*id)
     }
+}
+
+/// What a file holds from `pos` on (nothing if it isn't there yet).
+fn read_from(path: &Path, pos: u64) -> Vec<u8> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut out = Vec::new();
+    if let Ok(mut f) = std::fs::File::open(path) {
+        if f.seek(SeekFrom::Start(pos)).is_ok() {
+            let _ = f.read_to_end(&mut out);
+        }
+    }
+    out
+}
+
+/// One line into a run's input pipe, without waiting: false when its keeper isn't there to read it.
+fn say(fifo: &Path, line: &str) -> bool {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let Ok(mut f) = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(fifo) else {
+        return false;
+    };
+    f.write_all(format!("{line}\n").as_bytes()).is_ok()
 }
 
 #[cfg(test)]

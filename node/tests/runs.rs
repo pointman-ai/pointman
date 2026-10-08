@@ -211,3 +211,132 @@ async fn without_reports_it_sends_none() {
         "the Python node's job until the switch"
     );
 }
+
+#[tokio::test]
+async fn a_run_carries_on_while_the_node_restarts_and_the_next_node_picks_it_up() {
+    let dir = Scratch::new("runs-restart");
+    let folder = dir.path("scene");
+    std::fs::create_dir_all(&folder).unwrap();
+    let claude = dir.path("bin/claude");
+    std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    std::fs::write(&claude, STANDIN).unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let allow = dir.path("node-allow.toml");
+    std::fs::write(
+        &allow,
+        format!("folders = [{:?}]\nclients = [\"claude\"]\n", folder.canonicalize().unwrap().to_string_lossy()),
+    )
+    .unwrap();
+    let agents = dir.path("agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
+    let claude_json = dir.path("claude.json");
+    std::fs::write(&claude_json, "{}").unwrap();
+    let args = [
+        "--kinds",
+        "agent.wake,agent.prompt,agent.stop,agent.run",
+        "--allow-file",
+        allow.to_str().unwrap(),
+        "--claude-bin",
+        claude.to_str().unwrap(),
+        "--claude-json",
+        claude_json.to_str().unwrap(),
+        "--agents-dir",
+        agents.to_str().unwrap(),
+    ];
+
+    let mut core = Mock::start(Opts::default()).await;
+    let first = Node::start(&dir, &core.url(), TOKEN, &args);
+    let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
+    let wake = json!({"run_id": 6, "handle": "scene", "thread": 9, "folder": folder.to_string_lossy(),
+                      "client": "claude", "mcp": "board", "permission_mode": "auto",
+                      "session": {"id": "4c75b2d3-1e5f-4a6b-9c7d-8e9f0a1b2c3d", "how": "new"},
+                      "prompt": "You are @scene. Relight the loft.", "resident": false});
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 81, "kind": "agent.wake", "params": wake, "machine": null})))
+        .unwrap();
+    core.call(10.0, |f| f["path"] == "/v1/node/runs/6" && body_of(f)["activity"].is_string())
+        .await
+        .expect("it's working on its prompt");
+
+    // the node goes (an update, a crash): the run's keeper and session don't
+    drop(first);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let _second = Node::start(&dir, &core.url(), TOKEN, &args);
+    let (_, _, _, ctl) = core.hello(5.0).await.expect("the next node's hello");
+
+    // the next node has the run: a post goes into the same session, and its end is reported
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 82, "kind": "agent.prompt",
+                              "params": {"run_id": 6, "handle": "scene", "thread": 9, "text": "Also the sky."}})))
+        .unwrap();
+    let report = core.call(10.0, |f| f["path"] == "/v1/node/requests/82").await.expect("the prompt's report");
+    assert_eq!(report["body"]["status"], "done", "{report}");
+    let end =
+        core.call(10.0, |f| f["path"] == "/v1/node/runs/6" && body_of(f)["status"].is_string()).await.expect("its end");
+    assert_eq!(body_of(&end)["status"], "done", "{end}");
+    assert_eq!(body_of(&end)["summary"], "Answered both."); // one session heard both: it never restarted
+
+    let input = std::fs::read_to_string(claude.parent().unwrap().join("input")).unwrap();
+    assert_eq!(input.lines().count(), 2, "{input}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!dir.path("runs/run-6.meta.json").exists(), "a reported run leaves only its log");
+    assert!(dir.path("runs/run-6.json").exists());
+}
+
+#[tokio::test]
+async fn a_run_that_ends_while_the_node_is_down_is_reported_by_the_next_node() {
+    let dir = Scratch::new("runs-down");
+    let folder = dir.path("scene");
+    std::fs::create_dir_all(&folder).unwrap();
+    let claude = dir.path("bin/claude");
+    std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    std::fs::write(
+        &claude,
+        "#!/bin/sh\nread -r line\nsleep 1\necho '{\"type\":\"result\",\"is_error\":false,\"result\":\"Lit.\",\"total_cost_usd\":0.1}'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let allow = dir.path("node-allow.toml");
+    std::fs::write(
+        &allow,
+        format!("folders = [{:?}]\nclients = [\"claude\"]\n", folder.canonicalize().unwrap().to_string_lossy()),
+    )
+    .unwrap();
+    let agents = dir.path("agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
+    let claude_json = dir.path("claude.json");
+    std::fs::write(&claude_json, "{}").unwrap();
+    let args = [
+        "--kinds",
+        "agent.wake,agent.prompt,agent.stop,agent.run",
+        "--allow-file",
+        allow.to_str().unwrap(),
+        "--claude-bin",
+        claude.to_str().unwrap(),
+        "--claude-json",
+        claude_json.to_str().unwrap(),
+        "--agents-dir",
+        agents.to_str().unwrap(),
+    ];
+
+    let mut core = Mock::start(Opts::default()).await;
+    let first = Node::start(&dir, &core.url(), TOKEN, &args);
+    let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
+    let wake = json!({"run_id": 7, "handle": "scene", "thread": 9, "folder": folder.to_string_lossy(),
+                      "client": "claude", "mcp": "board", "permission_mode": "auto",
+                      "session": {"id": "5d86c3e4-2f6a-4b7c-8d9e-9f0a1b2c3d4e", "how": "new"},
+                      "prompt": "You are @scene. Light it.", "resident": false});
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 91, "kind": "agent.wake", "params": wake, "machine": null})))
+        .unwrap();
+    let report = core.call(10.0, |f| f["path"] == "/v1/node/requests/91").await.expect("the wake's report");
+    assert_eq!(report["body"]["status"], "done", "{report}");
+    drop(first); // before the session's answer
+    tokio::time::sleep(Duration::from_millis(2000)).await; // it answers and ends meanwhile
+
+    let _second = Node::start(&dir, &core.url(), TOKEN, &args);
+    core.hello(5.0).await.expect("the next node's hello");
+    let end =
+        core.call(10.0, |f| f["path"] == "/v1/node/runs/7" && body_of(f)["status"].is_string()).await.expect("its end");
+    assert_eq!(body_of(&end)["status"], "done", "{end}");
+    assert_eq!(body_of(&end)["summary"], "Lit.");
+}

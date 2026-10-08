@@ -894,6 +894,7 @@ impl Waker {
     pub fn new(opts: Options, sessions: Arc<Sessions>, stream: Arc<Stream>) -> Arc<Self> {
         let logs = run_logs(&opts.state_dir);
         let print = crate::runs::Runs::new(stream.clone(), logs);
+        print.adopt(); // `claude -p` runs a previous node started: their keepers kept them going
         let w = Waker { opts, sessions, stream, runs: print, live: Mutex::default(), known: Mutex::default() };
         // runs and sessions a previous run of the node was keeping
         if let Some(kept) = std::fs::read(w.kept_file()).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok()) {
