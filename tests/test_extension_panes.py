@@ -24,6 +24,7 @@ from pointman_extension_testing import (
     StandInNode,
     apply_patch,
     block_problems,
+    board_problems,
 )
 
 MANIFEST = """
@@ -109,10 +110,10 @@ def counter(pane):
 @ext.pane("board")
 def board(pane):
     now = {"project": {"key": "ALA", "title": "Spark", "leading_tool": "linear"},
-           "states": [{"name": "In Progress", "category": "started"}, {"name": "Done", "category": "done"}],
-           "items": [{"id": "lin_1", "ref": "ALA-1", "title": "One", "state": "In Progress", "category": "started"},
+           "states": [{"name": "In Progress", "category": "active"}, {"name": "Done", "category": "done"}],
+           "items": [{"id": "lin_1", "ref": "ALA-1", "title": "One", "state": "In Progress", "category": "active"},
                      {"id": "lin_parent", "ref": "ALA-2", "title": "Parent", "state": "In Progress",
-                      "category": "started"}]}
+                      "category": "active"}]}
 
     def item(iid):
         return next(it for it in now["items"] if it["id"] == iid)
@@ -127,7 +128,7 @@ def board(pane):
             raise Refused(f"{event['kind']} isn't something this board does")
         if event["item"] == "lin_parent" and event["to"] == "Done":
             raise Refused("Linear decides when parents close")
-        category = "done" if event["to"] == "Done" else "started"
+        category = "done" if event["to"] == "Done" else "active"
         pane.update_item(event["item"], state=event["to"], category=category)
         item(event["item"]).update(state=event["to"], category=category)
 
@@ -383,6 +384,18 @@ def test_pointers_escape_and_patches_go_through_ids():
                      ({"op": "test", "path": "/b/x/markdown", "value": "hi"}, "isn't one of add")]:
         with pytest.raises(PatchError, match=why):
             apply_patch(blocks, [bad])
+
+
+def test_board_problems():
+    board = {"states": [{"name": "In Progress", "category": "started"}, {"name": "Done", "category": "done"}],
+             "items": [{"id": "a", "category": "active"}, {"id": "a"}, {"category": "nope"}]}
+    seven = "triage, backlog, todo, active, review, done, dropped"
+    assert board_problems(board) == [
+        f"states[0] ('In Progress'): 'started' isn't one of {seven}",
+        "items[1]: the id 'a' is used twice",
+        "items[2] has no id",
+        f"items[2] (None): 'nope' isn't one of {seven}"]
+    assert board_problems({"items": []}) == []
 
 
 def test_block_problems():
