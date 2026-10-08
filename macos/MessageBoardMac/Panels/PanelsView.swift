@@ -58,6 +58,13 @@ struct PanelsView: View {
         .onChange(of: nav.thread, initial: true) { _, thread in
             if let thread { panels.show(thread: thread) } else { panels.clearThread() }
         }
+        // a terminal opened elsewhere: into a terminal panel where the window has them; without any, the
+        // window's right holds one, as before, so the ones before it end
+        .onChange(of: model.terminal?.id) { _, id in
+            guard let id = id?.uuidString else { return }
+            if panels.hasTerminal { withAnimation(.snappy(duration: 0.2)) { panels.placeTerminal(id) } }
+            else { for s in model.terminals where s.id.uuidString != id { model.dismissTerminal(s) } }
+        }
         // Open as Panel on a file's card: beside the focused panel
         .onReceive(NotificationCenter.default.publisher(for: .openPanel)) { note in
             guard let content = note.object as? PanelContent else { return }
@@ -118,7 +125,9 @@ enum PanelTitles {
         switch content.kind {
         case .thread: return content.thread.map { model.knownThread($0)?.title ?? "Thread \($0)" } ?? "Thread"
         case .file, .artifact: return content.title ?? content.asset.map { "\(content.kind.title) \($0)" } ?? content.kind.title
-        case .terminal: return model.terminal.map { "Terminal · \($0.target.machine)" } ?? content.kind.title
+        case .terminal:
+            return content.session.flatMap { id in model.terminals.first { $0.id.uuidString == id } }
+                .map { "Terminal · \($0.target.machine)" } ?? content.kind.title
         case .page: return content.url.flatMap { URL(string: $0)?.host() } ?? content.kind.title
         case .github: return content.url.flatMap(URL.init(string:)).map(GitHubViewer.label) ?? content.kind.title
         default: return content.kind.title
@@ -268,7 +277,7 @@ private struct PanelBody: View {
         case .accounts?:
             AccountsPanel(source: panel.content?.source)
         case .terminal?:
-            TerminalPanel()
+            TerminalPanel(panel: panel)
         case .page?:
             if let open = nav.panels.webPage(panel), let thread = panel.content?.thread {
                 PagePane(thread: thread, open: open, inPanel: true)

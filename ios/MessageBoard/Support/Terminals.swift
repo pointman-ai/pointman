@@ -733,7 +733,8 @@ extension AppModel {
 
     /// The entry points' one way in: Face ID or Touch ID, the machine's vault key, then the terminal
     /// opens in the sheet (iPhone, iPad) or the pane (Mac). One at a time: a new one closes the last.
-    func openTerminal(_ target: TerminalTarget) async {
+    /// `opened`: the session once it's made, before it connects (a Mac panel takes it as its own).
+    func openTerminal(_ target: TerminalTarget, opened: ((TerminalSession) -> Void)? = nil) async {
         guard let api else { return }
         guard target.kind == .session || TerminalTyping.allowed else {
             notice = "Shells are switched off in this app (MBTerminalTyping)."
@@ -761,10 +762,16 @@ extension AppModel {
             let signature = try openID.map {
                 try TerminalSigning.sign(try TerminalSigning.openPayload(target, ws: ws, sealedKey: sealed, openID: $0), context: context)
             }
-            // 3. open it
+            // 3. open it: on the Mac beside the others, each in its panel; a phone's sheet holds one
+            #if os(macOS)
+            terminals.append(session)
+            #else
             terminal?.close()
+            terminals = [session]
+            #endif
             terminal = session
             terminalShown = true
+            opened?(session)
             #if os(iOS)
             let app = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
             #else
@@ -778,6 +785,18 @@ extension AppModel {
         } catch {
             notice = LoadFailure(error).message                  // before anything opened: the key, Face ID, signing
         }
+    }
+}
+
+extension AppModel {
+    /// A terminal done with: ended if it's still open, and let go (its panel offers a new one).
+    func dismissTerminal(_ session: TerminalSession) {
+        if session.isOpen { session.close() }
+        terminals.removeAll { $0 === session }
+        if terminal === session { terminal = terminals.last }
+        #if os(macOS)
+        MacTerminalViewCache.forget(session.id)
+        #endif
     }
 }
 
@@ -834,7 +853,7 @@ struct TerminalLiveBanner: View {
                     .accessibilityHint("Closes the terminal")
                     .accessibilityIdentifier("terminal-end")
             } else if show != nil {
-                Button("Dismiss") { model.terminal = nil }.buttonStyle(.bordered).clickable()
+                Button("Dismiss") { model.dismissTerminal(session) }.buttonStyle(.bordered).clickable()
             }
         }
         .padding(.horizontal, Space.m).padding(.vertical, Space.s)
@@ -953,6 +972,8 @@ struct OpenSessionButton: View {
 struct OpenTerminalRow: View {
     @Environment(AppModel.self) private var model
     let machine: MachineNodes
+    /// the session once it's made (a Mac panel opening it takes it as its own)
+    var opened: ((TerminalSession) -> Void)? = nil
     @AppStorage("terminalFolders") private var folders = "{}"     // the last folder per machine
     @State private var folder = ""
 
@@ -1000,6 +1021,6 @@ struct OpenTerminalRow: View {
         var all = saved
         all[machine.machine] = folder
         if let data = try? JSONEncoder().encode(all) { folders = String(decoding: data, as: UTF8.self) }
-        Task { await model.openTerminal(.shell(on: machine.machine, in: folder)) }
+        Task { await model.openTerminal(.shell(on: machine.machine, in: folder), opened: opened) }
     }
 }

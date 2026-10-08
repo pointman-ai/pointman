@@ -52,6 +52,8 @@ struct PanelContent: Codable, Hashable {
     var source: String? = nil
     /// a file's or an artifact's name, for its strip before it loads
     var title: String? = nil
+    /// a terminal panel's session (TerminalSession.id), while one is open in it
+    var session: String? = nil
     /// a page's address (a Spacesheep page, one of our docs), or a GitHub link's in the viewer;
     /// `thread` is the thread it was opened from, where Add to Chat puts what's picked on a page
     var url: String? = nil

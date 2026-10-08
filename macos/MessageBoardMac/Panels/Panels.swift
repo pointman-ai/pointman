@@ -98,6 +98,22 @@ final class Panels {
         persist()
     }
 
+    // MARK: terminals
+
+    /// A terminal opened outside its panels (a machine's row, an agent's session from its thread): an
+    /// empty terminal panel takes it, else a new one beside the focused panel (James, 4841 [4843]).
+    func placeTerminal(_ session: String) {
+        guard !tree.leaves.contains(where: { $0.content?.session == session }) else { return }
+        if let empty = tree.leaves.first(where: { $0.content?.kind == .terminal && $0.content?.session == nil }) {
+            set(empty.id, content: PanelContent(kind: .terminal, session: session))
+            return
+        }
+        let was = focused
+        split(focused, .h, before: false, content: PanelContent(kind: .terminal, session: session))
+        focused = was
+        persist()
+    }
+
     // MARK: pages
 
     /// A page from a link in a thread (James, 649 [4330]): in a panel on the thread's right, or in

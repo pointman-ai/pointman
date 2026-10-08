@@ -12,6 +12,9 @@ struct TerminalPane: View {
     let session: TerminalSession
     /// in a Tiles panel (TerminalPanel): the panel's own strip closes it, so no Hide
     var inPanel = false
+    /// in a panel: Open again puts the new session there, and Done gives the panel back its opener
+    var reopened: ((TerminalSession) -> Void)? = nil
+    var done: (() -> Void)? = nil
 
     var body: some View {
         VStack(spacing: Space.s) {
@@ -47,9 +50,12 @@ struct TerminalPane: View {
                 Image(systemName: "apple.terminal").font(.largeTitle).foregroundStyle(.white.opacity(0.6))
                 Text(why).font(.callout).foregroundStyle(.white).multilineTextAlignment(.center)
                 HStack(spacing: Space.m) {
-                    Button("Open again") { Task { await model.openTerminal(session.target) } }
+                    Button("Open again") {
+                        let old = session
+                        Task { await model.openTerminal(old.target) { new in reopened?(new); model.dismissTerminal(old) } }
+                    }
                         .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)   // on the terminal's dark, in any theme
-                    Button("Done") { model.terminal = nil }      // one word in both apps (loupe, [4096])
+                    Button("Done") { model.dismissTerminal(session); done?() }      // one word in both apps (loupe, [4096])
                 }
             }
             .padding(Space.xl)
@@ -130,14 +136,18 @@ struct MacTerminalCanvas: View {
 /// node sends, so the screen is all there when the pane comes back.
 @MainActor
 enum MacTerminalViewCache {
-    private static var kept: (session: UUID, view: TerminalView)?
+    /// one per open terminal: each panel has its own (James, 4841 [4843])
+    private static var kept: [UUID: TerminalView] = [:]
 
     static func view(for session: UUID, make: () -> TerminalView) -> (view: TerminalView, new: Bool) {
-        if let kept, kept.session == session { return (kept.view, false) }
+        if let view = kept[session] { return (view, false) }
         let view = make()
-        kept = (session, view)
+        kept[session] = view
         return (view, true)
     }
+
+    /// Its terminal is done with (AppModel.dismissTerminal).
+    static func forget(_ session: UUID) { kept[session] = nil }
 }
 
 struct MacTerminalScreen: NSViewRepresentable {

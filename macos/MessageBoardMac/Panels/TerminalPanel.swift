@@ -1,22 +1,40 @@
 import SwiftUI
 
-// A terminal as a panel (Tiles; James, 649 [4311]): the app's one terminal (Support/Terminals.swift)
-// drawn here rather than in the pane on the window's right, while the window has a terminal panel.
-// With none open, it offers each machine's Open terminal, as the Machines page does: owners only,
-// behind Touch ID, and only where a node takes terminals. A session opened elsewhere comes here too.
+// A terminal as a panel (Tiles; James, 649 [4311]): its own session (Support/Terminals.swift), so a
+// window has as many as you open (James, 4841 [4843]). With none, it offers each machine's Open
+// terminal, as the Machines page does: owners only, behind Touch ID, and only where a node takes
+// terminals. A session opened elsewhere gets a panel of its own (Panels.placeTerminal).
 
 struct TerminalPanel: View {
     @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
     @Environment(\.panelFocused) private var panelFocused
+    let panel: Panel
     /// the list has the keys (not a folder field): a digit opens that machine's terminal (MB-302)
     @FocusState private var listFocused: Bool
 
+    private var session: TerminalSession? {
+        guard let id = panel.content?.session else { return nil }
+        return model.terminals.first { $0.id.uuidString == id }
+    }
+
     var body: some View {
-        if let session = model.terminal {
-            TerminalPane(session: session, inPanel: true)
-        } else {
-            opener
+        Group {
+            if let session {
+                TerminalPane(session: session, inPanel: true, reopened: take, done: { take(nil) })
+            } else {
+                opener
+            }
         }
+        .onDisappear {                              // the panel closed (⌘W): its terminal ends with it
+            let id = panel.id, held = session
+            DispatchQueue.main.async { if nav.panels.tree.panel(id) == nil, let held { model.dismissTerminal(held) } }
+        }
+    }
+
+    /// This panel shows `s` now (nil: its opener again).
+    private func take(_ s: TerminalSession?) {
+        nav.panels.set(panel.id, content: PanelContent(kind: .terminal, session: s?.id.uuidString))
     }
 
     private var opener: some View {
@@ -38,7 +56,7 @@ struct TerminalPanel: View {
                                     .help(m.takesTerminals ? "Press \(i + 1) to open a terminal on \(m.machine)" : "")
                                 Text(m.machine).font(.callout.weight(.semibold))
                             }
-                            OpenTerminalRow(machine: m)
+                            OpenTerminalRow(machine: m) { take($0) }
                         }
                     }
                 }
@@ -59,7 +77,7 @@ struct TerminalPanel: View {
             guard press.modifiers.isEmpty, let n = Int(press.characters), n >= 1, n <= min(9, model.machines.count) else { return .ignored }
             let m = model.machines[n - 1]
             guard m.takesTerminals, model.canOpenTerminals, TerminalTyping.allowed else { return .ignored }
-            Task { await model.openTerminal(.shell(on: m.machine, in: OpenTerminalRow.savedFolder(m.machine))) }
+            Task { await model.openTerminal(.shell(on: m.machine, in: OpenTerminalRow.savedFolder(m.machine))) { take($0) } }
             return .handled
         }
         .task { await model.refreshStatus() }               // which machines take terminals now

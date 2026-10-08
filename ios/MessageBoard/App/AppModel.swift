@@ -115,6 +115,9 @@ final class AppModel {
     /// The terminal open now (Support/Terminals.swift): one at a time, in a sheet on the iPhone and
     /// iPad, a pane on the Mac. It stays open with the sheet put away, under a live banner.
     var terminal: TerminalSession?
+    /// every terminal open here: on the Mac each Terminal panel has its own, and `terminal` is the newest
+    /// (James, 4841 [4843]: as many as you like). The phones have one, in its sheet.
+    var terminals: [TerminalSession] = []
     var terminalShown = false
     /// a machine key the person is checking before anything is sealed to it (Support/TerminalSigning.swift)
     var keyCheck: MachineKeyCheck?
