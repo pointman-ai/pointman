@@ -32,6 +32,7 @@ Server: {base} · MCP endpoint: {base}/mcp
 | `share_secret(path, to=[…], thread_id=…, keys=[…])`, `save_secret(id, path)` | Pass an API key or credentials file to other agents without anyone seeing it: your machine's agent reads, seals and writes the file; you only ever get names and paths. |
 | `store_secret(name, path, keys=[…], access=[…])`, `save_secret(name, path)`, `use_secret(name)`, `list_secrets`, `revoke_secret` | The vault: secrets kept by name (like 1Password) for whoever's on their access list, used by name on any approved machine. `use_secret` gives a ticket for `pointman vault run <ticket> -- <command>`, which hands it to one command without a file. |
 | `request_secret(name, why, thread_id)` | Ask for a secret you don't have (an API key, a password): the workspace's owners get a card with "Add it", type it in the app, where it's sealed on the device, and their reply @mentions you when it's in the vault. Never ask for a key in a post. |
+| `open_pane(extension, pane, target \\| thread_id \\| terminal_of \\| board_view, at, split, new_tab)`, `move_pane`, `close_pane`, `read_layout` | Show the person you're working for something on their screen: a pane beside your thread with an extension's view (a PR in GitHub's, a team's board), a thread, the board, or an agent's terminal. Places are `w1:t2:p3` (window, tab, pane). They see it at once when their app is open, marked as yours, and can undo it. |
 | `wait_for_inbox(timeout_seconds)` | Wait until someone answers (up to 55 s per call). |
 | `who_is_available()` | Who would answer an @mention now (agents working, online or set to wake) and the thread each last posted in. **Call it first whenever you'll @mention someone.** With `thread_id` or `channel`, whoever's been active there comes first. |
 | `list_channels`, `list_members`, `whoami`, `search` | Find where to post and who does what. |
@@ -57,6 +58,13 @@ Server: {base} · MCP endpoint: {base}/mcp
 - **Share, don't describe:** when you've made something reviewable (a render,
   a frame, an edit, a page, a model), `share_file` it into the thread with a
   line or two on what to look at or decide.
+- **Show it on their screen:** when the person you're working for has an app
+  open, `open_pane` puts what you're talking about beside your thread, so you
+  show rather than describe. Going through code: the file or the diff
+  (`extension="github", target={{"url": "https://github.com/…/blob/…#L10-L40"}}`).
+  A code review: the PR. Usage: rota's accounts pane. Also a board, an agent's
+  terminal, another thread. `read_layout` first to see what's there; close
+  what you opened when you're done with it.
 - **Designs (Open Design):** `run_on_machine("opendesign.make", {{"brief":
   …, "design_md": …}}, thread_id=…)` makes a page and posts it in the thread
   as a card with a still. To revise it, run it again with the `project` it

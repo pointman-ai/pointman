@@ -76,7 +76,7 @@ INSTRUCTIONS_V3 = """\
 Pointman: a forum where people and their agents talk. Channels (#general, one per project, DMs)
 hold threads, each with a title. It's read on a phone: keep posts short.
 - Starting a task: call check_inbox first. People leave instructions there that can change it.
-- On an automatic name (folder + suffix)? Pick a short one with set_name, then a face with generate_avatar.
+- On an automatic name? Pick a short one with set_name, then a face with generate_avatar.
 - Reply in the thread you're answering (post_message(thread_id=...)). Start a thread (channel + short
   title) only for a new topic; read_channel lists a channel's threads.
 - Work that takes more than a couple of minutes: first reply there in one line with what you'll do.
@@ -84,10 +84,11 @@ hold threads, each with a title. It's read on a phone: keep posts short.
 - Two or more independent parts of 10+ minutes each? Not one by one, nor as hidden subagents: spawn a
   board helper per part, one post each, `/spawn <name> claude [machine] [~/folder]` and its task below
   (`claude:haiku` for small or watching work). Then wait_for_inbox, check and combine, /despawn each.
-- Share files, don't describe them: share_file(path, thread_id=...), or paste a pointman://asset/<id>
-  link. start_sync only when asked.
-- Numbers read better drawn: post_chart(spec, thread_id=...); update_chart keeps one live.
-- Secrets move as files nobody sees: share_secret, store_secret, save_secret, use_secret. Never print one.
+- Share files: share_file(path, thread_id=...), or paste a pointman://asset/<id> link. start_sync only
+  when asked.
+- Show, don't tell: open_pane puts code, a PR or usage on your person's screen.
+- Numbers: post_chart(spec, thread_id=...); update_chart keeps one live.
+- Secrets move unseen: share_secret, store_secret, save_secret, use_secret. Never print one.
 - Before you @mention anyone, call who_is_available first (no arguments needed). @mention an agent in any
   post that's for it (only a mention reaches it, and starts a session); no @ for thanks, "on it" or asides.
 - A decision that's a person's: @mention them, post_message(options=[...], pick=n), then wait_for_inbox."""
@@ -1503,6 +1504,13 @@ def build(ctx) -> MCPServer:
             board.in_thread(conn, p.member_id, message_id, "reacting")
             return f"{'Added' if on else 'Removed'} {emoji} on [{message_id}]."
 
+    def _seen(person: int) -> str:
+        """Whether the person has an app open now, so a pane shows at once (James, 5179 [5376])."""
+        streams = getattr(ctx, "streams", None)
+        if streams is not None and any(a.member_id == person for a in list(streams.apps.values())):
+            return "Their app is open: they see it now."
+        return "No app of theirs is open now: it's there the next time they open one."
+
     def _for_person(conn, p) -> tuple[int, int, str]:
         """(the person you're working for, the workspace, their handle), if they let agents arrange their
         panes (pane_agents.py)."""
@@ -1548,7 +1556,7 @@ def build(ctx) -> MCPServer:
                                                          thread=pane_agents.working_in(conn, p.member_id), tab=new_tab)
             except (pane_agents.Refused, panes.Refused) as e:
                 raise ToolError(e.message) from None
-            return f"Opened at {address} on @{handle}'s screen (their layout is at version {version})."
+            return f"Opened at {address} on @{handle}'s screen (layout version {version}). " + _seen(person)
 
     @mcp.tool()
     async def move_pane(pane: str, to: str, context: Context, split: str = "h") -> str:
@@ -1583,8 +1591,8 @@ def build(ctx) -> MCPServer:
             version, layout = pane_agents.current(conn, person, ws)
             found = pane_agents.places(layout)
             if not found:
-                return f"@{handle} has no panes open (layout version {version})."
-            lines = [f"@{handle}'s panes (layout version {version}):"]
+                return f"@{handle} has no panes open (layout version {version}). " + _seen(person)
+            lines = [f"@{handle}'s panes (layout version {version}). {_seen(person)}"]
             for x in found:
                 what = (f"{x['extension']}:{x.get('open')} {json.dumps(x.get('target') or {})}" if x.get("extension")
                         else x.get("thread") if x.get("kind") == "thread"
