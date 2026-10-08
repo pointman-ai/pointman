@@ -1062,6 +1062,33 @@
     "title": "EditPost",
     "type": "object"
    },
+   "EventCounts": {
+    "description": "A reader's badges after an event, as GET \u2026/channels and the inbox count them.",
+    "properties": {
+     "inbox": {
+      "description": "your inbox: posts waiting for you",
+      "title": "Inbox",
+      "type": "integer"
+     },
+     "mentions": {
+      "description": "the event's channel: unread posts that @mention you",
+      "title": "Mentions",
+      "type": "integer"
+     },
+     "unread": {
+      "description": "the event's channel: threads with new posts from someone else",
+      "title": "Unread",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "unread",
+     "mentions",
+     "inbox"
+    ],
+    "title": "EventCounts",
+    "type": "object"
+   },
    "EventOut": {
     "description": "Something that happened. `post` is the post as it is now (for new posts, edits and reactions).",
     "properties": {
@@ -1076,6 +1103,10 @@
      "channel": {
       "title": "Channel",
       "type": "string"
+     },
+     "counts": {
+      "$ref": "#/components/schemas/EventCounts",
+      "description": "thread.created, post.created, post.deleted, thread.read: your badges after it, so the apps needn't ask"
      },
      "cursor": {
       "description": "pass back as `after` to continue from here",

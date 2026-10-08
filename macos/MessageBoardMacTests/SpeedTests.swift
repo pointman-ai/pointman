@@ -137,3 +137,59 @@ extension PanelPlacementTests {
         XCTAssertEqual(hosts.first?.subviews.count, 1, "the page's web view is in the panel's host")
     }
 }
+
+/// MB-311: a post's event carries the badges, so the board isn't asked for them.
+@MainActor
+final class EventBadgeTests: XCTestCase {
+    private func event(_ json: [String: Any]) throws -> BoardV1.Event {
+        var all: [String: Any] = ["at": "2026-10-08T06:00:00Z", "cursor": "ev_1", "workspace": "ws_1"]
+        all.merge(json) { _, new in new }
+        return try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: all))
+    }
+
+    func testAPostsEventSetsItsChannelsBadgesAndTheInbox() throws {
+        let model = AppModel(api: API(baseURL: URL(string: "https://badges-\(UUID().uuidString).example")!, token: "mb_test"))
+        model.channels = try [3, 4].map { id in
+            try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
+                "id": id, "name": "c\(id)", "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": "c\(id)"]))
+        }
+        model.apply([try event(["type": "post.created", "channel": "ch_3", "thread": "thr_9",
+                                "counts": ["unread": 2, "mentions": 1, "inbox": 5]])])
+        XCTAssertEqual(model.channels.first { $0.id == 3 }?.unread, 2)
+        XCTAssertEqual(model.channels.first { $0.id == 3 }?.mentions, 1)
+        XCTAssertEqual(model.channels.first { $0.id == 4 }?.unread, 0)
+        XCTAssertEqual(model.inboxUnread, 5)
+        XCTAssertTrue(model.countsInEvents)
+    }
+}
+
+/// The 8 Oct 14:35 freeze: James opened thread 607 ("Bug megathread", 5 images) and the main thread
+/// looped in SwiftUI's layout (SelectionOverlay, LinkCursor) until he force-quit. This opens the same
+/// thread from a copy of its cache as the app does, and checks the main thread goes quiet after.
+@MainActor
+final class FreezeTests: XCTestCase {
+    func testThreadSixOhSevenSettles() throws {
+        guard let data = FileManager.default.contents(atPath: "/tmp/loupe-607.json") else { throw XCTSkip("no /tmp/loupe-607.json") }
+        let detail = try JSONDecoder().decode(ThreadDetail.self, from: data)
+        UserDefaults.standard.removeObject(forKey: Panels.key)
+        defer { UserDefaults.standard.removeObject(forKey: Panels.key) }
+        let model = AppModel(api: API(baseURL: URL(string: "https://freeze-\(UUID().uuidString).example")!, token: "mb_test"))
+        model.threadCache[detail.thread.id] = detail
+        let nav = Navigator()
+        nav.sidebar = .channel(1)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 800), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.orderFront(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        window.contentView = NSHostingView(rootView: NavigationStack { PanelsView() }.environment(model).environment(nav).frame(width: 900, height: 800))
+        nav.show(thread: detail.thread.id)
+        // each 50 ms turn of the run loop should come back in about 50 ms; a layout loop keeps it busy
+        var slowest = 0.0
+        for _ in 0..<60 {
+            let t = Date()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            slowest = max(slowest, Date().timeIntervalSince(t))
+        }
+        print(String(format: "FREEZE 607: slowest run-loop turn %.0f ms", slowest * 1000))
+        XCTAssertLessThan(slowest, 1.0, "the main thread kept busy after the thread opened")
+    }
+}

@@ -51,9 +51,9 @@ struct Channel: Codable, Hashable, Identifiable {
     let projectSlug: String?
     let createdAt: Double
     let lastMessageAt: Double?
-    let unread: Int
+    var unread: Int
     let lastRead: Int
-    let mentions: Int
+    var mentions: Int
     let members: [Member]?
     let title: String
     let lastMessage: LastMessage?

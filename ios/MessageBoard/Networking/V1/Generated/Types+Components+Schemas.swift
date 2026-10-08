@@ -1433,6 +1433,43 @@ extension Components {
                 case text
             }
         }
+        /// A reader's badges after an event, as GET …/channels and the inbox count them.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventCounts`.
+        internal struct EventCounts: Codable, Hashable, Sendable {
+            /// your inbox: posts waiting for you
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventCounts/inbox`.
+            internal var inbox: Swift.Int
+            /// the event's channel: unread posts that @mention you
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventCounts/mentions`.
+            internal var mentions: Swift.Int
+            /// the event's channel: threads with new posts from someone else
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventCounts/unread`.
+            internal var unread: Swift.Int
+            /// Creates a new `EventCounts`.
+            ///
+            /// - Parameters:
+            ///   - inbox: your inbox: posts waiting for you
+            ///   - mentions: the event's channel: unread posts that @mention you
+            ///   - unread: the event's channel: threads with new posts from someone else
+            internal init(
+                inbox: Swift.Int,
+                mentions: Swift.Int,
+                unread: Swift.Int
+            ) {
+                self.inbox = inbox
+                self.mentions = mentions
+                self.unread = unread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case inbox
+                case mentions
+                case unread
+            }
+        }
         /// Something that happened. `post` is the post as it is now (for new posts, edits and reactions).
         ///
         /// - Remark: Generated from `#/components/schemas/EventOut`.
@@ -1445,6 +1482,10 @@ extension Components {
             internal var at: Swift.String
             /// - Remark: Generated from `#/components/schemas/EventOut/channel`.
             internal var channel: Swift.String?
+            /// thread.created, post.created, post.deleted, thread.read: your badges after it, so the apps needn't ask
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/counts`.
+            internal var counts: Components.Schemas.EventCounts?
             /// pass back as `after` to continue from here
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/cursor`.
@@ -1505,6 +1546,7 @@ extension Components {
             ///   - agent: agent.updated: its settings as they are now
             ///   - at:
             ///   - channel:
+            ///   - counts: thread.created, post.created, post.deleted, thread.read: your badges after it, so the apps needn't ask
             ///   - cursor: pass back as `after` to continue from here
             ///   - item: item.created / item.updated / item.moved: the item as it is now
             ///   - job: job.updated: the job as it is now
@@ -1524,6 +1566,7 @@ extension Components {
                 agent: Components.Schemas.AgentOut? = nil,
                 at: Swift.String,
                 channel: Swift.String? = nil,
+                counts: Components.Schemas.EventCounts? = nil,
                 cursor: Swift.String,
                 item: Components.Schemas.ItemOut? = nil,
                 job: Components.Schemas.JobOut? = nil,
@@ -1543,6 +1586,7 @@ extension Components {
                 self.agent = agent
                 self.at = at
                 self.channel = channel
+                self.counts = counts
                 self.cursor = cursor
                 self.item = item
                 self.job = job
@@ -1563,6 +1607,7 @@ extension Components {
                 case agent
                 case at
                 case channel
+                case counts
                 case cursor
                 case item
                 case job

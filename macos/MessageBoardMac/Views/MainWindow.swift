@@ -103,7 +103,7 @@ struct BoardSplitView: View {
         }
         // back in front: with live events the counts are current, so this goes with the others (MB-311)
         .onChange(of: active) { _, now in
-            if now == .key { if model.liveUpdates { model.reloadBoardSoon() } else { Task { await model.refreshBoard() } } }
+            if now == .key { if model.liveUpdates { model.badgesMayHaveChanged() } else { Task { await model.refreshBoard() } } }
         }
         .onReceive(NotificationCenter.default.publisher(for: .newThread)) { _ in newThread = true }
         .onReceive(NotificationCenter.default.publisher(for: .newChannel)) { _ in newChannel = true }

@@ -538,8 +538,12 @@ struct AttachmentCard: View {
 private struct LinkCursor: ViewModifier {
     /// the text has links or pills
     var active = true
-    @State private var links: [CGRect] = []
+    /// where its links are, kept in a box SwiftUI doesn't watch: they're found during layout, and a
+    /// state written then redraws the text that's being laid out (the Mac froze in this, 8 Oct 14:35)
+    @State private var links = LinkRects()
     @State private var overLink = false
+
+    private final class LinkRects { var all: [CGRect] = [] }
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -552,15 +556,17 @@ private struct LinkCursor: ViewModifier {
                 GeometryReader { geo in
                     let rects = Self.linkRects(layouts, in: geo)
                     Color.clear
-                        .onAppear { links = rects }
-                        .onChange(of: rects) { _, now in links = now }
+                        .onAppear { links.all = rects }
+                        .onChange(of: rects) { _, now in links.all = now }
                 }
                 .allowsHitTesting(false)
             }
             .onContinuousHover { phase in
                 switch phase {
-                case .active(let p): overLink = links.contains { $0.insetBy(dx: -1, dy: -1).contains(p) }
-                case .ended: overLink = false
+                case .active(let p):
+                    let over = links.all.contains { $0.insetBy(dx: -1, dy: -1).contains(p) }
+                    if over != overLink { overLink = over }                 // only a change redraws
+                case .ended: if overLink { overLink = false }
                 }
             }
             .pointerStyle(overLink ? .link : nil)

@@ -158,8 +158,10 @@ private struct PanelFrame: View {
         }
         .environment(\.panelFocused, focused)
         .environment(\.inPanel, chrome)
-        .background { if chrome { PaneBackdrop(style: .sky) } }
-        .clipShape(chrome ? AnyShape(shape) : AnyShape(Rectangle()))
+        // the panel's sky is rounded, not what's in it: a clipShape around selectable text (its AppKit
+        // selection overlay) loops SwiftUI's layout and froze the Mac (7 Oct, 42ad238; again 8 Oct 14:35,
+        // under every thread, since Tiles clipped even a lone panel to a rectangle)
+        .background { if chrome { PaneBackdrop(style: .sky).clipShape(shape) } }
         .overlay {
             if chrome {
                 shape.strokeBorder(focused ? AnyShapeStyle(Tone.working) : AnyShapeStyle(LookEdge()), lineWidth: focused ? 1.5 : 1)
@@ -219,7 +221,8 @@ private struct PanelFrame: View {
             .buttonStyle(.plain).foregroundStyle(.secondary).hoverTarget()
         }
         .padding(.horizontal, Space.s).frame(height: 30)
-        .background(SkyEdge.topEdge)
+        .background(SkyEdge.topEdge, in: UnevenRoundedRectangle(topLeadingRadius: Radius.card, topTrailingRadius: Radius.card,
+                                                                 style: .continuous))   // the panel's top corners, as nothing clips it
         .overlay(alignment: .bottom) { Divider() }
         .contentShape(Rectangle())
         .onTapGesture { panels.focus(panel.id) }

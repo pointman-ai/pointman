@@ -97,6 +97,13 @@ final class AppModel {
     /// a reload of the badges asked for by events, a moment after the last of a burst
     @ObservationIgnored private var boardReload: Task<Void, Never>?
     @ObservationIgnored private var boardReloadedAt = Date.distantPast
+    /// Needs you's refresh waiting for a burst to pass, when it was last asked, and whether the inbox's
+    /// count moved since its list was fetched ahead (needsYouSoon)
+    @ObservationIgnored private var needsYouReload: Task<Void, Never>?
+    @ObservationIgnored private var needsYouAt = Date.distantPast
+    @ObservationIgnored private var inboxMoved = false
+    /// core's events have carried the badges (`counts`): reads and coming back needn't ask for them
+    @ObservationIgnored private(set) var countsInEvents = false
     /// the board refresh going on, and the one waiting to follow it (refreshBoard)
     @ObservationIgnored private var boardRunning: Task<Void, Never>?
     @ObservationIgnored private var boardNext: Task<Void, Never>?
@@ -471,7 +478,7 @@ final class AppModel {
     }
 
     /// What a page of events changes: the channels they happened in, the badges, the machines.
-    private func apply(_ events: [BoardV1.Event]) {
+    func apply(_ events: [BoardV1.Event]) {
         guard !events.isEmpty else { return }
         boardRev += 1
         for e in events {
@@ -506,9 +513,58 @@ final class AppModel {
                 break
             }
         }
-        reloadBoardSoon()
+        badges(from: events)
         if events.contains(where: { $0._type == "run.updated" || $0._type == "job.updated" }) {
             refreshStatusSoon()
+        }
+    }
+
+    /// Events that change nothing the badges count: a status, faces, an edit, a reaction, a run.
+    private static let badgeless: Set<String> = ["thread.status", "thread.present", "post.edited", "reaction.changed",
+                                                 "run.updated", "job.updated", "question.updated"]
+
+    /// The badges after a page of events. A post's events carry them (`counts`: its channel's unread
+    /// and mentions and your inbox, MB-311; shipwright's 8f8fb7c), so the board isn't asked for them
+    /// every few seconds while agents post; only Needs you is, at most every 15 s. An event that
+    /// might change them without saying (an older core, a kind this app doesn't know) asks as before.
+    private func badges(from events: [BoardV1.Event]) {
+        var ask = false, told = false
+        for e in events where !Self.badgeless.contains(e._type) {
+            guard let c = e.counts else { ask = true; continue }
+            told = true
+            countsInEvents = true
+            if let ch = BoardV1.number(e.channel), let i = channels.firstIndex(where: { $0.id == ch }),
+               channels[i].unread != c.unread || channels[i].mentions != c.mentions {
+                channels[i].unread = c.unread
+                channels[i].mentions = c.mentions
+            }
+            if inboxUnread != c.inbox {
+                inboxUnread = c.inbox
+                inboxMoved = true
+            }
+        }
+        if ask { reloadBoardSoon() }
+        else if told || events.contains(where: { $0._type == "question.updated" }) { needsYouSoon() }
+    }
+
+    /// Something you did may have moved the badges (read a thread, came back to the front): when core's
+    /// events carry them, its thread.read will say; else the board is asked, with the others.
+    func badgesMayHaveChanged() {
+        if !countsInEvents { reloadBoardSoon() }
+    }
+
+    /// Needs you's count, and the inbox's list ahead when its count moved: once a burst has passed,
+    /// at most every 15 s while events come.
+    private func needsYouSoon() {
+        guard needsYouReload == nil else { return }
+        let wait = max(0.5, 15 - Date().timeIntervalSince(needsYouAt))
+        needsYouReload = Task {
+            try? await Task.sleep(for: .seconds(wait))
+            needsYouReload = nil
+            needsYouAt = Date()
+            guard !Task.isCancelled, let api else { return }
+            if let n = try? await api.needsYou().count, n != needsYou { needsYou = n }
+            if inboxMoved { inboxMoved = false; prefetchLists(inboxChanged: true) }
         }
     }
 
