@@ -981,50 +981,62 @@ impl Waker {
     }
 
     async fn wake(&self, params: &Value) -> Result<(String, Value), String> {
-        let mut wake = parse_wake(params)?;
-        let allow = Allow::load(&self.opts.allow_file)?;
-        let folder = allow.check_folder(&wake.folder)?;
-        allow.check_client(&wake.client)?;
-        allow.apply_to(&mut wake)?;
-        // behaviours (MB-93): core says which, the node adds those it has and allows
-        let added = crate::behaviors::add(
-            &wake.prompt,
-            &wake.behaviors,
-            &wake.client,
-            &self.opts.extensions_dir,
-            &allow.extensions,
-        );
-        if !added.missing.is_empty() {
-            warn!("agent.wake: @{} asked for behaviours this node lacks: {}", wake.handle, added.missing.join(", "));
-        }
-        wake.prompt = added.prompt;
-        wake.add_dirs = added.folders;
-        let claude = self.opts.claude.clone().or_else(find_claude).ok_or("claude isn't installed on this machine")?;
-        let given = expand(&wake.folder);
-        let (token, local) = self.opts.board.find(&wake.handle, &[given.as_path(), folder.as_path()]);
-        let token = token.ok_or_else(|| {
-            format!(
-                "no board token for @{}: its token file ({}), or message-board in {}",
-                wake.handle,
-                self.opts.board.agents_dir.join(format!("{}.token", wake.handle)).display(),
-                self.opts.board.claude_json.display()
-            )
+        let wake = parse_wake(params)?;
+        // everything that reads the agent's folder, its files and the CLI's, off the runtime's threads: on
+        // 8 Oct macOS's sandboxd hung, a `canonicalize` here waited 5 hours on it, and the node (then one
+        // thread) stopped whole (thread 5179 [5323]); now only this wake waits
+        let (wake, folder, argv) = crate::runs::off_runtime(|| -> Result<_, String> {
+            let mut wake = wake;
+            let allow = Allow::load(&self.opts.allow_file)?;
+            let folder = allow.check_folder(&wake.folder)?;
+            allow.check_client(&wake.client)?;
+            allow.apply_to(&mut wake)?;
+            // behaviours (MB-93): core says which, the node adds those it has and allows
+            let added = crate::behaviors::add(
+                &wake.prompt,
+                &wake.behaviors,
+                &wake.client,
+                &self.opts.extensions_dir,
+                &allow.extensions,
+            );
+            if !added.missing.is_empty() {
+                warn!(
+                    "agent.wake: @{} asked for behaviours this node lacks: {}",
+                    wake.handle,
+                    added.missing.join(", ")
+                );
+            }
+            wake.prompt = added.prompt;
+            wake.add_dirs = added.folders;
+            let claude =
+                self.opts.claude.clone().or_else(find_claude).ok_or("claude isn't installed on this machine")?;
+            let given = expand(&wake.folder);
+            let (token, local) = self.opts.board.find(&wake.handle, &[given.as_path(), folder.as_path()]);
+            let token = token.ok_or_else(|| {
+                format!(
+                    "no board token for @{}: its token file ({}), or message-board in {}",
+                    wake.handle,
+                    self.opts.board.agents_dir.join(format!("{}.token", wake.handle)).display(),
+                    self.opts.board.claude_json.display()
+                )
+            })?;
+            let machine = machine_servers(&self.opts.board.claude_json, &folder);
+            let (config, strict) = mcp_config(&wake, &token, &self.opts.relay, dot_mcp(&folder), local);
+            let file = write_mcp_config(&self.opts.state_dir.join("mcp"), &wake.handle, wake.thread, &config)?;
+            let settings = strict.then(|| {
+                let own: Vec<String> =
+                    config["mcpServers"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
+                let wants = wake.mcp_servers.iter().any(|g| crate::connectors::is_connector(g));
+                let account = if wants { crate::connectors::listed(&claude) } else { Some(Vec::new()) };
+                let urls: Vec<String> = config["mcpServers"]
+                    .as_object()
+                    .map(|m| m.values().filter_map(|v| v["url"].as_str().map(str::to_string)).collect())
+                    .unwrap_or_default();
+                crate::connectors::settings(&own, &wake.mcp_servers, account.as_deref(), &machine, &urls)
+            });
+            let argv = argv(&claude, &wake, &file, settings.as_ref());
+            Ok((wake, folder, argv))
         })?;
-        let machine = machine_servers(&self.opts.board.claude_json, &folder);
-        let (config, strict) = mcp_config(&wake, &token, &self.opts.relay, dot_mcp(&folder), local);
-        let file = write_mcp_config(&self.opts.state_dir.join("mcp"), &wake.handle, wake.thread, &config)?;
-        let settings = strict.then(|| {
-            let own: Vec<String> =
-                config["mcpServers"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
-            let wants = wake.mcp_servers.iter().any(|g| crate::connectors::is_connector(g));
-            let account = if wants { crate::connectors::listed(&claude) } else { Some(Vec::new()) };
-            let urls: Vec<String> = config["mcpServers"]
-                .as_object()
-                .map(|m| m.values().filter_map(|v| v["url"].as_str().map(str::to_string)).collect())
-                .unwrap_or_default();
-            crate::connectors::settings(&own, &wake.mcp_servers, account.as_deref(), &machine, &urls)
-        });
-        let argv = argv(&claude, &wake, &file, settings.as_ref());
         if !wake.resident {
             // not resident: `claude -p`, which ends with its turn (runs.rs)
             let env = vec![

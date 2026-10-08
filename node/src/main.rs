@@ -527,8 +527,10 @@ fn node_logging(default: LevelFilter) {
         .init();
 }
 
+/// Several threads, so one task stuck in a system call (a file macOS makes wait, thread 5179 [5323]) can't
+/// stop the stream, the other jobs and the panes with it.
 fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
-    tokio::runtime::Builder::new_current_thread().enable_all().build()
+    tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build()
 }
 
 fn main() -> Result<()> {

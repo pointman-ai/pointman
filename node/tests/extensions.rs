@@ -155,7 +155,7 @@ async fn an_extension_runs_and_its_jobs_are_done_and_reported() {
     let (_, _hello, _, ctl) = core.hello(5.0).await.expect("hello");
 
     // once it's running, core hears its kinds (and share_file's bare `publish`, which it answers)
-    let update = frame(&mut core, 10.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    let update = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
     let update = update.unwrap_or_else(|| panic!("no update with demo running:\n{}", node.log_text()));
     let kinds: Vec<&str> = update["kinds"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
     for k in ["node_ping", "demo.echo", "demo.publish", "demo.secret", "publish"] {

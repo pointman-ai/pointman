@@ -92,8 +92,19 @@ async fn undeclared_kinds_are_refused_and_never_run() {
     let share = json!({"secret_id": 5, "path": "~/.ssh/id_ed25519", "machines": ["x"]});
     ctl.send(Ctl::Send(json!({"t": "command", "id": 61, "kind": "secret_read", "params": share}))).unwrap();
     ctl.send(Ctl::Send(json!({"t": "command", "id": 62, "kind": "agent.wake", "params": {"run_id": 1}}))).unwrap();
+    // both refused, reported in whichever order (the node's runtime has several threads)
+    let mut reports = std::collections::BTreeMap::new();
+    while reports.len() < 2 {
+        let patch = core
+            .call(10.0, |f| {
+                ["/v1/node/requests/61", "/v1/node/requests/62"].contains(&f["path"].as_str().unwrap_or(""))
+            })
+            .await
+            .expect("a report");
+        reports.insert(patch["path"].as_str().unwrap().to_string(), patch);
+    }
     for (id, kind) in [(61, "secret_read"), (62, "agent.wake")] {
-        let patch = core.call(5.0, |f| f["path"] == format!("/v1/node/requests/{id}")).await.expect("a report");
+        let patch = &reports[&format!("/v1/node/requests/{id}")];
         assert_eq!(patch["body"]["status"], "failed");
         assert!(patch["body"]["message"].as_str().unwrap().contains(&format!("doesn't take {kind} jobs")), "{patch}");
     }

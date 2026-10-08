@@ -189,6 +189,16 @@ pub fn last_limits(log: &Path) -> Option<Value> {
 }
 
 /// A run's own files in the logs folder: `run-<id>.<ext>`.
+/// Runs `f`, which may wait on the file system (a folder macOS makes wait), without holding up the runtime's
+/// other tasks: on the node's runtime (several threads) its thread hands them to another first. On a
+/// one-thread runtime (tests) it just runs.
+pub fn off_runtime<T>(f: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current().map(|h| h.runtime_flavor()) {
+        Ok(tokio::runtime::RuntimeFlavor::MultiThread) => tokio::task::block_in_place(f),
+        _ => f(),
+    }
+}
+
 fn file(logs: &Path, run_id: i64, ext: &str) -> PathBuf {
     logs.join(format!("run-{run_id}.{ext}"))
 }
@@ -478,7 +488,10 @@ impl Runs {
             model: s.model.clone(),
             connectors: s.connectors.clone(),
         };
-        let child = self.spawn_keeper(s.run_id, &launch.argv, &launch.env, &prepared.env, &launch.folder)?;
+        // started off the runtime's threads: the child's chdir into the folder can wait on macOS (wakes.rs)
+        let child = off_runtime(|| {
+            self.spawn_keeper(s.run_id, &launch.argv, &launch.env, &prepared.env, &launch.folder)
+        })?;
         let pid = child.id();
         let meta = Meta {
             run_id: s.run_id,
@@ -687,7 +700,9 @@ impl Runs {
         for ext in ["exit", "stuck"] {
             let _ = std::fs::remove_file(p(ext));
         }
-        let child = match self.spawn_keeper(run_id, &launch.argv, &launch.env, &got.env, &launch.folder) {
+        let child = match off_runtime(|| {
+            self.spawn_keeper(run_id, &launch.argv, &launch.env, &got.env, &launch.folder)
+        }) {
             Ok(c) => c,
             Err(e) => {
                 warn!("run {run_id}: couldn't start it again: {e}");
@@ -735,7 +750,9 @@ impl Runs {
         let _ = std::fs::rename(p("json"), self.logs.join(format!("run-{run_id}-{n}.json")));
         let _ = std::fs::remove_file(p("exit"));
         std::fs::write(p("prompt"), user_line(CARRY_ON)).ok()?;
-        let child = match self.spawn_keeper(run_id, &argv, &launch.env, &got.env, &launch.folder) {
+        let child = match off_runtime(|| {
+            self.spawn_keeper(run_id, &argv, &launch.env, &got.env, &launch.folder)
+        }) {
             Ok(c) => c,
             Err(e) => {
                 warn!("run {run_id}: couldn't carry on on {}: {e}", got.account.as_deref().unwrap_or("?"));
