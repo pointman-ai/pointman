@@ -1,12 +1,14 @@
 # The review server, for Hetzner (or anywhere with Docker). See deploy/README.md.
 
 # `pointman` for Linux, which core serves to nodes (GET /v1/node/binary/{platform}; MB-191): static
-# (musl), so it runs on any Linux, NixOS too. Rebuilt only when node/ or crates/ change.
+# (musl), so it runs on any Linux, NixOS too. Rebuilt only when node/, crates/ or the Blender job change.
 FROM rust:1.89-alpine AS pointman
 RUN apk add --no-cache musl-dev
 WORKDIR /build
 COPY crates ./crates
 COPY node ./node
+# `pointman build` embeds the Blender job the Python node runs (node/src/cli/board/build.rs)
+COPY src/messageboard/agent/blender_job.py ./src/messageboard/agent/blender_job.py
 # on one CPU at the lowest priority: the server has two, and core keeps serving from the other while
 # this builds (a full build on both starved it, and push.sh's SSH timed out waiting on 6 Oct)
 RUN cd node && nice -n 19 cargo build --release --locked -j 1 \
