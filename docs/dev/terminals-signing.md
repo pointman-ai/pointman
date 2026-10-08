@@ -88,6 +88,78 @@ the one the machine printed) and refuses to seal to a key whose fingerprint isn'
 
 About a day and a half across the three, the apps being the longest.
 
+## Approving a device from one the machine trusts (D1–D5)
+
+James, thread 4555 [4708]/[4716]: on a remote machine, someone who isn't technical can't be asked to type
+`pointman allow --device …` at its terminal. So a device the machine already trusts approves the next
+one, in the app, behind Face ID or Touch ID. The machine still decides by itself. Core can't make the
+approval, because it needs a pinned device's signature. Only the first device is pinned at the machine,
+by `pointman init` while it's set up, which needs the machine anyway.
+
+### What's signed
+The same envelope as §3 (`signed: {device, payload, signature}`, `pointman-sig-v1\n` + sorted JSON, with
+`ws`, `machine`, `ts`, `nonce`), signed by a device pinned on that machine:
+
+| Request | Signed fields, beyond those |
+|---|---|
+| Trust a device here | `op: "device.allow"`, `device`: the new device's fingerprint (XXXX-XXXX-XXXX-XXXX) |
+| Stop trusting one | `op: "device.remove"`, `device`: its fingerprint |
+
+Only the fingerprint is signed, not the key. The node takes the key from core's list
+(`GET /v1/node/devices`, as `pointman allow --device` does now) and pins it only if its fingerprint is the
+signed one. A key core swapped in fails that check.
+
+### How it travels
+1. **App** (D3): Settings › Devices lists your devices, and for each one the machines that trust it. On
+   a device that's trusted on studio, the others get **Trust on studio**. That signs `device.allow` for
+   studio with this device's key, behind Face ID or Touch ID, and sends it:
+   `POST /v1/workspaces/{ws}/machines/{machine}/devices {signed}`. **Remove from studio** does the same
+   with `device.remove` (`DELETE …/machines/{machine}/devices/{fingerprint}` with `{signed}`). The answer
+   is the job, followed as any job is.
+2. **Core** (D2): only a paired app's token, as for terminals (B2), and only for the signer's own person.
+   It queues a `device.allow` or `device.remove` job to that machine's node with `signed` unchanged, and
+   audits it. Core never reads more than the routing fields.
+3. **Node** (D1): takes the kinds `device.allow` and `device.remove`. It checks the envelope as §4 does
+   (pinned signer, signature, machine, workspace, `ts`, nonce). For an allow, it fetches the key by
+   fingerprint, checks it, and pins it with `added_by` set to the signer's fingerprint. For a remove,
+   it unpins. A remove that would leave no device is refused ("pin another first"). The job's result
+   says what happened ("studio trusts James's iPhone now") or why not.
+4. **Where each device is trusted** (D1, D2): the node's heartbeat carries its pinned fingerprints
+   (`devices: ["293E-…", …]`, fingerprints only). Core keeps the last one, and `GET …/machines` gives
+   each machine's `devices`. That's how the app knows where to offer **Trust on …**.
+
+### What a device that isn't trusted yet is told
+The node knows which devices it has pinned, so its refusal names them: "studio doesn't trust this device
+(XXXX-…) yet: approve it from James's Mac in the app (Settings › Devices), or run `pointman allow
+--device XXXX-…` on studio". With no device pinned at all: "run `pointman init` or `pointman allow --device
+XXXX-…` on studio".
+
+### The first device: `pointman init` (D4)
+After its other steps, `pointman init` lists the workspace owners' devices from core, with names and
+fingerprints. It asks, one at a time, whether to trust each, after you've compared the fingerprint with
+Settings › This device. Each yes is a `pointman allow --device`. `--trust-device FP` (repeatable) does the
+same without asking, for scripted installs. A machine that was set up before this keeps `pointman allow
+--device`.
+
+### What it doesn't change
+- A pinned device already opens shells on that machine, so letting it vouch for another gives it no new
+  power. A lost one is removed from any other trusted device (**Remove from …**), or at the machine
+  (`pointman allow --device-remove`).
+- Agents still can't pin: `pointman allow` isn't in the commands agents' runs may use without asking. The
+  `pointman node` entry there is narrowed so `pointman node allow` isn't either (D1).
+- Install scripts' `--with-terminals` adds the kinds `device.allow,device.remove` with `terminal.open` and
+  `session.answer`.
+
+### Tasks
+
+| # | Task | Who | Size |
+|---|---|---|---|
+| D1 | Node: `device.allow` / `device.remove` jobs (verify, fetch key by fingerprint, pin or unpin, refuse removing the last), refusals that name the pinned devices, pinned fingerprints in the heartbeat, `--with-terminals` kinds, narrow agents' `pointman node` rule | shipwright | ½ day |
+| D2 | Core: `POST`/`DELETE …/machines/{machine}/devices` → job with `signed` passed through (paired-app token, own person, audited); each machine's `devices` from its heartbeat in `GET …/machines` | shipwright | 2–3 h |
+| D3 | Apps: Settings › Devices shows where each device is trusted; **Trust on …** and **Remove from …** signed behind Face ID or Touch ID; the job's result shown | ttyapp | ½ day |
+| D4 | CLI: `pointman init` offers to trust the owners' devices, `--trust-device FP` | pm-cli | 1 h |
+| D5 | Tests: unsigned, signer not pinned, replayed nonce, stale `ts`, other machine or workspace, a key whose fingerprint isn't the signed one, removing the last device, an agent's `pointman node allow` asks | each builder | with each task |
+
 ## Not in this plan
 - **The admin token agents can read.** `agent.toml`'s `admin_token` is James's; agents run as the same user and
   can read it. B2 stops it from opening terminals, but it can still do any other admin act. The fix is to keep
