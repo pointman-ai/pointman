@@ -1,0 +1,60 @@
+import XCTest
+@testable import Message_Board
+
+/// MB-342: the Mac's tiles go to core as a layout and come back as the same tiles, keeping the panels
+/// they can match so an open terminal or thread stays open.
+final class PanelLayoutBridgeTests: XCTestCase {
+    func tiles() -> PanelNode {
+        .split(axis: .h, ratio: 0.6,
+               first: .leaf(Panel(content: .thread(4159))),
+               second: .split(axis: .v, ratio: 0.5,
+                              first: .leaf(Panel(content: PanelContent(kind: .github, url: "https://github.com/pointman-ai/pointman/pull/42"))),
+                              second: .leaf(Panel(content: PanelContent(kind: .terminal, session: "s1")))))
+    }
+
+    func testRoundTripKeepsPanels() {
+        let old = tiles()
+        let shell = TerminalTarget.session("shipwright", on: "mac-m4", thread: 4159)
+        let node = PanelLayoutBridge.node(old) { $0 == "s1" ? shell : nil }
+        XCTAssertEqual(node.panes.map(\.kind), ["thread", "extension", "terminal"])
+        XCTAssertEqual(node.panes[0].raw["thread"], .string("thr_4159"))
+        if case .object(let t)? = node.panes[2].raw["terminal"] {
+            XCTAssertEqual(t["handle"], .string("shipwright"))
+            XCTAssertEqual(t["machine"], .string("mac-m4"))
+        } else { XCTFail("terminal") }
+        let back = PanelLayoutBridge.tree(node, reusing: old) { $0 == "s1" ? shell : nil }
+        XCTAssertEqual(back, old, "same panels, same ids: nothing redrawn")
+    }
+
+    func testAMoveKeepsIdsAndNewPanesAreNew() {
+        let old = tiles()
+        let ids = old.leaves.map(\.id)
+        // an agent swapped the thread to the right and added an extension's pane
+        let moved: PaneLayout.Node = .split(axis: .h, ratio: 0.4, children: [
+            .pane(PanelLayoutBridge.spec(old.leaves[1].content)),
+            .pane(.thread("thr_4159")),
+            .pane(.ext("linear", open: "board", target: .object(["team": .string("ALA")])))])
+        let back = PanelLayoutBridge.tree(moved, reusing: old)
+        XCTAssertEqual(back.leaves.map(\.id).prefix(2), [ids[1], ids[0]])
+        XCTAssertEqual(back.leaves[2].content?.kind, .pane)
+        XCTAssertEqual(back.leaves[2].content?.pane?.request()?.ext, "linear")
+        XCTAssertFalse(ids.contains(back.leaves[2].id))
+        if case .split(_, let ratio, _, .split(_, let inner, _, _)) = back {
+            XCTAssertEqual(ratio, 0.4, accuracy: 0.001)
+            XCTAssertEqual(inner, 0.5, accuracy: 0.001)
+        } else { XCTFail("three across become nested halves") }
+    }
+
+    func testEveryKindHasACoreShape() {
+        let kinds: [PanelContent] = [
+            PanelContent(kind: .inbox), PanelContent(kind: .file, asset: 1392, version: 2, title: "a.png"),
+            PanelContent(kind: .artifact, asset: 7), PanelContent(kind: .page, thread: 12, url: "https://spacesheep.dev/x"),
+            PanelContent(kind: .accounts, source: "rota/accounts@mac-m4")]
+        for c in kinds {
+            let s = PanelLayoutBridge.spec(c)
+            XCTAssertEqual(PanelLayoutBridge.content(s), c, "\(c.kind)")
+        }
+        XCTAssertEqual(PanelLayoutBridge.spec(PanelContent(kind: .file, asset: 1392)).raw["asset"], .string("asset_1392"))
+        XCTAssertNil(PanelLayoutBridge.content(.thread(nil)), "a panel asking what goes in it")
+    }
+}

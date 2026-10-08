@@ -1,0 +1,113 @@
+import Foundation
+
+// The Mac's tiles as core's layout (docs/dev/panes.md, "Layouts"; MB-342): a tab's tree of panes,
+// saved to core so the iPad and an agent see the same, and read back when they change it. The tiles
+// split in two (first, second); core's splits take up to 8, so a longer row becomes nested halves
+// with the room shared out evenly. Core's layout has no ids: a layout read back keeps the panels it
+// can match (same content, in reading order), so an open terminal or thread stays open and a panel
+// that moved glides there instead of being drawn anew.
+
+enum PanelLayoutBridge {
+    /// How to open a panel's content again, as core's layout says it (never what's open in it now).
+    static func spec(_ c: PanelContent?, terminal: (String) -> TerminalTarget? = { _ in nil }) -> PaneLayout.Spec {
+        guard let c else { return .thread(nil) }
+        switch c.kind {
+        case .thread:
+            return .thread(c.thread.map { "thr_\($0)" })
+        case .terminal:
+            if let kept = c.pane, c.session == nil { return kept }
+            var t: [String: JSONValue] = [:]
+            if let s = c.session, let target = terminal(s) {
+                t["kind"] = .string(target.kind.rawValue)
+                t["machine"] = .string(target.machine)
+                if let h = target.handle { t["handle"] = .string(h) }
+                if let th = target.thread { t["thread"] = .string("thr_\(th)") }
+                if let f = target.folder { t["folder"] = .string(f) }
+            }
+            return PaneLayout.Spec(["kind": .string("terminal"), "terminal": .object(t)])
+        case .github:
+            return .ext("github", open: "view", target: .object(c.url.map { ["url": .string($0)] } ?? [:]))
+        case .accounts:
+            return .ext("rota", open: "accounts", target: .object(c.source.map { ["source": .string($0)] } ?? [:]))
+        case .inbox:
+            return PaneLayout.Spec(["kind": .string("inbox")])
+        case .file, .artifact:
+            var r: [String: JSONValue] = ["kind": .string("asset"), "as": .string(c.kind.rawValue)]
+            if let a = c.asset { r["asset"] = .string("asset_\(a)") }
+            if let v = c.version { r["version"] = .number(Double(v)) }
+            if let t = c.title { r["title"] = .string(t) }
+            return PaneLayout.Spec(r)
+        case .page:
+            var r: [String: JSONValue] = ["kind": .string("page")]
+            if let u = c.url { r["url"] = .string(u) }
+            if let th = c.thread { r["thread"] = .string("thr_\(th)") }
+            return PaneLayout.Spec(r)
+        case .pane:
+            return c.pane ?? .thread(nil)
+        }
+    }
+
+    /// A layout pane as a panel's content. A thread with none named is a panel asking what goes in it.
+    static func content(_ s: PaneLayout.Spec) -> PanelContent? {
+        let raw = s.raw
+        func number(_ key: String, _ prefix: String) -> Int? {
+            raw[key]?.string.flatMap { Int($0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : $0) } ?? raw[key]?.int
+        }
+        switch s.kind {
+        case "thread":
+            return number("thread", "thr_").map(PanelContent.thread)
+        case "terminal":
+            return PanelContent(kind: .terminal, pane: s)
+        case "inbox":
+            return PanelContent(kind: .inbox)
+        case "asset":
+            return PanelContent(kind: raw["as"]?.string == "artifact" ? .artifact : .file, asset: number("asset", "asset_"),
+                                version: raw["version"]?.int, title: raw["title"]?.string)
+        case "page":
+            return PanelContent(kind: .page, thread: number("thread", "thr_"), url: raw["url"]?.string)
+        case "extension" where raw["extension"]?.string == "github" && raw["open"]?.string == "view":
+            if case .object(let t)? = raw["target"], let url = t["url"]?.string { return PanelContent(kind: .github, url: url) }
+            return PanelContent(kind: .pane, pane: s)
+        case "extension" where raw["extension"]?.string == "rota" && raw["open"]?.string == "accounts":
+            if case .object(let t)? = raw["target"] { return PanelContent(kind: .accounts, source: t["source"]?.string) }
+            return PanelContent(kind: .accounts)
+        default:
+            return PanelContent(kind: .pane, pane: s)                // an extension's pane, or a kind for later
+        }
+    }
+
+    static func node(_ tree: PanelNode, terminal: (String) -> TerminalTarget? = { _ in nil }) -> PaneLayout.Node {
+        switch tree {
+        case .leaf(let p):
+            return .pane(spec(p.content, terminal: terminal))
+        case .split(let axis, let ratio, let a, let b):
+            return .split(axis: axis == .h ? .h : .v, ratio: ratio, children: [node(a, terminal: terminal), node(b, terminal: terminal)])
+        }
+    }
+
+    /// Core's tree as tiles, keeping the panels of `old` it can match, so they keep their ids.
+    static func tree(_ n: PaneLayout.Node, reusing old: PanelNode? = nil, terminal: (String) -> TerminalTarget? = { _ in nil }) -> PanelNode {
+        var unused = old?.leaves ?? []
+        return build(n, &unused, terminal)
+    }
+
+    private static func build(_ n: PaneLayout.Node, _ unused: inout [Panel], _ terminal: (String) -> TerminalTarget?) -> PanelNode {
+        switch n {
+        case .pane(let s):
+            if let i = unused.firstIndex(where: { spec($0.content, terminal: terminal) == s }) {
+                return .leaf(unused.remove(at: i))
+            }
+            return .leaf(Panel(content: content(s)))
+        case .split(let axis, let ratio, let children):
+            guard let first = children.first else { return .leaf(Panel()) }
+            guard children.count > 1 else { return build(first, &unused, terminal) }
+            let share = ratio ?? 1 / Double(children.count)
+            let rest: PaneLayout.Node = children.count == 2 ? children[1]
+                : .split(axis: axis, ratio: 1 / Double(children.count - 1), children: Array(children.dropFirst()))
+            let a = build(first, &unused, terminal)
+            let b = build(rest, &unused, terminal)
+            return .split(axis: axis == .h ? .h : .v, ratio: min(max(share, PanelNode.minRatio), 1 - PanelNode.minRatio),
+                          first: a, second: b)
+        }
+    }
+}

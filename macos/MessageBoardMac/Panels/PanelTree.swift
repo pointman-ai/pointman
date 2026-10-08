@@ -10,7 +10,7 @@ import Foundation
 
 /// What a panel shows.
 enum PanelKind: String, Codable, CaseIterable, Identifiable {
-    case thread, accounts, terminal, file, artifact, page, inbox, github
+    case thread, accounts, terminal, file, artifact, page, inbox, github, pane
 
     var id: String { rawValue }
 
@@ -24,6 +24,7 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
         case .page: "Page"
         case .inbox: "Inbox"
         case .github: "GitHub"
+        case .pane: "Pane"
         }
     }
 
@@ -37,6 +38,7 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
         case .page: "globe"
         case .inbox: "tray"
         case .github: "arrow.triangle.pull"
+        case .pane: "square.on.square"
         }
     }
 }
@@ -57,6 +59,8 @@ struct PanelContent: Codable, Hashable {
     /// a page's address (a Spacesheep page, one of our docs), or a GitHub link's in the viewer;
     /// `thread` is the thread it was opened from, where Add to Chat puts what's picked on a page
     var url: String? = nil
+    /// an extension's pane, or a terminal, as core's layout says to open it (Panes/PaneLayout.swift)
+    var pane: PaneLayout.Spec? = nil
 
     static func thread(_ id: Int) -> PanelContent { .init(kind: .thread, thread: id) }
 }

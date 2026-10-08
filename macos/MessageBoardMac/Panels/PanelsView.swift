@@ -130,8 +130,16 @@ enum PanelTitles {
                 .map { "Terminal · \($0.target.machine)" } ?? content.kind.title
         case .page: return content.url.flatMap { URL(string: $0)?.host() } ?? content.kind.title
         case .github: return content.url.flatMap(URL.init(string:)).map(GitHubViewer.label) ?? content.kind.title
+        case .pane: return paneTitle(content, model: model)
         default: return content.kind.title
         }
+    }
+
+    /// an extension's pane: its title from its node once open, else the extension's name
+    @MainActor
+    private static func paneTitle(_ content: PanelContent, model: AppModel) -> String {
+        let open = model.paneHub?.panes.values.first { $0.request == content.pane?.request() }
+        return open?.title ?? content.pane?.raw["extension"]?.string?.capitalized ?? content.kind.title
     }
 
     @MainActor
@@ -283,6 +291,8 @@ private struct PanelBody: View {
                 PagePane(thread: thread, open: open, inPanel: true)
                     .id(ObjectIdentifier(open))             // its own web view and delegate, per page
             }
+        case .pane?:
+            PanePanel(panel: panel)
         case .github?:
             if let view = nav.panels.gitHubView(panel) {
                 GitHubViewerView(load: view) { url in        // the GitHub App can't see it: GitHub's own page instead
