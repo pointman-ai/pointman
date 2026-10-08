@@ -63,11 +63,14 @@ def runs_in(m) -> str:
     return "core" if m.service else "node"
 
 
+ADDS_ORDER = ["commands", "tools", "events", "mcp", "guidance", "links", "accounts"]
+
+
 def adds(m) -> list[str]:
     """What an extension adds, from its manifest (in WorkspaceExtensionOut.adds' order)."""
     has = {"commands": m.commands, "tools": m.tools, "events": m.events, "mcp": m.mcp, "guidance": m.behavior,
            "links": m.links, "accounts": m.credentials}
-    return [k for k, v in has.items() if v]
+    return [k for k in ADDS_ORDER if has[k]]
 
 
 def python_nodes(c: sqlite3.Connection, w: Workspace) -> list[dict]:
@@ -125,8 +128,11 @@ def _agents_with(c: sqlite3.Connection, w: Workspace) -> dict[str, list[str]]:
     return out
 
 
-def _github(request: Request, c: sqlite3.Connection, w: Workspace, m) -> WorkspaceExtensionOut:
-    """GitHub: connected to core or not, which repos the workspace's channels follow, and the App."""
+def _github(request: Request, c: sqlite3.Connection, w: Workspace, m, half=None,
+            nodes: list | None = None, could_add: list | None = None) -> WorkspaceExtensionOut:
+    """GitHub: connected to core or not, which repos the workspace's channels follow, and the App. Its
+    machine half (the `github` extension from its own repo: gh, sign-in, the viewer), where a node runs it,
+    is the same entry: its nodes, and what it adds there."""
     gh_app = github_app.app()
     installs = [{"id": f"ghi_{r['id']}", "account": r["account"], "repos": r["repos"],
                  "suspended": r["suspended_at"] is not None} for r in github_app.installations(c, w.id)]
@@ -138,8 +144,11 @@ def _github(request: Request, c: sqlite3.Connection, w: Workspace, m) -> Workspa
     base = extension_out(m).model_dump() if m is not None else dict(
         id="github", name="GitHub", version="0.1.0", settings={"type": "object", "properties": {}},
         summary="PRs, reviews, CI, issues and releases from the repos a channel follows, a thread per PR.")
+    added = adds(m) if m is not None else ["links"]
+    if half is not None:
+        added = sorted(set(added) | set(adds(half)), key=ADDS_ORDER.index)
     return WorkspaceExtensionOut(
-        **base, runs_in="core", adds=adds(m) if m is not None else ["links"],
+        **base, runs_in="core", adds=added, nodes=nodes or [], could_add=could_add or [],
         state="ready" if connected else "needs_sign_in",
         sign_in=ExtensionSignInStateOut(per="workspace", signed_in=connected),
         detail={"connected": connected, "hook_url": f"{str(request.base_url).rstrip('/')}/v1/hooks/github",
@@ -157,8 +166,12 @@ def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, 
     you = oauth.person_of(c, p.member_id)
     detected = {pn["info"].get("hostname"): pn["info"].get("detected") or [] for pn in python_nodes(c, w)}
     out = []
+    halves = {}
     for i, (m, source) in extension_releases.manifests(registry, c, workspace_id=w.id).items():
         nodes = on.get(i, [])
+        if i in extension_releases.NODE_HALVES:     # one entry with the service it's the machine half of
+            halves[i] = m
+            continue
         running = {n.machine for n in nodes if n.state == "running"}
         sign_in = None
         if m.mcp:                           # yours, on each machine that signed in
@@ -184,7 +197,11 @@ def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, 
         if i != "github":
             out.append(WorkspaceExtensionOut(**extension_out(m).model_dump(), runs_in="core", adds=adds(m),
                                              state="ready"))
-    out.append(_github(request, c, w, services.get("github")))
+    half = halves.get("github")                     # its machine half, once the workspace has it
+    nodes = on.get("github", []) if half else []
+    running = {n.machine for n in nodes if n.state == "running"}
+    could = sorted({h for h, ids in detected.items() if "github" in ids} - running - {None}) if half else []
+    out.append(_github(request, c, w, services.get("github"), half, nodes, could))
     return out
 
 

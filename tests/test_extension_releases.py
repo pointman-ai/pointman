@@ -486,3 +486,82 @@ def test_repos_are_named_pointman_and_the_old_mb_names_still_count(gh):
     fake.releases["pointman-ai/pointman-other"] = {"v1.0.0": rota_files("1.0.0")}          # says id rota
     r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "pointman-ai/pointman-other"}, headers=james)
     assert r.status_code == 400 and "the repo's name without pointman-" in r.json()["error"]["message"]
+
+
+GITHUB_HALF = """
+[permissions]
+secrets = ["github.*"]
+
+[[credentials]]
+id = "account"
+title = "GitHub account"
+item = "github.{label}"
+
+[[commands]]
+kind = "github.add"
+title = "Add a GitHub account"
+params = { type = "object", properties = { name = { type = "string" } } }
+slash = "add"
+form = "account"
+summary = "Add a GitHub account for every node"
+"""
+
+
+def github_files(version: str = "0.1.0") -> dict[str, str]:
+    files = rota_files(version, "github")
+    files["extension.toml"] += GITHUB_HALF
+    return files
+
+
+def test_githubs_machine_half_comes_from_its_own_repo_and_is_one_github(gh):
+    """GitHub's App stays in core, and its part on machines (gh, sign-in, the viewer) is the github extension
+    from pointman-ai/pointman-github (James, thread 649 [4668]–[4673]): that repo alone takes the name, and
+    the workspace has one GitHub, with one /github."""
+    c, james, fake, mac = gh["client"], gh["james"], gh["fake"], gh["env"]["mac"]
+    fake.releases["pointman-ai/mb-github"] = {"v0.1.0": github_files()}
+    r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "pointman-ai/mb-github"}, headers=james)
+    assert r.status_code == 409 and "one core ships" in r.json()["error"]["message"]
+    release(c, "pointman-ai/mb-github", "v0.1.0")
+    fake.releases["pointman-ai/pointman-github"] = {"v0.1.0": github_files()}
+    r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "github"}, headers=james)
+    assert r.status_code == 201 and r.json()["source"]["repo"] == "pointman-ai/pointman-github"
+    assert c.get("/v1/extensions/github/package", headers=mac).status_code == 200
+    fake.releases["pointman-ai/pointman-github"]["v0.2.0"] = github_files("0.2.0")
+    release(c, "pointman-ai/pointman-github", "v0.2.0")
+    until(lambda: catalogue(c, james).get("github", {}).get("version") == "0.2.0")
+
+    def github():
+        mine = [e for e in c.get("/v1/workspaces/ws_1/extensions", headers=james).json() if e["id"] == "github"]
+        assert len(mine) == 1
+        return mine[0]
+    e = github()
+    assert e["runs_in"] == "core" and e["adds"] == ["commands", "links", "accounts"] and e["nodes"] == []
+    assert "follows" in e["detail"]                                       # the App's, as before
+    c.post("/api/agent/heartbeat", headers=mac, json={"info": {"hostname": "studio", "extensions": [
+        {"id": "github", "version": "0.2.0", "state": "running"}]}})
+    assert [(n["machine"], n["version"]) for n in github()["nodes"]] == [("studio", "0.2.0")]
+
+    # the "/" menu: core's /github with the extension's verbs, once it's on a machine
+    r = c.post("/v1/node/health", headers=mac, json={"machine": "studio", "parts": [
+        {"id": "extension/github", "kind": "extension", "name": "GitHub", "version": "0.2.0", "state": "ok"}]})
+    assert r.status_code < 300, r.text
+    menu = [x for x in c.get("/v1/workspaces/ws_1/commands", headers=james).json() if x["name"] == "github"]
+    assert len(menu) == 1 and menu[0]["extension"] == "github"
+    assert [v["name"] for v in menu[0]["verbs"]] == ["watch", "unwatch", "watching", "add"]
+    assert menu[0]["verbs"][-1]["form"] == "account"
+    assert menu[0]["args"][0]["choices"] == ["watch", "unwatch", "watching", "add"]
+    assert [(a["name"], a.get("verbs")) for a in menu[0]["args"][1:]] == \
+        [("pr", ["watch", "unwatch", "watching"]), ("name", ["add"])]
+    # posted, core's verbs are core's and the extension's go to its machine
+    from tests.test_board import channel_id
+    general = channel_id(c, gh["env"]["james"], "general")
+    thr = c.post(f"/v1/workspaces/ws_1/channels/ch_{general}/threads", headers=james,
+                 json={"title": "GitHub", "text": "hi"}).json()["id"]
+
+    def post(text):
+        return c.post(f"/v1/workspaces/ws_1/threads/{thr}/posts", json={"text": text}, headers=james)
+    r = post("/github add work")
+    assert r.status_code == 201 and r.json()["extension"]["command"] == "github.add", r.text
+    assert "watch, unwatch, watching, add" in post("/github frob").json()["error"]["message"]
+    assert "usage: /github watch" in post("/github").json()["error"]["message"]
+    assert catalogue(c, james)["github"]["source"]["repo"] == "pointman-ai/pointman-github"

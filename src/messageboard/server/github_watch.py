@@ -43,12 +43,15 @@ MAX_NAMED = 5
 
 
 def parse(text: str) -> tuple[str, str | None] | None:
-    """'/github watch #12' -> ('watch', '#12'); None if the post isn't a /github command."""
+    """'/github watch #12' -> ('watch', '#12'); None if the post isn't one of these. Another verb is the
+    github extension's, on the machines (`/github add`: ext_commands.py), which says what it takes."""
     first = (text or "").strip().split("\n", 1)[0].split()
     if not first or first[0].lower() != "/github":
         return None
-    if len(first) < 2 or first[1].lower() not in ACTIONS:
+    if len(first) < 2:
         raise board.BoardError(USAGE)
+    if first[1].lower() not in ACTIONS:
+        return None
     action, target = first[1].lower(), (first[2].strip("<>") if len(first) > 2 else None)
     if action == "watch" and not target:
         raise board.BoardError("which PR? /github watch <PR link, owner/repo#123, or #123>")

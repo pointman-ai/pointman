@@ -18,6 +18,9 @@ covers joins that workspace's catalogue, beside the extensions core ships with.
   files at its top (extension.toml, the tag's own, and bin/<id>). Core fetches each through the App
   and keeps it as a package of its own (`platform`), executables kept executable; a node gets its
   own platform's. A release missing one is refused, saying which.
+- **A core service's machine half:** GitHub's App stays in core, and its part on machines (gh, sign-in,
+  the viewer) is the `github` extension from pointman-ai/pointman-github (James, thread 649 [4668]–[4673]).
+  NODE_HALVES names such repos: that repo alone takes the service's id, and the two are one extension.
 - **Whose repos:** until releases are signed, only those of the GitHub accounts in
   MB_EXTENSION_OWNERS (a comma list; `*` is any account the workspace installed the App on, empty is
   none). Unset, pointman-ai's, as MB-37 was written; widening it is James's call (thread 2484 [2584]).
@@ -296,7 +299,7 @@ def add(conn, workspace_id: int, repo: str, tag: str | None, p, taken) -> Entry:
     m = REPO.match(repo)
     if m is None:
         raise ReleaseError(f"{repo} isn't an extension's repo: those are named <owner>/pointman-<id>")
-    if m["id"] in taken:
+    if m["id"] in taken or not_its(m["id"], repo):
         raise ReleaseError(f"{m['id']} is one core ships: a repo can't take its name", 409)
     if not owner_allowed(m["owner"]):
         raise ReleaseError(f"core serves no extensions from {m['owner']}'s repos (MB_EXTENSION_OWNERS)", 403)
@@ -315,6 +318,8 @@ def _repo_named(conn, workspace_id: int, ext: str, tag: str | None, taken) -> st
     and that has it. A repo that has it but not the release asked for says which releases it has."""
     if ext in taken:
         raise ReleaseError(f"{ext} is one core ships: it's in the catalogue already", 409)
+    if ext in NODE_HALVES:
+        return NODE_HALVES[ext]
     accounts = [i["account"] for i in github_app.installations(conn, workspace_id)
                 if i["suspended_at"] is None and owner_allowed(i["account"])]
     if not accounts:
@@ -343,7 +348,8 @@ def on_release(db_path: Path, payload: dict, taken) -> None:
     installation = (payload.get("installation") or {}).get("id")
     m = REPO.match(repo)
     if payload.get("action") != "released" or release.get("draft") or release.get("prerelease") \
-            or not installation or m is None or m["id"] in taken or not owner_allowed(m["owner"]):
+            or not installation or m is None or m["id"] in taken or not_its(m["id"], repo) \
+            or not owner_allowed(m["owner"]):
         return
     conn = db.connect(db_path)
     try:
@@ -454,9 +460,19 @@ def remove(conn, workspace_id: int, ext: str) -> int:
         (workspace_id, ext)).fetchall()})
 
 
+# a service core runs whose part on machines is released from its own repo: that repo alone takes its id
+NODE_HALVES = {"github": "pointman-ai/pointman-github"}
+
+
 def taken(registry) -> set[str]:
-    """The names core ships (extensions and services): no repo takes one."""
-    return set(registry.manifests) | set(registry.services) if registry is not None else set()
+    """The names core ships (extensions and services): no repo takes one, but a service's machine half
+    (NODE_HALVES) takes its service's."""
+    return (set(registry.manifests) | set(registry.services)) - set(NODE_HALVES) if registry is not None else set()
+
+
+def not_its(ext: str, repo: str) -> bool:
+    """Whether a repo would take a name that's another's: a service's machine half comes from its one repo."""
+    return ext in NODE_HALVES and repo.lower() != NODE_HALVES[ext]
 
 
 def manifests(registry, conn, *, workspace_id: int | None = None,

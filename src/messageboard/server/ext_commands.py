@@ -29,13 +29,16 @@ import shlex
 
 from jsonschema import Draft202012Validator
 
-from . import board, charts, db, extension_releases
+from . import board, charts, db, extension_releases, github_watch
 
 BLOCKS_VERSION = 1
 MAX_BLOCKS = 20
 MAX_BUTTONS = 6
 MAX_TEXT = 8000                  # characters of an answer's text, and of a text block
 COMMAND = re.compile(r"/([a-z][a-z0-9_]{1,31})(?:\s+(.*))?", re.S)
+# commands core has under an extension's name, beside the extension's own verbs: GitHub's App is core's
+# (/github watch), its machine half the github extension's (/github add) (extension_releases.NODE_HALVES)
+CORE_VERBS = {"github": github_watch.ACTIONS}
 
 
 def manifests(registry, conn, workspace_id: int) -> dict:
@@ -93,6 +96,24 @@ def listing(registry, conn, workspace_id: int) -> list[dict]:
                     "summary": f"{m.extension.name}: {m.extension.summary}", "extension": ext_id,
                     "verbs": [{"name": c.slash, "summary": c.summary or c.title, **({"form": c.form} if c.form else {})}
                               for c in verbs], "args": args})
+    return out
+
+
+def merged(core: list[dict], theirs: list[dict]) -> list[dict]:
+    """Core's "/" entries with the extensions': one with a core command's name (`/github`) is folded into
+    core's as more verbs, so the menu has one `/github` (watch, unwatch, watching, add)."""
+    out = list(core)
+    for e in theirs:
+        i = next((n for n, c in enumerate(out) if c["name"] == e["name"] and e["name"] in CORE_VERBS), None)
+        if i is None:
+            out.append(e)
+            continue
+        c, own = out[i], list(CORE_VERBS[e["name"]])
+        first, rest = c["args"][0], c["args"][1:]
+        out[i] = {**c, "usage": f"{c['usage']} · {e['usage']}", "extension": e["extension"],
+                  "verbs": [{"name": v, "summary": c["summary"]} for v in own] + e["verbs"],
+                  "args": [{**first, "choices": [*own, *(v["name"] for v in e["verbs"])]},
+                           *({**a, "verbs": a.get("verbs") or own} for a in rest), *e["args"][1:]]}
     return out
 
 
@@ -164,10 +185,13 @@ def run(conn, registry, p, text: str, *, thread_id: int | None, channel_id: int,
     ext_id, words = parsed
     m = manifests(registry, conn, workspace_id).get(ext_id)
     verbs = [c.slash for c in m.commands if c.slash] if m is not None else []
+    core = CORE_VERBS.get(ext_id, ())            # a command core has too: /github watch beside the extension's add
     if not verbs:
+        if core:
+            raise board.BoardError(f"/{ext_id} takes one of: {', '.join(core)}")
         return None
     if not words or m.slash(words[0]) is None:
-        raise board.BoardError(f"/{ext_id} takes one of: {', '.join(verbs)}")
+        raise board.BoardError(f"/{ext_id} takes one of: {', '.join([*core, *verbs])}")
     cmd, rest = m.slash(words[0]), words[1:]
     machines = machines_with(conn, workspace_id, ext_id)
     if not machines:
