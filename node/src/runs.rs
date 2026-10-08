@@ -196,6 +196,55 @@ fn file(logs: &Path, run_id: i64, ext: &str) -> PathBuf {
 /// What a run's keeper is told to end its session with: its input closes, as at a `result`.
 const END_INPUT: &str = r#"{"type":"pointman.end_input"}"#;
 
+/// How often a run moves to another account after hitting its account's limit (wake.py's MAX_MOVES, MB-42).
+const MAX_MOVES: u32 = 2;
+/// What a run that moved is told first (wake.py's CARRY_ON).
+const CARRY_ON: &str = "Your account hit its usage limit partway through this, so the node has moved this session to \
+                        another account. Carry on from where you stopped, then reply in the thread as usual.";
+
+/// Whether a run ended because its account was out of room: its last rate_limit_event said rejected, or
+/// its error says so (wake.py's hit_limit).
+fn hit_limit(limits: Option<&Value>, error: Option<&str>) -> bool {
+    if limits.and_then(|l| l["status"].as_str()) == Some("rejected") {
+        return true;
+    }
+    let e = error.unwrap_or_default().to_lowercase();
+    [
+        "usage limit",
+        "limit reached",
+        "out of usage",
+        "out of extra usage",
+        "rate limit",
+        "rate-limit",
+        "ratelimit",
+        "hit your limit",
+        "spend limit",
+    ]
+    .iter()
+    .any(|w| e.contains(w))
+}
+
+/// The same command line, resuming its session rather than starting it: `--session-id <id>` becomes
+/// `--resume <id>`. None when it names no session to resume.
+fn resume_argv(argv: &[String]) -> Option<Vec<String>> {
+    let mut a = argv.to_vec();
+    if let Some(i) = a.iter().position(|x| x == "--session-id") {
+        a[i] = "--resume".into();
+    }
+    a.windows(2).any(|w| w[0] == "--resume" && !w[1].starts_with('-')).then_some(a)
+}
+
+/// What a run was started with, kept in memory (never on disk: its environment can hold tokens) so it can
+/// carry on on another account. A run a previous node started has none, and fails at a limit as before.
+#[derive(Clone)]
+struct Launch {
+    argv: Vec<String>,
+    env: Vec<(String, String)>,
+    folder: PathBuf,
+    model: Option<String>,
+    connectors: Vec<String>,
+}
+
 /// `pointman-node run-keep` (hidden): holds one `claude -p` run's input and output, so the run outlives a
 /// restart of the node (an update, a crash). The node starts it in a session of its own with the run's
 /// folder and environment; it starts the command after `--`, gives it `run-<id>.prompt` first, then each
@@ -364,7 +413,7 @@ impl Runs {
             let Some(pid) = meta.keeper else { continue };
             let stopped = file(&self.logs, meta.run_id, "stopped").exists();
             info!("picking up run {} (@{}), which the node started before it restarted", meta.run_id, meta.handle);
-            self.follow(meta, Keeper::Pid(pid as i32), stopped);
+            self.follow(meta, Keeper::Pid(pid as i32), stopped, None);
         }
     }
 
@@ -388,15 +437,46 @@ impl Runs {
         if unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) } != 0 {
             return Err(format!("the run's input pipe: {}", std::io::Error::last_os_error()));
         }
+        let launch = Launch {
+            argv: s.argv.clone(),
+            env: s.env.clone(),
+            folder: s.folder.to_path_buf(),
+            model: s.model.clone(),
+            connectors: s.connectors.clone(),
+        };
+        let child = self.spawn_keeper(s.run_id, &launch.argv, &launch.env, &prepared.env, &launch.folder)?;
+        let pid = child.id();
+        let meta = Meta {
+            run_id: s.run_id,
+            handle: s.handle.into(),
+            thread: s.thread,
+            account: prepared.account.clone(),
+            keeper: pid,
+        };
+        let _ = std::fs::write(p("meta.json"), serde_json::to_vec(&meta).unwrap_or_default());
+        self.follow(meta, Keeper::Child(child), false, Some(launch));
+        Ok(pid.unwrap_or_default())
+    }
+
+    /// A keeper for one part of a run: `<keeper> run-keep` in a session of its own, with the run's folder
+    /// and environment (the node's own API keys taken out, the hooks' added).
+    fn spawn_keeper(
+        &self,
+        run_id: i64,
+        argv: &[String],
+        env: &[(String, String)],
+        prepared: &[(String, String)],
+        folder: &Path,
+    ) -> Result<tokio::process::Child, String> {
         let mut cmd = Command::new(&self.keeper);
         cmd.arg("run-keep")
             .arg("--logs")
             .arg(&self.logs)
             .arg("--run")
-            .arg(s.run_id.to_string())
+            .arg(run_id.to_string())
             .arg("--")
-            .args(&s.argv)
-            .current_dir(s.folder)
+            .args(argv)
+            .current_dir(folder)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -412,25 +492,15 @@ impl Runs {
         for k in API_KEY_VARS {
             cmd.env_remove(k);
         }
-        cmd.envs(s.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
-        cmd.envs(prepared.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
-        let child = cmd.spawn().map_err(|e| format!("starting {}: {e}", s.argv[0]))?;
-        let pid = child.id();
-        let meta = Meta {
-            run_id: s.run_id,
-            handle: s.handle.into(),
-            thread: s.thread,
-            account: prepared.account.clone(),
-            keeper: pid,
-        };
-        let _ = std::fs::write(p("meta.json"), serde_json::to_vec(&meta).unwrap_or_default());
-        self.follow(meta, Keeper::Child(child), false);
-        Ok(pid.unwrap_or_default())
+        cmd.envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        cmd.envs(prepared.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        cmd.spawn().map_err(|e| format!("starting {}: {e}", argv.first().map(String::as_str).unwrap_or("?")))
     }
 
     /// Follows a run's output to its end: its steps go to core as it works, and its ending when its
-    /// keeper is done.
-    fn follow(self: &Arc<Self>, meta: Meta, mut keeper: Keeper, stopped: bool) {
+    /// keeper is done. A run that hits its account's limit partway carries on in the same session on
+    /// the account the hooks (rota) pick next, twice at most (wake.py's `_move_on`, MB-42).
+    fn follow(self: &Arc<Self>, mut meta: Meta, mut keeper: Keeper, stopped: bool, launch: Option<Launch>) {
         let open = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(stopped));
         let run_id = meta.run_id;
@@ -447,61 +517,31 @@ impl Runs {
         let me = self.clone();
         tokio::spawn(async move {
             let p = |ext: &str| file(&me.logs, run_id, ext);
-            let mut pos = 0u64;
-            let mut pending: Vec<u8> = Vec::new();
-            let mut seen = Seen::default();
+            let mut moves = 0u32;
             let mut told: Option<(String, u64)> = None;
-            let mut last_look = false;
-            loop {
-                let more = read_from(&p("json"), pos);
-                pos += more.len() as u64;
-                pending.extend_from_slice(&more);
-                while let Some(i) = pending.iter().position(|b| *b == b'\n') {
-                    let line: Vec<u8> = pending.drain(..=i).collect();
-                    let line = String::from_utf8_lossy(&line[..line.len() - 1]).into_owned();
-                    if seen.take(&line) {
-                        let now = (seen.activity.clone().unwrap_or_default(), seen.steps);
-                        if told.as_ref() != Some(&now) {
-                            let body = json!({"activity": now.0, "steps": now.1});
-                            let stream = me.stream.clone();
-                            tokio::spawn(async move {
-                                jobs::patch(
-                                    &stream,
-                                    &format!("/v1/node/runs/{run_id}"),
-                                    &body,
-                                    &format!("run {run_id}"),
-                                )
-                                .await
-                            });
-                            told = Some(now);
-                        }
-                    }
-                    if seen.result.is_some() && open.swap(false, std::sync::atomic::Ordering::Relaxed) {
-                        say(&p("in"), END_INPUT); // its turn is over: closing its input ends the session
+            let ending = loop {
+                let seen = me.part(run_id, &mut keeper, &open, &mut told).await;
+                let tail = std::fs::read_to_string(p("log")).unwrap_or_default();
+                let mut tail: Vec<&str> = tail.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect();
+                if !p("exit").exists() && seen.result.is_none() && tail.is_empty() {
+                    tail.push("its keeper ended without saying how the session did (the machine restarted?)");
+                }
+                let stopped = stop.load(std::sync::atomic::Ordering::Relaxed);
+                let (status, summary, error, cost) = seen.ending(stopped, &tail.join(" | "));
+                let limits = last_limits(&p("json"));
+                if status == "failed" && !stopped && moves < MAX_MOVES && hit_limit(limits.as_ref(), error.as_deref()) {
+                    if let Some(next) =
+                        me.move_on(&mut meta, launch.as_ref(), moves + 1, error.as_deref(), limits).await
+                    {
+                        moves += 1;
+                        keeper = Keeper::Child(next);
+                        open.store(true, std::sync::atomic::Ordering::Relaxed);
+                        continue;
                     }
                 }
-                if !more.is_empty() {
-                    continue;
-                }
-                if last_look {
-                    break;
-                }
-                if p("exit").exists() || keeper.gone() {
-                    last_look = true; // one more read for what it said last
-                    continue;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-            }
-            if let Keeper::Child(c) = &mut keeper {
-                let _ = c.wait().await;
-            }
-            let tail = std::fs::read_to_string(p("log")).unwrap_or_default();
-            let mut tail: Vec<&str> = tail.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect();
-            if !p("exit").exists() && seen.result.is_none() && tail.is_empty() {
-                tail.push("its keeper ended without saying how the session did (the machine restarted?)");
-            }
-            let (status, summary, error, cost) =
-                seen.ending(stop.load(std::sync::atomic::Ordering::Relaxed), &tail.join(" | "));
+                break (status, summary, error, cost);
+            };
+            let (status, summary, error, cost) = ending;
             me.live.lock().unwrap().remove(&run_id);
             match &error {
                 Some(e) => info!("run {run_id} {status}: {e}"),
@@ -523,6 +563,114 @@ impl Runs {
                 }
             }
         });
+    }
+
+    /// One part of a run (all of it, unless it moves): its output read as its keeper writes it, steps
+    /// told to core, its input closed at its result. Returns what it said once its keeper is done.
+    async fn part(
+        &self,
+        run_id: i64,
+        keeper: &mut Keeper,
+        open: &std::sync::atomic::AtomicBool,
+        told: &mut Option<(String, u64)>,
+    ) -> Seen {
+        let p = |ext: &str| file(&self.logs, run_id, ext);
+        let mut pos = 0u64;
+        let mut pending: Vec<u8> = Vec::new();
+        let mut seen = Seen::default();
+        let mut last_look = false;
+        loop {
+            let more = read_from(&p("json"), pos);
+            pos += more.len() as u64;
+            pending.extend_from_slice(&more);
+            while let Some(i) = pending.iter().position(|b| *b == b'\n') {
+                let line: Vec<u8> = pending.drain(..=i).collect();
+                let line = String::from_utf8_lossy(&line[..line.len() - 1]).into_owned();
+                if seen.take(&line) {
+                    let now = (seen.activity.clone().unwrap_or_default(), seen.steps);
+                    if told.as_ref() != Some(&now) {
+                        let body = json!({"activity": now.0, "steps": now.1});
+                        let stream = self.stream.clone();
+                        tokio::spawn(async move {
+                            jobs::patch(&stream, &format!("/v1/node/runs/{run_id}"), &body, &format!("run {run_id}"))
+                                .await
+                        });
+                        *told = Some(now);
+                    }
+                }
+                if seen.result.is_some() && open.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                    say(&p("in"), END_INPUT); // its turn is over: closing its input ends the session
+                }
+            }
+            if !more.is_empty() {
+                continue;
+            }
+            if last_look {
+                break;
+            }
+            if p("exit").exists() || keeper.gone() {
+                last_look = true; // one more read for what it said last
+                continue;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        }
+        if let Keeper::Child(c) = keeper {
+            let _ = c.wait().await;
+        }
+        seen
+    }
+
+    /// A run that hit its account's limit: the hooks hear it ended limited, then pick an account again;
+    /// on another one the same session carries on there (`--resume`, told why first). None: it can't
+    /// (no hooks, no launch kept, nowhere else to go), and it fails as it would have.
+    async fn move_on(
+        &self,
+        meta: &mut Meta,
+        launch: Option<&Launch>,
+        n: u32,
+        error: Option<&str>,
+        limits: Option<Value>,
+    ) -> Option<tokio::process::Child> {
+        let launch = launch?;
+        let argv = resume_argv(&launch.argv)?;
+        let hooks = self.hooks.lock().unwrap().clone()?;
+        let run_id = meta.run_id;
+        hooks
+            .ended(json!({"run": run_id, "handle": meta.handle, "client": "claude", "account": meta.account,
+                          "status": "limited", "error": error, "limits": limits}))
+            .await;
+        let got = hooks
+            .prepare(json!({"run": run_id, "handle": meta.handle, "client": "claude",
+                            "folder": launch.folder.to_string_lossy(), "model": launch.model,
+                            "connectors": launch.connectors}))
+            .await;
+        if got.account.is_none() || got.account == meta.account {
+            return None;
+        }
+        let p = |ext: &str| file(&self.logs, run_id, ext);
+        // the part before keeps its own log beside the new one's
+        let _ = std::fs::rename(p("json"), self.logs.join(format!("run-{run_id}-{n}.json")));
+        let _ = std::fs::remove_file(p("exit"));
+        std::fs::write(p("prompt"), user_line(CARRY_ON)).ok()?;
+        let child = match self.spawn_keeper(run_id, &argv, &launch.env, &got.env, &launch.folder) {
+            Ok(c) => c,
+            Err(e) => {
+                warn!("run {run_id}: couldn't carry on on {}: {e}", got.account.as_deref().unwrap_or("?"));
+                return None;
+            }
+        };
+        info!(
+            "run {run_id} hit {}'s limit: carrying on on {}",
+            meta.account.as_deref().unwrap_or("its account"),
+            got.account.as_deref().unwrap_or("?")
+        );
+        meta.account = got.account;
+        meta.keeper = child.id();
+        let _ = std::fs::write(p("meta.json"), serde_json::to_vec(&*meta).unwrap_or_default());
+        if let Some(l) = self.live.lock().unwrap().get_mut(&run_id) {
+            l.pid = child.id();
+        }
+        Some(child)
     }
 
     /// New posts for a run going on: they reach the session at its next step.
@@ -589,6 +737,29 @@ fn say(fifo: &Path, line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_limit_is_its_rejected_event_or_its_words() {
+        assert!(hit_limit(Some(&json!({"status": "rejected"})), None));
+        assert!(!hit_limit(Some(&json!({"status": "allowed_warning"})), Some("the session ended without a result")));
+        assert!(hit_limit(None, Some("You've hit your limit · resets 11:20am (Asia/Makassar)")));
+        assert!(hit_limit(None, Some("You've hit your monthly spend limit · raise it at claude.ai")));
+        assert!(!hit_limit(None, None));
+    }
+
+    #[test]
+    fn a_run_carries_on_by_resuming_its_session() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            resume_argv(&a(&["claude", "-p", "--session-id", "3b64", "--model", "opus"])),
+            Some(a(&["claude", "-p", "--resume", "3b64", "--model", "opus"]))
+        );
+        assert_eq!(
+            resume_argv(&a(&["claude", "-p", "--resume", "3b64"])),
+            Some(a(&["claude", "-p", "--resume", "3b64"]))
+        );
+        assert_eq!(resume_argv(&a(&["claude", "-p"])), None); // no session to carry on
+    }
 
     #[test]
     fn a_runs_stream_gives_its_steps_and_how_it_ended() {
