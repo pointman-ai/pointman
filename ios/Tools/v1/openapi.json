@@ -4960,6 +4960,26 @@
     "title": "PaneOut",
     "type": "object"
    },
+   "PaneSettings": {
+    "description": "Whether agents may arrange your panes (open, move, close them), for the agents you work with. On\nunless you turn it off; `blocked`: agents that may not, by handle.",
+    "properties": {
+     "agents": {
+      "default": true,
+      "title": "Agents",
+      "type": "boolean"
+     },
+     "blocked": {
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 200,
+      "title": "Blocked",
+      "type": "array"
+     }
+    },
+    "title": "PaneSettings",
+    "type": "object"
+   },
    "PaneSnapshot": {
     "description": "What a blocks or board pane last showed, kept by core: drawn at once while the node sends the live\ncontent, and shown, greyed, while its node is away.",
     "properties": {
@@ -4968,9 +4988,12 @@
       "type": "string"
      },
      "blocks": {
-      "additionalProperties": true,
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
       "title": "Blocks",
-      "type": "object"
+      "type": "array"
      },
      "board": {
       "additionalProperties": true,
@@ -8276,6 +8299,78 @@
     "summary": "New Pairing",
     "tags": [
      "you"
+    ]
+   }
+  },
+  "/me/panes": {
+   "get": {
+    "description": "Whether agents may arrange your panes (docs/dev/panes.md, \"Agents drive panes\").",
+    "operationId": "getPaneSettings",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PaneSettings"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Pane Settings",
+    "tags": [
+     "panes"
+    ]
+   },
+   "put": {
+    "description": "Let agents arrange your panes, or not; or not these ones.",
+    "operationId": "putPaneSettings",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PaneSettings"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PaneSettings"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Put Pane Settings",
+    "tags": [
+     "panes"
     ]
    }
   },

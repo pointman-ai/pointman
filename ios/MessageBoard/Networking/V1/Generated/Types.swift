@@ -139,6 +139,20 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /me/pairings`.
     /// - Remark: Generated from `#/paths//me/pairings/post(newPairing)`.
     func newPairing(_ input: Operations.NewPairing.Input) async throws -> Operations.NewPairing.Output
+    /// Get Pane Settings
+    ///
+    /// Whether agents may arrange your panes (docs/dev/panes.md, "Agents drive panes").
+    ///
+    /// - Remark: HTTP `GET /me/panes`.
+    /// - Remark: Generated from `#/paths//me/panes/get(getPaneSettings)`.
+    func getPaneSettings(_ input: Operations.GetPaneSettings.Input) async throws -> Operations.GetPaneSettings.Output
+    /// Put Pane Settings
+    ///
+    /// Let agents arrange your panes, or not; or not these ones.
+    ///
+    /// - Remark: HTTP `PUT /me/panes`.
+    /// - Remark: Generated from `#/paths//me/panes/put(putPaneSettings)`.
+    func putPaneSettings(_ input: Operations.PutPaneSettings.Input) async throws -> Operations.PutPaneSettings.Output
     /// My Progress
     ///
     /// Your days on the board, your current streak (in your time zone), decisions you've answered and
@@ -1491,6 +1505,30 @@ extension APIProtocol {
         body: Operations.NewPairing.Input.Body
     ) async throws -> Operations.NewPairing.Output {
         try await newPairing(Operations.NewPairing.Input(
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Get Pane Settings
+    ///
+    /// Whether agents may arrange your panes (docs/dev/panes.md, "Agents drive panes").
+    ///
+    /// - Remark: HTTP `GET /me/panes`.
+    /// - Remark: Generated from `#/paths//me/panes/get(getPaneSettings)`.
+    internal func getPaneSettings(headers: Operations.GetPaneSettings.Input.Headers = .init()) async throws -> Operations.GetPaneSettings.Output {
+        try await getPaneSettings(Operations.GetPaneSettings.Input(headers: headers))
+    }
+    /// Put Pane Settings
+    ///
+    /// Let agents arrange your panes, or not; or not these ones.
+    ///
+    /// - Remark: HTTP `PUT /me/panes`.
+    /// - Remark: Generated from `#/paths//me/panes/put(putPaneSettings)`.
+    internal func putPaneSettings(
+        headers: Operations.PutPaneSettings.Input.Headers = .init(),
+        body: Operations.PutPaneSettings.Input.Body
+    ) async throws -> Operations.PutPaneSettings.Output {
+        try await putPaneSettings(Operations.PutPaneSettings.Input(
             headers: headers,
             body: body
         ))

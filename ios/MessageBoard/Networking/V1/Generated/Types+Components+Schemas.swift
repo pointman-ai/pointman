@@ -6707,6 +6707,32 @@ extension Components {
                 case title
             }
         }
+        /// Whether agents may arrange your panes (open, move, close them), for the agents you work with. On
+        /// unless you turn it off; `blocked`: agents that may not, by handle.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneSettings`.
+        internal struct PaneSettings: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneSettings/agents`.
+            internal var agents: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/PaneSettings/blocked`.
+            internal var blocked: [Swift.String]?
+            /// Creates a new `PaneSettings`.
+            ///
+            /// - Parameters:
+            ///   - agents:
+            ///   - blocked:
+            internal init(
+                agents: Swift.Bool? = nil,
+                blocked: [Swift.String]? = nil
+            ) {
+                self.agents = agents
+                self.blocked = blocked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agents
+                case blocked
+            }
+        }
         /// What a blocks or board pane last showed, kept by core: drawn at once while the node sends the live
         /// content, and shown, greyed, while its node is away.
         ///
@@ -6714,11 +6740,11 @@ extension Components {
         internal struct PaneSnapshot: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/PaneSnapshot/as_of`.
             internal var asOf: Swift.String
-            /// - Remark: Generated from `#/components/schemas/PaneSnapshot/blocks`.
-            internal struct BlocksPayload: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneSnapshot/BlocksPayload`.
+            internal struct BlocksPayloadPayload: Codable, Hashable, Sendable {
                 /// A container of undocumented properties.
                 internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
-                /// Creates a new `BlocksPayload`.
+                /// Creates a new `BlocksPayloadPayload`.
                 ///
                 /// - Parameters:
                 ///   - additionalProperties: A container of undocumented properties.
@@ -6732,6 +6758,8 @@ extension Components {
                     try encoder.encodeAdditionalProperties(additionalProperties)
                 }
             }
+            /// - Remark: Generated from `#/components/schemas/PaneSnapshot/blocks`.
+            internal typealias BlocksPayload = [Components.Schemas.PaneSnapshot.BlocksPayloadPayload]
             /// - Remark: Generated from `#/components/schemas/PaneSnapshot/blocks`.
             internal var blocks: Components.Schemas.PaneSnapshot.BlocksPayload?
             /// - Remark: Generated from `#/components/schemas/PaneSnapshot/board`.
