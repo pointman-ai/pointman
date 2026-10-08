@@ -1,0 +1,653 @@
+"""Panes: one kind of pane, fed by a node (docs/dev/panes.md; James, thread 4815; core's part MB-339).
+
+An extension lives on a node, and a pane shows what that node sends it, in a format every app draws
+natively: `blocks`, `board` or `page` (a terminal is a pane too, with terminals.py's own frames). A
+person's app asks core for one (POST …/panes); core sends the machine's node `pane.open`, then relays
+`pane` and `pane_ctl` frames by id between that node and the person's apps, here in memory (the Relay),
+as it does a terminal's. Unlike a terminal's, a pane's frames aren't sealed: they're the person's own
+view of their extension's data, and every one of their apps shows the same pane (their layout is one
+for the Mac and the iPad).
+
+Core checks each frame's shape and size, keeps the last content of a `blocks` or `board` pane (its
+`set` with its patches applied) as the person's snapshot of what it shows, and closes a pane as it
+closes a terminal: either side says so, 30 idle minutes, its node gone (the apps keep the snapshot,
+"as of"), the person's apps gone 30 s, a day old, no node took it in 60 s, or core restarted. Opens
+and closes are audited; content never is.
+
+A person's layout is theirs, in `layouts`, one per workspace: windows, each with tabs, each tab a tree
+of splits and panes (James, 5179 [5226]). A pane's address is `w1:t2:p3` (window 1, tab 2, pane 3 in
+reading order), as herdr names its panes. The layout has a version that guards against two devices
+saving over each other, and saving it is a `layout.updated` event for that person's apps only.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import re
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+
+from . import audit, db
+
+log = logging.getLogger("messageboard.panes")
+
+OPEN_KIND = "pane.open"
+FORMATS = ("blocks", "board", "page")
+KEPT = ("blocks", "board")              # what core keeps a snapshot of: a page's files are the node's alone
+IDLE_SECONDS = 30 * 60                  # no frame either way for this long: closed
+APP_GRACE_SECONDS = 30                  # the person's apps all gone this long: closed
+UNTAKEN_SECONDS = 60                    # no node took pane.open by then: closed
+MAX_SECONDS = 24 * 3600                 # whatever happens, closed after a day
+SWEEP_SECONDS = 10                      # also how often a patched snapshot is saved
+OPEN_PER_PERSON = 32
+MAX_CONTENT = 1 << 20                   # a pane's content, as JSON: the stream's frame limit
+MAX_TARGET = 4096                       # a pane's target and context, as JSON
+MAX_LAYOUT = 64 * 1024
+MAX_LAYOUT_PANES = 64
+MAX_LAYOUT_DEPTH = 8
+MAX_WINDOWS = 8
+MAX_TABS = 20
+APP_OPS = ("context", "resend", "close")   # pane_ctl an app may send (resend: the whole content again, as a set)
+NODE_OPS = ("opened", "title", "closed", "close")
+NUMBER = re.compile(r"[0-9]{1,18}")
+NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")          # an extension's id, and a pane's within it
+PAGE_PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,255}")   # a page's file, under its pane (never ..)
+IDS = ("thread", "item", "agent", "post", "file")         # what context names, ids only
+INPUTS = ("tap", "submit", "select", "scroll_end", "resize", "move", "rank", "open", "edit")
+
+
+class Refused(Exception):
+    """Why a pane or a layout can't be: an HTTP status, a /v1 error code and words."""
+
+    def __init__(self, status: int, code: str, message: str):
+        super().__init__(message)
+        self.status, self.code, self.message = status, code, message
+
+
+def iso(t: float) -> str:
+    """A time as /v1 gives them (v1/common.iso)."""
+    return datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def compact(value) -> str:
+    return json.dumps(value, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
+
+
+def key_of(extension: str, pane: str, target: dict) -> str:
+    """What a pane shows, as its snapshot's key: the same extension, pane and target is the same view,
+    whichever device opened it and whenever."""
+    return hashlib.sha256(compact([extension, pane, target]).encode()).hexdigest()[:32]
+
+
+def clean_context(context) -> dict:
+    """What the person is looking at, ids only (thr_…, item_…, @handles): nothing else is passed on."""
+    if context is None:
+        return {}
+    if not isinstance(context, dict):
+        raise Refused(400, "invalid_request", "context: {thread, item, agent, post, file}")
+    out = {}
+    for k, v in context.items():
+        if k not in IDS:
+            continue
+        if not isinstance(v, str) or not 0 < len(v) <= 64 or not re.fullmatch(r"@?[A-Za-z0-9_.:-]+", v):
+            raise Refused(400, "invalid_request", f"context.{k}: an id, like thr_4815 or MB-321")
+        out[k] = v
+    return out
+
+
+def checked_target(target) -> dict:
+    if not isinstance(target, dict):
+        raise Refused(400, "invalid_request", "target: an object (a url, an item, …)")
+    if len(compact(target)) > MAX_TARGET:
+        raise Refused(400, "invalid_request", f"target: at most {MAX_TARGET} bytes")
+    return target
+
+
+def runs_extension(node, extension: str) -> bool:
+    """A node on the stream that takes pane.open and runs this extension."""
+    return OPEN_KIND in node.kinds and any(e.get("id") == extension and e.get("state") in ("", "running", "ready")
+                                           for e in node.extensions)
+
+
+def pick_machine(streams, workspace_id: int, extension: str, machine: str | None) -> str | None:
+    """The machine to open it on: the one asked for, if its node runs the extension now; else the first
+    (by name) whose node does. None when none does."""
+    found = sorted({n.machine for n in list(streams.nodes.values())
+                    if n.machine and n.bound and n.workspace_id == workspace_id and runs_extension(n, extension)})
+    if machine:
+        return machine if machine in found else None
+    return found[0] if found else None
+
+
+def snapshot(conn, member_id: int, key: str) -> dict | None:
+    row = conn.execute("SELECT format, title, content, as_of FROM pane_snapshots WHERE member_id = ? AND key = ?",
+                       (member_id, key)).fetchone()
+    if row is None:
+        return None
+    return {"format": row["format"], "title": row["title"], "content": db.loads(row["content"], {}), "as_of": row["as_of"]}
+
+
+def save_snapshot(conn, member_id: int, key: str, fmt: str, title: str | None, content: dict, as_of: float) -> None:
+    text = compact(content)
+    if len(text) > MAX_CONTENT:
+        return                          # the node checks the size; one it let through isn't kept
+    conn.execute("""INSERT INTO pane_snapshots (member_id, key, format, title, content, as_of) VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (member_id, key) DO UPDATE SET format = excluded.format, title = excluded.title,
+                    content = excluded.content, as_of = excluded.as_of""",
+                 (member_id, key, fmt, title, text, as_of))
+
+
+def queue(conn, params: dict, machine: str, p, workspace_id: int) -> int:
+    t = db.now()
+    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+                                                 created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                        (OPEN_KIND, json.dumps(params), p.handle, p.member_id, machine, workspace_id, t, t)).fetchone()[0]
+
+
+def open_pane(conn, *, p, workspace_id: int, machine: str, extension: str, pane: str, target: dict, context: dict,
+              opened_by: int | None = None) -> tuple[int, int, float]:
+    """The record and the node's command: (pane id, request id, opened at). At most OPEN_PER_PERSON open
+    at once, counted under the transaction's writer lock."""
+    t = db.now()
+    key = key_of(extension, pane, target)
+    with db.transaction(conn):
+        if conn.execute("SELECT COUNT(*) FROM panes WHERE member_id = ? AND closed_at IS NULL",
+                        (p.member_id,)).fetchone()[0] >= OPEN_PER_PERSON:
+            raise Refused(429, "rate_limited", f"at most {OPEN_PER_PERSON} panes open at once: close one")
+        pid, = conn.execute("""INSERT INTO panes (workspace_id, member_id, opened_by, machine, extension, pane, target,
+                                                  key, opened_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                            (workspace_id, p.member_id, opened_by, machine, extension, pane, compact(target), key,
+                             t)).fetchone()
+        rid = queue(conn, {"pane": f"pane_{pid}", "extension": extension, "open": pane, "target": target,
+                           "context": context, "viewer": {"person": p.handle}}, machine, p, workspace_id)
+        conn.execute("UPDATE panes SET request_id = ? WHERE id = ?", (rid, pid))
+        audit.by(conn, p, "pane.opened", f"pane_{pid}", {"machine": machine, "extension": extension, "pane": pane},
+                 workspace_id)
+    return pid, rid, t
+
+
+def record_close(conn, pid: int, reason: str, *, fmt: str | None = None, title: str | None = None) -> None:
+    """A pane closed: its record, its job finished, and the audit's entry."""
+    row = conn.execute("SELECT * FROM panes WHERE id = ?", (pid,)).fetchone()
+    if row is None or row["closed_at"] is not None:
+        return
+    t = db.now()
+    with db.transaction(conn):
+        conn.execute("""UPDATE panes SET closed_at = ?, close_reason = ?, format = COALESCE(?, format),
+                        title = COALESCE(?, title) WHERE id = ?""", (t, reason, fmt, title, pid))
+        if row["request_id"]:
+            conn.execute("""UPDATE requests SET status = CASE WHEN status IN ('queued', 'running') THEN 'done' ELSE status
+                            END, message = COALESCE(message, ?), updated_at = ? WHERE id = ?""",
+                         (f"closed: {reason}", t, row["request_id"]))
+        audit.record(conn, row["member_id"], "pane.closed", f"pane_{pid}",
+                     {"machine": row["machine"], "extension": row["extension"], "pane": row["pane"],
+                      "seconds": round(t - row["opened_at"]), "reason": reason},
+                     token_kind="app", workspace_id=row["workspace_id"])
+
+
+def close_left_open(conn) -> int:
+    """At start: panes a core before this one had open can't be relayed any more, so they're closed (the
+    apps open them again from their layouts)."""
+    rows = conn.execute("SELECT id FROM panes WHERE closed_at IS NULL").fetchall()
+    for r in rows:
+        record_close(conn, r["id"], "core restarted")
+    return len(rows)
+
+
+# ---------------------------------------------------------------- content: set and patch
+
+
+def _find_block(node, bid: str):
+    if isinstance(node, dict):
+        if node.get("id") == bid and "type" in node:
+            return node
+        for k in ("children", "tabs"):
+            for child in node.get(k) or []:
+                found = _find_block(child, bid)
+                if found is not None:
+                    return found
+    return None
+
+
+def _find_item(board, iid: str):
+    for it in (board or {}).get("items") or []:
+        if isinstance(it, dict) and it.get("id") == iid:
+            return it
+    return None
+
+
+def _step(target, key: str):
+    if isinstance(target, list):
+        return target[int(key)]
+    return target[key]
+
+
+def apply_patch(content: dict, ops: list) -> None:
+    """RFC 6902's add, replace and remove on a pane's content, with the protocol's paths by id:
+    /b/<block id>/… in a blocks pane, /i/<item id>/… in a board's, else a plain JSON pointer from the
+    top. Raises KeyError, IndexError, TypeError or ValueError on one that doesn't apply."""
+    for op in ops:
+        parts = [p.replace("~1", "/").replace("~0", "~") for p in op["path"].split("/")[1:]]
+        if parts and parts[0] == "b" and len(parts) >= 2:
+            target, parts = _find_block(content.get("blocks"), parts[1]), parts[2:]
+        elif parts and parts[0] == "i" and len(parts) >= 2:
+            target, parts = _find_item(content.get("board"), parts[1]), parts[2:]
+        else:
+            target = content
+        if target is None or not parts:
+            raise KeyError(op["path"])
+        for key in parts[:-1]:
+            target = _step(target, key)
+        last = parts[-1]
+        if op["op"] == "remove":
+            if isinstance(target, list):
+                del target[int(last)]
+            else:
+                del target[last]
+        elif isinstance(target, list):
+            if last == "-":
+                target.append(op["value"])
+            elif op["op"] == "add":
+                target.insert(int(last), op["value"])
+            else:
+                target[int(last)] = op["value"]
+        else:
+            target[last] = op["value"]
+
+
+# ---------------------------------------------------------------- frames
+
+
+def _id(value) -> int | None:
+    if isinstance(value, str) and value.startswith("pane_") and NUMBER.fullmatch(value[5:]):
+        return int(value[5:])
+    return None
+
+
+def _seq(value) -> bool:
+    return type(value) is int and 0 <= value < 1 << 63
+
+
+def _patch_ok(ops) -> bool:
+    return isinstance(ops, list) and 0 < len(ops) <= 1000 and all(
+        isinstance(o, dict) and o.get("op") in ("add", "replace", "remove") and isinstance(o.get("path"), str)
+        and o["path"].startswith("/") and (o["op"] == "remove" or "value" in o) for o in ops)
+
+
+def frame(msg: dict, side: str) -> tuple[int, dict] | None:
+    """A `pane` or `pane_ctl` frame as core passes it on: only its own fields, checked; None for one that
+    isn't well formed, or an op this side doesn't send ("app" or "node")."""
+    pid = _id(msg.get("id"))
+    if pid is None:
+        return None
+    if msg.get("t") == "pane":
+        op, seq = msg.get("op"), msg.get("seq")
+        if not _seq(seq):
+            return None
+        out = {"t": "pane", "id": msg["id"], "seq": seq, "op": op}
+        if side == "app":
+            event = msg.get("event")
+            if op != "input" or not isinstance(event, dict) or event.get("kind") not in INPUTS:
+                return None
+            out["event"] = event
+        elif op == "set":
+            fmt = next((f for f in KEPT if f in msg), None)
+            if fmt is None or not isinstance(msg[fmt], dict):
+                return None
+            out[fmt] = msg[fmt]
+        elif op == "patch":
+            if not _patch_ok(msg.get("patch")):
+                return None
+            out["patch"] = msg["patch"]
+        elif op == "refused":
+            if not _seq(msg.get("input")):
+                return None
+            out.update(input=msg["input"], reason=str(msg.get("reason") or "")[:200])
+        else:
+            return None
+        return pid, out
+    if msg.get("t") != "pane_ctl":
+        return None
+    op = msg.get("op")
+    if op not in (APP_OPS if side == "app" else NODE_OPS):
+        return None
+    out = {"t": "pane_ctl", "id": msg["id"], "op": op}
+    if op == "opened":
+        if msg.get("format") not in FORMATS:
+            return None
+        out["format"] = msg["format"]
+        if msg["format"] == "page":           # which of its files the app loads (loupe, 5179 [5231])
+            path = msg.get("path")
+            if not isinstance(path, str) or not PAGE_PATH.fullmatch(path) or ".." in path.split("/"):
+                return None
+            out["path"] = path
+    if op in ("opened", "title"):
+        out["title"] = str(msg.get("title") or "")[:200]
+    if op == "context":
+        try:
+            out["context"] = clean_context(msg.get("context"))
+        except Refused:
+            return None
+    if op in ("close", "closed"):
+        out["reason"] = str(msg.get("reason") or "")[:200]
+    return pid, out
+
+
+@dataclass
+class Live:
+    """A pane open now, as the relay holds it."""
+    id: int
+    member_id: int
+    machine: str
+    request_id: int
+    key: str
+    opened: float                     # monotonic, as are the others
+    seen: float                       # the last frame, either way
+    node: str | None = None           # the node stream (its connection id) that was sent pane.open
+    apps_left: float | None = None    # when the person's last app left the stream
+    format: str | None = None
+    title: str | None = None
+    content: dict | None = None       # a blocks or board pane's content now: its snapshot
+    dirty: bool = False               # patched since it was last saved
+    up: int = -1                      # the last seq from the apps, and from the node: older ones are dropped
+    down: int = -1
+    as_of: float = field(default_factory=db.now)
+
+
+class Relay:
+    """Panes open now and the streams they're between: an input from any of the person's apps goes to
+    the node that holds the pane, and each frame from that node to all of the person's apps. In this
+    process's memory only, as terminals.Relay is."""
+
+    def __init__(self, streams, db_path):
+        self.streams = streams
+        self.db_path = db_path
+        self.live: dict[int, Live] = {}
+        self.taken: dict[int, str] = {}       # pane.open sent to a node before its pane was added
+        self.lock = threading.Lock()
+        self.loop: asyncio.AbstractEventLoop | None = None
+
+    def add(self, pid: int, member_id: int, machine: str, request_id: int, key: str) -> None:
+        now = time.monotonic()
+        with self.lock:
+            self.live[pid] = Live(pid, member_id, machine, request_id, key, now, now, node=self.taken.pop(pid, None))
+
+    def took(self, params: dict, conn_id: str) -> None:
+        """A node stream was sent pane.open: that node holds the pane now."""
+        pid = _id(params.get("pane"))
+        if pid is None:
+            return
+        with self.lock:
+            if pid in self.live:
+                self.live[pid].node = conn_id
+            else:
+                self.taken[pid] = conn_id
+
+    def _apps(self, member_id: int) -> list:
+        return [a for a in list(self.streams.apps.values()) if a.member_id == member_id]
+
+    async def _to_apps(self, p: Live, out: dict) -> None:
+        for a in self._apps(p.member_id):
+            if a.send is not None:
+                await a.send(out)
+
+    async def _to_node(self, p: Live, out: dict) -> None:
+        node = self.streams.nodes.get(p.node) if p.node else None
+        if node is not None and node.send is not None:
+            await node.send(out)
+
+    async def from_app(self, app, msg: dict) -> None:
+        got = frame(msg, "app")
+        p = self.live.get(got[0]) if got else None
+        if p is None or app.member_id != p.member_id:
+            return                        # not one of this person's panes: dropped
+        out = got[1]
+        if out["t"] == "pane":
+            if out["seq"] <= p.up:
+                return                    # seen already (a replay, or from before a reconnect)
+            p.up = out["seq"]
+        p.seen = time.monotonic()
+        await self._to_node(p, out)
+        if out.get("op") == "close":
+            reason = out["reason"] or "closed in the app"
+            await self.close(p, reason, apps={**out, "op": "closed", "reason": reason})
+
+    async def from_node(self, node, msg: dict) -> None:
+        got = frame(msg, "node")
+        p = self.live.get(got[0]) if got else None
+        if p is None or p.node != node.conn_id:
+            return                        # not a pane this node holds: dropped
+        out = got[1]
+        if out["t"] == "pane":
+            if out["seq"] <= p.down:
+                return
+            p.down = out["seq"]
+            if not self._keep(p, out):
+                return                    # content that doesn't fit, or a patch for none: not passed on
+        elif out["op"] == "opened":
+            p.format, p.title = out["format"], out["title"]
+        elif out["op"] == "title":
+            p.title = out["title"]
+        p.seen = time.monotonic()
+        await self._to_apps(p, out)
+        if out.get("op") in ("closed", "close"):
+            await self.close(p, out["reason"] or "closed on the node")
+
+    def _keep(self, p: Live, out: dict) -> bool:
+        """The node's content, as core keeps it for the snapshot. False for one to drop."""
+        if out["op"] == "set":
+            fmt = "blocks" if "blocks" in out else "board"
+            content = {fmt: out[fmt]}
+            if len(compact(content)) > MAX_CONTENT:
+                return False
+            p.format, p.content, p.dirty, p.as_of = p.format or fmt, content, False, db.now()
+            self._save_soon(p)
+            return True
+        if out["op"] == "patch":
+            if p.content is None:
+                return False
+            try:
+                apply_patch(p.content, out["patch"])
+            except (KeyError, IndexError, TypeError, ValueError):
+                log.info("pane pane_%d: a patch didn't apply to its snapshot; it waits for the next set", p.id)
+                p.content = None          # a set brings it back
+                return True               # the node checked it: the apps may still take it
+            p.dirty, p.as_of = True, db.now()
+        return True
+
+    def _save_soon(self, p: Live) -> None:
+        if self.loop is None or p.content is None:
+            return
+        content, fmt, title, as_of = json.loads(compact(p.content)), p.format or "blocks", p.title, p.as_of
+        task = asyncio.ensure_future(asyncio.to_thread(self._save, p.member_id, p.key, fmt, title, content, as_of))
+        task.add_done_callback(lambda f: f.cancelled() or f.exception() is None or log.error(
+            "pane pane_%d: saving its snapshot failed: %s", p.id, f.exception()))
+
+    def _save(self, member_id: int, key: str, fmt: str, title: str | None, content: dict, as_of: float) -> None:
+        conn = db.connect(self.db_path)
+        try:
+            save_snapshot(conn, member_id, key, fmt, title, content, as_of)
+        finally:
+            conn.close()
+
+    async def close(self, p: Live, reason: str, *, node: dict | None = None, apps: dict | None = None) -> None:
+        """Closed: whoever hasn't heard is told (node, apps: the frames to send), and it's recorded, with
+        its snapshot saved as it last was."""
+        if self.live.pop(p.id, None) is None:
+            return
+        if p.dirty:
+            self._save_soon(p)
+        recorded = asyncio.ensure_future(asyncio.to_thread(self._record, p.id, reason, p.format, p.title))
+        recorded.add_done_callback(lambda f: f.cancelled() or f.exception() is None or log.error(
+            "pane pane_%d: recording its close failed: %s", p.id, f.exception()))
+        if node:
+            await self._to_node(p, node)
+        if apps:
+            await self._to_apps(p, apps)
+        try:
+            await asyncio.shield(recorded)
+        except Exception:  # noqa: BLE001 - the record failing mustn't keep a pane open (logged above)
+            pass
+        log.info("pane pane_%d on %s closed: %s", p.id, p.machine, reason)
+
+    def _record(self, pid: int, reason: str, fmt: str | None, title: str | None) -> None:
+        conn = db.connect(self.db_path)
+        try:
+            record_close(conn, pid, reason, fmt=fmt, title=title)
+        finally:
+            conn.close()
+
+    def ended(self, pid: int, reason: str) -> None:
+        """From a request's thread: the node finished the pane's job without saying so on the stream."""
+        p = self.live.get(pid)
+        if p is None or self.loop is None:
+            return
+        ctl = {"t": "pane_ctl", "id": f"pane_{pid}", "op": "closed", "reason": reason}
+        self.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self.close(p, reason, apps=ctl)))
+
+    async def node_gone(self, conn_id: str) -> None:
+        """A node's stream dropped: its panes close, and their apps keep showing what they last had."""
+        for p in [p for p in list(self.live.values()) if p.node == conn_id]:
+            ctl = {"t": "pane_ctl", "id": f"pane_{p.id}", "op": "closed", "reason": "node_gone"}
+            if p.content is not None:
+                ctl["as_of"] = iso(p.as_of)
+            await self.close(p, "node_gone", apps=ctl)
+
+    def app_left(self, member_id: int) -> None:
+        """One of a person's app streams closed: with none left, their panes close soon."""
+        if not self._apps(member_id):
+            now = time.monotonic()
+            for p in list(self.live.values()):
+                if p.member_id == member_id and p.apps_left is None:
+                    p.apps_left = now
+
+    def app_back(self, member_id: int) -> None:
+        for p in list(self.live.values()):
+            if p.member_id == member_id:
+                p.apps_left = None
+
+    async def sweep_once(self) -> None:
+        now = time.monotonic()
+        for p in list(self.live.values()):
+            ctl = {"t": "pane_ctl", "id": f"pane_{p.id}", "op": "close"}
+            if now - p.seen >= IDLE_SECONDS or now - p.opened >= MAX_SECONDS:
+                why = "idle" if now - p.seen >= IDLE_SECONDS else "too long"
+                await self.close(p, why, node={**ctl, "reason": why}, apps={**ctl, "op": "closed", "reason": why})
+            elif p.apps_left is not None and now - p.apps_left >= APP_GRACE_SECONDS:
+                await self.close(p, "app gone", node={**ctl, "reason": "app gone"})
+            elif p.node is None and now - p.opened >= UNTAKEN_SECONDS:
+                await self.close(p, "no node took it", apps={**ctl, "op": "closed", "reason": "no node took it"})
+            elif p.dirty:
+                p.dirty = False
+                self._save_soon(p)
+
+    async def run(self, changes) -> None:
+        """For core's whole life (app.py's lifespan): closes what a core before this one left open, then
+        idle panes and those whose person's apps have gone, and saves patched snapshots."""
+        self.loop = asyncio.get_running_loop()
+        try:
+            def left_open() -> int:
+                conn = db.connect(self.db_path)
+                try:
+                    return close_left_open(conn)
+                finally:
+                    conn.close()
+            if n := await asyncio.to_thread(left_open):
+                log.info("closed %d pane(s) left open by the last core", n)
+        except Exception:  # noqa: BLE001
+            log.exception("closing panes left open failed")
+        while not changes.closing:
+            try:
+                await self.sweep_once()
+            except Exception:  # noqa: BLE001 - one bad pass mustn't stop the sweep
+                log.exception("pane sweep failed")
+            await asyncio.sleep(SWEEP_SECONDS)
+
+
+# ---------------------------------------------------------------- layouts
+
+
+def check_layout(layout) -> None:
+    """A layout: windows, each with tabs (and which is in front), each tab a tree of splits (`h` or `v`, a
+    ratio, children) and panes (how to open each: a native kind, an extension's pane, or a terminal),
+    never a pane's id. Raises Refused."""
+    windows = layout.get("windows") if isinstance(layout, dict) else None
+    if not isinstance(windows, list) or not 1 <= len(windows) <= MAX_WINDOWS:
+        raise Refused(400, "invalid_request", f"layout: 1 to {MAX_WINDOWS} windows")
+    count = [0]
+    for w in windows:
+        tabs = w.get("tabs") if isinstance(w, dict) else None
+        if not isinstance(tabs, list) or not 1 <= len(tabs) <= MAX_TABS:
+            raise Refused(400, "invalid_request", f"layout: each window has 1 to {MAX_TABS} tabs")
+        front = w.get("tab", 0)
+        if isinstance(front, bool) or not isinstance(front, int) or not 0 <= front < len(tabs):
+            raise Refused(400, "invalid_request", "layout: a window's `tab` is the index of one of its tabs")
+        for t in tabs:
+            if not isinstance(t, dict) or "root" not in t or not isinstance(t.get("title", ""), str) \
+                    or len(t.get("title") or "") > 100:
+                raise Refused(400, "invalid_request", "layout: each tab has a root and at most a 100-character title")
+            check_tree(t["root"], count)
+    if len(compact(layout)) > MAX_LAYOUT:
+        raise Refused(400, "invalid_request", f"layout: at most {MAX_LAYOUT // 1024} KiB")
+
+
+def check_tree(root, count: list[int]) -> None:
+    """A tab's tree. `count` carries the layout's panes so far."""
+
+    def walk(node, depth: int) -> None:
+        if depth > MAX_LAYOUT_DEPTH or not isinstance(node, dict):
+            raise Refused(400, "invalid_request", f"layout: splits and panes, at most {MAX_LAYOUT_DEPTH} deep")
+        if "split" in node:
+            kids = node.get("children")
+            if node["split"] not in ("h", "v") or not isinstance(kids, list) or not 1 <= len(kids) <= 8:
+                raise Refused(400, "invalid_request", "layout: a split is h or v, with 1 to 8 children")
+            ratio = node.get("ratio")
+            if ratio is not None and (isinstance(ratio, bool) or not isinstance(ratio, (int, float)) or not 0 < ratio < 1):
+                raise Refused(400, "invalid_request", "layout: a split's ratio is between 0 and 1")
+            for k in kids:
+                walk(k, depth + 1)
+        elif "pane" in node:
+            pane = node["pane"]
+            if not isinstance(pane, dict) or "id" in pane:
+                raise Refused(400, "invalid_request", "layout: a pane says how to open it, never its id")
+            if not (pane.get("kind") in ("thread", "board", "terminal")
+                    or (isinstance(pane.get("extension"), str) and NAME.fullmatch(pane["extension"])
+                        and isinstance(pane.get("open"), str) and NAME.fullmatch(pane["open"]))):
+                raise Refused(400, "invalid_request", "layout: a pane is a thread, the board, a terminal, or an "
+                                                      "extension's (extension, open, target)")
+            count[0] += 1
+            if count[0] > MAX_LAYOUT_PANES:
+                raise Refused(400, "invalid_request", f"layout: at most {MAX_LAYOUT_PANES} panes")
+        else:
+            raise Refused(400, "invalid_request", "layout: each part is a split or a pane")
+
+    walk(root, 0)
+
+
+def layout(conn, member_id: int, workspace_id: int):
+    return conn.execute("SELECT * FROM layouts WHERE member_id = ? AND workspace_id = ?",
+                        (member_id, workspace_id)).fetchone()
+
+
+def save_layout(conn, *, member_id: int, workspace_id: int, version: int, layout: dict, by: int) -> tuple[int, float]:
+    """The person's layout, if `version` is the one they read (0 for none yet): (the new version, when).
+    A `layout.updated` event goes to their apps (pg.SCHEMA's trigger)."""
+    check_layout(layout)
+    t = db.now()
+    with db.transaction(conn):
+        cur = conn.execute("SELECT version FROM layouts WHERE member_id = ? AND workspace_id = ? FOR UPDATE",
+                           (member_id, workspace_id)).fetchone()
+        if (cur["version"] if cur else 0) != version:
+            raise Refused(409, "conflict", f"the layout is at version {cur['version'] if cur else 0} now: read it again")
+        if cur is None:
+            conn.execute("""INSERT INTO layouts (member_id, workspace_id, version, layout, updated_at, updated_by)
+                            VALUES (?, ?, 1, ?, ?, ?)""", (member_id, workspace_id, compact(layout), t, by))
+        else:
+            conn.execute("""UPDATE layouts SET version = version + 1, layout = ?, updated_at = ?, updated_by = ?
+                            WHERE member_id = ? AND workspace_id = ?""", (compact(layout), t, by, member_id, workspace_id))
+    return version + 1, t

@@ -24,7 +24,7 @@ import httpx
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from .. import __version__
-from . import audit, board, db, node_binding, otel, terminals
+from . import audit, board, db, node_binding, otel, panes, terminals
 from .v1 import events as v1_events
 
 log = logging.getLogger("messageboard.stream")
@@ -92,6 +92,7 @@ class Streams:
         self.nodes: dict[str, Node] = {}
         self.apps: dict[str, App] = {}
         self.terminals: terminals.Relay | None = None     # set by router(): term frames between apps and nodes
+        self.panes: panes.Relay | None = None             # and pane frames (panes.py)
 
     def count(self, token_name: str) -> int:
         """Streams open now with this token (nodes and apps)."""
@@ -143,7 +144,7 @@ def _event(e) -> dict:
 
 
 TERMINAL_KINDS_SQL = ("(substr(kind, 1, 9) = 'terminal.' OR substr(kind, 1, 8) = 'session.' "
-                      "OR substr(kind, 1, 11) = 'permission.')")
+                      "OR substr(kind, 1, 11) = 'permission.' OR substr(kind, 1, 5) = 'pane.')")
 
 
 def _claim_sql(kinds: list[str], machine: str | None, workspace_id: int | None = None) -> tuple[str, list]:
@@ -172,6 +173,7 @@ def _command(row) -> dict:
 def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, Streams]:
     streams = Streams()
     streams.terminals = terminals.Relay(streams, db_path)
+    streams.panes = panes.Relay(streams, db_path)
     r = APIRouter()
 
     # Nodes wait for the job list to change, not for any change at all: one cheap look per database
@@ -377,7 +379,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                                         [p.name, *node.kinds]).fetchall()
                     # a terminal is never opened again on a reconnect: the node closed it when its stream
                     # dropped, and core did too (terminals.py)
-                    return [_command(r) for r in rows if r["id"] not in sent and r["kind"] != terminals.OPEN_KIND]
+                    return [_command(r) for r in rows if r["id"] not in sent
+                            and r["kind"] not in (terminals.OPEN_KIND, panes.OPEN_KIND)]
                 finally:
                     conn.close()
 
@@ -426,6 +429,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     sent.add(cmd["id"])
                     if cmd["kind"] == terminals.OPEN_KIND:
                         streams.terminals.took(cmd["params"], conn_id)     # this node holds it now
+                    elif cmd["kind"] == panes.OPEN_KIND:
+                        streams.panes.took(cmd["params"], conn_id)
                     await send(cmd)
                     continue
                 if changes.closing:
@@ -460,6 +465,9 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 if isinstance(msg, dict) and msg.get("t") in ("term", "term_ctl"):
                     await streams.terminals.from_node(node, msg)    # relayed, never opened (terminals.py)
                     continue
+                if isinstance(msg, dict) and msg.get("t") in ("pane", "pane_ctl"):
+                    await streams.panes.from_node(node, msg)        # relayed to the person's apps (panes.py)
+                    continue
                 if isinstance(msg, dict) and msg.get("t") == "update":
                     # what it takes changed (an extension started or stopped), without reconnecting
                     if "kinds" in msg:
@@ -492,8 +500,9 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             log.info("stream: %s disconnected", node.name)
             try:
                 await streams.terminals.node_gone(conn_id)      # the terminals it held close with it
+                await streams.panes.node_gone(conn_id)          # and its panes, their snapshots kept
             except Exception:  # noqa: BLE001 - shutting down
-                log.exception("stream: closing %s's terminals failed", node.name)
+                log.exception("stream: closing %s's terminals and panes failed", node.name)
 
     async def serve_app(ws: WebSocket, p, hello: dict, conn_id: str, send, run_call, calls: set, gone) -> None:
         """An app: its calls, as a node's (with its own token), and the events of its person's
@@ -522,6 +531,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         _, start, _ = await asyncio.to_thread(batch, None)
         streams.apps[conn_id] = app_conn
         streams.terminals.app_back(p.token_id)       # its terminals have their app again
+        streams.panes.app_back(p.member_id)          # and its person's panes
         otel.connected("app", 1)
         await send({"t": "welcome", "protocol": PROTOCOL, "core": __version__, "app": app_conn.name,
                     "cursor": f"evt_{start}", "ping": PING_SECONDS})
@@ -566,6 +576,9 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 if isinstance(msg, dict) and msg.get("t") in ("term", "term_ctl"):
                     await streams.terminals.from_app(app_conn, msg)  # relayed, never opened (terminals.py)
                     continue
+                if isinstance(msg, dict) and msg.get("t") in ("pane", "pane_ctl"):
+                    await streams.panes.from_app(app_conn, msg)      # to the node that holds it (panes.py)
+                    continue
                 if isinstance(msg, dict) and msg.get("t") == "call":
                     if len(calls) >= APP_IN_FLIGHT:
                         await send({"t": "reply", "id": msg.get("id"), "status": 429,
@@ -583,6 +596,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             pusher.cancel()
             streams.apps.pop(conn_id, None)          # its calls in flight finish, as a node's do
             streams.terminals.app_left(p.token_id)   # its last stream gone: its terminals close soon
+            streams.panes.app_left(p.member_id)      # the person's last app gone: their panes close soon
             otel.connected("app", -1)
             log.info("stream: app %s disconnected", app_conn.name)
 

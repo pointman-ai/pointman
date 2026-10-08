@@ -44,12 +44,21 @@ spec; keep the two in step.
    POST /v1/workspaces/{ws}/panes
    {"extension": "github", "machine": "mac-m4", "open": "view", "target": {"url": "https://github.com/…/pull/42"},
     "context": {"thread": "thr_4159", "item": "item_326"}}
-   → 201 {"id": "pane_12", "extension": "github", "machine": "mac-m4", "format": null, "title": null}
+   → 201 {"id": "pane_12", "extension": "github", "machine": "mac-m4", "state": "opening",
+          "snapshot": {"format": "blocks", "title": "PR 42", "as_of": "…", "blocks": {…}}}
    ```
 
    - `open` names one of the extension's `[[panes]]` (below).
    - `machine` is optional: core picks a machine where the extension runs, preferring the asker's own.
    - `context` is what the person is looking at (see Context below).
+
+   **It opens at once** (James, 5179 [5199]: pane management stays smooth and fast): `snapshot` is
+   what this view last showed the person, so the app draws it straight away and the node's `set`
+   replaces it. With no node running the extension, the answer is `state: "away"` with the snapshot and
+   no id (409 when there's no snapshot either).
+
+   The other routes: `GET …/panes` (yours open now), `GET …/panes/{id}` (one, with its snapshot),
+   `DELETE …/panes/{id}` (close it, as `pane_ctl close` does).
 
 2. **Core** checks that the person may use that extension, records the pane (the `panes` table), and
    queues `pane.open` to that machine's node: `{pane, extension, open, target, context, viewer: {person,
@@ -82,14 +91,21 @@ back, exactly like `term` frames.
 
 - **`seq`:** each side counts its own from 0. A receiver drops a frame whose `seq` isn't higher than the
   last it took.
-- **`set`:** the whole content (`blocks` or `board`). **`patch`:** RFC 6902 operations on it. Paths go
-  through ids: `/b/<id>/…` addresses a block by its `id` wherever it is in the tree, and `/i/<id>/…` a
-  board's item, so a patch doesn't break when a list above it grows.
+- **`set`:** the whole content (`blocks` or `board`). **`patch`:** RFC 6902 `add`, `replace` and
+  `remove` on it. Paths go through ids: `/b/<id>/…` addresses a block by its `id` wherever it is in the
+  tree, and `/i/<id>/…` a board's item, so a patch doesn't break when a list above it grows. A plain
+  pointer from the top (`/board/items/-`) is allowed too, for adding to a top-level list. `add` on an
+  object member sets it whether or not it was there (a first `tone`), as RFC 6902 says (patchbay, 5179
+  [5234]).
 - **Size:** at most 1 MiB a frame, which is the stream's limit. A bigger `set` is refused, and a pane
   that needs more uses a `page`.
 - **`refused`:** the input with that `seq` didn't apply, and why. The app undoes what it showed early
   (a card snaps back) and shows the reason. An input that worked needs no answer: its patch is the
   answer.
+- **`resend`** (`pane_ctl`, app → node): send the whole content again, as a `set`. An app sends it when
+  a patch doesn't apply on its side, rather than reopening the pane (loupe, 5179 [5231]).
+- **A board's inputs:** `{kind: "move", item, to: <state name>}`, `{kind: "rank", item, before | after:
+  <item id>}`, `{kind: "open", item}`, `{kind: "edit", item, fields: {…}}`.
 - **`input` events:** `tap` (a button or a row), `submit` (a form's values), `select` (a list or tabs),
   `scroll_end` (load more), `resize` (`cols`/`rows` or `width`/`height`). Each names the block that
   sent it.
@@ -97,9 +113,10 @@ back, exactly like `term` frames.
 
   | `op` | From | Carries | What |
   |---|---|---|---|
-  | `opened` | node | `format`, `title` | It's open; content follows |
+  | `opened` | node | `format`, `title`; a page's `path` (its file, under the pane) | It's open; content follows |
   | `title` | node | `title` | The title changed |
   | `context` | app | `context` | What the person is looking at changed (below) |
+  | `resend` | app | | The whole content again, as a `set` |
   | `close` | either side, or core | `reason` | Close it |
   | `closed` | node, or core to apps | `reason` | It's closed |
 
@@ -178,23 +195,32 @@ terminal pane moves to its agent's session. Context is ids only: `thread`, `item
 ## Layouts
 
 A layout is data, kept per person in core, so the Mac and the iPad open the same panes and a relaunch
-brings them back:
+brings them back. It's windows, each with tabs, each tab a tree of splits and panes (James, 5179
+[5226]):
 
 ```json
 GET/PUT /v1/workspaces/{ws}/layout
-{"version": 3, "root": {"split": "h", "ratio": 0.6, "children": [
-  {"pane": {"kind": "thread", "thread": "thr_4159"}},
-  {"split": "v", "children": [
-    {"pane": {"extension": "github", "open": "view", "target": {"item": "MB-286"}}},
-    {"pane": {"kind": "terminal", "terminal": {"kind": "session", "handle": "shipwright"}}}]}]}}
+{"version": 3, "windows": [{"tab": 0, "tabs": [
+  {"title": "Panes", "root": {"split": "h", "ratio": 0.6, "children": [
+    {"pane": {"kind": "thread", "thread": "thr_4815"}},
+    {"split": "v", "children": [
+      {"pane": {"extension": "github", "open": "view", "target": {"item": "MB-286"}}},
+      {"pane": {"kind": "terminal", "terminal": {"kind": "session", "handle": "shipwright"}}}]}]}},
+  {"title": "Spark", "root": {"pane": {"extension": "linear", "open": "board", "target": {"project": "ALA"}}}}]}]}
 ```
 
+- **Addresses**, as herdr names its panes: `w1:t2:p3` is window 1, tab 2, pane 3, panes counted in
+  reading order (depth first, left to right, top to bottom). `t2:p3` is in the front window, `w2:p3` in
+  window 2's front tab, `p3` in the front tab. The CLI (`--at t1:p2`), agents' tools and the apps use
+  them.
 - A layout names how to open each pane, never a pane's id. Opening one opens fresh panes, so a layout
   is safe to share, and an agent can arrange one for a task ("this thread, its PR, its agent's
   terminal"; [Agents drive panes](#agents-drive-panes)).
 - `thread` and `board` are native kinds: they're core's data, not a node's.
-- `version` guards against two devices saving over each other (409 with the newer one).
-- On the iPhone, a layout shows as a stack: one pane at a time, the rest a swipe away.
+- `version` guards against two devices saving over each other: a 409 carries the newer layout.
+- Limits: 8 windows, 20 tabs each, 64 panes in all, 8 splits deep, 64 KiB.
+- On the iPhone and iPad, the windows' tabs show as one tab strip, and a tab as a stack: one pane at a
+  time, the rest a swipe away.
 
 ## Agents drive panes
 
@@ -230,12 +256,20 @@ terminal app they already use, beside Pointman and linked to it.
 
 - **The setting:** Settings › Terminals › "Open terminals in": Pointman (the default, and the only
   choice on iPhone and iPad), or an app on this Mac: Ghostty, iTerm2, Terminal, WezTerm or kitty.
-- **Opening one outside.** The app opens the terminal as it does today (it signs the open and gets the
-  terminal's key), then starts `pointman attach <terminal>` in the chosen app (Ghostty:
-  `open -na Ghostty --args -e …`; iTerm2 and Terminal through AppleScript). The key reaches that
-  process once, through a private handoff (a 0600 file it deletes as it starts, or a pipe), and never
-  on a command line. `pointman attach` speaks the pane's `term` frames, so the node and core don't
-  change. On the Mac the session runs on, it attaches to the session directly, without core.
+- **Opening one outside** (pm-cli's design, 5179 [5194], [5198]): the app relays. The device's token
+  never leaves the app, and core and the node don't change.
+  1. The app opens the terminal as it does today and buffers what arrives. It makes a 0600 Unix
+     socket in a 0700 folder and runs `<absolute path>/pointman attach --socket <path>` in the chosen
+     terminal app.
+  2. It takes one connection only, checks the peer is the same user (`getpeereid`), deletes the
+     socket, and sends one line: `{"v":1,"terminal":"term_7","key":"<b64>","signed":true,"seq_up":0,
+     "cols":120,"rows":40}`.
+  3. Both sides then send NDJSON `term` and `term_ctl` frames exactly as on the stream, which the app
+     forwards unchanged; attach seals and opens them itself.
+  4. attach exits on `closed`; when its socket drops (or the app quits), the app sends `close`.
+  Attaching straight to a session on the same Mac, without core, is a later step. loupe added details
+  for the app's side in 5179 (attach speaks first with its pid and tty, which the app checks); the
+  CLI and app halves follow that thread.
 - **Linked.** The pane keeps its place in the layout as a placeholder ("In Ghostty ↗") that brings
   that window forward. `pointman attach` reports `opened`, `closed` and `resize` as the pane would, so
   the app knows it's open, and closing either side closes both. The app never switches an outside
@@ -246,6 +280,20 @@ terminal app they already use, beside Pointman and linked to it.
   it has been announced for macOS and iOS. It brings Ghostty's correctness and speed, and the same core
   in any other client, since a Rust desktop app links the C API. Plan: keep SwiftTerm until that Swift
   package ships, then swap the engine behind the terminal pane. The frames and the sealing don't change.
+
+## In the CLI
+
+James, 5179 [5202]–[5213]: the CLI is one more client, drawing each format in text, and extensions
+don't change.
+
+- `pointman open github https://github.com/…/pull/42` opens github's pane (its only one, or its
+  first); `pointman open github:board ALA` names one; `pointman open <url>` finds the extension by its
+  `[[links]]`, as the apps' link pills do.
+- blocks draw as text (headings, tables, lists, coloured diffs and code, charts as bars), live as
+  patches arrive, with buttons and rows as keys; a board as a text kanban whose arrow keys send `move`;
+  a terminal is `pointman attach`; a page opens in the browser.
+- `pointman panes` (list, close) and `pointman layout` (show, apply a file), for scripts and agents in a
+  shell.
 
 ## Kept when the node is away
 
@@ -277,7 +325,7 @@ JSON-RPC over the extension's stdio (`extensions/host`), as its commands are:
 | Method | From | Params | Answer |
 |---|---|---|---|
 | `pane.open` | node | `{pane, open, target, context, viewer}` | `{format, title, blocks}` (or `board`, or `{format: "page", path}`) |
-| `pane.input` | node | `{pane, event}` | nothing; the extension answers by updating the pane |
+| `pane.input` | node | `{pane, seq, event}` | `{}` when it applied, and its patch follows; an error when it didn't, which the node sends the apps as `refused {input: seq, reason}` (the error's message, cut to 200 characters) |
 | `pane.context` | node | `{pane, context}` | nothing |
 | `pane.close` | node | `{pane, reason}` | nothing |
 | `pane.set` / `pane.patch` / `pane.title` | extension (notification) | `{pane, blocks \| board}` / `{pane, patch}` / `{pane, title}` | — |
@@ -330,6 +378,7 @@ JSON-RPC over the extension's stdio (`extensions/host`), as its commands are:
 | P8 | Apps: follow `layout.updated` (open, move, close, "opened by", Undo, the iPhone badge) and the off switch | loupe | 1 day |
 | P9 | Your own terminal: `pointman attach` (the key handoff, attaching locally) and the app's setting and launchers for Ghostty, iTerm2, Terminal, WezTerm and kitty | pm-cli (CLI), loupe (app) | 1½ days |
 | P10 | libghostty: swap SwiftTerm for libghostty-vt and its Swift renderer once that package ships | loupe | 1 day, later |
+| P11 | The CLI's panes: `pointman open`, `pointman panes`, `pointman layout`, each format drawn in the terminal (MB-348) | pm-cli | 1 day |
 
 ## Decided in review (James's comments on the space, 8 Oct)
 

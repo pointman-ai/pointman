@@ -605,7 +605,8 @@ class EventOut(BaseModel):
                                   "changed or finished) | agent.updated (an agent's settings) | job.updated (a job "
                                   "for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or "
                                   "gone) | permission.updated (a permission card approved, added, failed or "
-                                  "declined)")
+                                  "declined) | layout.updated (yours: your panes' layout, saved from another device "
+                                  "or by an agent of yours)")
     at: str
     workspace: str
     channel: str | None = None
@@ -628,6 +629,7 @@ class EventOut(BaseModel):
                                                             "in `post`)")
     counts: "EventCounts | None" = Field(None, description="thread.created, post.created, post.deleted, thread.read: "
                                                            "your badges after it, so the apps needn't ask")
+    layout: "LayoutOut | None" = Field(None, description="layout.updated (yours): your layout as it is now")
 
 
 class EventCounts(BaseModel):
@@ -1438,6 +1440,60 @@ class HealthJobOut(BaseModel):
     machine: str
     part: str | None
     action: str
+
+class NewPane(BaseModel):
+    """Open an extension's pane (docs/dev/panes.md): what it is, and what the person is looking at."""
+    extension: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$", examples=["github"])
+    open: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$", examples=["view"],
+                      description="which of the extension's [[panes]]")
+    target: dict = Field(default_factory=dict, examples=[{"url": "https://github.com/pointman-ai/pointman/pull/42"}],
+                         description="what to show, as the extension takes it (at most 4 KiB)")
+    machine: str | None = Field(None, max_length=64, description="default: a machine whose node runs the extension")
+    context: dict | None = Field(None, description="what the person is looking at, ids only: thread, item, agent, "
+                                                   "post, file")
+
+
+class PaneSnapshot(BaseModel):
+    """What a blocks or board pane last showed, kept by core: drawn at once while the node sends the live
+    content, and shown, greyed, while its node is away."""
+    format: str
+    title: str | None = None
+    as_of: str
+    blocks: dict | None = None
+    board: dict | None = None
+
+
+class PaneOut(BaseModel):
+    """A pane: its frames go on the stream as `pane` and `pane_ctl` with this id (docs/dev/panes.md).
+    `away`: no node runs its extension now, so there's no id, only what it last showed."""
+    id: str | None = Field(None, examples=["pane_12"])
+    extension: str
+    open: str
+    machine: str | None = None
+    state: Literal["opening", "open", "away", "closed"]
+    format: str | None = Field(None, description="blocks | board | page, once the node has said")
+    title: str | None = None
+    opened_by: str | None = Field(None, description="the agent that opened it for you (its handle)")
+    opened_at: str | None = None
+    closed_at: str | None = None
+    close_reason: str | None = None
+    snapshot: PaneSnapshot | None = None
+
+
+class LayoutIn(BaseModel):
+    version: int = Field(ge=0, description="the version you read (0 when there was none): a newer one is a 409")
+    windows: list[dict] = Field(description="windows, each `{tabs: [{title, root}], tab}` (`tab`: the one in front); "
+                                            "a root is splits (`split`: h | v, `ratio`, `children`) and panes "
+                                            "(`pane`: how to open it, never its id). A pane's address is w1:t2:p3")
+
+
+class LayoutOut(BaseModel):
+    """A person's layout in a workspace: the same on each of their devices (docs/dev/panes.md)."""
+    version: int = Field(description="0: none saved yet")
+    windows: list[dict] | None = None
+    updated_at: str | None = None
+    updated_by: str | None = Field(None, description="who saved it last (a handle: you, or an agent of yours)")
+
 
 EventOut.model_rebuild()
 EventPage.model_rebuild()

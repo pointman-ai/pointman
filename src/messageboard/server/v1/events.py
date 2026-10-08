@@ -115,6 +115,14 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) 
     counted = {r["id"]: r["channel_id"] or channel_of(c, r["subject"]) for r in rows if r["kind"] in COUNTED}
     badges = board.channel_counts(c, member_id, [ch for ch in set(counted.values()) if ch])
     inbox = board.inbox_count(c, member_id) if counted else 0
+    layouts = {}        # the reader's own layout in each workspace a layout.updated is for (only theirs reach them)
+    spaces = list({r["workspace_id"] for r in rows if r["kind"] == "layout.updated"})
+    if spaces:
+        from .panes import layout_out
+
+        layouts = {r["workspace_id"]: layout_out(c, r) for r in c.execute(
+            f"SELECT * FROM layouts WHERE member_id = ? AND workspace_id IN ({','.join('?' * len(spaces))})",
+            (member_id, *spaces))}
     out = []
     for r in rows:
         post = posts.get(r["subject"]) if r["kind"] in POSTS else None
@@ -136,7 +144,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) 
                             thread=encode("thread", thread), post=post,
                             post_id=None if r["kind"] in ("thread.read", "thread.present", "thread.status",
                                                           "run.updated", "agent.updated", "job.updated",
-                                                          "work.updated") or r["kind"].startswith("item.")
+                                                          "work.updated", "layout.updated")
+                            or r["kind"].startswith("item.")
                             else encode("post", r["subject"]),
                             run=run, agent=agents.get(r["subject"]) if r["kind"] == "agent.updated" else None,
                             job=jobs.get(r["subject"]) if r["kind"] == "job.updated" else None,
@@ -151,7 +160,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) 
                             permission=post.permission if post is not None and r["kind"] == "permission.updated"
                             else None,
                             read_through=encode("post", reads.get(r["subject"])) if r["kind"] == "thread.read"
-                            else None, counts=counts))
+                            else None, counts=counts,
+                            layout=layouts.get(r["workspace_id"]) if r["kind"] == "layout.updated" else None))
     return out
 
 

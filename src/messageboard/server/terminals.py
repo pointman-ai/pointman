@@ -34,8 +34,8 @@ log = logging.getLogger("messageboard.terminals")
 
 OPEN_KIND = "terminal.open"
 ANSWER_KIND = "session.answer"
-CORE_KINDS = ("terminal.", "session.", "permission.")   # core's own commands: never asked for as jobs
-                                                        # (owners only: here, and permissions.py)
+CORE_KINDS = ("terminal.", "session.", "permission.", "pane.")   # core's own commands: never asked for as jobs
+                                                        # (owners only: here, permissions.py; panes.py's)
 KINDS = ("permission", "question")
 TERMINAL_KINDS = ("session", "shell")
 SEALED_KEY_BYTES = 32 + 12 + 32 + 16      # the vault's v1 seal of a 32-byte key: ephemeral key, nonce, key, tag

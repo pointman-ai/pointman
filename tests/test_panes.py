@@ -1,0 +1,353 @@
+"""Panes (panes.py, docs/dev/panes.md; core's part MB-339): a person opens an extension's pane, core sends
+its node `pane.open`, then relays `pane` and `pane_ctl` frames by id between that node and every one of the
+person's apps, keeps what a blocks or board pane last showed, and keeps each person's layout."""
+
+import json
+import re
+from contextlib import contextmanager
+
+import pytest
+from fastapi.testclient import TestClient
+
+from messageboard.server import db, panes
+from messageboard.server.app import create_app
+from tests.test_server import make_token
+from tests.test_terminals import eventually, next_of, rows
+
+GITHUB = {"id": "github", "version": "0.1.0", "state": "running"}
+NODE = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
+        "kinds": ["pane.open"], "extensions": [GITHUB]}
+APP = {"t": "hello", "protocol": 1, "kind": "app", "app": "iPhone", "version": "2.0"}
+PR = {"url": "https://github.com/pointman-ai/pointman/pull/42"}
+BODY = {"extension": "github", "open": "view", "target": PR, "context": {"thread": "thr_4815", "item": "MB-339",
+                                                                          "secret": "dropped"}}
+BLOCKS = {"type": "stack", "id": "root", "children": [
+    {"type": "heading", "id": "h", "text": "PR 42"},
+    {"type": "stat", "id": "state", "label": "State", "value": "Open"},
+    {"type": "timeline", "id": "talk", "events": []}]}
+
+
+@pytest.fixture
+def core(tmp_path, monkeypatch):
+    monkeypatch.setenv("MB_STORAGE", "local")
+    monkeypatch.setenv("MB_STREAM", "1")
+    with TestClient(create_app(tmp_path)) as c:
+        yield {"c": c, "mac": make_token(tmp_path, "mac", "agent"), "james": make_token(tmp_path, "james", "admin"),
+               "editor": make_token(tmp_path, "editor", "member", "human"),
+               "scene": make_token(tmp_path, "scene", "member", "agent"), "data": tmp_path}
+
+
+@contextmanager
+def stream(c, headers, hello):
+    with c.websocket_connect("/v1/stream", headers=headers) as ws:
+        ws.send_json(hello)
+        assert ws.receive_json()["t"] == "welcome"
+        yield ws
+
+
+def opened(core, node, app, body=BODY):
+    """A pane opened, taken by the node, and filled: its id."""
+    r = core["c"].post("/v1/workspaces/ws_1/panes", headers=core["james"], json=body)
+    assert r.status_code == 201, r.text
+    pid = r.json()["id"]
+    assert next_of(node, "command")["params"]["pane"] == pid
+    node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "blocks", "title": "PR 42"})
+    assert next_of(app, "pane_ctl")["op"] == "opened"
+    node.send_json({"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": BLOCKS})
+    assert next_of(app, "pane")["op"] == "set"
+    return pid
+
+
+def test_a_pane_is_opened_filled_and_used_through_core(core):
+    c, james = core["c"], core["james"]
+    assert c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY).status_code == 409   # no node runs it
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app, stream(c, james, APP) as ipad, \
+            stream(c, core["editor"], APP) as stranger:
+        assert c.post("/v1/workspaces/ws_1/panes", headers=core["scene"], json=BODY).status_code == 403  # agents: MB-344
+        assert c.post("/v1/workspaces/ws_1/panes", headers=james,
+                      json={**BODY, "extension": "linear"}).status_code == 409             # one no node runs
+        r = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY)
+        assert r.status_code == 201, r.text
+        out = r.json()
+        pid = out["id"]
+        assert pid.startswith("pane_") and out["state"] == "opening" and out["machine"] == "studio"
+        assert out["snapshot"] is None
+        cmd = next_of(node, "command")
+        assert cmd["kind"] == "pane.open" and cmd["machine"] == "studio"
+        assert cmd["params"] == {"pane": pid, "extension": "github", "open": "view", "target": PR,
+                                 "context": {"thread": "thr_4815", "item": "MB-339"}, "viewer": {"person": "james"}}
+
+        node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "blocks", "title": "PR 42", "x": 1})
+        want = {"t": "pane_ctl", "id": pid, "op": "opened", "format": "blocks", "title": "PR 42"}
+        assert next_of(app, "pane_ctl") == want and next_of(ipad, "pane_ctl") == want      # each of his apps
+        node.send_json({"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": BLOCKS})
+        assert next_of(app, "pane")["blocks"] == BLOCKS
+
+        # an input from any of his apps reaches the node; nobody else's does
+        tap = {"t": "pane", "id": pid, "seq": 0, "op": "input", "event": {"kind": "tap", "block": "approve"}}
+        stranger.send_json(tap)
+        node.send_json({"t": "pane_ctl", "id": "pane_999", "op": "title", "title": "not its"})   # not held: dropped
+        ipad.send_json(tap)
+        assert next_of(node, "pane") == tap
+        ipad.send_json(tap)                                        # the same seq again: dropped
+        app.send_json({"t": "pane", "id": pid, "seq": 1, "op": "set", "blocks": BLOCKS})   # not an app's op
+        app.send_json({**tap, "seq": 2, "event": {"kind": "tap", "block": "merge"}})
+        assert next_of(node, "pane")["seq"] == 2                   # the replay and the app's set never arrived
+        patch = [{"op": "replace", "path": "/b/state/value", "value": "Approved"},
+                 {"op": "add", "path": "/b/talk/events/-", "value": {"who": "james", "kind": "approved"}}]
+        node.send_json({"t": "pane", "id": pid, "seq": 1, "op": "patch", "patch": patch})
+        assert next_of(app, "pane") == {"t": "pane", "id": pid, "seq": 1, "op": "patch", "patch": patch}
+        node.send_json({"t": "pane", "id": pid, "seq": 2, "op": "refused", "input": 2, "reason": "x" * 500})
+        refused = next_of(app, "pane")
+        assert refused["op"] == "refused" and refused["input"] == 2 and len(refused["reason"]) == 200
+        app.send_json({"t": "pane_ctl", "id": pid, "op": "context", "context": {"item": "MB-340", "token": "no"}})
+        assert next_of(node, "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "context", "context": {"item": "MB-340"}}
+        ipad.send_json({"t": "pane_ctl", "id": pid, "op": "resend"})     # a patch didn't apply there: all of it again
+        assert next_of(node, "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "resend"}
+
+        listed = c.get("/v1/workspaces/ws_1/panes", headers=james).json()
+        assert [(p["id"], p["state"], p["format"], p["title"]) for p in listed] == [(pid, "open", "blocks", "PR 42")]
+        assert c.get("/v1/workspaces/ws_1/panes", headers=core["editor"]).json() == []
+        assert c.get(f"/v1/workspaces/ws_1/panes/{pid}", headers=core["editor"]).status_code == 404
+
+        app.send_json({"t": "pane_ctl", "id": pid, "op": "close", "reason": "done"})
+        assert next_of(node, "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "close", "reason": "done"}
+        assert next_of(ipad, "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "closed", "reason": "done"}
+    eventually(lambda: rows(core, "SELECT 1 FROM audit WHERE action = 'pane.closed'"))
+    audit = {r["action"]: json.loads(r["detail"]) for r in rows(core, "SELECT action, detail FROM audit "
+                                                                      "WHERE action LIKE 'pane.%'")}
+    assert audit["pane.opened"] == {"machine": "studio", "extension": "github", "pane": "view"}
+    assert audit["pane.closed"]["reason"] == "done"                                   # never its content
+    [req] = rows(core, "SELECT status FROM requests WHERE kind = 'pane.open'")
+    [row] = rows(core, "SELECT * FROM panes")
+    assert req["status"] == "done" and row["close_reason"] == "done" and row["format"] == "blocks"
+    # what it last showed is kept, its patches applied
+    eventually(lambda: rows(core, "SELECT content FROM pane_snapshots"))
+    [snap] = rows(core, "SELECT content FROM pane_snapshots")
+    kept = json.loads(snap["content"])["blocks"]
+    assert kept["children"][1]["value"] == "Approved" and kept["children"][2]["events"] == [
+        {"who": "james", "kind": "approved"}]
+
+
+def test_a_pane_draws_its_last_content_at_once_and_while_its_node_is_away(core):
+    c, james = core["c"], core["james"]
+    with stream(c, james, APP) as app:
+        with stream(c, core["mac"], NODE) as node:
+            pid = opened(core, node, app)
+            node.send_json({"t": "pane", "id": pid, "seq": 1, "op": "patch",
+                            "patch": [{"op": "replace", "path": "/b/state/value", "value": "Merged"}]})
+            next_of(app, "pane")
+        closed = next_of(app, "pane_ctl")                    # the node left: closed, as of when it last showed
+        assert closed["op"] == "closed" and closed["reason"] == "node_gone" and closed["as_of"].endswith("Z")
+    eventually(lambda: rows(core, "SELECT close_reason FROM panes") == [{"close_reason": "node_gone"}])
+
+    def merged():
+        r = rows(core, "SELECT content FROM pane_snapshots")
+        return r and json.loads(r[0]["content"])["blocks"]["children"][1]["value"] == "Merged"
+    eventually(merged)
+    # the iPad, opened with the Mac asleep: away, with what it last showed, and no id
+    away = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY)
+    assert away.status_code == 201
+    out = away.json()
+    assert out["state"] == "away" and out["id"] is None and out["snapshot"]["format"] == "blocks"
+    assert out["snapshot"]["blocks"]["children"][1]["value"] == "Merged" and out["snapshot"]["as_of"]
+    # the node back: a fresh pane, drawn at once from the snapshot while the node sends the live content
+    with stream(c, core["mac"], NODE) as node:
+        again = c.post("/v1/workspaces/ws_1/panes", headers=james, json={**BODY, "context": None}).json()
+        assert again["state"] == "opening" and again["snapshot"]["blocks"]["children"][1]["value"] == "Merged"
+        assert next_of(node, "command")["params"]["pane"] == again["id"]
+    # another target is another view, with nothing kept for it yet
+    other = c.post("/v1/workspaces/ws_1/panes", headers=james, json={**BODY, "target": {"url": PR["url"] + "0"}})
+    assert other.status_code == 409
+
+
+def test_a_page_says_which_file_to_load(core):
+    c, james = core["c"], core["james"]
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
+        pid = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY).json()["id"]
+        next_of(node, "command")
+        for bad in ("../../etc/passwd", "a/../../b", "/abs", "", None):
+            node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "page", "title": "x", "path": bad})
+        node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "page", "title": "Space",
+                        "path": "dist/index.html"})
+        assert next_of(app, "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "opened", "format": "page",
+                                            "title": "Space", "path": "dist/index.html"}
+
+
+def test_frames_that_dont_check_are_dropped(core):
+    c, james = core["c"], core["james"]
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
+        pid = opened(core, node, app)
+        for bad in ({"t": "pane", "id": pid, "seq": 1, "op": "set"},                           # no content
+                    {"t": "pane", "id": pid, "seq": 1, "op": "set", "blocks": "x"},
+                    {"t": "pane", "id": pid, "seq": 1, "op": "patch", "patch": [{"op": "move", "path": "/b/h"}]},
+                    {"t": "pane", "id": pid, "seq": 1, "op": "patch", "patch": [{"op": "replace", "path": "b"}]},
+                    {"t": "pane", "id": pid, "seq": 1, "op": "input", "event": {"kind": "tap"}},  # an app's op
+                    {"t": "pane", "id": pid, "seq": -1, "op": "patch", "patch": []},
+                    {"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": BLOCKS},          # an old seq
+                    {"t": "pane_ctl", "id": pid, "op": "opened", "format": "video"},
+                    {"t": "pane_ctl", "id": pid, "op": "context", "context": {}},               # an app's op
+                    {"t": "pane", "id": f"{pid}x", "seq": 5, "op": "set", "blocks": BLOCKS}):
+            node.send_json(bad)
+        node.send_json({"t": "pane_ctl", "id": pid, "op": "title", "title": "PR 42 · merged"})
+        assert next_of(app, "pane", "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "title", "title": "PR 42 · merged"}
+        app.send_json({"t": "pane", "id": pid, "seq": 0, "op": "input", "event": {"kind": "hover"}})   # not an input
+        app.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "blocks"})              # a node's op
+        app.send_json({"t": "pane", "id": pid, "seq": 0, "op": "input", "event": {"kind": "select", "value": "files"}})
+        assert next_of(node, "pane", "pane_ctl")["event"] == {"kind": "select", "value": "files"}
+        # content over the limit isn't passed on, nor kept
+        node.send_json({"t": "pane", "id": pid, "seq": 3, "op": "patch",
+                        "patch": [{"op": "replace", "path": "/b/nowhere/value", "value": 1}]})
+        assert next_of(app, "pane")["seq"] == 3               # the node checked it: passed on, the snapshot waits
+
+
+def test_a_patch_applies_by_block_and_by_item():
+    content = {"blocks": {"type": "stack", "id": "root", "children": [
+        {"type": "tabs", "id": "t", "tabs": [{"id": "files", "children": [{"type": "list", "id": "ls", "items": []}]}]}]}}
+    panes.apply_patch(content, [{"op": "add", "path": "/b/ls/items/-", "value": {"id": "a"}},
+                                {"op": "add", "path": "/b/ls/items/0", "value": {"id": "b"}},
+                                {"op": "replace", "path": "/b/t/selected", "value": "files"}])
+    tabs = content["blocks"]["children"][0]
+    assert tabs["selected"] == "files" and tabs["tabs"][0]["children"][0]["items"] == [{"id": "b"}, {"id": "a"}]
+    panes.apply_patch(content, [{"op": "remove", "path": "/b/ls/items/0"}])
+    assert tabs["tabs"][0]["children"][0]["items"] == [{"id": "a"}]
+    board = {"board": {"items": [{"id": "lin_9f2", "state": "Todo", "category": "todo"}]}}
+    panes.apply_patch(board, [{"op": "replace", "path": "/i/lin_9f2/state", "value": "In QA"},
+                              {"op": "add", "path": "/board/items/-", "value": {"id": "lin_a11"}}])
+    assert board["board"]["items"] == [{"id": "lin_9f2", "state": "In QA", "category": "todo"}, {"id": "lin_a11"}]
+    for bad in ("/b/missing/value", "/i/missing/state", "/b/ls"):
+        with pytest.raises((KeyError, IndexError, TypeError, ValueError)):
+            panes.apply_patch(content if bad.startswith("/b") else board, [{"op": "replace", "path": bad, "value": 1}])
+
+
+def windows(*roots, front=0):
+    """A layout of one window, a tab for each root."""
+    return [{"tabs": [{"title": f"Tab {i + 1}", "root": r} for i, r in enumerate(roots)], "tab": front}]
+
+
+def test_a_layout_is_one_per_person_with_a_version_and_an_event_for_their_apps(core):
+    c, james = core["c"], core["james"]
+    root = {"split": "h", "ratio": 0.6, "children": [
+        {"pane": {"kind": "thread", "thread": "thr_4815"}},
+        {"split": "v", "children": [{"pane": {"extension": "github", "open": "view", "target": {"item": "MB-339"}}},
+                                    {"pane": {"kind": "terminal", "terminal": {"kind": "session", "handle": "scene"}}}]}]}
+    layout = windows(root, {"pane": {"kind": "board"}}, front=1)
+    assert c.get("/v1/workspaces/ws_1/layout", headers=james).json() == {"version": 0, "windows": None,
+                                                                          "updated_at": None, "updated_by": None}
+    with stream(c, james, APP) as app, stream(c, core["editor"], APP) as stranger:
+        saved = c.put("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout})
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["version"] == 1 and saved.json()["windows"] == layout and saved.json()["updated_by"] == "james"
+        e = next_of(app, "event")
+        assert e["type"] == "layout.updated" and e["data"]["layout"]["version"] == 1
+        assert e["data"]["layout"]["windows"] == layout
+        # the iPad saved first: the iPhone's save, from version 0, is told what's there now
+        stale = c.put("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout})
+        assert stale.status_code == 409 and stale.json()["error"]["current"]["version"] == 1
+        assert c.put("/v1/workspaces/ws_1/layout", headers=james,
+                     json={"version": 1, "windows": layout}).json()["version"] == 2
+        stranger.send_json({"t": "call", "id": 1, "method": "GET", "path": "/v1/me"})
+        assert next_of(stranger, "reply", "event")["t"] == "reply"          # never his layout's events
+    assert c.get("/v1/workspaces/ws_1/layout", headers=core["editor"]).json()["version"] == 0
+    for bad in ({"pane": {"id": "pane_3"}},                                           # a pane's id, never
+                {"pane": {"kind": "browser"}},
+                {"split": "x", "children": [{"pane": {"kind": "thread"}}]},
+                {"split": "h", "ratio": 2, "children": [{"pane": {"kind": "thread"}}]},
+                {"split": "h", "children": [{"pane": {"kind": "board"}}] * 9},
+                {"other": 1}):
+        r = c.put("/v1/workspaces/ws_1/layout", headers=james, json={"version": 2, "windows": windows(bad)})
+        assert r.status_code == 400, bad
+    deep = {"pane": {"kind": "thread"}}
+    for _ in range(9):
+        deep = {"split": "h", "children": [deep]}
+    for bad in (windows(deep), [], windows(root) * 9, [{"tabs": [], "tab": 0}], windows(root, front=1),
+                [{"tabs": [{"title": "x" * 101, "root": root}]}], [{"tabs": [{"title": "no root"}]}]):
+        assert c.put("/v1/workspaces/ws_1/layout", headers=james,
+                     json={"version": 2, "windows": bad}).status_code == 400, bad
+
+
+def test_pane_jobs_are_cores_own(core):
+    c, james = core["c"], core["james"]
+    assert c.post("/api/requests", headers=james, json={"kind": "pane.open", "params": {}}).status_code in (400, 403)
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
+        opened(core, node, app)
+        assert all(not j["kind"].startswith("pane.") for j in c.get("/v1/workspaces/ws_1/jobs", headers=james).json()["items"])
+    assert not rows(core, "SELECT 1 FROM events WHERE kind = 'job.updated'")
+
+
+@pytest.fixture
+def fast(monkeypatch):
+    monkeypatch.setattr(panes, "SWEEP_SECONDS", 0.05)
+    monkeypatch.setattr(panes, "IDLE_SECONDS", 1.0)
+    monkeypatch.setattr(panes, "APP_GRACE_SECONDS", 0.2)
+
+
+def test_idle_panes_and_ones_whose_person_left_close(fast, core):
+    c, james = core["c"], core["james"]
+    with stream(c, core["mac"], NODE) as node:
+        with stream(c, james, APP) as app:
+            pid = opened(core, node, app)
+            assert next_of(node, "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "close", "reason": "idle"}
+            assert next_of(app, "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "closed", "reason": "idle"}
+            pid = opened(core, node, app)
+        assert next_of(node, "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "close", "reason": "app gone"}
+    eventually(lambda: [r["close_reason"] for r in rows(core, "SELECT close_reason FROM panes ORDER BY id")]
+               == ["idle", "app gone"])
+
+
+def test_panes_left_open_by_the_last_core_close_at_start(tmp_path, monkeypatch):
+    monkeypatch.setenv("MB_STORAGE", "local")
+    monkeypatch.setenv("MB_STREAM", "1")
+    with TestClient(create_app(tmp_path)) as c:
+        mac, james = make_token(tmp_path, "mac", "agent"), make_token(tmp_path, "james", "admin")
+        with stream(c, mac, NODE) as node:
+            r = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY)
+            next_of(node, "command")
+    cx = db.connect(tmp_path / "board.db")
+    try:
+        cx.execute("UPDATE panes SET closed_at = NULL, close_reason = NULL")   # as a core that died would leave it
+    finally:
+        cx.close()
+    with TestClient(create_app(tmp_path)):
+        eventually(lambda: rows({"data": tmp_path}, "SELECT close_reason FROM panes")
+                   == [{"close_reason": "core restarted"}])
+    assert r.status_code == 201
+
+
+def statements(r) -> int:
+    return int(re.search(r'desc="(\d+) statements"', r.headers["server-timing"])[1])
+
+
+def test_opening_a_pane_and_saving_a_layout_stay_quick(core):
+    """James, thread 5179 [5199]: pane management stays smooth and fast. Opening a pane and saving a
+    layout each run a few statements, whatever else there is."""
+    c, james = core["c"], core["james"]
+    layout = windows({"split": "h", "children": [{"pane": {"kind": "thread", "thread": "thr_1"}}]})
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP):
+        c.get("/v1/workspaces/ws_1/layout", headers=james)                    # the token's first call notes it
+        first = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY)
+        next_of(node, "command")
+        for _ in range(5):
+            r = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY)
+            next_of(node, "command")
+        assert statements(r) <= 12 and statements(r) <= statements(first) + 1
+        saved = c.put("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout})
+        assert statements(saved) <= 8
+        assert statements(c.get("/v1/workspaces/ws_1/layout", headers=james)) <= 5
+
+
+def test_a_manifest_declares_its_panes():
+    """patchbay, 5179 [5234]: `[[panes]]` passes `manifest check` (the manifest model forbids what it
+    doesn't know)."""
+    from messageboard.extensions.manifest import ManifestError, parse
+    from tests.test_extensions import MINIMAL, SERVICE
+
+    pane = '\n[[panes]]\nid = "view"\ntitle = "GitHub"\nformat = "blocks"\nopens = ["link", "item"]\n'
+    m = parse(MINIMAL + pane + pane.replace('"view"', '"board"').replace('"blocks"', '"board"'))
+    assert [(p.id, p.format, list(p.opens)) for p in m.panes] == [("view", "blocks", ["link", "item"]),
+                                                                  ("board", "board", ["link", "item"])]
+    for bad, why in ((MINIMAL + pane + pane, "panes id"), (SERVICE + pane, "need a process"),
+                     (MINIMAL + pane.replace('"blocks"', '"video"'), "format"),
+                     (MINIMAL + pane.replace('"view"', '"View Pane"'), "id")):
+        with pytest.raises(ManifestError, match=why):
+            parse(bad)

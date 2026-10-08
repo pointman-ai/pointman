@@ -19,10 +19,10 @@ from .conversations import actor, once
 from .models import JobOut, NewJob, Page
 
 router = APIRouter()
-HIDDEN = ("agent.", "secret_", "oauth_", "terminal.", "session.", "permission.")
+HIDDEN = ("agent.", "secret_", "oauth_", "terminal.", "session.", "permission.", "pane.")
 SHOWN = ("substr(kind, 1, 6) != 'agent.' AND substr(kind, 1, 7) != 'secret_' AND substr(kind, 1, 6) != 'oauth_' "
          "AND substr(kind, 1, 9) != 'terminal.' AND substr(kind, 1, 8) != 'session.' "
-         "AND substr(kind, 1, 11) != 'permission.'")
+         "AND substr(kind, 1, 11) != 'permission.' AND substr(kind, 1, 5) != 'pane.'")
 OPEN = ("queued", "running")
 
 

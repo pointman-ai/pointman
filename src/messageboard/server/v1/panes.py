@@ -1,0 +1,146 @@
+"""Panes and layouts on /v1 (panes.py, docs/dev/panes.md; MB-339): a person opens an extension's pane,
+which a node fills, and keeps one layout per workspace across their devices. A pane's frames go on the
+stream (stream.py), never here. Agents drive a person's panes through their own tools (MB-344)."""
+
+from __future__ import annotations
+
+import sqlite3
+
+from fastapi import APIRouter, Depends, Request, Response
+
+from .. import panes
+from .. import db as core_db
+from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, person, workspace
+from .models import LayoutIn, LayoutOut, NewPane, PaneOut, PaneSnapshot
+
+router = APIRouter()
+
+
+def refused(e: panes.Refused) -> ApiError:
+    return ApiError(e.status, e.code, e.message)
+
+
+def snapshot_out(snap: dict | None) -> PaneSnapshot | None:
+    if snap is None:
+        return None
+    content = snap["content"] or {}
+    return PaneSnapshot(format=snap["format"], title=snap["title"], as_of=iso(snap["as_of"]),
+                        blocks=content.get("blocks"), board=content.get("board"))
+
+
+def pane_out(r, live: panes.Live | None, snap: dict | None = None, opened_by: str | None = None) -> PaneOut:
+    if r["closed_at"] is not None:
+        state = "closed"
+    else:
+        state = "open" if live is not None and live.format else "opening"
+    return PaneOut(id=encode("pane", r["id"]), extension=r["extension"], open=r["pane"], machine=r["machine"],
+                   state=state, format=(live.format if live else None) or r["format"],
+                   title=(live.title if live else None) or r["title"], opened_by=opened_by,
+                   opened_at=iso(r["opened_at"]), closed_at=iso(r["closed_at"]), close_reason=r["close_reason"],
+                   snapshot=snapshot_out(snap))
+
+
+def mine(c: sqlite3.Connection, w: Workspace, p, pane: str):
+    row = c.execute("SELECT * FROM panes WHERE id = ? AND workspace_id = ? AND member_id = ?",
+                    (decode("pane", pane), w.id, p.member_id)).fetchone()
+    if row is None:
+        raise not_found("pane")
+    return row
+
+
+@router.post("/workspaces/{ws}/panes", response_model=PaneOut, status_code=201, tags=["panes"])
+def open_pane(body: NewPane, request: Request, w: Workspace = Depends(workspace), p=Depends(person),
+              c: sqlite3.Connection = Depends(conn)):
+    """Open an extension's pane on a machine whose node runs it. Its frames then go on the stream with the
+    id this answers. `snapshot` is what it last showed you, so the app draws it at once while the node
+    sends the live content. With no node running the extension now: `away`, with that snapshot and no id
+    (409 when there's none either)."""
+    streams = request.app.state.ctx.streams
+    try:
+        target, context = panes.checked_target(body.target), panes.clean_context(body.context)
+    except panes.Refused as e:
+        raise refused(e) from None
+    snap = panes.snapshot(c, p.member_id, panes.key_of(body.extension, body.open, target))
+    machine = panes.pick_machine(streams, w.id, body.extension, body.machine)
+    if machine is None:
+        if snap is None:
+            where = f"{body.machine}'s node doesn't" if body.machine else "no node on the stream"
+            raise ApiError(409, "conflict", f"{where} run {body.extension} with panes now")
+        return PaneOut(extension=body.extension, open=body.open, machine=body.machine, state="away",
+                       format=snap["format"], title=snap["title"], snapshot=snapshot_out(snap))
+    try:
+        pid, rid, at = panes.open_pane(c, p=p, workspace_id=w.id, machine=machine, extension=body.extension,
+                                       pane=body.open, target=target, context=context)
+    except panes.Refused as e:
+        raise refused(e) from None
+    streams.panes.add(pid, p.member_id, machine, rid, panes.key_of(body.extension, body.open, target))
+    return PaneOut(id=encode("pane", pid), extension=body.extension, open=body.open, machine=machine, state="opening",
+                   format=snap["format"] if snap else None, title=snap["title"] if snap else None,
+                   opened_at=iso(at), snapshot=snapshot_out(snap))
+
+
+@router.get("/workspaces/{ws}/panes", response_model=list[PaneOut], tags=["panes"])
+def list_panes(request: Request, w: Workspace = Depends(workspace), p=Depends(person),
+               c: sqlite3.Connection = Depends(conn)):
+    """Your panes open now, oldest first."""
+    live = request.app.state.ctx.streams.panes.live
+    rows = c.execute("""SELECT * FROM panes WHERE workspace_id = ? AND member_id = ? AND closed_at IS NULL
+                        ORDER BY id""", (w.id, p.member_id)).fetchall()
+    return [pane_out(r, live.get(r["id"])) for r in rows]
+
+
+@router.get("/workspaces/{ws}/panes/{pane}", response_model=PaneOut, tags=["panes"])
+def get_pane(pane: str, request: Request, w: Workspace = Depends(workspace), p=Depends(person),
+             c: sqlite3.Connection = Depends(conn)):
+    """One of your panes, with what it last showed."""
+    row = mine(c, w, p, pane)
+    return pane_out(row, request.app.state.ctx.streams.panes.live.get(row["id"]),
+                    panes.snapshot(c, p.member_id, row["key"]))
+
+
+@router.delete("/workspaces/{ws}/panes/{pane}", status_code=204, tags=["panes"])
+async def close_pane(pane: str, request: Request, w: Workspace = Depends(workspace), p=Depends(person),
+                     c: sqlite3.Connection = Depends(conn)):
+    """Close one of your panes: its node and your apps are told (the same as `pane_ctl close` on the
+    stream)."""
+    import asyncio
+
+    row = await asyncio.to_thread(mine, c, w, p, pane)
+    relay = request.app.state.ctx.streams.panes
+    live = relay.live.get(row["id"])
+    if live is not None:
+        ctl = {"t": "pane_ctl", "id": f"pane_{row['id']}", "op": "close", "reason": "closed"}
+        await relay.close(live, "closed", node=ctl, apps={**ctl, "op": "closed"})
+    elif row["closed_at"] is None:
+        await asyncio.to_thread(panes.record_close, c, row["id"], "closed")
+    return Response(status_code=204)
+
+
+def layout_out(c: sqlite3.Connection, row) -> LayoutOut:
+    if row is None:
+        return LayoutOut(version=0)
+    by = c.execute("SELECT handle FROM members WHERE id = ?", (row["updated_by"],)).fetchone() if row["updated_by"] else None
+    return LayoutOut(version=row["version"], windows=(core_db.loads(row["layout"], None) or {}).get("windows"),
+                     updated_at=iso(row["updated_at"]), updated_by=by["handle"] if by else None)
+
+
+@router.get("/workspaces/{ws}/layout", response_model=LayoutOut, tags=["panes"])
+def get_layout(w: Workspace = Depends(workspace), p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+    """Your layout in this workspace: which panes, where. The same on each of your devices."""
+    return layout_out(c, panes.layout(c, p.member_id, w.id))
+
+
+@router.put("/workspaces/{ws}/layout", response_model=LayoutOut, tags=["panes"])
+def put_layout(body: LayoutIn, w: Workspace = Depends(workspace), p=Depends(person),
+               c: sqlite3.Connection = Depends(conn)):
+    """Save your layout, with the version you read (0 for none): 409 with the newer one when another of
+    your devices (or an agent of yours) saved since. Your other apps get `layout.updated`."""
+    try:
+        version, at = panes.save_layout(c, member_id=p.member_id, workspace_id=w.id, version=body.version,
+                                        layout={"windows": body.windows}, by=p.member_id)
+    except panes.Refused as e:
+        if e.status == 409:
+            current = layout_out(c, panes.layout(c, p.member_id, w.id)).model_dump()
+            raise ApiError(409, "conflict", e.message, more={"current": current}) from None
+        raise refused(e) from None
+    return LayoutOut(version=version, windows=body.windows, updated_at=iso(at), updated_by=p.handle)

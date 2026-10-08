@@ -169,6 +169,16 @@ class Panel(_Strict):
                                                         "when it's older than a few minutes)")
 
 
+class Pane(_Strict):
+    """A pane it fills (docs/dev/panes.md; MB-338): the apps draw its format natively and register
+    nothing, so it works on every app. `opens`: what can open it (a link its [[links]] match, a project
+    item, a /command)."""
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
+    title: str = Field(min_length=1, max_length=60)
+    format: Literal["blocks", "board", "page"]
+    opens: list[Literal["link", "item", "command"]] = []
+
+
 class Tool(_Strict):
     name: str = Field(pattern=r"^[a-z][a-z0-9_]{1,63}$", description="<extension id>_<what it does>")
     command: str = Field(description="the command kind a call makes a request of")
@@ -315,6 +325,7 @@ class Manifest(_Strict):
     sessions: Sessions | None = None
     credentials: list[Credential] = []
     panels: list[Panel] = []
+    panes: list[Pane] = []
 
     @property
     def service(self) -> bool:
@@ -342,9 +353,10 @@ class Manifest(_Strict):
     def _names(self) -> Manifest:
         ext = self.extension.id
         if self.run is None and (self.commands or self.tools or self.events or self.mcp or self.sessions
-                                 or self.credentials or self.panels):
-            raise ValueError("commands, tools, events, an MCP server, sessions, credentials and panels need a process: "
-                             "add [run]")
+                                 or self.credentials or self.panels or self.panes):
+            raise ValueError("commands, tools, events, an MCP server, sessions, credentials, panels and panes need a "
+                             "process: add [run]")
+        _unique([p.id for p in self.panes], "panes id")
         _unique([c.id for c in self.credentials], "credentials id")
         for c in self.credentials:
             if not c.item.startswith(f"{ext}."):
