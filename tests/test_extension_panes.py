@@ -296,6 +296,12 @@ def test_pointers_escape_and_patches_go_through_ids():
     assert apply_patch(blocks, [{"op": "remove", "path": "/b/x"}]) == blocks[:1]
     board = {"items": [{"id": "i1", "state": "Todo"}]}
     assert apply_patch(board, [{"op": "replace", "path": "/i/i1/state", "value": "Done"}])["items"][0]["state"] == "Done"
+    # plain pointers from the top of the content, as a set sends it: {"blocks": […]} or {"board": {…}}
+    grown = apply_patch(board, [{"op": "add", "path": "/board/items/-", "value": {"id": "i2", "state": "Todo"}}])
+    assert [it["id"] for it in grown["items"]] == ["i1", "i2"]
+    assert apply_patch(blocks, [{"op": "add", "path": "/blocks/-", "value": {"type": "text", "id": "y"}}])[2]["id"] == "y"
+    with pytest.raises(PatchError, match="start /b/<block id>"):
+        apply_patch(blocks, [{"op": "add", "path": "/board/items/-", "value": {}}])
     for bad, why in [({"op": "replace", "path": "/0/markdown", "value": 1}, "start /b/<block id>"),
                      ({"op": "replace", "path": "/b/nope/x", "value": 1}, "no block 'nope'"),
                      ({"op": "add", "path": "/b/a~1b/items/5", "value": 1}, "past the end"),

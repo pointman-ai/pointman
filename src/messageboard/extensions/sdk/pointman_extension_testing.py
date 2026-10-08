@@ -101,10 +101,21 @@ def _find_block(blocks: list, bid: str) -> tuple[list, int] | None:
 
 
 def _locate(content: list | dict, path: str) -> tuple[Any, str | int]:
-    """A patch path's parent and its last key. Paths go through ids: /b/<block>/… or /i/<item>/…"""
+    """A patch path's parent and its last key. Paths go through ids, /b/<block>/… or /i/<item>/…, or
+    are plain pointers from the top of the content as a set sends it: /blocks/… or /board/…"""
     tokens = [_unescape(t) for t in path.split("/")[1:]] if path.startswith("/") else []
+    top = "blocks" if isinstance(content, list) else "board"
+    if len(tokens) >= 2 and tokens[0] == top:
+        parent, key = content, tokens[1]
+        for token in tokens[2:]:
+            parent, key = _child(parent, key, path), token
+        if isinstance(parent, list) and key != "-":
+            if not str(key).isdigit():
+                raise PatchError(f"{path!r}: {key!r} isn't an index")
+            key = int(key)
+        return parent, key
     if len(tokens) < 2 or tokens[0] not in ("b", "i"):
-        raise PatchError(f"{path!r}: a pane's patch paths start /b/<block id> or /i/<item id>")
+        raise PatchError(f"{path!r}: a pane's patch paths start /b/<block id> or /i/<item id>, or /{top}/ from the top")
     if tokens[0] == "b":
         found = _find_block(content, tokens[1]) if isinstance(content, list) else None
     else:
