@@ -116,7 +116,7 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | | `params` | yes | JSON Schema for the parameters |
 | | `lane` | no | Commands in the same lane run one at a time on a node (Resolve's API is single-threaded; one GPU render at a time). No lane: as many as come |
 | | `cancellable`, `resumable` | no | `resumable`: the command saves checkpoints and continues after a node restart (hours-long renders) |
-| | `ready_when` | no | A field of the extension's status (`connected`): core routes the command only to nodes where it's true, and holds it otherwise ("waiting for Resolve") |
+| | `ready_when` | no | A field of the extension's status event (`<id>.status`, Resolve's `connected`): the node offers the command only while it's true, so core holds it otherwise. A job that arrives just as it turns false waits on the node ("waiting for DaVinci Resolve: …") for up to 30 minutes, then runs |
 | | `outputs` | no | The output kinds it may produce (below) |
 | | `slash`, `summary` | no | Its own slash command, `/<id> <slash>`, and what it does for the "/" menu: see [Slash commands and blocks](#slash-commands-and-blocks). `form`: the id of a `credentials` form its slash command opens in the apps (rota's `/rota add`); an `add` verb beside `credentials` must name one |
 | `tools[]` | `name`, `command`, `description` | yes | An agent tool that makes a request of `command`. Its input schema is the command's `params` |

@@ -209,6 +209,12 @@ impl Host {
         self.inner.lock().unwrap().error.clone()
     }
 
+    /// Whether its latest status (event `<id>.status`) says `field` is true: a command's `ready_when`.
+    pub fn says(&self, field: &str) -> bool {
+        let i = self.inner.lock().unwrap();
+        i.events.get(&format!("{}.status", self.id)).and_then(|s| s.get(field)).and_then(Value::as_bool) == Some(true)
+    }
+
     /// What the node reports for it, in its heartbeat and under the machine in the apps.
     pub fn status(&self) -> Value {
         let i = self.inner.lock().unwrap();

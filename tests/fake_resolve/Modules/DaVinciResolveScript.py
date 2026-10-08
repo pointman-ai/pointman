@@ -1,7 +1,9 @@
 """A stand-in for Resolve's scripting module, enough for the Resolve extension's tests: one project
-with two timelines, renders that take a few polls, stills and markers."""
+with two timelines, renders that take a few polls, stills and markers. With FAKE_RESOLVE_VIDEO set,
+a render is a real second of video (ffmpeg's test pattern), for tests that publish it."""
 
 import os
+import subprocess
 from pathlib import Path
 
 PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
@@ -80,7 +82,12 @@ class Project:
         self.polls = int(os.environ.get("FAKE_RESOLVE_RENDER_POLLS", "2"))
         self.stopped = False
         out = Path(self.settings["TargetDir"]) / f"{self.settings['CustomName']}.mp4"
-        out.write_bytes(b"\x00\x00\x00\x18ftypmp42fake")
+        if os.environ.get("FAKE_RESOLVE_VIDEO"):
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=25",
+                            "-t", "1", "-pix_fmt", "yuv420p", str(out)], check=True, stdin=subprocess.DEVNULL,
+                           capture_output=True)
+        else:
+            out.write_bytes(b"\x00\x00\x00\x18ftypmp42fake")
         return True
 
     def GetRenderJobStatus(self, job):

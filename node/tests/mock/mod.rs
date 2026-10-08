@@ -51,6 +51,8 @@ pub struct Opts {
     pub vault: Arc<Mutex<MockVault>>,
     /// Questions core has been sent (MB-259): their ids are q_1, q_2, … in this core.
     pub questions: Arc<std::sync::atomic::AtomicUsize>,
+    /// The review notes `GET /v1/node/notes` answers with (a test sets them).
+    pub notes: Arc<Mutex<Value>>,
 }
 
 #[derive(Default)]
@@ -70,6 +72,7 @@ impl Default for Opts {
             hang_first_patch: Arc::new(AtomicBool::new(false)),
             vault: Arc::default(),
             questions: Arc::default(),
+            notes: Arc::new(Mutex::new(json!([]))),
         }
     }
 }
@@ -166,6 +169,11 @@ async fn connection(
     events: mpsc::UnboundedSender<Event>,
     history: Arc<Mutex<Vec<Value>>>,
 ) {
+    // a small file in one PUT (files.rs) is plain HTTP, not the stream
+    let mut head = [0u8; 4];
+    if tcp.peek(&mut head).await.is_ok() && &head == b"PUT " {
+        return blob(tcp, history).await;
+    }
     let mut auth = None;
     let want = format!("Bearer {}", opts.token);
     let ws = tokio_tungstenite::accept_hdr_async(tcp, |req: &Request, resp: Response| {
@@ -211,11 +219,12 @@ async fn connection(
                         let hang = f["method"] == "PATCH" && opts.hang_first_patch.swap(false, Ordering::SeqCst);
                         let vault = opts.vault.clone();
                         let questions = opts.questions.clone();
+                        let notes = opts.notes.clone();
                         tokio::spawn(async move {
                             if hang {
                                 return;
                             }
-                            if let Some((delay, status, body)) = answer(&f, &vault, &questions) {
+                            if let Some((delay, status, body)) = answer(&f, &vault, &questions, &notes) {
                                 tokio::time::sleep(delay).await;
                                 let _ = out_tx.send(json!({"t": "reply", "id": f["id"], "status": status, "body": body}).to_string());
                             }
@@ -244,11 +253,41 @@ async fn connection(
     }
 }
 
+/// One `PUT /v1/node/blobs/{sha}` over plain HTTP: read to its end, kept in the history as
+/// `{"t": "http", "line", "bytes"}`, and taken.
+async fn blob(mut tcp: tokio::net::TcpStream, history: Arc<Mutex<Vec<Value>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (mut buf, mut chunk) = (Vec::new(), [0u8; 8192]);
+    let (head, length) = loop {
+        match tcp.read(&mut chunk).await {
+            Ok(0) | Err(_) => return,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+        }
+        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            let text = String::from_utf8_lossy(&buf[..i]).to_lowercase();
+            let length =
+                text.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse().ok());
+            break (i + 4, length.unwrap_or(0usize));
+        }
+    };
+    while buf.len() < head + length {
+        match tcp.read(&mut chunk).await {
+            Ok(0) | Err(_) => return,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+        }
+    }
+    let line = String::from_utf8_lossy(&buf[..head]).lines().next().unwrap_or("").to_string();
+    history.lock().unwrap().push(json!({"t": "http", "line": line, "bytes": length}));
+    let ok = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
+    let _ = tcp.write_all(ok.as_bytes()).await;
+}
+
 /// What core would answer a call with: (delay, status, body), or None to never answer.
 fn answer(
     call: &Value,
     vault: &Mutex<MockVault>,
     questions: &std::sync::atomic::AtomicUsize,
+    notes: &Mutex<Value>,
 ) -> Option<(Duration, u16, Value)> {
     // core serves a node's routes at /v1/node/X and (until it goes) /api/X, with the same handlers
     let path = call["path"].as_str().unwrap_or("");
@@ -317,6 +356,20 @@ fn answer(
     }
     if method == "PATCH" && path.starts_with("/api/questions/") {
         return Some((Duration::ZERO, 200, json!({"state": body["state"]})));
+    }
+    // publishing (files.rs): core has every file already, and takes the publish
+    if method == "POST" && path == "/api/uploads" {
+        return Some((Duration::ZERO, 200, json!({"exists": true})));
+    }
+    if method == "POST" && path == "/api/publish" {
+        return Some((Duration::ZERO, 200, json!({"asset_id": 41, "version_id": 42, "number": 1, "deduped": false})));
+    }
+    // review notes: the test's, and marking one synced
+    if method == "GET" && path == "/api/notes" {
+        return Some((Duration::ZERO, 200, notes.lock().unwrap().clone()));
+    }
+    if method == "POST" && path.starts_with("/api/notes/") && path.ends_with("/synced") {
+        return Some((Duration::ZERO, 200, json!({"ok": true})));
     }
     if method == "PATCH" && path.starts_with("/api/requests/") {
         let id: i64 = path.rsplit('/').next().unwrap().parse().unwrap_or(0);
