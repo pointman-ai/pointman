@@ -7,6 +7,8 @@ import UserNotifications
 struct MessageBoardApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model = AppModel()
+    /// the iPad's tiles and the iPhone's stack of panes (Panes/TouchTiles.swift)
+    @State private var tiles = TouchTiles()
     @Environment(\.scenePhase) private var phase
 
     init() { Perf.start("launch") }                   // until the first screen has content (MB-199)
@@ -15,6 +17,7 @@ struct MessageBoardApp: App {
         WindowGroup {
             RootView()
                 .environment(model)
+                .environment(tiles)
                 .onAppear { delegate.model = model }
         }
         .onChange(of: phase) { _, new in
@@ -26,7 +29,10 @@ struct MessageBoardApp: App {
         .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) {
             await BackgroundRefresh.run()
         }
-        .commands { GoCommands(model: model) }
+        .commands {
+            GoCommands(model: model)
+            PanelCommands(model: model, tiles: tiles)
+        }
     }
 }
 

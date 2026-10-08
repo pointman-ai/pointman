@@ -20,21 +20,35 @@ struct SplitView: View {
                 .searchable(text: $query, prompt: "Search the board")
                 .navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 460)
         } detail: {
+            // the right-hand column is tiles (MB-290): a thread opens in the focused panel (or where it's
+            // open already), and anything else over the tiles, as it did over the thread
             @Bindable var model = model
             NavigationStack(path: $model.detailPath) {
-                Group {
-                    if let root = model.detailRoot {
-                        RouteView(route: root).id(root)
-                    } else {
-                        ContentUnavailableView("No thread open", systemImage: "bubble.left.and.bubble.right",
-                                               description: Text("Pick a thread from the list."))
-                            .background { SkyBackground() }
-                    }
+                TilesView()
+                    .navigationDestination(for: Route.self) { RouteView(route: $0) }
+            }
+            .onChange(of: model.detailRoot, initial: true) { _, root in place(root) }
+            .onChange(of: tiles.focused) { _, _ in           // the list marks the focused panel's thread
+                if let t = tiles.focusedPanel?.content?.thread, tiles.focusedPanel?.content?.kind == .thread,
+                   model.detailRoot?.threadID != t {
+                    model.detailRoot = .thread(t)
                 }
-                .navigationDestination(for: Route.self) { RouteView(route: $0) }
             }
         }
         .navigationSplitViewStyle(.balanced)
+    }
+
+    @Environment(TouchTiles.self) private var tiles
+
+    private func place(_ root: Route?) {
+        switch root {
+        case .thread(let id, _)?:
+            withAnimation(TilesView.spring) { tiles.show(thread: id) }
+        case let route?:
+            if model.detailPath != [route] { model.detailPath = [route] }
+        case nil:
+            break
+        }
     }
 
     @ViewBuilder private var middle: some View {

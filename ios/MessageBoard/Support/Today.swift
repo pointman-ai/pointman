@@ -193,7 +193,10 @@ struct TodayView: View {
         .lookSky()
         .navigationTitle("Today")
         #if os(iOS)
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
+        .toolbar {
+            if !model.columns && model.paneLayout != nil { ToolbarItem(placement: .topBarTrailing) { PanesButton() } }
+            ToolbarItem(placement: .topBarTrailing) { SettingsButton() }
+        }
         #endif
         .refreshable { await load() }
         .sheet(isPresented: $showWorking) {
