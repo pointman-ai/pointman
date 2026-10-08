@@ -310,6 +310,13 @@ class ThreadOut(BaseModel):
                                                                   "`thread.status` events say when to read it again): "
                                                                   "empty when nothing is")
 
+    # with include= (MB-313: a thread's screen in one request, not four one after another)
+    posts: list[PostOut] | None = Field(None, description="include=posts: the newest `limit` posts, oldest first")
+    earlier: str | None = Field(None, description="include=posts: the cursor for the posts before those (the posts "
+                                                  "list's `after`, with order=newest), when there are more")
+    pins: list[PinOut] | None = Field(None, description="include=pins: links pinned to it, first first")
+    runs: list[RunOut] | None = Field(None, description="include=runs: agents' runs going on in it, newest first")
+
 
 class PostInThread(BaseModel):
     post: PostOut

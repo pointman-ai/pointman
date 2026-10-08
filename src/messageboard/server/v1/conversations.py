@@ -392,14 +392,36 @@ def new_thread(ch: str, body: NewThread, request: Request, idempotency_key: str 
     return once(c, p, idempotency_key, make)
 
 
+INCLUDE = ("posts", "pins", "runs")
+
+
 @router.get("/workspaces/{ws}/threads/{thr}", response_model=ThreadOut, tags=["conversations"])
-def get_thread(thr: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
+def get_thread(thr: str,
+               include: str | None = Query(None, description="what else comes in the same answer, comma separated: "
+                                           "posts (the newest `limit`), pins, runs (agents' runs going on in it)"),
+               limit: int = Query(50, ge=1, le=200, description="include=posts: how many"),
+               w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
                x=Depends(core)):
-    """A thread, with what's unread for you, where you've read to, and who's in it now."""
+    """A thread, with what's unread for you, where you've read to, and who's in it now; with `include`, its
+    posts, pins and runs too, so a thread's screen is one request (MB-313)."""
+    want = {s.strip() for s in (include or "").split(",") if s.strip()}
+    if want - set(INCLUDE):
+        raise ApiError(400, "invalid_request", f"include takes {', '.join(INCLUDE)}")
     root = thread_row(c, w, p, thr)
     out = thread_out(c, x, p.member_id, root)
     out.present = present_out(c, x, root["id"])
     out.status = status_out(c, x, root["id"])
+    if "posts" in want:
+        page = list_posts(thr=thr, after=None, limit=limit, order="newest", w=w, p=p, c=c, x=x)
+        out.posts, out.earlier = page.items[::-1], page.next
+    if "pins" in want:
+        out.pins = list_pins(thr=thr, w=w, p=p, c=c)
+    if "runs" in want:
+        from .agents import RUN_SELECT, runs_out, runs_seen
+        cond, args = runs_seen(w, p)
+        out.runs = runs_out(c, c.execute(RUN_SELECT + f" WHERE {cond} AND r.thread_id = ? AND r.status IN "
+                                         "('running', 'cancelling') ORDER BY r.id DESC LIMIT 20",
+                                         (*args, root["id"])).fetchall())
     return out
 
 

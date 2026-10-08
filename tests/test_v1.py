@@ -667,6 +667,35 @@ def test_events_follow_what_happens(env):
     assert c.get("/v1/workspaces/ws_1/events", params={"after": "nope"}, headers=james).status_code == 400
 
 
+def test_a_threads_screen_is_one_request(env):
+    """MB-313: include=posts,pins,runs brings what the apps' thread screen shows in the thread's own answer,
+    the same as the posts list (order=newest), the pins and the active runs give separately."""
+    c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+                   if ch["name"] == "general")
+    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Loft", "text": "relight @scene"},
+               headers=james).json()
+    for n in range(3):
+        c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": f"note {n}"}, headers=scene)
+    c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": "/pin https://example.com/docs Docs"},
+           headers=james)
+    rid = c.post("/api/runs", json={"handle": "scene", "message_id": int(t["id"][4:]), "session_id": "s1"},
+                 headers=mac).json()["id"]
+    base = f"/v1/workspaces/ws_1/threads/{t['id']}"
+
+    one = c.get(base, params={"include": "posts,pins,runs", "limit": 3}, headers=james).json()
+    newest = c.get(f"{base}/posts", params={"order": "newest", "limit": 3}, headers=james).json()
+    assert [x["id"] for x in one["posts"]] == [x["id"] for x in reversed(newest["items"])]
+    assert one["earlier"] == newest["next"] and one["earlier"]
+    assert one["pins"] == c.get(f"{base}/pins", headers=james).json() and one["pins"][0]["title"] == "Docs"
+    assert [r["id"] for r in one["runs"]] == [f"run_{rid}"] and one["runs"][0]["status"] == "running"
+    assert one["unread"] == c.get(base, headers=james).json()["unread"]
+
+    plain = c.get(base, headers=james).json()                       # without include, as before
+    assert plain["posts"] is None and plain["pins"] is None and plain["runs"] is None
+    assert c.get(base, params={"include": "posts,everything"}, headers=james).status_code == 400
+
+
 def test_agents_available_runs_and_stopping_one(env):
     c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
     general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
