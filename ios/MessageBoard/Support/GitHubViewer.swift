@@ -16,6 +16,17 @@ import UIKit
 // the Mac opens them, and on the iPhone and iPad links open on GitHub.
 
 enum GitHubViewer {
+    /// A machine of the workspace runs the `github` extension, which answers the viewer's job. Until one
+    /// does (MB-299), GitHub links open on GitHub at once, as before, not in a panel that would only wait
+    /// for no one and close again. Set from the extensions list (AppModel.refreshExtensionLinks).
+    nonisolated(unsafe) static var offered = false
+
+    /// Whether the extensions list has `github` running on some node (not core's GitHub App, which
+    /// can't answer the viewer).
+    static func offered(in list: [BoardV1.Extension]) -> Bool {
+        list.contains { $0.id == "github" && $0.runsIn == "node" && !($0.nodes ?? []).isEmpty }
+    }
+
     /// A link the viewer opens.
     struct Link: Equatable {
         enum Kind: String { case pull, commit, file, issue }

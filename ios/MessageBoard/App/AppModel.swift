@@ -175,6 +175,7 @@ final class AppModel {
         linksAskedAt = Date()
         let v1 = BoardV1(api)
         guard let ws = try? await workspaceID(v1), let list = try? await v1.extensions(in: ws) else { return }
+        GitHubViewer.offered = GitHubViewer.offered(in: list)
         let rules = ExtensionLinks.rules(from: list)
         if rules != linkRules {
             ExtensionLinks.learn(rules)

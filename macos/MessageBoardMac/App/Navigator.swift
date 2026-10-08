@@ -126,7 +126,7 @@ final class Navigator {
             openPage(page)
             return true
         }
-        if GitHubViewer.link(url) != nil, openGitHub(url) { return true }
+        if GitHubViewer.offered, GitHubViewer.link(url) != nil, openGitHub(url) { return true }   // once a machine runs `github`
         guard var route = AppModel.route(for: url) else { return false }
         // messageboard://asset/12?thread=40: step through the thread's files from there
         if case .asset(let id, let seek, let version, nil) = route,

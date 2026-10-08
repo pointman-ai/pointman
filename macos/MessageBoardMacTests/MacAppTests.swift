@@ -2884,6 +2884,18 @@ final class GitHubPanelTests: XCTestCase {
 
     override func setUp() {
         UserDefaults.standard.removeObject(forKey: Panels.key)     // one panel, as on a first launch
+        GitHubViewer.offered = true                                // a machine runs `github`
+    }
+
+    override func tearDown() { GitHubViewer.offered = false }
+
+    func testUntilAMachineRunsGitHubItsLinksOpenOnGitHub() {
+        GitHubViewer.offered = false
+        let nav = Navigator()
+        nav.sidebar = .channel(1)
+        nav.show(thread: 40)
+        XCTAssertFalse(nav.handle(pr))                             // the browser, at once, as before
+        XCTAssertEqual(nav.panels.count, 1)
     }
 
     func testAGitHubLinkOpensItsDiffBesideTheThread() {
