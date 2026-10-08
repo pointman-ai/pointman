@@ -829,14 +829,10 @@ def cmd_upgrade(args) -> None:
     set it; none: core's newest), as `uv tool upgrade` does. Where that's newer than the one the node
     runs, its package is fetched, checked and unpacked beside it (from_core); the running node starts it
     and stops the old version once it's running, or keeps the old one if it doesn't start. A development
-    copy is left as it is. With `--node`, that machine's node does the same, by a job."""
-    import httpx
-
+    copy is left as it is. With no names it's the node too (James, thread 4555 [4564]; `node update` was
+    a second command for it), after the extensions: when core runs another build, it's installed over
+    this one and the node restarts. With `--node`, that machine's node does the same, by jobs."""
     from .agent import config
-    from .agent.config import STATE_DIR
-    from .agent.extensions import NotInCatalogue, failed_versions, from_core, outside, requirements, resolve, when_it_runs
-    from .extensions.host import ExtensionError, find, version_key, versions
-    from .extensions.manifest import ManifestError
 
     for n in args.names:
         if parse_spec(n)[1] is not None:
@@ -845,15 +841,33 @@ def cmd_upgrade(args) -> None:
     cfg = config.load()
     if args.node not in (None, "", cfg.name):
         return _upgrade_there(_as_owner(cfg, "Upgrading another node"), args.node, args.names)
+    trouble = _upgrade_extensions(cfg, args.names)
+    # the node last: installing it replaces the code this command runs from, so nothing is imported after
+    if not args.names:
+        trouble = _upgrade_node(cfg) or trouble
+    if trouble:
+        raise SystemExit(1)
+
+
+def _upgrade_extensions(cfg, asked: list[str]) -> bool:
+    """`pointman upgrade`'s extensions (each named, else every one installed here): a line each. Returns
+    whether one went wrong."""
+    import httpx
+
+    from .agent.config import STATE_DIR
+    from .agent.extensions import NotInCatalogue, failed_versions, from_core, outside, requirements, resolve, when_it_runs
+    from .extensions.host import ExtensionError, find, version_key, versions
+    from .extensions.manifest import ManifestError
+
     base = Path(cfg.extensions_dir).expanduser()
-    if args.names:
-        names = list(args.names)
+    if asked:
+        names = list(asked)
     else:
         names = sorted(d.name for d in base.glob("*") if d.is_dir() and not d.name.startswith(".")) \
             if base.is_dir() else []
         if not names:
-            print("Nothing installed here yet: pointman add <name>")
-            return
+            print("No extensions here yet: pointman add <name>")
+            return False
     failed, want = failed_versions(STATE_DIR), requirements(STATE_DIR)
     trouble = False
     with _core(cfg) as http:
@@ -876,7 +890,7 @@ def cmd_upgrade(args) -> None:
                 now = None                          # every version it has failed to start, or none in range
             if ext_id not in latest:
                 print(f"{ext_id} {now or '?'}: not in core's catalogue")
-                trouble = trouble or bool(args.names)
+                trouble = trouble or bool(asked)
                 continue
             try:
                 core = resolve(http, ext_id, kept) or latest[ext_id]
@@ -898,21 +912,138 @@ def cmd_upgrade(args) -> None:
                 continue
             print(f"{ext_id} {now or '?'} → {got.extension.version}{within}{again}")
             print(f"  {when_it_runs(got, upgrade=True)}")
-    if trouble:
-        raise SystemExit(1)
+    return trouble
 
 
 def _upgrade_there(owner, node: str, names: list[str]) -> None:
     """`pointman upgrade --node studio`: a job for each extension that node runs (or those named), and its
-    node fetches the newest within the range it keeps to."""
-    if not names:
-        names = sorted(e["id"] for e in owner.extensions()
-                       if any(n.get("machine") == node for n in e.get("nodes") or []))
-        if not names:
-            raise SystemExit(f"core knows of no extensions running on {node}")
-    for name in names:
+    node fetches the newest within the range it keeps to. With no names, the node too, last: an update
+    job (as Machines' Update button) when its health says it's behind core."""
+    for name in names or sorted(e["id"] for e in owner.extensions()
+                                if any(n.get("machine") == node for n in e.get("nodes") or [])):
         job = owner.install_extension(name, node)
         print(f"{node}'s node is upgrading {name} ({job['job']}): pointman nodes says when it's running")
+    if names:
+        return
+    health = [n for n in owner.health(node) if n["machine"] == node]
+    part = next((p for n in health for p in n["parts"] if p["id"] == "node"), None)
+    if not health:
+        print(f"{node}'s node hasn't reported its health, so it isn't updated from here: pointman upgrade on it")
+        return
+    if part is None or "update" not in part.get("needs", []):
+        print(f"{node}'s node: up to date when it last reported")
+        return
+    (job,) = owner.health_fix([{"machine": node, "part": "node", "action": "update", "force": False}])
+    print(f"{node}'s node {(part.get('version') or '?')[:7]} → {(part.get('latest') or '?')[:7]}: updating "
+          f"({job['job']}), if its node-allow.toml has upkeep = [\"update\"]")
+
+
+def _upgrade_node(cfg) -> bool:
+    """`pointman upgrade`'s last line (James, thread 4555 [4564]): when core runs another build than this
+    node, core's package goes over it and its Rust `pointman-node` beside it, as `node update` does, and
+    each node service here whose build changed restarts; woken runs carry on. Asked by headers, so a node
+    that's level fetches nothing. One installed from a checkout is left as it is, as a development copy
+    of an extension is. Returns whether it went wrong."""
+    import httpx
+
+    from .agent.client import Client
+    from .agent.node_update import (UpdateError, behind, deployed_commit, install, install_binary, sha256_of,
+                                    tool_bin_dir)
+
+    mine = deployed_commit()
+    if not mine:
+        print("node: installed from a checkout, so left as it is (`pointman node update` puts core's over it)")
+        return False
+    services = _node_services()
+    binary = tool_bin_dir() / "pointman-node"
+    client = Client(cfg.server, cfg.token)
+    try:
+        core, rust = behind(client, binary)
+    except (UpdateError, httpx.HTTPError) as e:
+        print(f"node {mine[:7]}: couldn't ask core which build it runs: {e}")
+        return True
+    newer = core not in ("", mine)              # "": core runs from a checkout, with no package to give
+    restart = []
+    if not newer and rust is None:
+        print(f"node {mine[:7]}: up to date" if core else f"node {mine[:7]}: core runs from a checkout, so it "
+              "has no node to give")
+    else:
+        try:
+            if newer:
+                install(client)                   # its Rust build too
+            else:
+                install_binary(client, tool_bin_dir())
+        except (UpdateError, OSError, httpx.HTTPError) as e:
+            print(f"node {mine[:7]} → {(core if newer else rust or '?')[:7]}: {e}")
+            return True
+        print(f"node {mine[:7]} → {core[:7]}" if newer else
+              f"node {mine[:7]}: up to date, and its Rust build → {(rust or '?')[:7]}")
+        restart = [n for n in services if (n == "python" and newer) or (n == "rust" and rust is not None)]
+    # before MB-286 the Rust node's job ran ~/.local/bin/mb-node: what's installed beside it isn't what runs
+    runs = services.get("rust", (None, None))[1]
+    if runs not in (None, binary) and sha256_of(runs) != sha256_of(binary):
+        if "rust" in restart:
+            restart.remove("rust")
+        print(f"  the Rust node's service runs {runs}, an older build than {binary}: "
+              "node/packaging/install-macos.sh (or -linux.sh) moves it over (MB-286)")
+    if restart:
+        _restart_nodes(restart, "pointman upgrade")
+        print("  The node is restarting: it's back in about 10 s, and woken runs carry on.")
+    return False
+
+
+NODE_LABELS = {"python": "ai.aurelio.messageboard.agent", "rust": "ai.aurelio.messageboard.node"}
+
+
+def _node_services() -> dict[str, tuple[list[str], Path | None]]:
+    """This machine's node services, by node: "python" (`pointman node run`) and "rust" (`pointman-node
+    run`, MB-191), each as the command that restarts it and the program it runs, where that can be read.
+    launchd's jobs on a Mac (a job is there when its plist is; with neither, the Python one's, so its own
+    error says so), systemd's user units elsewhere."""
+    home = Path.home()
+    if sys.platform == "darwin":
+        import plistlib
+
+        found: dict[str, tuple[list[str], Path | None]] = {}
+        for node, label in NODE_LABELS.items():
+            try:
+                argv = plistlib.loads((home / "Library/LaunchAgents" / f"{label}.plist").read_bytes()).get(
+                    "ProgramArguments") or []
+            except (OSError, ValueError):
+                continue
+            # the Python node's job starts it through a helper app: its program is the second
+            program = argv[0] if node == "rust" and argv else None
+            found[node] = (["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{label}"],
+                           Path(program) if program else None)
+        return found or {"python": (["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{NODE_LABELS['python']}"],
+                                    None)}
+    units = home / ".config/systemd/user"
+    # the unit `pointman init` describes, else nixos's hand-made one from before
+    found = {"python": (["systemctl", "--user", "restart",
+                         "pointman-node" if (units / "pointman-node.service").exists() else "mb-agent"], None)}
+    try:
+        text = (units / "pointman-rust-node.service").read_text(encoding="utf-8")
+    except OSError:
+        return found
+    start = next((ln.split("=", 1)[1].split()[0] for ln in text.splitlines()
+                  if ln.startswith("ExecStart=") and ln.split("=", 1)[1].split()), None)
+    found["rust"] = (["systemctl", "--user", "restart", "pointman-rust-node"],
+                     Path(start.replace("%h", str(home))) if start else None)
+    return found
+
+
+def _restart_nodes(which: list[str] | None, said: str) -> None:
+    """Restart this machine's node services (every one, or those named): launchd or systemd starts each
+    again, and woken runs carry on through it."""
+    for node, (argv, _) in _node_services().items():
+        if which is not None and node not in which:
+            continue
+        try:
+            r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise SystemExit(f"{said}: {e}") from None
+        if r.returncode != 0:
+            raise SystemExit(f"{said}: {(r.stderr or r.stdout).strip() or 'it failed'}")
 
 
 def cmd_remove(args) -> None:
@@ -981,6 +1112,9 @@ def cmd_node(args) -> None:
         from .agent import config
         from .agent.client import Client
         from .agent.node_update import UpdateError, install
+        if sys.stderr.isatty():
+            print("(`pointman upgrade` updates the node now, when core runs another build, and the extensions "
+                  "with it; this installs core's node even when it's level)", file=sys.stderr)
         cfg = config.load()
         try:
             commit = install(Client(cfg.server, cfg.token))
@@ -993,17 +1127,7 @@ def cmd_node(args) -> None:
                 print(note)
         except OSError:
             pass
-    if sys.platform == "darwin":
-        argv = ["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/ai.aurelio.messageboard.agent"]
-    else:       # the unit `pointman init` describes, else nixos's hand-made one from before
-        unit = "pointman-node" if (Path.home() / ".config/systemd/user/pointman-node.service").exists() else "mb-agent"
-        argv = ["systemctl", "--user", "restart", unit]
-    try:
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise SystemExit(f"pointman node restart: {e}") from None
-    if r.returncode != 0:
-        raise SystemExit(f"pointman node restart: {(r.stderr or r.stdout).strip() or 'it failed'}")
+    _restart_nodes(None, f"pointman node {args.action}")      # Python's and Rust's, where both run
     print("The node is restarting: it's back in about 10 s, and woken runs carry on.")
 
 
@@ -2279,9 +2403,10 @@ def main(argv: list[str] | None = None) -> None:
                                  "rota@latest; or its repo (owner/pointman-rota); or a folder, for development")
     ad.add_argument("--node", help="another machine's node (default: this one)")
     ad.set_defaults(func=cmd_add)
-    upg = sub.add_parser("upgrade", help="move extensions to the newest version within their range: the old one "
-                                         "runs until the new one has started")
-    upg.add_argument("names", nargs="*", help="which (default: every one installed there)")
+    upg = sub.add_parser("upgrade", help="move extensions to the newest version within their range (the old one "
+                                         "runs until the new one has started), then the node to the build core "
+                                         "runs")
+    upg.add_argument("names", nargs="*", help="which extensions (default: every one installed there, and the node)")
     upg.add_argument("--node", help="another machine's node (default: this one)")
     upg.set_defaults(func=cmd_upgrade)
     rmv = sub.add_parser("remove", help="stop an extension on a node and take it off its allowlist (the catalogue "
@@ -2306,8 +2431,10 @@ def main(argv: list[str] | None = None) -> None:
     nr = nosub.add_parser("remove", help="stop an extension and take it off this node's allowlist")
     nr.add_argument("name")
     nosub.add_parser("list", help="what's installed here: versions, kinds, on or off, and core's latest")
-    nosub.add_parser("update", help="install the node core runs over this one, then restart it")
-    nosub.add_parser("restart", help="restart it (launchd or systemd starts it again); woken runs carry on")
+    nosub.add_parser("update", help="now part of `pointman upgrade`: this one installs the node core runs "
+                                     "even when it's level, then restarts it")
+    nosub.add_parser("restart", help="restart it, Python's and Rust's (launchd or systemd starts each again); "
+                                      "woken runs carry on")
     nop = nosub.add_parser("open", help="open Claude Code as one of this machine's agents, through the node: in "
                                         "its folder, as it on the board, with its behaviours")
     nop.add_argument("agent", help="its handle, as in this machine's wake.toml")

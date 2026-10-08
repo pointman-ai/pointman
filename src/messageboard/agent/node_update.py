@@ -1,6 +1,7 @@
 """Updating a node from core (MB-107, James in thread 2255 [2667]): core serves the package of the code it
 runs, and the node fetches it with its own token, checks its hash, installs it with uv over itself, and
-restarts. No checkout or git on the node. `mb node update` and node health's update fix both come here.
+restarts. No checkout or git on the node. `pointman upgrade` (when core runs another build; `node update`
+is its old name, which always installs) and node health's update fix both come here.
 
 Core's side (shipwright): `GET /v1/node/package` answers with the wheel, `X-MB-SHA256` and `X-MB-Version`
 (the commit), as extension packages do. The wheel carries messageboard/DEPLOYED, so the node knows the
@@ -161,6 +162,43 @@ def install_binary(client, bin_dir: Path) -> str | None:
     new.chmod(0o755)
     os.replace(new, bin_dir / "pointman-node")
     return name
+
+
+def _headers(client, path: str):
+    """A route's status and headers, its body left unread: the package and the binary are megabytes,
+    and their headers say what they are."""
+    with client.http.stream("GET", path, timeout=60) as r:
+        return r.status_code, r.headers
+
+
+def sha256_of(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def behind(client, binary: Path) -> tuple[str, str | None]:
+    """What core would install here, asked without fetching it (`pointman upgrade`; James, thread 4555
+    [4564]): the commit its node package carries ("" when it serves none, from a checkout), and the
+    commit its Rust `pointman` for this platform was built from when that build isn't the one at
+    `binary` (`pointman-node`), else None."""
+    status, headers = _headers(client, "/v1/node/package")
+    if status not in (200, 404):
+        raise UpdateError(f"core didn't say which node it runs: {status}")
+    commit = headers.get("x-mb-version", "") if status == 200 else ""
+    commit = commit if SHA.fullmatch(commit) else ""
+    name = platform_name()
+    if name is None:
+        return commit, None
+    status, headers = _headers(client, f"/v1/node/binary/{name}")
+    if status == 404:
+        return commit, None
+    if status != 200:
+        raise UpdateError(f"core didn't say which pointman it has for {name}: {status}")
+    if headers.get("x-mb-sha256") == sha256_of(binary):
+        return commit, None
+    return commit, headers.get("x-mb-version", "")
 
 
 def deployed_commit() -> str | None:

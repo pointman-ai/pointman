@@ -2,6 +2,7 @@
 its own token, checks the hash, installs it with uv over itself, keeping what it was installed with, then
 restarts. Node health's update fix does the same, and a node installed this way knows its commit."""
 
+import contextlib
 import hashlib
 import os
 import subprocess
@@ -146,3 +147,275 @@ def test_pm_is_a_quiet_shortcut_only_where_the_name_is_free(tmp_path):
     said = install_pm(bin_dir, which=lambda name: "/usr/bin/pm")                            # powerman's
     assert said == "`pm` is already /usr/bin/pm here, so it's left as it is: use `pointman`"
     assert not (bin_dir / "pm").exists()
+
+
+# One `pointman upgrade` (James, thread 4555 [4564]): the extensions, then the node, when core runs another
+# build. `node update` was a second command for the node; it stays, and still installs even when level.
+
+NEWER = "d" * 40
+
+
+class Streams:
+    """Core's answers by path, as `client.http.stream` gives them: a status and headers, no body read."""
+    def __init__(self, answers):
+        self.answers, self.asked = answers, []
+
+    @contextlib.contextmanager
+    def stream(self, method, path, timeout=None):
+        self.asked.append((method, path))
+        status, headers = self.answers[path]
+        yield types.SimpleNamespace(status_code=status, headers=headers)
+
+
+def test_behind_asks_core_by_headers_only(tmp_path, monkeypatch):
+    monkeypatch.setattr(node_update, "platform_name", lambda: "aarch64-macos")
+    binary = tmp_path / "pointman-node"
+    binary.write_bytes(b"rust")
+    mine = hashlib.sha256(b"rust").hexdigest()
+
+    def core(package, built):
+        http = Streams({"/v1/node/package": package, "/v1/node/binary/aarch64-macos": built})
+        return types.SimpleNamespace(http=http)
+    c = core((200, {"x-mb-version": COMMIT}), (200, {"x-mb-sha256": mine, "x-mb-version": NEWER}))
+    assert node_update.behind(c, binary) == (COMMIT, None)                   # level: nothing to fetch
+    assert c.http.asked == [("GET", "/v1/node/package"), ("GET", "/v1/node/binary/aarch64-macos")]
+    other = (200, {"x-mb-sha256": "0" * 64, "x-mb-version": NEWER})
+    assert node_update.behind(core((200, {"x-mb-version": NEWER}), other), binary) == (NEWER, NEWER)
+    assert node_update.behind(core((200, {"x-mb-version": COMMIT}), other), tmp_path / "none") == (COMMIT, NEWER)
+    # core from a checkout: no package, no build; a version that isn't a commit can't be compared
+    assert node_update.behind(core((404, {}), (404, {})), binary) == ("", None)
+    assert node_update.behind(core((200, {"x-mb-version": "0.1.0"}), (404, {})), binary) == ("", None)
+    with pytest.raises(UpdateError, match="didn't say which node it runs: 401"):
+        node_update.behind(core((401, {}), (404, {})), binary)
+    monkeypatch.setattr(node_update, "platform_name", lambda: None)          # no build for it, ever
+    assert node_update.behind(core((200, {"x-mb-version": COMMIT}), None), binary) == (COMMIT, None)
+
+
+@pytest.fixture
+def here(tmp_path, monkeypatch):
+    """`pointman upgrade` on studio, a Mac running both nodes; core's answer is `did.core(commit, rust)`."""
+    from messageboard import cli
+    from messageboard.agent import config
+    from messageboard.agent.config import AgentConfig
+
+    cfg = AgentConfig(server="http://x", token="t", root=tmp_path, name="studio",
+                      extensions_dir=str(tmp_path / "installed"))
+    monkeypatch.setattr(config, "load", lambda: cfg)
+    bin_dir = tmp_path / "bin"
+    did = types.SimpleNamespace(installed=[], binary=[], restarted=[], asked=[])
+    monkeypatch.setattr(node_update, "tool_bin_dir", lambda: bin_dir)
+    monkeypatch.setattr(node_update, "deployed_commit", lambda: COMMIT)
+    monkeypatch.setattr(node_update, "install", lambda client: did.installed.append(client) or NEWER)
+    monkeypatch.setattr(node_update, "install_binary", lambda client, d: did.binary.append(d) or "aarch64-macos")
+    monkeypatch.setattr(cli, "_restart_nodes", lambda which, said: did.restarted.append(list(which)))
+    did.services = {"python": (["launchctl", "kickstart", "-k", "gui/501/ai.aurelio.messageboard.agent"], None),
+                    "rust": (["launchctl", "kickstart", "-k", "gui/501/ai.aurelio.messageboard.node"],
+                             bin_dir / "pointman-node")}
+    monkeypatch.setattr(cli, "_node_services", lambda: did.services)
+
+    def core(commit, rust=None):
+        def behind(client, binary):
+            did.asked.append(binary)
+            return commit, rust
+        monkeypatch.setattr(node_update, "behind", behind)
+    did.core, did.bin_dir, did.cli, did.cfg = core, bin_dir, cli, cfg
+    return did
+
+
+RESTARTING = "  The node is restarting: it's back in about 10 s, and woken runs carry on.\n"
+
+
+def test_upgrade_leaves_a_level_node_alone(here, capsys):
+    here.core(COMMIT)
+    assert here.cli._upgrade_node(here.cfg) is False
+    assert capsys.readouterr().out == "node ccccccc: up to date\n"
+    assert here.asked == [here.bin_dir / "pointman-node"]          # what the Rust node's service runs
+    assert not (here.installed or here.binary or here.restarted)
+
+
+def test_upgrade_installs_cores_node_and_restarts_what_changed(here, capsys):
+    here.core(NEWER)                                    # Python's behind; the Rust build is the same
+    assert here.cli._upgrade_node(here.cfg) is False
+    assert capsys.readouterr().out == "node ccccccc → ddddddd\n" + RESTARTING
+    assert len(here.installed) == 1 and here.restarted == [["python"]]
+
+    here.core(NEWER, NEWER)                             # both: both restart (shipwright, thread 4555 [4567])
+    here.cli._upgrade_node(here.cfg)
+    assert here.restarted[-1] == ["python", "rust"]
+
+    here.core(COMMIT, NEWER)                            # only the Rust build moved on
+    here.installed.clear()
+    here.cli._upgrade_node(here.cfg)
+    assert capsys.readouterr().out.endswith("node ccccccc: up to date, and its Rust build → ddddddd\n" + RESTARTING)
+    assert not here.installed and here.binary == [here.bin_dir] and here.restarted[-1] == ["rust"]
+
+
+def test_upgrade_says_when_the_rust_service_runs_its_old_name(here, capsys):
+    """Before MB-286 the Rust node's job ran ~/.local/bin/mb-node: a pointman-node beside it isn't what
+    runs, so that service isn't restarted for nothing, and a line says how it moves over (James's Mac on
+    2026-10-08: level everywhere but there)."""
+    old, binary = here.bin_dir / "mb-node", here.bin_dir / "pointman-node"
+    here.bin_dir.mkdir()
+    old.write_bytes(b"rust from 08:03")
+    binary.write_bytes(b"rust from 10:12")
+    here.services["rust"] = (here.services["rust"][0], old)
+    note = (f"  the Rust node's service runs {old}, an older build than {binary}: "
+            "node/packaging/install-macos.sh (or -linux.sh) moves it over (MB-286)\n")
+    here.core(COMMIT)
+    here.cli._upgrade_node(here.cfg)
+    assert capsys.readouterr().out == "node ccccccc: up to date\n" + note
+    assert here.asked == [binary] and here.restarted == []
+
+    here.core(NEWER, NEWER)                             # both move on: only the Python one restarts
+    here.cli._upgrade_node(here.cfg)
+    assert capsys.readouterr().out == "node ccccccc → ddddddd\n" + note + RESTARTING
+    assert here.restarted == [["python"]]
+
+    old.write_bytes(binary.read_bytes())                # the same build under the old name: nothing to say
+    here.core(COMMIT)
+    here.cli._upgrade_node(here.cfg)
+    assert capsys.readouterr().out == "node ccccccc: up to date\n"
+
+
+def test_upgrade_leaves_a_node_from_a_checkout_and_says_what_went_wrong(here, monkeypatch, capsys):
+    monkeypatch.setattr(node_update, "deployed_commit", lambda: None)
+    here.core(NEWER, NEWER)
+    assert here.cli._upgrade_node(here.cfg) is False
+    assert "installed from a checkout, so left as it is" in capsys.readouterr().out
+    assert not (here.asked or here.installed or here.restarted)
+
+    monkeypatch.setattr(node_update, "deployed_commit", lambda: COMMIT)
+    here.core("")
+    assert here.cli._upgrade_node(here.cfg) is False
+    assert capsys.readouterr().out == "node ccccccc: core runs from a checkout, so it has no node to give\n"
+
+    def unreachable(client, binary):
+        raise UpdateError("core didn't say which node it runs: 502")
+    monkeypatch.setattr(node_update, "behind", unreachable)
+    assert here.cli._upgrade_node(here.cfg) is True
+    assert "couldn't ask core which build it runs: core didn't say which node it runs: 502" in capsys.readouterr().out
+
+    here.core(NEWER)
+
+    def broken(client):
+        raise UpdateError("uv couldn't install it: no solution")
+    monkeypatch.setattr(node_update, "install", broken)
+    assert here.cli._upgrade_node(here.cfg) is True
+    assert capsys.readouterr().out == "node ccccccc → ddddddd: uv couldn't install it: no solution\n"
+    assert not here.restarted
+
+
+def test_one_upgrade_does_extensions_then_the_node(here, monkeypatch, capsys):
+    cli = here.cli
+    here.core(NEWER)
+    cli.main(["upgrade"])                                     # nothing added here yet: the node all the same
+    assert capsys.readouterr().out == ("No extensions here yet: pointman add <name>\n"
+                                       "node ccccccc → ddddddd\n" + RESTARTING)
+
+    order = []
+    monkeypatch.setattr(cli, "_upgrade_extensions", lambda cfg, asked: order.append(("extensions", asked)) or True)
+    monkeypatch.setattr(cli, "_upgrade_node", lambda cfg: order.append("node") or False)
+    with pytest.raises(SystemExit) as e:                    # an extension that went wrong: the node still goes
+        cli.main(["upgrade"])
+    assert e.value.code == 1 and order == [("extensions", []), "node"]
+    order.clear()
+    with pytest.raises(SystemExit):
+        cli.main(["upgrade", "rota"])                       # names: those extensions only
+    assert order == [("extensions", ["rota"])]
+    order.clear()
+    with pytest.raises(SystemExit):
+        cli.main(["node", "upgrade"])                       # the old name is the same command
+    assert order == [("extensions", []), "node"]
+
+
+def test_node_restart_restarts_both_nodes(monkeypatch, capsys):
+    from messageboard import cli
+
+    services = {"python": (["launchctl", "kickstart", "-k", "gui/501/ai.aurelio.messageboard.agent"], None),
+                "rust": (["launchctl", "kickstart", "-k", "gui/501/ai.aurelio.messageboard.node"], None)}
+    monkeypatch.setattr(cli, "_node_services", lambda: services)
+    ran = []
+
+    def run(argv, **kw):
+        ran.append(argv[-1])
+        return subprocess.CompletedProcess(argv, 0 if len(ran) < 3 else 113, "", "Could not find service")
+    monkeypatch.setattr(subprocess, "run", run)
+    cli.main(["node", "restart"])
+    assert ran == ["gui/501/ai.aurelio.messageboard.agent", "gui/501/ai.aurelio.messageboard.node"]
+    assert capsys.readouterr().out == "The node is restarting: it's back in about 10 s, and woken runs carry on.\n"
+    with pytest.raises(SystemExit, match="pointman node restart: Could not find service"):
+        cli.main(["node", "restart"])
+
+
+def test_node_services_from_launchd_and_systemd(tmp_path, monkeypatch):
+    import plistlib
+    import sys
+
+    from messageboard import cli
+
+    monkeypatch.setattr(cli.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    uid = os.getuid()
+    agents = tmp_path / "Library/LaunchAgents"
+    agents.mkdir(parents=True)
+    python = f"gui/{uid}/ai.aurelio.messageboard.agent"
+    assert cli._node_services() == {"python": (["launchctl", "kickstart", "-k", python], None)}   # as before
+    (agents / "ai.aurelio.messageboard.agent.plist").write_bytes(plistlib.dumps(
+        {"ProgramArguments": ["/Apps/Dailies Agent.app/Contents/MacOS/DailiesAgent", "/bin/pointman", "node", "run"]}))
+    (agents / "ai.aurelio.messageboard.node.plist").write_bytes(plistlib.dumps(
+        {"ProgramArguments": [str(tmp_path / ".local/bin/mb-node"), "run", "--name", "studio-rust"]}))
+    assert cli._node_services() == {
+        "python": (["launchctl", "kickstart", "-k", python], None),
+        "rust": (["launchctl", "kickstart", "-k", f"gui/{uid}/ai.aurelio.messageboard.node"],
+                 tmp_path / ".local/bin/mb-node")}
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    units = tmp_path / ".config/systemd/user"
+    units.mkdir(parents=True)
+    assert cli._node_services() == {"python": (["systemctl", "--user", "restart", "mb-agent"], None)}
+    (units / "pointman-node.service").write_text("[Service]\nExecStart=%h/.local/bin/pointman node run\n")
+    (units / "pointman-rust-node.service").write_text(
+        "[Unit]\nDescription=x\n\n[Service]\nExecStart=%h/.local/bin/pointman-node run --name nixos-rust\n")
+    assert cli._node_services() == {
+        "python": (["systemctl", "--user", "restart", "pointman-node"], None),
+        "rust": (["systemctl", "--user", "restart", "pointman-rust-node"], tmp_path / ".local/bin/pointman-node")}
+
+
+def test_upgrading_another_node_updates_its_node_last(capsys):
+    from messageboard import cli
+
+    class Owner:
+        def __init__(self, health):
+            self.reported, self.calls = health, []
+
+        def extensions(self):
+            return [{"id": "rota", "nodes": [{"machine": "studio"}]}, {"id": "blender", "nodes": []}]
+
+        def install_extension(self, name, node, want=None):
+            self.calls.append(("install", name))
+            return {"job": "job_1"}
+
+        def health(self, machine=None, everything=False):
+            return self.reported
+
+        def health_fix(self, items):
+            self.calls.append(("fix", items))
+            return [{"job": "job_2", "machine": "studio", "part": "node", "action": "update"}]
+
+    behind = Owner([{"machine": "studio", "parts": [{"id": "node", "needs": ["update"], "version": COMMIT,
+                                                     "latest": NEWER}]}])
+    cli._upgrade_there(behind, "studio", [])
+    assert behind.calls == [("install", "rota"), ("fix", [{"machine": "studio", "part": "node",
+                                                           "action": "update", "force": False}])]
+    out = capsys.readouterr().out
+    assert out.endswith("studio's node ccccccc → ddddddd: updating (job_2), if its node-allow.toml has "
+                        "upkeep = [\"update\"]\n")
+    level = Owner([{"machine": "studio", "parts": []}])
+    cli._upgrade_there(level, "studio", [])
+    assert capsys.readouterr().out.endswith("studio's node: up to date when it last reported\n")
+    assert [c[0] for c in level.calls] == ["install"]
+    cli._upgrade_there(Owner([]), "studio", [])
+    assert "studio's node hasn't reported its health" in capsys.readouterr().out
+    named = Owner([])
+    cli._upgrade_there(named, "studio", ["blender"])           # names: those only
+    assert named.calls == [("install", "blender")]

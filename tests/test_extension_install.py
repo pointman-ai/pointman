@@ -245,6 +245,7 @@ def cli_node(env, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(cli, "_core", lambda cfg: Core(env["client"], env["mac"]))
     monkeypatch.setattr(cli, "SOURCES", tmp_path / "sources")
     monkeypatch.setattr(cli, "_clone", lambda owner, repo: pytest.fail(f"cloned {owner}/{repo}"))
+    monkeypatch.setattr(cli, "_upgrade_node", lambda cfg: False)       # the node's own step: test_node_update
     return cli
 
 

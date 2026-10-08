@@ -43,6 +43,21 @@ def _no_real_services(monkeypatch):
 
     monkeypatch.setattr(launchd, "install", refuse)
     monkeypatch.setattr(launchd, "uninstall", refuse)
+    # nor restarts its node (`pointman upgrade`, `node restart`): launchctl and systemctl may only look
+    import subprocess
+
+    run = subprocess.run
+
+    def looks_only(argv, *a, **k):
+        if isinstance(argv, (list, tuple)) and len(argv) > 1 and (
+                (Path(str(argv[0])).name == "launchctl" and argv[1] in ("kickstart", "bootstrap", "bootout", "load",
+                                                                        "unload", "kill", "stop", "start"))
+                or (Path(str(argv[0])).name == "systemctl" and any(
+                    w in argv for w in ("restart", "start", "stop", "enable", "disable", "daemon-reload")))):
+            raise AssertionError(f"a test tried to change this machine's services ({' '.join(map(str, argv[:3]))}): "
+                                 "fake subprocess.run in the test")
+        return run(argv, *a, **k)
+    monkeypatch.setattr(subprocess, "run", looks_only)
     # nor this Mac's Keychain (MB-270): reading the person's token puts a prompt on their screen
     # nor this machine's agent.toml where code reads it by its path at call time (its projects_token, MB-270)
     from messageboard.agent import config

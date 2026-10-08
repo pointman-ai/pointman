@@ -399,6 +399,7 @@ def cli_add(gh, tmp_path, monkeypatch):
     monkeypatch.setattr(config, "load", lambda: cfg)
     monkeypatch.setattr(config, "STATE_DIR", tmp_path / "state")
     monkeypatch.setattr(cli, "_core", lambda cfg: Core(gh["client"], gh["env"]["mac"]))
+    monkeypatch.setattr(cli, "_upgrade_node", lambda cfg: False)       # the node's own step: test_node_update
     real = cli.RemoteAdmin
     monkeypatch.setattr(cli, "RemoteAdmin", lambda server, token: real(
         server, token, http=TestClient(gh["env"]["app"], headers=gh["james"])))
