@@ -401,7 +401,8 @@ class Live:
     format: str | None = None
     title: str | None = None
     content: dict | None = None       # a blocks or board pane's content now: its snapshot
-    dirty: bool = False               # patched since it was last saved
+    dirty: bool = False               # changed since it was last saved
+    saved: bool = False               # its first content has been saved
     up: dict = field(default_factory=dict)    # each app connection's last seq: older ones are dropped
     up_next: int = 0                  # core numbers inputs to the node itself: two apps each count from 0
     down: int = -1                    # the node's last seq
@@ -495,8 +496,13 @@ class Relay:
             content = {fmt: out[fmt]}
             if len(compact(content)) > MAX_CONTENT:
                 return False
-            p.format, p.content, p.dirty, p.as_of = p.format or fmt, content, False, db.now()
-            self._save_soon(p)
+            first = not p.saved
+            p.format, p.content, p.as_of = p.format or fmt, content, db.now()
+            if first:                         # saved at once, so the next open draws it straight away
+                p.dirty, p.saved = False, True
+                self._save_soon(p)
+            else:                             # a pane that sets often (a clock) is saved by the sweep
+                p.dirty = True
             return True
         if out["op"] == "patch":
             if p.content is None:
