@@ -173,8 +173,9 @@ polling summaries: `thread.created`, `post.created`, `post.edited`, `post.delete
 `reaction.changed`, `thread.read` (seen only by its reader, so their other apps clear it),
 `run.updated` (an agent's run started, changed what it's doing, or finished, with the run),
 `agent.updated` (an agent's settings), `job.updated` (work for a machine queued, taken, moving
-or finished; never core's own commands to a node) and `question.updated` (a question card answered,
-opened again or gone, with the question; [terminals.md](terminals.md)).
+or finished; never core's own commands to a node), `question.updated` (a question card answered,
+opened again or gone, with the question; [terminals.md](terminals.md)) and `permission.updated` (a
+permission card approved, added, failed or declined, with the request; [permissions.md](permissions.md)).
 
 - **The database writes it,** with triggers, in the same transaction as the change. So posts made
   through `/api`, `/v1`, MCP or the CLI all appear, and none is missed.

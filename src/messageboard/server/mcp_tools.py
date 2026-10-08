@@ -21,10 +21,11 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import audit, avatars, board, charts, db, decisions, design, ext_commands, ext_panels, github_app, github_watch, mcp_access, node_binding, pins, secret_requests, sessions, spawning, splits, terminals, thread_status, vault
+from . import audit, avatars, board, charts, db, decisions, design, ext_commands, ext_panels, github_app, github_watch, mcp_access, node_binding, permissions, pins, secret_requests, sessions, spawning, splits, terminals, thread_status, vault
 from . import search as hybrid
 from .v1 import common as v1common
 from .v1 import items as v1items
+from .v1 import permissions as v1permissions
 from .v1 import project_files as v1files
 from .v1.models import ItemChanges, NewItem, NewMove, ProjectFileIn
 from . import telemetry as telemetry_board
@@ -648,12 +649,19 @@ def build(ctx) -> MCPServer:
                     f"{server}. End your turn now, or carry on with what doesn't need it.")
 
     @mcp.tool()
-    async def request_permission(rule: str, reason: str, thread_id: int, context: Context) -> str:
+    async def request_permission(rule: str, reason: str, thread_id: int, context: Context,
+                                 list: str | None = None) -> str:
         """Ask for a Claude Code permission rule you need, when an action of yours is stopped at a
         permission check: like "Bash(gh pr merge:*)". A decision for the workspace's owners, posted in the
         thread you're working in: if they allow it, your node adds the rule to your runs, and their answer
         wakes you here to carry on. Name exactly what you need, never a whole tool. reason: what it's for,
-        in a line. Never ask a person to change your permissions by hand or run the command for you."""
+        in a line. Never ask a person to change your permissions by hand or run the command for you.
+        list: instead, the rule goes in your machine's ~/.claude/settings.json, for every Claude Code
+        session there: permissions.allow, permissions.ask, permissions.deny, autoMode.allow or
+        autoMode.environment (autoMode's rules are in words, and only work there). An owner approves it
+        signed in their app, the node adds it, and a reply @mentions you."""
+        if list is not None:
+            return await settings_permission(rule, reason, thread_id, list, context)
         async with session(context) as (conn, p, url):
             try:
                 with db.transaction(conn):
@@ -663,6 +671,58 @@ def build(ctx) -> MCPServer:
                 raise ToolError(str(e)) from e
             return (f"Asked [{mid}]: when they allow it, their answer @mentions you and your next run may do "
                     f"{rule.strip()} without asking. End your turn now, or carry on with what doesn't need it.")
+
+    async def settings_permission(rule: str, reason: str, thread_id: int, list_: str, context: Context) -> str:
+        """request_permission with a list: a card for a rule in the machine's settings (permissions.py)."""
+        async with session(context) as (conn, p, url):
+            try:
+                me = board.member(conn, p.member_id)
+                if me["kind"] != "agent":
+                    raise board.BoardError("request_permission is for agents; a person runs `pointman permissions "
+                                           "request` on the machine")
+                machine = sessions.clean_machine(permissions.machine_of(me))
+                if not machine:
+                    raise board.BoardError("the board doesn't know which machine you run on, so whose settings "
+                                           "to ask for: run `pointman permissions request` there")
+                ws = audit.workspace_of(conn, p.member_id)
+                root = terminals.root_in(conn, ws, thread_id)
+                if root is None or not conn.execute(
+                        """SELECT 1 FROM channels WHERE id = ? AND (kind = 'channel'
+                           OR id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))""",
+                        (root["channel_id"], p.member_id)).fetchone():
+                    raise board.BoardError(f"no thread {thread_id} here")
+                pid, _ = permissions.request(conn, workspace_id=ws, asker_id=p.member_id, root=root,
+                                             machine=machine, rule=rule, list_=list_, why=reason)
+                r = conn.execute("SELECT message_id, rule, state FROM permission_requests WHERE id = ?",
+                                 (pid,)).fetchone()
+                board.in_thread(conn, p.member_id, r["message_id"], "posting")
+            except board.BoardError as e:
+                raise ToolError(str(e)) from e
+            if r["state"] != "open":
+                return (f"Already approved ([{r['message_id']}], {permissions.ref(pid)}): {machine}'s node is "
+                        "adding it, and a reply @mentions you when it has.")
+            return (f"Asked [{r['message_id']}] ({permissions.ref(pid)}): when an owner approves it in their app, "
+                    f"{machine}'s node adds {r['rule']} to {list_} in {permissions.FILE}, and a reply @mentions "
+                    "you here. It applies from your next run there. End your turn now, or carry on with what "
+                    "doesn't need it.")
+
+    @mcp.tool()
+    async def list_permissions(context: Context, machine: str | None = None) -> str:
+        """The Claude Code permission rules in a machine's ~/.claude/settings.json, read by its node now:
+        permissions.allow, permissions.ask, permissions.deny, autoMode.allow and autoMode.environment.
+        machine: default, the one you run on."""
+        async with session(context) as (conn, p, url):
+            me = board.member(conn, p.member_id)
+            machine = (machine or "").strip() or permissions.machine_of(me)
+            if not machine:
+                raise ToolError("machine: the board doesn't know which machine you run on")
+            ws = audit.workspace_of(conn, p.member_id)
+        try:
+            got = await v1permissions.read_lists(ctx, ws, p, machine)
+        except v1common.ApiError as e:
+            raise ToolError(e.message) from e
+        return "\n".join(f"{name}: " + (", ".join(json.dumps(r) for r in rules) if rules else "(none)")
+                         for name, rules in got.lists.items()) + f"\n(in {got.file} on {got.machine})"
 
     @mcp.tool(meta=ALWAYS_LOAD)
     async def post_message(text: str, context: Context, thread_id: int | None = None, channel: str | None = None,

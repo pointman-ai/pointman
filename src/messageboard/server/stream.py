@@ -142,7 +142,8 @@ def _event(e) -> dict:
     return {"t": "event", "cursor": e.cursor, "type": e.type, "data": data}
 
 
-TERMINAL_KINDS_SQL = "(substr(kind, 1, 9) = 'terminal.' OR substr(kind, 1, 8) = 'session.')"
+TERMINAL_KINDS_SQL = ("(substr(kind, 1, 9) = 'terminal.' OR substr(kind, 1, 8) = 'session.' "
+                      "OR substr(kind, 1, 11) = 'permission.')")
 
 
 def _claim_sql(kinds: list[str], machine: str | None, workspace_id: int | None = None) -> tuple[str, list]:

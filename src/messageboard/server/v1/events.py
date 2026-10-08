@@ -25,7 +25,8 @@ from .models import EventCounts, EventOut, EventPage
 
 router = APIRouter()
 GAP_AFTER = 5000      # (runs' progress makes many events: an hour away mustn't mean a reload)
-POSTS = {"thread.created", "post.created", "post.edited", "reaction.changed", "question.updated"}
+POSTS = {"thread.created", "post.created", "post.edited", "reaction.changed", "question.updated",
+         "permission.updated"}
 COUNTED = {"thread.created", "post.created", "post.deleted", "thread.read"}       # they change your badges
 
 
@@ -147,6 +148,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) 
                             move=moves.get(r["subject"]) if r["kind"] == "item.moved" else None,
                             work=work.get((r["workspace_id"], r["subject"])) if r["kind"] == "work.updated" else None,
                             question=post.question if post is not None and r["kind"] == "question.updated" else None,
+                            permission=post.permission if post is not None and r["kind"] == "permission.updated"
+                            else None,
                             read_through=encode("post", reads.get(r["subject"])) if r["kind"] == "thread.read"
                             else None, counts=counts))
     return out
