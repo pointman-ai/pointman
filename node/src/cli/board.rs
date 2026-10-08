@@ -184,6 +184,11 @@ struct Setup {
     rules: Vec<(String, Option<Profile>)>,
 }
 
+/// agent.toml's `projects_token`: a person's or agent's token for the board's own verbs.
+pub(super) fn projects_token() -> Option<String> {
+    agent_toml().ok().and_then(|(_, t)| t.projects_token).filter(|t| !t.is_empty())
+}
+
 fn agent_toml() -> Result<(PathBuf, AgentToml)> {
     let path = config::default_config_path();
     let Ok(text) = std::fs::read_to_string(&path) else {

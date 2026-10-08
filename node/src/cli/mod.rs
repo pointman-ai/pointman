@@ -10,6 +10,7 @@ pub mod health;
 pub mod machine;
 pub mod member;
 pub mod node;
+pub mod permissions; // MB-335
 pub mod post;
 pub mod secrets; // P4
 pub mod setup; // P2

@@ -12,6 +12,7 @@ use tokio::time::Instant;
 use tracing::{info, warn};
 
 use crate::extensions::Extensions;
+use crate::permissions::{is_permission_kind, Permissions};
 use crate::proto::{Command, Order, VERSION};
 use crate::questions::{is_question_kind, Questions};
 use crate::secrets::{is_secret_kind, Vault};
@@ -71,6 +72,8 @@ pub struct Ctx {
     pub questions: Option<Arc<Questions>>,
     /// Extensions' commands (`rota.status`, `opendesign.make`, …) and core's `publish`/`rescan`.
     pub extensions: Option<Arc<Extensions>>,
+    /// Permission rules approved from the apps (`permission.add`), into ~/.claude/settings.json.
+    pub permissions: Option<Arc<Permissions>>,
 }
 
 /// What a job ended as: PATCHed to core as is.
@@ -111,6 +114,12 @@ pub async fn perform(ctx: &Ctx, cmd: &Command) -> Outcome {
     if is_question_kind(&cmd.kind) {
         return match &ctx.questions {
             Some(q) => q.answer(cmd).await,
+            None => missing(),
+        };
+    }
+    if is_permission_kind(&cmd.kind) {
+        return match &ctx.permissions {
+            Some(p) => p.perform(cmd).await,
             None => missing(),
         };
     }
@@ -285,6 +294,7 @@ mod tests {
             terminals: None,
             questions: None,
             extensions: None,
+            permissions: None,
         }
     }
 
