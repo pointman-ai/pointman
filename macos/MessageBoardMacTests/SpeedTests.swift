@@ -7,9 +7,18 @@ import XCTest
 @MainActor
 final class SpeedTests: XCTestCase {
     func testCoresOwnTimeFromServerTiming() {
-        XCTAssertEqual(Requests.coreTime(#"db;dur=0.4;desc="2 statements", total;dur=110.5"#), 110.5)
-        XCTAssertEqual(Requests.coreTime("total;dur=1.2"), 1.2)
-        XCTAssertNil(Requests.coreTime(#"db;dur=0.4;desc="2 statements""#))
+        let slow = CoreTiming(#"db;dur=1203.5;desc="111 statements", total;dur=1340.2"#)
+        XCTAssertEqual(slow, CoreTiming(total: 1340.2, db: 1203.5, statements: 111))
+        XCTAssertEqual(slow?.description, "core 1340 ms (db 1204 ms, 111 statements)")
+        XCTAssertEqual(CoreTiming("total;dur=1.2")?.description, "core 1 ms")
+        XCTAssertNil(CoreTiming(#"db;dur=0.4;desc="2 statements""#))
+    }
+
+    /// core's average is over the replies that said it, and so is the wait beside it
+    func testCoresAverageIsOverTheSameReplies() {
+        XCTAssertEqual(Requests.averages(count: 2, wait: 600, timed: 2, timedWait: 600, core: 200), "300 ms, core 100 ms")
+        XCTAssertEqual(Requests.averages(count: 4, wait: 1208, timed: 3, timedWait: 1020, core: 960), "302 ms; 3 timed: 340 ms, core 320 ms")
+        XCTAssertEqual(Requests.averages(count: 2, wait: 500, timed: 0, timedWait: 0, core: 0), "250 ms")
     }
 
     func testRoutesFoldTheirIds() {
