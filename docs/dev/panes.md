@@ -335,7 +335,7 @@ JSON-RPC over the extension's stdio (`extensions/host`), as its commands are:
 
 | Method | From | Params | Answer |
 |---|---|---|---|
-| `pane.open` | node | `{pane, open, target, context, viewer}` | `{format, title, blocks}` (or `board`, or `{format: "page", path}`) |
+| `pane.open` | node | `{pane, open, target, context, viewer}` | `{format, title, blocks}` (or `board`), or `{format: "page", title, path, folder?}`: `path` the first file, under `folder` (inside the extension's package, its state folder or a folder its permissions list; the package without one) |
 | `pane.input` | node | `{pane, seq, event}` | `{}` when it applied, and its patch follows; an error when it didn't, which the node sends the apps as `refused {input: seq, reason}` (the error's message, cut to 200 characters) |
 | `pane.context` | node | `{pane, context}` | nothing |
 | `pane.close` | node | `{pane, reason}` | nothing |
@@ -348,7 +348,8 @@ JSON-RPC over the extension's stdio (`extensions/host`), as its commands are:
   the page in a web view through its own scheme (`pointman-pane://pane_12/index.html`); for each file
   it sends `pane_ctl {op: "get", path, req}`, and the node answers `pane {op: "file", req, path, status,
   type, data, part, last}`: base64, up to 1 MiB a part, parts in order and `last: true` on the final one,
-  404 for a file that isn't there, only files under the pane's folder. Core numbers the `req`s itself,
+  404 for a file that isn't there, only regular files under the pane's folder (symlinks resolved first),
+  413 for one over 64 MiB; the node sends 704 KiB of data a part, so a frame stays under 1 MiB. Core numbers the `req`s itself,
   so a file goes back only to the app that asked; nothing is stored or served over HTTP. The page can
   reach nothing outside that scheme, and `postMessage({kind, block, value})` from it becomes `input`.
 - SDKs (Python and Rust) get `Pane` helpers: `open`, `set`, `patch`, `on_input`.
