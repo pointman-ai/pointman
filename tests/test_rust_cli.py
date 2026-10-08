@@ -5,6 +5,7 @@ James, thread 2255 [2919])."""
 import re
 from pathlib import Path
 
+from messageboard.server.v1.common import reset_limits
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 
 API = Path(__file__).resolve().parents[1] / "node/src/cli/api.rs"
@@ -21,7 +22,9 @@ def test_every_path_the_rust_cli_calls_is_served(env):
     assert len(paths) >= 8
     missing = []
     for method, path in paths:
-        # without a token: a route core serves says who are you (401); one it doesn't, 404 or 405
+        # without a token: a route core serves says who are you (401); one it doesn't, 404 or 405. Each
+        # call starts with a full allowance of tokenless calls, which allows 20 in a row (FAILED_AUTH)
+        reset_limits()
         r = env["client"].request(method, re.sub(r"\{[^}]*\}", "1", path), json={} if method != "GET" else None)
         if r.status_code != 401:
             missing.append(f"{method} {path}: {r.status_code}")
