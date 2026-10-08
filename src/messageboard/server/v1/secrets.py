@@ -61,8 +61,10 @@ def list_secrets(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3
     """The workspace's vault, the latest used first, each with its last few uses (never a value)."""
     names = [r[0] for r in c.execute("SELECT name FROM vault_items WHERE workspace_id = ? AND revoked_at IS NULL",
                                      (w.id,))]
-    out = [vault.item_out(c, n, log_limit=3) for n in names
-           if p.kind == "human" or vault.may_use_item(c, n, p.member_id)]
+    if p.kind != "human":
+        mine = vault.usable(c, names, p.member_id)
+        names = [n for n in names if n in mine]
+    out = vault.items_out(c, names, log_limit=3)
     out.sort(key=lambda i: -(i["log"][0]["at"] if i["log"] else i["created_at"]))
     return [secret_out(d) for d in out]
 

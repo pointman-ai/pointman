@@ -79,3 +79,36 @@ def test_needs_you_runs_as_many_statements_for_ten_threads_of_asks_as_for_two(en
     assert len(many.json()) == 10
     count = lambda r: int(re.search(r'desc="(\d+) statements"', r.headers["server-timing"])[1])   # noqa: E731
     assert count(many) == count(few) <= BUDGETS["needs-you, with asks"], (count(few), count(many))
+
+
+def test_the_vault_lists_twelve_items_in_as_many_statements_as_two(env):
+    """The vault's list read each item's parts one by one, about a dozen statements an item: 1.3 s of
+    core's time at the apps' launch (loupe, thread 2800 [5057]). Now a fixed few, for a person and an
+    agent alike, and each item reads as before."""
+    from messageboard.server import vault
+
+    c, james, scene = env["client"], env["james"], env["scene"]
+    conn = db.connect(env["data"] / "board.db")
+    ids = {h: conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0] for h in ("james", "scene")}
+    general = conn.execute("SELECT id FROM channels WHERE name = 'general'").fetchone()[0]
+
+    def store(n: int, start: int) -> None:
+        with db.transaction(conn):
+            for i in range(start, start + n):
+                vault.store(conn, name=f"KEY_{i}", member_id=ids["james"], machine="studio",
+                            grant=[ids["scene"]] if i % 2 else [], hours=None, note=f"key {i}", channel_id=general,
+                            thread_id=None, title=None, text="x")
+
+    store(2, 0)
+    for h in (james, scene):                         # each token's first call also notes it was seen
+        c.get("/v1/workspaces/ws_1/secrets", headers=h)
+    few = {who: statements(c, "/v1/workspaces/ws_1/secrets", h) for who, h in (("james", james), ("scene", scene))}
+    store(10, 2)
+    many = {who: statements(c, "/v1/workspaces/ws_1/secrets", h) for who, h in (("james", james), ("scene", scene))}
+    assert many == few and max(many.values()) <= 10, many
+    listed = c.get("/v1/workspaces/ws_1/secrets", headers=james).json()
+    assert len(listed) == 12 and [s["name"] for s in c.get("/v1/workspaces/ws_1/secrets", headers=scene).json()
+                                  ] == [s["name"] for s in listed if "scene" in s["access"]]
+    one = c.get("/v1/workspaces/ws_1/secrets/KEY_3", headers=james).json()
+    assert next(s for s in listed if s["name"] == "KEY_3") == {**one, "log": one["log"][:3]}
+    assert one["access"] == ["james", "scene"] and one["note"] == "key 3" and one["versions"][0]["stored_by"] == "james"

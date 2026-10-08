@@ -426,32 +426,88 @@ def on_request_done(conn, req, result: dict | None) -> None:
 
 def item_out(conn, name: str, *, log_limit: int = 50) -> dict:
     """An item: its versions, who may use it, and its log (no values anywhere)."""
-    it = item(conn, name)
-    if it is None:
+    out = items_out(conn, [name], log_limit=log_limit)
+    if not out:
         raise board.BoardError(f"there's no {name} in the vault")
-    handle = lambda mid: board.member(conn, mid)["handle"] if mid else None  # noqa: E731
-    versions = conn.execute("SELECT * FROM secrets WHERE item = ? ORDER BY version DESC NULLS LAST", (name,)).fetchall()
-    cur = next((v for v in versions if v["status"] == "ready"), None)
-    info = db.loads(cur["info"], {}) if cur else {}
-    entries = conn.execute("""SELECT l.*, s.version FROM vault_log l LEFT JOIN secrets s ON s.id = l.secret_id
-                              WHERE l.item = ? ORDER BY l.id DESC LIMIT ?""", (name, log_limit)).fetchall()
-    return {
-        "name": name, "note": it["note"], "kind": info.get("kind"), "keys": info.get("keys"),
-        "created_by": handle(it["created_by"]), "created_at": it["created_at"],
-        "revoked_at": it["revoked_at"], "revoked_by": it["revoked_by"],
-        "version": cur["version"] if cur else None,
-        "expires_at": cur["expires_at"] if cur else None, "expired": bool(cur and expired(cur)),
-        "access": [handle(m) for m in access(conn, name)],
-        "machines": holders(conn, cur["id"]) if cur else [],
-        "versions": [{"version": v["version"], "stored_by": handle(v["shared_by"]), "machine": v["machine"],
-                      "at": v["created_at"], "expires_at": v["expires_at"], "status": v["status"]} for v in versions],
-        "log": [{"id": e["id"], "action": e["action"], "version": e["version"], "by": handle(e["member_id"]),
-                 "machine": e["machine"], "detail": e["detail"], "at": e["at"]} for e in entries],
-    }
+    return out[0]
+
+
+def items_out(conn, names: list[str], *, log_limit: int = 50) -> list[dict]:
+    """item_out for each of these items that exists, in their order, in seven statements however many
+    there are. Read item by item, the vault's list ran about a dozen statements per item and took 1.3 s
+    of core's time at the apps' launch (loupe, thread 2800 [5057])."""
+    names = list(dict.fromkeys(names))
+    if not names:
+        return []
+    marks = ",".join("?" * len(names))
+    its = {r["name"]: r for r in conn.execute(f"SELECT * FROM vault_items WHERE name IN ({marks})", names)}
+    versions: dict[str, list] = {n: [] for n in names}
+    for v in conn.execute(f"SELECT * FROM secrets WHERE item IN ({marks}) ORDER BY version DESC NULLS LAST", names):
+        versions[v["item"]].append(v)
+    logs: dict[str, list] = {n: [] for n in names}
+    for e in conn.execute(f"""SELECT * FROM (
+                                  SELECT l.*, s.version, ROW_NUMBER() OVER (PARTITION BY l.item ORDER BY l.id DESC) AS nth
+                                  FROM vault_log l LEFT JOIN secrets s ON s.id = l.secret_id WHERE l.item IN ({marks})) x
+                              WHERE nth <= ? ORDER BY id DESC""", (*names, log_limit)):
+        logs[e["item"]].append(e)
+    granted: dict[str, list[int]] = {n: [] for n in names}
+    for r in conn.execute(f"SELECT item, member_id FROM vault_access WHERE item IN ({marks}) ORDER BY granted_at",
+                          names):
+        granted[r["item"]].append(r["member_id"])
+    current = {n: next((v for v in versions[n] if v["status"] == "ready"), None) for n in names}
+    held: dict[int, list[str]] = {v["id"]: [] for v in current.values() if v}
+    if held:
+        for r in conn.execute(f"SELECT secret_id, machine FROM secret_seals WHERE secret_id IN "
+                              f"({','.join('?' * len(held))}) ORDER BY machine", list(held)):
+            held[r["secret_id"]].append(r["machine"])
+    who = {it["created_by"] for it in its.values()} | {m for ms in granted.values() for m in ms} | {
+        v["shared_by"] for vs in versions.values() for v in vs} | {e["member_id"] for es in logs.values() for e in es}
+    who.discard(None)
+    handles = {r["id"]: r["handle"] for r in conn.execute(
+        f"SELECT id, handle FROM members WHERE id IN ({','.join('?' * len(who))})", list(who))} if who else {}
+    handle = lambda mid: handles.get(mid) if mid else None  # noqa: E731
+    out = []
+    for name in names:
+        it = its.get(name)
+        if it is None:
+            continue
+        cur = current[name]
+        info = db.loads(cur["info"], {}) if cur else {}
+        # who may use it (access()): whoever stored it first, and everyone granted it; nobody once revoked
+        may = [] if it["revoked_at"] is not None else list(dict.fromkeys([it["created_by"], *granted[name]]))
+        out.append({
+            "name": name, "note": it["note"], "kind": info.get("kind"), "keys": info.get("keys"),
+            "created_by": handle(it["created_by"]), "created_at": it["created_at"],
+            "revoked_at": it["revoked_at"], "revoked_by": it["revoked_by"],
+            "version": cur["version"] if cur else None,
+            "expires_at": cur["expires_at"] if cur else None, "expired": bool(cur and expired(cur)),
+            "access": [handle(m) for m in may],
+            "machines": held[cur["id"]] if cur else [],
+            "versions": [{"version": v["version"], "stored_by": handle(v["shared_by"]), "machine": v["machine"],
+                          "at": v["created_at"], "expires_at": v["expires_at"], "status": v["status"]}
+                         for v in versions[name]],
+            "log": [{"id": e["id"], "action": e["action"], "version": e["version"], "by": handle(e["member_id"]),
+                     "machine": e["machine"], "detail": e["detail"], "at": e["at"]} for e in logs[name]],
+        })
+    return out
+
+
+def usable(conn, names: list[str], member_id: int) -> set[str]:
+    """Which of these items a member may use (may_use_item for each), in one statement."""
+    if not names:
+        return set()
+    marks = ",".join("?" * len(names))
+    return {r["name"] for r in conn.execute(
+        f"""SELECT name FROM vault_items WHERE name IN ({marks}) AND revoked_at IS NULL
+            AND (created_by = ? OR name IN (SELECT item FROM vault_access WHERE member_id = ?))""",
+        (*names, member_id, member_id))}
 
 
 def items(conn, member_id: int | None = None) -> list[dict]:
     """The vault's items (those a member may use, with member_id), newest activity first."""
     names = [r["name"] for r in conn.execute("SELECT name FROM vault_items WHERE revoked_at IS NULL")]
-    out = [item_out(conn, n, log_limit=3) for n in names if member_id is None or may_use_item(conn, n, member_id)]
+    if member_id is not None:
+        mine = usable(conn, names, member_id)
+        names = [n for n in names if n in mine]
+    out = items_out(conn, names, log_limit=3)
     return sorted(out, key=lambda i: -(i["log"][0]["at"] if i["log"] else i["created_at"]))
