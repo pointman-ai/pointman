@@ -25,7 +25,7 @@ const DARK: &str = "0x1c1c21";
 const MAC: bool = cfg!(target_os = "macos");
 
 /// Blender's own Python, run inside it to render a preview and export a USDZ.
-const BLENDER_JOB: &str = include_str!("../../../../src/messageboard/agent/blender_job.py");
+const BLENDER_JOB: &str = include_str!("blender_job.py");
 
 pub struct OutFile {
     pub role: String,

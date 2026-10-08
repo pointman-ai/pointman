@@ -8,7 +8,7 @@ import SwiftUI
 // a P-256 key made in the Secure Enclave that signs only after Face ID or Touch ID (a Mac's, whenever
 // the Mac is unlocked: thread 4841 [4941]), so the private half never leaves the chip. Its public half goes to core
 // (`POST /v1/me/devices`), and the person pins it on each machine by its fingerprint
-// (`pointman allow --device …`, S6), never through core. A node then does what a request signed
+// (`pointman devices add …`, S6), never through core. A node then does what a request signed
 // by it asks (a shell, the keys, an answer), and nothing core asks on its own. Shared with the Mac.
 
 /// What signs: the Secure Enclave's key, or (debug builds on a simulator, which has no enclave) a
@@ -333,7 +333,7 @@ struct ThisDeviceSection: View {
     @State private var registered = DeviceRegistration.registered
     @State private var copied = false
 
-    var command: String { "pointman allow --device \(fingerprint ?? "…")" }
+    var command: String { "pointman devices add \(fingerprint ?? "…")" }
 
     var body: some View {
         if model.canOpenTerminals && DeviceKey.available {

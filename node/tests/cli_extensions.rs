@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
@@ -505,11 +505,8 @@ fn upgrade_does_extensions_then_the_node() {
     core.set("GET /v1/node/package", bytes(b"a wheel".to_vec(), &"d".repeat(40), wheel));
     core.set(&format!("GET /v1/node/binary/{platform}"), bytes(b"rust build".to_vec(), &"e".repeat(40), "pointman"));
 
-    let restarting = "  The node is restarting: it's back in about 10 s, and woken runs carry on.\n";
-    assert_eq!(
-        m.ok(&["upgrade"]),
-        format!("No extensions here yet: pointman add <name>\nnode ccccccc → ddddddd\n{restarting}")
-    );
+    // no node services here: nothing to restart
+    assert_eq!(m.ok(&["upgrade"]), "No extensions here yet: pointman add <name>\nnode ccccccc → ddddddd\n");
     let args =
         |fake: &str| std::fs::read_to_string(m.dir.join("home").join(format!("{fake}-args"))).unwrap_or_default();
     let uv: Vec<String> = args("uv").lines().map(str::to_string).collect();
@@ -518,13 +515,48 @@ fn upgrade_does_extensions_then_the_node() {
     let binary = m.dir.join("home/.local/bin/pointman-node");
     assert_eq!(std::fs::read(&binary).unwrap(), b"rust build");
     assert_eq!(std::fs::metadata(&binary).unwrap().permissions().mode() & 0o777, 0o755);
-    // no service files here: the Python node's job, which its own error would explain
+    assert_eq!(args("launchctl") + &args("systemctl"), "");
+
+    // the Python node's service: it restarts, and `pointman` stays the Python one while it's here
+    let bin = m.dir.join("home/.local/bin");
+    std::fs::write(bin.join("pointman-py"), "#!python").unwrap();
+    std::fs::write(bin.join("pointman"), "#!python").unwrap();
+    let python_service = if cfg!(target_os = "macos") {
+        m.dir.join("home/Library/LaunchAgents/ai.aurelio.messageboard.agent.plist")
+    } else {
+        m.dir.join("home/.config/systemd/user/mb-agent.service")
+    };
+    std::fs::create_dir_all(python_service.parent().unwrap()).unwrap();
+    std::fs::write(&python_service, "").unwrap();
+    let restarting = "  The node is restarting: it's back in about 10 s, and woken runs carry on.\n";
+    assert_eq!(
+        m.ok(&["upgrade"]),
+        format!("No extensions here yet: pointman add <name>\nnode ccccccc → ddddddd\n{restarting}")
+    );
     if cfg!(target_os = "macos") {
         let uid = String::from_utf8(Command::new("/usr/bin/id").arg("-u").output().unwrap().stdout).unwrap();
         assert_eq!(args("launchctl"), format!("kickstart\n-k\ngui/{}/ai.aurelio.messageboard.agent\n", uid.trim()));
     } else {
         assert_eq!(args("systemctl"), "--user\nrestart\nmb-agent\n");
     }
+    assert!(std::fs::read_link(bin.join("pointman")).is_err());
+
+    // retired (MB-283): `pointman` is the Rust build from then on, said once
+    std::fs::remove_file(&python_service).unwrap();
+    assert_eq!(
+        m.ok(&["upgrade"]),
+        "No extensions here yet: pointman add <name>\nnode ccccccc → ddddddd\n  `pointman` is the Rust build now; \
+         core's verbs go to `pointman-py`\n"
+    );
+    assert_eq!(std::fs::read_link(bin.join("pointman")).unwrap(), Path::new("pointman-node"));
+    // uv's install writes the package's own `pointman` over the link: it goes back, and nothing's said
+    std::fs::write(
+        m.dir.join("bin/uv"),
+        "#!/bin/sh\nrm -f \"$HOME/.local/bin/pointman\"\nprintf '#!python' > \"$HOME/.local/bin/pointman\"\n",
+    )
+    .unwrap();
+    assert_eq!(m.ok(&["upgrade"]), "No extensions here yet: pointman add <name>\nnode ccccccc → ddddddd\n");
+    assert_eq!(std::fs::read_link(bin.join("pointman")).unwrap(), Path::new("pointman-node"));
 
     // level with core: nothing fetched, nothing restarted
     std::fs::remove_file(m.dir.join("home/launchctl-args")).ok();

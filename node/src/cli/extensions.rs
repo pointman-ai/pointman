@@ -1601,14 +1601,14 @@ fn latest_column(r: &Row, latest: Option<&BTreeMap<String, String>>) -> String {
 // ------------------------------------------------------------------------------- pointman agent
 
 /// `pointman agent <name> [add|remove <extension>]` (James, thread 2484 [3458]): an agent's own extensions,
-/// the same as `/agent` in a thread, as you and unposted. `agent init|run|retry` are old names of `init`
-/// and `run`, which the Python `pointman` still does.
+/// the same as `/agent` in a thread, as you and unposted. `agent init|run` are old names of `init` and
+/// `run` (setup.rs's MOVED); `agent retry` was the Python node's, retired with it (MB-283).
 pub fn agent(a: AgentArgs) -> Result<()> {
     let w = &a.words;
-    if w.first().is_none_or(|first| ["init", "run", "retry"].contains(&first.as_str()) || first.starts_with('-')) {
-        return super::python(&[vec!["agent".to_string()], w.clone()].concat());
+    if w.first().is_some_and(|first| first == "retry") {
+        exit("pointman agent retry: that was the Python node's queue of files, retired with it (MB-283)");
     }
-    if !(w.len() == 1 || (w.len() == 3 && (w[1] == "add" || w[1] == "remove"))) {
+    if !(w.len() == 1 || (w.len() == 3 && (w[1] == "add" || w[1] == "remove"))) || w[0].starts_with('-') {
         exit("pointman agent <name> [add|remove <extension>]");
     }
     let board = super::board()?;
@@ -1872,8 +1872,8 @@ struct Service {
 }
 
 /// This machine's node services, Python's and Rust's (MB-191) (cli.py's `_node_services`): launchd's
-/// jobs on a Mac (a job is there when its plist is; with neither, the Python one's, so its own error says
-/// so), systemd's user units elsewhere.
+/// jobs on a Mac, systemd's user units elsewhere, each there when its file is. The Python node's goes when
+/// it's retired here (MB-283: the installers keep it as .off), and then isn't restarted.
 fn node_services(home: &Path) -> Vec<Service> {
     if cfg!(target_os = "macos") {
         // SAFETY: getuid has no preconditions and can't fail
@@ -1890,16 +1890,16 @@ fn node_services(home: &Path) -> Vec<Service> {
             let runs = if node == "rust" { program_of(&plist) } else { None };
             found.push(Service { node, restart: kick(label), runs });
         }
-        if found.is_empty() {
-            found.push(Service { node: "python", restart: kick(NODE_LABELS[0].1), runs: None });
-        }
         return found;
     }
     let units = home.join(".config/systemd/user");
-    // the unit `pointman init` describes, else nixos's hand-made one from before
-    let python_unit = if units.join("pointman-node.service").exists() { "pointman-node" } else { "mb-agent" };
     let systemctl = |unit: &str| vec!["systemctl".into(), "--user".into(), "restart".into(), unit.to_string()];
-    let mut found = vec![Service { node: "python", restart: systemctl(python_unit), runs: None }];
+    let mut found = vec![];
+    // the Python node's: the unit `pointman init` described, else nixos's hand-made one from before
+    let python = ["pointman-node", "mb-agent"].into_iter().find(|u| units.join(format!("{u}.service")).is_file());
+    if let Some(unit) = python {
+        found.push(Service { node: "python", restart: systemctl(unit), runs: None });
+    }
     if let Ok(text) = std::fs::read_to_string(units.join("pointman-rust-node.service")) {
         let start = text
             .lines()
@@ -1937,6 +1937,7 @@ fn upgrade_node(here: &Here) -> bool {
     let services = node_services(&config::home());
     let bin_dir = tool_bin_dir();
     let binary = bin_dir.join("pointman-node");
+    let was_linked = is_rust_link(&bin_dir.join("pointman"));
     let raw = match here.raw() {
         Ok(r) => r,
         Err(e) => {
@@ -1978,6 +1979,15 @@ fn upgrade_node(here: &Here) -> bool {
             .map(|s| s.node)
             .collect();
     }
+    // MB-329: once the Python node is retired here, `pointman` is this build. uv's install writes the
+    // package's own `pointman` over the link, so it goes back each time; said only when it's new
+    if !services.iter().any(|s| s.node == "python") {
+        match link_rust_cli(&bin_dir) {
+            Ok(true) if !was_linked => println!("  `pointman` is the Rust build now; core's verbs go to `pointman-py`"),
+            Ok(_) => {}
+            Err(e) => println!("  `pointman` stays the Python one: {e}"),
+        }
+    }
     // before MB-286 the Rust node's job ran ~/.local/bin/mb-node: what's installed beside it isn't what runs
     if let Some(runs) = services.iter().find(|s| s.node == "rust").and_then(|s| s.runs.as_ref()) {
         if *runs != binary && sha256_of(runs) != sha256_of(&binary) {
@@ -1995,6 +2005,28 @@ fn upgrade_node(here: &Here) -> bool {
         println!("  The node is restarting: it's back in about 10 s, and woken runs carry on.");
     }
     false
+}
+
+pub(crate) fn is_rust_link(path: &Path) -> bool {
+    std::fs::read_link(path).is_ok_and(|to| to == Path::new("pointman-node"))
+}
+
+/// `pointman` → `pointman-node` in `bin_dir` (as the installers' --alone links it), where the package has
+/// put its own CLI there as `pointman-py`, for core's verbs. True when it's linked (now or already).
+pub(crate) fn link_rust_cli(bin_dir: &Path) -> std::io::Result<bool> {
+    let link = bin_dir.join("pointman");
+    if !bin_dir.join("pointman-py").is_file() || !bin_dir.join("pointman-node").is_file() {
+        return Ok(false);
+    }
+    if is_rust_link(&link) {
+        return Ok(true);
+    }
+    // a new link, then a rename over uv's script: `pointman` is never missing
+    let new = bin_dir.join(".pointman.new");
+    std::fs::remove_file(&new).ok();
+    std::os::unix::fs::symlink("pointman-node", &new)?;
+    std::fs::rename(&new, &link)?;
+    Ok(true)
 }
 
 /// Restart those node services: launchd or systemd starts each again, and woken runs carry on through it.
@@ -2493,13 +2525,35 @@ mod tests {
     }
 
     #[test]
+    fn pointman_links_to_the_rust_build_once_the_package_has_pointman_py() {
+        let bin = scratch("link");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("pointman"), "#!python").unwrap();
+        std::fs::write(bin.join("pointman-node"), "rust").unwrap();
+        // an older package, with no `pointman-py`: `pointman` stays the Python one
+        assert!(!link_rust_cli(&bin).unwrap());
+        assert_eq!(std::fs::read_to_string(bin.join("pointman")).unwrap(), "#!python");
+        std::fs::write(bin.join("pointman-py"), "#!python").unwrap();
+        assert!(link_rust_cli(&bin).unwrap());
+        assert!(is_rust_link(&bin.join("pointman")));
+        assert_eq!(std::fs::read_to_string(bin.join("pointman")).unwrap(), "rust");
+        // already: left as it is
+        assert!(link_rust_cli(&bin).unwrap());
+        // uv's next install writes its script over the link: it goes back
+        std::fs::remove_file(bin.join("pointman")).unwrap();
+        std::fs::write(bin.join("pointman"), "#!python").unwrap();
+        assert!(!is_rust_link(&bin.join("pointman")));
+        assert!(link_rust_cli(&bin).unwrap() && is_rust_link(&bin.join("pointman")));
+        assert!(!bin.join(".pointman.new").exists());
+        std::fs::remove_dir_all(bin).ok();
+    }
+
+    #[test]
     fn the_node_services_here() {
         let home = scratch("services");
-        let services = node_services(&home);
+        // none installed (the Python node's retired, MB-283): nothing to restart
+        assert!(node_services(&home).is_empty());
         if cfg!(target_os = "macos") {
-            // no jobs: the Python node's, so its own error says what's wrong
-            assert_eq!(services.len(), 1);
-            assert!(services[0].restart.join(" ").ends_with("/ai.aurelio.messageboard.agent"));
             let agents = home.join("Library/LaunchAgents");
             std::fs::create_dir_all(&agents).unwrap();
             std::fs::write(
@@ -2514,9 +2568,10 @@ mod tests {
             assert_eq!(services[0].runs.as_deref(), Some(Path::new("/Users/x/.local/bin/mb-node")));
             assert_eq!(services[0].restart[..3], ["launchctl", "kickstart", "-k"]);
         } else {
-            assert_eq!(services[0].restart, ["systemctl", "--user", "restart", "mb-agent"]);
             let units = home.join(".config/systemd/user");
             std::fs::create_dir_all(&units).unwrap();
+            std::fs::write(units.join("mb-agent.service"), "").unwrap();
+            assert_eq!(node_services(&home)[0].restart, ["systemctl", "--user", "restart", "mb-agent"]);
             std::fs::write(
                 units.join("pointman-rust-node.service"),
                 "[Service]\nExecStart=%h/.local/bin/pointman-node run\n",

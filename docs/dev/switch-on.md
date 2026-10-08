@@ -42,7 +42,7 @@ node/packaging/install-macos.sh --with-wakes --with-terminals
   ["session", "shell"]` and `questions = true` into the allowlist. `pointman allow
   --terminals off --questions off` (or `--terminals shell`, `session`) changes it at once, with no
   restart.
-- **Your devices (MB-269, once the apps sign):** on each machine, `pointman allow --device
+- **Your devices (MB-269, once the apps sign):** on each machine, `pointman devices add
   <fingerprint>` for each phone or Mac you'll use, its fingerprint from
   Settings › This device. From then on shells, typing and answers there need that device's
   signature.

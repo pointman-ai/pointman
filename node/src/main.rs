@@ -1,7 +1,7 @@
 //! pointman: Pointman on a machine (MB-114; James, thread 2255 [2919]). It's the node, grown from
 //! pointman-node: one stream to core (docs/dev/stream.md), the jobs core sends it, and a local socket that
 //! carries the machine's sessions' MCP calls up that stream. And it's the command line: commands
-//! that act on the board call core's /v1 (`cli`). One it doesn't do yet goes to the Python `pointman`.
+//! that act on the board call core's /v1 (`cli`). Core's own go to the Python `pointman-py`.
 //! pointman-node's own names (`pointman-node run`, `pointman-node mcp`, …) still work, so installs needn't change.
 
 mod behaviors;
@@ -43,8 +43,8 @@ use tracing_subscriber::filter::LevelFilter;
     name = "pointman",
     version,
     about = "Pointman: this machine's node, and the board from the command line",
-    after_help = "Core's own commands (`pointman core …`), `projects check`, `agent run|retry` and old names \
-                  still run on the Python `pointman`, which this hands them to."
+    after_help = "Core's own commands (`pointman core …`) and `projects check` run on the Python `pointman-py`, \
+                  which this hands them to."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -79,11 +79,13 @@ enum Cmd {
     /// Change the job kinds a running node takes, without reconnecting (core hears an `update`).
     #[command(hide = true)]
     Update(UpdateArgs),
-    /// What this machine's node allows: folders agents run in, terminals and questions, devices that sign
+    /// What this machine's node allows: folders agents run in, terminals and questions, what needs a device's signature
     #[command(hide = true)]
     Allow(AllowArgs),
     /// Claude Code permission rules in ~/.claude/settings.json: request one, add (approved in the app), remove, list
     Permissions(cli::permissions::PermissionsArgs),
+    /// Your phones and Macs, and which of them this machine trusts to open terminals and answer questions: list, add, remove
+    Devices(cli::devices::DevicesArgs),
     /// A terminal the Pointman app opened, here in your own terminal app (the app runs this: Settings › Terminals)
     #[command(hide = true)]
     Attach(cli::attach::AttachArgs),
@@ -101,7 +103,8 @@ enum Cmd {
         argv: Vec<String>,
     },
     // P2 (MB-331): setup and sessions, native (cli/setup.rs)
-    /// A new node on this machine: writes agent.toml and starts its background service (at login, and again if it stops)
+    /// A new node on this machine: writes agent.toml and starts the Rust node as its background service (at login, and
+    /// again if it stops)
     Init(InitArgs),
     /// The node, in the foreground (its background service runs this)
     Run(Box<RunArgs>),
@@ -140,7 +143,7 @@ enum Cmd {
     // P3 (MB-332): the board and file verbs (cli/board.rs)
     /// Publish files or folders now; --watch keeps one published into a thread
     Push(cli::board::PushArgs),
-    /// Make this node match core: Pointman itself, then every extension (being built; folder syncs are now push --watch)
+    /// Old name: `pointman upgrade` makes this node match core; folder syncs are push --watch
     Sync(cli::board::SyncArgs),
     /// Projects as TOML files: export, apply, check, list (docs/dev/projects.md)
     Projects(cli::board::ProjectsArgs),
@@ -220,7 +223,7 @@ struct NodeArgs {
 
 #[derive(Subcommand)]
 #[command(after_help = "`node add`, `upgrade`, `remove` and `list` are old names of `pointman add` and the \
-                        others: the Python `pointman` still runs them.")]
+                        others.")]
 enum NodeCmd {
     /// Connect to core and stay connected: take jobs, and carry sessions' MCP calls from the socket.
     Run(Box<RunArgs>),
@@ -231,7 +234,8 @@ enum NodeCmd {
     /// Restart this machine's node (launchd or systemd starts it again); woken runs carry on
     Restart,
     // P2 (MB-331)
-    /// install | remove: this node's background service, which starts it at login and again if it stops (launchd on a Mac)
+    /// install | remove: the Rust node as this machine's background service, which starts it at login and again if it
+    /// stops (launchd on a Mac, systemd on Linux); install stops the Python node's
     Service {
         #[arg(value_parser = ["install", "remove"], default_value = "install")]
         action: String,
@@ -376,7 +380,7 @@ enum VaultCmd {
 
 #[derive(Args)]
 #[command(group = clap::ArgGroup::new("what").required(true).multiple(true)
-    .args(["folder", "terminals", "questions", "device", "device_remove", "devices", "require_signed"]))]
+    .args(["folder", "terminals", "questions", "require_signed"]))]
 struct AllowArgs {
     /// The folder to allow (a root: agents may run in it and anywhere inside it)
     #[arg(long)]
@@ -387,18 +391,8 @@ struct AllowArgs {
     /// Whether agents' questions here go to the apps as cards, and their answers come back: on or off
     #[arg(long, value_parser = ["on", "off"])]
     questions: Option<String>,
-    /// Pin a person's device, by the fingerprint it shows (Settings › This device): what it signs opens
-    /// shells, types and answers here. Core lists the devices; only this machine pins one.
-    #[arg(long, value_name = "FINGERPRINT")]
-    device: Option<String>,
-    /// Unpin a device
-    #[arg(long, value_name = "FINGERPRINT")]
-    device_remove: Option<String>,
-    /// The devices pinned here
-    #[arg(long)]
-    devices: bool,
-    /// What needs a pinned device's signature: shell, session, keys, answer, or default (shell, keys and
-    /// answer once a device is pinned)
+    /// What needs a trusted device's signature: shell, session, keys, answer, or default (shell, keys and
+    /// answer once a device is trusted here: pointman devices add)
     #[arg(long, value_delimiter = ',')]
     require_signed: Option<Vec<String>>,
     /// The allowlist [default: ~/.config/message-board/node-allow.toml]
@@ -638,19 +632,12 @@ fn main() -> Result<()> {
                 no_service: a.no_service,
                 trust_device: &a.trust_device,
             };
-            // each device trusted is `pointman allow --device`
+            // each device trusted is `pointman devices add`
             cli::setup::init_here(&init, &mut |fp| {
-                let a = AllowArgs {
-                    folder: None,
-                    terminals: None,
-                    questions: None,
-                    device: Some(fp.to_string()),
-                    device_remove: None,
-                    devices: false,
-                    require_signed: None,
-                    allow_file: None,
-                };
-                allow(a).map_err(|e| eprintln!("Error: {e:#}")).is_ok()
+                cli::devices::add(&wakes::default_allow_file(), fp)
+                    .map(|said| println!("{said}"))
+                    .map_err(|e| eprintln!("Error: {e:#}"))
+                    .is_ok()
             })
         }
         Cmd::Node(NodeArgs { cmd: NodeCmd::Service { action } }) => cli::setup::service_here(&action),
@@ -670,6 +657,7 @@ fn main() -> Result<()> {
         // (end of P2)
         // P3 (MB-332)
         Cmd::Permissions(a) => cli::permissions::run(a),
+        Cmd::Devices(a) => cli::devices::run(a),
         Cmd::Attach(a) => cli::attach::run(a), // P9 (MB-346)
         Cmd::Push(a) => cli::board::push(a),
         Cmd::Sync(a) => cli::board::sync(a.rest),
@@ -730,41 +718,11 @@ fn allow(a: AllowArgs) -> Result<()> {
         let how = if on { "sends agents' questions to the apps as cards" } else { "keeps agents' questions here" };
         println!("{} {how}", file.display());
     }
-    if let Some(fp) = &a.device {
-        let board = cli::board()?;
-        let (ws, device) = cli::node::device_from_core(&board.core(None)?, fp)?;
-        let pinned = wakes::pin_device(&file, device.clone(), &ws).map_err(anyhow::Error::msg)?;
-        println!(
-            "pinned {} (@{}, {}) for workspace {ws}: {} device(s) here",
-            device.name,
-            device.handle,
-            device.fingerprint,
-            pinned.len()
-        );
-    }
-    if let Some(fp) = &a.device_remove {
-        let left = wakes::unpin_device(&file, fp).map_err(anyhow::Error::msg)?;
-        println!("unpinned {}: {} device(s) left", signed::normalize(fp), left.len());
-    }
     if let Some(what) = &a.require_signed {
         match wakes::set_require_signed(&file, what).map_err(anyhow::Error::msg)? {
             Some(list) => println!("{} needs a signature for: {}", file.display(), list.join(", ")),
-            None => println!("{} needs a signature for shell, keys and answer once a device is pinned", file.display()),
+            None => println!("{} needs a signature for shell, keys and answer once a device is trusted", file.display()),
         }
-    }
-    if a.devices || a.device.is_some() || a.device_remove.is_some() || a.require_signed.is_some() {
-        let allow = wakes::Allow::load(&file).map_err(anyhow::Error::msg)?;
-        if allow.devices.is_empty() {
-            println!("no devices pinned here");
-        }
-        for d in &allow.devices {
-            println!("  {}  {} (@{})", d.fingerprint, d.name, d.handle);
-        }
-        let need: Vec<&str> = signed::SIGNABLE.iter().copied().filter(|w| allow.requires(w)).collect();
-        println!(
-            "signed by a pinned device: {}",
-            if need.is_empty() { "nothing".to_string() } else { need.join(", ") }
-        );
     }
     Ok(())
 }

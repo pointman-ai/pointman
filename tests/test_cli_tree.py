@@ -232,11 +232,11 @@ def test_allow_is_the_rust_nodes_own(tmp_path, monkeypatch):
     ran = []
     monkeypatch.setattr(os, "execv", lambda path, argv: ran.append((path, argv)))
     with pytest.raises(SystemExit, match="the node isn't installed here yet: pointman upgrade installs it"):
-        cli.main(["allow", "--device", "293E-AAAA-BBBB-CCCC"])
+        cli.main(["allow", "--terminals", "shell"])
     (tmp_path / "pointman-node").write_text("#!/bin/sh\n")
-    cli.main(["allow", "--device", "293E-AAAA-BBBB-CCCC"])
+    cli.main(["allow", "--terminals", "shell"])
     cli.main(["allow", "--help"])                        # its help is the Rust node's, as `pointman allow`
-    assert ran == [(str(tmp_path / "pointman-node"), ["pointman", "allow", "--device", "293E-AAAA-BBBB-CCCC"]),
+    assert ran == [(str(tmp_path / "pointman-node"), ["pointman", "allow", "--terminals", "shell"]),
                    (str(tmp_path / "pointman-node"), ["pointman", "allow", "--help"])]
     assert not any(t.startswith(("Bash(pointman allow", "Bash(pointman-node")) for t in wake.session_tools([]))
 
@@ -259,6 +259,27 @@ def test_permissions_is_the_rust_nodes_own(tmp_path, monkeypatch):
     cli.main(["permissions", "request", "Read", "--why", "x", "--thread", "4841"])
     assert ran == [(str(tmp_path / "pointman-node"),
                     ["pointman", "permissions", "request", "Read", "--why", "x", "--thread", "4841"])]
+
+
+def test_devices_is_the_rust_nodes_own(tmp_path, monkeypatch):
+    """James, thread 4551 [5364]: `pointman devices list | add | remove` runs the Rust node's verbs under this
+    name, and an agent's run asks first, as for `allow`."""
+    import os
+    import shutil
+
+    from messageboard import cli
+    from messageboard.agent import node_update, wake
+
+    monkeypatch.setattr(node_update, "tool_bin_dir", lambda: tmp_path)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    ran = []
+    monkeypatch.setattr(os, "execv", lambda path, argv: ran.append((path, argv)))
+    with pytest.raises(SystemExit, match="isn't installed here yet"):
+        cli.main(["devices", "list"])
+    (tmp_path / "pointman-node").write_text("#!/bin/sh\n")
+    cli.main(["devices", "remove", "293E-AAAA-BBBB-CCCC"])
+    assert ran == [(str(tmp_path / "pointman-node"), ["pointman", "devices", "remove", "293E-AAAA-BBBB-CCCC"])]
+    assert not any(t.startswith("Bash(pointman devices") for t in wake.session_tools([]))
 
 
 def test_attach_is_the_rust_nodes_own(tmp_path, monkeypatch):
@@ -301,6 +322,7 @@ def devices_here(tmp_path, monkeypatch):
                                 status=200, bin_dir=bin_dir, allow=tmp_path / "node-allow.toml")
 
     def run(argv, **kw):
+        assert argv[1:3] == ["devices", "add"], argv
         got.pinned.append(argv[-1])
         ok = not argv[-1].startswith("DEAD")
         return subprocess.CompletedProcess(argv, 0 if ok else 1, f"pinned {argv[-1]}" if ok else "",
@@ -343,7 +365,7 @@ def test_init_trusts_the_devices_you_confirm(devices_here, monkeypatch, capsys):
     # not at a terminal: the list and the command, nothing asked
     cli._trust_devices(None, ask=False, cfg=devices_here.cfg)
     out = capsys.readouterr().out
-    assert "pointman allow --device <fingerprint>" in out and "AAAA-1111-2222-3333  James's iPhone" in out
+    assert "pointman devices add <fingerprint>" in out and "AAAA-1111-2222-3333  James's iPhone" in out
     assert "BBBB" not in out and devices_here.pinned == []
 
     # none set up yet, or core not answering: what to do later

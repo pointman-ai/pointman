@@ -353,7 +353,7 @@ trusts it in Xcode.
   - At launch an owner's app sends its public half (X9.63, base64) to `POST /v1/me/devices`, once per
     key.
   - Settings › This device shows its fingerprint, the first 16 hex of SHA-256 over the 65 bytes.
-    It also shows the command to pin it on a machine, `pointman allow --device <fingerprint>`.
+    It also shows the command to trust it on a machine, `pointman devices add <fingerprint>`.
   - A signature covers `pointman-sig-v1\n` + the payload: JSON with sorted keys and no spaces
     (`SignedPayload`), with `ws`, `machine`, `ts` and a 32-hex `nonce`. It's raw r ‖ s, base64.
   - The simulator has no usable enclave (it says it has one, then refuses), so debug builds there use

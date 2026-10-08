@@ -94,7 +94,7 @@ pub fn restart() -> Result<()> {
     Ok(())
 }
 
-/// `allow --device`: the device with this fingerprint among the workspace owners' devices core lists
+/// `devices add`: the device with this fingerprint among the workspace owners' devices core lists
 /// (`GET /v1/node/devices`, with this machine's token), and the workspace they sign for. Its
 /// fingerprint is worked out here from its key, never taken from core.
 pub fn device_from_core(core: &Core, fingerprint: &str) -> Result<(String, crate::signed::Device)> {

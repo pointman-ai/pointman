@@ -288,10 +288,10 @@ final class TerminalTests: XCTestCase {
     /// A closed terminal offers the commands its reason names, to copy (4841 [5169]): the node's words for
     /// a device it doesn't trust yet (node/src/signed.rs `untrusted`).
     func testTheFixToCopy() {
-        let why = "mac-m4 doesn't trust this device (293E-1A2B-3C4D-5E6F) yet: approve it from iPhone in the app (Settings › Devices), or run `pointman allow --device 293E-1A2B-3C4D-5E6F` on mac-m4"
-        XCTAssertEqual(TerminalClosedReason.commands(in: why), ["pointman allow --device 293E-1A2B-3C4D-5E6F"])
-        XCTAssertEqual(TerminalClosedReason.commands(in: "nixos trusts no device yet: run `pointman init` or `pointman allow --device AB` on nixos"),
-                       ["pointman init", "pointman allow --device AB"])
+        let why = "mac-m4 doesn't trust this device (293E-1A2B-3C4D-5E6F) yet: approve it from iPhone in the app (Settings › Devices), or run `pointman devices add 293E-1A2B-3C4D-5E6F` on mac-m4"
+        XCTAssertEqual(TerminalClosedReason.commands(in: why), ["pointman devices add 293E-1A2B-3C4D-5E6F"])
+        XCTAssertEqual(TerminalClosedReason.commands(in: "nixos trusts no device yet: run `pointman init` or `pointman devices add AB` on nixos"),
+                       ["pointman init", "pointman devices add AB"])
         XCTAssertEqual(TerminalClosedReason.commands(in: "The terminal ended."), [])
         XCTAssertEqual(TerminalClosedReason.commands(in: "a `stray"), [], "an unclosed backtick names nothing")
     }

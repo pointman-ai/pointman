@@ -11,6 +11,7 @@
     pointman projects export|apply|check|list
     pointman health [show|check|fix]
     pointman pair                   a QR code to connect the iPhone app
+    pointman devices list|add|remove   your phones and Macs this machine trusts (terminals, answers)
     pointman member add|list|remove
     pointman core serve | token | backup | db | storage | setup-local   (the server, for its admins)
 """
@@ -2008,9 +2009,9 @@ def _trust_devices(named: list[str] | None, ask: bool, cfg=None) -> None:
     """`pointman init`'s devices (MB-324; James, thread 4555 [4716]): a terminal from the apps opens here only
     for a device this machine trusts, pinned on the machine itself so core can't add one. Core lists the
     workspace owners' devices, and each one you say yes to, after comparing its fingerprint with
-    Settings › This device on it, is `pointman allow --device`. `--trust-device FP` names them without
-    asking. The Rust node does the pinning, so where it isn't here yet, core's build goes in first; a
-    platform core has no build for gets no terminals, and nothing is asked."""
+    Settings › This device on it, is `pointman devices add`. `--trust-device FP` names them without asking.
+    The Rust node does the pinning, so where it isn't here yet, core's build goes in first; a platform core
+    has no build for gets no terminals, and nothing is asked."""
     import tomllib
 
     import httpx
@@ -2037,12 +2038,12 @@ def _trust_devices(named: list[str] | None, ask: bool, cfg=None) -> None:
                 return                                  # no Rust build for this platform: no terminals here
         except (UpdateError, OSError, httpx.HTTPError) as e:
             print(f"(the node's Rust build didn't install, so no device is trusted here yet: {e}. "
-                  "pointman upgrade, then pointman allow --device <fingerprint>)")
+                  "pointman upgrade, then pointman devices add <fingerprint>)")
             return
         found = str(node)
 
     def pin(fp: str) -> bool:
-        r = subprocess.run([found, "allow", "--device", fp], capture_output=True, text=True, timeout=60)
+        r = subprocess.run([found, "devices", "add", fp], capture_output=True, text=True, timeout=60)
         print((r.stdout or r.stderr).strip())
         return r.returncode == 0
 
@@ -2057,7 +2058,7 @@ def _trust_devices(named: list[str] | None, ask: bool, cfg=None) -> None:
     except (httpx.HTTPError, ValueError, AttributeError):
         listed = None
     if not isinstance(listed, list):
-        print("(core didn't list your devices: pointman allow --device <fingerprint> trusts one here later)")
+        print("(core didn't list your devices: pointman devices add <fingerprint> trusts one here later)")
         return
     try:
         pinned = {bare(d.get("fingerprint", "")) for d in tomllib.loads(allow_file().read_text()).get("devices", [])}
@@ -2066,12 +2067,12 @@ def _trust_devices(named: list[str] | None, ask: bool, cfg=None) -> None:
     new = [d for d in listed if isinstance(d, dict) and d.get("fingerprint") and bare(d["fingerprint"]) not in pinned]
     if not new:
         if not pinned:
-            print("No phone or Mac of yours has its app set up yet. Once one has: pointman allow --device "
+            print("No phone or Mac of yours has its app set up yet. Once one has: pointman devices add "
                   "<fingerprint> here (it's under Settings › This device)")
         return
     if not ask:
         print("Your devices can open terminals here once this machine trusts them. Compare each fingerprint "
-              "with Settings › This device on it, then: pointman allow --device <fingerprint>")
+              "with Settings › This device on it, then: pointman devices add <fingerprint>")
         for d in new:
             print(f"  {d['fingerprint']}  {d.get('name') or ''}")
         return
@@ -2093,46 +2094,47 @@ def cmd_run(args) -> None:
                                  since=args.since, verbose=args.verbose))
 
 
-def cmd_allow(rest: list[str]) -> None:
-    """`pointman allow …` (James, thread 4555 [4708]): what this machine's node allows, the devices that may
-    open terminals here among them. That's the Rust node's own `allow`, so it runs as it is, under this
-    name, until `pointman` is the Rust build itself; nobody types `pointman-node`. Only a person runs it:
-    agents' runs may not without asking (wake.CLI_COMMANDS leaves it out)."""
+def _node_verb(verb: str, rest: list[str], missing: str) -> None:
+    """The Rust node's own `verb`, run as it is under this name until `pointman` is the Rust build itself;
+    nobody types `pointman-node`."""
     from .agent.node_update import tool_bin_dir
 
     binary = tool_bin_dir() / "pointman-node"
     found = str(binary) if binary.exists() else shutil.which("pointman-node")
     if not found:
-        raise SystemExit("pointman allow sets what this machine's node allows, and the node isn't installed "
-                         "here yet: pointman upgrade installs it")
-    os.execv(found, ["pointman", "allow", *rest])
+        raise SystemExit(missing)
+    os.execv(found, ["pointman", verb, *rest])
+
+
+def cmd_allow(rest: list[str]) -> None:
+    """`pointman allow …` (James, thread 4555 [4708]): what this machine's node allows (folders, terminals,
+    questions, what needs a device's signature). Only a person runs it: agents' runs may not without asking
+    (wake.CLI_COMMANDS leaves it out)."""
+    _node_verb("allow", rest, "pointman allow sets what this machine's node allows, and the node isn't installed "
+                              "here yet: pointman upgrade installs it")
+
+
+def cmd_devices(rest: list[str]) -> None:
+    """`pointman devices list | add | remove` (James, thread 4551 [5364]): your phones and Macs, and which of them
+    this machine trusts to open terminals and answer questions. A person's only, as `allow` is."""
+    _node_verb("devices", rest, "pointman devices is the node's, and it isn't installed here yet: pointman upgrade "
+                                "installs it")
 
 
 def cmd_permissions(rest: list[str]) -> None:
     """`pointman permissions request | add | remove | list` (MB-335, docs/dev/permissions.md): Claude Code
     permission rules in this machine's ~/.claude/settings.json, added only when a person's device signs the
-    approval. The Rust node's own, run under this name as `allow` is."""
-    from .agent.node_update import tool_bin_dir
-
-    binary = tool_bin_dir() / "pointman-node"
-    found = str(binary) if binary.exists() else shutil.which("pointman-node")
-    if not found:
-        raise SystemExit("pointman permissions is the node's, and it isn't installed here yet: pointman upgrade "
-                         "installs it")
-    os.execv(found, ["pointman", "permissions", *rest])
+    approval."""
+    _node_verb("permissions", rest, "pointman permissions is the node's, and it isn't installed here yet: "
+                                    "pointman upgrade installs it")
 
 
 def cmd_attach(rest: list[str]) -> None:
     """`pointman attach --socket <path>` (P9, MB-346; docs/dev/panes.md, "Terminals: built in, or your own"):
-    a terminal the Pointman app opened, in your own terminal app, which the app starts it in. The Rust
-    node's own, run under this name as `allow` is: the app runs `pointman attach`, whichever is first."""
-    from .agent.node_update import tool_bin_dir
-
-    binary = tool_bin_dir() / "pointman-node"
-    found = str(binary) if binary.exists() else shutil.which("pointman-node")
-    if not found:
-        raise SystemExit("pointman attach is the node's, and it isn't installed here yet: pointman upgrade installs it")
-    os.execv(found, ["pointman", "attach", *rest])
+    a terminal the Pointman app opened, in your own terminal app, which the app starts it in, whichever
+    `pointman` it finds."""
+    _node_verb("attach", rest, "pointman attach is the node's, and it isn't installed here yet: pointman upgrade "
+                               "installs it")
 
 
 def cmd_restart(args) -> None:
@@ -2307,6 +2309,8 @@ def main(argv: list[str] | None = None) -> None:
         return cmd_allow(argv[1:])
     if argv[:1] == ["permissions"]:           # the Rust node's own too (MB-335)
         return cmd_permissions(argv[1:])
+    if argv[:1] == ["devices"]:               # and this (James, 4551 [5364])
+        return cmd_devices(argv[1:])
     if argv[:1] == ["attach"]:                # and this (MB-346)
         return cmd_attach(argv[1:])
     if argv[:1] == ["integrations"]:          # MB-238: one list of extensions
@@ -2390,9 +2394,12 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("permissions", add_help=False,
                    help="Claude Code permission rules in ~/.claude/settings.json: request one, add (approved in the "
                         "app), remove, list (pointman permissions --help)")
+    sub.add_parser("devices", add_help=False,
+                   help="your phones and Macs, and which of them this machine trusts to open terminals: "
+                        "list, add <fingerprint>, remove <fingerprint> (pointman devices --help)")
     sub.add_parser("allow", add_help=False,
-                   help="what this node allows: devices that may open terminals (--device <fingerprint>), "
-                        "terminals and questions, folders (pointman allow --help)")
+                   help="what this node allows: folders, terminals and questions, what needs a device's "
+                        "signature (pointman allow --help)")
     rs = sub.add_parser("restart", help="restart this node (its service starts it again); woken runs carry on")
     rs.add_argument("--node", help="which node (this machine's)")
     rs.set_defaults(func=cmd_restart)

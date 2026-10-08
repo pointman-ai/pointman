@@ -438,12 +438,15 @@ fn attach(conn: Box<dyn Duplex>) -> Result<i32> {
     let mut conn = conn;
     let mut first = serde_json::to_vec(&hello)?;
     first.push(b'\n');
-    conn.write_all(&first).context("saying hello to the Pointman app")?;
+    // before the hello: macOS refuses a socket option (EINVAL) once the app has closed its end, which it
+    // may do as soon as it has read the hello
     conn.timeout(Some(Duration::from_secs(30)))?;
+    conn.write_all(&first).context("saying hello to the Pointman app")?;
     let line = read_line(&mut lines)
         .context("waiting for the Pointman app")?
         .ok_or_else(|| anyhow!("the Pointman app turned this attach away (only the process it started may attach)"))?;
-    conn.timeout(None)?;
+    // it fails only when the app has gone already, and then the next read ends anyway
+    let _ = conn.timeout(None);
     let h = handoff(&line)?;
     drop(line);
 

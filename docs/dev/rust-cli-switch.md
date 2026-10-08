@@ -16,22 +16,24 @@ node, the Python node retired) is shipwright's MB-283. This is the command line'
 
 ## The order
 
-1. **Port the verbs** (P1–P4, in parallel, below). Each one moves from passthrough to native when it's
-   done, tried as `pointman-node <verb>`.
-2. **Then switch the command** (S1, MB-329, pm-cli with shipwright), once the parts are in. Before then
-   the Rust `--help` lists only what's native, and its `node restart` restarts only the Python node (P2
-   fixes that). So switching first would show a thinner `pointman` for a while. S1 is ready on the branch
-   `pmcli/s1-switch`:
-   - the Python package also installs its CLI as `pointman-py` (core's image keeps `pointman`);
-   - `pointman upgrade` (node_update.link_rust_cli) links `~/.local/bin/pointman` to `pointman-node` where
-     core's Rust build is installed, over the link uv writes, and says so once;
+1. **Port the verbs** (P1–P4, below): all four merged 8 Oct.
+2. **Switch the command** (S1, MB-329; 9 Oct, with the Python node's retirement, MB-283, thread 868 [5472]):
+   - the package also installs its CLI as `pointman-py`; core's image keeps `pointman`;
+   - where the Python node's service is gone, `~/.local/bin/pointman` links to `pointman-node`: the
+     installers' `--alone`, `pointman init`/`node service install` (which retire the Python node's job or
+     unit, keeping it as `.off`, and set up the Rust node's, as `--alone` writes it), and every `pointman
+     upgrade` after uv's install (which writes the package's own `pointman` over the link);
    - `cli::python` finds `pointman-py` (beside it, then on PATH), then the uv tool's own `pointman`;
-   - the Python node, and everything it writes for other programs (MCP entries, launchd jobs, the systemd
-     unit), uses the uv tool's own path (`agent/cli_path.py`), so none of that changes;
-   - people's own Claude Code entries that run `pointman mcp` then reach the node's socket through the Rust
-     relay, which needs the Rust node running on that machine. It is, everywhere.
-3. **Retire the passthrough** once nothing on a node calls it, and MB-283 has retired the Python node.
-   `projects check` (offline, on cairn's Python parser) is decided then: port it, or check through core.
+   - nothing on a node passes through any more: the old names (`agent init|run`, `node
+     add|upgrade|remove|list`, `ext add`) are native; the Python node's own (`run --takeover|--once|--since
+     |-v`, `agent retry`) and plain `sync` say why; `pointman spawn` reaches the board through the node's
+     relay, or core's /mcp, never the Python `pointman mcp`.
+   - Only core's own verbs (`core …`, `serve`, `token`, `backup`, `db`, `storage`, `setup-local`,
+     `launchd`, `pair --data`, `node service install` with the server's options) and `projects check`
+     go to `pointman-py`.
+3. **Cut cli.py to core's verbs** (helper clicut, branch `pmcli/cli-core-only`), merged only once both
+   machines run the Rust node alone; then `src/messageboard/agent/` can go (MB-355). The package stays on
+   nodes: Python extensions run on the uv tool's venv and its SDK.
 
 ## The parts
 

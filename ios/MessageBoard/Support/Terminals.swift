@@ -1005,8 +1005,8 @@ struct LiveDot: View {
 }
 
 /// Open session / Open terminal: owners only, each asking for Face ID first. A label that says so.
-/// Why a terminal closed, and each command the reason names in backticks (a node's "run `pointman allow
-/// --device …` on mac-m4") on a row of its own with Copy, so the fix is a paste away (James, 4841 [5169]).
+/// Why a terminal closed, and each command the reason names in backticks (a node's "run `pointman devices
+/// add …` on mac-m4") on a row of its own with Copy, so the fix is a paste away (James, 4841 [5169]).
 /// White on the terminal's dark, in both apps.
 struct TerminalClosedReason: View {
     let why: String

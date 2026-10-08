@@ -4,7 +4,7 @@
 //! can't make one. The node does what it says only when:
 //!
 //! 1. the device is one pinned on this machine (node-allow.toml's `devices`, added at the machine with
-//!    `pointman allow --device <fingerprint>`, never by core);
+//!    `pointman devices add <fingerprint>`, never by core);
 //! 2. the signature verifies: ECDSA P-256 with SHA-256, over `"pointman-sig-v1\n" + payload`, raw r‖s;
 //! 3. the payload is for this machine and its workspace, `ts` is within 60 s of this clock, and its
 //!    `nonce` hasn't been seen in the last 10 minutes;
@@ -139,12 +139,12 @@ pub struct Here<'a> {
 pub fn untrusted(here: &Here, fp: &str) -> String {
     let m = here.machine;
     if here.devices.is_empty() {
-        return format!("{m} trusts no device yet: run `pointman init` or `pointman allow --device {fp}` on {m}");
+        return format!("{m} trusts no device yet: run `pointman init` or `pointman devices add {fp}` on {m}");
     }
     let names: Vec<&str> = here.devices.iter().map(|d| d.name.as_str()).collect();
     format!(
         "{m} doesn't trust this device ({fp}) yet: approve it from {} in the app (Settings › Devices), or run \
-         `pointman allow --device {fp}` on {m}",
+         `pointman devices add {fp}` on {m}",
         names.join(" or ")
     )
 }

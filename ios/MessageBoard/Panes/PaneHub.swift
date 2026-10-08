@@ -63,11 +63,11 @@ final class PaneHub: PaneLink {
 
     func session(_ slot: UUID) -> PaneSession? { panes[slot] }
 
-    /// Extensions no node would open a pane for, a little while ago: the app's own view shows instead
-    /// for 10 minutes before it asks again (PaneOrNative).
+    /// Extensions no node would open a pane for, a moment ago: the app's own view shows instead for a
+    /// minute before it asks again (PaneOrNative; a node restarting is often back by then).
     @ObservationIgnored private var unavailable: [String: Date] = [:]
 
-    func isUnavailable(_ ext: String) -> Bool { unavailable[ext].map { Date().timeIntervalSince($0) < 600 } ?? false }
+    func isUnavailable(_ ext: String) -> Bool { unavailable[ext].map { Date().timeIntervalSince($0) < 60 } ?? false }
 
     func markUnavailable(_ ext: String) { unavailable[ext] = Date() }
 
@@ -75,8 +75,10 @@ final class PaneHub: PaneLink {
     /// connects while core opens it; if it came up after, the pane asks for its content again, so
     /// nothing the node sent first is missed.
     @discardableResult
-    func open(_ r: PaneRequest, in slot: UUID = UUID()) async throws -> UUID {
-        var r = r
+    func open(_ asked: PaneRequest, in slot: UUID = UUID()) async throws -> UUID {
+        // the pane keeps the request as it was asked for (what views compare it with); core gets it with
+        // what the person is looking at now
+        var r = asked
         if r.context == PaneContext() { r.context = looking }
         linger?.cancel()
         linger = nil
@@ -92,7 +94,7 @@ final class PaneHub: PaneLink {
             if panes.isEmpty { stopSoon() }
             throw error
         }
-        let pane = PaneSession(opened, request: r, link: self)
+        let pane = PaneSession(opened, request: asked, link: self)
         panes[slot]?.close()
         panes[slot] = pane
         if (try? await streaming.value) == nil, !reconnecting {         // no stream yet: it comes back by itself
