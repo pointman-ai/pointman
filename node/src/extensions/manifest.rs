@@ -137,10 +137,10 @@ impl Manifest {
         self.run.as_ref().is_some_and(|r| r.runtime == "binary")
     }
 
-    /// One the node runs as a process: not a behaviour, a service (no `[run]`), or an MCP server
-    /// for sessions (which the relay serves).
+    /// One the node runs as a process: not a behaviour or a service (no `[run]`). An MCP server for
+    /// sessions (`[mcp]`, Spacesheep) runs too, and sessions reach it through the node (mcp.rs).
     pub fn runs_here(&self) -> bool {
-        self.run.is_some() && self.behavior.is_none() && self.mcp.is_none()
+        self.run.is_some() && self.behavior.is_none()
     }
 
     pub fn command(&self, kind: &str) -> Option<&Command> {
@@ -215,11 +215,11 @@ mod tests {
     }
 
     #[test]
-    fn behaviours_and_mcp_servers_dont_run_here() {
+    fn behaviours_dont_run_here_and_mcp_servers_do() {
         assert!(!manifest("[behavior]\nskill = \"SKILL.md\"\n").runs_here());
         let m = manifest(
             "[run]\ncommand = [\"python\", \"-m\", \"x\"]\nruntime = \"python3.12\"\n[mcp]\nurl = \"https://x\"\n",
         );
-        assert!(!m.runs_here() && !m.binary());
+        assert!(m.runs_here() && !m.binary() && m.mcp.is_some());
     }
 }

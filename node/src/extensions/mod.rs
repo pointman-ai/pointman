@@ -21,10 +21,13 @@
 //!   each pane is fed from its extension ([`panes`]).
 //! - **Added and removed from the apps** (`extension.install`, `extension.remove`), when the node's own
 //!   allowlist names the extension ([`install`]).
+//! - **MCP servers for sessions** (`[mcp]`, Spacesheep): their sign-ins, tokens and sessions, and
+//!   core's `docs.publish` ([`mcp`]).
 
 pub mod host;
 pub mod install;
 pub mod manifest;
+pub mod mcp;
 pub mod outputs; // MB-353
 pub mod panes;
 pub mod version;
@@ -142,6 +145,8 @@ pub struct Extensions {
     core: Mutex<Option<(String, String)>>,
     /// whether the last offer had the apps' adds and removes ([`Extensions::manages`])
     managing: AtomicBool,
+    /// sessions' MCP servers: their socket and whose sessions are whose (mcp.rs)
+    mcp: mcp::Mcp,
 }
 
 fn read_json(path: &Path) -> Value {
@@ -211,6 +216,7 @@ fn expand(p: &str) -> PathBuf {
 impl Extensions {
     pub fn new(opts: Options, stream: Arc<Stream>, vault: Arc<Vault>) -> Arc<Extensions> {
         let panes = panes::Panes::new(stream.clone(), opts.machine.clone());
+        let mcp = mcp::Mcp::new(&opts.state_dir);
         Arc::new(Extensions {
             opts,
             stream,
@@ -225,6 +231,7 @@ impl Extensions {
             offering: Mutex::new(()),
             core: Mutex::new(None),
             managing: AtomicBool::new(false),
+            mcp,
         })
     }
 
@@ -338,7 +345,7 @@ impl Extensions {
             }
         };
         if manifest.id() != id || !manifest.runs_here() {
-            return None; // a behaviour, an MCP server (the relay's), or a service
+            return None; // a behaviour, or a service
         }
         let mut roots: Vec<PathBuf> = manifest.permissions.folders.iter().map(|f| expand(f)).collect();
         if let Some(dailies) = self.agent_toml().get("root").and_then(|r| r.as_str()) {
@@ -450,6 +457,7 @@ impl Extensions {
         if !done.is_empty() || self.manages() != self.managing.load(Ordering::Relaxed) {
             self.offer();
         }
+        self.mcp_listen();
         done
     }
 
@@ -477,6 +485,7 @@ impl Extensions {
         for host in self.hosts.lock().unwrap().values() {
             host.stop();
         }
+        self.mcp_close();
     }
 
     // ------------------------------------------------------------ what the node takes and reports
@@ -541,6 +550,7 @@ impl Extensions {
         }
         self.managing.store(manages, Ordering::Relaxed);
         kinds.extend(Self::kinds_of(&running));
+        kinds.extend(self.mcp_kinds(&running));
         self.stream.change_offer(OfferChange { kinds: Some(kinds), extensions: Some(extensions) });
     }
 
@@ -564,6 +574,7 @@ impl Extensions {
         SIGN_IN_KINDS.contains(&kind)
             || install::KINDS.contains(&kind)
             || kind == panes::OPEN_KIND
+            || mcp::KINDS.contains(&kind)
             || self.host_for(kind).is_some()
     }
 
@@ -618,7 +629,7 @@ impl Extensions {
         let mut ids: BTreeSet<String> = hosts.keys().cloned().collect();
         for id in self.wanted() {
             let installed = self.root_for(&id).and_then(|r| Manifest::load(&r).ok());
-            // a behaviour or an MCP server isn't this host's: their own parts say how they are
+            // a behaviour isn't this host's: its own parts say how it is
             if installed.as_ref().is_none_or(|m| m.runs_here()) {
                 ids.insert(id);
             }
@@ -687,8 +698,9 @@ impl Extensions {
             out.push(p);
             let mut taken = BTreeSet::new();
             if state == "ok" {
-                if let Ok(Value::Array(own)) =
-                    host.call("health.check", json!({}), Duration::from_secs(120), Duration::from_secs(1)).await
+                if let Ok(Value::Array(own)) = host
+                    .call("health.check", self.health_params(host), Duration::from_secs(120), Duration::from_secs(1))
+                    .await
                 {
                     for o in own.into_iter().take(50) {
                         let Some(oid) = o.get("id").and_then(Value::as_str).filter(|x| {
@@ -760,6 +772,9 @@ impl Extensions {
     pub async fn perform(self: &Arc<Self>, cmd: &Command) -> Outcome {
         if install::KINDS.contains(&cmd.kind.as_str()) {
             return self.manage(cmd).await;
+        }
+        if mcp::KINDS.contains(&cmd.kind.as_str()) {
+            return self.perform_mcp(cmd).await;
         }
         if cmd.kind == panes::OPEN_KIND {
             let ext = cmd.params["extension"].as_str().unwrap_or_default();
@@ -1249,6 +1264,7 @@ impl NodeMethods for Extensions {
                     };
                     Ok(json!({"status": status, "body": body}))
                 }
+                "oauth.load" | "oauth.save" if manifest.mcp.is_some() => self.oauth(manifest, method, p).await,
                 other => Err(format!("no method {other}")),
             }
         })

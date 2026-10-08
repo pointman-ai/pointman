@@ -1,0 +1,318 @@
+//! `pointman mcp --server <id>`: an MCP server this machine's node runs for one of its extensions
+//! (Spacesheep), served to one session over the node's `mcp.sock` (extensions/mcp.rs). The Python
+//! `mb mcp --server` (agent/mcp_bridge.py), moved (MB-352). The session never sees an OAuth token,
+//! and the extension never sees the session's board token: the node checks whose the session is and
+//! calls upstream for that person.
+//!
+//! ```text
+//! claude mcp add --scope user spacesheep -- pointman mcp --server spacesheep
+//! ```
+//!
+//! Until the person has signed in, the only tool is `<id>_sign_in`, which gives a link to open; once
+//! they have, the server's own tools appear (the session is told the list changed).
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::{bail, Result};
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
+use tokio::sync::{mpsc, oneshot};
+use tracing::warn;
+
+type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
+
+/// One open connection to the node, after its hello.
+#[derive(Clone)]
+struct Conn {
+    tx: mpsc::UnboundedSender<String>,
+    pending: Pending,
+    alive: Arc<AtomicBool>,
+}
+
+pub struct Bridge {
+    server: String,
+    token: String,
+    socket: PathBuf,
+    out: mpsc::UnboundedSender<Value>,
+    conn: tokio::sync::Mutex<Option<Conn>>,
+    /// the node's hello: the person, the machine, the server's name and instructions
+    info: Mutex<Value>,
+    ids: AtomicU64,
+    /// (reached the node, signed in), as last listed
+    state: Mutex<Option<(bool, bool)>>,
+}
+
+/// `mcp.sock` in the node's state folder, unless named: `$POINTMAN_NODE_SOCKET` (as `mb mcp`), else
+/// the Python node's state folder's, where the node serves it.
+pub fn default_socket() -> PathBuf {
+    match crate::config::env("NODE_SOCKET") {
+        Some(p) => crate::config::expand(Path::new(&p)),
+        None => crate::extensions::default_state_dir().join("mcp.sock"),
+    }
+}
+
+/// The session's board token, which says who's calling: a woken run's entry names its agent's
+/// (`MB_TOKEN`, or `POINTMAN_BOARD_TOKEN` as `mb mcp` had it), else the board's entry in Claude Code's
+/// config for this folder.
+pub fn session_token() -> Option<String> {
+    let given = ["MB_TOKEN", "POINTMAN_BOARD_TOKEN", "MB_BOARD_TOKEN"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok())
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty());
+    given.or_else(|| {
+        let cwd = std::env::current_dir().ok()?;
+        crate::wakes::Board::default_sources().find("", &[cwd.as_path()]).0
+    })
+}
+
+impl Bridge {
+    pub fn new(server: String, token: String, socket: PathBuf, out: mpsc::UnboundedSender<Value>) -> Arc<Bridge> {
+        Arc::new(Bridge {
+            server,
+            token,
+            socket,
+            out,
+            conn: tokio::sync::Mutex::new(None),
+            info: Mutex::new(json!({})),
+            ids: AtomicU64::new(1),
+            state: Mutex::new(None),
+        })
+    }
+
+    // ------------------------------------------------------------ the node
+
+    async fn connect(&self) -> Result<Conn, String> {
+        let mut slot = self.conn.lock().await;
+        if let Some(c) = slot.as_ref().filter(|c| c.alive.load(Ordering::SeqCst)) {
+            return Ok(c.clone());
+        }
+        let s = UnixStream::connect(&self.socket).await.map_err(|e| {
+            format!(
+                "this machine's node isn't running {} ({e}): add \"{}\" to extensions in agent.toml",
+                self.server, self.server
+            )
+        })?;
+        let (r, mut w) = s.into_split();
+        let hello = json!({"hello": {"token": self.token, "server": self.server}});
+        w.write_all(format!("{hello}\n").as_bytes()).await.map_err(|e| format!("lost the node: {e}"))?;
+        let mut lines = BufReader::new(r).lines();
+        let reply = match tokio::time::timeout(Duration::from_secs(30), lines.next_line()).await {
+            Ok(Ok(Some(line))) => serde_json::from_str::<Value>(&line).unwrap_or(Value::Null),
+            Ok(_) => Value::Null,
+            Err(_) => return Err("the node didn't answer hello in 30 s".into()),
+        };
+        if reply.get("ok") != Some(&Value::Bool(true)) {
+            return Err(reply.get("error").and_then(Value::as_str).unwrap_or("the node said no").to_string());
+        }
+        *self.info.lock().unwrap() = reply;
+        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+        tokio::spawn(async move {
+            while let Some(line) = rx.recv().await {
+                if w.write_all(line.as_bytes()).await.is_err() {
+                    break;
+                }
+            }
+        });
+        let conn = Conn { tx, pending: Pending::default(), alive: Arc::new(AtomicBool::new(true)) };
+        let (pending, alive) = (conn.pending.clone(), conn.alive.clone());
+        tokio::spawn(async move {
+            while let Ok(Some(line)) = lines.next_line().await {
+                let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+                let waiter = msg.get("id").and_then(Value::as_u64).and_then(|id| pending.lock().unwrap().remove(&id));
+                if let Some(w) = waiter {
+                    let _ = w.send(msg);
+                }
+            }
+            // the node went away: what waits hears it, and the next call connects again
+            alive.store(false, Ordering::SeqCst);
+            pending.lock().unwrap().clear();
+        });
+        *slot = Some(conn.clone());
+        Ok(conn)
+    }
+
+    async fn node(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
+        let c = self.connect().await?;
+        let id = self.ids.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        c.pending.lock().unwrap().insert(id, tx);
+        let line = format!("{}\n", json!({"id": id, "method": method, "params": params}));
+        if !c.alive.load(Ordering::SeqCst) || c.tx.send(line).is_err() {
+            c.pending.lock().unwrap().remove(&id);
+            return Err("lost the node".into());
+        }
+        let msg = match tokio::time::timeout(timeout, rx).await {
+            Err(_) => {
+                c.pending.lock().unwrap().remove(&id);
+                return Err(format!("the node didn't answer {method} in {} s", timeout.as_secs()));
+            }
+            Ok(Err(_)) => return Err("the node went away before answering".into()),
+            Ok(Ok(msg)) => msg,
+        };
+        match msg.get("error") {
+            Some(e) => Err(e.as_str().map(str::to_string).unwrap_or_else(|| e.to_string())),
+            None => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
+        }
+    }
+
+    fn info(&self, key: &str) -> Option<String> {
+        self.info.lock().unwrap().get(key).and_then(Value::as_str).map(str::to_string)
+    }
+
+    // ------------------------------------------------------------ the session
+
+    fn name(&self) -> String {
+        self.info("name").unwrap_or_else(|| {
+            let mut c = self.server.chars();
+            c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+        })
+    }
+
+    fn sign_in_tool(&self) -> Value {
+        let name = self.name();
+        json!({"name": format!("{}_sign_in", self.server), "description": format!(
+            "{name} isn't signed in for your person yet. Call this for a sign-in link, and post it to them \
+             (only they should open it). Once they've signed in, {name}'s own tools appear here."),
+            "inputSchema": {"type": "object", "properties": {}}})
+    }
+
+    async fn list_tools(&self) -> Value {
+        match self.node("tools/list", json!({}), Duration::from_secs(120)).await {
+            Err(e) => {
+                warn!("tools/list: {e}");
+                *self.state.lock().unwrap() = Some((false, false));
+                json!([])
+            }
+            Ok(got) => {
+                let signed_in = got.get("signed_in").and_then(Value::as_bool).unwrap_or(false);
+                *self.state.lock().unwrap() = Some((true, signed_in));
+                if signed_in {
+                    got.get("tools").cloned().filter(|t| t.is_array()).unwrap_or_else(|| json!([]))
+                } else {
+                    json!([self.sign_in_tool()])
+                }
+            }
+        }
+    }
+
+    async fn call_tool(&self, params: &Value) -> Value {
+        let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+        let got = if name == format!("{}_sign_in", self.server) {
+            self.node("sign_in", json!({}), Duration::from_secs(120)).await.map(|got| {
+                let text = match got.get("url").and_then(Value::as_str).filter(|u| !u.is_empty()) {
+                    None => "Already signed in: the tools are listed now.".to_string(),
+                    Some(url) => format!(
+                        "Post this link to @{} (only they should open it) to sign in to {} on {}; it works for {} \
+                         minutes:\n{url}",
+                        self.info("person").unwrap_or_default(),
+                        self.name(),
+                        self.info("machine").unwrap_or_default(),
+                        got.get("expires_in").and_then(Value::as_u64).unwrap_or(900) / 60
+                    ),
+                };
+                json!({"content": [{"type": "text", "text": text}]})
+            })
+        } else {
+            let arguments = params.get("arguments").filter(|a| !a.is_null()).cloned().unwrap_or_else(|| json!({}));
+            self.node("tools/call", json!({"name": name, "arguments": arguments}), Duration::from_secs(700)).await
+        };
+        got.unwrap_or_else(|e| json!({"content": [{"type": "text", "text": e}], "isError": true}))
+    }
+
+    /// Tells the session when the list changes: the node came up, or the person signed in.
+    async fn watch(self: Arc<Self>, every: Duration) {
+        loop {
+            tokio::time::sleep(every).await;
+            let before = *self.state.lock().unwrap();
+            if before == Some((true, true)) {
+                continue;
+            }
+            let now = match self.node("status", json!({}), Duration::from_secs(30)).await {
+                Ok(got) => (true, got.get("signed_in").and_then(Value::as_bool).unwrap_or(false)),
+                Err(_) => (false, false),
+            };
+            if before.is_some_and(|b| b != now) {
+                *self.state.lock().unwrap() = Some(now);
+                let _ = self.out.send(json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}));
+            }
+        }
+    }
+
+    /// One JSON-RPC message from the session: its answer, or None for a notification.
+    pub async fn answer(&self, msg: &Value) -> Option<Value> {
+        let id = msg.get("id").filter(|i| !i.is_null())?.clone();
+        let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+        let params = msg.get("params").cloned().unwrap_or(Value::Null);
+        let result = match method {
+            "initialize" => {
+                if let Err(e) = self.connect().await {
+                    warn!("{e}");
+                }
+                let asked = params.get("protocolVersion").and_then(Value::as_str).unwrap_or("");
+                let version =
+                    crate::relay::VERSIONS.iter().find(|v| **v == asked).unwrap_or(&crate::relay::VERSIONS[0]);
+                let mut r = json!({"protocolVersion": version, "capabilities": {"tools": {"listChanged": true}},
+                                   "serverInfo": {"name": self.server, "version": crate::proto::VERSION}});
+                if let Some(text) = self.info("instructions").filter(|t| !t.is_empty()) {
+                    r["instructions"] = json!(text);
+                }
+                r
+            }
+            "ping" => json!({}),
+            "tools/list" => json!({"tools": self.list_tools().await}),
+            "tools/call" => self.call_tool(&params).await,
+            other => {
+                return Some(json!({"jsonrpc": "2.0", "id": id,
+                                   "error": {"code": -32601, "message": format!("no method {other}")}}))
+            }
+        };
+        Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+    }
+}
+
+/// Serves the session on stdin and stdout until stdin ends.
+pub async fn run(server: String, socket: PathBuf, watch_every: Duration) -> Result<()> {
+    let Some(token) = session_token() else {
+        bail!("pointman mcp --server {server}: no board token for this session (it says who's calling)");
+    };
+    serve(server, socket, token, watch_every).await
+}
+
+pub async fn serve(server: String, socket: PathBuf, token: String, watch_every: Duration) -> Result<()> {
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Value>();
+    let writer = tokio::spawn(async move {
+        let mut stdout = tokio::io::stdout();
+        while let Some(v) = out_rx.recv().await {
+            if stdout.write_all(format!("{v}\n").as_bytes()).await.is_err() || stdout.flush().await.is_err() {
+                break;
+            }
+        }
+    });
+    let bridge = Bridge::new(server, token, socket, out_tx.clone());
+    let watching = tokio::spawn(bridge.clone().watch(watch_every));
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    let mut answering = tokio::task::JoinSet::new();
+    while let Ok(Some(line)) = lines.next_line().await {
+        let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+        let (b, out) = (bridge.clone(), out_tx.clone());
+        answering.spawn(async move {
+            if let Some(answer) = b.answer(&msg).await {
+                let _ = out.send(answer);
+            }
+        });
+    }
+    // the session is going: what's answered in the next few seconds still goes out
+    let _ =
+        tokio::time::timeout(Duration::from_secs(5), async { while answering.join_next().await.is_some() {} }).await;
+    watching.abort();
+    drop(bridge);
+    drop(out_tx);
+    let _ = tokio::time::timeout(Duration::from_secs(1), writer).await;
+    Ok(())
+}

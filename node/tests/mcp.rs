@@ -1,0 +1,646 @@
+//! MCP servers through the Rust node (MB-352), end to end against the mock core: a stand-in for an
+//! `[mcp]` extension (a small Python script answering as pointman_mcp_remote does, its tokens kept by
+//! the node with `oauth.load` and `oauth.save`), signed in from core and from a session, sessions'
+//! calls over `mcp.sock` and through `pointman mcp --server`, and core's `docs.publish`.
+
+mod mock;
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use mock::{Ctl, Event, Mock, Node, Opts, Scratch, TOKEN};
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+const MANIFEST: &str = r#"
+[extension]
+id = "spacesheep"
+name = "Sheep"
+version = "0.1.0"
+publisher = "aurelio"
+summary = "A stand-in for Spacesheep"
+platforms = ["macos-arm64", "macos-x86_64", "linux-x86_64", "linux-arm64"]
+
+[run]
+command = ["python", "sheep.py"]
+runtime = "python3.12"
+
+[permissions]
+network = true
+
+[mcp]
+url = "https://mcp.example/mcp"
+"#;
+
+/// pointman_mcp_remote's methods, upstream played here: a person's tokens come from the node
+/// (`oauth.load`), a sign-in's are given to it (`oauth.save`), and every tool needs them.
+const SCRIPT: &str = r#"
+import hashlib, json, os, sys, threading
+
+lock = threading.Lock()
+waiting = {}
+ids = [1000]
+state = {}
+
+def send(o):
+    with lock:
+        sys.stdout.write(json.dumps(o) + "\n")
+        sys.stdout.flush()
+
+def ask(method, params):
+    with lock:
+        ids[0] += 1
+        i = ids[0]
+    slot = waiting[i] = [threading.Event(), None]
+    send({"jsonrpc": "2.0", "id": i, "method": method, "params": params})
+    slot[0].wait(30)
+    m = waiting.pop(i)[1] or {}
+    if "error" in m or "result" not in m:
+        raise RuntimeError(m.get("error", {}).get("message", "no answer"))
+    return m["result"]
+
+def tokens(person):
+    return ask("oauth.load", {"person": person})["data"]
+
+def handle(meth, p):
+    if meth == "initialize":
+        state["dir"] = p["state_dir"]
+        return {"protocol": 1, "version": "0.1.0"}
+    if meth == "oauth.start":
+        if tokens(p["person"]):
+            return {"signed_in": True}
+        st = "st-" + p["person"]
+        return {"url": "https://auth.example/authorize?state=" + st + "&redirect_uri=" + p["redirect_uri"],
+                "state": st, "expires_in": 900}
+    if meth == "oauth.callback":
+        person = p["state"][3:]
+        token = "at-" + hashlib.sha256(p["code"].encode()).hexdigest()[:8]
+        ask("oauth.save", {"person": person, "data": {"access_token": token, "iss": p.get("iss")}})
+        return {"signed_in": True, "person": person, "tools": 2}
+    if meth == "mcp.info":
+        return {"name": "Sheep", "instructions": "Sheep publishes pages."}
+    if meth == "mcp.status":
+        return {"signed_in": bool(tokens(p["person"]))}
+    if meth == "mcp.list_tools":
+        t = tokens(p["person"])
+        return {"signed_in": bool(t), "tools": [{"name": "stage_begin"}, {"name": "deploy"}] if t else []}
+    if meth == "mcp.call_tool":
+        t = tokens(p["person"])
+        if not t:
+            raise RuntimeError(p["person"] + " hasn't signed in to Sheep")
+        with open(os.path.join(state["dir"], "calls.jsonl"), "a") as f:
+            f.write(json.dumps({"person": p["person"], "name": p["name"], "arguments": p.get("arguments")}) + "\n")
+        a = p.get("arguments") or {}
+        if p["name"] == "stage_begin":
+            out = {"upload_url": "https://upload.example/stage", "already_staged": [f["sha"] for f in a["files"]]}
+        elif p["name"] == "deploy" and a.get("uuid"):
+            out = {"uuid": a["uuid"]}
+        elif p["name"] == "deploy":
+            out = {"uuid": "u-" + a["slug"], "url": "https://spacesheep.dev/@james/" + a["slug"]}
+        else:
+            out = {"person": p["person"], "token": t["access_token"][:3], "arguments": a}
+        return {"content": [{"type": "text", "text": json.dumps(out)}]}
+    if meth == "health.check":
+        return [{"id": "signin." + x, "kind": "sign-in", "state": "ok", "for": x} for x in p.get("people") or []]
+    if meth == "shutdown":
+        return {}
+    raise RuntimeError("no " + str(meth))
+
+def serve(m):
+    try:
+        send({"jsonrpc": "2.0", "id": m["id"], "result": handle(m["method"], m.get("params") or {})})
+    except Exception as e:
+        send({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32000, "message": str(e)}})
+    if m["method"] == "shutdown":
+        os._exit(0)
+
+for line in sys.stdin:
+    m = json.loads(line)
+    if "method" not in m:
+        slot = waiting.get(m.get("id"))
+        if slot:
+            slot[1] = m
+            slot[0].set()
+    elif "id" in m:
+        threading.Thread(target=serve, args=(m,), daemon=True).start()
+"#;
+
+fn python() -> &'static str {
+    ["/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
+        .into_iter()
+        .find(|p| Path::new(p).exists())
+        .expect("a python3 for the stand-in extension")
+}
+
+/// A scratch node home with the stand-in installed and on; this machine's key for secrets made, its
+/// public half returned (core has it approved).
+fn setup(dir: &Scratch, extra: &str) -> String {
+    let root = dir.path("ext/spacesheep/0.1.0");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("extension.toml"), MANIFEST).unwrap();
+    std::fs::write(root.join("sheep.py"), SCRIPT).unwrap();
+    std::fs::write(
+        dir.path("agent.toml"),
+        format!("extensions = [\"spacesheep\"]\nextensions_dir = \"{}\"\n{extra}", dir.path("ext").display()),
+    )
+    .unwrap();
+    std::fs::write(dir.path("allow.toml"), "extensions = []\n").unwrap();
+    std::fs::create_dir_all(dir.path("state")).unwrap();
+    std::fs::create_dir_all(dir.path("sdk")).unwrap();
+    pointman_vault::MachineKey::load(&dir.path("secret.key")).unwrap().public_key()
+}
+
+fn start(dir: &Scratch, core: &Mock, path: Option<&str>) -> Node {
+    let (config, allow, key) = (dir.path("agent.toml"), dir.path("allow.toml"), dir.path("secret.key"));
+    let (state, sdk) = (dir.path("state"), dir.path("sdk"));
+    let py = Path::new(python());
+    let path_var = PathBuf::from(path.map(str::to_string).unwrap_or_else(|| std::env::var("PATH").unwrap_or_default()));
+    Node::start_with_env(
+        dir,
+        &core.url(),
+        TOKEN,
+        &[
+            "--extensions",
+            "--config",
+            config.to_str().unwrap(),
+            "--allow-file",
+            allow.to_str().unwrap(),
+            "--machine",
+            "studio",
+            "--key-file",
+            key.to_str().unwrap(),
+        ],
+        &[
+            ("POINTMAN_AGENT_STATE", &state),
+            ("POINTMAN_EXTENSIONS_PYTHON", py),
+            ("POINTMAN_EXTENSIONS_SDK", &sdk),
+            ("PATH", &path_var),
+        ],
+    )
+}
+
+/// The next frame the node sends matching `want`.
+async fn frame(core: &mut Mock, secs: f64, want: impl Fn(&Value) -> bool) -> Option<Value> {
+    core.wait(secs, |e| match e {
+        Event::Frame { frame, .. } if want(&frame) => Some(frame),
+        _ => None,
+    })
+    .await
+}
+
+/// The stand-in running, and the kinds the node takes then.
+async fn running(core: &mut Mock, node: &Node) -> (tokio::sync::mpsc::UnboundedSender<Ctl>, Vec<String>) {
+    let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
+    let update = frame(core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    let update = update.unwrap_or_else(|| panic!("no update with the stand-in running:\n{}", node.log_text()));
+    let kinds = update["kinds"].as_array().unwrap().iter().filter_map(|k| k.as_str().map(str::to_string)).collect();
+    (ctl, kinds)
+}
+
+/// A job from core, and the node's final report of it.
+async fn job(
+    core: &mut Mock,
+    ctl: &tokio::sync::mpsc::UnboundedSender<Ctl>,
+    node: &Node,
+    id: i64,
+    kind: &str,
+    params: Value,
+) -> Value {
+    ctl.send(Ctl::Send(json!({"t": "command", "id": id, "kind": kind, "params": params}))).unwrap();
+    let path = format!("/v1/node/requests/{id}");
+    let report = core
+        .call(30.0, |f| f["path"] == path && matches!(f["body"]["status"].as_str(), Some("done" | "failed")))
+        .await
+        .unwrap_or_else(|| panic!("no report of {kind}:\n{}", node.log_text()));
+    report["body"].clone()
+}
+
+/// A session's connection to `mcp.sock`, after its hello.
+struct Session {
+    lines: tokio::io::Lines<BufReader<tokio::net::unix::OwnedReadHalf>>,
+    w: tokio::net::unix::OwnedWriteHalf,
+    id: u64,
+}
+
+async fn session(sock: &Path, token: &str, server: &str) -> (Value, Session) {
+    let mut conn = None;
+    for _ in 0..300 {
+        if let Ok(c) = tokio::net::UnixStream::connect(sock).await {
+            conn = Some(c);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let (r, mut w) = conn.expect("mcp.sock never came up").into_split();
+    w.write_all(format!("{}\n", json!({"hello": {"token": token, "server": server}})).as_bytes()).await.unwrap();
+    let mut lines = BufReader::new(r).lines();
+    let line = tokio::time::timeout(Duration::from_secs(20), lines.next_line()).await.unwrap().unwrap().unwrap();
+    (serde_json::from_str(&line).unwrap(), Session { lines, w, id: 0 })
+}
+
+impl Session {
+    async fn call(&mut self, method: &str, params: Value) -> Value {
+        self.id += 1;
+        let ask = json!({"id": self.id, "method": method, "params": params});
+        self.w.write_all(format!("{ask}\n").as_bytes()).await.unwrap();
+        loop {
+            let line =
+                tokio::time::timeout(Duration::from_secs(30), self.lines.next_line()).await.unwrap().unwrap().unwrap();
+            let msg: Value = serde_json::from_str(&line).unwrap();
+            if msg["id"] == self.id {
+                return msg;
+            }
+        }
+    }
+}
+
+/// `pointman mcp --server spacesheep` for one session, on stdin and stdout.
+struct Bridge {
+    child: tokio::process::Child,
+    stdin: tokio::process::ChildStdin,
+    lines: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+}
+
+impl Bridge {
+    fn start(sock: &Path, token: &str, log: &Path) -> Bridge {
+        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
+            .args(["mcp", "--server", "spacesheep", "--watch-every", "1", "--socket"])
+            .arg(sock)
+            .env("MB_TOKEN", token)
+            .env_remove("POINTMAN_BOARD_TOKEN")
+            .env_remove("MB_BOARD_TOKEN")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(std::fs::File::create(log).unwrap())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        Bridge { child, stdin, lines }
+    }
+
+    async fn send(&mut self, msg: Value) {
+        self.stdin.write_all(format!("{msg}\n").as_bytes()).await.unwrap();
+    }
+
+    /// The next line it writes that `want` takes.
+    async fn next(&mut self, secs: u64, want: impl Fn(&Value) -> bool) -> Value {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
+        loop {
+            let line =
+                tokio::time::timeout_at(deadline, self.lines.next_line()).await.expect("the bridge said nothing");
+            let msg: Value = serde_json::from_str(&line.unwrap().expect("the bridge stopped")).unwrap();
+            if want(&msg) {
+                return msg;
+            }
+        }
+    }
+
+    async fn ask(&mut self, id: u64, method: &str, params: Value) -> Value {
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})).await;
+        self.next(30, |m| m["id"] == id).await
+    }
+}
+
+fn tool_text(result: &Value) -> String {
+    result["content"][0]["text"].as_str().unwrap_or_default().to_string()
+}
+
+#[tokio::test]
+async fn signing_in_tokens_and_sessions_go_through_the_node() {
+    let dir = Scratch::new("mcp");
+    let public = setup(&dir, "");
+    let opts = Opts::default();
+    opts.vault.lock().unwrap().keys.insert("studio".into(), json!({"key": public, "opens": ["v1", "age"]}));
+    {
+        let mut o = opts.oauth.lock().unwrap();
+        o.tokens.insert("tok-scene".into(), ("scene".into(), "james".into()));
+        o.tokens.insert("tok-mia".into(), ("mias-agent".into(), "mia".into()));
+    }
+    let (oauth, vault) = (opts.oauth.clone(), opts.vault.clone());
+    let mut core = Mock::start(opts).await;
+    let node = start(&dir, &core, None);
+    let (ctl, kinds) = running(&mut core, &node).await;
+    assert!(kinds.contains(&"oauth_start".into()) && kinds.contains(&"oauth_code".into()), "{kinds:?}");
+    assert!(!kinds.contains(&"docs.publish".into()), "no docs_repo, so no docs: {kinds:?}");
+
+    // a session's hello: a token core doesn't know, or a server this node doesn't run, is refused
+    let sock = dir.path("state/mcp.sock");
+    let (no, _) = session(&sock, "tok-nobody", "spacesheep").await;
+    assert_eq!(no["error"], "core doesn't know this session's board token");
+    let (no, _) = session(&sock, "tok-scene", "nope").await;
+    assert_eq!(no["error"], "studio has no MCP server \"nope\" on (it has: spacesheep)");
+    let (hi, mut scene) = session(&sock, "tok-scene", "spacesheep").await;
+    assert_eq!(hi["ok"], true, "{hi}");
+    assert_eq!(
+        (hi["member"].as_str(), hi["person"].as_str(), hi["machine"].as_str()),
+        (Some("scene"), Some("james"), Some("studio"))
+    );
+    assert_eq!((hi["name"].as_str(), hi["instructions"].as_str()), (Some("Sheep"), Some("Sheep publishes pages.")));
+    let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&sock).unwrap().permissions());
+    assert_eq!(mode & 0o777, 0o600, "only this user's sessions connect");
+
+    // not signed in yet: a sign-in link, its state told to core as the session's person, started by its agent
+    assert_eq!(scene.call("tools/list", json!({})).await["result"]["signed_in"], false);
+    let link = scene.call("sign_in", json!({})).await;
+    let url = link["result"]["url"].as_str().unwrap_or_else(|| panic!("{link}"));
+    assert!(
+        url.contains("state=st-james") && url.contains(&format!("redirect_uri={}/oauth/callback", core.url())),
+        "{url}"
+    );
+    assert_eq!(
+        oauth.lock().unwrap().states.last().cloned().unwrap(),
+        json!({"state": "st-james", "extension": "spacesheep", "person": "james", "machine": "studio", "started_by": "scene"})
+    );
+
+    // the provider sent the browser back to core: oauth_code brings the code, once, and the tokens are
+    // sealed to this machine's key in the vault
+    oauth
+        .lock()
+        .unwrap()
+        .codes
+        .insert("st-james".into(), ("c0de-secret-123".into(), Some("https://auth.example".into())));
+    let done =
+        job(&mut core, &ctl, &node, 601, "oauth_code", json!({"extension": "spacesheep", "state": "st-james"})).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(done["message"], "Signed in to Sheep for @james");
+    assert_eq!(done["result"], json!({"person": "james", "tools": 2}));
+    let sealed = vault.lock().unwrap().seals.get(&(41, "studio".to_string())).cloned().expect("sealed for studio");
+    let key = pointman_vault::MachineKey::load(&dir.path("secret.key")).unwrap();
+    let opened: Value = serde_json::from_slice(&pointman_vault::unseal(&sealed, &key, 41).unwrap()).unwrap();
+    assert!(opened["access_token"].as_str().unwrap().starts_with("at-"), "{opened}");
+    assert!(!sealed.contains("at-") && !sealed.contains("c0de"), "sealed, not plain");
+    let put = core.seen(0, 1.0, |f| f["method"] == "PUT" && f["path"] == "/v1/node/agent/secrets/41").await.unwrap();
+    assert_eq!(put["body"]["info"], json!({"kind": "oauth", "name": "oauth.spacesheep.james"}));
+    // the code is taken once: again, it fails, and says so without it
+    let again =
+        job(&mut core, &ctl, &node, 602, "oauth_code", json!({"extension": "spacesheep", "state": "st-james"})).await;
+    assert_eq!(again["status"], "failed");
+    let msg = again["message"].as_str().unwrap();
+    assert!(msg.starts_with("Sheep: core has no code for that sign-in (404)"), "{msg}");
+    let everything = format!("{:?}{}", core.history.lock().unwrap(), node.log_text());
+    let reports: Vec<String> =
+        core.history.lock().unwrap().iter().filter(|f| f["method"] == "PATCH").map(|f| f.to_string()).collect();
+    assert!(
+        !reports.iter().any(|r| r.contains("c0de")) && !node.log_text().contains("c0de"),
+        "the code is in no report or log line"
+    );
+    assert!(
+        !everything.contains(&format!("\"{}\"", opened["access_token"].as_str().unwrap())),
+        "no token goes to core in the clear"
+    );
+
+    // signed in: the session's calls go upstream with its person's tokens, opened from the vault
+    let listed = scene.call("tools/list", json!({"fresh": true})).await;
+    assert_eq!(listed["result"], json!({"signed_in": true, "tools": [{"name": "stage_begin"}, {"name": "deploy"}]}));
+    let called = scene.call("tools/call", json!({"name": "echo", "arguments": {"x": 1}})).await;
+    let out: Value = serde_json::from_str(&tool_text(&called["result"])).unwrap();
+    assert_eq!(out, json!({"person": "james", "token": "at-", "arguments": {"x": 1}}));
+    assert_eq!(scene.call("nope", json!({})).await["error"], "no method nope");
+    let people: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.path("state/integrations/people.json")).unwrap()).unwrap();
+    assert_eq!(people, json!({"spacesheep": ["james"]}));
+
+    // another person's session never rides james's sign-in
+    let (hi, mut mia) = session(&sock, "tok-mia", "spacesheep").await;
+    assert_eq!(hi["person"], "mia");
+    assert_eq!(mia.call("tools/list", json!({})).await["result"]["signed_in"], false);
+    let refused = mia.call("tools/call", json!({"name": "echo"})).await;
+    assert_eq!(refused["error"], "mia hasn't signed in to Sheep");
+
+    // from the apps: oauth_start for someone signed in already, and for someone who isn't
+    let done =
+        job(&mut core, &ctl, &node, 603, "oauth_start", json!({"extension": "spacesheep", "person": "james"})).await;
+    assert_eq!(
+        (done["message"].as_str(), &done["result"]),
+        (Some("Already signed in to Sheep"), &json!({"signed_in": true}))
+    );
+    let done = job(
+        &mut core,
+        &ctl,
+        &node,
+        604,
+        "oauth_start",
+        json!({"extension": "spacesheep", "person": "mia", "started_by": "james"}),
+    )
+    .await;
+    assert_eq!(done["message"], "Open the link to sign in to Sheep");
+    assert!(done["result"]["url"].as_str().unwrap().contains("state=st-mia"), "{done}");
+    assert_eq!(oauth.lock().unwrap().states.last().unwrap()["started_by"], "james");
+    let done = job(&mut core, &ctl, &node, 605, "oauth_start", json!({"extension": "nope", "person": "james"})).await;
+    assert_eq!(
+        (done["status"].as_str(), done["message"].as_str()),
+        (Some("failed"), Some("studio doesn't have nope on"))
+    );
+    let done = job(&mut core, &ctl, &node, 606, "oauth_start", json!({"extension": "spacesheep"})).await;
+    assert_eq!(done["message"], "Sheep: who's signing in? (no person)");
+
+    // node health asks it about each person whose sign-in this machine has used
+    let health = {
+        let (r, mut w) = tokio::net::UnixStream::connect(&node.socket).await.unwrap().into_split();
+        w.write_all(b"{\"id\": 1, \"op\": \"node.health\"}\n").await.unwrap();
+        let mut lines = BufReader::new(r).lines();
+        let line = tokio::time::timeout(Duration::from_secs(30), lines.next_line()).await.unwrap().unwrap().unwrap();
+        serde_json::from_str::<Value>(&line).unwrap()
+    };
+    let parts = health["parts"].as_array().unwrap_or_else(|| panic!("{health}"));
+    let signin =
+        parts.iter().find(|p| p["id"] == "extension/spacesheep/signin.james").unwrap_or_else(|| panic!("{health}"));
+    assert_eq!((signin["for"].as_str(), signin["parent"].as_str()), (Some("james"), Some("extension/spacesheep")));
+
+    // a session's own end: `pointman mcp --server spacesheep`, for mia, who signs in while it's open
+    let mut bridge = Bridge::start(&sock, "tok-mia", &dir.path("bridge.log"));
+    let init = bridge.ask(1, "initialize", json!({"protocolVersion": "2025-06-18"})).await;
+    assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(init["result"]["serverInfo"]["name"], "spacesheep");
+    assert_eq!(init["result"]["instructions"], "Sheep publishes pages.");
+    assert_eq!(init["result"]["capabilities"]["tools"]["listChanged"], true);
+    let tools = bridge.ask(2, "tools/list", json!({})).await;
+    assert_eq!(tools["result"]["tools"][0]["name"], "spacesheep_sign_in", "{tools}");
+    let link = bridge.ask(3, "tools/call", json!({"name": "spacesheep_sign_in", "arguments": {}})).await;
+    let text = tool_text(&link["result"]);
+    assert!(text.starts_with("Post this link to @mia (only they should open it) to sign in to Sheep on studio; it works for 15 minutes:\nhttps://auth.example/authorize?state=st-mia"), "{text}");
+    oauth.lock().unwrap().codes.insert("st-mia".into(), ("another-code".into(), None));
+    let done =
+        job(&mut core, &ctl, &node, 607, "oauth_code", json!({"extension": "spacesheep", "state": "st-mia"})).await;
+    assert_eq!(done["message"], "Signed in to Sheep for @mia");
+    bridge.next(15, |m| m["method"] == "notifications/tools/list_changed").await;
+    let tools = bridge.ask(4, "tools/list", json!({})).await;
+    assert_eq!(tools["result"]["tools"], json!([{"name": "stage_begin"}, {"name": "deploy"}]));
+    let called = bridge.ask(5, "tools/call", json!({"name": "echo", "arguments": {"y": 2}})).await;
+    let out: Value = serde_json::from_str(&tool_text(&called["result"])).unwrap();
+    assert_eq!((out["person"].as_str(), &out["arguments"]), (Some("mia"), &json!({"y": 2})));
+    assert_eq!(bridge.ask(6, "ping", json!({})).await["result"], json!({}));
+    assert_eq!(bridge.ask(7, "resources/list", json!({})).await["error"]["code"], -32601);
+    drop(bridge.stdin);
+    let status =
+        tokio::time::timeout(Duration::from_secs(10), bridge.child.wait()).await.expect("it ends with stdin").unwrap();
+    assert!(status.success());
+}
+
+#[tokio::test]
+async fn a_session_with_no_node_gets_the_sign_in_tool_and_an_error() {
+    let dir = Scratch::new("mcpnone");
+    let mut bridge = Bridge::start(&dir.path("missing.sock"), "tok-x", &dir.path("bridge.log"));
+    let init = bridge.ask(1, "initialize", json!({"protocolVersion": "1999-01-01"})).await;
+    assert_eq!(init["result"]["protocolVersion"], "2025-11-25", "the newest it speaks");
+    assert_eq!(bridge.ask(2, "tools/list", json!({})).await["result"]["tools"], json!([]));
+    let got = bridge.ask(3, "tools/call", json!({"name": "deploy"})).await;
+    assert_eq!(got["result"]["isError"], true);
+    assert!(tool_text(&got["result"]).starts_with("this machine's node isn't running spacesheep"), "{got}");
+}
+
+fn git(repo: &Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// The repo's build.py, stood in for: every page in docs/dev, each linking to the others where they
+/// are (or will be) published, and pages.json listing them.
+const BUILD: &str = r#"
+import argparse, json, pathlib
+ap = argparse.ArgumentParser()
+ap.add_argument("--urls"); ap.add_argument("--out"); ap.add_argument("--prefix", default="")
+a = ap.parse_args()
+urls = json.loads(pathlib.Path(a.urls).read_text())
+out = pathlib.Path(a.out)
+pages = []
+names = sorted(p.stem for p in pathlib.Path("docs/dev").glob("*.md"))
+for name in names:
+    links = " ".join('<a href="%s">%s</a>' % ((urls.get(n) or {}).get("url") or a.prefix + n, n) for n in names if n != name)
+    (out / name).mkdir(parents=True, exist_ok=True)
+    text = pathlib.Path("docs/dev/%s.md" % name).read_text()
+    (out / name / "index.html").write_text("<title>%s</title>%s<nav>%s</nav>" % (name, text, links))
+    pages.append({"name": name, "title": "Docs · " + name, "source": "docs/dev/%s.md" % name,
+                  "emoji": "📋" if name == "index" else "", "description": "The " + name + " page"})
+(out / "pages.json").write_text(json.dumps(pages))
+"#;
+
+fn calls(dir: &Scratch) -> Vec<Value> {
+    std::fs::read_to_string(dir.path("state/extensions/spacesheep/calls.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_docs_are_published_through_spacesheep() {
+    let dir = Scratch::new("mcpdocs");
+    // the repo, and the node's checkout of it (docs_repo)
+    let origin = dir.path("origin");
+    std::fs::create_dir_all(origin.join("docs/dev/tools")).unwrap();
+    std::fs::write(origin.join("docs/dev/index.md"), "# Docs\n").unwrap();
+    std::fs::write(origin.join("docs/dev/cli.md"), "# CLI\n").unwrap();
+    std::fs::write(origin.join("docs/dev/tools/build.py"), BUILD).unwrap();
+    std::fs::write(
+        origin.join("docs/dev/tools/spaces.json"),
+        r#"{"index": {"url": "https://spacesheep.dev/@james/message-board-docs", "space": "u-index"}}"#,
+    )
+    .unwrap();
+    git(&origin, &["init", "-q", "-b", "main"]);
+    git(&origin, &["add", "."]);
+    git(&origin, &["commit", "-q", "-m", "docs"]);
+    let checkout = dir.path("checkout");
+    git(&dir.0, &["clone", "-q", origin.to_str().unwrap(), checkout.to_str().unwrap()]);
+    // uv, stood in for: `uv run -q --with markdown python <build.py> …` runs it with python3
+    let bin = dir.path("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("uv"), format!("#!/bin/sh\nshift 5\nexec {} \"$@\"\n", python())).unwrap();
+    std::fs::set_permissions(bin.join("uv"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+
+    let public = setup(&dir, &format!("docs_repo = \"{}\"\n", checkout.display()));
+    let opts = Opts::default();
+    {
+        // james signed in to Spacesheep on this machine already
+        let sealed = pointman_vault::seal(br#"{"access_token": "at-james"}"#, &public, 41, true).unwrap();
+        opts.vault.lock().unwrap().seals.insert((41, "studio".into()), sealed);
+        opts.oauth.lock().unwrap().secrets.insert(("spacesheep".into(), "james".into()), 41);
+    }
+    let mut core = Mock::start(opts).await;
+    let path = format!("{}:/usr/bin:/bin:/opt/homebrew/bin", bin.display());
+    let node = start(&dir, &core, Some(&path));
+    let (ctl, kinds) = running(&mut core, &node).await;
+    assert!(kinds.contains(&"docs.publish".into()), "{kinds:?}");
+
+    let done =
+        job(&mut core, &ctl, &node, 701, "docs.publish", json!({"person": "james", "commit": "main", "pages": {}}))
+            .await;
+    assert_eq!(done["status"], "done", "{done}");
+    let head = String::from_utf8(
+        std::process::Command::new("git").arg("-C").arg(&origin).args(["rev-parse", "HEAD"]).output().unwrap().stdout,
+    )
+    .unwrap();
+    let head = head.trim();
+    assert_eq!(done["message"], format!("Published 2 of 2 doc pages at {}: cli, index", &head[..7]));
+    let result = &done["result"];
+    assert_eq!((result["commit"].as_str(), &result["changed"]), (Some(head), &json!(["cli", "index"])));
+    let pages = result["pages"].as_array().unwrap();
+    let cli = pages.iter().find(|p| p["name"] == "cli").unwrap();
+    let index = pages.iter().find(|p| p["name"] == "index").unwrap();
+    // the index into its own space (spaces.json); the new page into a new space beside it
+    assert_eq!(
+        (index["url"].as_str(), index["space"].as_str()),
+        (Some("https://spacesheep.dev/@james/message-board-docs"), Some("u-index"))
+    );
+    assert_eq!(
+        (cli["url"].as_str(), cli["space"].as_str()),
+        (Some("https://spacesheep.dev/@james/message-board-cli"), Some("u-message-board-cli"))
+    );
+    assert_eq!((cli["title"].as_str(), cli["source"].as_str()), (Some("Docs · cli"), Some("docs/dev/cli.md")));
+    assert_eq!(cli["sha"].as_str().unwrap().len(), 64);
+    let made = calls(&dir);
+    assert!(made.iter().all(|c| c["person"] == "james"), "as the person the job names: {made:?}");
+    let names: Vec<&str> = made.iter().map(|c| c["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["stage_begin", "deploy", "deploy"]);
+    assert_eq!(made[0]["arguments"]["title"], format!("Message Board docs at {}", &head[..7]));
+    let by_slug = &made[1]["arguments"];
+    assert_eq!((by_slug["slug"].as_str(), by_slug["emoji"].as_str()), (Some("message-board-cli"), Some("📄")));
+    assert_eq!(by_slug["description"], "The cli page");
+    let by_uuid = &made[2]["arguments"];
+    assert_eq!((by_uuid["uuid"].as_str(), by_uuid.get("slug")), (Some("u-index"), None));
+
+    // the same commit again, with core's record: nothing goes up
+    let known: serde_json::Map<String, Value> =
+        pages.iter().map(|p| (p["name"].as_str().unwrap().to_string(), p.clone())).collect();
+    let done = job(&mut core, &ctl, &node, 702, "docs.publish", json!({"person": "james", "pages": known})).await;
+    assert_eq!(done["message"], format!("The docs at {} haven't changed", &head[..7]));
+    assert_eq!(calls(&dir).len(), 3);
+
+    // one page changes on main: only it goes up, into the space it has now
+    std::fs::write(origin.join("docs/dev/cli.md"), "# CLI\n\nOne more line.\n").unwrap();
+    git(&origin, &["commit", "-qam", "cli"]);
+    let done =
+        job(&mut core, &ctl, &node, 703, "docs.publish", json!({"person": "james", "commit": "main", "pages": known}))
+            .await;
+    assert_eq!(done["result"]["changed"], json!(["cli"]), "{done}");
+    let made = calls(&dir);
+    assert_eq!(made.len(), 5);
+    assert_eq!(made[4]["arguments"]["uuid"], "u-message-board-cli");
+    // the node's own checkout, where people work, is untouched
+    assert!(!std::fs::read_to_string(checkout.join("docs/dev/cli.md")).unwrap().contains("One more line"));
+
+    // refusals: no one to publish as, someone not signed in
+    let done = job(&mut core, &ctl, &node, 704, "docs.publish", json!({"commit": "main"})).await;
+    assert_eq!(
+        (done["status"].as_str(), done["message"].as_str()),
+        (Some("failed"), Some("publishing the docs: no one to publish as"))
+    );
+    let done = job(&mut core, &ctl, &node, 705, "docs.publish", json!({"person": "mia", "pages": {}})).await;
+    assert_eq!(done["message"], "publishing the docs: mia hasn't signed in to Sheep");
+    // no build folder is left behind
+    let left: Vec<_> = std::fs::read_dir(std::env::temp_dir())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().starts_with(&format!("mb-docs-{}-", node.child.id())))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}

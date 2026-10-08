@@ -55,6 +55,21 @@ pub struct Opts {
     pub notes: Arc<Mutex<Value>>,
     /// Files the node PUT to `/v1/node/blobs/{sha256}` over HTTP, by the sha256 in the path (MB-353).
     pub blobs: Arc<Mutex<std::collections::BTreeMap<String, Vec<u8>>>>,
+    /// Core's side of MCP servers' sign-ins (MB-352): whose tokens are whose, states, codes, tokens.
+    pub oauth: Arc<Mutex<MockOAuth>>,
+}
+
+/// Core's OAuth sign-ins for extensions (server/oauth.py), as far as the node uses them.
+#[derive(Default)]
+pub struct MockOAuth {
+    /// sessions' board tokens: (member, person)
+    pub tokens: std::collections::BTreeMap<String, (String, String)>,
+    /// each sign-in state the node told core of, as sent
+    pub states: Vec<Value>,
+    /// codes the provider sent back, by state: (code, iss), each given once
+    pub codes: std::collections::BTreeMap<String, (String, Option<String>)>,
+    /// (extension, person): the secret id of their newest tokens (the vault keeps the seals)
+    pub secrets: std::collections::BTreeMap<(String, String), i64>,
 }
 
 #[derive(Default)]
@@ -76,6 +91,7 @@ impl Default for Opts {
             questions: Arc::default(),
             notes: Arc::new(Mutex::new(json!([]))),
             blobs: Arc::default(),
+            oauth: Arc::default(),
         }
     }
 }
@@ -223,11 +239,12 @@ async fn connection(
                         let vault = opts.vault.clone();
                         let questions = opts.questions.clone();
                         let notes = opts.notes.clone();
+                        let oauth = opts.oauth.clone();
                         tokio::spawn(async move {
                             if hang {
                                 return;
                             }
-                            if let Some((delay, status, body)) = answer(&f, &vault, &questions, &notes) {
+                            if let Some((delay, status, body)) = answer(&f, &vault, &questions, &notes, &oauth) {
                                 tokio::time::sleep(delay).await;
                                 let _ = out_tx.send(json!({"t": "reply", "id": f["id"], "status": status, "body": body}).to_string());
                             }
@@ -305,6 +322,7 @@ fn answer(
     vault: &Mutex<MockVault>,
     questions: &std::sync::atomic::AtomicUsize,
     notes: &Mutex<Value>,
+    oauth: &Mutex<MockOAuth>,
 ) -> Option<(Duration, u16, Value)> {
     // core serves a node's routes at /v1/node/X and (until it goes) /api/X, with the same handlers
     let path = call["path"].as_str().unwrap_or("");
@@ -328,6 +346,11 @@ fn answer(
             "ready" => (Duration::ZERO, 200, json!({"message_id": 7000 + rid})),
             _ => (Duration::ZERO, 404, json!({"detail": "Not Found"})),
         });
+    }
+    if path.starts_with("/api/agent/oauth/") {
+        let (status, out) =
+            oauth_answer(method, path, &call["query"], body, &mut oauth.lock().unwrap(), &vault.lock().unwrap());
+        return Some((Duration::ZERO, status, out));
     }
     if path.starts_with("/api/agent/") {
         let (status, out) = vault_answer(method, path, &call["query"], body, &mut vault.lock().unwrap());
@@ -398,6 +421,51 @@ fn answer(
         return Some((Duration::ZERO, 200, json!({"id": id, "status": body["status"]})));
     }
     Some((Duration::ZERO, 404, json!({"detail": "Not Found"})))
+}
+
+/// Core's OAuth endpoints for a node's MCP servers (app.py's /api/agent/oauth/…). A new version of a
+/// person's tokens is sealed to the machine's key from the vault, and its seal kept there (PUT
+/// /api/agent/secrets/{id}, vault_answer).
+fn oauth_answer(
+    method: &str,
+    path: &str,
+    query: &Value,
+    body: &Value,
+    o: &mut MockOAuth,
+    v: &MockVault,
+) -> (u16, Value) {
+    let q = |k: &str| query[k].as_str().unwrap_or_default().to_string();
+    let b = |k: &str| body[k].as_str().unwrap_or_default().to_string();
+    match (method, path) {
+        ("POST", "/api/agent/oauth/person") => match o.tokens.get(&b("token")) {
+            Some((member, person)) => (200, json!({"member": member, "person": person})),
+            None => (404, json!({"detail": "unknown token"})),
+        },
+        ("POST", "/api/agent/oauth/states") => {
+            o.states.push(body.clone());
+            (200, json!({"ok": true}))
+        }
+        ("POST", "/api/agent/oauth/code") => match o.codes.remove(&b("state")) {
+            Some((code, iss)) => (200, json!({"code": code, "iss": iss})),
+            None => (404, json!({"detail": "no code for that sign-in: taken already, or too late"})),
+        },
+        ("GET", "/api/agent/oauth/tokens") => {
+            let sid = o.secrets.get(&(q("extension"), q("person"))).copied();
+            match sid.and_then(|sid| v.seals.get(&(sid, q("machine"))).map(|s| (sid, s.clone()))) {
+                Some((sid, sealed)) => (200, json!({"secret_id": sid, "sealed": sealed})),
+                None => (404, json!({"detail": format!("@{} isn't signed in to {}", q("person"), q("extension"))})),
+            }
+        }
+        ("POST", "/api/agent/oauth/tokens") => {
+            let sid = o.secrets.values().max().map_or(41, |m| m + 1);
+            o.secrets.insert((b("extension"), b("person")), sid);
+            let machine = b("machine");
+            let keys: serde_json::Map<String, Value> =
+                v.keys.get(&machine).map(|k| (machine.clone(), k.clone())).into_iter().collect();
+            (200, json!({"secret_id": sid, "keys": keys}))
+        }
+        _ => (404, json!({"detail": "Not Found"})),
+    }
 }
 
 /// Core's vault endpoints, as far as the node's vault jobs use them.

@@ -29,7 +29,7 @@ use crate::config;
 use crate::proto::{LocalReply, VERSION};
 
 /// The stdio revisions Claude Code negotiates, newest first (as `mb mcp`'s VERSIONS).
-const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+pub const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 /// The headers every request carries: the session's own token and names when its environment has
 /// them (`MB_TOKEN`, `MB_SESSION`, `MB_MACHINE`), and what core's `/mcp` expects.

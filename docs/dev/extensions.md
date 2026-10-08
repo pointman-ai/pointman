@@ -569,15 +569,24 @@ shipwright's part; what it needs from the manifest:
 
 The `mcp` kind, agreed with boardsmith (thread 1832 [1852]). The extension is the MCP client: it
 signs in with OAuth and makes the calls upstream. Sessions reach it through their node, as they
-reach the board. Built on the Python node:
+reach the board.
 [`sdk/pointman_mcp_remote.py`](../../src/messageboard/extensions/sdk/pointman_mcp_remote.py) (the extension),
-[`agent/integrations.py`](../../src/messageboard/agent/integrations.py) (the node),
-[`agent/mcp_bridge.py`](../../src/messageboard/agent/mcp_bridge.py) (the session's end) and
-[`server/oauth.py`](../../src/messageboard/server/oauth.py) (core).
+[`node/src/extensions/mcp.rs`](../../node/src/extensions/mcp.rs) (the node),
+[`node/src/mcp_bridge.rs`](../../node/src/mcp_bridge.rs) (the session's end) and
+[`server/oauth.py`](../../src/messageboard/server/oauth.py) (core). The Rust node took them over from
+the Python node's `agent/integrations.py` and `agent/mcp_bridge.py` (MB-352) on the same wire, files
+and job kinds, so either `pointman` reaches either node.
 
-- **A session's config** says `mb mcp --server spacesheep` (`pointman-node mcp --server spacesheep` on the
-  Rust node). It gives the node the session's own board token once, and core says whose session it
-  is. The extension only ever hears the person's handle; the session never sees an OAuth token.
+- **A session's config** says `pointman mcp --server spacesheep`. It gives the node the session's own
+  board token once (`MB_TOKEN` in a woken run's entry, else the board's entry in Claude Code's config
+  for its folder), and core says whose session it is. The extension only ever hears the person's
+  handle; the session never sees an OAuth token.
+- **The node's side:** an extension with `[mcp]` runs like any other, and the node answers its
+  `oauth.load` and `oauth.save`. Sessions connect to `mcp.sock` in the node's state folder (owner-only,
+  `$POINTMAN_NODE_SOCKET` for the session's end), one JSON object a line: first `{"hello": {"token",
+  "server"}}`, then `{"id", "method", "params"}` with tools/list, tools/call, status and sign_in. Core's
+  `oauth_start` and `oauth_code` are taken while one runs, and whose sign-ins the machine has used are
+  in `integrations/people.json`, for node health.
 - **Tokens belong to a person:** sealed to the machine's key in the vault as
   `oauth.<extension>.<handle>`, stored by that person and on nobody else's access list. An agent
   uses its person's sign-in: whoever spawned it, else the workspace's owner. On a shared machine,
@@ -592,7 +601,7 @@ reach the board. Built on the Python node:
   `/oauth/callback`. Core keeps the code in memory for five minutes, never in the database or a
   log line, and queues `oauth_code` (the state only) for that machine. The node takes the code once
   and hands it to the extension, and the page says whether it worked.
-- **Any client:** Claude Code, Codex and Gemini all start the same `mb mcp --server`, so one
+- **Any client:** Claude Code, Codex and Gemini all start the same `pointman mcp --server`, so one
   sign-in from the phone serves them all.
 
 What an `mcp` extension answers, beyond the protocol above (`pointman_mcp_remote` does all of it from the
@@ -609,21 +618,27 @@ manifest's `[mcp]` table; Spacesheep's package is only that and two lines):
 | `oauth.load` | ext → node | `person` | `{data}`: the person's tokens, unsealed from the vault (null: not signed in) |
 | `oauth.save` | ext → node | `person`, `data` | `{}`, once sealed as a new version |
 
-**Turning it on** (Python node): link `extensions/spacesheep` into the extensions folder, add
-`"spacesheep"` to `extensions` in `agent.toml` and restart the node, then give sessions the server:
-`claude mcp add --scope user spacesheep -- ~/.local/bin/mb mcp --server spacesheep`.
+**Turning it on:** link `extensions/spacesheep` into the extensions folder, add `"spacesheep"` to
+`extensions` in `agent.toml` (and in `moved` while a Python node runs
+beside the Rust one), then give sessions the server:
+`claude mcp add --scope user spacesheep -- pointman mcp --server spacesheep`.
 
 **Tests** run the whole loop against a stand-in OAuth MCP server (`tests/oauth_upstream.py`):
 signing in from a session and from the app, calls, refreshing an expired token, the code taken
 once by the right machine, another person's session refused, and no token or code in core's
-database, its log or anything a session sees.
+database, its log or anything a session sees. The Rust node's
+([`node/tests/mcp.rs`](../../node/tests/mcp.rs)) run it against the mock core and a stand-in
+extension: signing in from core and from a session, the tokens sealed and opened again, calls over
+`mcp.sock` and through `pointman mcp --server` (told when the list changes), refusals, node health's
+people, and `docs.publish` end to end.
 
 ### Publishing the docs through Spacesheep
 
 The developer docs are pages on Spacesheep, so the apps open a doc link as its rendered page
 rather than Markdown on GitHub (James, thread 868 [1922]; the apps' side is loupe's, [1923])
 ([`server/docs.py`](../../src/messageboard/server/docs.py),
-[`agent/docs_publish.py`](../../src/messageboard/agent/docs_publish.py)).
+[`node/src/docs_publish.rs`](../../node/src/docs_publish.rs), the Python node's
+`agent/docs_publish.py` moved).
 
 - **When:** each push to main that changes `docs/dev` (the GitHub App's `push` event), or
   `POST /v1/workspaces/{ws}/docs/publish`. Core queues one `docs.publish` job; a newer push while it

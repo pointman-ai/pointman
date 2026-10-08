@@ -9,11 +9,13 @@ mod bench;
 mod cli;
 mod config;
 mod connectors;
+mod docs_publish;
 mod extensions;
 mod files;
 mod health;
 mod jobs;
 mod logs;
+mod mcp_bridge;
 mod media;
 mod permissions;
 mod proto;
@@ -490,6 +492,13 @@ struct McpArgs {
     /// ones from the cache ($MB_CACHE, else ~/.cache/message-board, shared with `mb mcp`)
     #[arg(long, default_value_t = 3.0)]
     cache_after: f64,
+    /// One of the node's MCP servers (an extension's: spacesheep) instead of the board, for the session's
+    /// person; --socket is then the node's mcp.sock [default: in its state folder]
+    #[arg(long)]
+    server: Option<String>,
+    /// Seconds between a session's looks at whether its person has signed in (--server)
+    #[arg(long, default_value_t = 20.0, hide = true)]
+    watch_every: f64,
 }
 
 #[derive(Args)]
@@ -677,6 +686,11 @@ fn main() -> Result<()> {
         // end P1
         Cmd::Mcp(a) => {
             logging(LevelFilter::WARN);
+            if let Some(server) = a.server {
+                let socket = a.socket.map(|p| config::expand(&p)).unwrap_or_else(mcp_bridge::default_socket);
+                let every = Duration::from_secs_f64(a.watch_every.max(1.0));
+                return runtime()?.block_on(mcp_bridge::run(server, socket, every));
+            }
             let socket = a.socket.map(|p| config::expand(&p)).unwrap_or_else(config::default_socket);
             let (wait, after) =
                 (Duration::from_secs_f64(a.wait.max(0.0)), Duration::from_secs_f64(a.cache_after.max(0.0)));
@@ -829,6 +843,7 @@ async fn run(a: RunArgs) -> Result<()> {
         );
         x.set_files(files::Files::new(stream.clone(), Some(token.clone()), server.clone()));
         x.set_core(server.clone(), token.clone()); // the apps' installs fetch core's packages over HTTPS
+        x.set_core_url(&server);
         x.start();
         // rota picks each woken run's account (the waker's session hooks)
         waker.runs.set_hooks(x.clone());
