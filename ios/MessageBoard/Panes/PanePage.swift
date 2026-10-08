@@ -3,11 +3,12 @@ import WebKit
 
 // A `page` pane (docs/dev/panes.md, "On the node" and "Safety"): HTML its node serves, for what
 // blocks can't do yet (a Spacesheep page, a Blender preview). The web view only ever loads
-// `pointman-pane://<pane>/…`, which this app answers from core's `/v1/panes/<pane>/page/…` with its own
-// token, so the page never sees the token and has no network beyond its own pane: every answer carries
-// a CSP naming that origin alone, and a navigation anywhere else is stopped (a link the person taps opens
-// in the browser instead). The only way out is `window.postMessage({kind, block, value})`, which
-// becomes the pane's `input`. Nothing is kept: each page view has its own non-persistent data store.
+// `pointman-pane://<pane>/…`, which this app answers with the pane's own frames: `pane_ctl get` out,
+// the node's `pane file` back (in parts for a big one; shipwright, thread 5179 [5267]/[5271]). So the
+// page never sees a token and has no network at all beyond its pane: every answer carries a CSP naming
+// that origin alone, and a navigation anywhere else is stopped (a link the person taps opens in the
+// browser instead). The only way out is `window.postMessage({kind, block, value})`, which becomes
+// the pane's `input`. Nothing is kept: each page view has its own non-persistent data store.
 // Shared with the Mac.
 
 enum PanePageSandbox {
@@ -22,13 +23,11 @@ enum PanePageSandbox {
         return parts.url
     }
 
-    /// core's address for a page URL, or nil for anything not under this pane
-    static func coreURL(_ url: URL, pane: String, api: API) -> URL? {
+    /// the file a page URL asks for, under its pane (nil for anything else); `..` and `.` go
+    static func path(_ url: URL, pane: String) -> String? {
         guard url.scheme == scheme, url.host == pane else { return nil }
-        let path = url.path.split(separator: "/").filter { $0 != ".." && $0 != "." }.joined(separator: "/")
-        var parts = URLComponents(url: api.baseURL.appending(path: "v1/panes/\(pane)/page/\(path)"), resolvingAgainstBaseURL: false)
-        parts?.percentEncodedQuery = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQuery
-        return parts?.url
+        let parts = url.path.split(separator: "/").filter { $0 != ".." && $0 != "." }
+        return parts.isEmpty ? "index.html" : parts.joined(separator: "/")
     }
 
     /// Only the pane's own origin, for everything; inline script and style, since pages are built that way.
@@ -73,40 +72,30 @@ enum PanePageSandbox {
     """
 }
 
-/// Answers the web view's `pointman-pane://` loads from core, with the app's token and the pane's CSP.
+/// Answers the web view's `pointman-pane://` loads with the pane's own frames, and the pane's CSP.
 final class PanePageLoader: NSObject, WKURLSchemeHandler {
-    let pane: String
-    let api: API
+    let pane: PaneSession
     private var running: [ObjectIdentifier: Task<Void, Never>] = [:]
 
-    init(pane: String, api: API) {
-        self.pane = pane
-        self.api = api
-    }
+    init(pane: PaneSession) { self.pane = pane }
 
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
-        guard let url = task.request.url, let core = PanePageSandbox.coreURL(url, pane: pane, api: api) else {
+        guard let url = task.request.url, let path = PanePageSandbox.path(url, pane: pane.id) else {
             task.didFailWithError(URLError(.unsupportedURL))
             return
         }
-        var req = URLRequest(url: core)
-        req.httpMethod = task.request.httpMethod ?? "GET"
-        req.httpBody = task.request.httpBody
-        req.setValue("Bearer \(api.token)", forHTTPHeaderField: "Authorization")
         let key = ObjectIdentifier(task)
-        running[key] = Task { @MainActor [weak self] in
+        running[key] = Task { @MainActor [weak self, pane] in
             defer { self?.running[key] = nil }
             do {
-                let (data, response) = try await URLSession.shared.data(for: req)
+                let file = try await pane.get(path)
                 guard !Task.isCancelled else { return }
-                let status = (response as? HTTPURLResponse)?.statusCode ?? 200
-                var headers = ["Content-Security-Policy": PanePageSandbox.policy(pane: self?.pane ?? "")]
-                headers["Content-Type"] = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type")
-                    ?? "application/octet-stream"
-                let answer = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)
-                    ?? URLResponse(url: url, mimeType: nil, expectedContentLength: data.count, textEncodingName: nil)
+                let headers = ["Content-Security-Policy": PanePageSandbox.policy(pane: pane.id), "Content-Type": file.type,
+                               "Content-Length": String(file.data.count)]
+                let answer = HTTPURLResponse(url: url, statusCode: file.status, httpVersion: "HTTP/1.1", headerFields: headers)
+                    ?? URLResponse(url: url, mimeType: file.type, expectedContentLength: file.data.count, textEncodingName: nil)
                 task.didReceive(answer)
-                task.didReceive(data)
+                task.didReceive(file.data)
                 task.didFinish()
             } catch {
                 guard !Task.isCancelled else { return }
@@ -123,13 +112,12 @@ final class PanePageLoader: NSObject, WKURLSchemeHandler {
 /// The page itself, greyed with inputs off while the node is away (pages keep nothing, so that's only
 /// until it closes).
 struct PanePageView: View {
-    @Environment(AppModel.self) private var model
     let pane: PaneSession
     let path: String
 
     var body: some View {
-        if let api = model.api, let start = PanePageSandbox.url(pane: pane.id, path: path) {
-            PaneWebView(pane: pane.id, start: start, api: api) { pane.send($0) }
+        if let start = PanePageSandbox.url(pane: pane.id, path: path) {
+            PaneWebView(pane: pane, start: start) { pane.send($0) }
                 .disabled(!pane.phase.takesInput)
                 .accessibilityIdentifier("pane-page")
         } else {
@@ -145,17 +133,16 @@ typealias PaneWebRepresentable = UIViewRepresentable
 #endif
 
 struct PaneWebView: PaneWebRepresentable {
-    let pane: String
+    let pane: PaneSession
     let start: URL
-    let api: API
     let send: (PaneInput) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(pane: pane, send: send) }
+    func makeCoordinator() -> Coordinator { Coordinator(pane: pane.id, send: send) }
 
     private func make(_ context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
-        config.setURLSchemeHandler(PanePageLoader(pane: pane, api: api), forURLScheme: PanePageSandbox.scheme)
+        config.setURLSchemeHandler(PanePageLoader(pane: pane), forURLScheme: PanePageSandbox.scheme)
         config.userContentController.addUserScript(WKUserScript(source: PanePageSandbox.bridge, injectionTime: .atDocumentStart,
                                                                 forMainFrameOnly: true))
         config.userContentController.add(context.coordinator, name: "pointman")

@@ -115,6 +115,17 @@ final class PaneSession: Identifiable {
     private var seqOut: UInt64 = 0
     private weak var link: PaneLink?
 
+    /// A page's file, as its node sent it (`pane {op: "file"}`, in parts of up to 1 MiB).
+    struct File: Equatable {
+        let status: Int
+        let type: String
+        let data: Data
+    }
+
+    /// a page's files on their way, by this app's own request number
+    @ObservationIgnored private var files: [Int: (parts: [Data], status: Int, type: String, done: CheckedContinuation<File, Error>)] = [:]
+    @ObservationIgnored private var lastReq = 0
+
     init(_ opened: PaneOpened, request: PaneRequest? = nil, link: PaneLink?) {
         id = opened.id ?? ""
         self.request = request
@@ -172,6 +183,8 @@ final class PaneSession: Identifiable {
                 stale = true                                         // the node's next set puts it right
                 resend()
             }
+        case "file":
+            file(frame)
         case "refused":
             refusal = (frame["reason"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "That didn't go through."
             revision += 1                                            // what showed early snaps back
@@ -198,6 +211,7 @@ final class PaneSession: Identifiable {
             } else {
                 phase = .closed(TermFrame.reason(reason))
             }
+            dropFiles()
         default:
             break
         }
@@ -208,6 +222,37 @@ final class PaneSession: Identifiable {
         asOf = Date()
         revision += 1
         if case .away = phase { phase = .live }
+    }
+
+    /// One part of a page's file: kept until the last, then handed to whoever asked.
+    private func file(_ frame: [String: Any]) {
+        let req = (frame["req"] as? Int) ?? (frame["req"] as? Double).map { Int($0) }
+        guard let req, var f = files[req] else { return }
+        if let b64 = frame["data"] as? String, let d = Data(base64Encoded: b64) { f.parts.append(d) }
+        if let status = (frame["status"] as? Int) ?? (frame["status"] as? Double).map({ Int($0) }) { f.status = status }
+        if let type = frame["type"] as? String { f.type = type }
+        if frame["last"] as? Bool ?? true {
+            files[req] = nil
+            f.done.resume(returning: File(status: f.status, type: f.type, data: f.parts.reduce(Data(), +)))
+        } else {
+            files[req] = f
+        }
+    }
+
+    /// A page's file under the pane (`pane_ctl {op: "get", path, req}`), from its node through core.
+    /// Fails if the pane closes first, or after 30 s with no last part.
+    func get(_ path: String) async throws -> File {
+        guard phase.takesInput || phase == .opening, let link else { throw URLError(.resourceUnavailable) }
+        lastReq += 1
+        let req = lastReq
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(30))
+            self?.files.removeValue(forKey: req)?.done.resume(throwing: URLError(.timedOut))
+        }
+        return try await withCheckedThrowingContinuation { done in
+            files[req] = ([], 200, "application/octet-stream", done)
+            link.send(["t": "pane_ctl", "id": id, "op": "get", "path": path, "req": req])
+        }
     }
 
     // MARK: to the node
@@ -237,5 +282,12 @@ final class PaneSession: Identifiable {
         guard !unopened else { phase = .closed(TermFrame.reason("closed")); return }
         link?.send(["t": "pane_ctl", "id": id, "op": "close", "reason": "closed"])
         phase = .closed(TermFrame.reason("closed"))
+        dropFiles()
+    }
+
+    private func dropFiles() {
+        let waiting = files
+        files.removeAll()
+        for f in waiting.values { f.done.resume(throwing: URLError(.cancelled)) }
     }
 }

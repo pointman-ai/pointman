@@ -116,4 +116,32 @@ final class PaneSessionTests: XCTestCase {
         XCTAssertEqual(value, .object(["a": .array([.number(1), .bool(true), .string("x"), .null]), "b": .object(["c": .number(2.5)])]))
         XCTAssertEqual(PaneJSON.value(PaneJSON.any(value!)), value)
     }
+
+    func testAPagesFileComesInParts() async throws {
+        let link = Sent()
+        let pane = open(link)
+        pane.receive(["t": "pane_ctl", "id": "pane_12", "op": "opened", "format": "page", "path": "index.html"])
+        XCTAssertEqual(pane.pagePath, "index.html")
+        async let file = pane.get("big.bin")
+        try await Task.sleep(for: .milliseconds(20))
+        let ask = try XCTUnwrap(link.frames.last)
+        XCTAssertEqual(ask["op"] as? String, "get")
+        XCTAssertEqual(ask["path"] as? String, "big.bin")
+        let req = try XCTUnwrap(ask["req"] as? Int)
+        pane.receive(["t": "pane", "id": "pane_12", "seq": 0, "op": "file", "req": req, "path": "big.bin", "status": 200,
+                      "type": "application/octet-stream", "data": Data([1, 2]).base64EncodedString(), "part": 0, "last": false])
+        pane.receive(["t": "pane", "id": "pane_12", "seq": 1, "op": "file", "req": req, "path": "big.bin",
+                      "data": Data([3]).base64EncodedString(), "part": 1, "last": true])
+        let got = try await file
+        XCTAssertEqual(got, PaneSession.File(status: 200, type: "application/octet-stream", data: Data([1, 2, 3])))
+    }
+
+    func testAFileStillComingFailsWhenThePaneCloses() async {
+        let pane = open(Sent())
+        pane.receive(["t": "pane_ctl", "id": "pane_12", "op": "opened", "format": "page", "path": "index.html"])
+        async let file = pane.get("index.html")
+        try? await Task.sleep(for: .milliseconds(20))
+        pane.close()
+        do { _ = try await file; XCTFail("should fail") } catch {}
+    }
 }

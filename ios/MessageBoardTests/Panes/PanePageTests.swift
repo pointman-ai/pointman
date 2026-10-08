@@ -7,18 +7,15 @@ import XCTest
 
 /// Panes (MB-342): a `page` pane loads only its own pane's paths from core, and its one way out is an input.
 final class PanePageTests: XCTestCase {
-    let api = API(baseURL: URL(string: "https://board.example")!, token: "mbt_secret")
-
-    func testOnlyItsOwnPaneThroughCore() {
+    func testOnlyItsOwnPanesFiles() {
         let start = PanePageSandbox.url(pane: "pane_12", path: "/index.html")!
         XCTAssertEqual(start.absoluteString, "pointman-pane://pane_12/index.html")
-        XCTAssertEqual(PanePageSandbox.coreURL(start, pane: "pane_12", api: api)?.absoluteString,
-                       "https://board.example/v1/panes/pane_12/page/index.html")
-        let up = URL(string: "pointman-pane://pane_12/../../v1/stream?x=1")!
-        XCTAssertEqual(PanePageSandbox.coreURL(up, pane: "pane_12", api: api)?.absoluteString,
-                       "https://board.example/v1/panes/pane_12/page/v1/stream?x=1", "no climbing out of the pane's paths")
-        XCTAssertNil(PanePageSandbox.coreURL(URL(string: "pointman-pane://pane_13/index.html")!, pane: "pane_12", api: api))
-        XCTAssertNil(PanePageSandbox.coreURL(URL(string: "https://evil.example/")!, pane: "pane_12", api: api))
+        XCTAssertEqual(PanePageSandbox.path(start, pane: "pane_12"), "index.html")
+        XCTAssertEqual(PanePageSandbox.path(URL(string: "pointman-pane://pane_12/../../etc/passwd")!, pane: "pane_12"),
+                       "etc/passwd", "no climbing out of the pane's folder")
+        XCTAssertEqual(PanePageSandbox.path(URL(string: "pointman-pane://pane_12/")!, pane: "pane_12"), "index.html")
+        XCTAssertNil(PanePageSandbox.path(URL(string: "pointman-pane://pane_13/index.html")!, pane: "pane_12"))
+        XCTAssertNil(PanePageSandbox.path(URL(string: "https://evil.example/")!, pane: "pane_12"))
     }
 
     func testNavigationStaysInThePane() {
