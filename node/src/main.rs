@@ -226,6 +226,18 @@ struct VaultArgs {
 
 #[derive(Subcommand)]
 enum VaultCmd {
+    // P4 (MB-333): the vault as you, in cli/secrets.rs
+    /// Store a secret, sealed here: pointman secrets add NAME "$VALUE" (no value: it asks, or reads a pipe)
+    Add(cli::secrets::AddArgs),
+    /// Names, versions, who may use each (never a value)
+    List,
+    /// Nothing can use it any more
+    Remove { name: String },
+    /// Let them use a secret that's stored already: pointman secrets allow NAME @handle …
+    Allow(cli::secrets::WhoArgs),
+    /// Take them off a secret's list: pointman secrets disallow NAME @handle …
+    Disallow(cli::secrets::WhoArgs),
+    // end P4
     /// For agents: run one command with a secret: pointman secrets run TICKET -- cmd …
     Run {
         /// From the use_secret tool (one use, 5 minutes)
@@ -240,9 +252,6 @@ enum VaultCmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
         command: Vec<String>,
     },
-    /// add, list, remove, allow, disallow: the Python `pointman` does these for now
-    #[command(external_subcommand)]
-    Other(Vec<String>),
 }
 
 #[derive(Args)]
@@ -432,9 +441,19 @@ fn main() -> Result<()> {
             let code = cli::vault::run(&board.core(None)?, &board.name, &key, &ticket, &file_var, &command)?;
             std::process::exit(code)
         }
-        Cmd::Vault(VaultArgs { cmd: VaultCmd::Other(rest) }) => {
-            cli::python(&[vec!["secrets".to_string()], rest].concat())
+        // P4 (MB-333): secrets add | list | remove | allow | disallow, as you
+        Cmd::Vault(VaultArgs { cmd: VaultCmd::Add(a) }) => cli::secrets::add(&cli::board()?.as_person()?, a),
+        Cmd::Vault(VaultArgs { cmd: VaultCmd::List }) => cli::secrets::list(&cli::board()?.as_person()?),
+        Cmd::Vault(VaultArgs { cmd: VaultCmd::Remove { name } }) => {
+            cli::secrets::remove(&cli::board()?.as_person()?, &name)
         }
+        Cmd::Vault(VaultArgs { cmd: VaultCmd::Allow(a) }) => {
+            cli::secrets::access(&cli::board()?.as_person()?, &a.name, &a.who, true)
+        }
+        Cmd::Vault(VaultArgs { cmd: VaultCmd::Disallow(a) }) => {
+            cli::secrets::access(&cli::board()?.as_person()?, &a.name, &a.who, false)
+        }
+        // end P4
         Cmd::Nodes => cli::admin::nodes(&cli::board()?.as_person()?),
         // MB-238: what `pointman list --all` shows, read with the node's own token
         Cmd::Integrations => cli::admin::integrations(&cli::board()?.core(None)?),

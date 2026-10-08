@@ -32,6 +32,13 @@ pub const PATHS: &[(&str, &str)] = &[
     ("POST", "/v1/workspaces/{ws}/machines/{machine}/reject"),
     ("POST", "/v1/workspaces/{ws}/health/check"),
     ("POST", "/v1/workspaces/{ws}/health/fix"),
+    // P4
+    ("GET", "/v1/workspaces/{ws}/secrets"),
+    ("POST", "/v1/workspaces/{ws}/secrets"),
+    ("PUT", "/v1/workspaces/{ws}/secrets/{secret}/seals"),
+    ("POST", "/v1/workspaces/{ws}/secrets/{name}/revoke"),
+    ("PUT", "/v1/workspaces/{ws}/secrets/{name}/access/{handle}"),
+    ("DELETE", "/v1/workspaces/{ws}/secrets/{name}/access/{handle}"),
 ];
 
 /// How many times a call is tried, and the wait before the second try (doubled each time).
