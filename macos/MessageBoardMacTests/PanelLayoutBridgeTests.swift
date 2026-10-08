@@ -57,4 +57,16 @@ final class PanelLayoutBridgeTests: XCTestCase {
         XCTAssertEqual(PanelLayoutBridge.spec(PanelContent(kind: .file, asset: 1392)).raw["asset"], .string("asset_1392"))
         XCTAssertNil(PanelLayoutBridge.content(.thread(nil)), "a panel asking what goes in it")
     }
+
+    func testAnAgentsThreadPaneSaysWhoOpenedIt() {
+        let s = PaneLayout.Spec(["kind": .string("thread"), "thread": .string("thr_12"), "opened_by": .string("cairn")])
+        let c = PanelLayoutBridge.content(s)
+        XCTAssertEqual(c?.thread, 12)
+        XCTAssertEqual(c?.pane?.raw["opened_by"], .string("cairn"))
+        XCTAssertEqual(PanelLayoutBridge.spec(c), s, "it goes back to core as it came")
+        var moved = c
+        moved?.thread = 13
+        XCTAssertEqual(PanelLayoutBridge.spec(moved), .thread("thr_13"), "another thread picked there is yours")
+        XCTAssertEqual(PanelLayoutBridge.content(.thread("thr_5"))?.pane, nil)
+    }
 }

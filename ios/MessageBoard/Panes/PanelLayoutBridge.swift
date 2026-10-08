@@ -13,6 +13,8 @@ enum PanelLayoutBridge {
         guard let c else { return .thread(nil) }
         switch c.kind {
         case .thread:
+            // as core sent it (who opened it with it) while it still shows that thread
+            if let kept = c.pane, kept.kind == "thread", kept.raw["thread"]?.string == c.thread.map({ "thr_\($0)" }) { return kept }
             return .thread(c.thread.map { "thr_\($0)" })
         case .terminal:
             if let s = c.session, let target = terminal(s) { return terminalSpec(target) }
@@ -56,7 +58,8 @@ enum PanelLayoutBridge {
         }
         switch s.kind {
         case "thread":
-            return number("thread", "thr_").map(PanelContent.thread)
+            // an agent's keeps the spec, so the panel says who opened it (the iPhone's badge)
+            return number("thread", "thr_").map { PanelContent(kind: .thread, thread: $0, pane: raw["opened_by"] == nil ? nil : s) }
         case "terminal":
             return PanelContent(kind: .terminal, pane: s)
         case "inbox":
