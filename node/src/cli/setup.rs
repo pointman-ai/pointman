@@ -754,6 +754,14 @@ pub fn service_install(p: &Places, m: &mut dyn Machine, out: &mut dyn Write) -> 
     let name = service_node_name(p, m);
     retire_python_node(p, m, out)?;
     unmove(p, out)?;
+    // `pointman` is this build from now on, as the installers' --alone links it (MB-329)
+    let bin_dir = bin.parent().unwrap_or(&p.home);
+    let linked = super::extensions::is_rust_link(&bin_dir.join("pointman"));
+    match super::extensions::link_rust_cli(bin_dir) {
+        Ok(true) if !linked => writeln!(out, "`pointman` is the Rust build now; core's verbs go to `pointman-py`")?,
+        Ok(_) => {}
+        Err(e) => writeln!(out, "`pointman` stays the Python one: {e}")?,
+    }
     let kinds = NODE_KINDS.join(",");
     if !p.mac {
         let units = systemd_units(p);
@@ -2342,8 +2350,12 @@ mod tests {
         assert!(m.ran.is_empty());
         std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
         std::fs::write(&bin, "").unwrap();
+        // the package's own CLI, as `pointman` and `pointman-py`: `pointman` becomes this build
+        std::fs::write(bin.with_file_name("pointman"), "#!python").unwrap();
+        std::fs::write(bin.with_file_name("pointman-py"), "#!python").unwrap();
         let mut out = Vec::new();
         service("install", &p, &mut m, &mut out).unwrap();
+        assert_eq!(std::fs::read_link(bin.with_file_name("pointman")).unwrap(), Path::new("pointman-node"));
         let toml = std::fs::read_to_string(&p.agent_toml).unwrap();
         assert_eq!(toml, "server = \"https://c\"\n\n[video]\nheight = 1080\n");
         let plist = home.join("Library/LaunchAgents/ai.aurelio.messageboard.node.plist");
@@ -2352,8 +2364,8 @@ mod tests {
         assert_eq!(
             text(out),
             format!(
-                "{}: moved removed, this node runs every extension in it\nrunning ai.aurelio.messageboard.node: {}, \
-                 taking {}; log: {}\n",
+                "{}: moved removed, this node runs every extension in it\n`pointman` is the Rust build now; core's \
+                 verbs go to `pointman-py`\nrunning ai.aurelio.messageboard.node: {}, taking {}; log: {}\n",
                 p.agent_toml.display(),
                 bin.display(),
                 NODE_KINDS.join(","),

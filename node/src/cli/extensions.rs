@@ -1976,13 +1976,13 @@ fn upgrade_node(here: &Here) -> bool {
     false
 }
 
-fn is_rust_link(path: &Path) -> bool {
+pub(crate) fn is_rust_link(path: &Path) -> bool {
     std::fs::read_link(path).is_ok_and(|to| to == Path::new("pointman-node"))
 }
 
 /// `pointman` → `pointman-node` in `bin_dir` (as the installers' --alone links it), where the package has
 /// put its own CLI there as `pointman-py`, for core's verbs. True when it's linked (now or already).
-fn link_rust_cli(bin_dir: &Path) -> std::io::Result<bool> {
+pub(crate) fn link_rust_cli(bin_dir: &Path) -> std::io::Result<bool> {
     let link = bin_dir.join("pointman");
     if !bin_dir.join("pointman-py").is_file() || !bin_dir.join("pointman-node").is_file() {
         return Ok(false);
