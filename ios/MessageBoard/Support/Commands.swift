@@ -37,7 +37,10 @@ struct CommandSuggestions: View {
             }
         }
         .task(id: text.hasPrefix("/")) {     // on "/" if never loaded or gone stale (machines come and go)
-            if text.hasPrefix("/") || commands == nil, Date().timeIntervalSince(loadedAt) > 30 { await load() }
+            // what the app has from the last "/", at once; asked again only when "/" is typed, not for
+            // each thread opened (it was three requests a click, MB-311)
+            if commands == nil, let kept = model.commandMenu { commands = kept }
+            if text.hasPrefix("/") || commands == nil, Date().timeIntervalSince(max(loadedAt, model.commandMenuAt)) > 30 { await load() }
         }
     }
 
@@ -139,7 +142,9 @@ struct CommandSuggestions: View {
         commands = CommandInput.merged(got + [Self.secrets(vault: vault, members: model.members)],
                                        with: ExtensionForms.commands(model.extensionForms))   // the app's own: add is never posted
         model.boardCommands = got
+        model.commandMenu = commands
         loadedAt = Date()
+        model.commandMenuAt = loadedAt
     }
 }
 

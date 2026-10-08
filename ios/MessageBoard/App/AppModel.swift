@@ -79,6 +79,9 @@ final class AppModel {
     @ObservationIgnored var prefetchedThreads: Set<Int> = []
     /// core's commands as the "/" menu last had them: which are private (PrivateCommands)
     @ObservationIgnored var boardCommands: [BoardCommand] = []
+    /// the "/" menu as last asked, and when: a reply box opening uses it rather than asking again (MB-311)
+    @ObservationIgnored var commandMenu: [BoardCommand]?
+    @ObservationIgnored var commandMenuAt = Date.distantPast
     // kept on this device too (DiskCache, MB-201), so a relaunch opens on them
     @ObservationIgnored var channelCache: [Int: [ForumThread]] = [:] {
         didSet { if !restoring { disk?.save(channels: channelCache) } }

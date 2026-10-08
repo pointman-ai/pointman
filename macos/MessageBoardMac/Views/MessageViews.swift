@@ -1065,8 +1065,13 @@ struct MentionSuggestions: View {
                 }
             }
         }
+        // who to suggest is asked once you start writing here, not on every thread you click through (MB-311)
         .task(id: context) {
             picker.candidates = nil
+            picker.loadedAt = .distantPast
+        }
+        .task(id: text.isEmpty) {
+            if text.isEmpty || Date().timeIntervalSince(picker.loadedAt) < 30 { return }
             await picker.load(model.api, context)
         }
         .task(id: MentionPicker.query(in: text) != nil) {     // again on "@" if it's gone stale

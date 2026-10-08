@@ -124,10 +124,11 @@ struct ThreadListView: View {
     private func load() async {
         guard let api = model.api else { return }
         do {
-            async let ch = api.channel(channelId)
-            async let page = api.threads(in: channelId)
-            channel = try await ch
-            let p = try await page
+            // the channel from the board's list, which the badges keep current: api.channel asks for every
+            // channel to find one, and did on each reload (MB-311)
+            if let known = model.channels.first(where: { $0.id == channelId }) { channel = known }
+            else { channel = try await api.channel(channelId) }
+            let p = try await api.threads(in: channelId)
             let fresh = Set(p.threads.map(\.id))
             let older = threads.filter { !fresh.contains($0.id) && $0.lastPostAt < (p.threads.last?.lastPostAt ?? 0) }
             let merged = p.threads + older
