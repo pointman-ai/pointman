@@ -42,12 +42,18 @@ final class Panels {
             current = 0
         }
         lastThread = tree.leaves.first { $0.content?.kind == .thread }?.id
+        hasTerminal = tree.leaves.contains { $0.content?.kind == .terminal }
+        isSingle = tree.count == 1
     }
 
     var count: Int { tree.count }
-    var isSingle: Bool { tree.count == 1 }
-    /// a terminal panel shows the app's terminal, so the pane on the right stays shut
-    var hasTerminal: Bool { tree.leaves.contains { $0.content?.kind == .terminal } }
+    /// one panel: kept like hasTerminal, since the Panels menu reads it (a menu that read the tree was
+    /// rebuilt on every thread picked)
+    private(set) var isSingle = true
+    /// a terminal panel shows the app's terminal, so the pane on the right stays shut. Kept, not worked
+    /// out from `tree`: the window's top view reads it, and reading the tree there redrew the whole
+    /// window (sidebar, list and all) on every thread picked, which made clicks slow (1018 [4469])
+    private(set) var hasTerminal = false
     var focusedPanel: Panel? { tree.panel(focused) }
     /// the window has drifted from the saved layout it's on (an amber dot on its name)
     var edited: Bool { current.map { layouts[$0].tree.shape != tree.shape } ?? false }
@@ -264,6 +270,9 @@ final class Panels {
     }
 
     private func persist() {
+        let terminal = tree.leaves.contains { $0.content?.kind == .terminal }
+        if terminal != hasTerminal { hasTerminal = terminal }      // set only when they change: see hasTerminal
+        if (tree.count == 1) != isSingle { isSingle = tree.count == 1 }
         let saved = Saved(tree: tree, focused: focused, layouts: layouts, current: current)
         if let data = try? JSONEncoder().encode(saved) { UserDefaults.standard.set(data, forKey: Self.key) }
     }
