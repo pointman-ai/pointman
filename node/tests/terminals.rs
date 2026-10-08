@@ -1045,3 +1045,96 @@ async fn a_trusted_device_approves_another_and_removes_one() {
         pinned["devices"].as_array().unwrap().iter().map(|d| d["fingerprint"].as_str().unwrap()).collect();
     assert_eq!(fps, [phone.fp.as_str()]);
 }
+
+// ------------------------------------------------------------------------------- permission rules (MB-335)
+
+/// A rule approved in the app goes in ~/.claude/settings.json (HOME is the scratch folder here, never the
+/// real one) only when a pinned device signed exactly that request; once per request.
+#[tokio::test]
+async fn a_permission_rule_goes_in_only_when_a_pinned_device_signs_it() {
+    let dir = Scratch::new("tperm");
+    let home = dir.path("home");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    let settings = home.join(".claude/settings.json");
+    std::fs::write(&settings, "{\"model\": \"opus\", \"permissions\": {\"deny\": [\"Bash(rm:*)\"]}}\n").unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let (mac, stranger) = (Phone::new(31), Phone::new(32));
+    let (key, allow) =
+        (dir.path("secret.key").to_string_lossy().into_owned(), pinned(&dir, r#"["shell"]"#, false, &[&mac]));
+    let _node = Node::start_with_env(
+        &dir,
+        &core.url(),
+        TOKEN,
+        &[
+            "--kinds",
+            "permission.add,permission.list",
+            "--machine",
+            MACHINE,
+            "--key-file",
+            &key,
+            "--allow-file",
+            &allow,
+        ],
+        &[("HOME", home.as_path())],
+    );
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let rule = "Edit(//**/ios/MessageBoard/Support/DeviceKey.swift)";
+    let pay = |n: u32, request: &str, ts: i64| {
+        json!({"op": "permission.add", "ws": "ws_1", "machine": MACHINE, "ts": ts, "nonce": format!("{n:032x}"),
+               "request": request, "rule": rule, "list": "permissions.allow", "file": "~/.claude/settings.json"})
+    };
+    let cmd = |request: &str, signed: Value| {
+        json!({"t": "command", "kind": "permission.add", "machine": MACHINE, "params": {
+            "request": request, "rule": rule, "list": "permissions.allow", "file": "~/.claude/settings.json",
+            "thread": 4841, "handle": "loupe", "signed": signed}})
+    };
+    let untouched = std::fs::read_to_string(&settings).unwrap();
+
+    refused(&mut core, &ctl, 1, cmd("perm_1", Value::Null), "has to be signed").await;
+    refused(&mut core, &ctl, 2, cmd("perm_1", stranger.sign(&pay(1, "perm_1", unix_now()))), "doesn't trust").await;
+    refused(&mut core, &ctl, 3, cmd("perm_2", mac.sign(&pay(2, "perm_1", unix_now()))), "doesn't match").await;
+    refused(&mut core, &ctl, 4, cmd("perm_1", mac.sign(&pay(3, "perm_1", unix_now() - 600))), "clock").await;
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), untouched);
+
+    let ok = mac.sign(&pay(4, "perm_1", unix_now()));
+    let mut job = cmd("perm_1", ok.clone());
+    job["id"] = json!(5);
+    ctl.send(Ctl::Send(job)).unwrap();
+    let r = report(&mut core, 5).await;
+    assert_eq!(r["status"], "done", "{r}");
+    assert_eq!(r["result"]["added"], json!(true), "{r}");
+    let s: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    assert_eq!(s["permissions"]["allow"], json!([rule]));
+    assert_eq!((s["model"].clone(), s["permissions"]["deny"].clone()), (json!("opus"), json!(["Bash(rm:*)"])));
+    // the same job again (core sends running jobs again after a reconnect): done, nothing written
+    let written = std::fs::read_to_string(&settings).unwrap();
+    let mut job = cmd("perm_1", ok);
+    job["id"] = json!(6);
+    ctl.send(Ctl::Send(job)).unwrap();
+    let r = report(&mut core, 6).await;
+    assert_eq!((r["status"].clone(), r["result"]["added"].clone()), (json!("done"), json!(false)), "{r}");
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), written);
+    // a fresh signature for another request, replayed: refused once used
+    let fresh = mac.sign(&pay(5, "perm_2", unix_now()));
+    let mut job = cmd("perm_2", fresh.clone());
+    job["id"] = json!(7);
+    ctl.send(Ctl::Send(job)).unwrap();
+    assert_eq!(report(&mut core, 7).await["status"], "done");
+    refused(&mut core, &ctl, 9, cmd("perm_3", fresh), "used before").await;
+
+    // the lists, unsigned, and nothing else from the file
+    std::fs::write(&settings, {
+        let mut s = s.clone();
+        s["env"] = json!({"API_KEY": "sk-not-for-core"});
+        s.to_string()
+    })
+    .unwrap();
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 10, "kind": "permission.list", "machine": MACHINE, "params": {}})))
+        .unwrap();
+    let r = report(&mut core, 10).await;
+    assert_eq!(r["status"], "done", "{r}");
+    assert_eq!(r["result"]["lists"]["permissions.allow"], json!([rule]));
+    assert_eq!(r["result"]["lists"]["permissions.deny"], json!(["Bash(rm:*)"]));
+    assert_eq!(r["result"]["lists"].as_object().unwrap().len(), 5);
+    assert!(!r.to_string().contains("sk-not-for-core") && !r.to_string().contains("opus"), "{r}");
+}

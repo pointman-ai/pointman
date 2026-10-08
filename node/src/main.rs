@@ -14,6 +14,7 @@ mod files;
 mod health;
 mod jobs;
 mod logs;
+mod permissions;
 mod proto;
 mod questions;
 mod relay;
@@ -80,6 +81,8 @@ enum Cmd {
     /// What this machine's node allows: folders agents run in, terminals and questions, devices that sign
     #[command(hide = true)]
     Allow(AllowArgs),
+    /// Claude Code permission rules in ~/.claude/settings.json: request one, add (approved in the app), remove, list
+    Permissions(cli::permissions::PermissionsArgs),
     /// (In a resident session's pane) run the session's command from its launch file.
     #[command(hide = true)]
     SessionExec { file: PathBuf },
@@ -660,6 +663,7 @@ fn main() -> Result<()> {
         Cmd::Despawn { name } => cli::setup::despawn_here(&name),
         // (end of P2)
         // P3 (MB-332)
+        Cmd::Permissions(a) => cli::permissions::run(a),
         Cmd::Push(a) => cli::board::push(a),
         Cmd::Sync(a) => cli::board::sync(a.rest),
         Cmd::Projects(a) => cli::board::projects(a),
@@ -890,10 +894,17 @@ async fn run(a: RunArgs) -> Result<()> {
         sessions.clone(),
         allow_file.clone(),
         machine_name.clone(),
-        nonces,
+        nonces.clone(),
         Duration::from_millis(700),
     );
     tokio::spawn(questions.clone().watch());
+    let permissions = permissions::Permissions::new(permissions::Options {
+        allow_file: allow_file.clone(),
+        machine: machine_name.clone(),
+        settings: permissions::settings_file(),
+        state_dir: socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home),
+        nonces: nonces.clone(),
+    });
     let ctx = jobs::Ctx {
         name: cfg.name.into(),
         stream: stream.clone(),
@@ -902,6 +913,7 @@ async fn run(a: RunArgs) -> Result<()> {
         terminals: Some(terminals),
         questions: Some(questions),
         extensions: extensions.clone(),
+        permissions: Some(permissions),
     };
     tokio::spawn(jobs::run(ctx, cmd_rx));
     if takes_secrets {

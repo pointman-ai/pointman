@@ -44,7 +44,7 @@ while [ $# -gt 0 ]; do
 done
 KINDS=${1:-node_ping,secret_read,secret_save,secret_reseal}
 if [ "$WAKES" = yes ]; then KINDS="$KINDS,agent.wake,agent.prompt,agent.stop,agent.run"; fi
-if [ "$TERMINALS" = yes ]; then KINDS="$KINDS,terminal.open,session.answer,device.allow,device.remove"; fi
+if [ "$TERMINALS" = yes ]; then KINDS="$KINDS,terminal.open,session.answer,device.allow,device.remove,permission.add,permission.list"; fi
 cargo build --release --manifest-path "$HERE/Cargo.toml"
 mkdir -p "$HOME/.local/bin" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 # a new file, then a rename: a running node keeps its old binary until it restarts. The binary is

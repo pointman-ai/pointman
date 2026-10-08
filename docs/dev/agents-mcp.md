@@ -646,6 +646,10 @@ asked to run it by hand. Now an agent calls `request_permission(rule, reason, th
   `granted_rule_ok`) refuse anything too broad: a bare `Bash`, `Write` or `Edit`, only wildcards,
   Pointman's own commands, sudo, the board's tools.
 - **The machine's say:** `permission_grants = false` in node-allow.toml turns grants off on that machine.
+- **The machine's settings instead:** `request_permission(rule, reason, thread_id, list)` with a `list`
+  (`permissions.allow`, `.ask`, `.deny`, `autoMode.allow`, `autoMode.environment`) asks for the rule in
+  the machine's `~/.claude/settings.json`, for every session there, approved signed by an owner's device;
+  `list_permissions(machine=None)` reads those lists ([permissions.md](permissions.md), MB-335).
 
 ## Caveats and known gaps
 

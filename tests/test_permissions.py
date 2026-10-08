@@ -1,0 +1,328 @@
+"""Permission rules in a machine's ~/.claude/settings.json (permissions.py, docs/dev/permissions.md; MB-335,
+core's part): a request is a card in its thread; an owner approves it signed by their device, core checks
+the signature and sends that machine's node permission.add with it unchanged, and the node's answer
+marks the card and tells whoever asked."""
+
+import json
+import threading
+import time
+
+import pytest
+
+from messageboard.server import db
+from messageboard.server.v1 import permissions as v1permissions
+from tests.test_board import call
+from tests.test_server import make_token
+from tests.test_terminals import core, device_key, event, next_of, rows, sign, stream  # noqa: F401  (core: a fixture)
+
+NODE = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
+        "kinds": ["permission.add", "permission.list"]}
+APP = {"t": "hello", "protocol": 1, "kind": "app", "app": "iPhone", "version": "2.0"}
+RULE = "Edit(//**/ios/MessageBoard/Support/DeviceKey.swift)"
+FILE = "~/.claude/settings.json"
+
+
+def sql(core, statement, args=()):
+    cx = db.connect(core["data"] / "board.db")
+    try:
+        cx.execute(statement, args)
+    finally:
+        cx.close()
+
+
+def ask(core, who=None, **over):
+    """scene (an agent on studio) asks for a rule in the thread."""
+    sql(core, "UPDATE members SET wake_machine = 'studio' WHERE handle = 'scene'")
+    body = {"rule": RULE, "list": "permissions.allow", "why": "the Mac's key stops asking (cc @editor)",
+            "thread": core["thread"], **over}
+    return core["c"].post("/v1/workspaces/ws_1/permissions", headers=who or core["scene"], json=body)
+
+
+def a_device(core):
+    """James's phone's key, registered: (its private key, its fingerprint)."""
+    k, public = device_key()
+    fp = core["c"].post("/v1/me/devices", headers=core["james"], json={"name": "iPhone", "key": public}).json()
+    return k, fp["fingerprint"]
+
+
+def payload(perm, **over):
+    return {"op": "permission.add", "ws": "ws_1", "machine": "studio", "request": perm["id"], "rule": perm["rule"],
+            "list": perm["list"], "file": FILE, **over}
+
+
+def finish(node, cmd, status, message):
+    node.send_json({"t": "call", "id": cmd["id"], "method": "PATCH", "path": f"/v1/node/requests/{cmd['id']}",
+                    "body": {"status": status, "message": message}})
+    assert next_of(node, "reply")["status"] == 200
+
+
+def posts(core):
+    return core["c"].get(f"/v1/workspaces/ws_1/threads/{core['thread']}/posts", headers=core["james"]).json()["items"]
+
+
+def test_a_request_becomes_a_card_an_owner_approves_signed_and_the_node_adds(core):
+    c, james = core["c"], core["james"]
+    k, fp = a_device(core)
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
+        r = ask(core)
+        assert r.status_code == 201, r.text
+        perm = r.json()
+        assert perm["id"].startswith("perm_")
+        assert perm == {"id": perm["id"], "rule": RULE, "list": "permissions.allow", "machine": "studio", "file": FILE,
+                        "why": "the Mac's key stops asking (cc @editor)", "asked_by": "scene", "state": "open",
+                        "decided_by": None, "device": None, "result": None}
+        card = event(app, "post.created")["data"]["post"]
+        assert card["kind"] == "permission" and card["author"]["handle"] == "scene" and card["permission"] == perm
+        assert "james" in card["mentions"] and RULE in card["text"] and "studio" in card["text"]
+        # it asks James: in his Needs you
+        assert any(i["post"]["id"] == card["id"] for i in c.get("/v1/workspaces/ws_1/needs-you",
+                                                               headers=james).json())
+        again = ask(core)
+        assert again.status_code == 200 and again.json()["id"] == perm["id"]          # the same card
+        assert [p["permission"]["id"] for p in posts(core) if p["permission"]] == [perm["id"]]
+        assert c.get(f"/v1/workspaces/ws_1/permissions/{perm['id']}", headers=core["scene"]).json() == perm
+
+        url = f"/v1/workspaces/ws_1/permissions/{perm['id']}/approve"
+        signed = sign(k, fp, **payload(perm))
+        r = c.post(url, headers=james, json={"signed": signed})
+        assert r.status_code == 200, r.text
+        assert r.json()["state"] == "approved" and r.json()["decided_by"] == "james" and r.json()["device"] == fp
+        cmd = next_of(node, "command")
+        assert cmd["kind"] == "permission.add" and cmd["machine"] == "studio"
+        assert cmd["params"] == {"request": perm["id"], "rule": RULE, "list": "permissions.allow", "file": FILE,
+                                 "thread": core["n"], "handle": "scene", "signed": signed}      # unchanged
+        e = event(app, "permission.updated")["data"]
+        assert e["permission"]["state"] == "approved" and e["post_id"] == card["id"] and e["thread"] == core["thread"]
+        assert e["post"]["permission"]["state"] == "approved"
+        assert c.post(url, headers=james, json={"signed": sign(k, fp, **payload(perm))}).status_code == 409   # once
+
+        finish(node, cmd, "done", f"added `{RULE}` to permissions.allow in {FILE} on studio, approved on iPhone")
+        e = event(app, "permission.updated")["data"]
+        assert e["permission"]["state"] == "added" and "approved on iPhone" in e["permission"]["result"]
+    reply = posts(core)[-1]
+    assert reply["author"]["handle"] == "james" and reply["mentions"] == ["scene"] and "added" in reply["text"]
+    assert c.get(f"/v1/workspaces/ws_1/permissions/{perm['id']}", headers=james).json()["state"] == "added"
+    approved = rows(core, "SELECT action, target, detail FROM audit WHERE action LIKE 'permission.%'")
+    assert [(a["action"], a["target"]) for a in approved] == [("permission.approved", perm["id"])]
+    assert json.loads(approved[0]["detail"]) == {"machine": "studio", "rule": RULE, "list": "permissions.allow",
+                                                 "file": FILE, "asked_by": "@scene", "device": fp}
+    # core's own job: nobody lists it, asks for it, or hears a "Mac: done" push about it
+    assert all(not j["kind"].startswith("permission.")
+               for j in c.get("/v1/workspaces/ws_1/jobs", headers=james).json()["items"])
+    assert not [r for r in c.get("/api/requests", headers=james).json() if r["kind"].startswith("permission.")]
+    assert c.post("/v1/workspaces/ws_1/jobs", headers=james, json={"kind": "permission.add", "params": {}}
+                  ).status_code == 400
+    assert c.post("/api/requests", headers=james, json={"kind": "permission.add", "params": {}}).status_code == 400
+
+
+def test_an_approval_must_be_signed_by_an_owners_device_for_exactly_this(core):
+    c, james = core["c"], core["james"]
+    k, fp = a_device(core)
+    perm = ask(core).json()
+    url = f"/v1/workspaces/ws_1/permissions/{perm['id']}/approve"
+    with stream(c, core["mac"], NODE) as node:
+        other, _ = device_key()
+        for signed, why in ((sign(k, "0000-0000-0000-0000", **payload(perm)), "device"),
+                            (sign(other, fp, **payload(perm)), "doesn't verify"),
+                            (sign(k, fp, **payload(perm, op="terminal.open")), "op"),
+                            (sign(k, fp, **payload(perm, rule="Bash")), "rule"),
+                            (sign(k, fp, **payload(perm, list="permissions.deny")), "list"),
+                            (sign(k, fp, **payload(perm, machine="nixos")), "machine"),
+                            (sign(k, fp, **payload(perm, request="perm_999")), "request"),
+                            (sign(k, fp, **payload(perm, ws="ws_2")), "ws"),
+                            (sign(k, fp, **payload(perm, file="~/.zshrc")), "file"),
+                            (sign(k, fp, **payload(perm, ts=int(time.time()) - 300)), "ts"),
+                            (sign(k, fp, **payload(perm, nonce="x")), "nonce")):
+            r = c.post(url, headers=james, json={"signed": signed})
+            assert r.status_code == 400 and why in r.json()["error"]["message"], (why, r.text)
+        assert c.post(url, headers=james, json={}).status_code == 422                       # unsigned: never
+        # not an owner's device's app: an agent, another person, a node, a token made over the API
+        admin = make_token(core["data"], "agent-toml", "admin", "human")
+        sql(core, "UPDATE tokens SET member_id = (SELECT id FROM members WHERE handle = 'james') "
+                  "WHERE name = 'agent-toml'")
+        for who in (core["scene"], core["editor"], core["mac"], admin):
+            r = c.post(url, headers=who, json={"signed": sign(k, fp, **payload(perm))})
+            assert r.status_code in (403, 404), r.text
+        assert c.post(url, headers=admin, json={"signed": sign(k, fp, **payload(perm))}).json()["error"]["code"] \
+            == "forbidden"
+        assert c.get(f"/v1/workspaces/ws_1/permissions/{perm['id']}", headers=james).json()["state"] == "open"
+        assert c.post(url, headers=james, json={"signed": sign(k, fp, **payload(perm))}).status_code == 200
+        assert next_of(node, "command")["kind"] == "permission.add"
+
+
+def test_an_approval_waits_for_the_node_to_take_it(core):
+    c, james = core["c"], core["james"]
+    k, fp = a_device(core)
+    perm = ask(core).json()
+    url = f"/v1/workspaces/ws_1/permissions/{perm['id']}/approve"
+    r = c.post(url, headers=james, json={"signed": sign(k, fp, **payload(perm))})
+    assert r.status_code == 409 and "studio" in r.json()["error"]["message"]
+    terminals_only = {**NODE, "kinds": ["terminal.open"]}
+    with stream(c, core["mac"], terminals_only):
+        assert c.post(url, headers=james, json={"signed": sign(k, fp, **payload(perm))}).status_code == 409
+    assert c.get(f"/v1/workspaces/ws_1/permissions/{perm['id']}", headers=james).json()["state"] == "open"
+
+
+def test_not_now_declines_it_and_tells_whoever_asked(core):
+    c, james = core["c"], core["james"]
+    k, fp = a_device(core)
+    perm = ask(core).json()
+    url = f"/v1/workspaces/ws_1/permissions/{perm['id']}/decline"
+    for who in (core["scene"], core["editor"], core["mac"]):
+        assert c.post(url, headers=who).status_code in (403, 404)
+    with stream(c, james, APP) as app:
+        r = c.post(url, headers=james)
+        assert r.status_code == 200, r.text
+        assert r.json()["state"] == "declined" and r.json()["decided_by"] == "james" and r.json()["device"] is None
+        assert event(app, "permission.updated")["data"]["permission"]["state"] == "declined"
+    reply = posts(core)[-1]
+    assert reply["author"]["handle"] == "james" and reply["mentions"] == ["scene"] and "not now" in reply["text"]
+    assert c.post(url, headers=james).status_code == 409
+    with stream(c, core["mac"], NODE):
+        r = c.post(f"/v1/workspaces/ws_1/permissions/{perm['id']}/approve", headers=james,
+                   json={"signed": sign(k, fp, **payload(perm))})
+        assert r.status_code == 409
+    assert [a["action"] for a in rows(core, "SELECT action FROM audit WHERE action LIKE 'permission.%'")] \
+        == ["permission.declined"]
+    # out of his Needs you once it's decided
+    card = next(p for p in posts(core) if p["permission"])
+    assert all(i["post"]["id"] != card["id"]
+               for i in c.get("/v1/workspaces/ws_1/needs-you", headers=james).json())
+    # declined, the same rule may be asked for again: a new card
+    again = ask(core)
+    assert again.status_code == 201 and again.json()["id"] != perm["id"]
+
+
+def test_a_failed_add_says_why_and_tells_whoever_asked(core):
+    c, james = core["c"], core["james"]
+    k, fp = a_device(core)
+    with stream(c, core["mac"], NODE) as node:
+        perm = ask(core).json()
+        c.post(f"/v1/workspaces/ws_1/permissions/{perm['id']}/approve", headers=james,
+               json={"signed": sign(k, fp, **payload(perm))})
+        cmd = next_of(node, "command")
+        finish(node, cmd, "failed", "~/.claude/settings.json isn't JSON: not written over")
+        got = c.get(f"/v1/workspaces/ws_1/permissions/{perm['id']}", headers=james).json()
+        assert got["state"] == "failed" and got["result"] == "~/.claude/settings.json isn't JSON: not written over"
+        finish(node, cmd, "failed", "again")                                    # once
+    replies = [p for p in posts(core) if p["author"]["handle"] == "james" and "couldn't add" in p["text"]]
+    assert len(replies) == 1 and replies[0]["mentions"] == ["scene"] and "isn't JSON" in replies[0]["text"]
+
+
+def test_what_a_request_may_ask_for(core):
+    c, james = core["c"], core["james"]
+    assert ask(core, list=None).status_code == 422                              # the list is always named
+    assert ask(core, list="permissions.everything").status_code == 422
+    for rule in ("", "  ", "Bash(x)\nBash(y)", "$defaults", "x" * 1001, "not a rule"):
+        assert ask(core, rule=rule).status_code in (400, 422), rule
+    assert ask(core, list="autoMode.environment", rule="This is a dev Mac: builds and tests are fine").status_code \
+        == 201
+    assert ask(core, list="permissions.deny", rule="WebFetch").status_code == 201
+    assert ask(core, thread=999999).status_code == 404
+    assert ask(core, why=" ").status_code == 400
+    # a person names the machine; an agent's is where it runs unless it names one
+    assert ask(core, who=james).status_code == 400
+    r = ask(core, who=james, machine="nixos")
+    assert r.status_code == 201 and r.json()["machine"] == "nixos" and r.json()["asked_by"] == "james"
+    assert ask(core, rule="Read(~/x)", machine="nixos").json()["machine"] == "nixos"
+    # nor a node
+    assert ask(core, who=core["mac"]).status_code == 403
+
+
+def test_an_agent_asks_through_mcp_with_a_list(core):
+    c, james, scene = core["c"], core["james"], core["scene"]
+    sql(core, "UPDATE members SET wake_machine = 'studio' WHERE handle = 'scene'")
+    text, err = call(c, scene, "request_permission", rule=RULE, reason="the Mac's key stops asking",
+                     thread_id=core["n"], list="permissions.allow")
+    assert not err, text
+    assert "perm_" in text and "studio" in text
+    [card] = [p for p in posts(core) if p["permission"]]
+    assert card["author"]["handle"] == "scene" and card["permission"]["rule"] == RULE
+    assert card["permission"]["machine"] == "studio" and card["permission"]["list"] == "permissions.allow"
+    # without a list it's the per-agent grant, as before: a decision, nothing in permission_requests
+    text, err = call(c, scene, "request_permission", rule="Bash(gh pr merge:*)", reason="merge the release PR",
+                     thread_id=core["n"])
+    assert not err, text
+    last = posts(core)[-1]
+    assert last["decision"]["options"] == ["Allow for @scene", "Not now"] and last["permission"] is None
+    assert rows(core, "SELECT COUNT(*) AS n FROM permission_requests") == [{"n": 1}]
+    text, err = call(c, scene, "request_permission", rule=RULE, reason="x", thread_id=core["n"], list="nope")
+    assert err and "list" in text
+    # an agent the board can't place: it says so
+    sql(core, "UPDATE members SET wake_machine = NULL, spawned_machine = NULL, machine = NULL WHERE handle = 'scene'")
+    text, err = call(c, scene, "request_permission", rule="Read(~/y)", reason="x", thread_id=core["n"],
+                     list="permissions.allow")
+    assert err and "machine" in text
+
+
+def in_background(fn):
+    out = {}
+    t = threading.Thread(target=lambda: out.setdefault("r", fn()))
+    t.start()
+    return t, out
+
+
+def test_what_a_machine_has_is_read_by_its_node(core):
+    c, james = core["c"], core["james"]
+    url = "/v1/workspaces/ws_1/machines/studio/permissions"
+    for who in (james, core["editor"], core["scene"]):                 # people and agents, not nodes
+        assert c.get(url, headers=who).status_code == 409              # its node isn't on the stream
+    assert c.get(url, headers=core["mac"]).status_code == 403
+    with stream(c, core["mac"], NODE) as node:
+        t, out = in_background(lambda: c.get(url, headers=james))
+        cmd = next_of(node, "command")
+        assert cmd["kind"] == "permission.list" and cmd["machine"] == "studio" and cmd["params"] == {}
+        node.send_json({"t": "call", "id": 1, "method": "PATCH", "path": f"/v1/node/requests/{cmd['id']}",
+                        "body": {"status": "done", "result": {"lists": {
+                            "permissions.allow": ["Bash(gh pr merge:*)", 7], "autoMode.allow": ["$defaults"],
+                            "env": ["SECRET=x"]}, "env": {"SECRET": "x"}}}})
+        t.join(15)
+        r = out["r"]
+        assert r.status_code == 200, r.text
+        assert r.json() == {"machine": "studio", "file": FILE, "lists": {
+            "permissions.allow": ["Bash(gh pr merge:*)"], "permissions.ask": [], "permissions.deny": [],
+            "autoMode.allow": ["$defaults"], "autoMode.environment": []}}
+        # an agent through MCP, its own machine by default
+        sql(core, "UPDATE members SET wake_machine = 'studio' WHERE handle = 'scene'")
+        t, out = in_background(lambda: call(c, core["scene"], "list_permissions"))
+        cmd = next_of(node, "command")
+        node.send_json({"t": "call", "id": 2, "method": "PATCH", "path": f"/v1/node/requests/{cmd['id']}",
+                        "body": {"status": "failed", "message": "settings.json isn't JSON"}})
+        t.join(15)
+        text, err = out["r"]
+        assert err and "isn't JSON" in text
+
+
+def test_no_answer_in_time_is_a_timeout(core, monkeypatch):
+    monkeypatch.setattr(v1permissions, "LIST_WAIT", 0.5)
+    with stream(core["c"], core["mac"], NODE) as node:
+        r = core["c"].get("/v1/workspaces/ws_1/machines/studio/permissions", headers=core["james"])
+        assert r.status_code == 504 and r.json()["error"]["code"] == "timeout"
+        next_of(node, "command")
+    assert rows(core, "SELECT status FROM requests WHERE kind = 'permission.list'") == [{"status": "cancelled"}]
+
+
+@pytest.mark.parametrize("kind", ["permission.add", "permission.list"])
+def test_a_node_not_bound_to_the_machine_gets_none(core, kind):
+    impostor = make_token(core["data"], "nixos", "agent")
+    core["c"].post("/api/agent/resident", headers=impostor, json={"machine": "nixos", "sessions": []})  # bound to nixos
+    with stream(core["c"], impostor, {**NODE, "kinds": [kind]}):                                       # says it's studio
+        assert core["c"].get("/v1/workspaces/ws_1/machines/studio/permissions",
+                             headers=core["james"]).status_code == 409
+
+
+def test_the_spec_names_what_the_apps_generate_from(core):
+    """loupe's card (MB-336) is generated from these names (thread 4841 [5136], [5148])."""
+    spec = core["c"].get("/v1/openapi.json").json()
+    ops = {op["operationId"]: (method, path) for path, item in spec["paths"].items() for method, op in item.items()}
+    assert ops["requestPermission"] == ("post", "/workspaces/{ws}/permissions")
+    assert ops["getPermission"] == ("get", "/workspaces/{ws}/permissions/{perm}")
+    assert ops["approvePermission"] == ("post", "/workspaces/{ws}/permissions/{perm}/approve")
+    assert ops["declinePermission"] == ("post", "/workspaces/{ws}/permissions/{perm}/decline")
+    assert ops["listPermissions"] == ("get", "/workspaces/{ws}/machines/{machine}/permissions")
+    schemas = spec["components"]["schemas"]
+    assert {"Permission", "PermissionLists", "NewPermission", "PermissionApproval"} <= set(schemas)
+    assert "list" in schemas["NewPermission"]["required"]
+    assert schemas["PermissionApproval"]["properties"]["signed"]["$ref"].endswith("/Signed")
+    assert schemas["PostOut"]["properties"]["permission"]["anyOf"][0]["$ref"].endswith("/Permission")
+    assert schemas["EventOut"]["properties"]["permission"]["anyOf"][0]["$ref"].endswith("/Permission")

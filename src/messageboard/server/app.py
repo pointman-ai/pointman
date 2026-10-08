@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, docs, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, node_binding, oauth, otel, pg, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, terminals, thread_status, usage, v1, vault, waking
+from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, docs, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, node_binding, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, terminals, thread_status, usage, v1, vault, waking
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -738,6 +738,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         waker = asyncio.create_task(core_wakes())
         jobs_watch = asyncio.create_task(streams.watch_jobs())     # the stream's job list (stream.py)
         terminal_sweep = asyncio.create_task(streams.terminals.run(changes))   # idle terminals close (terminals.py)
+        pane_sweep = asyncio.create_task(streams.panes.run(changes))           # and idle panes (panes.py)
         router = asyncio.create_task(shadow_routing())
         indexer = asyncio.create_task(search_indexing())
         asyncio.get_running_loop().run_in_executor(None, adopt_plain_images)
@@ -761,6 +762,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             waker.cancel()
             jobs_watch.cancel()
             terminal_sweep.cancel()
+            pane_sweep.cancel()
             watcher.cancel()
 
     app = FastAPI(title="Pointman", version=__version__, lifespan=lifespan)
@@ -1763,6 +1765,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         # the parts of a split render are its own business: an app sees the render, a node every part; a
         # terminal's jobs (terminals.py) are the node's that took them, over the stream, never a listing's
         whole = (" AND substr(kind, 1, 9) <> 'terminal.' AND substr(kind, 1, 8) <> 'session.'"
+                 " AND substr(kind, 1, 11) <> 'permission.' AND substr(kind, 1, 5) <> 'pane.'"
                  + ("" if node_binding.is_node(p) else " AND parent_id IS NULL"))
         if status == "open":
             rows = conn.execute(f"SELECT * FROM requests WHERE status IN ('queued', 'running'){whole} "
@@ -1778,7 +1781,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def claim_request(body: ClaimIn, p: Principal = Depends(agent), conn=Depends(get_db)):
         speaks_for(conn, p, body.machine)
         # a terminal's jobs go to a node on the stream, bound to its machine (stream.py), never by a claim
-        where, args = "status = 'queued' AND substr(kind, 1, 9) <> 'terminal.' AND substr(kind, 1, 8) <> 'session.'", []
+        where, args = ("status = 'queued' AND substr(kind, 1, 9) <> 'terminal.' AND substr(kind, 1, 8) <> 'session.' "
+                       "AND substr(kind, 1, 11) <> 'permission.' AND substr(kind, 1, 5) <> 'pane.'"), []
         if body.kinds is not None:
             # kinds a stream node on this machine has taken over are its alone (docs/dev/stream.md)
             kinds = [k for k in body.kinds if k not in streams.kinds_on(body.machine)]
@@ -1839,11 +1843,19 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             spawning.failed(conn, row, body.message)
         if r["kind"] == terminals.ANSWER_KIND and body.status == "failed" and r["status"] != "failed":
             terminals.answer_failed(conn, r)      # the pane didn't take it: the card is open again
+        if r["kind"] == permissions.KIND and body.status in ("done", "failed", "cancelled") \
+                and r["status"] != body.status:
+            permissions.job_ended(conn, row, body.status, body.message)   # the card says so, and the asker hears
         if r["kind"] == terminals.OPEN_KIND and body.status in ("done", "failed", "cancelled"):
             # the node finished a terminal without saying so on the stream (it refused to open it, say)
             tid = str((db.loads(r["params"], {}) or {}).get("terminal") or "")
             if tid.startswith("term_") and tid[5:].isdigit():
                 streams.terminals.ended(int(tid[5:]), body.message or body.status)
+        if r["kind"] == panes.OPEN_KIND and body.status in ("done", "failed", "cancelled"):
+            # the node finished a pane without saying so on the stream (it doesn't run that extension, say)
+            pid = str((db.loads(r["params"], {}) or {}).get("pane") or "")
+            if pid.startswith("pane_") and pid[5:].isdigit():
+                streams.panes.ended(int(pid[5:]), body.message or body.status)
         if r["kind"].startswith("secret_"):
             # the agent that asked hears back through its tool; the vault logs what was done
             if body.status == "done" and r["status"] != "done":

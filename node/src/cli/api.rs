@@ -72,6 +72,10 @@ pub const PATHS: &[(&str, &str)] = &[
     ("POST", "/v1/workspaces/{ws}/extensions/{ext}/uninstall"),
     ("POST", "/v1/workspaces/{ws}/extensions/{ext}/sign-in"),
     ("POST", "/v1/workspaces/{ws}/commands/run"),
+    // MB-335: permission rules for ~/.claude/settings.json, asked for here and approved in the apps
+    ("POST", "/v1/workspaces/{ws}/permissions"),
+    ("GET", "/v1/workspaces/{ws}/permissions/{permission}"),
+    ("GET", "/v1/workspaces/{ws}/machines/{machine}/permissions"),
 ];
 
 /// How many times a call is tried, and the wait before the second try (doubled each time).

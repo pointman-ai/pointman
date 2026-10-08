@@ -219,6 +219,25 @@ class QuestionOut(BaseModel):
     pane: str | None = Field(None, description="herdr's pane: a signed answer names it")
 
 
+class Permission(BaseModel):
+    """A permission rule asked for in a machine's ~/.claude/settings.json (permissions.py,
+    docs/dev/permissions.md; MB-335): an owner approves it signed by their device (POST
+    …/permissions/{id}/approve), and the machine's node adds it."""
+    id: str = Field(examples=["perm_12"], description="a signed approval names it as `request`")
+    rule: str = Field(examples=["Edit(//**/ios/MessageBoard/Support/DeviceKey.swift)"])
+    list: str = Field(examples=["permissions.allow"], description="permissions.allow | permissions.ask | "
+                                                                 "permissions.deny | autoMode.allow | "
+                                                                 "autoMode.environment")
+    machine: str = Field(description="whose settings file: a signed approval names it")
+    file: str = Field(examples=["~/.claude/settings.json"])
+    why: str
+    asked_by: str | None = Field(None, description="who asked (handle)")
+    state: str = Field(description="open | approved (its node is adding it) | added | failed | declined")
+    decided_by: str | None = Field(None, description="who approved or declined it (handle)")
+    device: str | None = Field(None, description="the device that signed the approval (its fingerprint)")
+    result: str | None = Field(None, description="what the node said: added, or why it couldn't")
+
+
 class PostOut(BaseModel):
     id: str = Field(examples=["post_1803"])
     thread: str = Field(examples=["thr_868"])
@@ -247,6 +266,9 @@ class PostOut(BaseModel):
                                                          "`text`")
     question: QuestionOut | None = Field(None, description="a question an agent's session is waiting on (kind "
                                                            "question): the apps draw it as a card with its options")
+    permission: Permission | None = Field(None, description="a permission rule asked for in a machine's settings "
+                                                            "(kind permission): the apps draw it as a card an owner "
+                                                            "approves, signed")
 
 
 class LastPostOut(BaseModel):
@@ -582,7 +604,9 @@ class EventOut(BaseModel):
                                   "thread.read (yours, from another app) | run.updated (an agent's run started, "
                                   "changed or finished) | agent.updated (an agent's settings) | job.updated (a job "
                                   "for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or "
-                                  "gone)")
+                                  "gone) | permission.updated (a permission card approved, added, failed or "
+                                  "declined) | layout.updated (yours: your panes' layout, saved from another device "
+                                  "or by an agent of yours)")
     at: str
     workspace: str
     channel: str | None = None
@@ -601,8 +625,11 @@ class EventOut(BaseModel):
                                                               "…/at-work shows it (empty: it's stopped)")
     question: QuestionOut | None = Field(None, description="question.updated: the question as it is now (also "
                                                            "in `post`)")
+    permission: Permission | None = Field(None, description="permission.updated: the request as it is now (also "
+                                                            "in `post`)")
     counts: "EventCounts | None" = Field(None, description="thread.created, post.created, post.deleted, thread.read: "
                                                            "your badges after it, so the apps needn't ask")
+    layout: "LayoutOut | None" = Field(None, description="layout.updated (yours): your layout as it is now")
 
 
 class EventCounts(BaseModel):
@@ -1414,6 +1441,60 @@ class HealthJobOut(BaseModel):
     part: str | None
     action: str
 
+class NewPane(BaseModel):
+    """Open an extension's pane (docs/dev/panes.md): what it is, and what the person is looking at."""
+    extension: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$", examples=["github"])
+    open: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$", examples=["view"],
+                      description="which of the extension's [[panes]]")
+    target: dict = Field(default_factory=dict, examples=[{"url": "https://github.com/pointman-ai/pointman/pull/42"}],
+                         description="what to show, as the extension takes it (at most 4 KiB)")
+    machine: str | None = Field(None, max_length=64, description="default: a machine whose node runs the extension")
+    context: dict | None = Field(None, description="what the person is looking at, ids only: thread, item, agent, "
+                                                   "post, file")
+
+
+class PaneSnapshot(BaseModel):
+    """What a blocks or board pane last showed, kept by core: drawn at once while the node sends the live
+    content, and shown, greyed, while its node is away."""
+    format: str
+    title: str | None = None
+    as_of: str
+    blocks: dict | None = None
+    board: dict | None = None
+
+
+class PaneOut(BaseModel):
+    """A pane: its frames go on the stream as `pane` and `pane_ctl` with this id (docs/dev/panes.md).
+    `away`: no node runs its extension now, so there's no id, only what it last showed."""
+    id: str | None = Field(None, examples=["pane_12"])
+    extension: str
+    open: str
+    machine: str | None = None
+    state: Literal["opening", "open", "away", "closed"]
+    format: str | None = Field(None, description="blocks | board | page, once the node has said")
+    title: str | None = None
+    opened_by: str | None = Field(None, description="the agent that opened it for you (its handle)")
+    opened_at: str | None = None
+    closed_at: str | None = None
+    close_reason: str | None = None
+    snapshot: PaneSnapshot | None = None
+
+
+class LayoutIn(BaseModel):
+    version: int = Field(ge=0, description="the version you read (0 when there was none): a newer one is a 409")
+    windows: list[dict] = Field(description="windows, each `{tabs: [{title, root}], tab}` (`tab`: the one in front); "
+                                            "a root is splits (`split`: h | v, `ratio`, `children`) and panes "
+                                            "(`pane`: how to open it, never its id). A pane's address is w1:t2:p3")
+
+
+class LayoutOut(BaseModel):
+    """A person's layout in a workspace: the same on each of their devices (docs/dev/panes.md)."""
+    version: int = Field(description="0: none saved yet")
+    windows: list[dict] | None = None
+    updated_at: str | None = None
+    updated_by: str | None = Field(None, description="who saved it last (a handle: you, or an agent of yours)")
+
+
 EventOut.model_rebuild()
 EventPage.model_rebuild()
 SearchOut.model_rebuild()
@@ -1460,6 +1541,31 @@ class Signed(BaseModel):
 class QuestionAnswer(BaseModel):
     key: str = Field(min_length=1, max_length=16, description="one of the question's options")
     signed: Signed | None = Field(None, description='op "session.answer", question, pane and key')
+
+
+class NewPermission(BaseModel):
+    """A permission rule for a machine's ~/.claude/settings.json: a card in the thread for its owners."""
+    rule: str = Field(min_length=1, max_length=1000, examples=["Bash(gh pr merge:*)"],
+                      description="a Claude Code permission rule; an autoMode list's in words")
+    list: Literal["permissions.allow", "permissions.ask", "permissions.deny", "autoMode.allow",
+                  "autoMode.environment"] = Field(description="which list in the settings file, by its full name")
+    why: str = Field(min_length=1, max_length=2000, description="what it's for, in a line")
+    thread: int | str = Field(description="the thread the card goes in: its number, or thr_…")
+    machine: str | None = Field(None, max_length=64, description="whose settings: default, where the agent asking "
+                                                                 "runs (a person names one)")
+
+
+class PermissionApproval(BaseModel):
+    signed: Signed = Field(description='op "permission.add", request, rule, list, machine and file, as on the card')
+
+
+class PermissionLists(BaseModel):
+    """The rules in a machine's ~/.claude/settings.json, as its node read them just now: only these five
+    lists, never anything else in the file."""
+    machine: str
+    file: str = Field(examples=["~/.claude/settings.json"])
+    lists: dict[str, list[str]] = Field(description="permissions.allow, permissions.ask, permissions.deny, "
+                                                    "autoMode.allow and autoMode.environment: always all five")
 
 
 class NewTerminal(BaseModel):
