@@ -198,6 +198,15 @@ const END_INPUT: &str = r#"{"type":"pointman.end_input"}"#;
 
 /// How often a run moves to another account after hitting its account's limit (wake.py's MAX_MOVES, MB-42).
 const MAX_MOVES: u32 = 2;
+/// How long a `claude -p` may say nothing at all before its keeper takes it as stuck at start. It prints its
+/// `system` line within seconds of starting; on 8 Oct two runs hung in macOS's getcwd before main (thread
+/// 5179 [5299]) and held their agents' wakes for 15 minutes. `POINTMAN_RUN_START_GRACE` (seconds) for tests.
+const START_GRACE_SECS: u64 = 120;
+
+fn start_grace() -> std::time::Duration {
+    let secs = std::env::var("POINTMAN_RUN_START_GRACE").ok().and_then(|v| v.parse().ok()).unwrap_or(START_GRACE_SECS);
+    std::time::Duration::from_secs(secs)
+}
 /// What a run that moved is told first (wake.py's CARRY_ON).
 const CARRY_ON: &str = "Your account hit its usage limit partway through this, so the node has moved this session to \
                         another account. Carry on from where you stopped, then reply in the thread as usual.";
@@ -284,6 +293,30 @@ pub fn keep(logs: &Path, run_id: i64, argv: &[String]) -> i32 {
         Ok(c) => c,
         Err(e) => return fail(format!("starting {program}: {e}")),
     };
+    // a session that says nothing at all in its first minutes never started: stopped, so its run ends
+    // and the node starts it again (Runs::follow), rather than holding the agent's wakes for good
+    let spoke = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let (spoke, pid, log, stuck, exit) = (spoke.clone(), child.id() as i32, p("log"), p("stuck"), p("exit"));
+        std::thread::spawn(move || {
+            let grace = start_grace();
+            std::thread::sleep(grace);
+            if !spoke.load(std::sync::atomic::Ordering::Relaxed) {
+                let _ = std::fs::write(&stuck, "");
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&log) {
+                    let _ = writeln!(
+                        f,
+                        "pointman: it said nothing in its first {} s: stopped, as stuck at start",
+                        grace.as_secs()
+                    );
+                }
+                unsafe { libc::kill(pid, libc::SIGKILL) };
+                // and the keeper goes now, rather than wait for an output pipe something it started may hold
+                let _ = std::fs::write(&exit, "-1");
+                std::process::exit(1);
+            }
+        });
+    }
     let stdin = Arc::new(Mutex::new(child.stdin.take()));
     if let (Ok(first), Some(s)) = (std::fs::read(p("prompt")), stdin.lock().unwrap().as_mut()) {
         let _ = s.write_all(&first);
@@ -307,6 +340,7 @@ pub fn keep(logs: &Path, run_id: i64, argv: &[String]) -> i32 {
     if let Some(stdout) = child.stdout.take() {
         for line in std::io::BufReader::new(stdout).lines() {
             let Ok(line) = line else { break };
+            spoke.store(true, std::sync::atomic::Ordering::Relaxed);
             let _ = out.write_all(format!("{line}\n").as_bytes());
         }
     }
@@ -518,6 +552,7 @@ impl Runs {
         tokio::spawn(async move {
             let p = |ext: &str| file(&me.logs, run_id, ext);
             let mut moves = 0u32;
+            let mut retried = false;
             let mut told: Option<(String, u64)> = None;
             let ending = loop {
                 let seen = me.part(run_id, &mut keeper, &open, &mut told).await;
@@ -529,6 +564,15 @@ impl Runs {
                 let stopped = stop.load(std::sync::atomic::Ordering::Relaxed);
                 let (status, summary, error, cost) = seen.ending(stopped, &tail.join(" | "));
                 let limits = last_limits(&p("json"));
+                if status == "failed" && !stopped && !retried && p("stuck").exists() {
+                    // it never started (its keeper stopped it): once more, from the top
+                    retried = true;
+                    if let Some(next) = me.start_again(&mut meta, launch.as_ref()).await {
+                        keeper = Keeper::Child(next);
+                        open.store(true, std::sync::atomic::Ordering::Relaxed);
+                        continue;
+                    }
+                }
                 if status == "failed" && !stopped && moves < MAX_MOVES && hit_limit(limits.as_ref(), error.as_deref()) {
                     if let Some(next) =
                         me.move_on(&mut meta, launch.as_ref(), moves + 1, error.as_deref(), limits).await
@@ -558,7 +602,7 @@ impl Runs {
             }
             if reported {
                 // kept otherwise: the node started next reports it again
-                for ext in ["meta.json", "in", "prompt", "exit", "stopped"] {
+                for ext in ["meta.json", "in", "prompt", "exit", "stopped", "stuck"] {
                     let _ = std::fs::remove_file(p(ext));
                 }
             }
@@ -623,6 +667,45 @@ impl Runs {
     /// A run that hit its account's limit: the hooks hear it ended limited, then pick an account again;
     /// on another one the same session carries on there (`--resume`, told why first). None: it can't
     /// (no hooks, no launch kept, nowhere else to go), and it fails as it would have.
+    /// A run whose session never started (stuck at start): its keeper started again, with the same prompt,
+    /// on the account the hooks pick now.
+    async fn start_again(&self, meta: &mut Meta, launch: Option<&Launch>) -> Option<tokio::process::Child> {
+        let launch = launch?;
+        let run_id = meta.run_id;
+        let hooks = self.hooks.lock().unwrap().clone();
+        let got = match hooks {
+            Some(h) => {
+                h.prepare(json!({"run": run_id, "handle": meta.handle, "client": "claude",
+                                 "folder": launch.folder.to_string_lossy(), "model": launch.model,
+                                 "connectors": launch.connectors}))
+                    .await
+            }
+            None => Prepared::default(),
+        };
+        let p = |ext: &str| file(&self.logs, run_id, ext);
+        let _ = std::fs::rename(p("json"), self.logs.join(format!("run-{run_id}-stuck.json")));
+        for ext in ["exit", "stuck"] {
+            let _ = std::fs::remove_file(p(ext));
+        }
+        let child = match self.spawn_keeper(run_id, &launch.argv, &launch.env, &got.env, &launch.folder) {
+            Ok(c) => c,
+            Err(e) => {
+                warn!("run {run_id}: couldn't start it again: {e}");
+                return None;
+            }
+        };
+        warn!("run {run_id}: its session never started; starting it again");
+        if got.account.is_some() {
+            meta.account = got.account;
+        }
+        meta.keeper = child.id();
+        let _ = std::fs::write(p("meta.json"), serde_json::to_vec(&*meta).unwrap_or_default());
+        if let Some(l) = self.live.lock().unwrap().get_mut(&run_id) {
+            l.pid = child.id();
+        }
+        Some(child)
+    }
+
     async fn move_on(
         &self,
         meta: &mut Meta,
