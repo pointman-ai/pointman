@@ -95,6 +95,9 @@ struct MacView: View {
                     NavigationLink { MachinePartsPage(machine: machine) } label: {
                         Label("What it runs", systemImage: "shippingbox")
                     }
+                    NavigationLink { MachinePermissionsPage(machine: machine) } label: {   // MB-337: its settings.json rules
+                        Label("Permissions", systemImage: "lock.shield")
+                    }
                 } footer: {
                     Text("The node, Claude Code and the other clients, extensions and MCP servers, with what needs an update or a sign-in.")
                 }
@@ -555,6 +558,11 @@ struct MachinePartsPage: View {
         List {
             if model.canOpenTerminals, TerminalTyping.allowed, let m = model.machines.first(where: { $0.machine == machine }) {
                 Section("Terminal") { OpenTerminalRow(machine: m) }
+            }
+            Section {
+                NavigationLink { MachinePermissionsPage(machine: machine) } label: {
+                    Label("Permissions", systemImage: "lock.shield")
+                }
             }
             MachinePartsList(machine: machine)
         }

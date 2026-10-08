@@ -187,7 +187,7 @@ struct MessageRow: View {
                             .accessibilityLabel("Open chart")
                         }
                         .sheet(isPresented: $chartOpen) { ChartSheet(message: message) }
-                } else if !message.body.isEmpty && message.question == nil {   // a question card says it all
+                } else if !message.body.isEmpty && message.question == nil && message.permission == nil {   // a question or permission card says it all
                     PostBody(message: message, expanded: expanded)
                         .font(message.isDailies ? .subheadline : .body)
                 }
@@ -199,6 +199,9 @@ struct MessageRow: View {
                 }
                 if let question = message.question, !message.deleted {
                     QuestionCard(message: message, question: question)
+                }
+                if let permission = message.permission, !message.deleted {
+                    PermissionCard(message: message, permission: permission)
                 }
                 if !message.attachments.isEmpty {
                     AttachmentsView(message: message)

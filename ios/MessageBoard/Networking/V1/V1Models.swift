@@ -41,6 +41,7 @@ enum V1Models {
         m.extensionAnswer = p._extension.flatMap { decoded($0, as: ExtensionAnswer.self) }
         if p.blocksVersion == PostBlock.version, let raw = p.blocks { m.blocks = raw.compactMap { json($0).flatMap(PostBlock.init) } }
         m.question = p.question.map(question)
+        m.permission = p.permission.map(permission)
         if first { m.title = title }
         return m
     }
@@ -50,6 +51,12 @@ enum V1Models {
         SessionQuestion(id: q.id, text: q.text, kind: q.kind, options: q.options.map { .init(key: $0.key, label: $0.label) },
                         state: q.state, answeredBy: q.answeredBy, answer: q.answer, answeredAt: BoardV1.seconds(q.answeredAt),
                         machine: q.machine, pane: q.pane)
+    }
+
+    /// A permission rule asked for in a machine's ~/.claude/settings.json, on its post (MB-336).
+    static func permission(_ p: BoardV1.Permission) -> PermissionRequest {
+        PermissionRequest(id: p.id, rule: p.rule, list: p.list, machine: p.machine, file: p.file, why: p.why,
+                          askedBy: p.askedBy, state: p.state, decidedBy: p.decidedBy, device: p.device, result: p.result)
     }
 
     /// An agent's request for a secret on its post (core sends it as a plain object).

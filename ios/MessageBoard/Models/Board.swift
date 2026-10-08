@@ -379,6 +379,8 @@ struct Message: Codable, Hashable, Identifiable {
     var blocks: [PostBlock]? = nil
     /// a resident session stopped on a prompt, answered with a tap (Support/QuestionCard.swift)
     var question: SessionQuestion? = nil
+    /// a permission rule asked for in a machine's ~/.claude/settings.json, approved signed (Support/PermissionCard.swift)
+    var permission: PermissionRequest? = nil
 
     var date: Date { Date(timeIntervalSince1970: createdAt) }
     var isDailies: Bool { kind == "dailies" }
