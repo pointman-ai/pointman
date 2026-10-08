@@ -145,7 +145,19 @@ pub fn mac_sample() -> Value {
         .map(|t| (t / 10.0).round() / 10.0);
     let load = find_f64(&run("sysctl", &["-n", "vm.loadavg"]), "{ ", "");
     json!({"t": now(), "cpu": cpu, "mem_used": used, "mem_total": total.map(|t| (t / gb * 10.0).round() / 10.0),
-           "gpu": gpu, "temp": temp, "thermal": Value::Null, "load": load})
+           "gpu": gpu, "temp": temp, "thermal": thermal(&run("pmset", &["-g", "therm"])), "load": load})
+}
+
+/// "nominal", or the warning level macOS has recorded (`pmset -g therm`); None when it can't say.
+pub fn thermal(out: &str) -> Option<String> {
+    if out.trim().is_empty() {
+        return None;
+    }
+    let level = regex::Regex::new(r"(?im)thermal warning level.*?(\d+|[a-z]+)\s*$").expect("a valid pattern");
+    match level.captures(out) {
+        Some(c) if !out.contains("No thermal warning level has been recorded") => Some(format!("warning {}", &c[1])),
+        _ => Some("nominal".into()),
+    }
 }
 
 fn cpu_times() -> Option<(u64, u64)> {
@@ -276,7 +288,14 @@ pub struct Reports {
 
 impl Reports {
     pub fn default_skip(extensions_dir: &Path) -> Vec<PathBuf> {
-        vec![std::env::temp_dir(), PathBuf::from("/tmp"), PathBuf::from("/var/tmp"), extensions_dir.to_path_buf()]
+        vec![
+            std::env::temp_dir(),
+            PathBuf::from("/tmp"),
+            PathBuf::from("/var/tmp"),
+            extensions_dir.to_path_buf(),
+            // where extensions keep their work (Open Design's designs run Claude Code there)
+            crate::extensions::default_state_dir().join("extensions"),
+        ]
     }
 
     pub fn start(self) {
@@ -463,6 +482,11 @@ mod tests {
         assert_eq!(find_f64("Pages active:                            123456.", "Pages active:", " "), Some(123456.0));
         assert_eq!(find_f64("{ 2.53 2.10 1.98 }", "{ ", ""), Some(2.53));
         assert_eq!(find_f64(r#""Device Utilization %"=37,"#, "\"Device Utilization %\"=", ""), Some(37.0));
+        let none =
+            "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded";
+        assert_eq!(thermal(none).as_deref(), Some("nominal"));
+        assert_eq!(thermal("2026-10-10 Thermal Warning Level: 2\n").as_deref(), Some("warning 2"));
+        assert_eq!(thermal(""), None);
         let s = if cfg!(target_os = "macos") { mac_sample() } else { linux_sample() };
         assert!(s["t"].as_f64().is_some() && s.get("cpu").is_some() && s.get("mem_total").is_some());
     }
