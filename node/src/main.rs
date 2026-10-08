@@ -24,6 +24,7 @@ mod secrets;
 mod sessions;
 mod signed;
 mod socket;
+mod spawns;
 mod stream;
 mod terminals;
 mod wakes;
@@ -815,20 +816,32 @@ async fn run(a: RunArgs) -> Result<()> {
     let connection = tokio::spawn(stream.clone().run(link, cmd_tx, shutdown));
     logs::start(stream.clone(), machine_name.clone()); // its log lines to Grafana, while core passes them on
     let allow_file = a.allow_file.map(|p| config::expand(&p)).unwrap_or_else(wakes::default_allow_file);
+    let claude_bin = a.claude_bin.map(|p| config::expand(&p));
+    let board = {
+        let mut b = wakes::Board::default_sources();
+        if let Some(p) = a.claude_json {
+            b.claude_json = config::expand(&p);
+        }
+        if let Some(p) = a.agents_dir {
+            b.agents_dir = config::expand(&p);
+        }
+        b
+    };
+    // spawned agents' token files go where wakes read them
+    let spawns = spawns::Spawns::new(
+        spawns::Options {
+            allow_file: allow_file.clone(),
+            claude: claude_bin.clone(),
+            agents_dir: board.agents_dir.clone(),
+            mcp_dir: socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home).join("mcp"),
+        },
+        stream.clone(),
+    );
     let waker = wakes::Waker::new(
         wakes::Options {
             allow_file: allow_file.clone(),
-            claude: a.claude_bin.map(|p| config::expand(&p)),
-            board: {
-                let mut b = wakes::Board::default_sources();
-                if let Some(p) = a.claude_json {
-                    b.claude_json = config::expand(&p);
-                }
-                if let Some(p) = a.agents_dir {
-                    b.agents_dir = config::expand(&p);
-                }
-                b
-            },
+            claude: claude_bin,
+            board,
             relay: wakes::Relay { exe: std::env::current_exe()?, socket: socket_path.clone(), machine },
             state_dir: socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home),
             extensions_dir: extensions_dir.clone(),
@@ -920,6 +933,7 @@ async fn run(a: RunArgs) -> Result<()> {
         questions: Some(questions),
         extensions: extensions.clone(),
         permissions: Some(permissions),
+        spawns: Some(spawns),
     };
     tokio::spawn(jobs::run(ctx, cmd_rx));
     if takes_secrets {
