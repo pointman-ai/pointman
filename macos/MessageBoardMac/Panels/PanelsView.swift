@@ -120,6 +120,7 @@ enum PanelTitles {
         case .file, .artifact: return content.title ?? content.asset.map { "\(content.kind.title) \($0)" } ?? content.kind.title
         case .terminal: return model.terminal.map { "Terminal · \($0.target.machine)" } ?? content.kind.title
         case .page: return content.url.flatMap { URL(string: $0)?.host() } ?? content.kind.title
+        case .github: return content.url.flatMap(URL.init(string:)).map(GitHubViewer.label) ?? content.kind.title
         default: return content.kind.title
         }
     }
@@ -182,6 +183,13 @@ private struct PanelFrame: View {
             }
             Spacer(minLength: Space.s)
             Group {
+                if panel.content?.kind == .github, let view = panels.gitHubView(panel) {
+                    Button { view.reload() } label: { Image(systemName: "arrow.clockwise") }
+                        .help("Ask GitHub again")
+                    Button { GitHubViewer.openOutside(view.url) } label: { Image(systemName: "safari") }
+                        .help("Open on GitHub")
+                        .accessibilityLabel("Open on GitHub")
+                }
                 Button { panels.focus(panel.id); panels.split(.h) } label: { Image(systemName: "rectangle.split.2x1") }
                     .help("Split right (⌘D)")
                 Button { panels.focus(panel.id); panels.split(.v) } label: { Image(systemName: "rectangle.split.1x2") }
@@ -195,7 +203,7 @@ private struct PanelFrame: View {
                         Divider()
                     }
                     Menu("Show Here") {
-                        ForEach(PanelKind.allCases.filter { ![.file, .artifact, .page].contains($0) }) { kind in
+                        ForEach(PanelKind.allCases.filter { ![.file, .artifact, .page, .github].contains($0) }) { kind in
                             Button { panels.set(panel.id, content: PanelChooser.content(kind, nav: nav)) } label: {
                                 Label(kind.title, systemImage: kind.symbol)
                             }
@@ -261,7 +269,38 @@ private struct PanelBody: View {
                 PagePane(thread: thread, open: open, inPanel: true)
                     .id(ObjectIdentifier(open))             // its own web view and delegate, per page
             }
+        case .github?:
+            if let view = nav.panels.gitHubView(panel) {
+                GitHubViewerView(load: view) { url in        // the GitHub App can't see it: GitHub's own page instead
+                    GitHubViewer.openOutside(url)
+                    withAnimation(.snappy(duration: 0.2)) { nav.panels.close(panel.id) }
+                }
+                .safeAreaInset(edge: .top, spacing: 0) { if !inPanel { GitHubAloneBar(view: view) } }
+                .id(ObjectIdentifier(view))
+            }
         }
+    }
+}
+
+/// A GitHub panel left on its own (no strip): Ask Again and Open on GitHub above the diff.
+private struct GitHubAloneBar: View {
+    let view: GitHubViewLoad
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: PanelKind.github.symbol).foregroundStyle(.secondary)
+            Text(GitHubViewer.label(view.url)).font(.callout.weight(.semibold)).lineLimit(1)
+            Spacer(minLength: 8)
+            Button { view.reload() } label: { Image(systemName: "arrow.clockwise").hoverTarget() }
+                .help("Ask GitHub again")
+            Button { GitHubViewer.openOutside(view.url) } label: { Image(systemName: "safari").hoverTarget() }
+                .help("Open on GitHub")
+                .accessibilityLabel("Open on GitHub")
+        }
+        .buttonStyle(.plain).foregroundStyle(.secondary)
+        .padding(.horizontal, 12).padding(.vertical, 5)
+        .background(.bar)
+        .overlay(alignment: .bottom) { Divider() }
     }
 }
 

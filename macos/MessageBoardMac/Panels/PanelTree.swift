@@ -2,14 +2,15 @@ import CoreGraphics
 import Foundation
 
 // Tiles (James, thread 649 [4106], design asset 1392): the thread pane is one tree of splits, tmux's
-// way. A panel shows one thing (a thread, the Claude accounts, a file, an artifact, a web page, Inbox); a split
-// puts two side by side (h) or one over the other (v), the first taking `ratio` of the room. With one
-// panel it's the app as it always was. Everything here is plain values, so it's tested on its own
-// (PanelTreeTests); Panels.swift keeps the window's tree, and PanelsView.swift draws it.
+// way. A panel shows one thing (a thread, the Claude accounts, a file, an artifact, a web page, Inbox,
+// a GitHub link's diff); a split puts two side by side (h) or one over the other (v), the first taking
+// `ratio` of the room. With one panel it's the app as it always was. Everything here is plain values,
+// so it's tested on its own (PanelTreeTests); Panels.swift keeps the window's tree, and PanelsView.swift
+// draws it.
 
 /// What a panel shows.
 enum PanelKind: String, Codable, CaseIterable, Identifiable {
-    case thread, accounts, terminal, file, artifact, page, inbox
+    case thread, accounts, terminal, file, artifact, page, inbox, github
 
     var id: String { rawValue }
 
@@ -22,6 +23,7 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
         case .artifact: "Artifact"
         case .page: "Page"
         case .inbox: "Inbox"
+        case .github: "GitHub"
         }
     }
 
@@ -34,6 +36,7 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
         case .artifact: "doc.richtext"
         case .page: "globe"
         case .inbox: "tray"
+        case .github: "arrow.triangle.pull"
         }
     }
 }
@@ -49,8 +52,8 @@ struct PanelContent: Codable, Hashable {
     var source: String? = nil
     /// a file's or an artifact's name, for its strip before it loads
     var title: String? = nil
-    /// a page's address (a Spacesheep page, one of our docs); `thread` is the thread it was opened
-    /// from, where Add to Chat puts what's picked on it
+    /// a page's address (a Spacesheep page, one of our docs), or a GitHub link's in the viewer;
+    /// `thread` is the thread it was opened from, where Add to Chat puts what's picked on a page
     var url: String? = nil
 
     static func thread(_ id: Int) -> PanelContent { .init(kind: .thread, thread: id) }

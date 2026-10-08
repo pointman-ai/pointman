@@ -97,6 +97,14 @@ final class Navigator {
         withAnimation(.snappy(duration: 0.2)) { panels.openPage(url, from: thread) }
     }
 
+    /// A PR, commit or file-at-a-commit link: its diff in a panel beside the open thread (649 [4424]).
+    /// False where there's no thread to put it beside: it opens on GitHub, as before.
+    func openGitHub(_ url: URL) -> Bool {
+        guard let thread, detailPath.isEmpty, !onBoard else { return false }
+        withAnimation(.snappy(duration: 0.2)) { panels.openGitHub(url, from: thread) }
+        return true
+    }
+
     func closePage(_ thread: Int) {
         pages[thread] = nil
         pageFull = false
@@ -111,12 +119,14 @@ final class Navigator {
         return sidebar == .roadmap
     }
 
-    /// messageboard://… links: files, threads and channels open here; anything else isn't ours.
+    /// messageboard://… links: files, threads and channels open here, as do our docs' pages and
+    /// GitHub's PRs, commits and files at a commit; anything else isn't ours.
     func handle(_ url: URL) -> Bool {
         if let page = Docs.page(for: url) {              // our docs and Spacesheep's pages, in the app
             openPage(page)
             return true
         }
+        if GitHubViewer.link(url) != nil, openGitHub(url) { return true }
         guard var route = AppModel.route(for: url) else { return false }
         // messageboard://asset/12?thread=40: step through the thread's files from there
         if case .asset(let id, let seek, let version, nil) = route,

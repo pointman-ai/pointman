@@ -120,6 +120,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/GitHub.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/GitHubViewer.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/LivePosts.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/ThreadPages.swift
@@ -219,6 +221,8 @@ targets:
       # terminals' frames, seal and session (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/TerminalTests.swift
       - path: ../ios/MessageBoardTests/DeviceKeyTests.swift
+      # the GitHub viewer's links, diffs and job (shared with the iOS tests)
+      - path: ../ios/MessageBoardTests/GitHubViewerTests.swift
       # the server's own output for each chart type (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/chart-specs.json
         buildPhase: resources

@@ -23,6 +23,8 @@ final class Panels {
     private var lastThread: UUID?
     /// each page panel's web view, made when it's first drawn (its address is in the tree)
     @ObservationIgnored private var webPages: [UUID: OpenPage] = [:]
+    /// each GitHub panel's link and what it shows, the same way
+    @ObservationIgnored private var gitHubViews: [UUID: GitHubViewLoad] = [:]
 
     /// The tests run inside the app, with its settings: they keep their panels under a key of their own
     static let key = NSClassFromString("XCTestCase") == nil ? "panels.window.v1" : "panels.window.tests"
@@ -126,6 +128,35 @@ final class Panels {
         return open
     }
 
+    // MARK: GitHub
+
+    /// A GitHub link from a thread (James, 649 [4424]): its diff in a panel on the thread's right, or
+    /// in the GitHub panel that thread opened before. The thread keeps the focus, as with a page.
+    func openGitHub(_ url: URL, from thread: Int) {
+        let content = PanelContent(kind: .github, thread: thread, url: url.absoluteString)
+        if let there = tree.leaves.first(where: { $0.content?.kind == .github && $0.content?.thread == thread }) {
+            tree.set(there.id, content: content)
+            gitHubViews[there.id]?.open(url)
+            if zoomed != nil { zoomed = nil }
+            persist()
+            return
+        }
+        let beside = tree.leaves.first { $0.content == .thread(thread) }?.id ?? focused
+        let was = focused
+        split(beside, .h, before: false, content: content)
+        focused = was
+        persist()
+    }
+
+    /// A GitHub panel's viewer: the same one while the panel stays, so it keeps what it loaded.
+    func gitHubView(_ panel: Panel) -> GitHubViewLoad? {
+        if let open = gitHubViews[panel.id] { return open }
+        guard let address = panel.content?.url, let url = URL(string: address) else { return nil }
+        let open = GitHubViewLoad(url: url)
+        gitHubViews[panel.id] = open
+        return open
+    }
+
     // MARK: splitting, closing, moving
 
     /// A new panel beside the focused one (right, or below), asking what goes in it unless told; it takes the focus.
@@ -163,6 +194,7 @@ final class Panels {
         let neighbours = PanelDirection.allCases.compactMap { tree.neighbour(of: id, $0) }
         guard let gone = tree.close(id) else { return }
         webPages[id] = nil
+        gitHubViews[id] = nil
         closed.append(gone)
         if closed.count > 20 { closed.removeFirst() }
         if zoomed == id { zoomed = nil }

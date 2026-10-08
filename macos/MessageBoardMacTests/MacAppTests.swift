@@ -2877,6 +2877,54 @@ final class PageAboveThreadTests: XCTestCase {
     }
 }
 
+/// A GitHub link's diff in a panel beside its thread (649 [4424]), as a page is.
+@MainActor
+final class GitHubPanelTests: XCTestCase {
+    private let pr = URL(string: "https://github.com/pointman-ai/pointman/pull/42")!
+
+    override func setUp() {
+        UserDefaults.standard.removeObject(forKey: Panels.key)     // one panel, as on a first launch
+    }
+
+    func testAGitHubLinkOpensItsDiffBesideTheThread() {
+        let nav = Navigator()
+        nav.sidebar = .channel(1)
+        nav.show(thread: 40)
+        nav.panels.show(thread: 40)
+        XCTAssertTrue(nav.handle(pr))
+        var github: Panel? { nav.panels.tree.leaves.first { $0.content?.kind == .github } }
+        XCTAssertEqual(github?.content?.url, pr.absoluteString)
+        XCTAssertEqual(github?.content?.thread, 40)
+        XCTAssertEqual(nav.panels.count, 2)
+        XCTAssertEqual(nav.panels.focusedPanel?.content, .thread(40))   // the thread keeps the focus
+        XCTAssertEqual(PanelTitles.title(github?.content, model: AppModel()), "PR #42 · pointman")
+        let view = nav.panels.gitHubView(github!)
+        XCTAssertEqual(view?.url, pr)
+
+        let file = URL(string: "https://github.com/pointman-ai/pointman/blob/69d21dd/macos/Panels.swift#L10-L20")!
+        XCTAssertTrue(nav.handle(file))                           // the next link: the same panel, asked again
+        XCTAssertEqual(nav.panels.count, 2)
+        XCTAssertEqual(github?.content?.url, file.absoluteString)
+        XCTAssertTrue(nav.panels.gitHubView(github!) === view)
+        XCTAssertEqual(view?.url, file)
+        XCTAssertEqual(view?.state, .loading)
+        nav.panels.close(github!.id)
+        XCTAssertTrue(nav.panels.isSingle)
+    }
+
+    func testWithNoThreadOrAnotherLinkItOpensOnGitHub() {
+        let nav = Navigator()
+        nav.sidebar = .today
+        XCTAssertFalse(nav.handle(pr))                            // nothing to put it beside: the browser
+        nav.sidebar = .channel(1)
+        nav.show(thread: 40)
+        nav.panels.show(thread: 40)
+        XCTAssertFalse(nav.handle(URL(string: "https://github.com/pointman-ai/pointman/issues/7")!))
+        XCTAssertFalse(nav.handle(URL(string: "https://github.com/pointman-ai/pointman/blob/main/README.md#L5")!))
+        XCTAssertTrue(nav.panels.isSingle)
+    }
+}
+
 /// Stand-in threads for the pane renders (MB-76).
 enum PaneSamples {
     static let threads: [(String, String, String)] = [
