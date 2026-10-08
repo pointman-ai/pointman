@@ -53,6 +53,8 @@ const CHUNK_TRIES: u32 = 20;
 /// A part or chunk of 8 MiB over a slow line: minutes, not seconds.
 const PUT_TIMEOUT: Duration = Duration::from_secs(600);
 const SMALL_TIMEOUT: Duration = Duration::from_secs(120);
+/// A JSON call over HTTPS: core stitching a big upload's parts together takes a while.
+const JSON_TIMEOUT: Duration = Duration::from_secs(900);
 
 /// How an upload goes: the module's constants, smaller in tests.
 #[derive(Debug, Clone, Copy)]
@@ -72,7 +74,9 @@ impl Default for Limits {
 }
 
 pub struct Files {
-    stream: Arc<Stream>,
+    /// Core's JSON calls go over the node's stream; without one (the CLI's `pointman push`), over
+    /// HTTPS with the token.
+    stream: Option<Arc<Stream>>,
     /// The node's token, for what goes to core over HTTPS. Without it, small files and core's own
     /// chunks can't go; parts to a bucket still can.
     token: Option<String>,
@@ -88,10 +92,17 @@ pub struct Files {
 
 impl Files {
     pub fn new(stream: Arc<Stream>, token: Option<String>, server: String) -> Arc<Self> {
-        Self::with_limits(stream, token, server, Limits::default())
+        Self::with_limits(Some(stream), token, server, Limits::default())
     }
 
-    fn with_limits(stream: Arc<Stream>, token: Option<String>, server: String, limits: Limits) -> Arc<Self> {
+    /// For the CLI, which has no stream: every call to core goes over HTTPS with `token`, as the
+    /// Python node's client did, with agent.toml's `upload_parallel` and `upload_part_mb`.
+    pub fn over_https(token: String, server: String, parallel: usize, part_size: u64) -> Arc<Self> {
+        let limits = Limits { parallel: parallel.max(1), part_size, ..Limits::default() };
+        Self::with_limits(None, Some(token), server, limits)
+    }
+
+    fn with_limits(stream: Option<Arc<Stream>>, token: Option<String>, server: String, limits: Limits) -> Arc<Self> {
         Arc::new(Files {
             stream,
             token: token.filter(|t| !t.is_empty()),
@@ -423,12 +434,13 @@ impl Files {
     /// stream that's down or a 5xx is tried again; core makes uploads and publishes safe to repeat
     /// (an upload resumes, an identical publish is the same version).
     async fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Value)> {
+        let Some(stream) = &self.stream else { return self.call_https(method, path, body).await };
         let raw = body.map(serde_json::value::to_raw_value).transpose()?;
         let mut delay = self.limits.retry;
         let mut attempt = 1;
         loop {
             let last = attempt == CALL_TRIES;
-            match self.stream.call(method, path, &Map::new(), &BTreeMap::new(), raw.as_deref()).await {
+            match stream.call(method, path, &Map::new(), &BTreeMap::new(), raw.as_deref()).await {
                 Ok(r) if r.status >= 500 && !last => debug!("{method} {path} -> {}; trying again", r.status),
                 Ok(r) => {
                     let out = match r.body {
@@ -448,8 +460,37 @@ impl Files {
         }
     }
 
+    /// [`Files::call`] without a stream: over HTTPS with the token. A call that didn't connect, or
+    /// got a 5xx, is tried again, as over the stream.
+    async fn call_https(&self, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Value)> {
+        let verb = Method::from_bytes(method.as_bytes())?;
+        let mut delay = self.limits.retry;
+        let mut attempt = 1;
+        loop {
+            let last = attempt == CALL_TRIES;
+            let mut req = self.to_core(verb.clone(), path)?.timeout(JSON_TIMEOUT);
+            if let Some(b) = body {
+                req = req.header(reqwest::header::CONTENT_TYPE, "application/json").body(serde_json::to_vec(b)?);
+            }
+            match req.send().await {
+                Ok(r) if r.status().as_u16() >= 500 && !last => {
+                    debug!("{method} {path} -> {}; trying again", r.status())
+                }
+                Ok(r) => {
+                    let status = r.status().as_u16();
+                    return Ok((status, json_of(&r.bytes().await.unwrap_or_default())));
+                }
+                Err(e) if !last => debug!("{method} {path}: {}; trying again", e.without_url()),
+                Err(e) => bail!("can't reach {}: {}", self.server, e.without_url()),
+            }
+            sleep(delay).await;
+            delay *= 2;
+            attempt += 1;
+        }
+    }
+
     /// [`Files::call`], with core's errors as errors.
-    async fn core(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
+    pub async fn core(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
         let (status, out) = self.call(method, path, body).await?;
         if status >= 400 {
             let detail = out.get("detail").map(|d| d.as_str().map(str::to_string).unwrap_or_else(|| d.to_string()));
@@ -812,7 +853,7 @@ mod tests {
         let bucket =
             http(Duration::from_millis(40), |r| (if r.auth.is_none() { 200 } else { 400 }, String::new())).await;
         let calls = bucket_core(&stream, &bucket, data.clone(), 1000, |_| vec![1, 2, 3, 4, 5]);
-        let files = Files::with_limits(stream, None, "http://core.invalid".into(), limits(3));
+        let files = Files::with_limits(Some(stream), None, "http://core.invalid".into(), limits(3));
 
         let seen = Mutex::new(Vec::new());
         let got = files.upload(&path, Some("video/quicktime"), &|f| seen.lock().unwrap().push(f)).await.unwrap();
@@ -843,7 +884,7 @@ mod tests {
         let bucket =
             http(Duration::ZERO, |r| (if r.target.starts_with("/p/2?ask=0") { 403 } else { 200 }, String::new())).await;
         let calls = bucket_core(&stream, &bucket, data.clone(), 1000, |n| if n == 0 { vec![1, 2, 3] } else { vec![2] });
-        let files = Files::with_limits(stream, None, "http://core.invalid".into(), limits(4));
+        let files = Files::with_limits(Some(stream), None, "http://core.invalid".into(), limits(4));
 
         assert_eq!(files.upload(&path, None, &|_| {}).await.unwrap(), sha(&data));
         let paths: Vec<String> = calls.lock().unwrap().iter().map(|c| c.1.clone()).collect();
@@ -859,10 +900,44 @@ mod tests {
         let stream = Stream::with_wait(Duration::from_millis(200), Offer::default());
         let bucket = http(Duration::ZERO, |_| (403, String::new())).await;
         bucket_core(&stream, &bucket, bytes(2000), 1000, |_| vec![1, 2]);
-        let files = Files::with_limits(stream, None, "http://core.invalid".into(), limits(4));
+        let files = Files::with_limits(Some(stream), None, "http://core.invalid".into(), limits(4));
 
         let e = files.upload(&path, None, &|_| {}).await.unwrap_err();
         assert!(e.to_string().contains("gave up uploading clip.mp4"), "{e:#}");
+    }
+
+    #[tokio::test]
+    async fn without_a_stream_every_call_goes_over_https_with_the_token() {
+        let dir = Scratch::new("https");
+        let data = bytes(2500);
+        let path = dir.file("clip.mov", &data);
+        let core = http(Duration::ZERO, |r| match (r.method.as_str(), r.target.as_str()) {
+            ("POST", "/v1/node/uploads") => (200, json!({"exists": false, "id": "u1", "received": 0}).to_string()),
+            ("PUT", t) if t.starts_with("/v1/node/uploads/u1?offset=") => {
+                let offset: usize = t.rsplit('=').next().unwrap().parse().unwrap();
+                (200, json!({"received": offset + r.body.len()}).to_string())
+            }
+            ("POST", "/v1/node/uploads/u1/complete") => (200, "{}".into()),
+            ("POST", "/v1/node/publish") => (200, json!({"asset_id": 7}).to_string()),
+            _ => (404, String::new()),
+        })
+        .await;
+        let mut l = limits(4);
+        l.small = 10;
+        let files = Files::with_limits(None, Some("tok".into()), core.url.clone(), l);
+
+        assert_eq!(files.upload(&path, Some("video/quicktime"), &|_| {}).await.unwrap(), sha(&data));
+        let out = files.core("POST", "/v1/node/publish", Some(&json!({"files": []}))).await.unwrap();
+        assert_eq!(out["asset_id"], 7);
+        let seen = core.seen.lock().unwrap();
+        let calls: Vec<String> = seen.iter().map(|r| format!("{} {}", r.method, r.target)).collect();
+        assert_eq!(calls.first().unwrap(), "POST /v1/node/uploads");
+        assert!(calls.contains(&"POST /v1/node/uploads/u1/complete".to_string()), "{calls:?}");
+        assert_eq!(calls.last().unwrap(), "POST /v1/node/publish");
+        let chunks: usize = seen.iter().filter(|r| r.method == "PUT").map(|r| r.body.len()).sum();
+        assert_eq!(chunks, 2500);
+        assert!(seen.iter().all(|r| r.auth.as_deref() == Some("Bearer tok")));
+        assert_eq!(seen[0].content_type.as_deref(), Some("application/json"));
     }
 
     #[tokio::test]
@@ -871,7 +946,7 @@ mod tests {
         let path = dir.file("same.png", &bytes(500));
         let stream = Stream::with_wait(Duration::from_millis(200), Offer::default());
         let calls = fake_core(&stream, |_, _, _| (200, json!({"exists": true})));
-        let files = Files::with_limits(stream, None, "http://core.invalid".into(), limits(4));
+        let files = Files::with_limits(Some(stream), None, "http://core.invalid".into(), limits(4));
 
         let last = Mutex::new(0.0);
         assert_eq!(files.upload(&path, None, &|f| *last.lock().unwrap() = f).await.unwrap(), sha(&bytes(500)));
@@ -887,7 +962,7 @@ mod tests {
         let stream = Stream::with_wait(Duration::from_millis(200), Offer::default());
         let calls = fake_core(&stream, |_, _, _| (500, Value::Null));
         let core = http(Duration::ZERO, |_| (200, "{}".into())).await;
-        let files = Files::with_limits(stream, Some("tok".into()), format!("{}/", core.url), limits(4));
+        let files = Files::with_limits(Some(stream), Some("tok".into()), format!("{}/", core.url), limits(4));
 
         assert_eq!(files.upload(&path, Some("image/png"), &|_| {}).await.unwrap(), sha(&data));
         assert!(calls.lock().unwrap().is_empty());
@@ -906,7 +981,7 @@ mod tests {
         let stream = Stream::with_wait(Duration::from_millis(200), Offer::default());
         let calls = fake_core(&stream, |_, _, _| (200, json!({"exists": true})));
         let core = http(Duration::ZERO, |_| (404, "{\"detail\": \"Not Found\"}".into())).await;
-        let files = Files::with_limits(stream, Some("tok".into()), core.url.clone(), limits(4));
+        let files = Files::with_limits(Some(stream), Some("tok".into()), core.url.clone(), limits(4));
 
         files.upload(&a, None, &|_| {}).await.unwrap();
         files.upload(&b, None, &|_| {}).await.unwrap();
@@ -946,7 +1021,7 @@ mod tests {
                 _ => (400, json!({"detail": "doesn't match"})),
             })
         };
-        let files = Files::with_limits(stream, Some("tok".into()), core.url.clone(), limits(4));
+        let files = Files::with_limits(Some(stream), Some("tok".into()), core.url.clone(), limits(4));
 
         let seen = Mutex::new(Vec::new());
         assert_eq!(files.upload(&path, None, &|f| seen.lock().unwrap().push(f)).await.unwrap(), sha(&data));
@@ -965,7 +1040,7 @@ mod tests {
         let path = dir.file("cut.mov", &bytes(300));
         let stream = Stream::with_wait(Duration::from_millis(200), Offer::default());
         fake_core(&stream, |_, _, _| (200, json!({"exists": false, "id": "u3", "received": 0})));
-        let files = Files::with_limits(stream, None, "http://core.invalid".into(), limits(4));
+        let files = Files::with_limits(Some(stream), None, "http://core.invalid".into(), limits(4));
         let e = files.upload(&path, None, &|_| {}).await.unwrap_err();
         assert!(e.to_string().contains("node's token"), "{e:#}");
     }
@@ -980,7 +1055,7 @@ mod tests {
             "/v1/node/publish" => (200, json!({"asset_id": 7, "version_id": 9, "number": 1, "got": body})),
             _ => (404, Value::Null),
         });
-        let files = Files::with_limits(stream, None, "http://core.invalid".into(), limits(4));
+        let files = Files::with_limits(Some(stream), None, "http://core.invalid".into(), limits(4));
         let body = json!({
             "project": {"slug": "jev"}, "asset": {"path": "jev/cut.mp4", "kind": "video"}, "caption": "v1",
             "files": [
@@ -1016,7 +1091,7 @@ mod tests {
         std::os::unix::fs::symlink(&secret, dir.0.join("link.txt")).unwrap();
         let stream = Stream::with_wait(Duration::from_millis(200), Offer::default());
         let calls = fake_core(&stream, |_, _, _| (200, json!({"exists": true})));
-        let files = Files::with_limits(stream, None, "http://core.invalid".into(), limits(4));
+        let files = Files::with_limits(Some(stream), None, "http://core.invalid".into(), limits(4));
 
         let roots = [dir.0.clone()];
         for bad in [
@@ -1047,7 +1122,7 @@ mod tests {
             "/v1/node/uploads" => (200, json!({"exists": true})),
             _ => (400, json!({"detail": "unknown kind 'nope'"})),
         });
-        let files = Files::with_limits(stream, None, "http://core.invalid".into(), limits(4));
+        let files = Files::with_limits(Some(stream), None, "http://core.invalid".into(), limits(4));
         let body = json!({"project": {"slug": "p"}, "asset": {"path": "a", "kind": "nope"},
                           "files": [{"role": "image", "file": f}]});
         let e = files.publish(body, std::slice::from_ref(&dir.0)).await.unwrap_err();
@@ -1059,7 +1134,7 @@ mod tests {
         let dir = Scratch::new("down");
         let f = dir.file("x.mov", &bytes(300));
         let stream = Stream::with_wait(Duration::from_millis(20), Offer::default());
-        let files = Files::with_limits(stream, None, "http://core.invalid".into(), limits(4));
+        let files = Files::with_limits(Some(stream), None, "http://core.invalid".into(), limits(4));
         let e = files.upload(&f, None, &|_| {}).await.unwrap_err();
         assert!(e.to_string().contains("isn't connected to core"), "{e:#}");
     }
@@ -1078,7 +1153,7 @@ mod tests {
             }
         })
         .await;
-        let files = Files::with_limits(stream.clone(), Some("tok".into()), core.url.clone(), limits(4));
+        let files = Files::with_limits(Some(stream.clone()), Some("tok".into()), core.url.clone(), limits(4));
 
         let body = json!({"root": "~/dailies", "files": [{"path": "a.mov"}, {"path": "b.mov"}]});
         assert_eq!(files.put_gzip("/v1/node/agent/index", &body).await.unwrap(), (200, json!({"files": 2})));
@@ -1090,7 +1165,7 @@ mod tests {
         for bad in ["/api/x", "/v1/../api/admin", "https://elsewhere/v1/x"] {
             assert!(files.put_gzip(bad, &body).await.is_err(), "{bad}");
         }
-        let anonymous = Files::with_limits(stream, None, core.url.clone(), limits(4));
+        let anonymous = Files::with_limits(Some(stream), None, core.url.clone(), limits(4));
         assert!(anonymous.put_gzip("/v1/node/agent/index", &body).await.is_err());
     }
 

@@ -32,6 +32,9 @@ use super::super::api::{self, Core};
 use crate::config;
 
 pub const NAME: &str = "message-board-channel";
+
+/// The Claude Code process this server belongs to, and its board (URL, token).
+type Found = (i64, (String, String));
 pub const DEV_FLAG: &str = "--dangerously-load-development-channels";
 /// The handshake revisions: Claude Code doesn't register a channel that negotiates 2026-07-28.
 pub const HANDSHAKE_VERSIONS: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
@@ -348,7 +351,7 @@ impl Channel {
     /// The session this server belongs to and its board, if it was started with this server as its
     /// channel; else why it stays idle. (Its registry entry can land just after Claude Code starts its
     /// servers.) None when it's stopped first.
-    fn find(&self, argv: Option<Vec<String>>) -> Option<Result<(i64, (String, String)), String>> {
+    fn find(&self, argv: Option<Vec<String>>) -> Option<Result<Found, String>> {
         let mut found = None;
         for _ in 0..10 {
             let pid = claude_pid(std::process::id() as i64, &self.registry, ps_parent);

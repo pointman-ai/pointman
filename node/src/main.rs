@@ -129,6 +129,20 @@ enum Cmd {
         node: Option<String>,
     },
     // (end of P2)
+    // P3 (MB-332): the board and file verbs (cli/board.rs)
+    /// Publish files or folders now; --watch keeps one published into a thread
+    Push(cli::board::PushArgs),
+    /// Make this node match core: Pointman itself, then every extension (being built; folder syncs are now push --watch)
+    Sync(cli::board::SyncArgs),
+    /// Projects as TOML files: export, apply, check, list (docs/dev/projects.md)
+    Projects(cli::board::ProjectsArgs),
+    /// Find tasks: by number as typed (286, MB-28) or by words, best match first
+    Tasks(cli::board::TasksArgs),
+    /// Create a phone token and show its QR code
+    Pair(cli::board::PairArgs),
+    /// The board as a Claude Code channel (Claude Code starts it; see README)
+    Channel(cli::board::ChannelArgs),
+    // end P3
     #[command(external_subcommand)]
     Other(Vec<String>),
 }
@@ -617,6 +631,14 @@ fn main() -> Result<()> {
         }
         Cmd::Despawn { name } => cli::setup::despawn_here(&name),
         // (end of P2)
+        // P3 (MB-332)
+        Cmd::Push(a) => cli::board::push(a),
+        Cmd::Sync(a) => cli::board::sync(a.rest),
+        Cmd::Projects(a) => cli::board::projects(a),
+        Cmd::Tasks(a) => cli::board::tasks(a),
+        Cmd::Pair(a) => cli::board::pair(a),
+        Cmd::Channel(a) => cli::board::channel(a),
+        // end P3
         Cmd::Other(args) => cli::python(&args),
         Cmd::Mcp(a) => {
             logging(LevelFilter::WARN);

@@ -38,6 +38,9 @@ zeroize = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-no-provider"] }
 # the CLI's calls to core's /v1: blocking, on the node's rustls (ring) and the system's root certificates
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "json"] }
+# P3 (cli/board.rs): `pointman pair`'s QR code in the terminal, and the page references `push` bundles
+qrcode = { version = "0.14", default-features = false }
+regex = "1"
 
 [profile.release]
 opt-level = 3
