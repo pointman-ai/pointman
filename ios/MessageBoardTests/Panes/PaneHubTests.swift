@@ -38,8 +38,8 @@ final class PaneHubTests: XCTestCase {
             opens += 1
             if let early { sockets.last?.push(early) }                  // the node is quicker than core's answer
             try? await Task.sleep(for: .milliseconds(20))
-            return PaneOpened(id: "pane_\(opens)", extension: r.ext, machine: "mac-m4", format: .blocks,
-                              blocks: .array([]))
+            return PaneOpened(id: "pane_\(opens)", extension: r.ext, machine: "mac-m4", state: "opening", format: .blocks,
+                              snapshot: .init(format: .blocks, blocks: .array([])))
         })
     }
 

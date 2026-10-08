@@ -32,23 +32,49 @@ struct PaneContext: Hashable {
     }
 }
 
-/// Core's answer to `POST …/panes`: the pane's id, and its last content when core has it (its node
-/// away: `state: "away"`, or just its snapshot, so it draws at once).
+/// Core's answer to `POST …/panes` (thread 5179 [5239]): the pane, and its last content when core has
+/// it (`snapshot`), so it draws at once. `state` is opening, open, away or closed; an away pane (its
+/// node gone) has no id, only the snapshot.
 struct PaneOpened: Decodable, Hashable {
-    let id: String
+    var id: String?
     let `extension`: String
+    var open: String?
     var machine: String?
+    var state: String?
     var format: PaneFormat?
     var title: String?
-    var state: String?
-    /// when the content was last the node's own (unix seconds)
-    var asOf: Double?
-    var blocks: JSONValue?
-    var board: JSONValue?
+    var openedBy: String?
+    var snapshot: Snapshot?
+
+    struct Snapshot: Decodable, Hashable {
+        var format: PaneFormat?
+        var title: String?
+        /// when it was last the node's own (ISO, as every /v1 time)
+        var asOf: String?
+        var blocks: JSONValue?
+        var board: JSONValue?
+
+        enum CodingKeys: String, CodingKey {
+            case format, title, blocks, board
+            case asOf = "as_of"
+        }
+    }
 
     enum CodingKeys: String, CodingKey {
-        case id, `extension`, machine, format, title, state, blocks, board
-        case asOf = "as_of"
+        case id, `extension`, open, machine, state, format, title, snapshot
+        case openedBy = "opened_by"
+    }
+}
+
+/// /v1's times: ISO 8601, with or without fractions of a second.
+enum PaneTime {
+    static func date(_ text: String?) -> Date? {
+        guard let text else { return nil }
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = f.date(from: text) { return d }
+        f.formatOptions = [.withInternetDateTime]
+        return f.date(from: text)
     }
 }
 
@@ -88,18 +114,26 @@ final class PaneSession: Identifiable {
     private weak var link: PaneLink?
 
     init(_ opened: PaneOpened, request: PaneRequest? = nil, link: PaneLink?) {
-        id = opened.id
+        id = opened.id ?? ""
         self.request = request
         ext = opened.extension
         machine = opened.machine
-        format = opened.format
-        title = opened.title
-        content = opened.blocks ?? opened.board
-        let asOf = opened.asOf.map { Date(timeIntervalSince1970: $0) }
+        format = opened.format ?? opened.snapshot?.format
+        title = opened.title ?? opened.snapshot?.title
+        content = opened.snapshot.flatMap { $0.blocks ?? $0.board }
+        let asOf = PaneTime.date(opened.snapshot?.asOf)
         self.asOf = asOf
-        phase = opened.state == "away" ? .away(asOf: asOf) : .opening
+        switch opened.state {
+        case "away": phase = .away(asOf: asOf)
+        case "open": phase = .live
+        case "closed": phase = .closed(TermFrame.reason(nil))
+        default: phase = .opening
+        }
         self.link = link
     }
+
+    /// core had no node to open it on: only its snapshot shows, until it's opened again
+    var unopened: Bool { id.isEmpty }
 
     // MARK: from the node (through core)
 
@@ -151,7 +185,7 @@ final class PaneSession: Identifiable {
             let reason = frame["reason"] as? String
             let keeps = format == .blocks || format == .board
             if reason == "node_gone", keeps, content != nil {
-                if let at = TermFrame.field(frame, "as_of") as Double? { asOf = Date(timeIntervalSince1970: at) }
+                if let at = PaneTime.date(TermFrame.field(frame, "as_of")) { asOf = at }
                 phase = .away(asOf: asOf ?? Date())
             } else {
                 phase = .closed(TermFrame.reason(reason))
@@ -192,6 +226,7 @@ final class PaneSession: Identifiable {
 
     func close() {
         if case .closed = phase { return }
+        guard !unopened else { phase = .closed(TermFrame.reason("closed")); return }
         link?.send(["t": "pane_ctl", "id": id, "op": "close", "reason": "closed"])
         phase = .closed(TermFrame.reason("closed"))
     }

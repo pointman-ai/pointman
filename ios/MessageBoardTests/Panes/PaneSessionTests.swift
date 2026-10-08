@@ -17,8 +17,8 @@ final class PaneSessionTests: XCTestCase {
     static let blocks: JSONValue = .array([.object(["type": .string("text"), "id": .string("t"), "markdown": .string("one")])])
 
     func open(_ link: Sent, away: Bool = false) -> PaneSession {
-        PaneSession(PaneOpened(id: "pane_12", extension: "github", machine: "mac-m4", format: away ? .blocks : nil,
-                               state: away ? "away" : nil, asOf: away ? 1_760_000_000 : nil, blocks: away ? Self.blocks : nil),
+        PaneSession(PaneOpened(id: away ? nil : "pane_12", extension: "github", machine: "mac-m4", state: away ? "away" : "opening",
+                               snapshot: away ? .init(format: .blocks, title: "PR 42", asOf: "2025-10-09T08:53:20Z", blocks: Self.blocks) : nil),
                     link: link)
     }
 
@@ -63,22 +63,34 @@ final class PaneSessionTests: XCTestCase {
         XCTAssertGreaterThan(pane.revision, before)
     }
 
-    func testAwayShowsTheSnapshotThenComesBack() {
+    func testAwayShowsTheSnapshotUntilOpenedAgain() {
         let link = Sent()
         let pane = open(link, away: true)
         XCTAssertEqual(pane.phase, .away(asOf: Date(timeIntervalSince1970: 1_760_000_000)))
+        XCTAssertTrue(pane.unopened)
         XCTAssertEqual(pane.content, Self.blocks, "drawn at once from core's snapshot")
+        XCTAssertEqual(pane.title, "PR 42")
         pane.send(.tap(block: "approve"))
-        XCTAssertTrue(link.frames.isEmpty, "inputs are off while the node is away")
-        pane.receive(["t": "pane_ctl", "id": "pane_12", "op": "opened", "format": "blocks"])
+        pane.close()
+        XCTAssertTrue(link.frames.isEmpty, "nothing to send for a pane core couldn't open")
+    }
+
+    func testTheOpensAnswerAsCoreSendsIt() throws {
+        let json = #"{"id":"pane_7","extension":"github","open":"view","machine":"mac-m4","state":"open","format":"blocks","title":"PR 42","opened_by":"james","opened_at":"2026-10-08T15:40:00.123Z","snapshot":{"format":"blocks","title":"PR 42","as_of":"2026-10-08T15:39:59.5Z","blocks":[{"type":"text","id":"t","markdown":"one"}]}}"#
+        let opened = try JSONDecoder().decode(PaneOpened.self, from: Data(json.utf8))
+        let pane = PaneSession(opened, link: nil)
+        XCTAssertEqual(pane.id, "pane_7")
         XCTAssertEqual(pane.phase, .live)
+        XCTAssertEqual(pane.content, Self.blocks)
+        XCTAssertEqual(pane.asOf, PaneTime.date("2026-10-08T15:39:59.500Z"))
+        XCTAssertNotNil(PaneTime.date("2026-10-08T15:39:59Z"))
     }
 
     func testNodeGoneKeepsBlocksButClosesPages() {
         let blocks = open(Sent())
         blocks.receive(["t": "pane_ctl", "id": "pane_12", "op": "opened", "format": "blocks"])
         blocks.receive(["t": "pane", "id": "pane_12", "seq": 0, "op": "set", "blocks": [["type": "text", "id": "t", "markdown": "one"]]])
-        blocks.receive(["t": "pane_ctl", "id": "pane_12", "op": "closed", "reason": "node_gone", "as_of": 1_760_000_100.0])
+        blocks.receive(["t": "pane_ctl", "id": "pane_12", "op": "closed", "reason": "node_gone", "as_of": "2025-10-09T08:55:00Z"])
         XCTAssertEqual(blocks.phase, .away(asOf: Date(timeIntervalSince1970: 1_760_000_100)))
         XCTAssertNotNil(blocks.content)
 

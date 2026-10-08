@@ -38,8 +38,11 @@ final class PaneHub: PaneLink {
     @ObservationIgnored private var socket: TermSocket?
     @ObservationIgnored private var reader: Task<Void, Never>?
     @ObservationIgnored private var connecting: Task<TermSocket, Error>?
-    /// frames for a pane whose open hasn't answered yet
+    /// frames for a pane whose open hasn't answered yet (kept only while an open is out: the person's
+    /// other apps' panes come on this stream too)
     @ObservationIgnored private var early: [[String: Any]] = []
+    @ObservationIgnored private var opening = 0
+    @ObservationIgnored private var retry: Task<Void, Never>?
     @ObservationIgnored private var awaySince: Date?
 
     init(connect: @escaping () async throws -> TermSocket, open: @escaping (PaneRequest) async throws -> PaneOpened) {
@@ -53,6 +56,11 @@ final class PaneHub: PaneLink {
     @discardableResult
     func open(_ r: PaneRequest, in slot: UUID = UUID()) async throws -> UUID {
         _ = try await stream()
+        opening += 1
+        defer {
+            opening -= 1
+            if opening == 0 { early.removeAll() }
+        }
         let opened = try await opener(r)
         let pane = PaneSession(opened, request: r, link: self)
         panes[slot]?.close()
@@ -60,7 +68,27 @@ final class PaneHub: PaneLink {
         let mine = early.filter { $0["id"] as? String == pane.id }
         early.removeAll { $0["id"] as? String == pane.id }
         mine.forEach(pane.receive)
+        if pane.unopened { retryUnopened() }
         return slot
+    }
+
+    /// Panes core couldn't open (their node away) show their snapshot; they're asked for again every
+    /// 15 s until their node takes them.
+    private func retryUnopened() {
+        guard retry == nil else { return }
+        retry = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(15))
+                guard let self, !Task.isCancelled else { return }
+                let waiting = self.panes.filter { $0.value.unopened }
+                if waiting.isEmpty { break }
+                for (slot, pane) in waiting {
+                    guard let r = pane.request else { continue }
+                    _ = try? await self.open(r, in: slot)
+                }
+            }
+            self?.retry = nil
+        }
     }
 
     func close(_ slot: UUID) {
@@ -95,6 +123,8 @@ final class PaneHub: PaneLink {
     }
 
     private func stop() {
+        retry?.cancel()
+        retry = nil
         reader?.cancel()
         reader = nil
         socket?.close()
@@ -120,7 +150,7 @@ final class PaneHub: PaneLink {
         guard let t = frame["t"] as? String, t == "pane" || t == "pane_ctl", let id = frame["id"] as? String else { return }
         if let pane = panes.values.first(where: { $0.id == id }) {
             pane.receive(frame)
-        } else if early.count < 256 {
+        } else if opening > 0, early.count < 256 {
             early.append(frame)
         }
     }

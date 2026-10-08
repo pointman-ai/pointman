@@ -1,0 +1,51 @@
+import XCTest
+#if os(macOS)
+@testable import Message_Board
+#else
+@testable import MessageBoard
+#endif
+
+/// Panes (MB-342): a layout as core keeps it (windows, tabs, a tree of panes) and herdr-style addresses.
+final class PaneLayoutTests: XCTestCase {
+    static let json = #"""
+    {"version": 3, "windows": [{"tab": 0, "tabs": [{"title": "MB-286", "root": {"split": "h", "ratio": 0.6, "children": [
+      {"pane": {"kind": "thread", "thread": "thr_4159"}},
+      {"split": "v", "children": [
+        {"pane": {"extension": "github", "open": "view", "target": {"item": "MB-286"}}},
+        {"pane": {"kind": "terminal", "terminal": {"kind": "session", "handle": "shipwright"}}}]}]}},
+      {"title": "Board", "root": {"pane": {"kind": "board", "project": "MB"}}}]},
+      {"tab": 0, "tabs": [{"root": {"pane": {"kind": "hologram", "future": true}}}]}]}
+    """#
+
+    func layout() throws -> PaneLayout { try JSONDecoder().decode(PaneLayout.self, from: Data(Self.json.utf8)) }
+
+    func testDecodesAndKeepsWhatItDoesntKnow() throws {
+        let l = try layout()
+        XCTAssertEqual(l.version, 3)
+        XCTAssertEqual(l.windows.count, 2)
+        let panes = l.windows[0].tabs[0].root.panes
+        XCTAssertEqual(panes.map(\.kind), ["thread", "extension", "terminal"])
+        XCTAssertEqual(panes[1].request()?.ext, "github")
+        XCTAssertEqual(panes[1].request()?.target, .object(["item": .string("MB-286")]))
+        XCTAssertNil(panes[0].request(), "a thread is core's own, not a node's")
+        let again = try JSONDecoder().decode(PaneLayout.self, from: try JSONEncoder().encode(l))
+        XCTAssertEqual(again, l, "a kind this app doesn't know survives a save")
+        XCTAssertEqual(again.windows[1].tabs[0].root.panes[0].raw["future"], .bool(true))
+    }
+
+    func testAddresses() throws {
+        XCTAssertEqual(PaneAddress("w1:t2:p3"), PaneAddress(window: 1, tab: 2, pane: 3))
+        XCTAssertEqual(PaneAddress("t2:p3"), PaneAddress(tab: 2, pane: 3))
+        XCTAssertEqual(PaneAddress("P3"), PaneAddress(pane: 3))
+        XCTAssertEqual(PaneAddress("w2:p1")?.description, "w2:p1")
+        for bad in ["", "w1", "p0", "p3:w1", "t1:t2:p1", "x1:p1", "w1:t2:"] { XCTAssertNil(PaneAddress(bad), bad) }
+
+        let l = try layout()
+        XCTAssertTrue(try XCTUnwrap(l.resolve(PaneAddress(pane: 3))) == (0, 0, 2), "the front window's current tab")
+        XCTAssertTrue(try XCTUnwrap(l.resolve(PaneAddress(tab: 2, pane: 1))) == (0, 1, 0))
+        XCTAssertTrue(try XCTUnwrap(l.resolve(PaneAddress(window: 2, pane: 1))) == (1, 0, 0))
+        XCTAssertNil(l.resolve(PaneAddress(pane: 4)))
+        XCTAssertNil(l.resolve(PaneAddress(window: 3, pane: 1)))
+        XCTAssertEqual(PaneLayout.address(window: 0, tab: 1, pane: 0).description, "w1:t2:p1")
+    }
+}
