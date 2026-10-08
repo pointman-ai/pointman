@@ -87,8 +87,8 @@ pub fn fingerprint(key_file: &Path) -> Result<()> {
     if !key_file.exists() {
         bail!("no key yet at {}: its node makes one when it starts", key_file.display());
     }
-    let key = mb_vault::MachineKey::load(key_file).map_err(|e| anyhow!("{e}"))?;
-    println!("{}", mb_vault::fingerprint(&key.public_key()).map_err(|e| anyhow!("{e}"))?);
+    let key = pointman_vault::MachineKey::load(key_file).map_err(|e| anyhow!("{e}"))?;
+    println!("{}", pointman_vault::fingerprint(&key.public_key()).map_err(|e| anyhow!("{e}"))?);
     Ok(())
 }
 

@@ -624,29 +624,29 @@ def test_the_rust_nodes_parts_go_in_this_nodes_report(node, tmp_path, monkeypatc
         asked.append((op, params))
         if op == "node.health":
             return {"ok": True, "parts": [
-                {"id": "node/mb-node", "kind": "node", "parent": "node", "name": "mb-node", "version": "0.1.0",
+                {"id": "node/pointman-node", "kind": "node", "parent": "node", "name": "pointman-node", "version": "0.1.0",
                  "state": "ok", "needs": [], "why": None},
                 {"id": "herdr", "kind": "client", "name": "herdr", "version": "0.6.2", "state": "ok",
                  "needs": ["restart", "rm -rf"], "why": "2 resident session(s) open"},
                 {"id": "client/claude", "kind": "client", "state": "failing"}]}      # not the Rust node's to say
         if params["part"] == "herdr":
             raise wake.NodeError("herdr keeps the resident sessions on studio: restart it by hand")
-        return {"ok": True, "message": "studio's mb-node is restarting"}
+        return {"ok": True, "message": "studio's pointman-node is restarting"}
 
     monkeypatch.setattr(wake, "node_op", node_op)
     assert "herdr" not in by_id(node.check())                  # no Rust node: nothing asked
     (tmp_path / "node.sock").touch()
     got = by_id(node.check())
-    assert (got["node/mb-node"]["parent"], got["node/mb-node"]["version"]) == ("node", "0.1.0")
+    assert (got["node/pointman-node"]["parent"], got["node/pointman-node"]["version"]) == ("node", "0.1.0")
     assert got["herdr"]["needs"] == ["restart"] and got["herdr"]["why"] == "2 resident session(s) open"
     assert got["client/claude"]["state"] != "failing"          # this node's own, not overwritten
-    assert node.fix("node/mb-node", "restart", False, {"id": 1}) == ("studio's mb-node is restarting", None)
-    assert asked[-1] == ("node.fix", {"part": "node/mb-node", "action": "restart"})
+    assert node.fix("node/pointman-node", "restart", False, {"id": 1}) == ("studio's pointman-node is restarting", None)
+    assert asked[-1] == ("node.fix", {"part": "node/pointman-node", "action": "restart"})
     with pytest.raises(FixError, match="herdr keeps the resident sessions"):
         node.fix("herdr", "restart", False, {"id": 1})
     monkeypatch.setattr(health, "upkeep_allowed", lambda: [])
     with pytest.raises(FixError, match="add \"restart\" to upkeep"):     # the machine still has the last word
-        node.fix("node/mb-node", "restart", False, {"id": 1})
+        node.fix("node/pointman-node", "restart", False, {"id": 1})
 
 
 def test_a_server_the_node_already_serves_signs_in_through_it(node, tmp_path, monkeypatch):

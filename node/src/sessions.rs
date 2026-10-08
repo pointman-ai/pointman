@@ -7,7 +7,7 @@
 //!   per thread (`@scene · #1229`): the tab's label is how the node finds a session again, so a
 //!   restarted node rebuilds its map from `session.snapshot`.
 //! - **Starting:** the node writes `{argv, env, folder}` to an owner-only launch file and types
-//!   `mb-node session-exec <file>` into the tab's shell; that reads and deletes the file and execs
+//!   `pointman-node session-exec <file>` into the tab's shell; that reads and deletes the file and execs
 //!   `argv` in `folder` with `env` added. So the prompt and any token never sit on a command line,
 //!   in the shell's history or in a log, and the pane's process is the agent itself (herdr
 //!   recognises `claude` by it). Anything Claude Code asks once at start that the node knows (a new
@@ -27,7 +27,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use mb_herdr::{
+use pointman_herdr::{
     server, AgentPrompt, AgentStatus, Client, OutputMatch, PaneInfo, PaneRead, PaneWaitForOutput, ReadFormat,
     ReadSource, SessionSnapshot, SocketTarget, TabCreate, WorkspaceCreate,
 };
@@ -284,9 +284,9 @@ pub struct Sessions {
 type Answer = Result<Value, String>;
 
 /// herdr's error without its message (which could echo what was sent).
-fn herr(e: &mb_herdr::Error) -> String {
+fn herr(e: &pointman_herdr::Error) -> String {
     match e {
-        mb_herdr::Error::Server { method, code, .. } => format!("herdr {method}: {code}"),
+        pointman_herdr::Error::Server { method, code, .. } => format!("herdr {method}: {code}"),
         other => other.to_string(),
     }
 }
@@ -331,7 +331,7 @@ impl Sessions {
 
     /// Forgets the client after herdr went away (stopped, restarted, handed off), so the next op
     /// connects again.
-    async fn lost(&self, e: &mb_herdr::Error) {
+    async fn lost(&self, e: &pointman_herdr::Error) {
         if e.is_disconnect() {
             *self.herdr.lock().await = None;
         }
@@ -647,7 +647,7 @@ impl Sessions {
         Ok(pane)
     }
 
-    /// Types `mb-node session-exec <launch file>` into the pane's shell, and waits for the program
+    /// Types `pointman-node session-exec <launch file>` into the pane's shell, and waits for the program
     /// to be running (the shell no longer in the foreground).
     async fn launch(&self, herdr: &Client, pane: &str, launch: &Launch) -> Result<(), String> {
         let file = self.write_launch(launch)?;
@@ -686,7 +686,7 @@ impl Sessions {
                 let screen = herdr.pane_read(&PaneRead::new(pane, ReadSource::Recent).lines(20)).await;
                 let why = screen
                     .ok()
-                    .and_then(|r| r.text.lines().rev().find(|l| l.starts_with("mb-node: ")).map(str::to_string));
+                    .and_then(|r| r.text.lines().rev().find(|l| l.starts_with("pointman-node: ")).map(str::to_string));
                 return Err(why.unwrap_or_else(|| "the session's program didn't start".into()));
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -954,14 +954,14 @@ fn check_launch(req: Request) -> Result<Launch, String> {
     Ok(Launch { folder, argv, env, label })
 }
 
-/// `mb-node session-exec <file>`: in the session's pane, reads and deletes the launch file and
+/// `pointman-node session-exec <file>`: in the session's pane, reads and deletes the launch file and
 /// becomes `argv` (in `folder`, with `env` added). Only returns if that fails.
 pub fn exec_launch(file: &Path) -> i32 {
     use std::os::unix::process::CommandExt;
     let text = std::fs::read_to_string(file);
     let _ = std::fs::remove_file(file);
     let Ok(text) = text else {
-        eprintln!("mb-node: this session's launch is gone (already used, or expired)");
+        eprintln!("pointman-node: this session's launch is gone (already used, or expired)");
         return 1;
     };
     #[derive(Deserialize)]
@@ -972,15 +972,15 @@ pub fn exec_launch(file: &Path) -> i32 {
         folder: PathBuf,
     }
     let Ok(l) = serde_json::from_str::<L>(&text) else {
-        eprintln!("mb-node: a launch file that isn't one");
+        eprintln!("pointman-node: a launch file that isn't one");
         return 1;
     };
     let Some((program, args)) = l.argv.split_first() else {
-        eprintln!("mb-node: nothing to run");
+        eprintln!("pointman-node: nothing to run");
         return 1;
     };
     let err = std::process::Command::new(program).args(args).envs(&l.env).current_dir(&l.folder).exec();
-    eprintln!("mb-node: couldn't start {program}: {err}");
+    eprintln!("pointman-node: couldn't start {program}: {err}");
     127
 }
 
@@ -1091,7 +1091,7 @@ mod tests {
             herdr_bin: "herdr".into(),
             herdr_config: None,
             state_dir: std::env::temp_dir(),
-            exe: "mb-node".into(),
+            exe: "pointman-node".into(),
             settle: Duration::from_secs(1),
         };
         assert!(Sessions::new(opts("default")).is_err());
@@ -1101,7 +1101,7 @@ mod tests {
 
     #[test]
     fn exec_launch_reads_and_removes_its_file() {
-        let dir = std::env::temp_dir().join(format!("mb-node-exec-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pointman-node-exec-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("l.json");
         // a program that doesn't exist: exec fails, and the file is gone either way

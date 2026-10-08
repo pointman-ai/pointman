@@ -108,7 +108,7 @@ def test_health_asks_until_there_is_one(node):  # noqa: F811
     assert "extension/swap/account" not in {p["id"] for p in node.check()}
 
 
-def test_mb_node_add_says_what_it_needs(tmp_path, monkeypatch, capsys):
+def test_pointman_node_add_says_what_it_needs(tmp_path, monkeypatch, capsys):
     from messageboard import cli
     pkg = tmp_path / "accounts"
     pkg.mkdir()

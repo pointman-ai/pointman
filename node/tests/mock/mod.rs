@@ -371,7 +371,7 @@ impl Drop for Scratch {
     }
 }
 
-/// `mb-node run` against `server`, with a token file and socket in `dir`; its log in `dir/node.log`.
+/// `pointman-node run` against `server`, with a token file and socket in `dir`; its log in `dir/node.log`.
 pub struct Node {
     pub child: Child,
     pub socket: PathBuf,
@@ -395,7 +395,7 @@ impl Node {
             .args(if extra.contains(&"--herdr-session") {
                 &[][..]
             } else {
-                &["--herdr-session", "mb-node-test-off"][..]
+                &["--herdr-session", "pointman-node-test-off"][..]
             })
             .arg("--token-file")
             .arg(&token_file)

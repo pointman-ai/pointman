@@ -126,7 +126,7 @@ def _box(shared: bytes, ephemeral: bytes, recipient: bytes, info: bytes = _INFO)
 
 # A terminal's key (MB-259) is sealed in a domain of its own, never as a secret (the review's B1): HKDF info
 # `pointman terminal v1`, associated data "{machine}\n{kind}". The apps seal it and the Rust node opens it
-# (mb-vault's seal_terminal_key / unseal_terminal_key); these are the same, for tests and tools.
+# (pointman-vault's seal_terminal_key / unseal_terminal_key); these are the same, for tests and tools.
 _TERMINAL_INFO = b"pointman terminal v1"
 
 

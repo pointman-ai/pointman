@@ -1,8 +1,8 @@
-//! Look at a herdr session through mb-herdr, and optionally try a round trip in it.
+//! Look at a herdr session through pointman-herdr, and optionally try a round trip in it.
 //!
 //! ```text
-//! cargo run --example probe -- --session mb-herdr-test
-//! cargo run --example probe -- --session mb-herdr-test --roundtrip --bench 500
+//! cargo run --example probe -- --session pointman-herdr-test
+//! cargo run --example probe -- --session pointman-herdr-test --roundtrip --bench 500
 //! ```
 //!
 //! `--session` is required (the probe never guesses from the environment, so it can't land in
@@ -14,7 +14,7 @@
 
 use std::time::{Duration, Instant};
 
-use mb_herdr::*;
+use pointman_herdr::*;
 
 struct Args {
     session: String,
@@ -115,7 +115,7 @@ async fn roundtrip(herdr: &Client, bench: usize) -> Result<()> {
     let t = Instant::now();
     let ws = herdr
         .workspace_create(&WorkspaceCreate {
-            label: Some("mb-herdr-probe".into()),
+            label: Some("pointman-herdr-probe".into()),
             cwd: Some("/tmp".into()),
             ..Default::default()
         })
@@ -125,14 +125,14 @@ async fn roundtrip(herdr: &Client, bench: usize) -> Result<()> {
 
     let result = async {
         let t = Instant::now();
-        herdr.pane_send_text(&pane, "echo mb-herdr-probe $((20+22))").await?;
+        herdr.pane_send_text(&pane, "echo pointman-herdr-probe $((20+22))").await?;
         herdr.pane_send_keys(&pane, &["enter"]).await?;
         println!("  pane.send_text + pane.send_keys: {:?}", t.elapsed());
         let t = Instant::now();
         let m = herdr
             .pane_wait_for_output(&PaneWaitForOutput::new(
                 pane.clone(),
-                OutputMatch::Regex(r"^mb-herdr-probe \d+$".into()),
+                OutputMatch::Regex(r"^pointman-herdr-probe \d+$".into()),
                 Some(5000),
             ))
             .await?;

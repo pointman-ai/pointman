@@ -208,7 +208,7 @@ def save(cfg: WakeConfig, path: Path = WAKE_PATH) -> None:
         f"prompt = {q(cfg.prompt)}             # wake prompt version (bench/agents compares them)",
         f"allowed_tools = {json.dumps(cfg.allowed_tools)}   # skip the permission check for these",
         f"live_runs = {str(cfg.live_runs).lower()}   # a post in a running session's thread goes into it, not after it",
-        f"board_mcp = {q(cfg.board_mcp)}   # local: runs reach the board through `mb mcp`; node: through the Rust node's stream (`mb-node mcp`, else `mb mcp`); remote: its /mcp",
+        f"board_mcp = {q(cfg.board_mcp)}   # local: runs reach the board through `mb mcp`; node: through the Rust node's stream (`pointman-node mcp`, else `mb mcp`); remote: its /mcp",
         f"resident_idle_minutes = {cfg.resident_idle_minutes}   # a resident session idle this long is put away",
         "",
     ]
@@ -438,7 +438,7 @@ def local_board(board: dict, session_id: str | None, machine: str | None, via: s
     """The board as `mb mcp` on this machine (a stdio server, PRD step 1) in place of its remote
     /mcp, with the same address and token: starting it needs no network, so a run can't be left with
     its board "still connecting" for its whole life (loupe's run 454, thread 868 [1210]), and it
-    names the run's session itself. via="node": through the Rust node's stream instead (`mb-node
+    names the run's session itself. via="node": through the Rust node's stream instead (`pointman-node
     mcp`, one open connection for every session), when the node is running here; else `mb mcp`."""
     found = board_of(board)
     if found is None or not found[0]:
@@ -1187,7 +1187,7 @@ class Waker:
                 argv += [*add_dirs, *how]
                 if model:
                     argv += ["--model", model]
-                # herdr's panes start with a bare PATH: give the session the waker's, with ~/.local/bin (mb, mb-node)
+                # herdr's panes start with a bare PATH: give the session the waker's, with ~/.local/bin (mb, pointman-node)
                 path = f"{Path.home() / '.local/bin'}:{os.environ.get('PATH', '/usr/bin:/bin')}"
                 env = {"MB_RUN_ID": str(run["id"]), "PATH": path}
                 # the account it starts on (rota, MB-165): kept for the session's life, since an open

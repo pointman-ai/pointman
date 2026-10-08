@@ -1,10 +1,10 @@
 """Python's vault and the Rust one open each other's seals, in both formats (run from the repo root:
-uv run python crates/mb-vault/scripts/compat.py)."""
+uv run python crates/pointman-vault/scripts/compat.py)."""
 import os, subprocess, tempfile
 from pathlib import Path
 from messageboard.agent import vault
 
-ex = ["cargo", "run", "-q", "--manifest-path", "crates/mb-vault/Cargo.toml", "--example", "compat", "--"]
+ex = ["cargo", "run", "-q", "--manifest-path", "crates/pointman-vault/Cargo.toml", "--example", "compat", "--"]
 rust = lambda *a, data=b"": subprocess.run(ex + list(a), input=data, capture_output=True, check=True).stdout
 d = Path(tempfile.mkdtemp())
 pykey = vault.load_key(d / "py.key")

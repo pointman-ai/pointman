@@ -1,8 +1,8 @@
 //! pointman: Pointman on a machine (MB-114; James, thread 2255 [2919]). It's the node, grown from
-//! mb-node: one stream to core (docs/dev/stream.md), the jobs core sends it, and a local socket that
+//! pointman-node: one stream to core (docs/dev/stream.md), the jobs core sends it, and a local socket that
 //! carries the machine's sessions' MCP calls up that stream. And it's the command line: commands
 //! that act on the board call core's /v1 (`cli`). One it doesn't do yet goes to the Python `pointman`.
-//! mb-node's own names (`mb-node run`, `mb-node mcp`, …) still work, so installs needn't change.
+//! pointman-node's own names (`pointman-node run`, `pointman-node mcp`, …) still work, so installs needn't change.
 
 mod behaviors;
 mod bench;
@@ -70,7 +70,7 @@ enum Cmd {
     Member(MemberArgs),
     /// A stdio MCP server for one Claude Code session, relaying to the node's socket.
     Mcp(McpArgs),
-    /// (mb-node's name for `node run`)
+    /// (pointman-node's name for `node run`)
     #[command(hide = true)]
     Run(Box<RunArgs>),
     /// Time requests through the node's socket (or `pointman mcp`'s start-up, with --startup).
@@ -79,7 +79,7 @@ enum Cmd {
     /// Change the job kinds a running node takes, without reconnecting (core hears an `update`).
     #[command(hide = true)]
     Update(UpdateArgs),
-    /// (mb-node's name for `node allow`)
+    /// (pointman-node's name for `node allow`)
     #[command(hide = true)]
     Allow(AllowArgs),
     /// (In a resident session's pane) run the session's command from its launch file.
@@ -369,7 +369,7 @@ struct BenchArgs {
     /// The JSON-RPC method to send (tools/list, ping, initialize)
     #[arg(long, default_value = "tools/list")]
     method: String,
-    /// Time `mb-node mcp` from launch to answering initialize, instead
+    /// Time `pointman-node mcp` from launch to answering initialize, instead
     #[arg(long)]
     startup: bool,
 }

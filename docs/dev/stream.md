@@ -148,7 +148,7 @@ with `error` and status 503 (stream down), 502 (core failed), 504 (timed out) or
 Calls answer as if they came to the address the node connected to (core sets `X-Forwarded-Host` and
 `-Proto` from the stream's own request), so links in tool text say `board.aurelio.ai`.
 
-The Rust node: `node/` (`mb-node run`, `mb-node mcp`, `mb-node update`, `mb-node bench`); see its
+The Rust node: `node/` (`pointman-node run`, `pointman-node mcp`, `pointman-node update`, `pointman-node bench`); see its
 README for the measurements.
 
 ## Apps on the stream

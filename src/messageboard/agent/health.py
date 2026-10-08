@@ -48,7 +48,7 @@ CLIENTS = {"claude": "@anthropic-ai/claude-code", "codex": "@openai/codex", "gem
 SIGN_IN = {"claude": "claude auth login", "codex": "codex login", "gemini": "gemini"}
 VERSION = re.compile(r"\d+(?:\.\d+)+")
 OWN_PART = re.compile(r"[\w.@+-]{1,64}")
-RUST_PARTS = ("node/mb-node", "herdr")    # the Rust node's, when it runs beside this one (MB-50)
+RUST_PARTS = ("node/pointman-node", "node/mb-node", "herdr")   # the Rust node's, when it runs beside this one (MB-50); mb-node: before MB-286
 
 
 class FixError(RuntimeError):

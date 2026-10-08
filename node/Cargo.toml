@@ -1,5 +1,5 @@
 [package]
-name = "mb-node"
+name = "pointman-node"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.89"
@@ -19,8 +19,8 @@ clap = { version = "4", features = ["derive"] }
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 libc = "0.2"
-mb-herdr = { path = "../crates/mb-herdr" }
-mb-vault = { path = "../crates/mb-vault" }
+pointman-herdr = { path = "../crates/pointman-herdr" }
+pointman-vault = { path = "../crates/pointman-vault" }
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"

@@ -154,8 +154,8 @@ fn says_what_core_refused() {
 /// A machine key in `dir`, and `payload` sealed to it as core hands a ticket's secret over.
 fn sealed(dir: &Path, payload: &[u8], secret_id: i64) -> (PathBuf, String) {
     let key_file = dir.join("secret.key");
-    let key = mb_vault::MachineKey::load(&key_file).unwrap();
-    (key_file, mb_vault::seal(payload, &key.public_key(), secret_id, true).unwrap())
+    let key = pointman_vault::MachineKey::load(&key_file).unwrap();
+    (key_file, pointman_vault::seal(payload, &key.public_key(), secret_id, true).unwrap())
 }
 
 #[test]
@@ -164,7 +164,7 @@ fn vault_run_sets_variables_for_one_command() {
     std::fs::create_dir_all(&dir).unwrap();
     let env_file = dir.join("vars.env");
     std::fs::write(&env_file, "API_KEY=\"s3cr3t value\"\nOTHER=x\n").unwrap();
-    let (payload, _) = mb_vault::read(&env_file, &["API_KEY".into()], Path::new("/nonexistent-home")).unwrap();
+    let (payload, _) = pointman_vault::read(&env_file, &["API_KEY".into()], Path::new("/nonexistent-home")).unwrap();
     let (key_file, seal) = sealed(&dir, &payload, 12);
     let core = Core::start(vec![(200, json!({"sealed": seal, "secret_id": 12}))]);
     let dir = scratch("env", &core);
@@ -197,7 +197,7 @@ fn vault_run_puts_a_file_in_a_private_folder_and_removes_it() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("service.json");
     std::fs::write(&file, "{\"k\": 1}").unwrap();
-    let (payload, _) = mb_vault::read(&file, &[], Path::new("/nonexistent-home")).unwrap();
+    let (payload, _) = pointman_vault::read(&file, &[], Path::new("/nonexistent-home")).unwrap();
     let (key_file, seal) = sealed(&dir, &payload, 13);
     let core = Core::start(vec![(200, json!({"sealed": seal, "secret_id": 13}))]);
     let dir = scratch("file", &core);

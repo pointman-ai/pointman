@@ -550,7 +550,7 @@ reach the board. Built on the Python node:
 [`agent/mcp_bridge.py`](../../src/messageboard/agent/mcp_bridge.py) (the session's end) and
 [`server/oauth.py`](../../src/messageboard/server/oauth.py) (core).
 
-- **A session's config** says `mb mcp --server spacesheep` (`mb-node mcp --server spacesheep` on the
+- **A session's config** says `mb mcp --server spacesheep` (`pointman-node mcp --server spacesheep` on the
   Rust node). It gives the node the session's own board token once, and core says whose session it
   is. The extension only ever hears the person's handle; the session never sees an OAuth token.
 - **Tokens belong to a person:** sealed to the machine's key in the vault as
@@ -670,11 +670,11 @@ node's side is [`agent/health.py`](../../src/messageboard/agent/health.py).
     the board's own. Claude Code holds their sign-ins, so the node asks it (`claude mcp get`, from
     the server's folder). A server pinned to a version (`npx pkg@1.2`, `uvx pkg==1.2`) gets the
     newest from npm or PyPI.
-  - `node/mb-node` and `herdr`: the Rust node's (MB-50), when it runs beside this one: its version
+  - `node/pointman-node` and `herdr`: the Rust node's (MB-50), when it runs beside this one: its version
     (under `node`), and herdr's version and whether the node's herdr session is up. Both nodes have
     the machine's one token and core keeps one report per machine, so the Rust node answers
     `node.health` on its socket ([`node/src/health.rs`](../../node/src/health.rs)) and the Python
-    node adds those parts to its report; their fixes go back as `node.fix`. Restarting `node/mb-node`
+    node adds those parts to its report; their fixes go back as `node.fix`. Restarting `node/pointman-node`
     stops it for launchd or systemd to start again; herdr keeps the resident sessions, so the node
     never restarts or updates it itself.
   - `mcp/codex/<name>`: Codex's, as `codex mcp list --json` reads its config, with whether an OAuth

@@ -1,4 +1,4 @@
-"""A throwaway local core for trying mb-node against, never the production one.
+"""A throwaway local core for trying pointman-node against, never the production one.
 
 A fresh data dir, the stream switched on (MB_STREAM=1), and three tokens made for it and written to
 files in that dir: the node's (role daemon, as a machine's agent token), a session's (an agent

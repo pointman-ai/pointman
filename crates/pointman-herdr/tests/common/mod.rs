@@ -1,6 +1,6 @@
 //! A stand-in herdr for the unit tests: a Unix socket that answers each connection as told,
 //! and the frames recorded from a real herdr 0.9.0 (tests/fixtures/recorded.jsonl, recorded in
-//! the isolated `mb-herdr-test` session).
+//! the isolated `pointman-herdr-test` session).
 
 #![allow(dead_code)]
 
@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use mb_herdr::{Client, ClientOptions, SocketTarget};
+use pointman_herdr::{Client, ClientOptions, SocketTarget};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
@@ -44,7 +44,7 @@ impl Mock {
         F: Fn(&Value, usize) -> Reply + Send + Sync + 'static,
     {
         let dir = std::env::temp_dir().join(format!(
-            "mb-herdr-mock-{}-{}",
+            "pointman-herdr-mock-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));

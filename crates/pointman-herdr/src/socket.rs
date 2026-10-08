@@ -123,7 +123,7 @@ mod tests {
 
     #[test]
     fn session_names_follow_herdr() {
-        for ok in ["mb-james", "mb-herdr-test", "UPPER_ok-1.2", "a"] {
+        for ok in ["mb-james", "pointman-herdr-test", "UPPER_ok-1.2", "a"] {
             assert!(validate_session_name(ok).is_ok(), "{ok}");
         }
         for bad in ["", ".", "..", "a/b", "a b", "naïve", "../x"] {

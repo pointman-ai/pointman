@@ -1,4 +1,4 @@
-//! Against a real herdr, in the isolated `mb-herdr-test` session only. Ignored by default:
+//! Against a real herdr, in the isolated `pointman-herdr-test` session only. Ignored by default:
 //!
 //! ```text
 //! cargo test --test live -- --ignored --nocapture
@@ -15,13 +15,13 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use common::live::{summary, wait_for, TestServer};
-use mb_herdr::*;
+use pointman_herdr::*;
 use serde_json::json;
 
 const SECS: Duration = Duration::from_secs(10);
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "starts the isolated mb-herdr-test herdr server; run with --ignored"]
+#[ignore = "starts the isolated pointman-herdr-test herdr server; run with --ignored"]
 async fn live_round_trip_in_the_test_session() {
     let server = TestServer::start().await;
     let herdr = server.client.clone();
@@ -37,7 +37,7 @@ async fn live_round_trip_in_the_test_session() {
     let cwd = std::env::temp_dir().canonicalize().unwrap().to_string_lossy().into_owned();
     let ws = herdr
         .workspace_create(&WorkspaceCreate {
-            label: Some("mb-herdr-live".into()),
+            label: Some("pointman-herdr-live".into()),
             cwd: Some(cwd),
             env: BTreeMap::from([("MB_HERDR_TEST".to_string(), "yes".to_string())]),
             focus: false,
@@ -52,7 +52,7 @@ async fn live_round_trip_in_the_test_session() {
         _ => None,
     })
     .await;
-    assert_eq!(created, "mb-herdr-live");
+    assert_eq!(created, "pointman-herdr-live");
 
     // Per-pane events on a subscription of their own.
     let mut pane_events = herdr
@@ -118,7 +118,7 @@ async fn live_round_trip_in_the_test_session() {
     herdr
         .call(
             "pane.report_agent",
-            json!({"pane_id": pane, "source": "custom:mb-herdr-test", "agent": "mbtest", "state": "idle"}),
+            json!({"pane_id": pane, "source": "custom:pointman-herdr-test", "agent": "mbtest", "state": "idle"}),
         )
         .await
         .unwrap();
@@ -143,7 +143,7 @@ async fn live_round_trip_in_the_test_session() {
         tokio::time::sleep(Duration::from_millis(200)).await;
         h.call(
             "pane.report_agent",
-            json!({"pane_id": p, "source": "custom:mb-herdr-test", "agent": "mbtest", "state": "working"}),
+            json!({"pane_id": p, "source": "custom:pointman-herdr-test", "agent": "mbtest", "state": "working"}),
         )
         .await
         .unwrap();

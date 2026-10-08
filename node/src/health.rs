@@ -1,13 +1,13 @@
 //! Node health on the Rust node (MB-50; thread 2255, the shape agreed in [2271], [2272]): the parts
 //! only this node can see, and the fixes it runs for them.
 //!
-//! - **Parts:** `node/mb-node` (this program and its version, under the machine's `node`) and
+//! - **Parts:** `node/pointman-node` (this program and its version, under the machine's `node`) and
 //!   `herdr` (the session host resident agents live in: its version, and whether the node's herdr
 //!   session is running). Each is `{id, kind, parent, name, version, latest, state, needs, why, for}`.
 //! - **Reported through the Python node:** both nodes run on one machine with its one token, and core
 //!   keeps one report per machine, so the Python node asks this one (`node.health` on the socket) and
 //!   adds these parts to its own report. Fixes for them come back the same way (`node.fix`).
-//! - **Fixes:** `restart` of `node/mb-node` stops it so launchd or systemd starts it again (only when
+//! - **Fixes:** `restart` of `node/pointman-node` stops it so launchd or systemd starts it again (only when
 //!   one of them runs it). herdr keeps the resident sessions, so the node never restarts or updates it
 //!   itself: the fix says so.
 
@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 
 use crate::sessions::Sessions;
 
-pub const NODE_PART: &str = "node/mb-node";
+pub const NODE_PART: &str = "node/pointman-node";
 pub const HERDR_PART: &str = "herdr";
 
 /// The first version-looking run of digits and dots in a program's `--version` line.
@@ -45,7 +45,7 @@ async fn herdr_version(bin: &Path) -> Result<Option<String>, String> {
 
 /// `node.health`: this node's parts.
 pub async fn parts(sessions: &Sessions) -> Value {
-    let mut out = vec![part(NODE_PART, "node", "mb-node", Some(env!("CARGO_PKG_VERSION").to_string()), "ok", None)];
+    let mut out = vec![part(NODE_PART, "node", "pointman-node", Some(env!("CARGO_PKG_VERSION").to_string()), "ok", None)];
     let herdr = match herdr_version(sessions.herdr_bin()).await {
         Err(e) => part(
             HERDR_PART,
@@ -104,7 +104,7 @@ pub fn fix(line: &str, machine: &str) -> Result<Value, String> {
     match (f.part.as_str(), f.action.as_str()) {
         (NODE_PART, "restart") => {
             if !supervised() {
-                return Err(format!("{machine}'s mb-node isn't run by launchd or systemd, so it wouldn't come back"));
+                return Err(format!("{machine}'s pointman-node isn't run by launchd or systemd, so it wouldn't come back"));
             }
             tokio::spawn(async {
                 // after the answer is out: the same way out as SIGTERM, then the service starts it again
@@ -114,17 +114,17 @@ pub fn fix(line: &str, machine: &str) -> Result<Value, String> {
                     libc::kill(libc::getpid(), libc::SIGTERM);
                 }
             });
-            Ok(json!({"ok": true, "message": format!("{machine}'s mb-node is restarting")}))
+            Ok(json!({"ok": true, "message": format!("{machine}'s pointman-node is restarting")}))
         }
         (NODE_PART, "update") => Err(format!(
-            "update mb-node on {machine} from its release (node/packaging/install-macos.sh): core doesn't serve it yet"
+            "update pointman-node on {machine} from its release (node/packaging/install-macos.sh): core doesn't serve it yet"
         )),
         (HERDR_PART, "restart" | "update") => Err(format!(
             "herdr keeps the resident sessions on {machine}: {} it by hand when none of them is working",
             f.action
         )),
         (NODE_PART | HERDR_PART, other) => Err(format!("nothing to {other} for {}", f.part)),
-        (other, _) => Err(format!("mb-node has no part {other:?}")),
+        (other, _) => Err(format!("pointman-node has no part {other:?}")),
     }
 }
 
@@ -144,10 +144,10 @@ mod tests {
         assert!(fix(r#"{"op":"node.fix","part":"herdr","action":"restart"}"#, "studio")
             .unwrap_err()
             .contains("herdr keeps the resident sessions on studio"));
-        assert!(fix(r#"{"op":"node.fix","part":"node/mb-node","action":"update"}"#, "studio")
+        assert!(fix(r#"{"op":"node.fix","part":"node/pointman-node","action":"update"}"#, "studio")
             .unwrap_err()
             .contains("core doesn't serve it yet"));
-        assert!(fix(r#"{"op":"node.fix","part":"node/mb-node","action":"auth"}"#, "studio")
+        assert!(fix(r#"{"op":"node.fix","part":"node/pointman-node","action":"auth"}"#, "studio")
             .unwrap_err()
             .contains("nothing to auth"));
         assert!(fix(r#"{"op":"node.fix","part":"client/claude","action":"update"}"#, "studio")

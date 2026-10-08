@@ -177,7 +177,7 @@ pub struct LocalRequest {
     pub headers: BTreeMap<String, String>,
     #[serde(default)]
     pub body: Option<Box<RawValue>>,
-    /// Not a call: change what the node takes (`mb-node update`), sent to core as `update`.
+    /// Not a call: change what the node takes (`pointman-node update`), sent to core as `update`.
     #[serde(default)]
     pub update: Option<OfferChange>,
 }

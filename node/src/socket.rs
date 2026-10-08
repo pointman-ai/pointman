@@ -168,7 +168,7 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
         }
     };
     if let Some(change) = req.update {
-        // not a call: what the node takes changed (`mb-node update`)
+        // not a call: what the node takes changed (`pointman-node update`)
         let (offer, sent) = stream.change_offer(change);
         if offer.kinds.iter().any(|k| is_secret_kind(k)) {
             vault.announce(stream.clone()); // once: core needs this machine's key before any secret
@@ -220,14 +220,14 @@ mod tests {
     #[tokio::test]
     async fn bad_lines_and_down_streams_get_answers() {
         let s = Stream::with_wait(Duration::from_millis(50), crate::proto::Offer::default());
-        let dir = std::env::temp_dir().join(format!("mb-node-sock-v-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pointman-node-sock-v-{}", std::process::id()));
         let vault = Vault::new(dir.join("k"), "studio".into(), dir.clone());
         let sessions = Sessions::new(sessions::Options {
-            session: "mb-node-unit-never-started".into(),
+            session: "pointman-node-unit-never-started".into(),
             herdr_bin: "/nonexistent/herdr".into(),
             herdr_config: None,
             state_dir: dir.clone(),
-            exe: "mb-node".into(),
+            exe: "pointman-node".into(),
             settle: Duration::from_secs(1),
         })
         .unwrap();
@@ -277,7 +277,7 @@ mod tests {
         let v: Value = serde_json::from_str(&answer(r#"{"id": 13, "op": "node.health"}"#, &ctx).await).unwrap();
         let parts = v["parts"].as_array().unwrap();
         assert_eq!((v["id"].clone(), parts.len()), (serde_json::json!(13), 2));
-        assert_eq!((parts[0]["id"].as_str(), parts[0]["parent"].as_str()), (Some("node/mb-node"), Some("node")));
+        assert_eq!((parts[0]["id"].as_str(), parts[0]["parent"].as_str()), (Some("node/pointman-node"), Some("node")));
         assert_eq!(parts[0]["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!((parts[1]["id"].as_str(), parts[1]["state"].as_str()), (Some("herdr"), Some("failing")));
         assert!(parts[1]["why"].as_str().unwrap().contains("resident agents can't start"));
@@ -288,7 +288,7 @@ mod tests {
 
     #[test]
     fn bind_is_private_and_replaces_stale_sockets() {
-        let dir = std::env::temp_dir().join(format!("mb-node-sock-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pointman-node-sock-{}", std::process::id()));
         let path = dir.join("sub/node.sock");
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         rt.block_on(async {

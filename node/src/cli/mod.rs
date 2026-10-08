@@ -1,5 +1,5 @@
 //! `pointman`'s commands that act on the board (MB-114; James, thread 2255 [2919]: "Rust, grown from
-//! mb-node"). Each is a thin client of core's /v1 with agent.toml's server and token. A command that
+//! pointman-node"). Each is a thin client of core's /v1 with agent.toml's server and token. A command that
 //! isn't here yet goes to the Python `pointman` ([`python`]), so `pointman` answers everything from day one.
 
 pub mod admin;

@@ -1,4 +1,4 @@
-# mb-herdr
+# pointman-herdr
 
 The Rust node's client for [herdr](https://herdr.dev)'s socket API (herdr 0.9, protocol 22). herdr
 is a server that owns terminals (workspaces, tabs, panes) and recognises coding agents in them. The
@@ -106,12 +106,12 @@ loop {
 ## Tests
 
 ```sh
-cd crates/mb-herdr
+cd crates/pointman-herdr
 cargo build
 cargo test                                         # unit tests, no herdr needed
 cargo clippy --all-targets -- -D warnings
 cargo test --test live -- --ignored --nocapture    # live, against a real herdr (see below)
-cargo run --example probe -- --session mb-herdr-test [--roundtrip] [--bench N]
+cargo run --example probe -- --session pointman-herdr-test [--roundtrip] [--bench N]
 ```
 
 - **`cargo test`** (32 tests): framing (lines split across reads, CRLF, cut frames, size limit),
@@ -124,7 +124,7 @@ cargo run --example probe -- --session mb-herdr-test [--roundtrip] [--bench N]
   the protocol check; `Watch` reconnecting, and saying so when the server comes back incompatible
   or refuses the subscription.
 - **`tests/live.rs`** (ignored by default; needs herdr at `~/.local/bin/herdr` or `MB_HERDR_BIN`):
-  only ever the `mb-herdr-test` session. It starts that session's server with a clean environment
+  only ever the `pointman-herdr-test` session. It starts that session's server with a clean environment
   and its own config (`/bin/sh` panes, no update checks, no agent resume), or uses it if it's
   running. Then: a workspace with env, a shell pane, `send_text` + `send_keys`, `wait_for_output`,
   `read`, an output subscription, a split, a label, a close; a hook-style `pane.report_agent` to

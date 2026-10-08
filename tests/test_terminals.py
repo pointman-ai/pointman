@@ -113,7 +113,7 @@ def ask(core, **over):
 
 def sealed_key(machine_name: str = "studio", kind: str = "shell") -> tuple[str, X25519PrivateKey]:
     """A fresh 32-byte key sealed to a machine's key as the apps seal it: in the terminal's own domain, for
-    that machine and kind (vault.seal_terminal_key, as mb-vault's)."""
+    that machine and kind (vault.seal_terminal_key, as pointman-vault's)."""
     machine = X25519PrivateKey.generate()
     public = base64.b64encode(machine.public_key().public_bytes_raw()).decode()
     return agent_vault.seal_terminal_key(os.urandom(32), public, machine_name, kind), machine

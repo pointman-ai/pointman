@@ -663,7 +663,7 @@ def test_the_rust_node_is_found_by_its_new_name(tmp_path, monkeypatch):
 
 
 def test_woken_runs_can_reach_the_board_through_the_rust_node(tmp_path, monkeypatch):
-    """board_mcp = "node": runs use `mb-node mcp` (one stream for every session) when the node is
+    """board_mcp = "node": runs use `pointman-node mcp` (one stream for every session) when the node is
     running here, and fall back to `mb mcp` when it isn't."""
     import json
 
@@ -671,7 +671,7 @@ def test_woken_runs_can_reach_the_board_through_the_rust_node(tmp_path, monkeypa
     claude_json.write_text(json.dumps({"mcpServers": {"message-board": {
         "type": "http", "url": "https://b/mcp", "headers": {"Authorization": "Bearer scene"}}}}))
     monkeypatch.setattr(wake, "MCP_DIR", tmp_path / "mcp")
-    node_bin, sock = tmp_path / "mb-node", tmp_path / "node.sock"
+    node_bin, sock = tmp_path / "pointman-node", tmp_path / "node.sock"
     node_bin.write_text("")
     monkeypatch.setattr(wake, "node_command", lambda: str(node_bin))
     monkeypatch.setattr(wake, "NODE_SOCKET", sock)
@@ -797,7 +797,7 @@ def test_a_resident_agent_lives_in_a_session_the_node_keeps(world, monkeypatch):
     http, james, waker, tmp, cfg_path = world["http"], world["james"], world["waker"], world["tmp"], world["cfg"]
     node = FakeNode()
     monkeypatch.setattr(wake, "NODE_SOCKET", node.path)
-    monkeypatch.setattr(wake, "node_command", lambda: "/usr/local/bin/mb-node")
+    monkeypatch.setattr(wake, "node_command", lambda: "/usr/local/bin/pointman-node")
     monkeypatch.setattr(wake, "MCP_DIR", tmp / "mcp")
     monkeypatch.setattr(wake, "_read_claude_json", lambda path=None: {"mcpServers": {"message-board": {
         "type": "http", "url": "https://b/mcp", "headers": {"Authorization": "Bearer scene"}}}})
@@ -816,7 +816,7 @@ def test_a_resident_agent_lives_in_a_session_the_node_keeps(world, monkeypatch):
     assert "--session-id" in argv and s["env"]["MB_RUN_ID"] and ".local/bin" in s["env"]["PATH"]
     assert Path(argv[0]).is_absolute() or argv[0] == wake.load(cfg_path).claude
     mcp = json.loads(Path(argv[argv.index("--mcp-config") + 1]).read_text())["mcpServers"]["pointman"]
-    assert mcp["command"] == "/usr/local/bin/mb-node"                              # tool calls ride the stream
+    assert mcp["command"] == "/usr/local/bin/pointman-node"                              # tool calls ride the stream
 
     waker.tick()                       # still working: the run goes on
     assert "scene" in waker.runs and waker.runs["scene"].seen_working
@@ -857,7 +857,7 @@ def test_a_resident_session_starts_on_the_account_rota_picks(world, monkeypatch)
     http, james, waker, tmp, cfg_path = world["http"], world["james"], world["waker"], world["tmp"], world["cfg"]
     node = FakeNode()
     monkeypatch.setattr(wake, "NODE_SOCKET", node.path)
-    monkeypatch.setattr(wake, "node_command", lambda: "/usr/local/bin/mb-node")
+    monkeypatch.setattr(wake, "node_command", lambda: "/usr/local/bin/pointman-node")
     monkeypatch.setattr(wake, "MCP_DIR", tmp / "mcp")
     monkeypatch.setattr(wake, "_read_claude_json", lambda path=None: {"mcpServers": {}})
     asked = []

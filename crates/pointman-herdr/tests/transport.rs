@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{Mock, Reply};
-use mb_herdr::*;
+use pointman_herdr::*;
 use serde_json::{json, Value};
 
 fn pong(version: &str, protocol: u32) -> String {
@@ -70,7 +70,7 @@ async fn ids_are_matched() {
 #[tokio::test]
 async fn herdr_going_away_is_a_disconnect() {
     // Nothing listening.
-    let dir = std::env::temp_dir().join(format!("mb-herdr-none-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pointman-herdr-none-{}", std::process::id()));
     let gone = Client::unchecked(SocketTarget::Path(dir.join("h.sock")), ClientOptions::default()).unwrap();
     let e = gone.ping().await.unwrap_err();
     assert!(matches!(e, Error::Unavailable { .. }) && e.is_disconnect(), "{e}");
@@ -126,7 +126,7 @@ async fn the_protocol_is_checked_at_connect() {
 
 #[tokio::test]
 async fn connect_when_ready_waits_for_a_starting_server() {
-    let dir = std::env::temp_dir().join(format!("mb-herdr-late-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pointman-herdr-late-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("h.sock");
     let p = path.clone();

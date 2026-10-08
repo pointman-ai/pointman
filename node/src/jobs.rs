@@ -86,7 +86,7 @@ pub struct Outcome {
 ///
 /// `node_ping` answers with the node's name and version. It waits `params.delay_ms` first when
 /// asked (at most ten minutes), so a job can be seen running and cancelled end to end. The vault's
-/// kinds are mb-vault's (secrets.rs).
+/// kinds are pointman-vault's (secrets.rs).
 pub async fn perform(ctx: &Ctx, cmd: &Command) -> Outcome {
     if let Some(x) = ctx.extensions.as_ref().filter(|x| x.takes(&cmd.kind)) {
         return x.perform(cmd).await;
@@ -212,7 +212,7 @@ fn start(ctx: &Ctx, running: &Running, cmd: Command) {
         if out.status == "done" {
             info!("command {id} ({kind}) done in {ms:.1} ms");
         } else {
-            // a failure's message says why (mb-vault's never hold a value)
+            // a failure's message says why (pointman-vault's never hold a value)
             warn!("command {id} ({kind}) {} in {ms:.1} ms: {}", out.status, out.message);
         }
         report(&stream, id, &out).await;
@@ -276,7 +276,7 @@ mod tests {
     }
 
     fn ctx() -> Ctx {
-        let dir = std::env::temp_dir().join(format!("mb-node-jobs-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pointman-node-jobs-{}", std::process::id()));
         Ctx {
             name: "studio".into(),
             stream: Stream::with_wait(Duration::from_millis(50), Default::default()),
@@ -320,7 +320,7 @@ mod tests {
         let out = perform(&ctx, &save).await;
         assert_eq!(out.status, "failed");
         assert!(out.message.starts_with("the board:"), "{}", out.message);
-        std::fs::remove_dir_all(std::env::temp_dir().join(format!("mb-node-jobs-{}", std::process::id()))).ok();
+        std::fs::remove_dir_all(std::env::temp_dir().join(format!("pointman-node-jobs-{}", std::process::id()))).ok();
     }
 
     #[tokio::test]

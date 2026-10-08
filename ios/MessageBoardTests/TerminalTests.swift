@@ -39,7 +39,7 @@ final class TerminalTests: XCTestCase {
     static let machine = try! Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(100..<132))
     static var pub: String { machine.publicKey.rawRepresentation.base64EncodedString() }
 
-    /// The vault's v1 open (vault.py `unseal`, mb_vault's), in a domain: its HKDF info and the
+    /// The vault's v1 open (vault.py `unseal`, pointman_vault's), in a domain: its HKDF info and the
     /// associated data. The vault's own is "messageboard secret v1" and the secret's number.
     static func unseal(_ sealed: String, info: String, context: String) throws -> Data {
         let raw = try XCTUnwrap(Data(base64Encoded: sealed))

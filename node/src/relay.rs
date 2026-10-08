@@ -1,4 +1,4 @@
-//! `mb-node mcp`: the stdio MCP server for one Claude Code session. Every JSON-RPC line on stdin
+//! `pointman-node mcp`: the stdio MCP server for one Claude Code session. Every JSON-RPC line on stdin
 //! goes to the node's socket (and from there up the stream to core's `/mcp`); every answer comes
 //! back to stdout. The tools, their instructions and their answers are core's: this only carries
 //! them, so it starts in a few milliseconds and holds almost nothing.
@@ -367,7 +367,7 @@ impl Relay {
             if w.wants_answer() {
                 let line = self.cached_answer(&w).unwrap_or_else(|| {
                     let msg = format!(
-                        "The node isn't running (nothing on {}). Start it with `mb-node run`.",
+                        "The node isn't running (nothing on {}). Start it with `pointman-node run`.",
                         self.socket.display()
                     );
                     rpc_error(w.rpc_id.as_deref(), -32000, &msg)
@@ -575,7 +575,7 @@ mod tests {
 
     #[test]
     fn the_cache_keeps_mb_mcps_files() {
-        let dir = std::env::temp_dir().join(format!("mb-node-cache-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pointman-node-cache-{}", std::process::id()));
         let c = Cache { dir: dir.join("sub") };
         assert_eq!(c.load("tools"), None);
         c.save("tools", &json!([{"name": "post_message"}]));

@@ -3,7 +3,7 @@
 //!
 //! - **Opening:** only kinds this machine's node-allow.toml lists (`terminals = ["session",
 //!   "shell"]`; none by default). `sealed_key` is a fresh 32-byte key sealed to this machine's
-//!   vault key in a domain of its own (mb-vault's `seal_terminal_key`: HKDF info `pointman terminal
+//!   vault key in a domain of its own (pointman-vault's `seal_terminal_key`: HKDF info `pointman terminal
 //!   v1`, this machine's name and the kind as associated data), so no vault job can open or reseal
 //!   it (shipwright's review, B1), and a key sealed for a session can't open a shell. A key the node
 //!   has used before is refused, so a core that replays an old open and its frames can't type them
@@ -888,7 +888,7 @@ impl Terminals {
             Opening(self, open.terminal.clone())
         };
         let machine_key = self.vault.key()?;
-        let key = mb_vault::unseal_terminal_key(&open.sealed_key, &machine_key, &self.opts.machine, open.kind.as_str())
+        let key = pointman_vault::unseal_terminal_key(&open.sealed_key, &machine_key, &self.opts.machine, open.kind.as_str())
             .map_err(|e| format!("the terminal's key: {e}"))?;
         if !self.used.lock().unwrap().first_use(&key)? {
             return Err("this terminal's key has been used before: each terminal needs a fresh one".into());
@@ -1282,7 +1282,7 @@ mod tests {
 
     #[test]
     fn a_key_opens_one_terminal_ever() {
-        let d = std::env::temp_dir().join(format!("mb-node-keys-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("pointman-node-keys-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let file = d.join("terminal-keys");
         let mut used = UsedKeys::load(file.clone());

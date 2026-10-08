@@ -11,20 +11,20 @@ config sets. It runs beside today's Python node and takes only the job kinds it 
 (default: `node_ping`); core then gives those kinds to it alone, so the two never race for a job.
 Why Rust: PRD step 6, "Language" ([`docs/dev/arch-prd.md`](../docs/dev/arch-prd.md)).
 
-It's also the **command line** (MB-114; James, thread 2255 [2919]: "Rust, grown from mb-node"): the
+It's also the **command line** (MB-114; James, thread 2255 [2919]: "Rust, grown from pointman-node"): the
 binary is `pointman`, and the commands that act on the board call core's /v1 (below). Installed as
-`mb-node` (packaging/install-macos.sh still does), it takes mb-node's commands as before: `run`,
+`pointman-node` (packaging/install-macos.sh still does), it takes pointman-node's commands as before: `run`,
 `mcp`, `update`, `allow`, `bench` and `session-exec` stay at the top, hidden from the help.
 
-One 6.2 MiB file (5.5 before the command line's HTTP client). The node uses 7.8–8.4 MB of memory while connected, and `mb-node mcp` answers a
+One 6.2 MiB file (5.5 before the command line's HTTP client). The node uses 7.8–8.4 MB of memory while connected, and `pointman-node mcp` answers a
 session's first call about 4.5 ms (median) after it's launched (numbers below).
 
 ## Build
 
 Rust stable (1.89), edition 2021. Dependencies: tokio, tokio-tungstenite (rustls with ring, the
 system's root certificates), futures-util, serde/serde_json, toml, anyhow, tracing,
-tracing-subscriber, clap and libc, plus two crates next door: the vault (`../crates/mb-vault`, with
-age) and herdr's client (`../crates/mb-herdr`).
+tracing-subscriber, clap and libc, plus two crates next door: the vault (`../crates/pointman-vault`, with
+age) and herdr's client (`../crates/pointman-herdr`).
 No OpenSSL: the release binary links only system frameworks. Release builds unwind on panic (not
 abort), so a job that panics fails on its own instead of taking the node down. With abort, core would
 resend that still-running job after the reconnect and the node would crash in a loop. Unwinding costs
@@ -40,7 +40,7 @@ cargo clippy --all-targets -- -D warnings
 ## The command line
 
 ```text
-pointman node run | allow             the node (mb-node's `run` and `allow`, below)
+pointman node run | allow             the node (pointman-node's `run` and `allow`, below)
 pointman node status | restart        core and its nodes, as `mb status`; restart this machine's node
 pointman nodes | integrations         the workspace's nodes and integrations, as you (your token)
 pointman machine list | rename | approve | reject | fingerprint   machines and their keys for secrets
@@ -48,7 +48,7 @@ pointman member list | add | remove   people and agents on the board, as you (yo
 pointman post '#channel' text…        a post, as this machine or --token's member; no text: stdin
 pointman health [show|check|fix]      every node's health, as you (your token)
 pointman vault run TICKET -- cmd …    a vault secret for one command (a ticket from use_secret)
-pointman mcp                          one session's MCP server (`mb-node mcp`, below)
+pointman mcp                          one session's MCP server (`pointman-node mcp`, below)
 pointman <anything else>              the Python `mb`, with the same arguments, until it moves here
 ```
 
@@ -73,14 +73,14 @@ pointman <anything else>              the Python `mb`, with the same arguments, 
   `projects`, `pair`, `core …`) runs `mb` (`$POINTMAN_PYTHON_CLI`, else `mb` on
   PATH) in its place, until each moves here.
 
-## Subcommands (mb-node's)
+## Subcommands (pointman-node's)
 
-### `mb-node run`: connect, stay connected
+### `pointman-node run`: connect, stay connected
 
 ```sh
-mb-node run                                    # server, token, name from agent.toml
-mb-node run --name studio-rs                   # beside the Python node: same machine, its own name
-mb-node run --server http://127.0.0.1:8765 --token-file /tmp/node.token --name localnode --socket /tmp/n.sock
+pointman-node run                                    # server, token, name from agent.toml
+pointman-node run --name studio-rs                   # beside the Python node: same machine, its own name
+pointman-node run --server http://127.0.0.1:8765 --token-file /tmp/node.token --name localnode --socket /tmp/n.sock
 ```
 
 | Flag | Default |
@@ -123,16 +123,16 @@ What it does:
   dropped before core's reply) is sent again until it does; PATCHing the same status twice changes
   nothing in core.
 - **Secrets.** When `--kinds` includes `secret_read`, `secret_save` or `secret_reseal`, the node
-  does them with mb-vault's `jobs::run`, plugged into the stream through `jobs::Core` (one stream
+  does them with pointman-vault's `jobs::run`, plugged into the stream through `jobs::Core` (one stream
   call per core call). The formats and files are the Python node's: the same key file, seals that
   either opens, and `.env` merging. At start it reads (or makes, owner-only) the key and sends its
   public half once, as `setup_secrets` does: `PUT /v1/node/agent/machine-key` with
   `{machine, public_key, opens: ["v1", "age"]}`. It logs the key's fingerprint, and whether it's
-  approved or how to approve it; never the key. Messages and errors never hold a value: mb-vault's
+  approved or how to approve it; never the key. Messages and errors never hold a value: pointman-vault's
   never do, and a panic is reported only as "couldn't handle the secret". Each job runs on a blocking
   thread, because it reads and writes files and runs `git check-ignore`. Its calls to core still go
   over the stream, which the runtime's own thread keeps driving (`Handle::block_on` inside
-  `spawn_blocking`). mb-vault's own rules hold whatever a payload or a session says:
+  `spawn_blocking`). pointman-vault's own rules hold whatever a payload or a session says:
   - A secret is never read from or written into `~/.ssh`, `~/Library` (all of it, the machine key's
     folder included), `~/.config/message-board`, `~/.local/state/message-board`, `~/.claude`,
     `~/.claude.json` or the shell's start-up files. This is checked after symlinks and without
@@ -146,7 +146,7 @@ What it does:
   long first, so a job can be watched running and cancelled end to end. A vault job already on its
   blocking thread can't be interrupted: it finishes, but only the cancel is reported. These jobs take
   milliseconds.
-- **Update.** `mb-node update --kinds a,b` (below) changes what the node takes without reconnecting:
+- **Update.** `pointman-node update --kinds a,b` (below) changes what the node takes without reconnecting:
   core gets `{"t": "update", "kinds": [...], "extensions": []}` at once, and later `hello`s say the
   new kinds. If the stream is down, core hears in the next `hello`. Taking a secret kind this way
   sends the machine's key too, if it hasn't been sent yet.
@@ -197,7 +197,7 @@ or `{"id", "error": "..."}`, which never holds a token or a prompt's text.
   around in herdr don't confuse it. `since` is when this node started the session, or, for one it
   found, when the session's process started (`ps`).
 - **Starting.** The node writes `{argv, env, folder}` to an owner-only launch file
-  (`<socket dir>/launch/`) and types ` mb-node session-exec <file>` into the tab's shell. That reads
+  (`<socket dir>/launch/`) and types ` pointman-node session-exec <file>` into the tab's shell. That reads
   and deletes the file, then becomes `argv` (exec) in `folder` with `env` added. So the prompt and
   any token never appear on a command line, in shell history or in a log. The pane's process is
   `claude` itself (herdr recognises it), and James's `claude` shell function never runs. A launch
@@ -254,7 +254,7 @@ The node's half of PRD step 2 (docs/dev/sessions.md, "Next: core wakes resident 
     component, so `agents2` isn't inside `agents`). A link out of a root resolves outside it and is
     refused. So is a folder that doesn't exist here, and a client not in the list (the node runs
     `claude` only).
-  - `mb-node allow --folder <path>` adds a root, resolved. If there's no file yet, it makes one,
+  - `pointman-node allow --folder <path>` adds a root, resolved. If there's no file yet, it makes one,
     owner-only, with `clients = ["claude"]`.
 - **argv is built here, from checked fields only**, as `wake.py`'s `start()` builds it for claude.
   Any field that doesn't pass refuses the whole wake, so a refused flag never reaches argv.
@@ -270,7 +270,7 @@ The node's half of PRD step 2 (docs/dev/sessions.md, "Next: core wakes resident 
   - `--session-id` (new) or `--resume` (resume), with a UUID; and `--model` only if it's a model
     name (letters, digits, `.` `_` `-` `:` `[]`, starting with a letter or digit).
 - **The MCP config** is written owner-only, one per session (`<socket dir>/mcp/<handle>-<thread>.json`).
-  - The board goes through this node's relay as the agent: `mb-node mcp --socket <this node's
+  - The board goes through this node's relay as the agent: `pointman-node mcp --socket <this node's
     socket>` with `MB_TOKEN`, `MB_SESSION` (the session id) and `MB_MACHINE`.
   - The agent's token comes from, in order: its token file
     (`~/.config/message-board/agents/<handle>.token`), its project's `message-board` server in
@@ -319,11 +319,11 @@ on `packaging/install-linux.sh`, which runs it as a systemd user service).
 
 - **Off unless this machine says so.** `terminal.open` is refused unless `node-allow.toml` lists the
   kind: `terminals = ["session", "shell"]` (or one of them). Questions likewise need `questions =
-  true`. `mb-node allow --terminals session,shell --questions on` sets both, and `--terminals off
+  true`. `pointman-node allow --terminals session,shell --questions on` sets both, and `--terminals off
   --questions off` takes them away; the file's other settings stay either way. It's read for every
   open, question and answer.
 - **The key.** `sealed_key` is a fresh 32-byte key sealed to this machine's vault key in a domain of
-  its own (mb-vault's `seal_terminal_key`): v1's layout (92 bytes), HKDF info `pointman terminal v1`,
+  its own (pointman-vault's `seal_terminal_key`): v1's layout (92 bytes), HKDF info `pointman terminal v1`,
   and `"{machine}\n{kind}"` as associated data. So no vault job opens or reseals it (shipwright's
   review, B1; vault jobs refuse secret ids below 1 too), and a key sealed for another machine's name
   or another kind doesn't open. A key that has opened a terminal here before is refused: their
@@ -418,10 +418,10 @@ a device the person pinned **at this machine**.
   plaintext `keys` is ignored for it, and anywhere `keys` needs a signature. An unsigned terminal's
   frames stay raw keystrokes.
 
-### `mb-node mcp`: one Claude Code session's MCP server
+### `pointman-node mcp`: one Claude Code session's MCP server
 
 ```sh
-claude mcp add --scope user message-board -- /path/to/mb-node mcp
+claude mcp add --scope user message-board -- /path/to/pointman-node mcp
 ```
 
 A stdio MCP server that relays each JSON-RPC line from stdin to the node's socket and writes each
@@ -447,25 +447,25 @@ answer to stdout. Headers: `authorization: Bearer $MB_TOKEN`, `x-mb-session: $MB
   cache. So a session started while core can't be reached still starts with its tools, and its calls
   wait for core. `ping` is answered by the relay itself, as `mb mcp` does.
 
-### `mb-node update --kinds a,b [--socket PATH]`
+### `pointman-node update --kinds a,b [--socket PATH]`
 
 Tells the running node, through its socket, what it takes from now on (`--kinds ""` for nothing).
 
-### `mb-node allow [--folder <path>] [--terminals session,shell|off] [--questions on|off] [--device <fp>] [--device-remove <fp>] [--devices] [--require-signed …] [--allow-file PATH]`
+### `pointman-node allow [--folder <path>] [--terminals session,shell|off] [--questions on|off] [--device <fp>] [--device-remove <fp>] [--devices] [--require-signed …] [--allow-file PATH]`
 
 Adds a root to this node's allowlist (above) and prints the folders now allowed; sets which
 terminals the apps may open here and whether agents' questions go to them; pins or unpins a person's
 device, and says what needs its signature. The file's other settings stay.
 
-### `mb-node session-exec <file>` (hidden)
+### `pointman-node session-exec <file>` (hidden)
 
 Run by the node in a resident session's pane, as above; not for people.
 
-### `mb-node bench [--socket PATH] [--n 50] [--method tools/list] [--startup]`
+### `pointman-node bench [--socket PATH] [--n 50] [--method tools/list] [--startup]`
 
 Sends N requests through the socket one after another (after one not counted), with `MB_TOKEN`
 from the environment (the node refuses calls without one), and prints min,
-median, p90, max and mean. With `--startup`, launches `mb-node mcp` N times instead and times each
+median, p90, max and mean. With `--startup`, launches `pointman-node mcp` N times instead and times each
 from launch to its answer to `initialize`.
 
 ## Testing
@@ -480,7 +480,7 @@ from launch to its answer to `initialize`.
     on the socket while herdr isn't running (which mustn't start it). For core's wakes: every field
     checked (refused permission modes, tool rules, models that look like flags, non-UUID ids), argv
     exactly, a prompt starting with `-`, the allowlist (missing, inside, outside, a link out of a
-    root, `..`, a root's name as a prefix, `mb-node allow`), the board token's order (token file,
+    root, `..`, a root's name as a prefix, `pointman-node allow`), the board token's order (token file,
     project, user) and both forms of entry, the MCP config for board and all (owner-only), how runs
     end, the session's PATH, and typed text without escapes.
   - The command line (`tests/cli.rs`): the real binary against a stand-in core (a plain HTTP server
@@ -528,7 +528,7 @@ from launch to its answer to `initialize`.
   `MB_*` setting cleared so nothing reaches a real service). It checks that the node is listed in
   `/api/nodes`, that a person's `node_ping` is done, that cancelling a running one stops it, that
   `update` changes `/api/nodes` without reconnecting, that `initialize`, `tools/list` and
-  `tools/call whoami` work through `mb-node mcp`, that the node reconnects after core restarts, and
+  `tools/call whoami` work through `pointman-node mcp`, that the node reconnects after core restarts, and
   that no token is in its log. Then it measures. It never uses the production core or a real token.
 
 - `scripts/e2e_secrets.py`: the vault's jobs against a **real local core**, set up as
@@ -536,7 +536,7 @@ from launch to its answer to `initialize`.
   sessions registered as runs, and two machines, each a Rust node with its own token, key file and
   home.
   - **studio:** its key reaches core and is approved by the fingerprint it logs. @scene shares
-    OPENAI_API_KEY from `~/a/.env` with `share_secret`, through `mb-node mcp`; @editor saves it into
+    OPENAI_API_KEY from `~/a/.env` with `share_secret`, through `pointman-node mcp`; @editor saves it into
     `~/b` with `save_secret`. The file matches and is owner-only, and Python's vault opens the seal
     the Rust node made, from the same key file.
   - **Claims:** while studio takes the secret kinds, a Python-style `POST /api/requests/claim` for
@@ -551,7 +551,7 @@ from launch to its answer to `initialize`.
   asset over a real stream, then uploads the big one again. The script reads the asset back as a
   person, downloads both files and checks their bytes, and checks the second upload sent nothing.
 - `tests/sessions_live.rs`, against a **live herdr**, only ever in the node's own test session
-  `mb-node-test`. Each test stops that session's server first, so the node starts it, and stops it
+  `pointman-node-test`. Each test stops that session's server first, so the node starts it, and stops it
   at the end, also when a test fails. Panes run `/bin/sh` with a config of the test's own.
   - **With a stand-in for claude** (`tests/fixtures/standin_claude.rs`, compiled by the test into a
     file named `claude`, since herdr prompts only a process it recognises). It turns bracketed paste
@@ -574,7 +574,7 @@ from launch to its answer to `initialize`.
       log, and no launch file is left.
   - **Core waking agents** (`core_wakes_resident_agents_through_the_node`): commands from the mock
     core, the stand-in as `--claude-bin`, the board tokens and allowlist in the test's own files.
-    - With no allowlist, a wake is refused and its run failed with the reason. `mb-node allow` then
+    - With no allowlist, a wake is refused and its run failed with the reason. `pointman-node allow` then
       adds the root.
     - Refused, each with its reason and its run failed: a folder outside the root, a link out of
       it, client codex, `bypassPermissions`, `Bash(rm -rf /)`, a session id that isn't a UUID, a
@@ -598,7 +598,7 @@ from launch to its answer to `initialize`.
 cargo test --test sessions_live -- --ignored --nocapture --test-threads 1                 # the stand-in
 MB_NODE_REAL_CLAUDE=1 cargo test --test sessions_live real_claude -- --ignored --nocapture   # one real claude
 ```
-- `uv run python crates/mb-vault/scripts/compat.py` (from the repo root): Rust and Python open each
+- `uv run python crates/pointman-vault/scripts/compat.py` (from the repo root): Rust and Python open each
   other's seals in both formats, from the same key file, with the same fingerprint.
 
 ```sh
@@ -622,11 +622,11 @@ stream against 664 ms today). The Rust node itself hasn't been run against produ
 | Binary size (stripped, thin LTO, unwinding) | 5,770,032 bytes (5.5 MiB) with core's wakes; 5,587,088 with the vault and herdr's client; 5,088,528 before resident sessions; 2,657,120 before the vault |
 | Node memory (RSS), connected, before any call | 7.3 MB; 7.8 MB with the vault |
 | Node memory (RSS), idle, after about 430 calls, a cancel and a reconnect | 7.8 / 7.9 MB; 8.4 MB with the vault |
-| `mb-node mcp` memory (RSS), idle | 6.7 MB; 7.1 MB with the vault (a Python relay on `mb mcp`'s `LocalMCP`: 40.2 MB) |
+| `pointman-node mcp` memory (RSS), idle | 6.7 MB; 7.1 MB with the vault (a Python relay on `mb mcp`'s `LocalMCP`: 40.2 MB) |
 | Node connect: TCP, WebSocket upgrade, hello, welcome (node's log, `ws://` locally) | 2–5 ms |
-| `mb-node mcp` start-up, launch to `initialize` answered by core | median 4.56 / 4.37 ms, p90 5.58 / 4.85 (n=20; one cold first launch took 41 ms); 4.46 / 5.00 with the vault |
+| `pointman-node mcp` start-up, launch to `initialize` answered by core | median 4.56 / 4.37 ms, p90 5.58 / 4.85 (n=20; one cold first launch took 41 ms); 4.46 / 5.00 with the vault |
 | Same for a Python relay on `mb mcp`'s `LocalMCP` (no CLI import, no session lookup, so `mb mcp` itself is slower) | median 73.9 / 71.9 ms, p90 76.0 / 73.5 (n=10); the PRD measured 84 ms for `mb mcp` |
-| `tools/list` through the socket and stream (`mb-node bench`) | median 1.30 / 1.41 ms, p90 1.50 / 1.64 (n=200) |
+| `tools/list` through the socket and stream (`pointman-node bench`) | median 1.30 / 1.41 ms, p90 1.50 / 1.64 (n=200) |
 | `ping` through the socket and stream | median 0.55 / 0.59 ms, p90 0.61 / 0.68 (n=200) |
 | `tools/list` over HTTP as `mb mcp` sends it, keep-alive | median 1.00 / 1.01 ms, p90 1.11 / 1.25 (n=200) |
 | `tools/list` over HTTP, a new connection each (no TLS) | median 9.43 / 9.08 ms, p90 10.05 / 9.73 (n=200) |
@@ -649,11 +649,11 @@ client. That's what it costs in return for one connection that's always open.
 - **`machine`** is the config's `name` (else this computer's name), not the hostname, because
   that's the name the Python node gives its machine (`claim(machine=cfg.name)`, sessions, usage), so
   requests meant for a machine reach the Rust node on it. `--name` names the node; `--machine`
-  overrides. So `mb-node run --name studio-rs` on James's Mac is node `studio-rs` on machine `studio`.
+  overrides. So `pointman-node run --name studio-rs` on James's Mac is node `studio-rs` on machine `studio`.
 - **Ping interval** comes from `welcome.ping` (20 when absent); dead after three intervals of silence.
 - **Bodies** pass through the node untouched (`RawValue`), never parsed or re-encoded.
 - **The socket only carries `/mcp`**, as stream.md says. Other paths are for the node itself.
-- **`mb-node mcp` asks core first**, for `initialize` and `tools/list` too, so the session gets
+- **`pointman-node mcp` asks core first**, for `initialize` and `tools/list` too, so the session gets
   core's instructions and tools as they are now. It falls back to `mb mcp`'s cache only when core is
   away (see above). `ping` alone is answered locally.
 - **The session's identity** comes only from `MB_SESSION`. `mb mcp` also finds it from Claude
@@ -664,7 +664,7 @@ client. That's what it costs in return for one connection that's always open.
   10 minutes, 413 too big, 400 not a request line) with an `error` string, so `mb mcp` could use the
   socket too.
 - **`node_ping` takes `params.delay_ms`**, so cancel can be tested end to end.
-- **Update** is triggered through the socket (`mb-node update`), not SIGHUP: one way, scriptable,
+- **Update** is triggered through the socket (`pointman-node update`), not SIGHUP: one way, scriptable,
   and it answers whether core heard at once.
 - **The machine key** is sent once per run (and once more if `update` first adds a secret kind),
   retried until core answers; a 4xx stops it. A key file that can't be read stops `run` at start,
@@ -715,7 +715,7 @@ client. That's what it costs in return for one connection that's always open.
   extensions. Each moves onto the stream as calls to the endpoints it already uses, one kind at a
   time. All three vault request kinds are done. `use_secret` isn't a node job: `mb vault run` redeems
   its ticket from the CLI, which is still Python.
-- `mb-node mcp`: no session lookup from Claude Code's process (see above).
+- `pointman-node mcp`: no session lookup from Claude Code's process (see above).
 - Resident sessions: `resume_argv` for herdr 0.9.3's own resume after a herdr restart (installed:
   0.9.0); answering questions the node doesn't know yet.
 - Core's wakes: only `claude` (Codex and Gemini as `wake.py` runs them aren't ported). There's no

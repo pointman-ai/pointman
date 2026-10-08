@@ -104,7 +104,7 @@ POST /v1/workspaces/{ws}/terminals
   sessions) or `shell` (a PTY with the person's login shell in `folder`, home by default).
 - **`sealed_key`:** a fresh random 32-byte key, sealed to the machine's approved vault key in the
   vault's v1 format with secret id `0`. That's exactly how `/secrets add` seals a value, so the
-  associated data is `"0"`, and the node opens it with `mb_vault::unseal(sealed, key, 0)`. The key to
+  associated data is `"0"`, and the node opens it with `pointman_vault::unseal(sealed, key, 0)`. The key to
   seal to is `key` on `GET /v1/workspaces/{ws}/machines` (null until the machine is approved). Core
   only checks that it's base64 of 92 bytes (an ephemeral key, a nonce, the key and a tag). It can't
   open it.

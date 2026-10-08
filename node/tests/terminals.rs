@@ -41,11 +41,11 @@ impl App {
     }
 
     fn for_machine(machine_key: &Path, byte: u8, machine: &str, kind: &str) -> App {
-        let public = mb_vault::MachineKey::load(machine_key).unwrap().public_key();
+        let public = pointman_vault::MachineKey::load(machine_key).unwrap().public_key();
         let key = [byte; 32];
         App {
             cipher: ChaCha20Poly1305::new(Key::from_slice(&key)),
-            sealed: mb_vault::seal_terminal_key(&key, &public, machine, kind).unwrap(),
+            sealed: pointman_vault::seal_terminal_key(&key, &public, machine, kind).unwrap(),
             next: 0,
         }
     }

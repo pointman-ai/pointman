@@ -1,5 +1,5 @@
 [package]
-name = "mb-vault"
+name = "pointman-vault"
 version = "0.1.0"
 edition = "2021"
 description = "The Message Board vault, as the Rust node opens and seals secrets (docs/dev/arch-prd.md, the age vault)"

@@ -39,10 +39,10 @@ node/packaging/install-macos.sh --with-wakes --with-terminals
 - Log: `~/Library/Logs/message-board-node.log`. Check it: `pointman nodes` shows a `stream` node on
   this machine with the kinds it takes.
 - Terminals and agents' questions are this machine's call: `--with-terminals` writes `terminals =
-  ["session", "shell"]` and `questions = true` into the allowlist. `~/.local/bin/mb-node allow
+  ["session", "shell"]` and `questions = true` into the allowlist. `~/.local/bin/pointman-node allow
   --terminals off --questions off` (or `--terminals shell`, `session`) changes it at once, with no
   restart.
-- **Your devices (MB-269, once the apps sign):** on each machine, `~/.local/bin/mb-node allow --device
+- **Your devices (MB-269, once the apps sign):** on each machine, `~/.local/bin/pointman-node allow --device
   <fingerprint>` (or `pointman-node` on Linux) for each phone or Mac you'll use, its fingerprint from
   Settings › This device. From then on shells, typing and answers there need that device's
   signature.
@@ -75,6 +75,6 @@ Undo: set `resident: false`; the Python waker wakes it the old way again.
 
 ## 5. Sessions' tool calls through the node (optional)
 
-`board_mcp = "node"` in `~/.config/message-board/wake.toml` gives woken runs `mb-node mcp` (one open
+`board_mcp = "node"` in `~/.config/message-board/wake.toml` gives woken runs `pointman-node mcp` (one open
 connection for every session; a session's first tool answer in about 416 ms instead of 762 ms from
 Bali). It falls back to `mb mcp` whenever the node isn't running.

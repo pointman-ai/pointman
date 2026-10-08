@@ -301,7 +301,7 @@ def test_files_come_over_https_and_one_token_opens_at_most_eight_streams(core):
 
 
 
-def test_mb_nodes_shows_each_node_its_jobs_and_sessions(core):
+def test_pointman_nodes_shows_each_node_its_jobs_and_sessions(core):
     from messageboard.cli import node_lines
 
     c = core["c"]

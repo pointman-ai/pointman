@@ -87,12 +87,12 @@ def test_off_a_mac_its_asked_for_and_never_kept(monkeypatch):
 
 def test_token_keep_moves_agent_tomls_admin_token_into_the_keychain(security, tmp_path, monkeypatch, capsys):
     toml = tmp_path / "agent.toml"
-    toml.write_text('server = "https://core.example"\ntoken = "mb_node"\nroot = "~/x"\n'
+    toml.write_text('server = "https://core.example"\ntoken = "pointman_node"\nroot = "~/x"\n'
                     'admin_token = "mb_secret-1"\nprojects_token = "mbp_apply"\n')
     monkeypatch.setattr(config, "CONFIG_PATH", toml)
     cli.main(["token", "keep"])
     assert security.items[("ai.pointman.person", "https://core.example")][0] == "mb_secret-1"
-    assert toml.read_text() == 'server = "https://core.example"\ntoken = "mb_node"\nroot = "~/x"\nprojects_token = "mbp_apply"\n'
+    assert toml.read_text() == 'server = "https://core.example"\ntoken = "pointman_node"\nroot = "~/x"\nprojects_token = "mbp_apply"\n'
     assert "never Always Allow" in capsys.readouterr().out
     # with none in agent.toml it asks; forget takes it out
     monkeypatch.setattr("getpass.getpass", lambda prompt: "mb_secret-2")
@@ -104,7 +104,7 @@ def test_token_keep_moves_agent_tomls_admin_token_into_the_keychain(security, tm
 
 def test_pointman_projects_applies_with_agent_tomls_projects_token(tmp_path, monkeypatch):
     toml = tmp_path / "agent.toml"
-    toml.write_text('server = "https://core.example"\ntoken = "mb_node"\nroot = "~/x"\nprojects_token = "mbp_apply"\n')
+    toml.write_text('server = "https://core.example"\ntoken = "pointman_node"\nroot = "~/x"\nprojects_token = "mbp_apply"\n')
     monkeypatch.setattr(config, "CONFIG_PATH", toml)
     monkeypatch.delenv("POINTMAN_TOKEN", raising=False)
     monkeypatch.delenv("MB_TOKEN", raising=False)

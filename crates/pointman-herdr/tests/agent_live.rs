@@ -1,4 +1,4 @@
-//! **Starts a real agent CLI** (Claude Code, Codex, ...) in the isolated `mb-herdr-test` session:
+//! **Starts a real agent CLI** (Claude Code, Codex, ...) in the isolated `pointman-herdr-test` session:
 //! `agent.start` → `agent.wait` → `agent.prompt` (with its wait) → `agent.read` → `agent.explain`.
 //! Not run by `cargo test`, and not by `--ignored` alone either: it also needs the agent kind, so
 //! it only runs when someone means it, under supervision.
@@ -17,13 +17,13 @@ mod common;
 use std::time::Duration;
 
 use common::live::TestServer;
-use mb_herdr::*;
+use pointman_herdr::*;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "starts an agent CLI; needs MB_HERDR_AGENT_KIND and supervision"]
 async fn agent_start_prompt_and_wait_in_the_test_session() {
     let Ok(kind) = std::env::var("MB_HERDR_AGENT_KIND") else {
-        eprintln!("skipped: set MB_HERDR_AGENT_KIND (claude, codex, ...) to start an agent CLI in mb-herdr-test");
+        eprintln!("skipped: set MB_HERDR_AGENT_KIND (claude, codex, ...) to start an agent CLI in pointman-herdr-test");
         return;
     };
     let args: Vec<String> =
@@ -33,11 +33,11 @@ async fn agent_start_prompt_and_wait_in_the_test_session() {
 
     let server = TestServer::start().await;
     let herdr = server.client.clone();
-    let dir = std::env::temp_dir().join(format!("mb-herdr-agent-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pointman-herdr-agent-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let ws = herdr
         .workspace_create(&WorkspaceCreate {
-            label: Some("mb-herdr-agent".into()),
+            label: Some("pointman-herdr-agent".into()),
             cwd: Some(dir.canonicalize().unwrap().to_string_lossy().into_owned()),
             ..Default::default()
         })

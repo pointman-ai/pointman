@@ -8,7 +8,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 use common::{params, recorded, schema, Mock, Reply};
-use mb_herdr::*;
+use pointman_herdr::*;
 use serde_json::{json, Value};
 
 /// Run `f` against a stand-in that answers with the recorded exchange `name`; return what `f`

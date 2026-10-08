@@ -1,4 +1,4 @@
-//! For the live tests: the isolated `mb-herdr-test` session, never anyone else's.
+//! For the live tests: the isolated `pointman-herdr-test` session, never anyone else's.
 //!
 //! The server is started (unless it's already running) with a clean environment and a config of
 //! its own (`/bin/sh` panes, no update checks, no agent resume), and stopped when the test ends,
@@ -9,10 +9,10 @@ use std::path::PathBuf;
 use std::process::{Child, Stdio};
 use std::time::Duration;
 
-use mb_herdr::{server, Client, ClientOptions, SocketTarget};
+use pointman_herdr::{server, Client, ClientOptions, SocketTarget};
 
 /// The only session the live tests touch.
-pub const SESSION: &str = "mb-herdr-test";
+pub const SESSION: &str = "pointman-herdr-test";
 
 const CONFIG: &str = r#"onboarding = false
 
@@ -72,9 +72,9 @@ impl TestServer {
             return TestServer { client, started_here: false, child: None, socket };
         }
         let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
-        let config = dir.join("mb-herdr-test-config.toml");
+        let config = dir.join("pointman-herdr-test-config.toml");
         std::fs::write(&config, CONFIG).unwrap();
-        let log = std::fs::File::create(dir.join("mb-herdr-test-server.out")).unwrap();
+        let log = std::fs::File::create(dir.join("pointman-herdr-test-server.out")).unwrap();
         let mut cmd = server::headless_command(&herdr_bin(), SESSION, Some(&config)).unwrap();
         cmd.current_dir(&dir).stdin(Stdio::null()).stdout(log.try_clone().unwrap()).stderr(log);
         let child = cmd.spawn().expect("starting herdr (set MB_HERDR_BIN if it isn't at ~/.local/bin/herdr)");
@@ -90,7 +90,7 @@ impl Drop for TestServer {
         // Synchronous, so it works while unwinding from a failed assertion.
         if let Ok(mut s) = std::os::unix::net::UnixStream::connect(&self.socket) {
             let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
-            let _ = s.write_all(b"{\"id\":\"mb-herdr-test-stop\",\"method\":\"server.stop\",\"params\":{}}\n");
+            let _ = s.write_all(b"{\"id\":\"pointman-herdr-test-stop\",\"method\":\"server.stop\",\"params\":{}}\n");
             let mut line = String::new();
             let _ = BufReader::new(&s).read_line(&mut line);
             eprintln!("stopped the {SESSION} server: {}", line.trim());
@@ -110,9 +110,9 @@ impl Drop for TestServer {
 
 /// Wait for an event (or notice) that `pick` accepts, up to `within`.
 pub async fn wait_for<T>(
-    watch: &mut mb_herdr::Watch,
+    watch: &mut pointman_herdr::Watch,
     within: Duration,
-    mut pick: impl FnMut(&mb_herdr::Notice) -> Option<T>,
+    mut pick: impl FnMut(&pointman_herdr::Notice) -> Option<T>,
 ) -> T {
     let deadline = tokio::time::Instant::now() + within;
     loop {

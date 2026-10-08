@@ -1,10 +1,10 @@
-"""mb-node end to end against a real local core (scripts/local_core.py), and the numbers for its README.
+"""pointman-node end to end against a real local core (scripts/local_core.py), and the numbers for its README.
 
-Starts a throwaway core with the stream on, then `mb-node run` against it, and checks: the node
+Starts a throwaway core with the stream on, then `pointman-node run` against it, and checks: the node
 connects and is listed in /api/nodes; a node_ping job queued by a person is done by the node; a
-session's MCP calls go through `mb-node mcp` -> socket -> stream -> core's /mcp and back; after a
-core restart the node reconnects by itself. Then measures: latency through the socket (`mb-node
-bench`), the same calls over plain HTTP as today's `mb mcp` makes them, `mb-node mcp` start-up (launch
+session's MCP calls go through `pointman-node mcp` -> socket -> stream -> core's /mcp and back; after a
+core restart the node reconnects by itself. Then measures: latency through the socket (`pointman-node
+bench`), the same calls over plain HTTP as today's `mb mcp` makes them, `pointman-node mcp` start-up (launch
 to initialize answered) beside a Python relay built on mb mcp's own LocalMCP, and the node's
 memory. Never touches the production core or any real token.
 
@@ -92,7 +92,7 @@ class Core:
 
 
 class Relay:
-    """`mb-node mcp` (or any stdio MCP server command), driven as Claude Code drives it."""
+    """`pointman-node mcp` (or any stdio MCP server command), driven as Claude Code drives it."""
 
     def __init__(self, cmd: list[str], env: dict, stderr=None):
         self.t0 = time.perf_counter()
@@ -157,7 +157,7 @@ def main() -> None:
         node_log = scratch / "node.log"
         t = time.perf_counter()
         node = subprocess.Popen([str(binary), "run", "--server", url, "--token-file", info["node_token_file"],
-                                 "--name", "localnode", "--socket", str(sock), "--herdr-session", "mb-node-e2e-off"],
+                                 "--name", "localnode", "--socket", str(sock), "--herdr-session", "pointman-node-e2e-off"],
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(node_log, "w"))
 
         # 1. connected, and core lists it
@@ -214,7 +214,7 @@ def main() -> None:
         assert node_log.read_text().count("connected to core") == 1, "updates must not reconnect"
         print(f"ok  update: {out!r}; /api/nodes showed [node_ping, rescan], then [node_ping], same connection")
 
-        # 3. a session's MCP calls through `mb-node mcp`
+        # 3. a session's MCP calls through `pointman-node mcp`
         env = {k: v for k, v in os.environ.items() if not k.startswith(("MB_", "CLAUDE"))}
         env.update({"MB_TOKEN": session_token, "MB_MACHINE": "localnode",
                     "MB_CACHE": str(scratch / "cache")})   # never the real cache mb mcp shares
@@ -235,7 +235,7 @@ def main() -> None:
         print(f"ok  mcp relay: initialize ({init['result']['protocolVersion']}), tools/list ({len(names)} tools), "
               f"whoami -> {text[:120]}")
 
-        # 4. latency through the socket (mb-node bench), against plain HTTP as `mb mcp` sends it today
+        # 4. latency through the socket (pointman-node bench), against plain HTTP as `mb mcp` sends it today
         def bench(method: str) -> dict:
             out = subprocess.run([str(binary), "bench", "--socket", str(sock), "--n", str(a.n), "--method", method],
                                  capture_output=True, text=True, env=env, check=True).stdout
@@ -273,7 +273,7 @@ def main() -> None:
 
         # 5. start-up: launch to initialize answered
         results["mcp_startup_ms"] = stats(startup_times([str(binary), "mcp", "--socket", str(sock)], env, a.launches))
-        print("    mb-node mcp start-up:", results["mcp_startup_ms"])
+        print("    pointman-node mcp start-up:", results["mcp_startup_ms"])
         py_env = {**env, "MBL_URL": url, "MBL_TOKEN": session_token, "MBL_NODE": tok("node_token_file"),
                   "PYTHONDONTWRITEBYTECODE": "1"}
         py_relay = [sys.executable, "-c",

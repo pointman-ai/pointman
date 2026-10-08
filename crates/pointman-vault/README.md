@@ -1,4 +1,4 @@
-# mb-vault
+# pointman-vault
 
 The Pointman vault for the Rust node: the same sealed formats and files as today's Python node
 (`src/messageboard/agent/vault.py`), so a secret sealed by either opens with the other.
@@ -17,6 +17,6 @@ The Pointman vault for the Rust node: the same sealed formats and files as today
 
 - `cargo test`: both formats, the id check, another machine's key, `.env` merging, owner-only files,
   paths under home.
-- `uv run python crates/mb-vault/scripts/compat.py` (from the repo root): Rust seals and Python opens,
+- `uv run python crates/pointman-vault/scripts/compat.py` (from the repo root): Rust seals and Python opens,
   Python seals and Rust opens, in both formats; the same key file and fingerprint in both.
 - `cargo clippy --all-targets -- -D warnings`.

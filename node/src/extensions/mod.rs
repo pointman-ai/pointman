@@ -1038,7 +1038,7 @@ impl Extensions {
                 continue;
             };
             let sealed =
-                mb_vault::seal(value.as_bytes(), k, number, false).map_err(|e| format!("sealing it for {m}: {e}"))?;
+                pointman_vault::seal(value.as_bytes(), k, number, false).map_err(|e| format!("sealing it for {m}: {e}"))?;
             seals.push(json!({"machine": m, "sealed": sealed}));
         }
         if seals.is_empty() {
@@ -1076,7 +1076,7 @@ impl Extensions {
             .and_then(Value::as_i64)
             .ok_or_else(|| format!("core didn't say which version of {name} its seal is for"))?;
         let sealed = got.get("sealed").and_then(Value::as_str).ok_or_else(|| format!("core gave no seal of {name}"))?;
-        let bytes = mb_vault::unseal(sealed, &key, secret).map_err(|e| format!("couldn't open {name}: {e}"))?;
+        let bytes = pointman_vault::unseal(sealed, &key, secret).map_err(|e| format!("couldn't open {name}: {e}"))?;
         String::from_utf8(bytes).map_err(|_| format!("{name} isn't text"))
     }
 }

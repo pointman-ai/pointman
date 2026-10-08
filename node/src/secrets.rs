@@ -1,11 +1,11 @@
 //! The vault's jobs (`secret_read`, `secret_save`, `secret_reseal`): share a file or some `.env`
 //! variables, save one where a session asks, reseal one for machines that may now have it. The work
-//! is mb-vault's (`crates/mb-vault`, the same formats and files as the Python node's); this plugs it
+//! is pointman-vault's (`crates/pointman-vault`, the same formats and files as the Python node's); this plugs it
 //! into the stream and runs it where blocking is fine.
 //!
 //! This machine's key is the Python node's own file (`<state>/secret.key`), so both open the same
 //! seals. Its public half goes to core once (`PUT /v1/node/agent/machine-key`), and a person approves it
-//! by its fingerprint. Nothing here logs or reports a value: mb-vault's messages and errors never
+//! by its fingerprint. Nothing here logs or reports a value: pointman-vault's messages and errors never
 //! hold one, and the key itself is never logged.
 
 use std::collections::BTreeMap;
@@ -15,8 +15,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use mb_vault::jobs::{self, Done};
-use mb_vault::MachineKey;
+use pointman_vault::jobs::{self, Done};
+use pointman_vault::MachineKey;
 use serde_json::{json, value::to_raw_value, Map, Value};
 use tracing::{info, warn};
 
@@ -84,9 +84,9 @@ impl Vault {
                 }
             };
             let public = key.public_key();
-            let fp = mb_vault::fingerprint(&public).unwrap_or_else(|_| "?".into());
+            let fp = pointman_vault::fingerprint(&public).unwrap_or_else(|_| "?".into());
             info!("secrets: this machine's key {fp} (from {})", vault.key_file.display());
-            let body = json!({"machine": vault.machine, "public_key": public, "opens": mb_vault::opens()});
+            let body = json!({"machine": vault.machine, "public_key": public, "opens": pointman_vault::opens()});
             let body = to_raw_value(&body).expect("always encodes");
             for attempt in 0u32..40 {
                 if attempt > 0 {
@@ -146,7 +146,7 @@ impl Vault {
     }
 }
 
-/// mb-vault's one way to reach core: a call on the stream.
+/// pointman-vault's one way to reach core: a call on the stream.
 struct StreamCore(Arc<Stream>);
 
 impl jobs::Core for StreamCore {
@@ -193,7 +193,7 @@ mod tests {
     fn the_key_is_made_once_owner_only_and_kept() {
         use std::os::unix::fs::PermissionsExt;
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("mb-node-vault-{}-{nanos}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pointman-node-vault-{}-{nanos}", std::process::id()));
         std::fs::remove_dir_all(&dir).ok();
         let file = dir.join("state/secret.key");
         let v = Vault::new(file.clone(), "studio".into(), dir.clone());

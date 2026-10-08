@@ -67,7 +67,7 @@ pub fn short_hostname() -> Option<String> {
     (!short.is_empty()).then(|| short.to_string())
 }
 
-/// The flags `mb-node run` takes that say where core is.
+/// The flags `pointman-node run` takes that say where core is.
 #[derive(Debug, Default, Clone)]
 pub struct Overrides {
     pub config: Option<PathBuf>,
@@ -180,7 +180,7 @@ mod tests {
 
     #[test]
     fn flags_replace_the_file_without_reading_it() {
-        let dir = std::env::temp_dir().join(format!("mb-node-cfg-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pointman-node-cfg-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let tf = dir.join("token");
         std::fs::write(&tf, "  abc\n").unwrap();

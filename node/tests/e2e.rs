@@ -452,7 +452,7 @@ async fn a_refused_token_or_protocol_is_retried_with_backoff() {
     assert!(node.log_text().contains("core refused hello: core speaks protocol [2]"));
 }
 
-/// `mb-node mcp` relays a session's JSON-RPC to the node and back.
+/// `pointman-node mcp` relays a session's JSON-RPC to the node and back.
 #[tokio::test]
 async fn mcp_relay_end_to_end() {
     let dir = Scratch::new("mcp");

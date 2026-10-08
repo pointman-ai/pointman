@@ -226,7 +226,7 @@ def test_a_resident_session_keeps_its_behaviours_in_its_system_prompt(world, mon
     http, james, waker, tmp = world["http"], world["james"], world["waker"], world["tmp"]
     node = FakeNode()
     monkeypatch.setattr(wake, "NODE_SOCKET", node.path)
-    monkeypatch.setattr(wake, "node_command", lambda: "/usr/local/bin/mb-node")
+    monkeypatch.setattr(wake, "node_command", lambda: "/usr/local/bin/pointman-node")
     monkeypatch.setattr(wake, "MCP_DIR", tmp / "mcp")
     monkeypatch.setattr(wake, "_read_claude_json", lambda path=None: BOARD)
     ext = tmp / "ext"

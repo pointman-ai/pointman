@@ -445,7 +445,7 @@ waker: a mention answered in 4.6 s, a reply into the open session in 5.1 s. Not 
 ## 3. Sessions that persist (what we take from herdr)
 
 **Built (3 October; docs/dev/sessions.md):** an agent marked `resident = true` lives in an interactive
-Claude Code session the Rust node keeps in herdr (`crates/mb-herdr`; a herdr session of the node's own,
+Claude Code session the Rust node keeps in herdr (`crates/pointman-herdr`; a herdr session of the node's own,
 `board`: one workspace per agent, one tab per thread). The Python waker still decides who wakes (step 2
 moves that to core) and asks the node to start the session, or points new posts out to the open one in
 a typed line. Checked end to end with a real session: woken and replied in about 5 s; a second post
@@ -574,9 +574,9 @@ machine, so the Rust node takes jobs over from the Python one a kind at a time. 
 both kinds of node for the apps. Apps are on it too (shipwright, 39262bc): their own calls, and the
 board's events from a cursor.
 
-**The Rust node** (`node/`, `mb-node`; built 3 October) runs on this Mac against production beside the
-Python node: 5.6 MB, about 15 MB of memory. It takes the vault's jobs here (`crates/mb-vault`, the same
-formats and key as the Python node's), and sessions reach core through its socket (`mb-node mcp`,
+**The Rust node** (`node/`, `pointman-node`; built 3 October) runs on this Mac against production beside the
+Python node: 5.6 MB, about 15 MB of memory. It takes the vault's jobs here (`crates/pointman-vault`, the same
+formats and key as the Python node's), and sessions reach core through its socket (`pointman-node mcp`,
 4.5 ms to start against 73 ms for `mb mcp`). Measured from Bali (docs/dev/stream.md): a session's first
 tool answer in 416 ms against 762 ms; later calls are at the network floor either way (about 210 ms,
 of which the round trip to Nuremberg is 205).

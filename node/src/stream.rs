@@ -391,7 +391,7 @@ impl Stream {
         let auth = HeaderValue::from_str(&format!("Bearer {}", link.token)).map_err(|_| anyhow!("bad token"))?;
         req.headers_mut().insert("authorization", auth);
         req.headers_mut()
-            .insert("user-agent", HeaderValue::from_static(concat!("mb-node/", env!("CARGO_PKG_VERSION"))));
+            .insert("user-agent", HeaderValue::from_static(concat!("pointman-node/", env!("CARGO_PKG_VERSION"))));
         let connector = link.tls.clone().map(tokio_tungstenite::Connector::Rustls);
         let (ws, _) = match timeout(
             CONNECT_TIMEOUT,

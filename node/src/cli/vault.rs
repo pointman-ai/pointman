@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{anyhow, bail, Result};
-use mb_vault::MachineKey;
+use pointman_vault::MachineKey;
 use serde_json::json;
 
 use super::api::Core;
@@ -36,14 +36,14 @@ pub fn run(
     let key = MachineKey::load(key_file).map_err(|e| anyhow!("{e}"))?;
     let sealed = got["sealed"].as_str().unwrap_or_default();
     let payload =
-        mb_vault::unseal(sealed, &key, got["secret_id"].as_i64().unwrap_or_default()).map_err(|e| anyhow!("{e}"))?;
+        pointman_vault::unseal(sealed, &key, got["secret_id"].as_i64().unwrap_or_default()).map_err(|e| anyhow!("{e}"))?;
     let mut cmd = Command::new(program);
     cmd.args(&command[1..]);
     let mut folder = None;
-    if let Ok(vars) = mb_vault::environment(&payload) {
+    if let Ok(vars) = pointman_vault::environment(&payload) {
         cmd.envs(vars);
     } else {
-        let (file_name, data) = mb_vault::file_bytes(&payload).map_err(|e| anyhow!("{e}"))?;
+        let (file_name, data) = pointman_vault::file_bytes(&payload).map_err(|e| anyhow!("{e}"))?;
         let dir = private_dir()?;
         let target = dir.join(file_name);
         folder = Some(dir);

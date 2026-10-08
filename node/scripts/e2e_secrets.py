@@ -1,12 +1,12 @@
-"""mb-node's vault jobs end to end against a real local core (scripts/local_core.py): secrets move
+"""pointman-node's vault jobs end to end against a real local core (scripts/local_core.py): secrets move
 between sessions through Rust nodes, and no value shows anywhere.
 
 Set up as tests/test_secrets.py's `board` fixture does: a thread where @james mentions @scene and
 @editor, their sessions registered as runs (S0, S1), and two machines, each a Rust node with its own
 token, key file and home folder:
 
-- studio (`mb-node run --machine studio`, secret kinds): its key goes to core, James approves it by
-  its fingerprint. @scene shares OPENAI_API_KEY from ~/a/.env with share_secret, through `mb-node mcp`;
+- studio (`pointman-node run --machine studio`, secret kinds): its key goes to core, James approves it by
+  its fingerprint. @scene shares OPENAI_API_KEY from ~/a/.env with share_secret, through `pointman-node mcp`;
   @editor saves it into ~/b with save_secret. The file matches; it's owner-only; Python's vault opens
   the seal the Rust node made.
 - While studio takes the secret kinds, a Python-style `POST /api/requests/claim` for studio gets none
@@ -63,7 +63,7 @@ class Node:
         self.proc = subprocess.Popen(
             [str(binary), "run", "--server", url, "--token-file", token_file, "--name", name, "--machine", machine,
              "--kinds", ALL_KINDS, "--socket", str(self.sock), "--key-file", str(self.key_file),
-             "--herdr-session", "mb-node-e2e-off"],
+             "--herdr-session", "pointman-node-e2e-off"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(self.log, "w"), env=env)
 
     def fingerprint(self) -> str:
@@ -85,7 +85,7 @@ class Node:
 
 
 class Session:
-    """A Claude Code session's MCP server: `mb-node mcp` on a node's socket, as that session."""
+    """A Claude Code session's MCP server: `pointman-node mcp` on a node's socket, as that session."""
 
     ids = itertools.count(100)
 
@@ -166,7 +166,7 @@ def main() -> None:
                                thread_id=tid, text="For the TTS test", wait_seconds=15)
         said.append(text)
         assert not err and text.startswith("Shared secret 1 (OPENAI_API_KEY)"), text
-        print(f"ok  @scene share_secret through mb-node mcp: {text.splitlines()[0]!r}")
+        print(f"ok  @scene share_secret through pointman-node mcp: {text.splitlines()[0]!r}")
         text, err = editor.tool("save_secret", secret_id=1, path="~/b", wait_seconds=15)
         said.append(text)
         assert not err and text.startswith(f"Saved to {studio.home / 'b' / '.env'} (owner-only): added OPENAI_API_KEY"), text

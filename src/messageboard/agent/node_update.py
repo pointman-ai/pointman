@@ -88,7 +88,7 @@ def install(client, *, run=subprocess.run, uv: str | None = None, receipt_path: 
     if not uv:
         raise UpdateError("uv isn't installed here, and the node is installed with it")
     withs, extras = receipt(receipt_path)
-    with tempfile.TemporaryDirectory(prefix="mb-node-update-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="pointman-node-update-") as tmp:
         wheel, commit = fetch(client, Path(tmp))
         spec = f"message-board[{','.join(extras)}] @ {wheel.as_uri()}" if extras else str(wheel)
         argv = [uv, "tool", "install", "--force", "--python", f"{sys.version_info[0]}.{sys.version_info[1]}",

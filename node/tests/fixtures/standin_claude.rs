@@ -39,7 +39,7 @@ fn report(state: &str) {
     let Ok(mut s) = UnixStream::connect(sock) else { return };
     let _ = s.set_read_timeout(Some(Duration::from_secs(1)));
     let line = format!(
-        "{{\"id\":\"standin\",\"method\":\"pane.report_agent\",\"params\":{{\"pane_id\":{},\"source\":\"custom:mb-node-test\",\"agent\":\"claude\",\"state\":{}}}}}\n",
+        "{{\"id\":\"standin\",\"method\":\"pane.report_agent\",\"params\":{{\"pane_id\":{},\"source\":\"custom:pointman-node-test\",\"agent\":\"claude\",\"state\":{}}}}}\n",
         json_str(&pane),
         json_str(state)
     );

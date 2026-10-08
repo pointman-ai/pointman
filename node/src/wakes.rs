@@ -52,7 +52,7 @@ pub const CLIENTS: [&str; 1] = ["claude"];
 pub const GRACE_SECS: f64 = 30.0;
 
 /// The PATH a session gets (herdr's panes start with a bare one): `~/.local/bin` for `mb` and
-/// `mb-node`, and the usual places, Homebrew's included.
+/// `pointman-node`, and the usual places, Homebrew's included.
 pub fn session_path() -> String {
     format!(
         "{}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
@@ -196,7 +196,7 @@ impl Allow {
     pub fn check_client(&self, client: &str) -> Result<(), String> {
         if self.clients.is_empty() {
             return Err(format!(
-                "this node allows no clients: add clients = [\"claude\"] to {} (or mb-node allow)",
+                "this node allows no clients: add clients = [\"claude\"] to {} (or pointman-node allow)",
                 self.file.display()
             ));
         }
@@ -214,7 +214,7 @@ impl Allow {
         let roots = self.roots();
         if roots.is_empty() {
             return Err(format!(
-                "this node allows no folders: add one with `mb-node allow --folder <path>` ({})",
+                "this node allows no folders: add one with `pointman-node allow --folder <path>` ({})",
                 self.file.display()
             ));
         }
@@ -572,7 +572,7 @@ pub fn granted_rule_ok(rule: &str) -> bool {
     }
     if tool == "Bash" {
         let first = arg.split_whitespace().next().unwrap_or("").trim_end_matches([':', '*']);
-        if ["pointman", "pm", "mb", "pointman-node", "mb-node", "sudo", "su", "doas"].contains(&first) {
+        if ["pointman", "pm", "mb", "pointman-node", "pointman-node", "sudo", "su", "doas"].contains(&first) {
             return false;
         }
     }
@@ -589,7 +589,7 @@ pub struct Board {
 }
 
 /// The token in a `message-board` server entry (sessions.py's `board_of`): the remote /mcp's
-/// Authorization header, or `mb mcp`'s / `mb-node mcp`'s environment.
+/// Authorization header, or `mb mcp`'s / `pointman-node mcp`'s environment.
 pub fn token_of(server: &Value) -> Option<String> {
     let auth = server.pointer("/headers/Authorization").and_then(Value::as_str).unwrap_or("");
     if auth.len() > 7 && auth[..7].eq_ignore_ascii_case("bearer ") {
@@ -632,7 +632,7 @@ impl Board {
     }
 }
 
-/// This node's relay, as a session's board: `mb-node mcp --socket <this node's socket>`.
+/// This node's relay, as a session's board: `pointman-node mcp --socket <this node's socket>`.
 pub struct Relay {
     pub exe: PathBuf,
     pub socket: PathBuf,
@@ -1526,7 +1526,7 @@ mod tests {
     }
 
     fn scratch(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("mb-node-wakes-{tag}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("pointman-node-wakes-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d.canonicalize().unwrap()
@@ -1681,7 +1681,7 @@ mod tests {
 
         std::fs::write(folder.join(".mcp.json"), r#"{"mcpServers": {"proj": {"command": "p"}}}"#).unwrap();
         let w = parse_wake(&wake_params()).unwrap();
-        let relay = Relay { exe: "/bin/mb-node".into(), socket: "/s/node.sock".into(), machine: "studio".into() };
+        let relay = Relay { exe: "/bin/pointman-node".into(), socket: "/s/node.sock".into(), machine: "studio".into() };
         let (cfg, strict) = mcp_config(&w, "file-token", &relay, dot_mcp(&folder), local);
         assert!(strict);
         let servers = cfg["mcpServers"].as_object().unwrap();
@@ -1690,7 +1690,7 @@ mod tests {
         assert_eq!(names, ["local-one", "pointman", "proj"]); // the project's own board entry gives way
         assert_eq!(
             servers["pointman"],
-            json!({"type": "stdio", "command": "/bin/mb-node", "args": ["mcp", "--socket", "/s/node.sock"],
+            json!({"type": "stdio", "command": "/bin/pointman-node", "args": ["mcp", "--socket", "/s/node.sock"],
                    "env": {"MB_TOKEN": "file-token", "MB_SESSION": w.session_id, "MB_MACHINE": "studio"}})
         );
         let mut all = w.clone();

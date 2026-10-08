@@ -1,5 +1,5 @@
 //! Resident sessions over the node's socket, against a live herdr (docs/dev/sessions.md). Only
-//! ever in the node's own test session, `mb-node-test`: it's stopped first, so the node starts it
+//! ever in the node's own test session, `pointman-node-test`: it's stopped first, so the node starts it
 //! headless, and stopped at the end, also when a test fails. Ignored by default (they start a
 //! herdr server):
 //!
@@ -20,12 +20,12 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use mb_herdr::{Client, PaneRead, ReadSource, SocketTarget};
+use pointman_herdr::{Client, PaneRead, ReadSource, SocketTarget};
 use mock::{Mock, Node, Opts, Scratch, TOKEN};
 use serde_json::{json, Value};
 
 /// The CLI rules the node adds to every session's --allowedTools (wakes::cli_tools, as it builds them).
-fn mb_node_cli_tools() -> String {
+fn pointman_node_cli_tools() -> String {
     let commands = [
         "post",
         "push",
@@ -46,7 +46,7 @@ fn mb_node_cli_tools() -> String {
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
-const SESSION: &str = "mb-node-test";
+const SESSION: &str = "pointman-node-test";
 
 const CONFIG: &str = r#"onboarding = false
 
@@ -101,7 +101,7 @@ fn stop_test_server() {
     let path = test_socket();
     if let Ok(mut s) = std::os::unix::net::UnixStream::connect(&path) {
         let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
-        let _ = s.write_all(b"{\"id\":\"mb-node-test-stop\",\"method\":\"server.stop\",\"params\":{}}\n");
+        let _ = s.write_all(b"{\"id\":\"pointman-node-test-stop\",\"method\":\"server.stop\",\"params\":{}}\n");
         let mut line = String::new();
         let _ = StdBufReader::new(&s).read_line(&mut line);
         for _ in 0..50 {
@@ -172,7 +172,7 @@ async fn screen_shows(herdr: &Client, pane: &str, what: &str) -> String {
 }
 
 #[tokio::test]
-#[ignore = "starts the mb-node-test herdr session; run with --ignored"]
+#[ignore = "starts the pointman-node-test herdr session; run with --ignored"]
 async fn resident_sessions_with_a_stand_in() {
     let Some(bin) = herdr_bin() else {
         eprintln!("skipped: no herdr (set MB_HERDR_BIN)");
@@ -360,7 +360,7 @@ async fn resident_sessions_with_a_stand_in() {
 #[ignore = "starts a real claude; needs MB_NODE_REAL_CLAUDE=1 and someone watching"]
 async fn real_claude_starts_answers_twice_and_stops() {
     if std::env::var("MB_NODE_REAL_CLAUDE").as_deref() != Ok("1") {
-        eprintln!("skipped: set MB_NODE_REAL_CLAUDE=1 to start a real claude in mb-node-test");
+        eprintln!("skipped: set MB_NODE_REAL_CLAUDE=1 to start a real claude in pointman-node-test");
         return;
     }
     let Some(bin) = herdr_bin() else { panic!("no herdr") };
@@ -444,7 +444,7 @@ async fn real_claude_starts_answers_twice_and_stops() {
     let log = node.log_text();
     assert!(!log.contains("reply with the word"), "a prompt in the log:\n{log}");
     // the node's own session lines only (its debug log also has every herdr call)
-    let ours: Vec<&str> = log.lines().filter(|l| l.contains("mb_node::sessions")).collect();
+    let ours: Vec<&str> = log.lines().filter(|l| l.contains("pointman_node::sessions")).collect();
     println!("node log (sessions):\n{}", ours.join("\n"));
     let _ = std::fs::remove_dir_all(&folder);
 }
@@ -460,7 +460,7 @@ async fn patched(core: &mut Mock, path: &str) -> Value {
 /// through the stream, checked against the node's allowlist, argv built by the node, runs and
 /// sessions reported. The stand-in plays claude (`--claude-bin`).
 #[tokio::test]
-#[ignore = "starts the mb-node-test herdr session; run with --ignored"]
+#[ignore = "starts the pointman-node-test herdr session; run with --ignored"]
 async fn core_wakes_resident_agents_through_the_node() {
     let Some(bin) = herdr_bin() else {
         eprintln!("skipped: no herdr (set MB_HERDR_BIN)");
@@ -544,7 +544,7 @@ async fn core_wakes_resident_agents_through_the_node() {
     let run = patched(&mut core, "/v1/node/runs/100").await;
     assert_eq!((run["status"].clone(), run["error"].clone()), (json!("failed"), r["message"].clone()));
 
-    // 2. mb-node allow adds the root
+    // 2. pointman-node allow adds the root
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
         .args(["allow", "--folder", &s(&root), "--allow-file", &af])
         .output()
@@ -640,7 +640,7 @@ async fn core_wakes_resident_agents_through_the_node() {
             "auto".into(),
             "--name".into(),
             "board @scout thread 42".into(),
-            format!("--allowedTools=mcp__message-board,{}", mb_node_cli_tools()),
+            format!("--allowedTools=mcp__message-board,{}", pointman_node_cli_tools()),
             "--strict-mcp-config".into(),
             "--mcp-config".into(),
             mcp_file.clone(),

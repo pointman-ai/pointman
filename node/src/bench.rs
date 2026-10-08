@@ -1,5 +1,5 @@
-//! `mb-node bench`: how long a request through the node takes, one after another, so it can be
-//! put beside today's `mb mcp`. With `--startup`, how long `mb-node mcp` takes from launch to
+//! `pointman-node bench`: how long a request through the node takes, one after another, so it can be
+//! put beside today's `mb mcp`. With `--startup`, how long `pointman-node mcp` takes from launch to
 //! answering `initialize` instead.
 
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ use crate::relay::base_headers;
 fn params(method: &str) -> Value {
     if method == "initialize" {
         json!({"protocolVersion": "2025-06-18", "capabilities": {},
-               "clientInfo": {"name": "mb-node-bench", "version": env!("CARGO_PKG_VERSION")}})
+               "clientInfo": {"name": "pointman-node-bench", "version": env!("CARGO_PKG_VERSION")}})
     } else {
         json!({})
     }
@@ -54,7 +54,7 @@ async fn through_socket(socket: &Path, n: usize, method: &str) -> Result<Vec<Dur
     Ok(times)
 }
 
-/// N launches of `mb-node mcp`, each timed from launch to its answer to `initialize`.
+/// N launches of `pointman-node mcp`, each timed from launch to its answer to `initialize`.
 async fn startup(socket: &Path, n: usize) -> Result<Vec<Duration>> {
     let exe = std::env::current_exe()?;
     let init =
@@ -74,7 +74,7 @@ async fn startup(socket: &Path, n: usize) -> Result<Vec<Duration>> {
         let mut stdin = child.stdin.take().expect("piped");
         stdin.write_all(init.as_bytes()).await?;
         let mut out = BufReader::new(child.stdout.take().expect("piped")).lines();
-        let Some(answer) = out.next_line().await? else { bail!("mb-node mcp said nothing") };
+        let Some(answer) = out.next_line().await? else { bail!("pointman-node mcp said nothing") };
         let took = t.elapsed();
         let v: Value = serde_json::from_str(&answer)?;
         if v.get("result").is_none() {
@@ -108,7 +108,7 @@ pub async fn run(socket: PathBuf, n: usize, method: String, launch: bool) -> Res
         bail!("--n must be at least 1");
     }
     let (what, mut times) = if launch {
-        ("mb-node mcp: launch to initialize answered".to_string(), startup(&socket, n).await?)
+        ("pointman-node mcp: launch to initialize answered".to_string(), startup(&socket, n).await?)
     } else {
         (format!("{method} through {}", socket.display()), through_socket(&socket, n, &method).await?)
     };
