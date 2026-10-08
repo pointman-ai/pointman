@@ -92,13 +92,17 @@ def read_token(handle: str) -> str | None:
 # integrations, health, machine but its fingerprint, token, pair, and secrets but `run`: adding or removing
 # one is a person's) and core's own server commands (core, serve, backup, db, storage, setup-local,
 # launchd). Those still ask, as any command does.
-# The top level's `run`, `restart`, `agents` and `list` too (gtm, 2850 [3480]; `list` reads with the node's
-# token); not `init` (it installs a service), nor `add`, `upgrade` and `remove`, which with `--node` (or a
-# repo new to the catalogue) act as the owner: their `node …` forms only ever use the node's own token.
-CLI_COMMANDS = ("post", "push", "sync", "projects", "secrets run", "vault run", "mcp", "channel", "node",
-                "machine fingerprint", "run", "restart", "agents", "list",
-                # their old names (`agent` only for these: `agent <name> add` acts as the person)
-                "status", "wake", "agent run", "agent init", "agent retry", "ext")
+# The top level's `restart`, `agents` and `list` too (gtm, 2850 [3480]; `list` reads with the node's token);
+# not `init` (it installs a service), nor `add`, `upgrade` and `remove`, which with `--node` (or a repo new to
+# the catalogue) act as the owner: their `node …` forms only ever use the node's own token. Of `node`, only
+# those and `list`, `status` and `restart`: not `node allow` (an agent would widen what its own node lets
+# run, or pin a device; pm-cli, 4555 [4714]), `node service` (a launchd job), `node open` (a session as
+# another agent) or `run`, whose allowlist file an agent could choose.
+CLI_COMMANDS = ("post", "push", "sync", "projects", "secrets run", "vault run", "mcp", "channel",
+                "node list", "node status", "node restart", "node add", "node upgrade", "node remove",
+                "machine fingerprint", "restart", "agents", "list",
+                # their old names (`agent` only for this: `agent <name> add` acts as the person)
+                "status", "wake", "agent retry", "ext")
 CLI_TOOLS = tuple(f"Bash(pointman {c}:*)" for c in CLI_COMMANDS)          # `mb` is gone (MB-232)
 
 

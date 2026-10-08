@@ -713,7 +713,7 @@ pub fn write_mcp_config(dir: &Path, handle: &str, thread: u64, config: &Value) -
 /// name `mb`, every command but those that act with agent.toml's admin token (`secrets` but its `run`
 /// among them) and core's own server commands, which still ask. Checked with Claude Code: one `--allowedTools=` argument takes these
 /// rules, spaces and all.
-pub const CLI_COMMANDS: [&str; 20] = [
+pub const CLI_COMMANDS: [&str; 22] = [
     "post",
     "push",
     "sync",
@@ -722,20 +722,25 @@ pub const CLI_COMMANDS: [&str; 20] = [
     "vault run",
     "mcp",
     "channel",
-    "node",
+    // of `node`, these only: not `node allow` (an agent would widen what its own node lets run, or pin a
+    // device; pm-cli, 4555 [4714]), `node service`, `node open` (a session as another agent) or `run`,
+    // whose allowlist file an agent could choose
+    "node list",
+    "node status",
+    "node restart",
+    "node add",
+    "node upgrade",
+    "node remove",
     "machine fingerprint",
     // the top level's (list reads with the node's token), but not init, add, upgrade or remove (with
     // --node they act as the owner)
-    "run",
     "restart",
     "agents",
     "list",
     // their old names
     "status",
     "wake",
-    // only these: `agent <name> add|remove` acts with the admin token
-    "agent run",
-    "agent init",
+    // only this: `agent <name> add|remove` acts with the admin token
     "agent retry",
     "ext",
 ];
@@ -1368,11 +1373,11 @@ mod tests {
             "post",
             "secrets run",
             "vault run",
-            "node",
+            "node list",
+            "node restart",
             "projects",
             "machine fingerprint",
             "wake",
-            "run",
             "restart",
             "agents",
             "list",
@@ -1398,6 +1403,12 @@ mod tests {
             "agent",
             "init",
             "add",
+            "node",
+            "node allow",
+            "node service",
+            "node open",
+            "run",
+            "agent run",
             "upgrade",
             "remove",
         ] {

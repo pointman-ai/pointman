@@ -228,13 +228,16 @@ def test_the_cli_is_allowed_whatever_wake_toml_says():
     """James, thread 2318 [3138]: a session the node starts may run `pointman` (and `mb`), every command,
     with no prompt, even with a wake.toml that lists its own allowed tools or none."""
     tools = wake.session_tools([])
-    for cmd in ("post", "secrets run", "vault run", "node", "projects", "push", "machine fingerprint", "wake", "run",
-                "restart", "agents", "list"):
+    for cmd in ("post", "secrets run", "vault run", "node list", "node restart", "node add", "projects", "push",
+                "machine fingerprint", "wake", "restart", "agents", "list"):
         assert f"Bash(pointman {cmd}:*)" in tools and f"Bash(mb {cmd}:*)" not in tools      # `mb` is gone (MB-232)
     # those that act with the admin token, and core's own, still ask ([3151]): adding a secret is a person's
     for cmd in ("member", "nodes", "integrations", "health", "machine", "token", "pair", "core", "serve", "launchd",
                 "secrets", "vault", "secrets add", "vault add", "secrets remove", "agent", "init", "add",
-                "upgrade", "remove"):
+                "upgrade", "remove",
+                # an agent widening its own node's allowlist, or pinning a device (pm-cli, 4555 [4714]), or
+                # starting a node of its own choosing, asks too
+                "node", "node allow", "node service", "node open", "run", "agent run", "agent init"):
         assert not any(t in (f"Bash(pointman {cmd}:*)", f"Bash(mb {cmd}:*)") for t in tools)
     assert not any(t in ("Bash(pointman:*)", "Bash(mb:*)") for t in tools)
     assert wake.session_tools(["Read", "Bash(mb post:*)"])[:4] == ["Read", "Bash(mb post:*)", "mcp__pointman",

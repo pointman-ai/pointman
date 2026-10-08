@@ -126,7 +126,9 @@ def install(*, server: bool, agent: bool, port: int, root: Path | None, moved_to
     if agent:
         helper = build_helper()
         env = {"DAILIES_ROOT": str(root)} if root else None
-        jobs.append(("ai.aurelio.messageboard.agent", [str(helper), str(exe), "node", "run", "--takeover"], True, env))
+        # at normal priority, not launchd's Background: it answers session lookups and wakes, and in the
+        # background tier a busy Mac starved it for minutes (8 Oct: a restart stuck reading its own .pyc files)
+        jobs.append(("ai.aurelio.messageboard.agent", [str(helper), str(exe), "node", "run", "--takeover"], False, env))
     for label, argv, background, env in jobs:
         path = LAUNCH_AGENTS / f"{label}.plist"
         _bootout(label)
