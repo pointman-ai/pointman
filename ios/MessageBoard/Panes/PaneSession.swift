@@ -66,6 +66,8 @@ final class PaneSession: Identifiable {
     }
 
     nonisolated let id: String
+    /// how it was asked for, so the hub can open it again (after the stream was gone too long)
+    let request: PaneRequest?
     let ext: String
     let machine: String?
     private(set) var phase: Phase
@@ -85,8 +87,9 @@ final class PaneSession: Identifiable {
     private var seqOut: UInt64 = 0
     private weak var link: PaneLink?
 
-    init(_ opened: PaneOpened, link: PaneLink?) {
+    init(_ opened: PaneOpened, request: PaneRequest? = nil, link: PaneLink?) {
         id = opened.id
+        self.request = request
         ext = opened.extension
         machine = opened.machine
         format = opened.format
@@ -125,7 +128,8 @@ final class PaneSession: Identifiable {
                 content = try PanePatch.apply(ops, to: old)
                 fresh()
             } catch {
-                stale = true                                         // the next set puts it right
+                stale = true                                         // the node's next set puts it right
+                resend()
             }
         case "refused":
             refusal = (frame["reason"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "That didn't go through."
@@ -172,6 +176,13 @@ final class PaneSession: Identifiable {
         refusal = nil
         link.send(["t": "pane", "id": id, "seq": seqOut, "op": "input", "event": event])
         seqOut += 1
+    }
+
+    /// Ask the node for the whole content again: a patch didn't apply, or frames may have been missed
+    /// while the stream was down.
+    func resend() {
+        guard format == .blocks || format == .board, phase.takesInput || phase == .opening else { return }
+        link?.send(["t": "pane_ctl", "id": id, "op": "resend"])
     }
 
     func context(_ c: PaneContext) {
