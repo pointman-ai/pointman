@@ -8,7 +8,10 @@ struct MessageBoardMacApp: App {
     @State private var model = AppModel()
     @State private var nav = Navigator()
 
-    init() { Perf.start("launch") }                   // until the first screen has content (MB-199)
+    init() {
+        Perf.start("launch")                          // until the first screen has content (MB-199)
+        Requests.shared.clicked("launch", for: 15)    // each launch request, with core's time (thread 2800 [5063])
+    }
 
     var body: some Scene {
         Window("Pointman", id: "main") {
