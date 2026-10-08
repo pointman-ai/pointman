@@ -856,6 +856,7 @@ async fn run(a: RunArgs) -> Result<()> {
             vault.clone(),
         );
         x.set_files(files::Files::new(stream.clone(), Some(token.clone()), server.clone()));
+        x.set_core(server.clone(), token.clone()); // the apps' installs fetch core's packages over HTTPS
         x.start();
         // rota picks each woken run's account (the waker's session hooks)
         waker.runs.set_hooks(x.clone());

@@ -18,8 +18,11 @@
 //!   extensions with `[sessions]` (rota) around every run the waker starts.
 //! - **Panes** (docs/dev/panes.md): `pane.open` is taken while a running extension has `[[panes]]`, and
 //!   each pane is fed from its extension ([`panes`]).
+//! - **Added and removed from the apps** (`extension.install`, `extension.remove`), when the node's own
+//!   allowlist names the extension ([`install`]); and what this machine could add, for the heartbeat.
 
 pub mod host;
+pub mod install;
 pub mod manifest;
 pub mod panes;
 pub mod version;
@@ -28,6 +31,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -121,6 +125,12 @@ pub struct Extensions {
     panes: Arc<panes::Panes>,
     /// one offer at a time, each from one look at the extensions' states (offer)
     offering: Mutex<()>,
+    /// core's URL and the node's token, for packages (install.rs)
+    core: Mutex<Option<(String, String)>>,
+    /// core's detect paths by extension, and when they were asked for (and whether core gave them)
+    detect: Mutex<(Option<(Instant, bool)>, Value)>,
+    /// whether the last offer had the apps' adds and removes ([`Extensions::manages`])
+    managing: AtomicBool,
 }
 
 fn read_json(path: &Path) -> Value {
@@ -202,6 +212,9 @@ impl Extensions {
             events: Mutex::new(None),
             panes,
             offering: Mutex::new(()),
+            core: Mutex::new(None),
+            detect: Mutex::new((None, Value::Null)),
+            managing: AtomicBool::new(false),
         })
     }
 
@@ -355,6 +368,7 @@ impl Extensions {
                 tokio::time::sleep(FOLLOW_EVERY).await;
             }
         });
+        self.watch_detect();
         let me = self.clone();
         tokio::spawn(async move {
             // a state change (running, failed) changes what the node takes: say so
@@ -384,12 +398,15 @@ impl Extensions {
             if !want.contains(id) {
                 host.stop();
                 self.hosts.lock().unwrap().remove(id);
+                self.tried.lock().unwrap().remove(id); // stopped, not broken: wanted again, it starts again
                 done.push(format!("stopped {id}"));
             }
         }
         for id in &want {
             let Some(root) = self.root_for(id) else { continue };
-            if self.tried.lock().unwrap().get(id) == Some(&root) {
+            // running from there already (a newer one that didn't start leaves it so), or tried from there
+            let running = self.hosts.lock().unwrap().get(id).is_some_and(|h| h.root == root);
+            if running || self.tried.lock().unwrap().get(id) == Some(&root) {
                 continue;
             }
             self.tried.lock().unwrap().insert(id.clone(), root.clone());
@@ -419,7 +436,8 @@ impl Extensions {
                 }
             }
         }
-        if !done.is_empty() {
+        // `moved` gaining "extensions" (or losing it) changes whether the apps' adds and removes are taken
+        if !done.is_empty() || self.manages() != self.managing.load(Ordering::Relaxed) {
             self.offer();
         }
         done
@@ -502,6 +520,11 @@ impl Extensions {
             .map(|(h, s)| Extension { id: h.id.clone(), version: h.manifest.version().into(), state: s.clone() })
             .collect();
         let mut kinds = self.opts.base_kinds.clone();
+        let manages = self.manages();
+        if manages {
+            kinds.extend(install::KINDS.iter().map(|k| k.to_string()));
+        }
+        self.managing.store(manages, Ordering::Relaxed);
         kinds.extend(Self::kinds_of(&running));
         self.stream.change_offer(OfferChange { kinds: Some(kinds), extensions: Some(extensions) });
     }
@@ -520,9 +543,12 @@ impl Extensions {
         None
     }
 
-    /// Whether a job of this kind is one of its extensions'.
+    /// Whether a job of this kind is one of its extensions', or adds or removes one (install.rs).
     pub fn takes(&self, kind: &str) -> bool {
-        SIGN_IN_KINDS.contains(&kind) || kind == panes::OPEN_KIND || self.host_for(kind).is_some()
+        SIGN_IN_KINDS.contains(&kind)
+            || install::KINDS.contains(&kind)
+            || kind == panes::OPEN_KIND
+            || self.host_for(kind).is_some()
     }
 
     /// What the node reports of each in its heartbeat (`extensions`): {id, version, state, error,
@@ -715,7 +741,10 @@ impl Extensions {
 
     /// One job of an extension's kind: run in it, its progress PATCHed as it goes, its answer the
     /// job's result.
-    pub async fn perform(&self, cmd: &Command) -> Outcome {
+    pub async fn perform(self: &Arc<Self>, cmd: &Command) -> Outcome {
+        if install::KINDS.contains(&cmd.kind.as_str()) {
+            return self.manage(cmd).await;
+        }
         if cmd.kind == panes::OPEN_KIND {
             let ext = cmd.params["extension"].as_str().unwrap_or_default();
             let host = self.hosts.lock().unwrap().get(ext).cloned();
