@@ -5,6 +5,7 @@ import time
 
 import pytest
 from fastapi.testclient import TestClient
+from opentelemetry.sdk._logs.export import InMemoryLogExporter
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
@@ -33,9 +34,10 @@ def sent():
     from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
     from opentelemetry.instrumentation.psycopg import PsycopgInstrumentor
 
-    spans, reader = InMemorySpanExporter(), InMemoryMetricReader()
-    assert otel.start(span_exporter=spans, metric_reader=reader)
-    yield spans, reader
+    spans, reader, logs = InMemorySpanExporter(), InMemoryMetricReader(), InMemoryLogExporter()
+    assert otel.start(span_exporter=spans, metric_reader=reader, log_exporter=logs)
+    yield spans, reader, logs
+    otel.stop_logs()
     PsycopgInstrumentor().uninstrument()
     HTTPXClientInstrumentor().uninstrument()
     otel._on = False
@@ -101,7 +103,7 @@ def test_a_post_its_wake_and_the_run_are_one_trace(sent, tmp_path, monkeypatch):
     from messageboard.agent.client import Client
     from messageboard.agent.state import State
 
-    spans, _ = sent
+    spans = sent[0]
     monkeypatch.setenv("MB_STORAGE", "local")
     monkeypatch.setattr(wake, "RUN_LOGS", tmp_path / "runs")
     monkeypatch.setattr(wake, "MCP_DIR", tmp_path / "wake-mcp")
@@ -196,3 +198,21 @@ def test_long_polls_and_heartbeats_leave_no_trace(traced):
     assert spans.get_finished_spans() == ()
     c.get("/v1/me", headers=james)
     assert any(s.kind.name == "SERVER" for s in spans.get_finished_spans())
+
+
+def test_core_logs_go_out_with_their_trace(sent):
+    """Core's log lines go to Grafana too (Loki; James, thread 2318 [4610]), each with the trace it was
+    written in; the exporter's own complaints don't loop back into it."""
+    import logging
+
+    from opentelemetry import trace
+
+    logs = sent[2]
+    logs.clear()
+    with trace.get_tracer("test").start_as_current_span("a request") as span:
+        logging.getLogger("messageboard.server.test").info("woke @%s", "scene")
+    logging.getLogger("messageboard.server.test").debug("too chatty")
+    logging.getLogger("opentelemetry.exporter.test").warning("couldn't send")
+    got = [r.log_record for r in logs.get_finished_logs()]
+    assert [r.body for r in got] == ["woke @scene"]
+    assert got[0].trace_id == span.get_span_context().trace_id and got[0].severity_text == "INFO"

@@ -1,6 +1,7 @@
 """OpenTelemetry for core (MB-66; James, thread 2318 [2973], 1018 [2958]): traces and metrics for each
 route, each database query and each call core makes out, plus the board's own: the nodes and apps on
-the stream, the calls they make over it, and how long a woken agent takes to start.
+the stream, the calls they make over it, and how long a woken agent takes to start. And core's log
+lines, to Loki, each with its trace (2318 [4610]).
 
 It's switched on and pointed only by the standard OTEL_* variables, so Grafana Cloud or a collector
 is a setting, not code:
@@ -44,6 +45,7 @@ LONG_POLLS = re.compile(r"^/(?:v1/node|api)/(?:channel|wake|agent)/next(?:[/?]|$
 
 _on = False
 _transport = None                       # tests: where forward() sends, instead of the network
+_log_handler: logging.Handler | None = None
 meter = metrics.get_meter("pointman.core")
 # the board's own metrics: no-ops until start() installs a meter provider (the API's proxies follow it)
 stream_connections = meter.create_up_down_counter(
@@ -61,9 +63,10 @@ def enabled() -> bool:
                                            "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"))
 
 
-def start(*, span_exporter=None, metric_reader=None) -> bool:
-    """Tracing and metrics, sent over OTLP/HTTP to where OTEL_* says, and Postgres and httpx traced.
-    Tests pass their own exporter and reader. Returns whether it's on; once is enough."""
+def start(*, span_exporter=None, metric_reader=None, log_exporter=None) -> bool:
+    """Tracing, metrics and logs, sent over OTLP/HTTP to where OTEL_* says, and Postgres and httpx traced.
+    Tests pass their own exporters and reader (logs only when they pass one). Returns whether it's on;
+    once is enough."""
     global _on
     if _on:
         return True
@@ -95,11 +98,53 @@ def start(*, span_exporter=None, metric_reader=None) -> bool:
         from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
         metric_reader = PeriodicExportingMetricReader(OTLPMetricExporter())
     metrics.set_meter_provider(MeterProvider(resource=resource, metric_readers=[metric_reader]))
+    if log_exporter is not None or (span_exporter is None and metric_reader is None):
+        send_logs(resource, log_exporter)
     PsycopgInstrumentor().instrument(enable_commenter=False)
     HTTPXClientInstrumentor().instrument()
     _on = True
     log.info("otel: on, sending to %s", os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT") or "the tests")
     return True
+
+
+def send_logs(resource, exporter=None) -> None:
+    """Core's log lines to Grafana too (Loki; James, thread 2318 [4610]): INFO and up from core's own
+    loggers and uvicorn's errors, each with the trace it was written in, so a slow request's lines are a
+    click away. The container's own output stays as it was: warnings and up."""
+    global _log_handler
+    from opentelemetry._logs import set_logger_provider
+    from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+    from opentelemetry.sdk._logs.export import BatchLogRecordProcessor, SimpleLogRecordProcessor
+
+    provider = LoggerProvider(resource=resource)
+    if exporter is None:
+        from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+        provider.add_log_record_processor(BatchLogRecordProcessor(OTLPLogExporter()))
+    else:
+        provider.add_log_record_processor(SimpleLogRecordProcessor(exporter))
+    set_logger_provider(provider)
+    handler = LoggingHandler(level=logging.INFO, logger_provider=provider)
+    # what the exporter itself says about a failed send would come straight back to it
+    handler.addFilter(lambda r: not r.name.startswith(("opentelemetry", "urllib3")))
+    root = logging.getLogger()
+    if not root.handlers:                     # Python's own last resort: warnings and up, to stderr
+        console = logging.StreamHandler()
+        console.setLevel(logging.WARNING)
+        root.addHandler(console)
+    root.addHandler(handler)
+    logging.getLogger("messageboard").setLevel(logging.INFO)
+    logging.getLogger("uvicorn.error").addHandler(handler)
+    _log_handler = handler
+
+
+def stop_logs() -> None:
+    """Tests: core's loggers back as they were."""
+    global _log_handler
+    if _log_handler is not None:
+        logging.getLogger().removeHandler(_log_handler)
+        logging.getLogger("uvicorn.error").removeHandler(_log_handler)
+        logging.getLogger("messageboard").setLevel(logging.NOTSET)
+        _log_handler = None
 
 
 def quiet(path: str | None) -> bool:
