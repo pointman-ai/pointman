@@ -5,6 +5,7 @@ would."""
 
 from __future__ import annotations
 
+import copy
 import sys
 import textwrap
 import time
@@ -15,7 +16,7 @@ import pytest
 SDK = Path(__file__).resolve().parents[1] / "src" / "messageboard" / "extensions" / "sdk"
 sys.path.insert(0, str(SDK))
 
-from pointman_extension import Extension, pointer
+from pointman_extension import Extension, board_changes, changes, pointer
 from pointman_extension_testing import (
     ExtensionFailed,
     InputRefused,
@@ -107,29 +108,42 @@ def counter(pane):
 
 @ext.pane("board")
 def board(pane):
+    now = {"project": {"key": "ALA", "title": "Spark", "leading_tool": "linear"},
+           "states": [{"name": "In Progress", "category": "started"}, {"name": "Done", "category": "done"}],
+           "items": [{"id": "lin_1", "ref": "ALA-1", "title": "One", "state": "In Progress", "category": "started"},
+                     {"id": "lin_parent", "ref": "ALA-2", "title": "Parent", "state": "In Progress",
+                      "category": "started"}]}
+
+    def item(iid):
+        return next(it for it in now["items"] if it["id"] == iid)
+
     @pane.on_input
     def gesture(event):
+        if event["kind"] == "edit":               # the tool's copy changes; show sends only what did
+            item(event["item"]).update(event["fields"])
+            pane.show(board=now)
+            return
         if event["kind"] != "move":
             raise Refused(f"{event['kind']} isn't something this board does")
         if event["item"] == "lin_parent" and event["to"] == "Done":
             raise Refused("Linear decides when parents close")
-        pane.update_item(event["item"], state=event["to"], category="done" if event["to"] == "Done" else "started")
+        category = "done" if event["to"] == "Done" else "started"
+        pane.update_item(event["item"], state=event["to"], category=category)
+        item(event["item"]).update(state=event["to"], category=category)
 
-    return {"title": "Spark", "board": {
-        "project": {"key": "ALA", "title": "Spark", "leading_tool": "linear"},
-        "states": [{"name": "In Progress", "category": "started"}, {"name": "Done", "category": "done"}],
-        "items": [{"id": "lin_1", "ref": "ALA-1", "title": "One", "state": "In Progress", "category": "started"},
-                  {"id": "lin_parent", "ref": "ALA-2", "title": "Parent", "state": "In Progress",
-                   "category": "started"}]}}
+    return {"title": "Spark", "board": now}
 
 
 ticks = {}
 
 
 def tick():
+    # each tick shows all of the clock; show sends only what changed: the count, and the log's new row
     for pane in ext.panes("clock"):
-        ticks[pane.id] = ticks.get(pane.id, 0) + 1
-        pane.update("ticks", value=ticks[pane.id])
+        n = ticks[pane.id] = ticks.get(pane.id, 0) + 1
+        pane.show([{"type": "stat", "id": "ticks", "label": "Ticks", "value": n},
+                   {"type": "list", "id": "log", "items": [{"id": f"t{i}", "title": f"Tick {i}"}
+                                                           for i in range(1, n + 1)]}])
 
 
 ext.every(0.05, tick, lane="clock")
@@ -137,7 +151,8 @@ ext.every(0.05, tick, lane="clock")
 
 @ext.pane("clock")
 def clock(pane):
-    return {"blocks": [{"type": "stat", "id": "ticks", "label": "Ticks", "value": 0}]}
+    return {"blocks": [{"type": "stat", "id": "ticks", "label": "Ticks", "value": 0},
+                       {"type": "list", "id": "log", "items": []}]}
 
 
 @ext.pane("page")
@@ -245,6 +260,62 @@ def test_a_task_keeps_every_open_pane_current(panes_ext: Path, tmp_path: Path):
         b.wait(lambda v: v.block("ticks")["value"] >= 8)
         assert len(a.frames) == stopped_at                  # a closed pane hears nothing more
         assert a.title is None and a.problems == b.problems == []
+        # show sent only what changed: each tick the count, and the log's new row
+        assert all(method == "pane.patch" for method, _ in b.frames), b.frames
+        assert b.frames[1][1]["patch"] == [
+            {"op": "add", "path": "/b/ticks/value", "value": 2},
+            {"op": "add", "path": "/b/log/items/-", "value": {"id": "t2", "title": "Tick 2"}}]
+
+
+def test_show_sends_only_the_board_items_that_changed(panes_ext: Path, tmp_path: Path):
+    with StandInNode(panes_ext, state_dir=tmp_path / "state") as node:
+        board = node.open_pane("board")
+        board.input("move", item="lin_1", to="Done")
+        board.input("edit", item="lin_parent", fields={"title": "Parent, renamed"})
+        # the move's patch was kept, so the edit's show sends the title alone
+        assert len(board.frames) == 2
+        assert board.frames[1] == ("pane.patch", {"pane": board.id, "patch": [
+            {"op": "add", "path": "/i/lin_parent/title", "value": "Parent, renamed"}]})
+        assert board.item("lin_parent")["title"] == "Parent, renamed" and board.item("lin_1")["state"] == "Done"
+        assert board.problems == []
+
+
+def test_changes_go_by_id_and_lists_that_grew_get_added_to():
+    old = [{"type": "heading", "id": "head", "text": "PR 42", "subtitle": "open"},
+           {"type": "tabs", "id": "tabs", "selected": "a", "tabs": [
+               {"id": "a", "title": "Conversation", "children": [
+                   {"type": "timeline", "id": "timeline", "events": [{"id": "e1"}]}]},
+               {"id": "b", "title": "Files 1", "children": [{"type": "stat", "id": "n", "value": 1, "tone": "good"}]}]}]
+    new = copy.deepcopy(old)
+    new[0]["subtitle"] = "merged"
+    new[1]["selected"] = "b"
+    new[1]["tabs"][0]["children"][0]["events"].append({"id": "e2"})
+    new[1]["tabs"][1]["title"] = "Files 2"
+    new[1]["tabs"][1]["children"][0]["value"] = 2
+    del new[1]["tabs"][1]["children"][0]["tone"]
+    assert changes(old, new) == [
+        {"op": "add", "path": "/b/head/subtitle", "value": "merged"},
+        {"op": "add", "path": "/b/timeline/events/-", "value": {"id": "e2"}},
+        {"op": "add", "path": "/b/tabs/tabs/1/title", "value": "Files 2"},
+        {"op": "add", "path": "/b/n/value", "value": 2},
+        {"op": "remove", "path": "/b/n/tone"}]
+    assert changes(old, old) == []
+    assert changes(old, [old[1], old[0]]) is None and changes(old, old[:1]) is None
+    assert changes(old, [{**old[0], "type": "text"}, old[1]]) is None
+
+
+def test_board_changes_go_by_item():
+    old = {"project": {"key": "ALA"}, "states": [{"name": "Todo"}], "items": [
+        {"id": "a", "state": "Todo", "title": "A", "owner": "james"}, {"id": "b", "state": "Todo"}]}
+    new = {"project": {"key": "ALA"}, "states": [{"name": "Todo"}, {"name": "Done"}], "items": [
+        {"id": "a", "state": "Done", "title": "A"}, {"id": "c", "state": "Todo"}]}
+    assert board_changes(old, new) == [
+        {"op": "add", "path": "/board/states", "value": [{"name": "Todo"}, {"name": "Done"}]},
+        {"op": "remove", "path": "/i/b"},
+        {"op": "add", "path": "/i/a/state", "value": "Done"},
+        {"op": "remove", "path": "/i/a/owner"},
+        {"op": "add", "path": "/board/items/-", "value": {"id": "c", "state": "Todo"}}]
+    assert board_changes(new, new) == []
 
 
 def test_panes_that_dont_open(panes_ext: Path, tmp_path: Path):
