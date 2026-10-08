@@ -141,11 +141,6 @@ def _child(parent: Any, key: str | int, path: str) -> Any:
         raise PatchError(f"{path!r}: nothing at {key!r}") from None
 
 
-def _get(content, path):
-    parent, key = _locate(content, path)
-    return _child(parent, key, path)
-
-
 def _add(content, path, value):
     parent, key = _locate(content, path)
     if isinstance(parent, list):
@@ -167,9 +162,17 @@ def _remove(content, path):
     del parent[key]
 
 
+def _replace(content, path, value):
+    parent, key = _locate(content, path)
+    _child(parent, key, path)
+    parent[key] = value
+
+
 def apply_patch(content: list | dict, ops: list[dict]) -> list | dict:
-    """RFC 6902, as a pane's patch: the content with every operation applied, or PatchError and the
-    content as it was."""
+    """A pane's patch, as the node applies it: RFC 6902's add, replace and remove (a patch with any
+    other op is dropped whole). The content with every operation applied, or PatchError and the
+    content as it was. /b/<id> alone is the block itself: replace swaps it, remove takes it out, add
+    puts one before it."""
     out = copy.deepcopy(content)
     for op in ops:
         kind, path = op.get("op"), str(op.get("path", ""))
@@ -178,18 +181,9 @@ def apply_patch(content: list | dict, ops: list[dict]) -> list | dict:
         elif kind == "remove":
             _remove(out, path)
         elif kind == "replace":
-            _remove(out, path)
-            _add(out, path, copy.deepcopy(op.get("value")))
-        elif kind in ("move", "copy"):
-            value = copy.deepcopy(_get(out, str(op.get("from", ""))))
-            if kind == "move":
-                _remove(out, str(op.get("from", "")))
-            _add(out, path, value)
-        elif kind == "test":
-            if _get(out, path) != op.get("value"):
-                raise PatchError(f"{path!r}: test failed")
+            _replace(out, path, copy.deepcopy(op.get("value")))
         else:
-            raise PatchError(f"{kind!r} isn't an RFC 6902 operation")
+            raise PatchError(f"{kind!r} isn't one of add, replace and remove, which is all a pane's patch takes")
     return out
 
 
@@ -217,6 +211,33 @@ def block_problems(blocks: Any) -> list[str]:
                 if isinstance(tab, dict) and isinstance(tab.get("children"), list):
                     walk(tab["children"], f"{here}.tabs[{t}].children")
     walk(blocks, "blocks")
+    return problems
+
+
+CATEGORIES = ("triage", "backlog", "todo", "active", "review", "done", "dropped")   # projects.md's seven
+
+
+def board_problems(board: Any) -> list[str]:
+    """The little a stand-in checks of a board: items with an id each, used once, and every state's
+    and item's category one of the seven."""
+    if not isinstance(board, dict) or not isinstance(board.get("items"), list):
+        return ["a board is an object with items"]
+    problems, seen = [], set()
+    seven = ", ".join(CATEGORIES)
+    for i, state in enumerate(board.get("states") or []):
+        if not isinstance(state, dict) or state.get("category") not in CATEGORIES:
+            name = state.get("name") if isinstance(state, dict) else None
+            problems.append(f"states[{i}] ({name!r}): {state.get('category') if isinstance(state, dict) else None!r} "
+                            f"isn't one of {seven}")
+    for i, item in enumerate(board["items"]):
+        iid = item.get("id") if isinstance(item, dict) else None
+        if not isinstance(iid, str) or not iid:
+            problems.append(f"items[{i}] has no id")
+        elif iid in seen:
+            problems.append(f"items[{i}]: the id {iid!r} is used twice")
+        seen.add(iid)
+        if isinstance(item, dict) and "category" in item and item["category"] not in CATEGORIES:
+            problems.append(f"items[{i}] ({iid!r}): {item['category']!r} isn't one of {seven}")
     return problems
 
 
@@ -307,6 +328,8 @@ class PaneView:
                 else:
                     if self.format == "blocks":
                         self.problems.extend(block_problems(self.content))
+                    elif self.format == "board":
+                        self.problems.extend(board_problems(self.content))
             elif method == "pane.title":
                 self.title = p.get("title")
             elif method in ("pane.closed", "closed"):
@@ -320,8 +343,8 @@ class PaneView:
         problems = [f"a set of {size} bytes is over the 1 MiB a frame"] if size > FRAME_MAX else []
         if self.format == "blocks":
             problems += block_problems(content)
-        elif not isinstance(content, dict) or not isinstance(content.get("items"), list):
-            problems.append("a board is an object with items")
+        else:
+            problems += board_problems(content)
         self.problems.extend(problems)
         return not problems
 

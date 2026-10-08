@@ -8,10 +8,10 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Request, Response
 
-from .. import panes
+from .. import pane_agents, panes
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, person, workspace
-from .models import LayoutIn, LayoutOut, NewPane, PaneOut, PaneSnapshot
+from .models import LayoutIn, LayoutOut, NewPane, PaneOut, PaneSettings, PaneSnapshot
 
 router = APIRouter()
 
@@ -144,3 +144,15 @@ def put_layout(body: LayoutIn, w: Workspace = Depends(workspace), p=Depends(pers
             raise ApiError(409, "conflict", e.message, more={"current": current}) from None
         raise refused(e) from None
     return LayoutOut(version=version, windows=body.windows, updated_at=iso(at), updated_by=p.handle)
+
+
+@router.get("/me/panes", response_model=PaneSettings, tags=["panes"])
+def get_pane_settings(p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+    """Whether agents may arrange your panes (docs/dev/panes.md, "Agents drive panes")."""
+    return PaneSettings(**pane_agents.settings(c, p.member_id))
+
+
+@router.put("/me/panes", response_model=PaneSettings, tags=["panes"])
+def put_pane_settings(body: PaneSettings, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+    """Let agents arrange your panes, or not; or not these ones."""
+    return PaneSettings(**pane_agents.save_settings(c, p.member_id, body.agents, body.blocked))

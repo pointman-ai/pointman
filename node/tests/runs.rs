@@ -500,3 +500,77 @@ async fn a_run_that_hits_its_accounts_limit_carries_on_on_the_next_one() {
     assert_eq!(ended, [json!({"status": "limited", "account": "a"}), json!({"status": "done", "account": "b"})]);
     assert!(dir.path("runs/run-8-1.json").exists(), "the first part's log is kept");
 }
+
+/// Hangs without a word the first time (as two runs did on 8 Oct, in macOS's getcwd before main), then
+/// answers the second time it's started.
+const STANDIN_STUCK_ONCE: &str = r#"#!/bin/sh
+here="$(dirname "$0")"
+if [ ! -e "$here/started-once" ]; then
+  : > "$here/started-once"
+  sleep 60
+  exit 0
+fi
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$here/input"
+  echo '{"type":"result","is_error":false,"result":"Started the second time.","total_cost_usd":0.01}'
+done
+"#;
+
+#[tokio::test]
+async fn a_run_that_never_starts_is_stopped_and_started_again() {
+    let dir = Scratch::new("runs-stuck");
+    let folder = dir.path("scene");
+    std::fs::create_dir_all(&folder).unwrap();
+    let claude = dir.path("bin/claude");
+    std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    std::fs::write(&claude, STANDIN_STUCK_ONCE).unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let allow = dir.path("node-allow.toml");
+    std::fs::write(
+        &allow,
+        format!("folders = [{:?}]\nclients = [\"claude\"]\n", folder.canonicalize().unwrap().to_string_lossy()),
+    )
+    .unwrap();
+    let agents = dir.path("agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
+    let claude_json = dir.path("claude.json");
+    std::fs::write(&claude_json, "{}").unwrap();
+
+    let mut core = Mock::start(Opts::default()).await;
+    let _node = Node::start_with_env(
+        &dir,
+        &core.url(),
+        TOKEN,
+        &[
+            "--kinds",
+            "agent.wake,agent.prompt,agent.stop,agent.run",
+            "--allow-file",
+            allow.to_str().unwrap(),
+            "--claude-bin",
+            claude.to_str().unwrap(),
+            "--claude-json",
+            claude_json.to_str().unwrap(),
+            "--agents-dir",
+            agents.to_str().unwrap(),
+        ],
+        &[("POINTMAN_RUN_START_GRACE", std::path::Path::new("1"))],
+    );
+    let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
+    let wake = json!({"run_id": 6, "handle": "scene", "thread": 9, "folder": folder.to_string_lossy(),
+                      "client": "claude", "mcp": "board", "permission_mode": "auto",
+                      "session": {"id": "4c75b2d3-1e5f-4a6b-9c7d-8e9f0a1b2c3d", "how": "new"},
+                      "prompt": "You are @scene. Relight the loft.", "resident": false});
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 81, "kind": "agent.wake", "params": wake, "machine": null})))
+        .unwrap();
+    // stopped after its silent second, started again, and done the second time: one run, reported once
+    let end =
+        core.call(20.0, |f| f["path"] == "/v1/node/runs/6" && body_of(f)["status"].is_string()).await.expect("its end");
+    assert_eq!(body_of(&end)["status"], "done", "{end}");
+    assert_eq!(body_of(&end)["summary"], "Started the second time.");
+    let input = std::fs::read_to_string(claude.parent().unwrap().join("input")).unwrap();
+    assert!(input.contains("Relight the loft"), "the prompt reached the second start: {input}");
+    let log = std::fs::read_to_string(dir.path("runs/run-6.log")).unwrap_or_default();
+    assert!(log.contains("stuck at start"), "{log}");
+    assert!(dir.path("runs/run-6-stuck.json").exists(), "the stuck start's output is kept beside");
+}

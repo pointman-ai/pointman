@@ -460,13 +460,16 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     return
                 try:
                     msg = json.loads(text)
-                except ValueError:
+                except (ValueError, RecursionError):     # not JSON, or nested past Python's limit: dropped
                     continue
                 if isinstance(msg, dict) and msg.get("t") in ("term", "term_ctl"):
                     await streams.terminals.from_node(node, msg)    # relayed, never opened (terminals.py)
                     continue
                 if isinstance(msg, dict) and msg.get("t") in ("pane", "pane_ctl"):
-                    await streams.panes.from_node(node, msg)        # relayed to the person's apps (panes.py)
+                    try:
+                        await streams.panes.from_node(node, msg)    # relayed to the person's apps (panes.py)
+                    except Exception:  # noqa: BLE001 - one bad frame mustn't drop the node's stream
+                        log.exception("stream: a pane frame from %s failed", node.name)
                     continue
                 if isinstance(msg, dict) and msg.get("t") == "update":
                     # what it takes changed (an extension started or stopped), without reconnecting
@@ -571,13 +574,16 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     return
                 try:
                     msg = json.loads(text)
-                except ValueError:
+                except (ValueError, RecursionError):     # not JSON, or nested past Python's limit: dropped
                     continue
                 if isinstance(msg, dict) and msg.get("t") in ("term", "term_ctl"):
                     await streams.terminals.from_app(app_conn, msg)  # relayed, never opened (terminals.py)
                     continue
                 if isinstance(msg, dict) and msg.get("t") in ("pane", "pane_ctl"):
-                    await streams.panes.from_app(app_conn, msg)      # to the node that holds it (panes.py)
+                    try:
+                        await streams.panes.from_app(app_conn, msg)  # to the node that holds it (panes.py)
+                    except Exception:  # noqa: BLE001 - one bad frame mustn't drop the app's stream
+                        log.exception("stream: a pane frame from app %s failed", app_conn.name)
                     continue
                 if isinstance(msg, dict) and msg.get("t") == "call":
                     if len(calls) >= APP_IN_FLIGHT:

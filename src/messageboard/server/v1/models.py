@@ -1459,7 +1459,7 @@ class PaneSnapshot(BaseModel):
     format: str
     title: str | None = None
     as_of: str
-    blocks: dict | None = None
+    blocks: list[dict] | None = None
     board: dict | None = None
 
 
@@ -1478,6 +1478,13 @@ class PaneOut(BaseModel):
     closed_at: str | None = None
     close_reason: str | None = None
     snapshot: PaneSnapshot | None = None
+
+
+class PaneSettings(BaseModel):
+    """Whether agents may arrange your panes (open, move, close them), for the agents you work with. On
+    unless you turn it off; `blocked`: agents that may not, by handle."""
+    agents: bool = True
+    blocked: list[str] = Field(default_factory=list, max_length=200)
 
 
 class LayoutIn(BaseModel):

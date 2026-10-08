@@ -21,10 +21,9 @@ APP = {"t": "hello", "protocol": 1, "kind": "app", "app": "iPhone", "version": "
 PR = {"url": "https://github.com/pointman-ai/pointman/pull/42"}
 BODY = {"extension": "github", "open": "view", "target": PR, "context": {"thread": "thr_4815", "item": "MB-339",
                                                                           "secret": "dropped"}}
-BLOCKS = {"type": "stack", "id": "root", "children": [
-    {"type": "heading", "id": "h", "text": "PR 42"},
-    {"type": "stat", "id": "state", "label": "State", "value": "Open"},
-    {"type": "timeline", "id": "talk", "events": []}]}
+BLOCKS = [{"type": "heading", "id": "h", "text": "PR 42"},           # a pane's blocks: a list (docs/dev/panes.md)
+          {"type": "stat", "id": "state", "label": "State", "value": "Open"},
+          {"type": "timeline", "id": "talk", "events": []}]
 
 
 @pytest.fixture
@@ -89,17 +88,18 @@ def test_a_pane_is_opened_filled_and_used_through_core(core):
         node.send_json({"t": "pane_ctl", "id": "pane_999", "op": "title", "title": "not its"})   # not held: dropped
         ipad.send_json(tap)
         assert next_of(node, "pane") == tap
-        ipad.send_json(tap)                                        # the same seq again: dropped
+        ipad.send_json(tap)                                        # the same seq again from the iPad: dropped
         app.send_json({"t": "pane", "id": pid, "seq": 1, "op": "set", "blocks": BLOCKS})   # not an app's op
-        app.send_json({**tap, "seq": 2, "event": {"kind": "tap", "block": "merge"}})
-        assert next_of(node, "pane")["seq"] == 2                   # the replay and the app's set never arrived
+        app.send_json({**tap, "event": {"kind": "tap", "block": "merge"}})   # the iPhone counts from 0 too
+        merge = next_of(node, "pane")
+        assert merge["seq"] == 1 and merge["event"]["block"] == "merge"   # core numbers them for the node
         patch = [{"op": "replace", "path": "/b/state/value", "value": "Approved"},
                  {"op": "add", "path": "/b/talk/events/-", "value": {"who": "james", "kind": "approved"}}]
         node.send_json({"t": "pane", "id": pid, "seq": 1, "op": "patch", "patch": patch})
         assert next_of(app, "pane") == {"t": "pane", "id": pid, "seq": 1, "op": "patch", "patch": patch}
-        node.send_json({"t": "pane", "id": pid, "seq": 2, "op": "refused", "input": 2, "reason": "x" * 500})
+        node.send_json({"t": "pane", "id": pid, "seq": 2, "op": "refused", "input": 1, "reason": "x" * 500})
         refused = next_of(app, "pane")
-        assert refused["op"] == "refused" and refused["input"] == 2 and len(refused["reason"]) == 200
+        assert refused["op"] == "refused" and refused["input"] == 1 and len(refused["reason"]) == 200
         app.send_json({"t": "pane_ctl", "id": pid, "op": "context", "context": {"item": "MB-340", "token": "no"}})
         assert next_of(node, "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "context", "context": {"item": "MB-340"}}
         ipad.send_json({"t": "pane_ctl", "id": pid, "op": "resend"})     # a patch didn't apply there: all of it again
@@ -125,8 +125,7 @@ def test_a_pane_is_opened_filled_and_used_through_core(core):
     eventually(lambda: rows(core, "SELECT content FROM pane_snapshots"))
     [snap] = rows(core, "SELECT content FROM pane_snapshots")
     kept = json.loads(snap["content"])["blocks"]
-    assert kept["children"][1]["value"] == "Approved" and kept["children"][2]["events"] == [
-        {"who": "james", "kind": "approved"}]
+    assert kept[1]["value"] == "Approved" and kept[2]["events"] == [{"who": "james", "kind": "approved"}]
 
 
 def test_a_pane_draws_its_last_content_at_once_and_while_its_node_is_away(core):
@@ -143,18 +142,18 @@ def test_a_pane_draws_its_last_content_at_once_and_while_its_node_is_away(core):
 
     def merged():
         r = rows(core, "SELECT content FROM pane_snapshots")
-        return r and json.loads(r[0]["content"])["blocks"]["children"][1]["value"] == "Merged"
+        return r and json.loads(r[0]["content"])["blocks"][1]["value"] == "Merged"
     eventually(merged)
     # the iPad, opened with the Mac asleep: away, with what it last showed, and no id
     away = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY)
     assert away.status_code == 201
     out = away.json()
     assert out["state"] == "away" and out["id"] is None and out["snapshot"]["format"] == "blocks"
-    assert out["snapshot"]["blocks"]["children"][1]["value"] == "Merged" and out["snapshot"]["as_of"]
+    assert out["snapshot"]["blocks"][1]["value"] == "Merged" and out["snapshot"]["as_of"]
     # the node back: a fresh pane, drawn at once from the snapshot while the node sends the live content
     with stream(c, core["mac"], NODE) as node:
         again = c.post("/v1/workspaces/ws_1/panes", headers=james, json={**BODY, "context": None}).json()
-        assert again["state"] == "opening" and again["snapshot"]["blocks"]["children"][1]["value"] == "Merged"
+        assert again["state"] == "opening" and again["snapshot"]["blocks"][1]["value"] == "Merged"
         assert next_of(node, "command")["params"]["pane"] == again["id"]
     # another target is another view, with nothing kept for it yet
     other = c.post("/v1/workspaces/ws_1/panes", headers=james, json={**BODY, "target": {"url": PR["url"] + "0"}})
@@ -174,13 +173,43 @@ def test_a_page_says_which_file_to_load(core):
                                             "title": "Space", "path": "dist/index.html"}
 
 
+def test_a_pages_files_come_through_its_frames_to_the_app_that_asked(core):
+    c, james = core["c"], core["james"]
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as mac, stream(c, james, APP) as ipad:
+        pid = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY).json()["id"]
+        next_of(node, "command")
+        node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "page", "title": "x", "path": "index.html"})
+        next_of(mac, "pane_ctl")
+        next_of(ipad, "pane_ctl")
+        for bad in ({"path": "../secret", "req": 1}, {"path": "a.css"}, {"path": "/etc/hosts", "req": 2}):
+            mac.send_json({"t": "pane_ctl", "id": pid, "op": "get", **bad})
+        mac.send_json({"t": "pane_ctl", "id": pid, "op": "get", "path": "app.css", "req": 7})
+        ipad.send_json({"t": "pane_ctl", "id": pid, "op": "get", "path": "app.css", "req": 7})   # its own count
+        first, second = next_of(node, "pane_ctl"), next_of(node, "pane_ctl")
+        assert (first["req"], second["req"]) == (0, 1) and first["path"] == "app.css"          # core's numbers
+        css = {"t": "pane", "id": pid, "op": "file", "path": "app.css", "status": 200, "type": "text/css; charset=utf-8",
+               "data": "Ym9keXt9"}
+        node.send_json({**css, "seq": 0, "req": 1})            # the iPad's
+        node.send_json({**css, "seq": 1, "req": 0, "type": "text/html<script>"})   # a type that isn't one: dropped
+        node.send_json({**css, "seq": 2, "req": 0, "part": 0, "last": False})   # the Mac's, in two parts
+        node.send_json({**css, "seq": 3, "req": 0, "part": 1, "last": True})
+        assert next_of(ipad, "pane")["req"] == 7
+        assert next_of(mac, "pane") == {**css, "seq": 2, "req": 7, "part": 0, "last": False}
+        assert next_of(mac, "pane") == {**css, "seq": 3, "req": 7, "part": 1, "last": True}
+        node.send_json({**css, "seq": 4, "req": 0})            # answered already: goes nowhere
+        node.send_json({"t": "pane_ctl", "id": pid, "op": "title", "title": "after"})
+        assert next_of(mac, "pane", "pane_ctl")["op"] == "title"
+
+
 def test_frames_that_dont_check_are_dropped(core):
     c, james = core["c"], core["james"]
     with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
         pid = opened(core, node, app)
         for bad in ({"t": "pane", "id": pid, "seq": 1, "op": "set"},                           # no content
                     {"t": "pane", "id": pid, "seq": 1, "op": "set", "blocks": "x"},
-                    {"t": "pane", "id": pid, "seq": 1, "op": "patch", "patch": [{"op": "move", "path": "/b/h"}]},
+                    {"t": "pane", "id": pid, "seq": 1, "op": "set", "blocks": {"type": "stack"}},    # not a list
+                    {"t": "pane", "id": pid, "seq": 1, "op": "patch", "patch": [{"op": "move", "path": "/b/h",
+                                                                                  "from": "/b/state"}]},  # 3 ops only
                     {"t": "pane", "id": pid, "seq": 1, "op": "patch", "patch": [{"op": "replace", "path": "b"}]},
                     {"t": "pane", "id": pid, "seq": 1, "op": "input", "event": {"kind": "tap"}},  # an app's op
                     {"t": "pane", "id": pid, "seq": -1, "op": "patch", "patch": []},
@@ -201,21 +230,53 @@ def test_frames_that_dont_check_are_dropped(core):
         assert next_of(app, "pane")["seq"] == 3               # the node checked it: passed on, the snapshot waits
 
 
+def test_content_nested_too_deep_is_dropped_and_the_streams_stay_up(core):
+    """A review of P2 (5179 [5294]): content nested past Python's limit raised RecursionError in core's
+    receive loop, which dropped the node's whole stream (its panes, terminals and calls)."""
+    c, james = core["c"], core["james"]
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
+        pid = opened(core, node, app)
+        deep = {"type": "stack", "id": "d", "children": []}
+        for i in range(70):
+            deep = {"type": "stack", "id": f"d{i}", "children": [deep]}
+        node.send_json({"t": "pane", "id": pid, "seq": 1, "op": "set", "blocks": [deep]})        # over 64: dropped
+        node.send_json({"t": "pane", "id": pid, "seq": 2, "op": "patch",
+                        "patch": [{"op": "add", "path": "/b/h/x", "value": [deep]}]})
+        node.send_text('{"t": "pane", "x": ' + "[" * 100_000 + "]" * 100_000 + "}")                # past Python's limit
+        app.send_text('{"t": "pane_ctl", "x": ' + "[" * 100_000 + "]" * 100_000 + "}")
+        node.send_json({"t": "pane_ctl", "id": pid, "op": "title", "title": "still here"})
+        assert next_of(app, "pane", "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "title", "title": "still here"}
+        app.send_json({"t": "pane_ctl", "id": pid, "op": "resend"})
+        assert next_of(node, "pane_ctl")["op"] == "resend"
+
+
 def test_a_patch_applies_by_block_and_by_item():
-    content = {"blocks": {"type": "stack", "id": "root", "children": [
-        {"type": "tabs", "id": "t", "tabs": [{"id": "files", "children": [{"type": "list", "id": "ls", "items": []}]}]}]}}
+    content = {"blocks": [{"type": "heading", "id": "h", "text": "PR"},
+                          {"type": "tabs", "id": "t", "tabs": [{"id": "files", "children": [
+                              {"type": "list", "id": "ls", "items": []}]}]}]}
     panes.apply_patch(content, [{"op": "add", "path": "/b/ls/items/-", "value": {"id": "a"}},
                                 {"op": "add", "path": "/b/ls/items/0", "value": {"id": "b"}},
                                 {"op": "replace", "path": "/b/t/selected", "value": "files"}])
-    tabs = content["blocks"]["children"][0]
+    tabs = content["blocks"][1]
     assert tabs["selected"] == "files" and tabs["tabs"][0]["children"][0]["items"] == [{"id": "b"}, {"id": "a"}]
     panes.apply_patch(content, [{"op": "remove", "path": "/b/ls/items/0"}])
     assert tabs["tabs"][0]["children"][0]["items"] == [{"id": "a"}]
+    panes.apply_patch(content, [{"op": "add", "path": "/blocks/-", "value": {"type": "text", "id": "x"}},
+                                {"op": "add", "path": "/b/h/tone", "value": "good"}])     # a field not there yet
+    assert content["blocks"][-1]["id"] == "x" and content["blocks"][0]["tone"] == "good"
     board = {"board": {"items": [{"id": "lin_9f2", "state": "Todo", "category": "todo"}]}}
     panes.apply_patch(board, [{"op": "replace", "path": "/i/lin_9f2/state", "value": "In QA"},
                               {"op": "add", "path": "/board/items/-", "value": {"id": "lin_a11"}}])
     assert board["board"]["items"] == [{"id": "lin_9f2", "state": "In QA", "category": "todo"}, {"id": "lin_a11"}]
-    for bad in ("/b/missing/value", "/i/missing/state", "/b/ls"):
+    # a block or an item by its id alone is the block or item itself (5179 [5249])
+    blocks = {"blocks": [{"type": "text", "id": "a"}, {"type": "text", "id": "b"}]}
+    panes.apply_patch(blocks, [{"op": "replace", "path": "/b/b", "value": {"type": "stat", "id": "b"}},
+                               {"op": "add", "path": "/b/a", "value": {"type": "heading", "id": "first"}},
+                               {"op": "remove", "path": "/b/a"}])
+    assert blocks == {"blocks": [{"type": "heading", "id": "first"}, {"type": "stat", "id": "b"}]}
+    panes.apply_patch(board, [{"op": "remove", "path": "/i/lin_a11"}])
+    assert [i["id"] for i in board["board"]["items"]] == ["lin_9f2"]
+    for bad in ("/b/missing/value", "/i/missing/state"):
         with pytest.raises((KeyError, IndexError, TypeError, ValueError)):
             panes.apply_patch(content if bad.startswith("/b") else board, [{"op": "replace", "path": bad, "value": 1}])
 
@@ -249,6 +310,13 @@ def test_a_layout_is_one_per_person_with_a_version_and_an_event_for_their_apps(c
         stranger.send_json({"t": "call", "id": 1, "method": "GET", "path": "/v1/me"})
         assert next_of(stranger, "reply", "event")["t"] == "reply"          # never his layout's events
     assert c.get("/v1/workspaces/ws_1/layout", headers=core["editor"]).json()["version"] == 0
+    # the Mac's own tiles are core's kinds too (loupe, 5179 [5264])
+    mac = windows({"split": "h", "children": [{"pane": {"kind": "inbox"}},
+                                              {"pane": {"kind": "asset", "asset": "asset_1392", "version": 2}},
+                                              {"pane": {"kind": "page", "url": "https://spacesheep.dev/@james/x"}}]})
+    assert c.put("/v1/workspaces/ws_1/layout", headers=james, json={"version": 2, "windows": mac}).status_code == 200
+    page = windows({"pane": {"kind": "page", "url": "javascript:alert(1)"}})
+    assert c.put("/v1/workspaces/ws_1/layout", headers=james, json={"version": 3, "windows": page}).status_code == 400
     for bad in ({"pane": {"id": "pane_3"}},                                           # a pane's id, never
                 {"pane": {"kind": "browser"}},
                 {"split": "x", "children": [{"pane": {"kind": "thread"}}]},

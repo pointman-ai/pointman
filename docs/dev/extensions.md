@@ -280,7 +280,10 @@ value=3)` and `pane.update_item(item, state="Done")` set fields, and `pane.set_t
 `pane.close(reason)` do what they say. `@pane.on_input` takes each input; raising `Refused("why")`
 turns it down and the app snaps back. `@pane.on_context` and `@pane.on_close` get the rest. A pane's
 open, inputs, context and close run in order on its own thread, and `ext.panes(id)` lists the open
-ones for a periodic task to keep current.
+ones for a periodic task to keep current. That task builds all of a pane's content each time and
+calls `pane.show(blocks)` (or `show(board=…)`): only what changed goes out, as patches by id (a list's
+new rows added at the end, changed fields set, a board's items by id), so the apps animate in place
+and keep their tab and scroll. `changes` and `board_changes` are those diffs.
 
 ### An extension in its own repo
 

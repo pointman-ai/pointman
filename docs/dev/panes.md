@@ -90,9 +90,12 @@ back, exactly like `term` frames.
 ```
 
 - **`seq`:** each side counts its own from 0. A receiver drops a frame whose `seq` isn't higher than the
-  last it took.
-- **`set`:** the whole content (`blocks` or `board`). **`patch`:** RFC 6902 `add`, `replace` and
-  `remove` on it. Paths go through ids: `/b/<id>/…` addresses a block by its `id` wherever it is in the
+  last it took. Core renumbers app → node inputs per pane, so two apps on one pane (the Mac and the
+  iPad) make one count for the node; `refused.input` is that number (loupe, 5179 [5250]).
+- **`set`:** the whole content: `blocks`, a list of blocks, or `board`, an object. **`patch`:** RFC 6902
+  `add`, `replace` and `remove` on it; a patch with any other op is dropped whole (panenode, 5179
+  [5249]). `/b/<id>` alone is the block itself (replace swaps it, remove takes it out, add inserts before
+  it), and `/i/<id>` alone the item. Paths go through ids: `/b/<id>/…` addresses a block by its `id` wherever it is in the
   tree, and `/i/<id>/…` a board's item, so a patch doesn't break when a list above it grows. A plain
   pointer from the top (`/board/items/-`) is allowed too, for adding to a top-level list. `add` on an
   object member sets it whether or not it was there (a first `tone`), as RFC 6902 says (patchbay, 5179
@@ -149,7 +152,13 @@ that's unique in the pane; containers have `children`.
 | `form` | `fields: [{id, kind (text, secret-ref, select, toggle, number), label, value, choices}]`, `submit` | A form. Submit sends `submit` with the values. A secret is never a field: `secret-ref` names a vault item for the app's own sheet |
 | `empty` | `title`, `note` | A placeholder: nothing here yet, or what went wrong |
 
-- **A block the app doesn't know** is drawn as `empty` with its type. A block that doesn't check is
+- **`tone`** (stat, meter, list items, actions' buttons) is one of five (loupe, 5179 [5288]): `good`
+  (green: done or healthy), `warn` (orange: close to a limit), `bad` (red: needs you), `info` (blue: new
+  or working) and `neutral` (grey, the default). The apps read a few synonyms (`ok`, `error`, `accent`)
+  as the nearest of these, but extensions send these five.
+- **A block the app doesn't know** is drawn as `empty` with its type. The node passes it through
+  (with an `id` and a `type`, ids unique, inside the size limit), so an extension can use a new block
+  before every node updates. A block that doesn't check is
   left out, and the pane's `problems` say why, so its author sees it.
 - **The vocabulary grows rarely, through loupe,** and every extension shares each addition. A new
   block is a change to the apps, never to an extension.
@@ -216,7 +225,7 @@ GET/PUT /v1/workspaces/{ws}/layout
 - A layout names how to open each pane, never a pane's id. Opening one opens fresh panes, so a layout
   is safe to share, and an agent can arrange one for a task ("this thread, its PR, its agent's
   terminal"; [Agents drive panes](#agents-drive-panes)).
-- `thread` and `board` are native kinds: they're core's data, not a node's.
+- Native kinds, core's own data drawn by the apps: `thread`, `board`, `terminal`, `inbox`, `asset` (a file or artifact on the board) and `page` (a docs or Spacesheep page by its https:// url, until the spacesheep extension serves pages as panes; loupe, 5179 [5264]).
 - `version` guards against two devices saving over each other: a 409 carries the newer layout.
 - Limits: 8 windows, 20 tabs each, 64 panes in all, 8 splits deep, 64 KiB.
 - On the iPhone and iPad, the windows' tabs show as one tab strip, and a tab as a stack: one pane at a
@@ -229,15 +238,17 @@ can't: a person's panes are theirs alone.
 
 - **Whose panes.** An agent drives the panes of the person it's working for: whoever's post woke its
   run, or, for a session nobody woke, the person who owns the agent (who spawned it). Nobody else's.
-- **Its tools** (MCP), which work on the person's layout in core:
+- **Its tools** (MCP, MB-344), which change the person's layout in core. Places are addresses
+  (`w1:t2:p3`; `t2` a whole tab):
 
   | Tool | Does |
   |---|---|
-  | `open_pane(open, target, where?)` | Opens a pane: an extension's (`extension`, `open`, `target`), a thread, the board, or a terminal on an agent's session. `where` puts it beside a pane or in a new split; by default it goes beside the thread the agent is working in |
-  | `move_pane(pane, where)` | Moves one |
+  | `open_pane(extension, pane, target \| thread_id \| terminal_of \| board_view, at?, split?, new_tab?)` | Opens one: an extension's pane, a thread, a terminal on an agent's session, or the board. Beside `at` (a pane, or into a tab), else beside the thread the agent is working in, else in the front tab; `new_tab` puts it in a new tab. Answers its address |
+  | `move_pane(pane, to, split?)` | Moves one beside another, or into a tab |
   | `close_pane(pane)` | Closes one |
-  | `layout()` | The person's layout: kinds, titles and places, never what's in them |
-  | `set_layout(layout)` | Replaces it, with the `version` it read |
+  | `read_layout()` | Each pane's address, tab and what it is, never what's in it |
+
+  `PUT /v1/me/panes {agents, blocked}` is the person's switch (all agents, or some by handle).
 
 - **How it shows.** Core saves the layout (a new `version`) and sends `layout.updated` to the person's
   apps, which open, move or close panes to match. A pane an agent opened says so ("opened by @cairn"),
@@ -324,7 +335,7 @@ JSON-RPC over the extension's stdio (`extensions/host`), as its commands are:
 
 | Method | From | Params | Answer |
 |---|---|---|---|
-| `pane.open` | node | `{pane, open, target, context, viewer}` | `{format, title, blocks}` (or `board`, or `{format: "page", path}`) |
+| `pane.open` | node | `{pane, open, target, context, viewer}` | `{format, title, blocks}` (or `board`), or `{format: "page", title, path, folder?}`: `path` the first file, under `folder` (inside the extension's package, its state folder or a folder its permissions list; the package without one) |
 | `pane.input` | node | `{pane, seq, event}` | `{}` when it applied, and its patch follows; an error when it didn't, which the node sends the apps as `refused {input: seq, reason}` (the error's message, cut to 200 characters) |
 | `pane.context` | node | `{pane, context}` | nothing |
 | `pane.close` | node | `{pane, reason}` | nothing |
@@ -333,10 +344,14 @@ JSON-RPC over the extension's stdio (`extensions/host`), as its commands are:
 
 - The node checks every `set` and `patch` against blocks v2 (or the board's shape) and the size limits before it sends it, so
   a broken extension can't send the apps something they can't draw.
-- `page` panes: the node serves the extension's files under `/v1/panes/{id}/page/…`, relayed over the
-  stream as nodes' files already are. The app loads them in a web view that can't navigate away, runs no
-  app bridge but `postMessage({kind, block, value})`, which becomes `input`, and gets a strict CSP (no
-  network but its own pane's paths).
+- `page` panes: a page's files come through the pane's own frames (5179 [5267], [5268]). The app loads
+  the page in a web view through its own scheme (`pointman-pane://pane_12/index.html`); for each file
+  it sends `pane_ctl {op: "get", path, req}`, and the node answers `pane {op: "file", req, path, status,
+  type, data, part, last}`: base64, up to 1 MiB a part, parts in order and `last: true` on the final one,
+  404 for a file that isn't there, only regular files under the pane's folder (symlinks resolved first),
+  413 for one over 64 MiB; the node sends 704 KiB of data a part, so a frame stays under 1 MiB. Core numbers the `req`s itself,
+  so a file goes back only to the app that asked; nothing is stored or served over HTTP. The page can
+  reach nothing outside that scheme, and `postMessage({kind, block, value})` from it becomes `input`.
 - SDKs (Python and Rust) get `Pane` helpers: `open`, `set`, `patch`, `on_input`.
 
 ## Safety

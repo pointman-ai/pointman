@@ -21,7 +21,8 @@ a thread of its own.
 
 Panes (docs/dev/panes.md): an extension answers `pane.open` for each of its manifest's [[panes]],
 then keeps the pane up to date. Each pane's open, inputs, context and close run in order on a thread
-of its own.
+of its own. To keep one current, pane.show(blocks) (or show(board=…)) takes all of its content each
+time and sends only what changed, as patches by id, so the apps animate rows and numbers in place.
 
     @ext.pane("counter")
     def counter(pane):
@@ -41,6 +42,7 @@ of its own.
 
 from __future__ import annotations
 
+import copy
 import itertools
 import json
 import queue
@@ -104,6 +106,103 @@ def pointer(*parts) -> str:
     return "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in parts)
 
 
+def changes(old: list, new: list) -> list[dict] | None:
+    """What changed from one `blocks` content to the next, as patches by id: a block's changed fields
+    are set, and a list that only grew gets its new entries added at the end (new comments slide in),
+    so the apps keep their tab and their scroll. None when the blocks themselves changed (added, gone,
+    moved or of another type): send all of it. Which tab is open is the person's, so `selected` never
+    goes."""
+    ops: list[dict] = []
+    return ops if _same_blocks(old, new, ops) else None
+
+
+def _same_blocks(old, new, ops: list[dict]) -> bool:
+    if not isinstance(old, list) or not isinstance(new, list) or len(old) != len(new):
+        return False
+    pairs = list(zip(old, new))
+    if not all(isinstance(a, dict) and isinstance(b, dict) and isinstance(b.get("id"), str)
+               and a.get("id") == b["id"] and a.get("type") == b.get("type") for a, b in pairs):
+        return False
+    return all(_same_block(a, b, ops) for a, b in pairs)
+
+
+def _same_block(a: dict, b: dict, ops: list[dict]) -> bool:
+    bid = b["id"]
+    for key in [*a, *(k for k in b if k not in a)]:
+        before, after = a.get(key), b.get(key)
+        if before == after or key == "selected":
+            continue
+        path = pointer("b", bid, key)
+        if key == "children" and isinstance(before, list) and isinstance(after, list):
+            if not _same_blocks(before, after, ops):
+                return False
+        elif key == "tabs" and isinstance(before, list) and isinstance(after, list):
+            if len(before) != len(after) or any(s.get("id") != t.get("id") for s, t in zip(before, after)):
+                return False
+            for i, (s, t) in enumerate(zip(before, after)):
+                if s.get("title") != t.get("title"):
+                    ops.append({"op": "add", "path": pointer("b", bid, "tabs", i, "title"), "value": t.get("title")})
+                if not _same_blocks(s.get("children") or [], t.get("children") or [], ops):
+                    return False
+        elif isinstance(before, list) and isinstance(after, list) and len(after) > len(before) \
+                and after[:len(before)] == before:
+            ops.extend({"op": "add", "path": f"{path}/-", "value": item} for item in after[len(before):])
+        elif key in b:
+            ops.append({"op": "add", "path": path, "value": after})
+        else:
+            ops.append({"op": "remove", "path": path})
+    return True
+
+
+def board_changes(old: dict, new: dict) -> list[dict]:
+    """What changed from one `board` content to the next: items by id (their changed fields set, new
+    ones added, gone ones removed; the apps order cards by `rank`), and the rest (`project`, `states`,
+    `groups`) whole where it changed."""
+    ops: list[dict] = []
+    for key in [*old, *(k for k in new if k not in old)]:
+        if key == "items":
+            continue
+        if key in new and old.get(key) != new[key]:
+            ops.append({"op": "add", "path": pointer("board", key), "value": new[key]})
+        elif key not in new:
+            ops.append({"op": "remove", "path": pointer("board", key)})
+    was = {it["id"]: it for it in old.get("items") or [] if isinstance(it, dict) and isinstance(it.get("id"), str)}
+    now = [it for it in new.get("items") or [] if isinstance(it, dict) and isinstance(it.get("id"), str)]
+    ids = {it["id"] for it in now}
+    ops.extend({"op": "remove", "path": pointer("i", iid)} for iid in was if iid not in ids)
+    for it in now:
+        before = was.get(it["id"])
+        if before is None:
+            ops.append({"op": "add", "path": "/board/items/-", "value": it})
+            continue
+        for key in [*before, *(k for k in it if k not in before)]:
+            if key in it and before.get(key) != it[key]:
+                ops.append({"op": "add", "path": pointer("i", it["id"], key), "value": it[key]})
+            elif key not in it:
+                ops.append({"op": "remove", "path": pointer("i", it["id"], key)})
+    return ops
+
+
+def _find(content, kind: str, iid: str) -> dict | None:
+    """The block (kind "b") or board item ("i") with this id, in content as the apps have it."""
+    if kind == "i":
+        items = content.get("items") if isinstance(content, dict) else None
+        return next((it for it in items or [] if isinstance(it, dict) and it.get("id") == iid), None)
+    for block in content if isinstance(content, list) else []:
+        if not isinstance(block, dict):
+            continue
+        if block.get("id") == iid:
+            return block
+        lists = [block.get("children")] + [t.get("children") for t in block.get("tabs") or [] if isinstance(t, dict)]
+        for children in lists:
+            if (found := _find(children, "b", iid)) is not None:
+                return found
+    return None
+
+
+_UNSET, _UNKNOWN = object(), object()     # what show compares with: nothing sent yet, or after a hand-made patch
+
+
 class Pane:
     """One open pane: what opened it, and the line to the person's apps showing it. Given to the
     extension's @ext.pane handler, which returns its first content; set and patch change it after."""
@@ -122,29 +221,70 @@ class Pane:
         self._q: queue.Queue = queue.Queue()
         self._lock = threading.Lock()
         self._held: list[dict] | None = []             # what it sent before its open was answered
+        self._last: Any = _UNSET                       # what the apps have, for show
+        self._shown = threading.Lock()
 
     def set(self, blocks: list | None = None, *, board: dict | None = None) -> None:
         """All of its content: blocks (v2) for a `blocks` pane, or a `board`."""
         if (blocks is None) == (board is None):
             raise ValueError("set takes blocks or a board")
-        if board is None:
-            self._notify("pane.set", blocks=blocks)
-        else:
-            self._notify("pane.set", board=board)
+        with self._shown:
+            if board is None:
+                self._notify("pane.set", blocks=blocks)
+            else:
+                self._notify("pane.set", board=board)
+            self._last = copy.deepcopy(blocks if board is None else board)
+
+    def show(self, blocks: list | None = None, *, board: dict | None = None) -> None:
+        """All of its content as it is now: only what changed since the last goes out, as patches by id
+        (changes, board_changes), or all of it when the blocks themselves changed. Nothing when nothing
+        did."""
+        if (blocks is None) == (board is None):
+            raise ValueError("show takes blocks or a board")
+        new = copy.deepcopy(blocks if board is None else board)
+        with self._shown:
+            last = self._last
+            if last is _UNSET or last is _UNKNOWN:
+                ops = None
+            elif last == new:
+                return
+            else:
+                ops = changes(last, new) if board is None else board_changes(last, new)
+            if ops is None:
+                self._notify("pane.set", **({"blocks": new} if board is None else {"board": new}))
+            elif ops:
+                self._notify("pane.patch", patch=ops)
+            self._last = new
 
     def patch(self, ops: list[dict]) -> None:
-        """RFC 6902 operations on its content. Paths go through ids, /b/<block>/… or /i/<item>/…,
-        so a patch still lands when a list above it grows."""
+        """RFC 6902 operations on its content (add, replace and remove). Paths go through ids,
+        /b/<block>/… or /i/<item>/…, so a patch still lands when a list above it grows."""
         if ops:
-            self._notify("pane.patch", patch=ops)
+            with self._shown:
+                self._notify("pane.patch", patch=ops)
+                self._last = _UNKNOWN
 
     def update(self, block: str, **fields) -> None:
         """Set some of one block's fields, there before or not: pane.update("count", value=3, tone="good")."""
-        self.patch([{"op": "add", "path": pointer("b", block, k), "value": v} for k, v in fields.items()])
+        self._set_fields("b", block, fields)
 
     def update_item(self, item: str, **fields) -> None:
         """Set some of one board item's fields: pane.update_item("lin_9f2", state="Done", category="done")."""
-        self.patch([{"op": "add", "path": pointer("i", item, k), "value": v} for k, v in fields.items()])
+        self._set_fields("i", item, fields)
+
+    def _set_fields(self, kind: str, iid: str, fields: dict) -> None:
+        """A patch of field sets, kept in what show compares with, so the next show sends only what
+        changed after it."""
+        if not fields:
+            return
+        with self._shown:
+            self._notify("pane.patch", patch=[{"op": "add", "path": pointer(kind, iid, k), "value": v}
+                                              for k, v in fields.items()])
+            target = None if self._last is _UNSET or self._last is _UNKNOWN else _find(self._last, kind, iid)
+            if target is None:
+                self._last = _UNKNOWN
+            else:
+                target.update(copy.deepcopy(fields))
 
     def set_title(self, title: str) -> None:
         self._notify("pane.title", title=title)
@@ -241,9 +381,11 @@ class Extension:
         return register
 
     def panes(self, open_id: str | None = None) -> list[Pane]:
-        """The panes open now (only one [[panes]] id's, if given), for a task that keeps them current."""
+        """The panes open now (only one [[panes]] id's, if given), once their open is answered: for a
+        task that keeps them current."""
         with self._panes_lock:
-            return [p for p in self._panes.values() if open_id is None or p.open == open_id]
+            panes = [p for p in self._panes.values() if open_id is None or p.open == open_id]
+        return [p for p in panes if p._held is None and p.closed is None]
 
     def on_start(self, fn):
         """Called once, after the node has said hello and given the settings."""
@@ -458,6 +600,10 @@ class Extension:
             self._drop_pane(pane, "failed")
             self._reply_error(rid, str(e) or type(e).__name__)
             return
+        with pane._shown:                    # what the apps have now, unless it showed more while opening
+            if pane._last is _UNSET:
+                content = answer.get("blocks", answer.get("board"))
+                pane._last = copy.deepcopy(content) if content is not None else _UNKNOWN
         with pane._lock:                     # the answer first, then what it sent while opening
             self._send({"jsonrpc": "2.0", "id": rid, "result": answer})
             held, pane._held = pane._held or [], None

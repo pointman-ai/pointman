@@ -52,13 +52,19 @@ MAX_LAYOUT_PANES = 64
 MAX_LAYOUT_DEPTH = 8
 MAX_WINDOWS = 8
 MAX_TABS = 20
-APP_OPS = ("context", "resend", "close")   # pane_ctl an app may send (resend: the whole content again, as a set)
+APP_OPS = ("context", "resend", "get", "close")   # pane_ctl an app may send (resend: all of it again, as a set;
+                                                  # get: one of a page's files, answered by a `file` frame)
+MAX_PENDING = 64                        # a page's files asked for and not yet answered, per pane
+MAX_DEPTH = 64                          # how deep a pane's content nests (the node caps it too)
 NODE_OPS = ("opened", "title", "closed", "close")
 NUMBER = re.compile(r"[0-9]{1,18}")
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")          # an extension's id, and a pane's within it
 PAGE_PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,255}")   # a page's file, under its pane (never ..)
 IDS = ("thread", "item", "agent", "post", "file")         # what context names, ids only
 INPUTS = ("tap", "submit", "select", "scroll_end", "resize", "move", "rank", "open", "edit")
+# a layout's own kinds: core's data, drawn by the apps themselves (loupe, 5179 [5264]); a page by its
+# address stays until the spacesheep extension serves pages as panes
+NATIVE = ("thread", "board", "terminal", "inbox", "asset", "page")
 
 
 class Refused(Exception):
@@ -72,6 +78,19 @@ class Refused(Exception):
 def iso(t: float) -> str:
     """A time as /v1 gives them (v1/common.iso)."""
     return datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def depth(value, limit: int = MAX_DEPTH) -> int:
+    """How deep a JSON value nests, counted without recursion, stopping past `limit`."""
+    deepest, todo = 0, [(value, 1)]
+    while todo:
+        v, d = todo.pop()
+        if isinstance(v, (dict, list)):
+            deepest = max(deepest, d)
+            if deepest > limit:
+                return deepest
+            todo.extend((x, d + 1) for x in (v.values() if isinstance(v, dict) else v))
+    return deepest
 
 
 def compact(value) -> str:
@@ -202,23 +221,76 @@ def close_left_open(conn) -> int:
 # ---------------------------------------------------------------- content: set and patch
 
 
-def _find_block(node, bid: str):
+def _block_home(node, bid: str):
+    """(the list a block is in, its index), wherever it is: a pane's blocks are a list (docs/dev/panes.md),
+    and containers hold theirs in `children` (tabs: each tab's `children`)."""
+    if isinstance(node, list):
+        for i, child in enumerate(node):
+            if isinstance(child, dict) and child.get("id") == bid and "type" in child:
+                return node, i
+            found = _block_home(child, bid)
+            if found is not None:
+                return found
+        return None
     if isinstance(node, dict):
-        if node.get("id") == bid and "type" in node:
-            return node
         for k in ("children", "tabs"):
-            for child in node.get(k) or []:
-                found = _find_block(child, bid)
-                if found is not None:
-                    return found
+            found = _block_home(node.get(k) or [], bid)
+            if found is not None:
+                return found
     return None
 
 
-def _find_item(board, iid: str):
-    for it in (board or {}).get("items") or []:
+def _item_home(content: dict, iid: str):
+    items = (content.get("board") or {}).get("items")
+    for i, it in enumerate(items or []):
         if isinstance(it, dict) and it.get("id") == iid:
-            return it
+            return items, i
     return None
+
+
+def _locate(content: dict, path: str):
+    """(the container, the key in it) a path names: /b/<id>[/…] a block by its id, /i/<id>[/…] a board's
+    item by its id, else a plain JSON pointer from the content's top (/blocks/-, /board/items/-)."""
+    parts = [p.replace("~1", "/").replace("~0", "~") for p in path.split("/")[1:]]
+    if len(parts) >= 2 and parts[0] in ("b", "i"):
+        home = _block_home(content.get("blocks"), parts[1]) if parts[0] == "b" else _item_home(content, parts[1])
+        if home is None:
+            raise KeyError(path)
+        container, key = home
+        rest = parts[2:]
+    else:
+        container, key, rest = content, None, parts
+        if not rest:
+            raise KeyError(path)
+    for part in rest:
+        if key is not None:
+            container = _step(container, key)
+        key = part
+    return container, key
+
+
+def _get(container, key):
+    return container[int(key)] if isinstance(container, list) else container[key]
+
+
+def _put(container, key, value, op: str) -> None:
+    if isinstance(container, list):
+        if key == "-":
+            container.append(value)
+        elif op == "replace":
+            container[int(key)] = value
+        else:
+            container.insert(int(key), value)
+    elif isinstance(container, dict):
+        container[key] = value
+    else:
+        raise TypeError("not a list or an object")
+
+
+def _drop(container, key):
+    if isinstance(container, list):
+        return container.pop(int(key))
+    return container.pop(key)
 
 
 def _step(target, key: str):
@@ -228,36 +300,29 @@ def _step(target, key: str):
 
 
 def apply_patch(content: dict, ops: list) -> None:
-    """RFC 6902's add, replace and remove on a pane's content, with the protocol's paths by id:
-    /b/<block id>/… in a blocks pane, /i/<item id>/… in a board's, else a plain JSON pointer from the
-    top. Raises KeyError, IndexError, TypeError or ValueError on one that doesn't apply."""
+    """RFC 6902 on a pane's content (add, replace, remove, move, copy, test), with the protocol's paths by
+    id: /b/<block id>[/…] in a blocks pane, /i/<item id>[/…] in a board's (with nothing after the id: the
+    block or item itself), else a plain JSON pointer from the top. Raises KeyError, IndexError, TypeError
+    or ValueError on one that doesn't apply (some of the patch may have been applied by then: the caller
+    drops the snapshot, and a `set` brings it back)."""
     for op in ops:
-        parts = [p.replace("~1", "/").replace("~0", "~") for p in op["path"].split("/")[1:]]
-        if parts and parts[0] == "b" and len(parts) >= 2:
-            target, parts = _find_block(content.get("blocks"), parts[1]), parts[2:]
-        elif parts and parts[0] == "i" and len(parts) >= 2:
-            target, parts = _find_item(content.get("board"), parts[1]), parts[2:]
+        kind = op["op"]
+        if kind == "test":
+            container, key = _locate(content, op["path"])
+            if _get(container, key) != op["value"]:
+                raise ValueError(f"test failed at {op['path']}")
+            continue
+        if kind in ("move", "copy"):
+            source, skey = _locate(content, op["from"])
+            value = _drop(source, skey) if kind == "move" else json.loads(compact(_get(source, skey)))
+            container, key = _locate(content, op["path"])
+            _put(container, key, value, "add")
+            continue
+        container, key = _locate(content, op["path"])
+        if kind == "remove":
+            _drop(container, key)
         else:
-            target = content
-        if target is None or not parts:
-            raise KeyError(op["path"])
-        for key in parts[:-1]:
-            target = _step(target, key)
-        last = parts[-1]
-        if op["op"] == "remove":
-            if isinstance(target, list):
-                del target[int(last)]
-            else:
-                del target[last]
-        elif isinstance(target, list):
-            if last == "-":
-                target.append(op["value"])
-            elif op["op"] == "add":
-                target.insert(int(last), op["value"])
-            else:
-                target[int(last)] = op["value"]
-        else:
-            target[last] = op["value"]
+            _put(container, key, op["value"], kind)
 
 
 # ---------------------------------------------------------------- frames
@@ -274,6 +339,8 @@ def _seq(value) -> bool:
 
 
 def _patch_ok(ops) -> bool:
+    """add, replace and remove only, as the node lets through (panenode, 5179 [5249]): a patch with
+    anything else is dropped whole. Each has a path, and add and replace a value."""
     return isinstance(ops, list) and 0 < len(ops) <= 1000 and all(
         isinstance(o, dict) and o.get("op") in ("add", "replace", "remove") and isinstance(o.get("path"), str)
         and o["path"].startswith("/") and (o["op"] == "remove" or "value" in o) for o in ops)
@@ -297,17 +364,27 @@ def frame(msg: dict, side: str) -> tuple[int, dict] | None:
             out["event"] = event
         elif op == "set":
             fmt = next((f for f in KEPT if f in msg), None)
-            if fmt is None or not isinstance(msg[fmt], dict):
-                return None
+            if fmt is None or not isinstance(msg[fmt], list if fmt == "blocks" else dict) or depth(msg[fmt]) > MAX_DEPTH:
+                return None                   # blocks: a list of them; a board: its object; never too deep
             out[fmt] = msg[fmt]
         elif op == "patch":
-            if not _patch_ok(msg.get("patch")):
+            if not _patch_ok(msg.get("patch")) or depth(msg["patch"]) > MAX_DEPTH:
                 return None
             out["patch"] = msg["patch"]
         elif op == "refused":
             if not _seq(msg.get("input")):
                 return None
             out.update(input=msg["input"], reason=str(msg.get("reason") or "")[:200])
+        elif op == "file":                    # a page's file, for the app that asked (5179 [5267])
+            req, path, status, kind, data = (msg.get(k) for k in ("req", "path", "status", "type", "data"))
+            if not _seq(req) or not isinstance(path, str) or not PAGE_PATH.fullmatch(path) or ".." in path.split("/") \
+                    or type(status) is not int or not 100 <= status <= 599 or not isinstance(data, str) \
+                    or not isinstance(kind, str) or not re.fullmatch(r"[\w.+-]+/[\w.+-]+(; ?charset=[\w-]+)?", kind):
+                return None
+            part, last = msg.get("part", 0), msg.get("last", True)    # a file over 1 MiB comes in parts, in order
+            if not _seq(part) or not isinstance(last, bool):
+                return None
+            out.update(req=req, path=path, status=status, type=kind, data=data, part=part, last=last)
         else:
             return None
         return pid, out
@@ -333,6 +410,11 @@ def frame(msg: dict, side: str) -> tuple[int, dict] | None:
             out["context"] = clean_context(msg.get("context"))
         except Refused:
             return None
+    if op == "get":
+        path, req = msg.get("path"), msg.get("req")
+        if not _seq(req) or not isinstance(path, str) or not PAGE_PATH.fullmatch(path) or ".." in path.split("/"):
+            return None
+        out.update(path=path, req=req)
     if op in ("close", "closed"):
         out["reason"] = str(msg.get("reason") or "")[:200]
     return pid, out
@@ -353,9 +435,13 @@ class Live:
     format: str | None = None
     title: str | None = None
     content: dict | None = None       # a blocks or board pane's content now: its snapshot
-    dirty: bool = False               # patched since it was last saved
-    up: int = -1                      # the last seq from the apps, and from the node: older ones are dropped
-    down: int = -1
+    dirty: bool = False               # changed since it was last saved
+    saved: bool = False               # its first content has been saved
+    up: dict = field(default_factory=dict)    # each app connection's last seq: older ones are dropped
+    up_next: int = 0                  # core numbers inputs to the node itself: two apps each count from 0
+    down: int = -1                    # the node's last seq
+    asked: dict = field(default_factory=dict)   # core's req for a page's file -> (the asking app, its own req)
+    asked_next: int = 0
     as_of: float = field(default_factory=db.now)
 
 
@@ -408,9 +494,15 @@ class Relay:
             return                        # not one of this person's panes: dropped
         out = got[1]
         if out["t"] == "pane":
-            if out["seq"] <= p.up:
-                return                    # seen already (a replay, or from before a reconnect)
-            p.up = out["seq"]
+            if out["seq"] <= p.up.get(app.conn_id, -1):
+                return                    # seen already from this app (a replay)
+            p.up[app.conn_id] = out["seq"]
+            out["seq"], p.up_next = p.up_next, p.up_next + 1   # one count for the node, whichever app sent it
+        if out.get("op") == "get":            # numbered by core, so the file goes back to this app alone
+            if len(p.asked) >= MAX_PENDING:
+                return                        # too many waiting: refused, not passed on (the app asks again)
+            p.asked[p.asked_next] = (app.conn_id, out["req"])
+            out["req"], p.asked_next = p.asked_next, p.asked_next + 1
         p.seen = time.monotonic()
         await self._to_node(p, out)
         if out.get("op") == "close":
@@ -427,6 +519,12 @@ class Relay:
             if out["seq"] <= p.down:
                 return
             p.down = out["seq"]
+            if out["op"] == "file":
+                asker = p.asked.pop(out["req"], None) if out["last"] else p.asked.get(out["req"])
+                app = self.streams.apps.get(asker[0]) if asker else None
+                if app is not None and app.send is not None and app.member_id == p.member_id:
+                    await app.send({**out, "req": asker[1]})
+                return
             if not self._keep(p, out):
                 return                    # content that doesn't fit, or a patch for none: not passed on
         elif out["op"] == "opened":
@@ -445,15 +543,22 @@ class Relay:
             content = {fmt: out[fmt]}
             if len(compact(content)) > MAX_CONTENT:
                 return False
-            p.format, p.content, p.dirty, p.as_of = p.format or fmt, content, False, db.now()
-            self._save_soon(p)
+            first = not p.saved
+            p.format, p.content, p.as_of = p.format or fmt, content, db.now()
+            if first:                         # saved at once, so the next open draws it straight away
+                p.dirty, p.saved = False, True
+                self._save_soon(p)
+            else:                             # a pane that sets often (a clock) is saved by the sweep
+                p.dirty = True
             return True
         if out["op"] == "patch":
             if p.content is None:
                 return False
             try:
                 apply_patch(p.content, out["patch"])
-            except (KeyError, IndexError, TypeError, ValueError):
+                if depth(p.content) > MAX_DEPTH:
+                    raise ValueError("too deep")
+            except (KeyError, IndexError, TypeError, ValueError, RecursionError):
                 log.info("pane pane_%d: a patch didn't apply to its snapshot; it waits for the next set", p.id)
                 p.content = None          # a set brings it back
                 return True               # the node checked it: the apps may still take it
@@ -615,11 +720,14 @@ def check_tree(root, count: list[int]) -> None:
             pane = node["pane"]
             if not isinstance(pane, dict) or "id" in pane:
                 raise Refused(400, "invalid_request", "layout: a pane says how to open it, never its id")
-            if not (pane.get("kind") in ("thread", "board", "terminal")
+            if not (pane.get("kind") in NATIVE
                     or (isinstance(pane.get("extension"), str) and NAME.fullmatch(pane["extension"])
                         and isinstance(pane.get("open"), str) and NAME.fullmatch(pane["open"]))):
-                raise Refused(400, "invalid_request", "layout: a pane is a thread, the board, a terminal, or an "
-                                                      "extension's (extension, open, target)")
+                raise Refused(400, "invalid_request", "layout: a pane is one of core's (" + ", ".join(NATIVE)
+                              + ") or an extension's (extension, open, target)")
+            if pane.get("kind") == "page" and not (isinstance(pane.get("url"), str)
+                                                   and pane["url"].startswith("https://") and len(pane["url"]) <= 2048):
+                raise Refused(400, "invalid_request", "layout: a page pane has its https:// url")
             count[0] += 1
             if count[0] > MAX_LAYOUT_PANES:
                 raise Refused(400, "invalid_request", f"layout: at most {MAX_LAYOUT_PANES} panes")
