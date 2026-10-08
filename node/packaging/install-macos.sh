@@ -90,6 +90,13 @@ if [ "$ALONE" = yes ]; then
     while launchctl print "gui/$(id -u)/$PY_LABEL" >/dev/null 2>&1 && [ $i -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
     if [ -f "$PY_PLIST" ]; then mv -f "$PY_PLIST" "$PY_PLIST.off"; fi
     echo "stopped the Python node ($PY_LABEL); its plist is $PY_PLIST.off"
+    # `pointman` is the Rust build now (MB-328); core's verbs pass through to the package's `pointman-py`
+    if [ -x "$HOME/.local/bin/pointman-py" ]; then
+        ln -sf pointman-node "$HOME/.local/bin/pointman"
+        echo "pointman is the Rust build (pointman-node); core's verbs go to pointman-py"
+    else
+        echo "pointman stays the Python CLI until the package has pointman-py (\`pointman upgrade\`, MB-328)" >&2
+    fi
     if [ -f "$AGENT_TOML" ] && [ -x "$PY" ]; then
         "$PY" - "$AGENT_TOML" <<'PY'
 import sys, tomlkit

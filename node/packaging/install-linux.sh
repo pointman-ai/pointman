@@ -125,6 +125,13 @@ if [ "$ALONE" = yes ]; then
         mv -f "$f" "$f.off"
         echo "stopped the Python node ($old); its unit is $f.off"
     done
+    # `pointman` is the Rust build now (MB-328); core's verbs pass through to the package's `pointman-py`
+    if [ -x "$HOME/.local/bin/pointman-py" ]; then
+        ln -sf pointman-node "$HOME/.local/bin/pointman"
+        echo "pointman is the Rust build (pointman-node); core's verbs go to pointman-py"
+    else
+        echo "pointman stays the Python CLI until the package has pointman-py (\`pointman upgrade\`, MB-328)" >&2
+    fi
     if grep -q '^moved *=' "$HOME/.config/message-board/agent.toml" 2>/dev/null; then
         echo "agent.toml has a \`moved\` line: take it out, so this node runs every extension" >&2
     fi
