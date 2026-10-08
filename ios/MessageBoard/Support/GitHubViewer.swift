@@ -164,8 +164,8 @@ enum GitHubViewer {
         }
     }
 
-    /// A row's id to scroll to: the first line a file link points at.
-    static let target = "github-viewer-target"
+    /// The panel's scrolled content, where a file link's lines are measured to scroll to them.
+    static let content = "github-viewer-content"
 
     #if os(macOS)
     static let font = Font.system(.callout, design: .monospaced)
@@ -308,6 +308,14 @@ struct GitHubViewerView: View {
     @State private var opened: Set<String> = []
     /// the tab picked; nil for the one its link opens on
     @State private var tab: GitHubViewer.Tab?
+    /// where it's scrolled: a file link's lines are scrolled to by their height (GitHubFileBox)
+    @State private var position = ScrollPosition(edge: .top)
+    /// the top of the lines a file link points at, in the content, once laid out
+    @State private var lineTop: CGFloat?
+    /// how far the content scrolls: the lines are scrolled to once it reaches them
+    @State private var room: CGFloat = 0
+    /// the link whose lines it scrolled to (once each, so it's left where you scroll it)
+    @State private var scrolledTo: URL?
 
     var body: some View {
         Group {
@@ -332,7 +340,11 @@ struct GitHubViewerView: View {
         }
         .task(id: load.ask) { await load.load(model) }
         .onChange(of: load.state == .unseen) { _, gone in if gone { unseen(load.url) } }
-        .onChange(of: load.url) { tab = nil }
+        .onChange(of: load.url) {
+            tab = nil
+            lineTop = nil
+            position.scrollTo(edge: .top)
+        }
     }
 
     private func content(_ view: GitHubView) -> some View {
@@ -348,11 +360,20 @@ struct GitHubViewerView: View {
                     if shown == .conversation, let thread = view.thread {
                         GitHubConversation(thread: thread, isPull: view.kind != "issue", diffs: load.diffs)
                     } else {
-                        files(view, lines: lines)
+                        files(view, lines: lines) { y in
+                            lineTop = y
+                            revealLines()
+                        }
                     }
                 }
                 .padding(Space.m)
+                .coordinateSpace(.named(GitHubViewer.content))
                 .textSelection(.enabled)
+            }
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height - $0.containerSize.height } action: { _, now in
+                room = now
+                revealLines()
             }
             .task(id: view.url) {
                 if shown == .conversation, let thread = view.thread,
@@ -361,17 +382,23 @@ struct GitHubViewerView: View {
                     proxy.scrollTo(id, anchor: UnitPoint(x: 0, y: 0.1))
                     return
                 }
-                guard lines != nil, view.file != nil else { return }
-                try? await Task.sleep(for: .milliseconds(80))            // once the file's rows are laid out
-                proxy.scrollTo(GitHubViewer.target, anchor: UnitPoint(x: 0, y: 0.2))
             }
         }
     }
 
-    /// The Files tab: a file link's file, then each changed file's diff.
-    @ViewBuilder private func files(_ view: GitHubView, lines: ClosedRange<Int>?) -> some View {
+    /// A file link's lines, scrolled to near the top once they're laid out and the content reaches
+    /// them (it grows over a few passes; scrolling sooner stops short).
+    private func revealLines() {
+        guard let lineTop, scrolledTo != load.url, room >= lineTop - 80 else { return }
+        scrolledTo = load.url
+        position.scrollTo(y: max(0, lineTop - 80))
+    }
+
+    /// The Files tab: a file link's file, then each changed file's diff. `measured` has the top of
+    /// the lines a file link points at, in the panel's content.
+    @ViewBuilder private func files(_ view: GitHubView, lines: ClosedRange<Int>?, measured: @escaping (CGFloat) -> Void) -> some View {
         if let file = view.file {
-            GitHubFileBox(file: file, lines: lines)
+            GitHubFileBox(file: file, lines: lines, measured: measured)
             if !view.files.isEmpty {
                 Text(view.pull.map { "Changed in #\($0.number)" } ?? "Changed in this commit")
                     .font(.headline).padding(.top, Space.s)
@@ -486,10 +513,13 @@ private struct GitHubViewHead: View {
 }
 
 /// A file at a commit with its line numbers, the lines its link points at picked out; a long one
-/// shows the part around them, the rest a tap away.
+/// shows the part around them, the rest a tap away. `measured` has the first of those lines' top in
+/// the panel's content, so the panel can scroll there: their row is inside the box's sideways
+/// ScrollView, where ScrollViewReader doesn't reach.
 private struct GitHubFileBox: View {
     let file: GitHubView.File
     let lines: ClosedRange<Int>?
+    let measured: (CGFloat) -> Void
     @State private var whole = false
 
     var body: some View {
@@ -513,10 +543,14 @@ private struct GitHubFileBox: View {
             if shown.lowerBound > first { more("Show lines \(first)–\(shown.lowerBound - 1)") }
             ForEach(Array(shown), id: \.self) { n in
                 let picked = lines?.contains(n) == true
-                CodeRow(numbers: [n], digits: digits, marker: nil, text: all.indices.contains(n - first) ? all[n - first] : "",
-                        language: language, palette: palette,
-                        tint: picked ? Tone.highlight.opacity(Fill.chip) : nil, gutter: picked ? Tone.highlight.opacity(Fill.edge) : nil)
-                    .id(n == lines?.lowerBound ? GitHubViewer.target : "line-\(n)")
+                let row = CodeRow(numbers: [n], digits: digits, marker: nil, text: all.indices.contains(n - first) ? all[n - first] : "",
+                                  language: language, palette: palette,
+                                  tint: picked ? Tone.highlight.opacity(Fill.chip) : nil, gutter: picked ? Tone.highlight.opacity(Fill.edge) : nil)
+                if n == lines?.lowerBound {
+                    row.onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(GitHubViewer.content)).minY } action: { measured($0) }
+                } else {
+                    row
+                }
             }
             if shown.upperBound < first + all.count - 1 { more("Show lines \(shown.upperBound + 1)–\(first + all.count - 1)") }
             if file.truncated {
