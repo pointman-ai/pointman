@@ -1,0 +1,107 @@
+import XCTest
+#if os(macOS)
+@testable import Message_Board
+#else
+@testable import MessageBoard
+#endif
+
+/// Panes (MB-342): a pane follows its node's frames (panes.md, "Frames"): seq, set, patch by id,
+/// refused, the node away, and inputs only while it's live.
+@MainActor
+final class PaneSessionTests: XCTestCase {
+    final class Sent: PaneLink {
+        var frames: [[String: Any]] = []
+        func send(_ frame: [String: Any]) { frames.append(frame) }
+    }
+
+    static let blocks: JSONValue = .array([.object(["type": .string("text"), "id": .string("t"), "markdown": .string("one")])])
+
+    func open(_ link: Sent, away: Bool = false) -> PaneSession {
+        PaneSession(PaneOpened(id: "pane_12", extension: "github", machine: "mac-m4", format: away ? .blocks : nil,
+                               state: away ? "away" : nil, asOf: away ? 1_760_000_000 : nil, blocks: away ? Self.blocks : nil),
+                    link: link)
+    }
+
+    func testOpenedThenSetDrawsAndTakesInput() {
+        let link = Sent()
+        let pane = open(link)
+        XCTAssertEqual(pane.phase, .opening)
+        pane.send(.tap(block: "approve"))
+        XCTAssertTrue(link.frames.isEmpty, "no input before the node says opened")
+        pane.receive(["t": "pane_ctl", "id": "pane_12", "op": "opened", "format": "blocks", "title": "PR 42"])
+        pane.receive(["t": "pane", "id": "pane_12", "seq": 0, "op": "set", "blocks": [["type": "text", "id": "t", "markdown": "one"]]])
+        XCTAssertEqual(pane.phase, .live)
+        XCTAssertEqual(pane.format, .blocks)
+        XCTAssertEqual(pane.title, "PR 42")
+        XCTAssertEqual(pane.content, Self.blocks)
+        pane.send(.tap(block: "approve"))
+        pane.send(.select(block: "tabs", value: "files"))
+        XCTAssertEqual(link.frames.count, 2)
+        XCTAssertEqual(link.frames[0]["op"] as? String, "input")
+        XCTAssertEqual(link.frames[0]["seq"] as? UInt64, 0)
+        XCTAssertEqual(link.frames[1]["seq"] as? UInt64, 1)
+        XCTAssertEqual((link.frames[1]["event"] as? [String: Any])?["kind"] as? String, "select")
+    }
+
+    func testOldSeqAndOtherPanesAreDropped() {
+        let pane = open(Sent())
+        pane.receive(["t": "pane_ctl", "id": "pane_12", "op": "opened", "format": "blocks"])
+        pane.receive(["t": "pane", "id": "pane_12", "seq": 3, "op": "set", "blocks": [["type": "empty", "id": "e", "title": "new"]]])
+        let after = pane.content
+        pane.receive(["t": "pane", "id": "pane_12", "seq": 3, "op": "set", "blocks": [["type": "empty", "id": "e", "title": "repeat"]]])
+        pane.receive(["t": "pane", "id": "pane_12", "seq": 2, "op": "set", "blocks": [["type": "empty", "id": "e", "title": "old"]]])
+        pane.receive(["t": "pane", "id": "pane_13", "seq": 9, "op": "set", "blocks": [["type": "empty", "id": "e", "title": "not mine"]]])
+        XCTAssertEqual(pane.content, after)
+    }
+
+    func testRefusedSnapsBack() {
+        let pane = open(Sent())
+        pane.receive(["t": "pane_ctl", "id": "pane_12", "op": "opened", "format": "board"])
+        let before = pane.revision
+        pane.receive(["t": "pane", "id": "pane_12", "seq": 0, "op": "refused", "input": 5, "reason": "Linear decides when parents close"])
+        XCTAssertEqual(pane.refusal, "Linear decides when parents close")
+        XCTAssertGreaterThan(pane.revision, before)
+    }
+
+    func testAwayShowsTheSnapshotThenComesBack() {
+        let link = Sent()
+        let pane = open(link, away: true)
+        XCTAssertEqual(pane.phase, .away(asOf: Date(timeIntervalSince1970: 1_760_000_000)))
+        XCTAssertEqual(pane.content, Self.blocks, "drawn at once from core's snapshot")
+        pane.send(.tap(block: "approve"))
+        XCTAssertTrue(link.frames.isEmpty, "inputs are off while the node is away")
+        pane.receive(["t": "pane_ctl", "id": "pane_12", "op": "opened", "format": "blocks"])
+        XCTAssertEqual(pane.phase, .live)
+    }
+
+    func testNodeGoneKeepsBlocksButClosesPages() {
+        let blocks = open(Sent())
+        blocks.receive(["t": "pane_ctl", "id": "pane_12", "op": "opened", "format": "blocks"])
+        blocks.receive(["t": "pane", "id": "pane_12", "seq": 0, "op": "set", "blocks": [["type": "text", "id": "t", "markdown": "one"]]])
+        blocks.receive(["t": "pane_ctl", "id": "pane_12", "op": "closed", "reason": "node_gone", "as_of": 1_760_000_100.0])
+        XCTAssertEqual(blocks.phase, .away(asOf: Date(timeIntervalSince1970: 1_760_000_100)))
+        XCTAssertNotNil(blocks.content)
+
+        let page = open(Sent())
+        page.receive(["t": "pane_ctl", "id": "pane_12", "op": "opened", "format": "page"])
+        page.receive(["t": "pane_ctl", "id": "pane_12", "op": "closed", "reason": "node_gone"])
+        XCTAssertEqual(page.phase, .closed("The machine's node went offline."))
+    }
+
+    func testCloseSaysSoOnce() {
+        let link = Sent()
+        let pane = open(link)
+        pane.close()
+        pane.close()
+        XCTAssertEqual(link.frames.count, 1)
+        XCTAssertEqual(link.frames[0]["t"] as? String, "pane_ctl")
+        XCTAssertEqual(link.frames[0]["op"] as? String, "close")
+    }
+
+    func testJSONBothWays() {
+        let any: [String: Any] = ["a": [1, true, "x", NSNull()], "b": ["c": 2.5]]
+        let value = PaneJSON.value(any)
+        XCTAssertEqual(value, .object(["a": .array([.number(1), .bool(true), .string("x"), .null]), "b": .object(["c": .number(2.5)])]))
+        XCTAssertEqual(PaneJSON.value(PaneJSON.any(value!)), value)
+    }
+}

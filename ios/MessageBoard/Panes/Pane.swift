@@ -28,20 +28,50 @@ enum PaneInput: Hashable {
     case select(block: String, value: String)
     /// a list with `more` scrolled to its end: load more
     case scrollEnd(block: String)
+    /// a `board` pane's own gestures (panes.md, "Boards"), by item id: a card moved to one of the
+    /// board's `states` (by name), put just before or after another, opened, or its fields edited
+    case move(item: String, to: String)
+    case rank(item: String, before: String? = nil, after: String? = nil)
+    case open(item: String)
+    case edit(item: String, fields: [String: JSONValue])
 
-    var block: String {
+    /// the block that sent it (nil for a board's gestures, which name an item)
+    var block: String? {
         switch self {
         case .tap(let b, _), .submit(let b, _), .select(let b, _), .scrollEnd(let b): return b
+        case .move, .rank, .open, .edit: return nil
         }
     }
 
-    /// `event` as it goes on the wire: {kind, block, value}
+    /// `event` as it goes on the wire: {kind, block, value}, or a board's {kind, item, …}
     var event: JSONValue {
         switch self {
         case .tap(let b, let v): return .object(["kind": .string("tap"), "block": .string(b), "value": v ?? .null])
         case .submit(let b, let v): return .object(["kind": .string("submit"), "block": .string(b), "value": .object(v)])
         case .select(let b, let v): return .object(["kind": .string("select"), "block": .string(b), "value": .string(v)])
         case .scrollEnd(let b): return .object(["kind": .string("scroll_end"), "block": .string(b), "value": .null])
+        case .move(let i, let to): return .object(["kind": .string("move"), "item": .string(i), "to": .string(to)])
+        case .rank(let i, let before, let after):
+            var e: [String: JSONValue] = ["kind": .string("rank"), "item": .string(i)]
+            if let before { e["before"] = .string(before) }
+            if let after { e["after"] = .string(after) }
+            return .object(e)
+        case .open(let i): return .object(["kind": .string("open"), "item": .string(i)])
+        case .edit(let i, let f): return .object(["kind": .string("edit"), "item": .string(i), "fields": .object(f)])
         }
+    }
+}
+
+/// JSON both ways: frames come and go as JSONSerialization's objects, content is kept as JSONValue.
+enum PaneJSON {
+    static func value(_ any: Any?) -> JSONValue? {
+        guard let any, JSONSerialization.isValidJSONObject([any]),
+              let data = try? JSONSerialization.data(withJSONObject: [any]) else { return nil }
+        return (try? JSONDecoder().decode([JSONValue].self, from: data))?.first
+    }
+
+    static func any(_ value: JSONValue) -> Any? {
+        guard let data = try? JSONEncoder().encode([value]) else { return nil }
+        return ((try? JSONSerialization.jsonObject(with: data)) as? [Any])?.first
     }
 }

@@ -1,0 +1,187 @@
+import Foundation
+
+// One open pane (docs/dev/panes.md, "Opening a pane", "Frames", "Kept when the node is away"): what
+// core answered the open with, then the node's frames by id. It draws at once from the open's answer
+// (the pane's last content, kept by core), and the node's own content replaces it when it comes.
+// Inputs go out with this side's seq; the node answers with a patch, or `refused` and why, and then
+// what showed early snaps back (`revision` moves, and the views drop their local state).
+// Shared with the Mac.
+
+/// Where a pane's frames go: the stream (shared by the app's panes), or a test's fake.
+protocol PaneLink: AnyObject {
+    func send(_ frame: [String: Any])
+}
+
+/// What the person is looking at, as ids only (panes.md, "Context"): sent with the open and to every
+/// open pane as it changes.
+struct PaneContext: Hashable {
+    var thread: String?
+    var item: String?
+    var agent: String?
+    var post: String?
+    var file: String?
+
+    var json: [String: Any] {
+        var c: [String: Any] = [:]
+        if let thread { c["thread"] = thread }
+        if let item { c["item"] = item }
+        if let agent { c["agent"] = agent }
+        if let post { c["post"] = post }
+        if let file { c["file"] = file }
+        return c
+    }
+}
+
+/// Core's answer to `POST …/panes`: the pane's id, and its last content when core has it (its node
+/// away: `state: "away"`, or just its snapshot, so it draws at once).
+struct PaneOpened: Decodable, Hashable {
+    let id: String
+    let `extension`: String
+    var machine: String?
+    var format: PaneFormat?
+    var title: String?
+    var state: String?
+    /// when the content was last the node's own (unix seconds)
+    var asOf: Double?
+    var blocks: JSONValue?
+    var board: JSONValue?
+
+    enum CodingKeys: String, CodingKey {
+        case id, `extension`, machine, format, title, state, blocks, board
+        case asOf = "as_of"
+    }
+}
+
+@MainActor @Observable
+final class PaneSession: Identifiable {
+    enum Phase: Equatable {
+        /// asked for; the node hasn't said `opened` yet (the snapshot may show meanwhile)
+        case opening
+        case live
+        /// the node is away: its last content shows greyed, inputs off
+        case away(asOf: Date?)
+        case closed(String)
+
+        var takesInput: Bool { self == .live }
+    }
+
+    nonisolated let id: String
+    let ext: String
+    let machine: String?
+    private(set) var phase: Phase
+    private(set) var format: PaneFormat?
+    private(set) var title: String?
+    /// `blocks`: the array of blocks; `board`: the board object
+    private(set) var content: JSONValue?
+    /// moves on whenever the content is the node's anew, and on a refusal: views key local state to it
+    private(set) var revision = 0
+    /// the node's reason for the last input it refused, until the next input
+    private(set) var refusal: String?
+    /// a patch didn't apply: what shows may be wrong until the node sends the whole content again
+    private(set) var stale = false
+    private(set) var asOf: Date?
+
+    private var seqIn: UInt64?
+    private var seqOut: UInt64 = 0
+    private weak var link: PaneLink?
+
+    init(_ opened: PaneOpened, link: PaneLink?) {
+        id = opened.id
+        ext = opened.extension
+        machine = opened.machine
+        format = opened.format
+        title = opened.title
+        content = opened.blocks ?? opened.board
+        let asOf = opened.asOf.map { Date(timeIntervalSince1970: $0) }
+        self.asOf = asOf
+        phase = opened.state == "away" ? .away(asOf: asOf) : .opening
+        self.link = link
+    }
+
+    // MARK: from the node (through core)
+
+    func receive(_ frame: [String: Any]) {
+        guard frame["id"] as? String == id else { return }
+        switch frame["t"] as? String {
+        case "pane": pane(frame)
+        case "pane_ctl": control(frame)
+        default: break
+        }
+    }
+
+    private func pane(_ frame: [String: Any]) {
+        guard let seq = TermFrame.seq(frame) else { return }
+        if let last = seqIn, seq <= last { return }                 // an old or repeated frame
+        seqIn = seq
+        switch frame["op"] as? String {
+        case "set":
+            guard let new = PaneJSON.value(frame["blocks"] ?? frame["board"]) else { return }
+            content = new
+            stale = false
+            fresh()
+        case "patch":
+            guard let ops = PaneJSON.value(frame["patch"]), let old = content else { return }
+            do {
+                content = try PanePatch.apply(ops, to: old)
+                fresh()
+            } catch {
+                stale = true                                         // the next set puts it right
+            }
+        case "refused":
+            refusal = (frame["reason"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "That didn't go through."
+            revision += 1                                            // what showed early snaps back
+        default:
+            break
+        }
+    }
+
+    private func control(_ frame: [String: Any]) {
+        switch frame["op"] as? String {
+        case "opened":
+            if let f = (frame["format"] as? String).flatMap(PaneFormat.init) { format = f }
+            if let t = frame["title"] as? String { title = t }
+            phase = .live
+        case "title":
+            if let t = frame["title"] as? String { title = t }
+        case "closed":
+            let reason = frame["reason"] as? String
+            let keeps = format == .blocks || format == .board
+            if reason == "node_gone", keeps, content != nil {
+                if let at = TermFrame.field(frame, "as_of") as Double? { asOf = Date(timeIntervalSince1970: at) }
+                phase = .away(asOf: asOf ?? Date())
+            } else {
+                phase = .closed(TermFrame.reason(reason))
+            }
+        default:
+            break
+        }
+    }
+
+    /// The node's content is current: the time shown greyed later is now.
+    private func fresh() {
+        asOf = Date()
+        revision += 1
+        if case .away = phase { phase = .live }
+    }
+
+    // MARK: to the node
+
+    /// An input from the content. Ignored unless the pane is live.
+    func send(_ input: PaneInput) {
+        guard phase.takesInput, let link, let event = PaneJSON.any(input.event) else { return }
+        refusal = nil
+        link.send(["t": "pane", "id": id, "seq": seqOut, "op": "input", "event": event])
+        seqOut += 1
+    }
+
+    func context(_ c: PaneContext) {
+        guard phase.takesInput else { return }
+        link?.send(["t": "pane_ctl", "id": id, "op": "context", "context": c.json])
+    }
+
+    func close() {
+        if case .closed = phase { return }
+        link?.send(["t": "pane_ctl", "id": id, "op": "close", "reason": "closed"])
+        phase = .closed(TermFrame.reason("closed"))
+    }
+}
