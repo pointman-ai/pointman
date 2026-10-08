@@ -219,7 +219,7 @@ GET/PUT /v1/workspaces/{ws}/layout
 - A layout names how to open each pane, never a pane's id. Opening one opens fresh panes, so a layout
   is safe to share, and an agent can arrange one for a task ("this thread, its PR, its agent's
   terminal"; [Agents drive panes](#agents-drive-panes)).
-- `thread` and `board` are native kinds: they're core's data, not a node's.
+- Native kinds, core's own data drawn by the apps: `thread`, `board`, `terminal`, `inbox`, `asset` (a file or artifact on the board) and `page` (a docs or Spacesheep page by its https:// url, until the spacesheep extension serves pages as panes; loupe, 5179 [5264]).
 - `version` guards against two devices saving over each other: a 409 carries the newer layout.
 - Limits: 8 windows, 20 tabs each, 64 panes in all, 8 splits deep, 64 KiB.
 - On the iPhone and iPad, the windows' tabs show as one tab strip, and a tab as a stack: one pane at a

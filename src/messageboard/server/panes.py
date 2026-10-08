@@ -59,6 +59,9 @@ NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")          # an extension's id, and
 PAGE_PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,255}")   # a page's file, under its pane (never ..)
 IDS = ("thread", "item", "agent", "post", "file")         # what context names, ids only
 INPUTS = ("tap", "submit", "select", "scroll_end", "resize", "move", "rank", "open", "edit")
+# a layout's own kinds: core's data, drawn by the apps themselves (loupe, 5179 [5264]); a page by its
+# address stays until the spacesheep extension serves pages as panes
+NATIVE = ("thread", "board", "terminal", "inbox", "asset", "page")
 
 
 class Refused(Exception):
@@ -671,11 +674,14 @@ def check_tree(root, count: list[int]) -> None:
             pane = node["pane"]
             if not isinstance(pane, dict) or "id" in pane:
                 raise Refused(400, "invalid_request", "layout: a pane says how to open it, never its id")
-            if not (pane.get("kind") in ("thread", "board", "terminal")
+            if not (pane.get("kind") in NATIVE
                     or (isinstance(pane.get("extension"), str) and NAME.fullmatch(pane["extension"])
                         and isinstance(pane.get("open"), str) and NAME.fullmatch(pane["open"]))):
-                raise Refused(400, "invalid_request", "layout: a pane is a thread, the board, a terminal, or an "
-                                                      "extension's (extension, open, target)")
+                raise Refused(400, "invalid_request", "layout: a pane is one of core's (" + ", ".join(NATIVE)
+                              + ") or an extension's (extension, open, target)")
+            if pane.get("kind") == "page" and not (isinstance(pane.get("url"), str)
+                                                   and pane["url"].startswith("https://") and len(pane["url"]) <= 2048):
+                raise Refused(400, "invalid_request", "layout: a page pane has its https:// url")
             count[0] += 1
             if count[0] > MAX_LAYOUT_PANES:
                 raise Refused(400, "invalid_request", f"layout: at most {MAX_LAYOUT_PANES} panes")

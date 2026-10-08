@@ -262,6 +262,13 @@ def test_a_layout_is_one_per_person_with_a_version_and_an_event_for_their_apps(c
         stranger.send_json({"t": "call", "id": 1, "method": "GET", "path": "/v1/me"})
         assert next_of(stranger, "reply", "event")["t"] == "reply"          # never his layout's events
     assert c.get("/v1/workspaces/ws_1/layout", headers=core["editor"]).json()["version"] == 0
+    # the Mac's own tiles are core's kinds too (loupe, 5179 [5264])
+    mac = windows({"split": "h", "children": [{"pane": {"kind": "inbox"}},
+                                              {"pane": {"kind": "asset", "asset": "asset_1392", "version": 2}},
+                                              {"pane": {"kind": "page", "url": "https://spacesheep.dev/@james/x"}}]})
+    assert c.put("/v1/workspaces/ws_1/layout", headers=james, json={"version": 2, "windows": mac}).status_code == 200
+    page = windows({"pane": {"kind": "page", "url": "javascript:alert(1)"}})
+    assert c.put("/v1/workspaces/ws_1/layout", headers=james, json={"version": 3, "windows": page}).status_code == 400
     for bad in ({"pane": {"id": "pane_3"}},                                           # a pane's id, never
                 {"pane": {"kind": "browser"}},
                 {"split": "x", "children": [{"pane": {"kind": "thread"}}]},
