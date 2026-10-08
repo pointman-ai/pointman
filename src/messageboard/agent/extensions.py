@@ -35,7 +35,7 @@ from ..extensions.host import ExtensionError, ExtensionHost, Output, find, versi
 from ..extensions.manifest import VERSION, Manifest, ManifestError, in_range, load
 from . import media, pages, sequences, vault
 from .client import ServerError
-from .config import AgentConfig, moved
+from .config import AgentConfig, moved, reread_moved
 from .resolve import ResolveUnavailable
 
 log = logging.getLogger(__name__)
@@ -547,7 +547,8 @@ class NodeExtensions:
         node started (`pointman node add` puts it in and turns it on) starts, one turned off stops, and
         one whose newest installed version changed (`pointman node upgrade`) moves to it: the new version
         starts beside the old, which stops only once the new one is running (MB-230). A version that
-        doesn't start is stopped, the old one goes on, and it's marked so it isn't tried again. Each
+        doesn't start is stopped, the old one goes on, and it's marked so it isn't tried again. One
+        added to agent.toml's `moved` since stops here, for the Rust node runs it now. Each
         version is tried once, so a behaviour or one that can't start isn't tried every time. Returns
         what it did."""
         if not self._moving.acquire(blocking=False):    # an install from the apps is moving one now
@@ -558,10 +559,13 @@ class NodeExtensions:
             self._moving.release()
 
     def _follow(self) -> list[str]:
+        if reread_moved(self.cfg):              # one moved to the Rust node since: it stops here below
+            log.info("extensions: agent.toml's moved is now %s", self.cfg.moved)
         want = [e for e in runs_here(self.cfg, self.state_dir) if e != "resolve"]
         hosts, done = dict(self.hosts), []        # swapped in whole: other threads read self.hosts
         for ext_id in [e for e in hosts if e not in want]:
             hosts.pop(ext_id).stop()
+            self._tried.pop(ext_id, None)       # stopped, not broken: wanted again, it starts again
             done.append(f"stopped {ext_id}")
         self.hosts = dict(hosts)
         for ext_id in want:

@@ -128,6 +128,25 @@ def test_moved_extensions_start_nothing_here(installed):
     assert set(jobs.hosts) == {"demo"}
 
 
+def test_one_moved_while_the_node_runs_stops_here_without_a_restart(installed):
+    """patchbay, thread 5179 [5399]: linear went into `moved` after the node started, and its copy here
+    ran on until a restart. follow() reads `moved` again each time round."""
+    path = installed / "agent.toml"
+    toml = (f'server = "http://x"\ntoken = "t"\nroot = "{installed}"\nname = "studio"\nextensions = ["demo"]\n'
+            f'extensions_dir = "{installed / "installed"}"\n')
+    path.write_text(toml)
+    cfg = load(path)
+    jobs = NodeExtensions(cfg, installed / "state", client=None, publisher=None,
+                          finish=lambda *a, **k: None, cancelled=lambda rid: False)
+    assert set(jobs.hosts) == {"demo"} and jobs.follow() == []
+    path.write_text(toml + 'moved = ["demo"]\n')
+    assert jobs.follow() == ["stopped demo"] and jobs.hosts == {} and cfg.moved == ["demo"]
+    path.write_text("not toml [")                                       # a half-written file: what it had stays
+    assert jobs.follow() == [] and cfg.moved == ["demo"]
+    path.write_text(toml)                                               # moved back: it starts here again
+    assert jobs.follow() == ["started demo 0.1.0"] and set(jobs.hosts) == {"demo"}
+
+
 def test_moved_extensions_leave_installs_to_the_rust_node(world, monkeypatch):
     app, cfg, _root, _viewer = world
     cfg.moved = ["extensions"]

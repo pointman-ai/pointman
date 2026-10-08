@@ -105,6 +105,8 @@ class AgentConfig:
     # notes stay), "extensions" (every extension but Resolve: none starts here and none of their jobs
     # is taken), or one extension by its id
     moved: list[str] = field(default_factory=list)
+    # the agent.toml it was read from (load()), so follow() can read `moved` again; None when built in code
+    path: Path | None = None
 
     # ---------------------------------------------------------------- rules
 
@@ -143,6 +145,24 @@ def moved(cfg, part: str) -> bool:
     return part in parts or ("extensions" in parts and part not in ("dailies", "resolve"))
 
 
+def reread_moved(cfg) -> bool:
+    """Read agent.toml's `moved` again, so an extension added there while the node runs stops here
+    without a restart (extensions' follow() calls it each time round; "dailies" still needs one, as
+    their watchers start with the node). True when it changed; a file that can't be read leaves what it
+    had, and a config built in code (no path) is left alone."""
+    path = getattr(cfg, "path", None)
+    if path is None:
+        return False
+    try:
+        got = tomllib.loads(Path(path).read_text(encoding="utf-8")).get("moved", [])
+    except (OSError, ValueError):
+        return False
+    if not isinstance(got, list) or got == cfg.moved:
+        return False
+    cfg.moved = [str(x) for x in got]
+    return True
+
+
 def _profile(d: dict | None, base: VideoProfile) -> VideoProfile:
     d = d or {}
     return VideoProfile(height=int(d.get("height", base.height)), bitrate=str(d.get("bitrate", base.bitrate)),
@@ -155,6 +175,7 @@ def load(path: Path = CONFIG_PATH) -> AgentConfig:
     d = tomllib.loads(path.read_text(encoding="utf-8"))
     base = _profile(d.get("video"), VideoProfile())
     cfg = AgentConfig(server=d["server"].rstrip("/"), token=d["token"], root=Path(d["root"]).expanduser())
+    cfg.path = path
     cfg.name = d.get("name", os.uname().nodename.split(".")[0])
     cfg.video = base
     for key in ("stable_seconds", "scan_interval", "notes_file", "min_free_gb", "resolve", "blender", "keep_awake", "dailies",

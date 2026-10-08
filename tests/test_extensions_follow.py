@@ -80,6 +80,8 @@ def test_mb_ext_add_while_the_node_runs(node, tmp_path):
     # turned off (the apps' remove): it stops
     _turn(tmp_path / "state", "accounts", False)
     assert jobs.follow() == ["stopped accounts"] and "accounts" not in jobs.hosts
+    _turn(tmp_path / "state", "accounts", True)       # and on again: it starts again, no restart
+    assert jobs.follow() == ["started accounts 0.2.0"]
 
 
 def test_a_behaviour_is_tried_once(node, tmp_path):
