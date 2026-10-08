@@ -14,6 +14,7 @@ mod files;
 mod health;
 mod jobs;
 mod logs;
+mod media;
 mod permissions;
 mod proto;
 mod questions;

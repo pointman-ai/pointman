@@ -4,7 +4,6 @@
 //! through: `projects check` (offline, on cairn's parser), `sync` itself, and `pair` where core's
 //! data is on this machine.
 
-pub mod build;
 pub mod channel;
 
 use std::path::{Path, PathBuf};
@@ -18,7 +17,7 @@ use serde_json::{json, Value};
 
 use super::api::{self, Core};
 use crate::config;
-use build::{Build, Profile};
+use crate::media::{self as build, Build, Profile};
 
 // ---------------------------------------------------------------- arguments
 
@@ -470,7 +469,7 @@ fn publish_file(
     let st = std::fs::metadata(&src).with_context(|| format!("{}: no such file", src.display()))?;
     let reporter = Reporter { rel: rel.to_string(), last: Mutex::new(String::new()) };
     let report = |stage: &str, frac: Option<f64>| reporter.report(stage, frac);
-    let work = workdir()?;
+    let work = build::workdir()?;
     let built = build(cfg, &src, rel, root, &work, &report);
     let out = built.and_then(|b| {
         let mtime = st
@@ -498,26 +497,6 @@ fn publish_file(
     out
 }
 
-/// The cache's scratch folder for one file's build (publisher.py's `workdir`).
-fn workdir() -> Result<PathBuf> {
-    let cache = match config::env("AGENT_CACHE") {
-        Some(p) => config::expand(Path::new(&p)),
-        None if cfg!(target_os = "macos") => config::home().join("Library/Caches/message-board"),
-        None => config::home().join(".cache/message-board"),
-    };
-    let base = cache.join("work");
-    std::fs::create_dir_all(&base).with_context(|| format!("making {}", base.display()))?;
-    for n in 0..100u32 {
-        let nanos =
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().subsec_nanos();
-        let dir = base.join(format!("job-{:x}{:x}{n}", std::process::id(), nanos));
-        if std::fs::create_dir(&dir).is_ok() {
-            return Ok(dir);
-        }
-    }
-    bail!("couldn't make a scratch folder in {}", base.display())
-}
-
 /// publisher.py's `build`: what each kind of file becomes.
 fn build(cfg: &Setup, src: &Path, rel: &str, root: &Path, work: &Path, report: build::Progress) -> Result<Build> {
     match build::kind_of(src) {
@@ -527,7 +506,7 @@ fn build(cfg: &Setup, src: &Path, rel: &str, root: &Path, work: &Path, report: b
         }
         Some("image") => build::build_image(src, work, report),
         Some("audio") => build::build_audio(src, work, report),
-        Some("page") => build::build_page(src, root, work, report),
+        Some("page") => build::build_page(src, root, work, report, None),
         Some("model") => build::build_model(src, work, report, &cfg.blender),
         Some("document") => build::build_document(src, work, report),
         _ => {

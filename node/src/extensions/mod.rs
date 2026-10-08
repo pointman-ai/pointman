@@ -25,6 +25,7 @@
 pub mod host;
 pub mod install;
 pub mod manifest;
+pub mod outputs; // MB-353
 pub mod panes;
 pub mod version;
 
@@ -873,7 +874,8 @@ impl Extensions {
         }
     }
 
-    /// A command's main outputs, published where the job was asked (opendesign's page and still).
+    /// A command's main outputs, built and published where the job was asked (outputs.rs): the
+    /// first one published is the job's result.
     async fn publish_outputs(
         &self,
         host: &Arc<Host>,
@@ -883,29 +885,11 @@ impl Extensions {
         let Some(files) = self.files.lock().unwrap().clone() else {
             anyhow::bail!("this node can't publish files yet");
         };
-        let mut last = None;
-        for o in done.outputs.iter().filter(|o| o.role == "main") {
-            let extras: Vec<Value> = done
-                .outputs
-                .iter()
-                .filter(|x| x.role != "main")
-                .map(|x| json!({"file": x.path, "role": x.role, "mime": x.meta.get("mime")}))
-                .collect();
-            let name = o.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let mut files_in =
-                vec![json!({"file": o.path, "role": if o.kind == "page" { "page" } else { "main" }, "name": name})];
-            files_in.extend(extras);
-            let body = json!({
-                "project": {"slug": host.id, "name": host.manifest.extension.name},
-                "asset": {"path": format!("{}/{}", host.id, name), "kind": o.kind, "title": o.meta.get("title")},
-                "files": files_in,
-                "meta": o.meta,
-                "caption": summary(&cmd.kind, &done.result),
-                "post": {"request_id": cmd.id, "thread_id": cmd.params.get("thread_id")},
-            });
-            last = Some(files.publish(body, std::slice::from_ref(&host.state_dir)).await?);
-        }
-        Ok(last)
+        // what it may publish itself (files.publish), and where the dailies are
+        let mut roots: Vec<PathBuf> = host.manifest.permissions.folders.iter().map(|f| expand(f)).collect();
+        roots.push(host.state_dir.clone());
+        let dailies = self.agent_toml().get("root").and_then(|r| r.as_str()).map(expand);
+        outputs::publish(files.as_ref(), cmd, done, roots, dailies, &self.opts.node).await
     }
 
     async fn patch(&self, path: &str, body: Value) {
