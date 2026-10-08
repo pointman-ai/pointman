@@ -1,0 +1,284 @@
+# Panes: one kind, fed by a node
+
+James, thread 4815 ([4816]–[4824]): the apps' panes shouldn't embed applications one by one. A pane shows
+something that lives elsewhere, and everything an extension shows comes from a node. The apps register
+no extensions, so every extension works on the Mac, the iPhone and the iPad alike, and nothing the apps
+run is downloaded (App Store rule 2.5.2).
+
+This is the protocol between a node (an extension, or the node itself), core and the apps. It
+generalises terminals ([terminals.md](terminals.md)), which already work this way.
+
+The draft for review, with the flow, blocks, a board and layouts to click through, is the Spacesheep
+space https://spacesheep.dev/@james/pointman-pane-protocol (James, 4815 [4825]). This file is the
+spec; keep the two in step.
+
+## The rule
+
+- **A pane shows something that lives elsewhere.** What it shows lives on a node: an extension's
+  data, a shell, an agent's session. The pane only attaches, and the app can quit, move to another
+  device, or come back later.
+- **One kind of pane, four formats.** The node picks the format of each pane. The apps carry one
+  renderer for each format, and nothing per extension.
+
+  | Format | What it is | For |
+  |---|---|---|
+  | `blocks` | A tree of native blocks (below), updated by patches | Most panes: GitHub's diffs and conversation, rota's accounts, CI |
+| `board` | Items in core's projects shape ([projects.md](projects.md)), drawn by the native board | Linear, GitHub Projects and Jira boards (James, 4815 [4826]) |
+  | `terminal` | The encrypted byte stream terminals already use | Neovim, shells, agents' sessions |
+  | `page` | HTML the node serves, in a sandboxed web view | What blocks can't do yet: a Spacesheep page, a Blender preview |
+
+- **What stays native, outside panes:**
+  - the thread and the board, which are core's own data, not a node's;
+  - signing, secrets and devices (Face ID, device keys, vault sheets), which have to be the app's own
+    and never something a node draws.
+- **Work you do *in* a tool stays in the tool.** Neovim runs in a `terminal` pane and talks to
+  Pointman through a plugin on the node's socket. Blender and Resolve stay their own apps, and Pointman
+  hands them context. Nothing is rebuilt inside the apps.
+
+## Opening a pane
+
+1. **What asks.** Someone taps something an extension claims (a link its manifest's `[[links]]`
+   matches, a `/command`, an item, a button), or restores a saved layout. The app sends:
+
+   ```json
+   POST /v1/workspaces/{ws}/panes
+   {"extension": "github", "machine": "mac-m4", "open": "view", "target": {"url": "https://github.com/…/pull/42"},
+    "context": {"thread": "thr_4159", "item": "item_326"}}
+   → 201 {"id": "pane_12", "extension": "github", "machine": "mac-m4", "format": null, "title": null}
+   ```
+
+   - `open` names one of the extension's `[[panes]]` (below).
+   - `machine` is optional: core picks a machine where the extension runs, preferring the asker's own.
+   - `context` is what the person is looking at (see Context below).
+
+2. **Core** checks that the person may use that extension, records the pane (the `panes` table), and
+   queues `pane.open` to that machine's node: `{pane, extension, open, target, context, viewer: {person,
+   device}}`. Who may open a pane is anyone in the workspace who may use the extension. A pane is its
+   opener's. Sharing a pane is a later step.
+
+3. **The node** hands it to the extension (JSON-RPC `pane.open`, below), which answers with its format,
+   title and first content. The node sends `pane_ctl opened`, then the content.
+
+4. **Frames** go both ways through core by id, as terminals' do, until either side closes the pane.
+
+`terminal` panes open as terminals do (`POST …/terminals`, sealed key, signed by a device). They only
+show in a layout as panes, and nothing about them changes.
+
+## Frames
+
+On the stream ([stream.md](stream.md)). `blocks` and `board` panes use them; terminals keep their
+own `term` frames. Core relays them by id, from the node to the opener's apps and
+back, exactly like `term` frames.
+
+```json
+{"t": "pane", "id": "pane_12", "seq": 3, "op": "set",   "blocks": [ … ]}                // node → app
+{"t": "pane", "id": "pane_12", "seq": 4, "op": "patch", "patch": [ {"op": "replace", "path": "/b/files/2/status", "value": "merged"} ]}
+{"t": "pane", "id": "pane_12", "seq": 5, "op": "input", "event": {"kind": "tap", "block": "approve", "value": null}}   // app → node
+{"t": "pane", "id": "pane_12", "seq": 6, "op": "refused", "input": 5, "reason": "Linear decides when parents close"}  // node → app
+{"t": "pane_ctl", "id": "pane_12", "op": "opened", "format": "blocks", "title": "PR 42 · Fix the keeper"}
+{"t": "pane_ctl", "id": "pane_12", "op": "context", "context": {"thread": "thr_4159"}}  // app → node
+{"t": "pane_ctl", "id": "pane_12", "op": "close", "reason": "closed"}
+```
+
+- **`seq`:** each side counts its own from 0. A receiver drops a frame whose `seq` isn't higher than the
+  last it took.
+- **`set`:** the whole content (`blocks` or `board`). **`patch`:** RFC 6902 operations on it. Paths go
+  through ids: `/b/<id>/…` addresses a block by its `id` wherever it is in the tree, and `/i/<id>/…` a
+  board's item, so a patch doesn't break when a list above it grows.
+- **Size:** at most 1 MiB a frame, which is the stream's limit. A bigger `set` is refused, and a pane
+  that needs more uses a `page`.
+- **`refused`:** the input with that `seq` didn't apply, and why. The app undoes what it showed early
+  (a card snaps back) and shows the reason. An input that worked needs no answer: its patch is the
+  answer.
+- **`input` events:** `tap` (a button or a row), `submit` (a form's values), `select` (a list or tabs),
+  `scroll_end` (load more), `resize` (`cols`/`rows` or `width`/`height`). Each names the block that
+  sent it.
+- **Control ops:**
+
+  | `op` | From | Carries | What |
+  |---|---|---|---|
+  | `opened` | node | `format`, `title` | It's open; content follows |
+  | `title` | node | `title` | The title changed |
+  | `context` | app | `context` | What the person is looking at changed (below) |
+  | `close` | either side, or core | `reason` | Close it |
+  | `closed` | node, or core to apps | `reason` | It's closed |
+
+- **Core closes a pane** for the same reasons as a terminal: idle 30 minutes, the node gone (its stream
+  dropped), the app gone for 30 s, 24 hours old, no node took it in 60 s, or core restarted. A
+  `blocks` pane that closes because its node left keeps its last content (below).
+
+## Blocks, version 2
+
+Version 1 (`text`, `chart`, `actions`; [extensions.md](extensions.md#slash-commands-and-blocks)) stays
+as it is, and posts keep using it. Panes use version 2, a superset. Every block has `type` and an `id`
+that's unique in the pane; containers have `children`.
+
+| Block | Fields | Drawn as |
+|---|---|---|
+| `stack` | `children`, `axis` (`v` or `h`), `gap` | A column or a row |
+| `tabs` | `tabs: [{id, title, children}]`, `selected` | Tabs. A change sends `select` |
+| `text` | `markdown` | Text, as a post's |
+| `heading` | `text`, `level` (1–3), `subtitle` | A title |
+| `stat` | `label`, `value`, `delta`, `tone` | A tile |
+| `meter` | `label`, `value`, `max`, `tone`, `note` | A bar, such as an account's 5 hours |
+| `table` | `columns`, `rows` (each with an `id`), `tap` (bool) | A table. A tapped row sends `tap` |
+| `list` | `items: [{id, title, subtitle, badge, icon, tone}]`, `tap`, `more` (bool) | Rows. `more` sends `scroll_end` |
+| `chart` | `spec` (chart/v1) | As in posts |
+| `code` | `text`, `language`, `path`, `lines: [from, to]`, `start` (first line's number) | Highlighted code, scrolled to `lines` |
+| `diff` | `files: [{path, previous_path, status, additions, deletions, patch}]`, `lines` | Unified diffs, one file after another (GitHub's `patch` as it is) |
+| `image` | `file` (`asset_…`, or a URL core can fetch), `alt`, `width` | An image |
+| `timeline` | `events: [{id, at, who, kind, markdown}]` | A conversation: comments, reviews, CI |
+| `actions` | `buttons: [{id, title, tone, confirm}]`, at most 6 | Buttons. A tap sends `tap` |
+| `form` | `fields: [{id, kind (text, secret-ref, select, toggle, number), label, value, choices}]`, `submit` | A form. Submit sends `submit` with the values. A secret is never a field: `secret-ref` names a vault item for the app's own sheet |
+| `empty` | `title`, `note` | A placeholder: nothing here yet, or what went wrong |
+
+- **A block the app doesn't know** is drawn as `empty` with its type. A block that doesn't check is
+  left out, and the pane's `problems` say why, so its author sees it.
+- **The vocabulary grows rarely, through loupe,** and every extension shares each addition. A new
+  block is a change to the apps, never to an extension.
+
+## Boards
+
+James, 4815 [4826]: a tracker's extension is a translation layer from its structure into ours, and
+our own boards stay native in core. So a `board` pane carries what core's items carry, and the apps
+draw it with the same board view they use for core's projects: the same columns, cards, filters and
+drag. A Linear team's board and the MB board look and behave alike.
+
+```json
+{"t": "pane", "id": "pane_14", "seq": 0, "op": "set", "board": {
+  "project": {"key": "ALA", "title": "Spark", "leading_tool": "linear"},
+  "states": [{"name": "In QA", "category": "review"}, …],
+  "items": [{"id": "lin_9f2", "ref": "ALA-1893", "level": "task", "kind": "bug", "title": "…",
+             "state": "In QA", "category": "review", "owner": "james", "parent": "ALA-1767",
+             "sprint": "Sprint 41", "target": "2026-10-10", "priority": "high", "rank": "a0V",
+             "url": "https://linear.app/…/ALA-1893"}],
+  "groups": {"sprints": […], "milestones": […]}}}
+```
+
+- **Fields** are projects.md's names and meanings: `state` is the tool's own name, `category` one
+  of the seven, and owners are mapped to members where `identities` knows them. The translation is
+  the extension's `tracker.toml`, the same map the mirrors use (projects.md, section 5).
+- **Patches** address items by id: `/i/<id>/state`.
+- **Inputs** are the board's own gestures: `move {item, to}`, `rank {item, before | after}`,
+  `open {item}`, `edit {item, fields}`. The extension makes the change in its tool and sends the patch
+  back, so the card settles where the tool put it. A refused move snaps back with the tool's reason.
+- **A pane or a mirror.** A `board` pane is a live view: nothing is stored in core but its snapshot.
+  A mirror (projects.md, section 6) copies the items into core, which agents need for `my_work`,
+  evidence and moves. Use a pane to look at a team's board, and a mirror for a project the board's
+  agents work on. Both use the same map, so moving from one to the other changes nothing on screen.
+
+## Context
+
+The person's focus (the thread open, the item selected, the agent in view) goes to every open pane as
+`pane_ctl context`, and to `pane.open` (James, thread 4815: share context instead of embedding apps).
+An extension decides what to do with it. When MB-286 is selected, GitHub's pane shows its PR and the
+terminal pane moves to its agent's session. Context is ids only: `thread`, `item`, `agent`, `post`,
+`file`.
+
+## Layouts
+
+A layout is data, kept per person in core, so the Mac and the iPad open the same panes and a relaunch
+brings them back:
+
+```json
+GET/PUT /v1/workspaces/{ws}/layout
+{"version": 3, "root": {"split": "h", "ratio": 0.6, "children": [
+  {"pane": {"kind": "thread", "thread": "thr_4159"}},
+  {"split": "v", "children": [
+    {"pane": {"extension": "github", "open": "view", "target": {"item": "MB-286"}}},
+    {"pane": {"kind": "terminal", "terminal": {"kind": "session", "handle": "shipwright"}}}]}]}}
+```
+
+- A layout names how to open each pane, never a pane's id. Opening one opens fresh panes, so a layout
+  is safe to share, and an agent can suggest one for a task ("this thread, its PR, its agent's
+  terminal").
+- `thread` and `board` are native kinds: they're core's data, not a node's.
+- `version` guards against two devices saving over each other (409 with the newer one).
+- On the iPhone, a layout shows as a stack: one pane at a time, the rest a swipe away.
+
+## Kept when the node is away
+
+Core keeps each `blocks` and `board` pane's last content (the `set` with its patches applied), up to
+1 MiB, keyed by who opened it and what it shows (extension, `open`, `target`), not by the pane's id.
+
+- When the node's stream drops, core closes the pane with `closed {reason: "node_gone", as_of}`, and
+  the apps go on showing its content, greyed, with "as of 13:05 · the Mac is asleep". Inputs are off.
+- A pane opened while its node is away (the iPad, launched with the Mac asleep) answers
+  `201 {state: "away", as_of, blocks | board}`: the same content, from the snapshot.
+- When the node is back, the apps open the pane again from the layout. `page` and
+`terminal` panes keep nothing: their content is the node's alone, and a terminal's is end-to-end
+encrypted.
+
+## On the node: the extension's side
+
+A manifest declares what it can open:
+
+```toml
+[[panes]]
+id = "view"
+title = "GitHub"
+format = "blocks"                        # or "board" or "page"
+opens = ["link", "item", "command"]      # what can open it: a matched link, a project item, a /command
+```
+
+JSON-RPC over the extension's stdio (`extensions/host`), as its commands are:
+
+| Method | From | Params | Answer |
+|---|---|---|---|
+| `pane.open` | node | `{pane, open, target, context, viewer}` | `{format, title, blocks}` (or `board`, or `{format: "page", path}`) |
+| `pane.input` | node | `{pane, event}` | nothing; the extension answers by updating the pane |
+| `pane.context` | node | `{pane, context}` | nothing |
+| `pane.close` | node | `{pane, reason}` | nothing |
+| `pane.set` / `pane.patch` / `pane.title` | extension (notification) | `{pane, blocks \| board}` / `{pane, patch}` / `{pane, title}` | — |
+| `pane.closed` | extension (notification) | `{pane, reason}` | — |
+
+- The node checks every `set` and `patch` against blocks v2 (or the board's shape) and the size limits before it sends it, so
+  a broken extension can't send the apps something they can't draw.
+- `page` panes: the node serves the extension's files under `/v1/panes/{id}/page/…`, relayed over the
+  stream as nodes' files already are. The app loads them in a web view that can't navigate away, runs no
+  app bridge but `postMessage({kind, block, value})`, which becomes `input`, and gets a strict CSP (no
+  network but its own pane's paths).
+- SDKs (Python and Rust) get `Pane` helpers: `open`, `set`, `patch`, `on_input`.
+
+## Safety
+
+- **Panes carry no secrets.** A `form` never has a secret field: `secret-ref` opens the app's own
+  vault sheet, which seals to the machine as it does today.
+- **Inputs run as the person.** An input that runs one of the extension's commands is checked as that
+  command is (its schema, the person's access). Commands a node marks `signed` (as terminals' shells
+  are) need a device's signature on the input, as `terminal.open` does.
+- **Core routes and keeps snapshots, and does nothing else.** It checks frames' shape and size, relays
+  them by id only to the pane's opener and its node, and audits opens and closes, never content.
+- **Pages are sandboxed.** No navigation away, no network beyond their pane, no access to the app or its
+  token.
+
+## Moving what's there onto panes
+
+| Today | Becomes |
+|---|---|
+| The GitHub viewer (MB-300, GitHub-specific Swift) | The `github` extension's `view` pane: `diff`, `code` and `timeline` blocks. The Swift goes, and the blocks are drawn once for everyone (GitLab, a local `git diff`, an agent's changes) |
+| Rota's panel and telemetry panels | Blocks panes (`meter`, `stat`, `actions`). Telemetry panels stay as they are until then |
+| The Spacesheep page beside a thread | A `page` pane from the `spacesheep` extension |
+| Linear, GitHub Projects and Jira boards | `board` panes from each tracker's extension, drawn by the native board |
+| Terminals | Unchanged, now part of layouts |
+| Tiles (loupe's Mac panes, MB-289) | The layout above, kept in core |
+
+## Tasks
+
+| # | Task | Who | Size |
+|---|---|---|---|
+| P1 | Core: `panes` table, `POST …/panes`, `pane.open` jobs, the relay (by id, like terminals), snapshots, layout routes, audit | shipwright | 1 day |
+| P2 | Node: pane host in the extension host (`pane.*` RPC both ways, blocks v2 checks, the size limit), page serving through the stream | shipwright | 1 day |
+| P3 | SDK: `Pane` helpers in Python and Rust, an example extension | patchbay | ½ day |
+| P4 | Apps: one pane view, a blocks v2 renderer (Mac, iPhone, iPad), the board view fed by a pane as well as by core, the page web view, layouts from core | loupe | 2 days |
+| P5 | First panes: `github` `view` (replacing MB-300's Swift), then a Linear `board`, then rota | patchbay, loupe | 1½ days |
+| P6 | Tests at each layer: frames refused (wrong id, sender, seq, size), blocks that don't check, the node away (snapshot), a page that tries to navigate, an input to a `signed` command | each builder | with each task |
+
+## Open questions
+
+- **Sharing a pane** (multiplayer, as Superlogical does): who else may attach to one, and whether they
+  can also send input. Not in the first version.
+- **Panes that outlive their opener**, for an agent showing a person something. For now an agent
+  suggests a layout, and the person opens it.
+- **Renderers in other apps:** a Tauri or GPUI desktop client needs the same four renderers. Blocks v2
+  is kept small partly for that.
