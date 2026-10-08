@@ -269,7 +269,7 @@ def list_devices(p=Depends(person), c: sqlite3.Connection = Depends(conn)):
 @router.delete("/me/devices/{device}", status_code=204, tags=["you"])
 def remove_device(device: str, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
     """Forget one of your devices' keys here. Nodes that pinned it keep it until it's unpinned there
-    (`pointman-node allow --device-remove`). A device's app only; audited."""
+    (`pointman devices remove`). A device's app only; audited."""
     a_device(c, p)
     with core_db.transaction(c):
         row = c.execute("DELETE FROM devices WHERE id = ? AND member_id = ? RETURNING name, fingerprint",
@@ -282,7 +282,7 @@ def remove_device(device: str, p=Depends(person), c: sqlite3.Connection = Depend
 
 @router.get("/node/devices", include_in_schema=False)
 def node_devices(p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> dict:
-    """The workspace owners' device keys, for `pointman-node allow --device <fingerprint>` to pin the one
+    """The workspace owners' device keys, for `pointman devices add <fingerprint>` to pin the one
     the person names on the machine. Core can't pin one: the person types its fingerprint there."""
     ws = audit.workspace_of(c, p.member_id)
     return {"ws": encode("workspace", ws),

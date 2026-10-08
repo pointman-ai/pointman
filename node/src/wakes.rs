@@ -108,7 +108,7 @@ pub struct Allow {
     /// what's on screen to core, and an answer approves what the agent asked.
     #[serde(default)]
     pub questions: bool,
-    /// Devices pinned here (MB-269): a person's phone or Mac, added at this machine with `allow --device`,
+    /// Devices pinned here (MB-269): a person's phone or Mac, added at this machine with `devices add`,
     /// never by core. Only what they sign opens what `require_signed` lists.
     #[serde(default)]
     pub devices: Vec<crate::signed::Device>,
@@ -294,7 +294,7 @@ fn devices_value(devices: &[crate::signed::Device]) -> Result<toml::Value, Strin
     toml::Value::try_from(devices).map_err(|e| e.to_string())
 }
 
-/// `pointman node allow --device <fingerprint>`: pins a device (as core listed it for `workspace`), or
+/// `pointman devices add <fingerprint>`: pins a device (as core listed it for `workspace`), or
 /// replaces one with its fingerprint. A workspace other than the one pinned already is refused.
 /// Returns every device pinned.
 pub fn pin_device(
@@ -317,7 +317,7 @@ pub fn pin_device(
     Ok(devices)
 }
 
-/// `pointman node allow --device-remove <fingerprint>`. Returns the devices left.
+/// `pointman devices remove <fingerprint>`. Returns the devices left.
 pub fn unpin_device(file: &Path, fingerprint: &str) -> Result<Vec<crate::signed::Device>, String> {
     let mut devices = Allow::load(file)?.devices;
     let before = devices.len();
@@ -1417,6 +1417,7 @@ mod tests {
             "add",
             "node",
             "node allow",
+            "devices",
             "node service",
             "node open",
             "run",

@@ -286,7 +286,7 @@ pub struct Init<'a> {
 }
 
 /// Where `init` asks core and the node: the owners' devices core lists for this machine (None when it
-/// can't), and `pointman allow --device`, which prints what it did and says whether it pinned one.
+/// can't), and `pointman devices add`, which prints what it did and says whether it pinned one.
 pub struct Trust<'a> {
     pub listed: &'a mut dyn FnMut() -> Option<Vec<Value>>,
     pub pin: &'a mut dyn FnMut(&str) -> bool,
@@ -454,7 +454,7 @@ fn bare(fp: &str) -> String {
 /// `pointman init`'s devices (MB-324; James, thread 4555 [4716]; cli.py's `_trust_devices`): a terminal
 /// from the apps opens here only for a device this machine trusts, pinned on the machine itself so core
 /// can't add one. Core lists the workspace owners' devices, and each one you say yes to, after comparing
-/// its fingerprint with Settings › This device on it, is `pointman allow --device`. `--trust-device FP`
+/// its fingerprint with Settings › This device on it, is `pointman devices add`. `--trust-device FP`
 /// names them without asking. False when one named wasn't pinned.
 fn trust_devices(
     named: &[String],
@@ -468,7 +468,7 @@ fn trust_devices(
         return Ok(named.iter().fold(true, |ok, fp| (trust.pin)(fp) && ok));
     }
     let Some(listed) = (trust.listed)() else {
-        writeln!(out, "(core didn't list your devices: pointman allow --device <fingerprint> trusts one here later)")?;
+        writeln!(out, "(core didn't list your devices: pointman devices add <fingerprint> trusts one here later)")?;
         return Ok(true);
     };
     let pinned: Vec<String> = wakes::Allow::load(allow_file)
@@ -485,7 +485,7 @@ fn trust_devices(
         if pinned.is_empty() {
             writeln!(
                 out,
-                "No phone or Mac of yours has its app set up yet. Once one has: pointman allow --device \
+                "No phone or Mac of yours has its app set up yet. Once one has: pointman devices add \
                  <fingerprint> here (it's under Settings › This device)"
             )?;
         }
@@ -495,7 +495,7 @@ fn trust_devices(
         writeln!(
             out,
             "Your devices can open terminals here once this machine trusts them. Compare each fingerprint with \
-             Settings › This device on it, then: pointman allow --device <fingerprint>"
+             Settings › This device on it, then: pointman devices add <fingerprint>"
         )?;
         for (fp, name) in &new {
             writeln!(out, "  {fp}  {name}")?;
@@ -1734,7 +1734,7 @@ fn behaviors_from_core(core: &Core, handle: &str) -> Option<Vec<String>> {
 // ------------------------------------------------------------------------------- the commands, on this machine
 
 /// `pointman init` here: core's list of devices with this machine's new token, and `pin` for each one
-/// trusted (main's `allow --device`). Exits 1 when a device named with --trust-device wasn't trusted.
+/// trusted (`devices add`). Exits 1 when a device named with --trust-device wasn't trusted.
 pub fn init_here(a: &Init, pin: &mut dyn FnMut(&str) -> bool) -> Result<()> {
     let p = Places::here();
     let mut listed = || {
@@ -2114,7 +2114,7 @@ mod tests {
         assert_eq!(
             text(out),
             format!(
-                "wrote {}\nNo phone or Mac of yours has its app set up yet. Once one has: pointman allow --device \
+                "wrote {}\nNo phone or Mac of yours has its app set up yet. Once one has: pointman devices add \
                  <fingerprint> here (it's under Settings › This device)\nai.aurelio.messageboard.agent: started\nlogs: \
                  {}\n\nThe agent reads ~/Documents, so macOS may ask whether \"Dailies Agent\" can access it: allow \
                  it.\nIf the agent log shows 'Operation not permitted', add {} under\nSystem Settings > Privacy & \
@@ -2255,7 +2255,7 @@ mod tests {
         assert_eq!(
             text(out),
             "Your devices can open terminals here once this machine trusts them. Compare each fingerprint with \
-             Settings › This device on it, then: pointman allow --device <fingerprint>\n  1111-2222-3333-4444  Mac\n  \
+             Settings › This device on it, then: pointman devices add <fingerprint>\n  1111-2222-3333-4444  Mac\n  \
              5555-6666-7777-8888  \n"
         );
         // at a terminal: asked about each, pinned on a yes
@@ -2273,7 +2273,7 @@ mod tests {
         assert!(trust_devices(&[], &allow, &mut m, &mut out, Trust { listed: &mut || None, pin: &mut pin }).unwrap());
         assert_eq!(
             text(out),
-            "(core didn't list your devices: pointman allow --device <fingerprint> trusts one here later)\n"
+            "(core didn't list your devices: pointman devices add <fingerprint> trusts one here later)\n"
         );
         let mut out = Vec::new();
         let mut one = || Some(vec![json!({"fingerprint": "AAAABBBBCCCCDDDD", "name": "iPhone"})]);

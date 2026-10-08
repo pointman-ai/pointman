@@ -408,13 +408,14 @@ on `packaging/install-linux.sh`, which runs it as a systemd user service).
 Core can't make a node open a shell, type into a session or press an answer: those need a signature from
 a device the person pinned **at this machine**.
 
-- **Pinning:** `pointman allow --device <fingerprint>` (the fingerprint the phone or Mac shows under
+- **Pinning:** `pointman devices add <fingerprint>` (the fingerprint the phone or Mac shows under
   Settings › This device). The node asks core for the workspace owners' devices (`GET /v1/node/devices`,
   with its own token), works out each listed key's fingerprint itself, and pins the one that matches,
   with the workspace it signs for: `devices = [{name, key, fingerprint, handle, added}]` and `workspace`
   in node-allow.toml. Core can list a key of its own, but the person would have to type its
-  fingerprint here. `--device-remove <fingerprint>` unpins one, and `--devices` lists them and what
-  needs signing.
+  fingerprint here. `pointman devices remove <fingerprint>` unpins one, and `pointman devices` lists
+  core's devices beside the ones pinned here (flagging a pinned key core no longer has) and what needs
+  signing.
 - **What needs a signature:** `require_signed` in node-allow.toml (`shell`, `session`, `keys`, `answer`;
   `allow --require-signed …`, or `default`). Unset, it's `shell`, `keys` and `answer` once a device is
   pinned, and nothing before (James, thread 2800 [3955]: everything now, signing straight after).
@@ -463,11 +464,16 @@ answer to stdout. Headers: `authorization: Bearer $MB_TOKEN`, `x-mb-session: $MB
 
 Tells the running node, through its socket, what it takes from now on (`--kinds ""` for nothing).
 
-### `pointman allow [--folder <path>] [--terminals session,shell|off] [--questions on|off] [--device <fp>] [--device-remove <fp>] [--devices] [--require-signed …] [--allow-file PATH]`
+### `pointman devices [list | add <fp> | remove <fp>]`
+
+A person's devices: core's list beside the ones pinned here, then pinning or unpinning one (above;
+James, thread 4551 [5364]).
+
+### `pointman allow [--folder <path>] [--terminals session,shell|off] [--questions on|off] [--require-signed …] [--allow-file PATH]`
 
 Adds a root to this node's allowlist (above) and prints the folders now allowed; sets which
-terminals the apps may open here and whether agents' questions go to them; pins or unpins a person's
-device, and says what needs its signature. The file's other settings stay. It's this binary's
+terminals the apps may open here and whether agents' questions go to them, and what needs a pinned
+device's signature. The file's other settings stay. It's this binary's
 `allow` (also `node allow`); where `pointman` is still the Python CLI, `pointman allow` runs this
 one, so people never type `pointman-node` (James, thread 4555 [4708]).
 
@@ -534,7 +540,7 @@ from launch to its answer to `initialize`.
       machine, kind, sealed key or open id, and a replayed nonce all refused; a signed shell taking
       tagged keys and sealed `keys`, `resize` and `close`, ignoring core's plaintext `keys`, and closing
       on an untagged frame; answers unsigned or signed for another option refused, the right one typed.
-    - `allow --device` (`tests/cli.rs`): pinned by the fingerprint worked out from the key, never core's.
+    - `devices add` (`tests/cli.rs`): pinned by the fingerprint worked out from the key, never core's.
 
   Every test relay gets its own `MB_CACHE`, so tests never touch the cache `mb mcp` uses.
 - `scripts/e2e_local_core.py`: against a **real local core** (`scripts/local_core.py`: a fresh data

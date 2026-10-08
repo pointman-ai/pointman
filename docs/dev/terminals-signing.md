@@ -25,12 +25,12 @@ same device keys, pinned the same way, later sign machine approvals and seals to
 
 ### 2. Each node pins the devices allowed to drive it
 - A node trusts a device only after the person approves it **on the machine itself**, never through core:
-  `pointman allow --device <fingerprint>` at the machine's terminal. The node fetches the person's devices
+  `pointman devices add <fingerprint>` at the machine's terminal. The node fetches the person's devices
   from core, finds the one with that fingerprint, and pins its key. Core can't add a device to a node: it
   could list a key of its own, but the person would have to type its fingerprint on the machine.
 - Pinned devices live in node-allow.toml, the node's own file (owner-only):
   `devices = [{name = "James's iPhone", key = "…", fingerprint = "…", added = …}]`.
-  `pointman allow --device-remove <fingerprint>` unpins one, and `pointman allow --devices` lists them.
+  `pointman devices remove <fingerprint>` unpins one, and `pointman devices` lists them beside core's.
 
 ### 3. What gets signed
 Each signature is over a canonical byte string: JSON with sorted keys and no spaces, prefixed with
@@ -55,7 +55,7 @@ For a terminal open and for an answer, the node refuses unless every one of thes
 5. The kind is allowed in node-allow.toml (as today).
 
 Refusals are logged with the reason and the device fingerprint (never content) and answered to core as an
-error, so the app says why ("this Mac doesn't know this iPhone: run `pointman allow --device …` on it").
+error, so the app says why ("this Mac doesn't know this iPhone: run `pointman devices add …` on it").
 
 ### 5. Turning it on
 - node-allow.toml gets `require_signed = ["shell", "keys", "answer", "session"]`. Once the node has a pinned
@@ -81,17 +81,17 @@ the one the machine printed) and refuses to seal to a key whose fingerprint isn'
 |---|---|---|---|
 | S1 | Device keys in the apps: Secure Enclave key with biometry, register with core, show its fingerprint | ttyapp / loupe | ½ day |
 | S2 | Core: device keys routes and table; pass signatures through; refuse plaintext keys-on | ttycore / shipwright | 2–3 h |
-| S3 | Node: pinned devices (`pointman allow --device`), verify opens and answers (checks 1–5), sealed control frames, `require_signed` | ttynode | ½ day |
+| S3 | Node: pinned devices (`pointman devices add`), verify opens and answers (checks 1–5), sealed control frames, `require_signed` | ttynode | ½ day |
 | S4 | Apps: sign opens and answers behind Face ID, send keys on/off/resize/close sealed, check machine keys against approved fingerprints | ttyapp | ½ day |
 | S5 | Tests across all three: unsigned, wrong device, unpinned device, replayed nonce, stale `ts`, wrong machine or kind, mismatched `sealed_key` hash, plaintext keys-on, MITM machine key | each builder | with each task |
-| S6 | James, once: on each machine, `pointman allow --device <fingerprint>` for each phone or Mac he'll use | James | 1 min per machine |
+| S6 | James, once: on each machine, `pointman devices add <fingerprint>` for each phone or Mac he'll use | James | 1 min per machine |
 
 About a day and a half across the three, the apps being the longest.
 
 ## Approving a device from one the machine trusts (D1–D5)
 
 James, thread 4555 [4708]/[4716]: on a remote machine, someone who isn't technical can't be asked to type
-`pointman allow --device …` at its terminal. So a device the machine already trusts approves the next
+`pointman devices add …` at its terminal. So a device the machine already trusts approves the next
 one, in the app, behind Face ID or Touch ID. The machine still decides by itself. Core can't make the
 approval, because it needs a pinned device's signature. Only the first device is pinned at the machine,
 by `pointman init` while it's set up, which needs the machine anyway.
@@ -106,7 +106,7 @@ The same envelope as §3 (`signed: {device, payload, signature}`, `pointman-sig-
 | Stop trusting one | `op: "device.remove"`, `device`: its fingerprint |
 
 Only the fingerprint is signed, not the key. The node takes the key from core's list
-(`GET /v1/node/devices`, as `pointman allow --device` does now) and pins it only if its fingerprint is the
+(`GET /v1/node/devices`, as `pointman devices add` does) and pins it only if its fingerprint is the
 signed one. A key core swapped in fails that check.
 
 ### How it travels
@@ -130,22 +130,22 @@ signed one. A key core swapped in fails that check.
 
 ### What a device that isn't trusted yet is told
 The node knows which devices it has pinned, so its refusal names them: "studio doesn't trust this device
-(XXXX-…) yet: approve it from James's Mac in the app (Settings › Devices), or run `pointman allow
---device XXXX-…` on studio". With no device pinned at all: "run `pointman init` or `pointman allow --device
+(XXXX-…) yet: approve it from James's Mac in the app (Settings › Devices), or run `pointman devices
+add XXXX-…` on studio". With no device pinned at all: "run `pointman init` or `pointman devices add
 XXXX-…` on studio".
 
 ### The first device: `pointman init` (D4)
 After its other steps, `pointman init` lists the workspace owners' devices from core, with names and
 fingerprints. It asks, one at a time, whether to trust each, after you've compared the fingerprint with
-Settings › This device. Each yes is a `pointman allow --device`. `--trust-device FP` (repeatable) does the
-same without asking, for scripted installs. A machine that was set up before this keeps `pointman allow
---device`.
+Settings › This device. Each yes is a `pointman devices add`. `--trust-device FP` (repeatable) does the
+same without asking, for scripted installs. A machine that was set up before this uses `pointman devices
+add`.
 
 ### What it doesn't change
 - A pinned device already opens shells on that machine, so letting it vouch for another gives it no new
   power. A lost one is removed from any other trusted device (**Remove from …**), or at the machine
-  (`pointman allow --device-remove`).
-- Agents still can't pin: `pointman allow` isn't in the commands agents' runs may use without asking. The
+  (`pointman devices remove`).
+- Agents still can't pin: `pointman devices` isn't in the commands agents' runs may use without asking. The
   `pointman node` entry there is narrowed so `pointman node allow` isn't either (D1).
 - Install scripts' `--with-terminals` adds the kinds `device.allow,device.remove` with `terminal.open` and
   `session.answer`.

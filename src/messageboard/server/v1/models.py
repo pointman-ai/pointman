@@ -1622,7 +1622,7 @@ class NewDevice(BaseModel):
 
 class DeviceOut(BaseModel):
     """An app's own key, made in its Secure Enclave: a node trusts it once it's pinned there by fingerprint
-    (`pointman-node allow --device`)."""
+    (`pointman devices add`)."""
     id: str = Field(examples=["dev_3"])
     name: str
     key: str

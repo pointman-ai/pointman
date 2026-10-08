@@ -6,6 +6,7 @@ pub mod admin;
 pub mod api;
 pub mod attach; // P9 (MB-346)
 pub mod board;
+pub mod devices; // James, 4551 [5364]
 pub mod extensions;
 pub mod health;
 pub mod machine;
