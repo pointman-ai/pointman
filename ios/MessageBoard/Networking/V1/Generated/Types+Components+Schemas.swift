@@ -1993,7 +1993,7 @@ extension Components {
             internal var format: Swift.String
             /// - Remark: Generated from `#/components/schemas/ExtensionPaneOut/id`.
             internal var id: Swift.String
-            /// link | item | command
+            /// link | item | command | menu (picked by hand, no target)
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionPaneOut/opens`.
             internal var opens: [Swift.String]?
@@ -2004,7 +2004,7 @@ extension Components {
             /// - Parameters:
             ///   - format: blocks | board | page
             ///   - id:
-            ///   - opens: link | item | command
+            ///   - opens: link | item | command | menu (picked by hand, no target)
             ///   - title:
             internal init(
                 format: Swift.String,

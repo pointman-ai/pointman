@@ -1444,7 +1444,7 @@
      },
      "opens": {
       "default": [],
-      "description": "link | item | command",
+      "description": "link | item | command | menu (picked by hand, no target)",
       "items": {
        "type": "string"
       },

@@ -362,6 +362,24 @@ private struct PanelChooser: View {
                     .buttonStyle(.plain).hoverTarget()
                     .disabled(unavailable(kind) != nil)
                 }
+                // extensions' panes that open by hand (opens "menu"), where a node runs them; their keys follow
+                ForEach(Array(menu.enumerated()), id: \.element) { i, pick in
+                    Button { choose(pick) } label: {
+                        HStack(spacing: Space.s) {
+                            Text("\(Self.kinds.count + i + 1)").font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(.secondary)
+                                .frame(width: 18, height: 18)
+                                .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.08)))
+                            Image(systemName: PanelKind.pane.symbol).frame(width: 18)
+                            Text(pick.title)
+                            Spacer()
+                            Text(pick.ext).font(.caption).foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, Space.s).frame(height: 30)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).hoverTarget()
+                    .accessibilityIdentifier("panel-choose-\(pick.id)")
+                }
             }
             .frame(maxWidth: 280)
         }
@@ -372,7 +390,13 @@ private struct PanelChooser: View {
         .focused($focused)
         .onAppear { if nav.panels.focused == panel.id { focused = true } }
         .onKeyPress(characters: .decimalDigits, phases: .down) { press in
-            guard let n = Int(press.characters), (1...Self.kinds.count).contains(n), unavailable(Self.kinds[n - 1]) == nil else { return .ignored }
+            guard let n = Int(press.characters), n >= 1 else { return .ignored }
+            if n > Self.kinds.count {
+                guard n - Self.kinds.count <= menu.count else { return .ignored }
+                choose(menu[n - Self.kinds.count - 1])
+                return .handled
+            }
+            guard unavailable(Self.kinds[n - 1]) == nil else { return .ignored }
             pick(Self.kinds[n - 1])
             return .handled
         }
@@ -385,6 +409,13 @@ private struct PanelChooser: View {
         case .terminal: nav.panels.hasTerminal ? "in another panel" : nil
         default: nil
         }
+    }
+
+    /// as many of the extensions' menu panes as there are digit keys left
+    private var menu: [ExtensionPanes.MenuPane] { Array(ExtensionPanes.menu.prefix(9 - Self.kinds.count)) }
+
+    private func choose(_ pick: ExtensionPanes.MenuPane) {
+        nav.panels.set(panel.id, content: PanelContent(kind: .pane, pane: pick.spec))
     }
 
     private func pick(_ kind: PanelKind) {

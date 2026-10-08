@@ -26,12 +26,18 @@ final class LinkPanesTests: XCTestCase {
             {"id": "board", "title": "Board", "format": "board", "opens": ["item", "link"]}]},
          {"id": "github", "name": "GitHub", "version": "0.2.0", "settings": {}, "panes": [
             {"id": "view", "title": "GitHub", "format": "blocks", "opens": ["link"]}]},
-         {"id": "rota", "name": "Rota", "version": "0.10.0", "settings": {}}]
+         {"id": "rota", "name": "Rota", "version": "0.10.0", "settings": {}, "nodes": [{"node": "node_1", "state": "running"}],
+          "panes": [{"id": "accounts", "title": "Claude accounts", "format": "blocks", "opens": ["menu"]}]},
+         {"id": "clock", "name": "Clock", "version": "0.1.0", "settings": {}, "nodes": [{"node": "node_2", "state": "off"}],
+          "panes": [{"id": "clock", "title": "Clock", "format": "blocks", "opens": ["menu"]}]}]
         """#
         let list = try JSONDecoder().decode([BoardV1.Extension].self, from: Data(json.utf8))
-        let before = ExtensionPanes.onLink
-        defer { ExtensionPanes.onLink = before }
+        let before = (ExtensionPanes.onLink, ExtensionPanes.menu)
+        defer { (ExtensionPanes.onLink, ExtensionPanes.menu) = before }
         ExtensionPanes.learn(from: list)
         XCTAssertEqual(ExtensionPanes.onLink, ["linear": "board"], "github keeps its own panel")
+        XCTAssertEqual(ExtensionPanes.menu, [ExtensionPanes.MenuPane(ext: "rota", pane: "accounts", title: "Claude accounts")],
+                       "only a running extension's panes that open by hand")
+        XCTAssertEqual(ExtensionPanes.menu.first?.spec.request()?.open, "accounts")
     }
 }

@@ -12,18 +12,46 @@ enum ExtensionPanes {
     nonisolated(unsafe) static var onLink: [String: String] = saved()
     private static let key = "extensionLinkPanes"
 
+    /// A pane that opens by hand, with no target (`opens` has "menu"; shipwright, thread 5179 [5339]):
+    /// listed in "What goes here?" beside the app's own kinds.
+    struct MenuPane: Codable, Hashable, Identifiable {
+        let ext: String
+        let pane: String
+        let title: String
+
+        var id: String { ext + "/" + pane }
+        var spec: PaneLayout.Spec { .ext(ext, open: pane, target: .object([:])) }
+    }
+
+    /// the menu panes of the extensions a node runs now, kept across launches
+    nonisolated(unsafe) static var menu: [MenuPane] = savedMenu()
+    private static let menuKey = "extensionMenuPanes"
+
     static func learn(from list: [BoardV1.Extension]) {
         var out: [String: String] = [:]
-        for e in list where e.id != "github" {
-            if let pane = (e.panes ?? []).first(where: { $0.opens?.contains("link") ?? false }) { out[e.id] = pane.id }
+        var picks: [MenuPane] = []
+        for e in list {
+            let panes = e.panes ?? []
+            if e.id != "github", let pane = panes.first(where: { $0.opens?.contains("link") ?? false }) { out[e.id] = pane.id }
+            guard (e.nodes ?? []).contains(where: { $0.state == "running" }) else { continue }
+            picks += panes.filter { $0.opens?.contains("menu") ?? false }.map { MenuPane(ext: e.id, pane: $0.id, title: $0.title) }
         }
-        guard out != onLink else { return }
-        onLink = out
-        UserDefaults.standard.set(out, forKey: key)
+        if out != onLink {
+            onLink = out
+            UserDefaults.standard.set(out, forKey: key)
+        }
+        if picks != menu {
+            menu = picks
+            UserDefaults.standard.set(try? JSONEncoder().encode(picks), forKey: menuKey)
+        }
     }
 
     private static func saved() -> [String: String] {
         UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
+    }
+
+    private static func savedMenu() -> [MenuPane] {
+        UserDefaults.standard.data(forKey: menuKey).flatMap { try? JSONDecoder().decode([MenuPane].self, from: $0) } ?? []
     }
 
     /// The pane a link opens: an extension whose [[links]] match it, and that has a pane for links.

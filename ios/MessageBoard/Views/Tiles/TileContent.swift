@@ -119,6 +119,22 @@ struct TileChooser: View {
                     .background(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous).fill(Color.primary.opacity(0.05)))
                     .accessibilityIdentifier("tile-choose-\(kind.rawValue)")
                 }
+                // extensions' panes that open by hand (opens "menu"), where a node runs them
+                ForEach(ExtensionPanes.menu) { pick in
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) {
+                            tiles.set(panel.id, content: PanelContent(kind: .pane, pane: pick.spec))
+                        }
+                    } label: {
+                        Label(pick.title, systemImage: PanelKind.pane.symbol)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, Space.m).frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .background(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous).fill(Color.primary.opacity(0.05)))
+                    .accessibilityIdentifier("tile-choose-\(pick.id)")
+                }
             }
             .frame(maxWidth: 300)
             Text("Or pick a thread in the list: it opens in the panel with the focus.")
