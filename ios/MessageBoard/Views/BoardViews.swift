@@ -682,6 +682,8 @@ struct ThreadView: View {
                 if let changed = ThreadPages.changed(posts, edited: [], removed: now ?? []) { withAnimation { posts = changed } }
             }
             .onChange(of: model.runRevs[threadId]) { _, _ in runsChanged += 1 }
+            // your post came in on the stream before core answered the send: shown once (MB-310)
+            .onChange(of: posts.last?.id) { _, _ in model.settleOutbox(threadId, with: posts.suffix(8)) }
             .task(id: runsChanged) {
                 guard runsChanged > 0 else { return }
                 try? await Task.sleep(for: .seconds(1))
@@ -765,7 +767,7 @@ struct ThreadView: View {
                        onDelete: { deleting = m })
         }
         .id(m.id)
-        .onAppear { if m.id == posts.last?.id { Perf.end("thread", "\(posts.count) posts", from: opening) } }
+        .onAppear { if m.id == posts.last?.id { Perf.end("thread", PerfDrawn.thread(threadId, posts), from: opening) } }
         .transition(.opacity)
     }
 

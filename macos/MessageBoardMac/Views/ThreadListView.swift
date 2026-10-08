@@ -30,7 +30,7 @@ struct ThreadListView: View {
             ForEach(threads) { t in
                 ThreadRow(thread: t).themedRow(t.id, selection: nav.thread)
                     .onDrag { PanelDrag.thread(t.id) }        // onto a panel's edge: it opens beside (Tiles)
-                    .onAppear { if t.id == threads.first?.id { Perf.end("channel", "\(threads.count) threads") } }
+                    .onAppear { if t.id == threads.first?.id { Perf.end("channel", "channel \(channelId): \(threads.count) threads") } }
                     .contextMenu {
                         Button("Copy Link") {
                             Pasteboard.copy(PostActions.thread(t.id))
@@ -105,6 +105,7 @@ struct ThreadListView: View {
             if loaded, let failure { StaleBanner(failure: failure) { await load() } }
         }
         .task {
+            Requests.shared.clicked("channel \(channelId)")
             Perf.start("channel")
             if threads.isEmpty, let cached = model.channelCache[channelId] { threads = cached }   // at once
             await load()

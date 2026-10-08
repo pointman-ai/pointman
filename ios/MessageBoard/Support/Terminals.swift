@@ -214,8 +214,10 @@ enum TerminalGate {
         return context
     }
 
-    /// "Face ID", "Touch ID" or "Passcode" ("Password" on a Mac), for the buttons that ask for it
-    static var name: String {
+    /// "Face ID", "Touch ID" or "Passcode" ("Password" on a Mac), for the buttons that ask for it.
+    /// Asked once: the sensor a device has doesn't change, and every terminal button and hint reads
+    /// this as it's drawn, so asking each time was a round trip to coreauthd per draw (1018 [4611])
+    static let name: String = {
         let context = LAContext()
         _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
         switch context.biometryType {
@@ -229,7 +231,7 @@ enum TerminalGate {
             return "Passcode"
             #endif
         }
-    }
+    }()
 
     /// Why Face ID or Touch ID can't be used right now though the device has it, or nil when it can
     /// (or there's none set up).

@@ -80,6 +80,11 @@ final class Navigator {
     }
 
     func show(thread id: Int, focus: Int? = nil) {
+        // a click on a thread not on screen yet: its PERF line runs from here (MB-307)
+        if !panels.tree.leaves.contains(where: { $0.content?.thread == id }) {
+            Perf.start("thread-\(id)")
+            Requests.shared.clicked("thread \(id)")
+        }
         if thread != id { detailPath = []; pageFull = false }
         thread = id
         self.focus = focus

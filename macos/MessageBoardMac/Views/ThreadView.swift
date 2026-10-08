@@ -94,7 +94,11 @@ struct ThreadView: View {
                                 }
                         }
                         .id(m.id)
-                        .onAppear { if m.id == posts.last?.id { Perf.end("thread", "\(posts.count) posts", from: opening) } }
+                        .onAppear {                   // from the click (Navigator.show) to its newest post drawn (MB-307)
+                            if m.id == posts.last?.id {
+                                Perf.end("thread-\(threadId)", PerfDrawn.thread(threadId, posts, shown: posts.count - start), from: opening, as: "thread")
+                            }
+                        }
                     }
                     if !placed.after.isEmpty {
                         VStack(alignment: .leading, spacing: 0) { ForEach(placed.after) { $0.view } }
@@ -274,7 +278,9 @@ struct ThreadView: View {
             }
         }
         .modifier(PageAdditions(thread: threadId, text: $text))      // Add to Chat, from the page above
-        .task { Perf.start("thread"); opening = model.openingFrom(threadId); showCached(); await load() }
+        // what the app has, drawn before the first frame rather than after it (MB-309); then core's
+        .onAppear { Perf.startIfNeeded("thread-\(threadId)"); opening = model.openingFrom(threadId); showCached() }
+        .task { await load() }
         .modifier(LiveThreadState(thread: threadId, status: $status, present: $present))
         .onChange(of: model.arrived[threadId]) { _, arrived in      // shown at once; the reload fills in the rest
             if let arrived, let merged = LivePosts.merged(posts, with: arrived) {
@@ -308,6 +314,8 @@ struct ThreadView: View {
                 if let changed = ThreadPages.changed(posts, edited: [], removed: now ?? []) { posts = changed }
             }
             .onChange(of: model.runRevs[threadId]) { _, _ in runsChanged += 1 }
+            // your post came in on the stream before core answered the send: shown once (MB-310)
+            .onChange(of: posts.last?.id) { _, _ in model.settleOutbox(threadId, with: posts.suffix(8)) }
             .task(id: runsChanged) {
                 guard runsChanged > 0 else { return }
                 try? await Task.sleep(for: .seconds(1))

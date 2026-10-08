@@ -39,7 +39,24 @@ extension AppModel {
         let post = OutgoingPost(body: body, files: files, uploads: uploads)
         outbox[thread, default: []].append(post)
         Perf.start("send-\(post.id)")                // until core's copy is back (MB-199)
+        Perf.start("shown-\(post.id)")               // until it's drawn in the thread (MB-310)
         return post.id
+    }
+
+    /// Your posts that reached the thread another way first (the events stream, a reload) leave the
+    /// outbox, so a post never shows twice while core's answer to the send is still on its way
+    /// (MB-310). Matched one for one by text, oldest first; one that failed stays for you.
+    func settleOutbox(_ thread: Int, with posts: some Sequence<Message>) {
+        guard var queued = outbox[thread], !queued.isEmpty, let me = me?.id else { return }
+        var changed = false
+        for m in posts where m.author?.id == me {
+            let body = m.body.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let i = queued.firstIndex(where: { $0.failed == nil && $0.body.trimmingCharacters(in: .whitespacesAndNewlines) == body }) {
+                queued.remove(at: i)
+                changed = true
+            }
+        }
+        if changed { outbox[thread] = queued }
     }
 
     /// Sends a queued reply (again, for Retry), once its files are uploaded. The board's copy comes
@@ -90,6 +107,8 @@ extension AppModel {
 /// and Retry, Edit (back into the reply box) or Delete.
 struct OutgoingRow: View {
     let post: OutgoingPost
+    /// drawn: Send to on screen, which should be one frame (MB-310)
+    private func shown() { Perf.end("shown-\(post.id)", post.files.isEmpty ? "" : "\(post.files.count) files", as: "sent") }
     let me: Member?
     var onRetry: () -> Void
     var onEdit: () -> Void
@@ -142,6 +161,7 @@ struct OutgoingRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(post.failed == nil ? Color.clear : Tone.needsYou.opacity(Fill.card))
         .accessibilityIdentifier(post.failed == nil ? "sending-post" : "unsent-post")
+        .onAppear { shown() }
     }
 
     /// "Uploading… 40%": how far its files still uploading have got.

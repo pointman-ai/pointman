@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 
 enum APIError: LocalizedError {
     case http(Int, String)
@@ -681,18 +682,28 @@ final class Wire: @unchecked Sendable {
 
     /// The request's answer; if its connection died, asked again once on a new connection over HTTP/2.
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let began = DispatchTime.now().uptimeNanoseconds
+        var status = 0
+        defer {                                   // a long poll's Wire has no read wait (BoardV1.longPoll)
+            Requests.shared.record(request, ms: Double(DispatchTime.now().uptimeNanoseconds - began) / 1_000_000, status: status,
+                                   longPoll: reads == nil)
+        }
         var req = request
         if ["GET", "HEAD"].contains(req.httpMethod ?? "GET"), let reads { req.timeoutInterval = reads }
         else if req.timeoutInterval == 60 { req.timeoutInterval = timeout }    // URLRequest's own default: this Wire's
         let first = session
         do {
-            return try await first.data(for: req)
+            let answer = try await first.data(for: req)
+            status = (answer.1 as? HTTPURLResponse)?.statusCode ?? 0
+            return answer
         } catch where Wire.deadConnection(error) {
             let fresh = retire(first)
             guard Wire.repeatable(req) else { throw error }
             var again = req
             again.assumesHTTP3Capable = false
-            return try await fresh.data(for: again)
+            let answer = try await fresh.data(for: again)
+            status = (answer.1 as? HTTPURLResponse)?.statusCode ?? 0
+            return answer
         }
     }
 }
@@ -712,5 +723,70 @@ extension Optional {
     func orThrow() throws -> Wrapped {
         guard let self else { throw BoardV1.Failure(status: 0, code: "unreadable", message: "Core sent something the app couldn't read.") }
         return self
+    }
+}
+
+/// Every request to core, tallied by route (ids folded: /v1/workspaces/{id}/threads/{id}) and logged
+/// beside the PERF lines (MB-307, MB-311): once a minute "REQS <n>/min" with the busiest routes, each
+/// one over a second as "SLOWREQ", and for a few seconds after a click, each one as "CLICKREQ <click>"
+/// (what a thread click asks core for). The events stream's long polls are counted apart: they're
+/// meant to wait. Shared with the Mac.
+final class Requests: @unchecked Sendable {
+    static let shared = Requests()
+    private static let log = Logger(subsystem: "ai.aurelio.messageboard.perf", category: "requests")
+    private let lock = NSLock()
+    private var since = Date()
+    private var counts: [String: Int] = [:]
+    private var waits: [String: Double] = [:]
+    private var polls = 0
+    /// a click's name, and until when its requests are listed
+    private var click: (name: String, until: Date)?
+
+    /// The requests of the next few seconds are this click's (Perf.start of a click).
+    func clicked(_ name: String, for seconds: TimeInterval = 3) {
+        lock.withLock { click = (name, Date().addingTimeInterval(seconds)) }
+    }
+
+    func record(_ req: URLRequest, ms: Double, status: Int, longPoll: Bool = false) {
+        let route = "\(req.httpMethod ?? "GET") \(Self.route(req.url))"
+        var flush: (Int, Int, [(String, Int, Double)], TimeInterval)?
+        var during: String?
+        lock.withLock {
+            if longPoll { polls += 1 } else {
+                counts[route, default: 0] += 1
+                waits[route, default: 0] += ms
+            }
+            if let c = click, Date() < c.until, !longPoll { during = c.name }
+            let elapsed = Date().timeIntervalSince(since)
+            if elapsed >= 60 {
+                let total = counts.values.reduce(0, +)
+                let top = counts.sorted { $0.value > $1.value }.prefix(8).map { ($0.key, $0.value, waits[$0.key] ?? 0) }
+                flush = (total, polls, Array(top), elapsed)
+                counts = [:]; waits = [:]; polls = 0; since = Date()
+            }
+        }
+        if let during {
+            Self.log.notice("CLICKREQ \(during, privacy: .public): \(route, privacy: .public) \(Int(ms)) ms \(status)")
+        }
+        if ms > 1000, !longPoll {
+            Self.log.notice("SLOWREQ \(route, privacy: .public) \(Int(ms)) ms \(status)")
+        }
+        if let (total, polls, top, elapsed) = flush {
+            let perMinute = Int((Double(total) * 60 / elapsed).rounded())
+            let list = top.map { "\($0.1)× \($0.0) (\(Int($0.2 / Double(max(1, $0.1)))) ms)" }.joined(separator: "; ")
+            Self.log.notice("REQS \(perMinute)/min (\(total) in \(Int(elapsed)) s, \(polls) long polls): \(list, privacy: .public)")
+        }
+    }
+
+    /// The path with its ids folded, so a route's requests count together.
+    static func route(_ url: URL?) -> String {
+        guard let url else { return "?" }
+        return url.path.split(separator: "/").map { part -> String in
+            let p = String(part)
+            if p.allSatisfy(\.isNumber) { return "{id}" }
+            if let us = p.firstIndex(of: "_"), p[p.index(after: us)...].allSatisfy(\.isNumber), !p[p.index(after: us)...].isEmpty { return "{id}" }
+            if p.count >= 20, p.allSatisfy({ $0.isHexDigit || $0 == "-" }) { return "{id}" }
+            return p
+        }.reduce("") { $0 + "/" + $1 }
     }
 }
