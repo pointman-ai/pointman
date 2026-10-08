@@ -3,7 +3,8 @@ import SwiftUI
 // A machine's permission rules (MB-337, James in thread 4841 [5142]): the five lists of its
 // ~/.claude/settings.json that permission requests write to, read by its node through core
 // (`list_permissions`, a `permission.list` job; only those lists ever leave the machine, never `env`).
-// Read-only: adding one is a request and a signed Approve (PermissionCard). Owners only. Shared with the Mac.
+// Read-only: adding one is a request and a signed Approve (PermissionCard). Anyone in the workspace
+// may read them (613c6ce); only owners approve. Shared with the Mac.
 
 /// The lists in the order they're shown, with what each does said plainly.
 enum PermissionListNames {

@@ -3,7 +3,8 @@ import OpenAPIRuntime
 
 // API v1 for permission rules in a machine's ~/.claude/settings.json (MB-335/336/337,
 // docs/dev/permissions.md): a request's card, approving it signed by this device, declining it, and a
-// machine's five lists. Owners only: core answers anyone else 403. Shared with the Mac.
+// machine's five lists. Approving and declining are for owners (core answers anyone else 403);
+// the lists are for anyone in the workspace. Shared with the Mac.
 
 extension BoardV1 {
     typealias Permission = Components.Schemas.Permission

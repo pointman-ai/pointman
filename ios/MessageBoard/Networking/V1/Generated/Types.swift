@@ -721,7 +721,9 @@ internal protocol APIProtocol: Sendable {
     /// List Permissions
     ///
     /// The rules in a machine's ~/.claude/settings.json: its node reads the five lists now (never anything
-    /// else in the file). Owners only, through an app. 409 while its node isn't on the stream taking it.
+    /// else in the file). Anyone in the workspace but guests, people and agents alike, as MCP's
+    /// list_permissions (James, thread 4841 [5142]: see what's there before asking); not nodes. 409 while its
+    /// node isn't on the stream taking it.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/machines/{machine}/permissions`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/permissions/get(listPermissions)`.
@@ -2696,7 +2698,9 @@ extension APIProtocol {
     /// List Permissions
     ///
     /// The rules in a machine's ~/.claude/settings.json: its node reads the five lists now (never anything
-    /// else in the file). Owners only, through an app. 409 while its node isn't on the stream taking it.
+    /// else in the file). Anyone in the workspace but guests, people and agents alike, as MCP's
+    /// list_permissions (James, thread 4841 [5142]: see what's there before asking); not nodes. 409 while its
+    /// node isn't on the stream taking it.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/machines/{machine}/permissions`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/permissions/get(listPermissions)`.
