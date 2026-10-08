@@ -10,6 +10,9 @@
 //!   made again under the new name at its next wake.
 //! - **despawn** (a /despawn post): the token file goes (core has revoked it), and its MCP configs,
 //!   which hold it. Its folder stays.
+//!
+//! What touches files runs through `runs::off_runtime`, as wakes do: a folder macOS makes wait (sandboxd
+//! hung on 8 Oct) holds up only this job, never the runtime's other tasks.
 
 use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -21,6 +24,7 @@ use tracing::info;
 
 use crate::jobs::{Outcome, FINISHED_IN_CORE};
 use crate::proto::Command;
+use crate::runs::off_runtime;
 use crate::sessions;
 use crate::stream::Stream;
 use crate::wakes::{find_claude, Allow, CLIENTS};
@@ -85,8 +89,8 @@ impl Spawns {
         let field = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
         match cmd.kind.as_str() {
             "spawn" => self.spawn(cmd.id, &field("handle"), p.get("type").and_then(Value::as_str), &field("dir")).await,
-            "despawn" => self.despawn(&field("handle")),
-            "rename_agent" => self.rename(&field("old"), &field("new")),
+            "despawn" => off_runtime(|| self.despawn(&field("handle"))),
+            "rename_agent" => off_runtime(|| self.rename(&field("old"), &field("new"))),
             other => failed(format!("this node doesn't do {other} jobs")),
         }
     }
@@ -99,30 +103,10 @@ impl Spawns {
         if !CLIENTS.contains(&kind) {
             return failed(format!("{} agents don't run on this node: it runs Claude Code only", label(kind)));
         }
-        let allow = match Allow::load(&self.opts.allow_file) {
-            Ok(a) => a,
-            Err(e) => return failed(e),
-        };
-        if let Err(e) = allow.check_client(kind) {
-            return failed(e);
-        }
-        if !self.opts.claude.clone().or_else(find_claude).is_some_and(|c| c.is_file()) {
-            return failed(format!("{} isn't installed on this machine", label(kind)));
-        }
-        if dir.trim().is_empty() {
-            return failed("the spawn doesn't say which folder");
-        }
-        let folder = match allow.check_new_folder(dir) {
+        let folder = match off_runtime(|| self.make_folder(kind, dir)) {
             Ok(f) => f,
             Err(e) => return failed(e),
         };
-        if let Err(e) = std::fs::create_dir_all(&folder) {
-            return failed(format!("making {}: {e}", folder.display()));
-        }
-        // made: now the check every wake makes
-        if let Err(e) = allow.check_folder(dir) {
-            return failed(e);
-        }
         let (status, body) = match self.core(&format!("/v1/node/agent/spawns/{id}/token")).await {
             Ok(r) => r,
             Err(e) => return failed(e),
@@ -131,7 +115,7 @@ impl Spawns {
         let Some(token) = token else {
             return failed(format!("the board didn't give @{handle} a token: {status} {}", detail(&body)));
         };
-        if let Err(e) = write_token(&self.opts.agents_dir, handle, token) {
+        if let Err(e) = off_runtime(|| write_token(&self.opts.agents_dir, handle, token)) {
             return failed(e);
         }
         let (status, body) = match self.core(&format!("/v1/node/agent/spawns/{id}/ready")).await {
@@ -144,6 +128,23 @@ impl Spawns {
         info!("spawn: @{handle}, {} in {}", label(kind), folder.display());
         // core's `ready` has closed the job, saying so
         Outcome { status: FINISHED_IN_CORE, message: format!("@{handle} is ready"), result: None }
+    }
+
+    /// The agent's folder, made where this node allows one, once the node can run its kind here.
+    fn make_folder(&self, kind: &str, dir: &str) -> Result<PathBuf, String> {
+        let allow = Allow::load(&self.opts.allow_file)?;
+        allow.check_client(kind)?;
+        if !self.opts.claude.clone().or_else(find_claude).is_some_and(|c| c.is_file()) {
+            return Err(format!("{} isn't installed on this machine", label(kind)));
+        }
+        if dir.trim().is_empty() {
+            return Err("the spawn doesn't say which folder".into());
+        }
+        let folder = allow.check_new_folder(dir)?;
+        std::fs::create_dir_all(&folder).map_err(|e| format!("making {}: {e}", folder.display()))?;
+        // made: now the check every wake makes
+        allow.check_folder(dir)?;
+        Ok(folder)
     }
 
     fn rename(&self, old: &str, new: &str) -> Outcome {
