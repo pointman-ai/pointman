@@ -411,11 +411,11 @@ def get_thread(thr: str,
     out = thread_out(c, x, p.member_id, root)
     out.present = present_out(c, x, root["id"])
     out.status = status_out(c, x, root["id"])
-    if "posts" in want:
-        page = list_posts(thr=thr, after=None, limit=limit, order="newest", w=w, p=p, c=c, x=x)
+    if "posts" in want:              # with the thread already found and checked, not looked up again
+        page = posts_page(c, x, p, root, after=None, limit=limit, order="newest")
         out.posts, out.earlier = page.items[::-1], page.next
     if "pins" in want:
-        out.pins = list_pins(thr=thr, w=w, p=p, c=c)
+        out.pins = pins_out(c, root)
     if "runs" in want:
         from .agents import RUN_SELECT, runs_out, runs_seen
         cond, args = runs_seen(w, p)
@@ -463,7 +463,10 @@ def rename_thread(thr: str, body: ThreadChanges, w: Workspace = Depends(workspac
 def list_pins(thr: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Links pinned to the thread, first first. Pin one by posting `/pin <link> [title]` in it, and
     take it off with `/unpin <link or title>`, so the thread shows who did."""
-    root = thread_row(c, w, p, thr)
+    return pins_out(c, thread_row(c, w, p, thr))
+
+
+def pins_out(c: sqlite3.Connection, root) -> list[PinOut]:
     return [PinOut(url=x["url"], title=x["title"], pinned_by=x["pinned_by"], pinned_at=iso(x["pinned_at"]))
             for x in pins.listing(c, root["id"])]
 
@@ -497,7 +500,11 @@ def list_posts(thr: str, after: str | None = None, limit: int = Query(50, ge=1, 
                w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
                x=Depends(core)):
     """A thread's posts, oldest first after `after`; or (order=newest) newest first, before `after`."""
-    root = thread_row(c, w, p, thr)
+    return posts_page(c, x, p, thread_row(c, w, p, thr), after=after, limit=limit, order=order)
+
+
+def posts_page(c: sqlite3.Connection, x, p, root, *, after: str | None, limit: int, order: str) -> Page[PostOut]:
+    """list_posts for a thread already found and checked (thread_row)."""
     if order == "newest":
         before = decode("post", after) if after else None
         rows = c.execute(f"""SELECT * FROM messages WHERE (id = ? OR thread_id = ?) AND deleted = 0

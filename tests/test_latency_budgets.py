@@ -12,7 +12,8 @@ from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 
 # the most statements each may run: today's count and a little room. Raise one only on purpose.
 BUDGETS = {"me": 6, "channels": 8, "threads": 13, "posts": 11, "inbox": 12, "needs-you": 11, "available": 13,
-           "needs-you, with asks": 25}
+           "needs-you, with asks": 25,
+           "thread page": 30}
 
 
 def statements(c, path: str, headers: dict, **params) -> int:
@@ -42,6 +43,8 @@ def test_hot_reads_stay_within_their_statement_budgets(env):
         "channels": statements(c, "/v1/workspaces/ws_1/channels", james),
         "threads": statements(c, f"/v1/workspaces/ws_1/channels/{ch}/threads", james),
         "posts": statements(c, f"/v1/workspaces/ws_1/threads/{short}/posts", james, order="newest", limit=50),
+        # MB-313's one request for a thread's screen, its parts reading the thread once
+        "thread page": statements(c, f"/v1/workspaces/ws_1/threads/{short}", james, include="posts,pins,runs"),
         "inbox": statements(c, "/v1/workspaces/ws_1/inbox", james),
         "needs-you": statements(c, "/v1/workspaces/ws_1/needs-you", james),
         "available": statements(c, "/v1/workspaces/ws_1/available", james),
