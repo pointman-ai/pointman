@@ -522,9 +522,10 @@ final class AppModel {
         }
     }
 
-    /// Events that change nothing the badges count: a status, faces, an edit, a reaction, a run.
-    private static let badgeless: Set<String> = ["thread.status", "thread.present", "post.edited", "reaction.changed",
-                                                 "run.updated", "job.updated", "question.updated"]
+    /// The events that move the badges, each with `counts` from a core that sends them; the rest (a
+    /// status, faces, an edit, a reaction, a run, at-work rows, items, agents) don't. Asking for any
+    /// other kind kept the board's refresh going every 5 s (work.updated comes all the time).
+    private static let badgeEvents: Set<String> = ["thread.created", "post.created", "post.deleted", "thread.read"]
 
     /// The badges after a page of events. A post's events carry them (`counts`: its channel's unread
     /// and mentions and your inbox, MB-311; shipwright's 8f8fb7c), so the board isn't asked for them
@@ -532,7 +533,7 @@ final class AppModel {
     /// might change them without saying (an older core, a kind this app doesn't know) asks as before.
     private func badges(from events: [BoardV1.Event]) {
         var ask = false, told = false
-        for e in events where !Self.badgeless.contains(e._type) {
+        for e in events where Self.badgeEvents.contains(e._type) {
             guard let c = e.counts else { ask = true; continue }
             told = true
             countsInEvents = true
@@ -581,6 +582,9 @@ final class AppModel {
             if !Task.isCancelled { await refreshStatus() }
         }
     }
+
+    /// a board refresh is waiting (tests)
+    var boardReloadWaiting: Bool { boardReload != nil }
 
     /// The channels' counts, the inbox and Needs you, once a burst of events has passed.
     func reloadBoardSoon() {
