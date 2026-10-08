@@ -43,14 +43,15 @@ final class LayoutSync {
     private var here: PaneLayout.Node { PanelLayoutBridge.node(panels.tree, terminal: terminal) }
 
     /// At launch: core's layout if it has one (the tiles kept on this Mac show meanwhile), else these
-    /// tiles become it.
-    func start() async {
+    /// tiles become it, unless `seeding` is off (a phone's lone stack, or an iPad's one empty panel,
+    /// mustn't become the layout the Mac then follows).
+    func start(seeding: Bool = true) async {
         guard !started, let api = model.api else { return }
         started = true
         panels.changed = { [weak self] in self?.changed() }
         guard let l = try? await api.paneLayout() else { return }
         model.paneLayout = l
-        if l.version == 0 { await save() } else { follow(l, quietly: true) }
+        if l.version == 0 { if seeding { await save() } } else { follow(l, quietly: true) }
     }
 
     /// The tiles changed here: saved once they've settled.

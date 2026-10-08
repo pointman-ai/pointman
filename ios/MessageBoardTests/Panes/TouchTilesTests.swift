@@ -1,0 +1,276 @@
+import XCTest
+@testable import MessageBoard
+
+/// The iPad's tiles and the iPhone's stack (MB-290, MB-342): the tree's changes, core's layout adopted
+/// keeping panels' ids, kept between launches, the stack's order, and the badge rule for a pane an agent
+/// opened (docs/dev/panes.md, "Agents drive panes").
+@MainActor
+final class TouchTilesTests: XCTestCase {
+    private var defaults: UserDefaults!
+    private let suite = "TouchTilesTests"
+
+    override func setUp() {
+        super.setUp()
+        UserDefaults().removePersistentDomain(forName: suite)
+        defaults = UserDefaults(suiteName: suite)
+    }
+
+    override func tearDown() {
+        UserDefaults().removePersistentDomain(forName: suite)
+        super.tearDown()
+    }
+
+    private func tiles() -> TouchTiles { TouchTiles(defaults: defaults, key: "tiles") }
+
+    private func agentPane(_ ext: String, by: String) -> PaneLayout.Spec {
+        var s = PaneLayout.Spec.ext(ext, open: "board", target: .object([:]))
+        s.raw["opened_by"] = .string(by)
+        return s
+    }
+
+    /// core's layout as the bridge turns it into tiles, keeping the panels it can match
+    private func adopt(_ t: TouchTiles, _ node: PaneLayout.Node) {
+        t.adopt(PanelLayoutBridge.tree(node, reusing: t.tree))
+    }
+
+    // MARK: the tree
+
+    func testSplitFocusesTheNewPanelAndCloseGivesTheRoomBack() {
+        let t = tiles()
+        let first = t.focused
+        t.show(thread: 4815)
+        t.split(.h)
+        XCTAssertEqual(t.count, 2)
+        XCTAssertNotEqual(t.focused, first, "the new panel takes the focus")
+        XCTAssertNil(t.focusedPanel?.content, "a new panel asks what goes in it")
+        t.split(.v, content: PanelContent(kind: .inbox))
+        XCTAssertEqual(t.tree.shape, "h50(thread,v50(·,inbox))")
+        t.close()
+        XCTAssertEqual(t.tree.shape, "h50(thread,·)")
+        XCTAssertTrue(t.canReopen)
+        t.reopen()
+        XCTAssertEqual(t.tree.shape, "h50(thread,v50(·,inbox))")
+        XCTAssertEqual(t.focusedPanel?.content?.kind, .inbox, "the reopened panel has the focus")
+    }
+
+    func testTheLastPanelStays() {
+        let t = tiles()
+        t.close()
+        XCTAssertEqual(t.count, 1)
+        XCTAssertFalse(t.canReopen)
+    }
+
+    func testResizeSwapMoveAndEven() throws {
+        let t = tiles()
+        t.show(thread: 1)
+        let thread = t.focused
+        t.split(.h, content: PanelContent(kind: .inbox))
+        let inbox = t.focused
+        t.resize(.left)
+        guard case .split(_, let ratio, _, _) = t.tree else { return XCTFail("a split") }
+        XCTAssertEqual(ratio, 0.45, accuracy: 0.001, "the inbox's left edge moved left a step")
+        t.setRatio(at: [], 0.99, done: true)
+        guard case .split(_, let clamped, _, _) = t.tree else { return XCTFail("a split") }
+        XCTAssertEqual(clamped, 1 - PanelNode.minRatio, accuracy: 0.001, "no panel goes thinner than the least")
+        t.even()
+        XCTAssertEqual(t.tree.shape, "h50(thread,inbox)")
+        XCTAssertTrue(t.swap(.left))
+        XCTAssertEqual(t.order.map(\.id), [inbox, thread])
+        XCTAssertEqual(t.focused, inbox, "the swapped panel keeps the focus")
+        XCTAssertFalse(t.swap(.left), "nothing that way")
+        // moved by its handle onto the thread's bottom edge: under it
+        t.move(inbox, onto: thread, .edge(.down))
+        XCTAssertEqual(t.tree.shape, "v50(thread,inbox)")
+        XCTAssertEqual(t.order.map(\.id), [thread, inbox], "both panels kept their ids")
+        // onto the middle: the two change places
+        t.move(inbox, onto: thread, .middle)
+        XCTAssertEqual(t.order.map(\.id), [inbox, thread])
+    }
+
+    func testMoveFocusFollowsTheArrows() {
+        let t = tiles()
+        let a = t.focused
+        t.split(.h)
+        let b = t.focused
+        t.split(.v)
+        let c = t.focused
+        XCTAssertTrue(t.moveFocus(.up))
+        XCTAssertEqual(t.focused, b)
+        XCTAssertTrue(t.moveFocus(.left))
+        XCTAssertEqual(t.focused, a)
+        XCTAssertFalse(t.moveFocus(.left))
+        XCTAssertTrue(t.moveFocus(.right))
+        XCTAssertNotEqual(t.focused, a)
+        _ = c
+    }
+
+    func testAThreadOpensWhereItIsOrInTheFocusedThreadPanel() {
+        let t = tiles()
+        t.show(thread: 1)
+        let one = t.focused
+        t.split(.h, content: PanelContent(kind: .inbox))
+        t.show(thread: 2)
+        XCTAssertEqual(t.focused, one, "the inbox has the focus, so the thread panel takes it")
+        XCTAssertEqual(t.focusedPanel?.content, .thread(2))
+        t.split(.h, content: .thread(3))
+        t.show(thread: 2)
+        XCTAssertEqual(t.focused, one, "open already: that panel")
+    }
+
+    func testEachChangeIsToldOnceAndFocusIsnt() {
+        let t = tiles()
+        var told = 0
+        t.changed = { told += 1 }
+        t.split(.h)
+        t.setRatio(at: [], 0.3)
+        t.setRatio(at: [], 0.4)
+        XCTAssertEqual(told, 1, "a divider's drag is saved when it's let go")
+        t.setRatio(at: [], 0.4, done: true)
+        XCTAssertEqual(told, 2)
+        t.moveFocus(.left)
+        XCTAssertEqual(told, 2, "focus isn't part of core's layout")
+    }
+
+    // MARK: kept
+
+    func testKeptBetweenLaunches() {
+        let t = tiles()
+        t.show(thread: 4815)
+        t.split(.v, content: PanelContent(kind: .terminal))
+        t.setRatio(at: [], 0.7, done: true)
+        let again = tiles()
+        XCTAssertEqual(again.tree, t.tree)
+        XCTAssertEqual(again.focused, t.focused)
+    }
+
+    // MARK: core's layout
+
+    func testAdoptKeepsMatchedPanelsAndFocus() {
+        let t = tiles()
+        t.show(thread: 4159)
+        let thread = t.focused
+        var told = 0
+        t.changed = { told += 1 }
+        adopt(t, .split(axis: .h, ratio: 0.6, children: [
+            .pane(.thread("thr_4159")),
+            .pane(.ext("linear", open: "board", target: .object(["team": .string("ALA")]))),
+            .pane(PaneLayout.Spec(["kind": .string("inbox")]))]))
+        XCTAssertEqual(t.count, 3)
+        XCTAssertEqual(t.order.first?.id, thread, "the open thread kept its panel")
+        XCTAssertEqual(t.focused, thread)
+        XCTAssertEqual(t.order.map { $0.content?.kind }, [.thread, .pane, .inbox])
+        XCTAssertEqual(told, 0, "core's own layout isn't saved back")
+        XCTAssertTrue(t.waiting.isEmpty, "the tiles show every pane: nothing waits")
+        let pane = t.order[1].id
+        adopt(t, .split(axis: .v, ratio: nil, children: [
+            .pane(.ext("linear", open: "board", target: .object(["team": .string("ALA")]))),
+            .pane(.thread("thr_4159"))]))
+        XCTAssertEqual(t.order.map(\.id), [pane, thread], "moved, not drawn anew")
+    }
+
+    func testFocusLeavesAClosedPanelForAThread() {
+        let t = tiles()
+        t.adopt(PanelLayoutBridge.tree(.split(axis: .h, ratio: nil, children: [
+            .pane(.thread("thr_1")), .pane(PaneLayout.Spec(["kind": .string("inbox")]))])))
+        t.focus(t.order[1].id)
+        adopt(t, .pane(.thread("thr_1")))
+        XCTAssertEqual(t.focusedPanel?.content, .thread(1))
+    }
+
+    // MARK: the iPhone's stack
+
+    func testTheStackIsReadingOrder() {
+        let t = tiles()
+        t.stacked = true
+        adopt(t, .split(axis: .h, ratio: 0.5, children: [
+            .pane(.thread("thr_1")),
+            .split(axis: .v, ratio: nil, children: [
+                .pane(PaneLayout.Spec(["kind": .string("inbox")])),
+                .pane(PaneLayout.Spec(["kind": .string("terminal"), "terminal": .object([:])])),
+            ]),
+            .pane(.thread("thr_2"))]))
+        XCTAssertEqual(t.order.map { $0.content?.kind }, [.thread, .inbox, .terminal, .thread])
+        XCTAssertEqual(t.order.last?.content?.thread, 2)
+        t.focus(t.order[0].id)
+        t.step(1)
+        XCTAssertEqual(t.focusedIndex, 1)
+        t.step(5)
+        XCTAssertEqual(t.focusedIndex, 3, "it stops at the end")
+        t.step(-9)
+        XCTAssertEqual(t.focusedIndex, 0)
+        // closing the one in front shows the next
+        t.step(1)
+        t.close()
+        XCTAssertEqual(t.focusedPanel?.content?.kind, .terminal)
+        t.step(5)
+        t.close()
+        XCTAssertEqual(t.focusedIndex, t.order.count - 1, "the last closed: the one before it")
+    }
+
+    func testAnAgentsPaneWaitsBehindABadgeUnlessYoureInItsThread() {
+        let t = tiles()
+        t.stacked = true
+        t.me = { "james" }
+        var viewing: Int? = 99
+        t.inThread = { agent, beside in TouchTiles.inAgentsThread(agent, beside: beside, viewing: viewing, present: []) }
+        adopt(t, .pane(.thread("thr_4815")))
+        let thread = t.focused
+        // cairn opens a board beside 4815 while you're elsewhere: it waits
+        adopt(t, .split(axis: .h, ratio: nil, children: [.pane(.thread("thr_4815")), .pane(agentPane("linear", by: "cairn"))]))
+        let board = t.order[1].id
+        XCTAssertEqual(t.waiting, [board: "cairn"])
+        XCTAssertEqual(t.focused, thread, "it didn't jump in front")
+        XCTAssertNil(t.surfaced)
+        // looking at it clears the badge
+        t.focus(board)
+        XCTAssertTrue(t.waiting.isEmpty)
+        // in the agent's thread: its next pane comes up at once
+        t.focus(thread)
+        viewing = 4815
+        adopt(t, .split(axis: .h, ratio: nil, children: [.pane(.thread("thr_4815")), .pane(agentPane("linear", by: "cairn")),
+                                                       .pane(agentPane("github", by: "cairn"))]))
+        let github = t.order[2].id
+        XCTAssertEqual(t.focused, github)
+        XCTAssertEqual(t.surfaced, github)
+        XCTAssertTrue(t.waiting.isEmpty)
+    }
+
+    func testYourOwnPanesAndTheTilesNeverWait() {
+        let t = tiles()
+        t.me = { "james" }
+        t.inThread = { _, _ in false }
+        adopt(t, .pane(agentPane("linear", by: "cairn")))
+        XCTAssertTrue(t.waiting.isEmpty, "tiles show it at once")
+        t.stacked = true
+        adopt(t, .split(axis: .h, ratio: nil, children: [.pane(agentPane("linear", by: "cairn")), .pane(agentPane("rota", by: "james"))]))
+        XCTAssertTrue(t.waiting.isEmpty, "a pane you opened from another app isn't news")
+        adopt(t, .split(axis: .h, ratio: nil, children: [.pane(agentPane("linear", by: "cairn")), .pane(agentPane("rota", by: "james")),
+                                                       .pane(agentPane("github", by: "shipwright"))]))
+        XCTAssertEqual(Array(t.waiting.values), ["shipwright"])
+        adopt(t, .pane(agentPane("linear", by: "cairn")))
+        XCTAssertTrue(t.waiting.isEmpty, "a pane taken away takes its badge")
+    }
+
+    func testArrivalsKnowTheThreadTheyWentBeside() {
+        let old = PanelLayoutBridge.tree(.pane(.thread("thr_1")))
+        let new = PanelLayoutBridge.tree(.split(axis: .h, ratio: nil, children: [
+            .pane(.thread("thr_1")), .pane(.thread("thr_2")), .pane(agentPane("linear", by: "cairn"))]), reusing: old)
+        let had = Set(old.leaves.map(\.id))
+        let got = TouchTiles.arrivals(in: new, since: had, me: "james")
+        XCTAssertEqual(got.count, 1)
+        XCTAssertEqual(got.first?.1, "cairn")
+        XCTAssertEqual(got.first?.2, 2, "beside the thread before it")
+    }
+
+    func testInAgentsThread() throws {
+        let now = 1_000.0
+        let here = try JSONDecoder().decode(Presence.self, from: Data(#"""
+            {"handle": "cairn", "name": "Cairn", "doing": null, "working": true, "seenAt": 990, "until": 1030}
+            """#.utf8))
+        XCTAssertFalse(TouchTiles.inAgentsThread("cairn", beside: 5, viewing: nil, present: [here], now: now), "not in a thread")
+        XCTAssertTrue(TouchTiles.inAgentsThread("cairn", beside: 5, viewing: 5, present: [], now: now), "its pane went beside this one")
+        XCTAssertTrue(TouchTiles.inAgentsThread("cairn", beside: nil, viewing: 7, present: [here], now: now), "it's here now")
+        XCTAssertFalse(TouchTiles.inAgentsThread("cairn", beside: nil, viewing: 7, present: [here], now: 2_000), "it left")
+        XCTAssertFalse(TouchTiles.inAgentsThread("shipwright", beside: 5, viewing: 7, present: [here], now: now))
+    }
+}

@@ -53,6 +53,7 @@ struct RootView: View {
 
 struct MainTabs: View {
     @Environment(AppModel.self) private var model
+    @Environment(TouchTiles.self) private var tiles
     @Environment(\.scenePhase) private var phase
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var showSettings = false
@@ -69,6 +70,32 @@ struct MainTabs: View {
             }
         }
         .onChange(of: wantsColumns, initial: true) { _, on in model.useColumns(on) }
+        // panes (MB-290, MB-342): the iPad's tiles or the iPhone's stack, kept as your layout in core
+        .onChange(of: model.columns, initial: true) { _, on in
+            tiles.stacked = !on
+            if on { tiles.stackShown = false }
+        }
+        .task {
+            tiles.connect(model)
+            // with no layout in core yet, only the iPad's tiles become it, and only with something in them
+            await tiles.sync(model).start(seeding: model.columns && !(tiles.isSingle && tiles.focusedPanel?.content == nil))
+        }
+        .onChange(of: model.paneLayout) { _, l in if let l { tiles.sync(model).follow(l) } }
+        .onChange(of: tiles.surfaced) { _, id in
+            guard id != nil else { return }
+            if tiles.stacked { tiles.stackShown = true }
+            tiles.surfaced = nil
+        }
+        .overlay(alignment: .bottom) {
+            if !tiles.stackShown {
+                ArrangedToast(sync: tiles.sync(model))
+                    .padding(.bottom, model.columns ? 0 : 56)            // over the tab bar
+                    .animation(.smooth, value: tiles.sync(model).arranged?.by)
+            }
+        }
+        .fullScreenCover(isPresented: Binding(get: { tiles.stackShown && !model.columns }, set: { tiles.stackShown = $0 })) {
+            PaneStackView()
+        }
         .task {
             // keep the board, the Mac's status and the badges fresh while the app is open: core's
             // events reload what changed the moment it does (followEvents), and this catches up now
