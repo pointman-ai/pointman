@@ -1387,20 +1387,18 @@ mod tests {
         let deep = MINE.replace("\nx = 0.5", &format!("\nx = {}{}", "[".repeat(5000), "]".repeat(5000)));
         let (_, problems) = check(&deep, Schema::builtin());
         assert!(!problems.is_empty());
-        let text = SCHEMA
-            .replace("keys.layer = { type = \"layers\"", "keys.layer = { type = \"layers\", max = 2")
-            .replace(
-                "keys.id = { type = \"id\", required = true",
-                "keys.id = { type = \"id\", required = true, reserved = [\"automatic\"]",
-            )
-            .replace(
-                "keys.size = { type = \"number\", required = true, doc = \"Its radius\" }",
-                "keys.size = { type = \"number\", required = true, min = 0.01, max = 0.5 }",
-            )
-            .replace(
-                "keys.name = { type = \"string\", required = true",
-                "keys.name = { type = \"string\", required = true, min = 2",
-            );
+        // tighter bounds than schema.toml's own (which already reserves "automatic"), each checked to apply
+        let tighten = |text: String, from: &str, to: &str| {
+            assert!(text.contains(from), "schema.toml no longer has {from}");
+            text.replacen(from, to, 1)
+        };
+        let text = tighten(SCHEMA.to_string(), "keys.layer = { type = \"layers\", default = [], max = 24",
+                           "keys.layer = { type = \"layers\", default = [], max = 2");
+        let text = tighten(text, "keys.size = { type = \"number\", required = true, min = 0, max = 1, doc = \"Its radius\" }",
+                           "keys.size = { type = \"number\", required = true, min = 0.01, max = 0.5 }");
+        let text = tighten(text, "keys.name = { type = \"string\", required = true, max = 24",
+                           "keys.name = { type = \"string\", required = true, min = 2, max = 24");
+        assert!(text.contains("reserved = [\"automatic\"]"));
         let schema = Schema::parse(&text).unwrap();
         let (_, problems) = check(MINE, &schema);
         assert_eq!(problems.iter().map(|p| (p.path.as_str(), p.line)).collect::<Vec<_>>(), [("scene.layer", Some(63))]);
