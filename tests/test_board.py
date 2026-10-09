@@ -527,6 +527,41 @@ def test_inbox_waits_wake_for_posts_not_for_every_commit(env):
     assert moved(lambda: changes.inbox > inbox)
 
 
+def test_a_slow_change_callback_doesnt_hold_up_the_feed(env):
+    """The change watcher's callbacks (the MCP directory) run beside the feed: waiters still wake at once
+    for each change while one runs (optimisation sprint, thread 6216)."""
+    import threading
+    import time as _time
+
+    from messageboard.server import db
+
+    changes, ran, release = env["app"].state.changes, [], threading.Event()
+    changes.on_change.append(lambda: (ran.append(1), release.wait(5)))
+
+    def write():
+        cx = db.connect(env["data"] / "board.db")
+        try:
+            cx.execute("UPDATE members SET last_seen = ? WHERE handle = 'scene'", (db.now(),))
+        finally:
+            cx.close()
+
+    def moved(check, seconds=5):
+        deadline = _time.monotonic() + seconds
+        while not check() and _time.monotonic() < deadline:
+            _time.sleep(0.01)
+        return check()
+
+    try:
+        write()
+        assert moved(lambda: ran)                       # the slow callback is running, and holds
+        version = changes.version
+        write()
+        assert moved(lambda: changes.version > version, 1)   # the feed carried on regardless
+    finally:
+        release.set()
+    assert moved(lambda: len(ran) >= 2)                 # and the change it missed runs it once more
+
+
 def test_mcp_waits_end_when_the_server_shuts_down(env):
     """A deploy mid-wait: wait_for_inbox returns at once instead of spinning the event loop."""
     import threading

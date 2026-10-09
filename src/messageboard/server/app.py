@@ -386,6 +386,8 @@ class ChangeWatcher:
         self.inbox = 0                # posts, mentions or a DM's members changed (pg.INBOX): inboxes may have more
         self._cond: asyncio.Condition | None = None
         self.on_change: list = []     # quick callbacks after each change (e.g. the MCP directory)
+        self._calling: asyncio.Task | None = None   # they run beside the feed, never holding it up
+        self._again = False
         self.closing = False
 
     @property
@@ -408,11 +410,24 @@ class ChangeWatcher:
                 if pg.INBOX in got:
                     self.inbox += 1
                 self.cond.notify_all()
+            if self.on_change:
+                # beside the feed: a callback awaited here held up every waiter's next wake for as long as
+                # it took (the directory, up to 40 ms; optimisation sprint, thread 6216)
+                if self._calling is None or self._calling.done():
+                    self._calling = asyncio.create_task(self._callbacks())
+                else:
+                    self._again = True        # changes while they run: once more after, not once each
+
+    async def _callbacks(self) -> None:
+        while True:
+            self._again = False
             for callback in self.on_change:
                 try:
                     await asyncio.to_thread(callback)     # (it reads the database)
                 except Exception:  # noqa: BLE001 - a callback mustn't stop the watcher
                     log.exception("change callback failed")
+            if not self._again or self.closing:
+                return
 
     async def wait(self, seen: int, timeout: float) -> int:
         """Until the version passes `seen` (or the timeout, or shutdown); returns the version.
