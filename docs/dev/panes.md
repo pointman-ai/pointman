@@ -108,7 +108,8 @@ back, exactly like `term` frames.
 - **`resend`** (`pane_ctl`, app → node): send the whole content again, as a `set`. An app sends it when
   a patch doesn't apply on its side, rather than reopening the pane (loupe, 5179 [5231]).
 - **A board's inputs:** `{kind: "move", item, to: <state name>}`, `{kind: "rank", item, before | after:
-  <item id>}`, `{kind: "open", item}`, `{kind: "edit", item, fields: {…}}`.
+  <item id>}`, `{kind: "open", item}`, `{kind: "edit", item, fields: {…}}`, `{kind: "create", fields: {…}}`,
+  `{kind: "comment", item, body}`.
 - **`input` events:** `tap` (a button or a row), `submit` (a form's values), `select` (a list or tabs),
   `scroll_end` (load more), `resize` (`cols`/`rows` or `width`/`height`). Each names the block that
   sent it.
@@ -190,7 +191,7 @@ drag. A Linear team's board and the MB board look and behave alike.
   the extension's `tracker.toml`, the same map the mirrors use (projects.md, section 5).
 - **Patches** address items by id: `/i/<id>/state`.
 - **Inputs** are the board's own gestures: `move {item, to}`, `rank {item, before | after}`,
-  `open {item}`, `edit {item, fields}`. The extension makes the change in its tool and sends the patch
+  `open {item}`, `edit {item, fields}`, `create {fields}`, `comment {item, body}`. The extension makes the change in its tool and sends the patch
   back, so the card settles where the tool put it. A refused move snaps back with the tool's reason.
 - **A pane or a mirror.** A `board` pane is a live view: nothing is stored in core but its snapshot.
   A mirror (projects.md, section 6) copies the items into core, which agents need for `my_work`,

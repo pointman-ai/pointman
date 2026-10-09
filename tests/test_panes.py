@@ -93,6 +93,12 @@ def test_a_pane_is_opened_filled_and_used_through_core(core):
         app.send_json({**tap, "event": {"kind": "tap", "block": "merge"}})   # the iPhone counts from 0 too
         merge = next_of(node, "pane")
         assert merge["seq"] == 1 and merge["event"]["block"] == "merge"   # core numbers them for the node
+        # a board's own gestures pass through as they are, new cards and comments too (loupe, 5179 [6070])
+        for n, event in enumerate(({"kind": "create", "fields": {"title": "New card", "state": "Todo"}},
+                                   {"kind": "comment", "item": "lin_1", "body": "On it"}), start=2):
+            app.send_json({"t": "pane", "id": pid, "seq": n, "op": "input", "event": event})
+            got = next_of(node, "pane")
+            assert got["seq"] == n and got["event"] == event
         patch = [{"op": "replace", "path": "/b/state/value", "value": "Approved"},
                  {"op": "add", "path": "/b/talk/events/-", "value": {"who": "james", "kind": "approved"}}]
         node.send_json({"t": "pane", "id": pid, "seq": 1, "op": "patch", "patch": patch})

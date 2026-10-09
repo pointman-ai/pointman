@@ -61,7 +61,9 @@ NUMBER = re.compile(r"[0-9]{1,18}")
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")          # an extension's id, and a pane's within it
 PAGE_PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,255}")   # a page's file, under its pane (never ..)
 IDS = ("thread", "item", "agent", "post", "file")         # what context names, ids only
-INPUTS = ("tap", "submit", "select", "scroll_end", "resize", "move", "rank", "open", "edit")
+# a board's gestures pass through as they are: move, rank, open, edit, and create and comment (loupe, 5179 [6070])
+INPUTS = ("tap", "submit", "select", "scroll_end", "resize", "move", "rank", "open", "edit", "create",
+          "comment")
 # a layout's own kinds: core's data, drawn by the apps themselves (loupe, 5179 [5264]); a page by its
 # address stays until the spacesheep extension serves pages as panes
 NATIVE = ("thread", "project", "terminal", "inbox", "asset", "page")   # project: the Project pane (MB-376)
