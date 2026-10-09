@@ -80,26 +80,39 @@ def test_requests_and_their_queries_are_traced(traced):
     assert not [s for s in spans.get_finished_spans() if s.kind.name == "SERVER"]           # health checks: none
 
 
-def test_a_woken_agents_start_is_measured(traced):
-    c, james, mac, reader = traced["client"], traced["james"], traced["mac"], traced["reader"]
-    root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
-                  json={"title": "Lights", "body": "@scene relight the set"}, headers=james).json()["id"]
-    r = c.post("/api/runs", json={"handle": "scene", "message_id": root}, headers=mac)
-    assert r.status_code == 200, r.text
+def test_a_woken_agents_start_is_measured(sent, tmp_path, monkeypatch):
+    """From the post to the run core opens for it (waking.tick)."""
+    from tests.fake_waker import FakeNode, on_node
+
+    reader = sent[1]
+    monkeypatch.setenv("MB_STORAGE", "local")
+    monkeypatch.setenv("MB_STREAM", "1")
+    monkeypatch.setenv("MB_CORE_WAKES", "1")
+    pg.close_pools()
+    data = tmp_path / "server"
+    with TestClient(create_app(data)) as c:
+        mac = make_token(data, "mac", "daemon", "agent")
+        james = make_token(data, "james", "member", "human")
+        make_token(data, "scene", "member", "agent")
+        on_node(data, "scene")
+        with FakeNode(c, mac, data) as node:
+            before = sum(p.count for p in points(reader, "pointman.wake.latency"))
+            c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
+                   json={"title": "Lights", "body": "@scene relight the set"}, headers=james)
+            node.take("agent.wake")
     got = points(reader, "pointman.wake.latency")
-    assert got and got[0].attributes == {"agent": "scene"} and got[0].count == 1 and 0 <= got[0].sum < 60
+    assert [p.attributes for p in got] == [{"agent": "scene"}] and got[0].count == before + 1 and 0 <= got[0].sum < 60
 
 
 def test_a_post_keeps_its_trace_for_the_wake(sent, tmp_path, monkeypatch):
-    """MB-71: James's post keeps its trace, and the wake pending for it hands that trace on to the node."""
-    from tests.fake_waker import on_node
+    """MB-71: James's post keeps its trace, and the wake pending for it has that trace."""
+    from tests.fake_waker import on_node, pending
 
     spans = sent[0]
     monkeypatch.setenv("MB_STORAGE", "local")
     pg.close_pools()
     data = tmp_path / "server"
     with TestClient(create_app(data)) as http:
-        mac = make_token(data, "mac", "daemon", "agent")
         james = make_token(data, "james", "member", "human")
         make_token(data, "scene", "member", "agent")
         on_node(data, "scene")
@@ -107,8 +120,8 @@ def test_a_post_keeps_its_trace_for_the_wake(sent, tmp_path, monkeypatch):
         spans.clear()
         http.post(f"/api/channels/{ch}/messages", json={"body": "@scene relight the loft"}, headers=james)
         posted = next(s for s in spans.get_finished_spans() if s.kind.name == "SERVER")
-        pending = http.get("/v1/node/wake/next", params={"wait": 0}, headers=mac).json()["pending"]["scene"]
-    _, trace_id, _, _ = pending[0]["traceparent"].split("-")
+        waiting = pending(data)["scene"]
+    _, trace_id, _, _ = waiting[0]["traceparent"].split("-")
     assert int(trace_id, 16) == posted.context.trace_id
 
 

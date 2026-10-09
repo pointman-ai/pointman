@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from messageboard.server import db, pairing, terminals
 from messageboard.server.app import create_app
 from tests import sealing
+from tests.fake_waker import open_run
 from tests.test_server import make_token
 
 NODE = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
@@ -43,7 +44,7 @@ def core(tmp_path, monkeypatch):
         # scene's one session on studio, as the node reports it, working on the post in Loft
         assert c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": [
             {"handle": "scene", "state": "blocked"}]}).status_code == 200
-        assert c.post("/api/runs", headers=mac, json={"handle": "scene", "message_id": n}).status_code == 200
+        open_run(tmp_path, "scene", n)
         yield {"c": c, "mac": mac, "james": james, "editor": editor, "scene": scene, "thread": thread, "n": n,
                "data": tmp_path}
 
@@ -217,7 +218,7 @@ def test_a_question_goes_in_the_thread_the_agent_is_working_in(core):
     kerning = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", headers=james,
                      json={"title": "Kerning", "text": "@scene tighten it"}).json()["id"]
     loft = rows(core, "SELECT id FROM agent_runs")[0]["id"]                     # the fixture's run, in Loft
-    later = c.post("/api/runs", headers=mac, json={"handle": "scene", "message_id": int(kerning[4:])}).json()["id"]
+    later = open_run(core["data"], "scene", int(kerning[4:]))
     c.patch(f"/api/runs/{later}", headers=mac, json={"status": "done"})
     card = lambda qid: rows(core, "SELECT thread FROM questions WHERE id = ?", (int(qid[2:]),))[0]["thread"]
     assert card(ask(core).json()["id"]) == core["n"]                          # Loft's run is still going

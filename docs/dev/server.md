@@ -254,7 +254,6 @@ anything.
 |---|---|---|
 | `GET /api/changes?after=&wait=25` | Apps | The member's summary changes |
 | `GET /api/agent/next?after=&wait=20` | Daemon | Queued requests, notes or syncs change |
-| `GET /api/wake/next?after=&wait=25` | Daemon (waker) | Pending wakes change |
 | `GET /api/agent/lookups?after=&wait=20` | Daemon | New tool-use ids to identify |
 | `GET /api/channel/next?session_id=&after=&wait=50` | A session's channel | New items arrive (taken from the inbox) |
 
@@ -418,25 +417,25 @@ later status changes are ignored. On `done`/`failed`, a spawn failure updates it
 - `PUT /api/agent/index` stores the daemon's gzipped file list (`file_index`). `GET /api/files`
   browses it by folder, marking published files (`asset_id`) and synced paths.
 
-## 7. Runs: agents woken by the Mac
+## 7. Runs: agents woken by core
 
 ```text
-@mention ─► inbox ─► pending_wakes() ─► /api/wake/next (Mac waker) ─► POST /api/runs (👀, inbox advanced)
-                                                                   ─► PATCH /api/runs/{id} activity, steps…
-                                                                   ─► PATCH status done|failed|cancelled
-person taps Stop ─► POST /api/runs/{id}/cancel ─► status 'cancelling' (the Mac stops it)
+@mention ─► inbox ─► pending_wakes() ─► waking.tick (core) ─► run (👀, inbox advanced) + agent.wake to its node
+                                                            ─► PATCH /v1/node/runs/{id} activity, steps…
+                                                            ─► PATCH status done|failed|cancelled
+person taps Stop ─► POST /api/runs/{id}/cancel ─► status 'cancelling' (its node stops it)
 ```
 
-1. Each machine sends `PUT /api/wake/agents {handles, machine}` from its `wake.toml`. Only that
-   machine's list changes (`members.wake`, `wake_machine`). Session members keep their own
-   `wake=1`.
+1. An agent wakes on the machine its /spawn set it up on (`spawning.ready`: `members.wake`,
+   `wake_machine`, and its folder, client and model in the registry).
 2. `pending_wakes()` returns, for each wakeable agent, its inbox items as `wake_item`s: body (4,000
    characters), title, the last 6 posts of context, and a `thanks` flag (`is_thanks()`). A reply
    in its thread wakes it only if a person wrote it. Other agents must @mention it.
-3. `/api/wake/next` also returns `sessions.waking()`: how to resume or fork each session member.
-4. `POST /api/runs` records the run, reacts 👀 on the trigger, and takes the inbox up to
-   `taken_through`. `PATCH` sets `finished_at` on a terminal status, and `activity_at` when
-   `activity` or `steps` change, which moves the channel `rev` so open apps show progress.
+3. Core's wakes (`waking.py`) look on every change: for an agent whose node is on the stream, they open
+   the run (`create_run`: 👀 on the trigger, the inbox taken up to what the prompt shows) and send the
+   node `agent.wake`, or `agent.prompt` into the run that's going.
+4. `PATCH` sets `finished_at` on a terminal status, and `activity_at` when `activity` or `steps`
+   change, which moves the channel `rev` so open apps show progress.
 
 Sessions as members (tool-use-id lookups, `X-MB-Session`, `X-MB-Conn`, channels) are in
 [Agents & MCP](agents-mcp.md). The server side is `sessions.py` plus `/api/agent/sessions`,

@@ -154,7 +154,7 @@ def main() -> None:
         # ---- the seals Rust made open on studio, through a ticket, as an agent uses them
         general = next(c["id"] for c in http.get("/api/channels", headers=james).json() if c.get("name") == "general")
         tid = http.post(f"/api/channels/{general}/threads", headers=james, json={"title": "P4", "body": "@scene"}).json()["id"]
-        assert http.post("/api/runs", headers=mac, json={"handle": "scene", "message_id": tid, "session_id": "S0"}).status_code == 200
+        core.open_run("scene", tid, "S0")
         scene = Session(binary, studio, tok["scene"], "S0", scratch / "relays.log")
         sessions.append(scene)
         for name, want in (("RS_KEY", VALUE), ("RS_PIPED", PIPED), ("RS_TYPED", TYPED), ("PY_KEY", VALUE)):

@@ -186,6 +186,20 @@ class Ctx:
         lines = (self.data / "postgres" / "postmaster.pid").read_text().splitlines()
         return pg.connect(f"host={lines[4]} port={lines[3]} user=postgres dbname=mb")
 
+    def wake(self, handle: str, session_id: str | None = None) -> list[dict]:
+        """What core's wake would give the agent now (waking.tick): its waiting posts, plain thanks skipped,
+        and a run for them (👀, its inbox taken). [] when nothing would wake it."""
+        from messageboard.server import board, db, waking
+
+        conn = self.db()
+        items = [i for i in board.pending_wakes(conn, only={handle}).get(handle, [])
+                 if not i.get("thanks") and not i.get("skip")]
+        if items:
+            member = conn.execute("SELECT id FROM members WHERE handle = ?", (handle,)).fetchone()[0]
+            with db.transaction(conn):
+                waking.create_run(conn, member, items[0], session_id, max(i["id"] for i in items))
+        return items
+
     def posts_by(self, handle: str, after: int) -> list:
         return self.db().execute("""SELECT m.*, c.name AS channel, c.kind AS channel_kind FROM messages m
                                     JOIN members a ON a.id = m.author_id JOIN channels c ON c.id = m.channel_id
@@ -409,9 +423,7 @@ def run_trial(task: Task, variant: Variant, rep: int, meta: dict) -> dict:
             task.repo(agent_dir)
             ctx.repo = agent_dir
         task.setup(ctx)
-        items = ctx.api("mac").get("/api/wake/pending").json().get(task.handle, [])
-        # exactly the waker: skip plain thanks, start the run (👀, takes the inbox), context from the server
-        items = [i for i in items if not i.get("thanks")]
+        items = ctx.wake(task.handle)            # as core wakes it: the run started, context from the server
         if not items:
             posts = ctx.posts_by(task.handle, top)
             checks = task.checks(ctx, posts)
@@ -419,8 +431,6 @@ def run_trial(task: Task, variant: Variant, rep: int, meta: dict) -> dict:
                     "rep": rep, "score": round(sum(checks.values()) / len(checks), 3), "checks": checks,
                     "turns": 0, "tools": [], "classifier_errors": 0, "cost": 0.0, "api_s": 0.0, "wall_s": 0.0,
                     "error": False, "model": variant.model or "default", "posts": [], "skipped": "thanks"}
-        ctx.api("mac").post("/api/runs", json={"handle": task.handle, "message_id": items[0]["id"],
-                                               "taken_through": max(i["id"] for i in items)})
         prompt = variant.prompt(task.handle, items)
         mcp = {"mcpServers": {"message-board": {"type": "http", "url": f"{base}/mcp",
                                                 "headers": {"Authorization": f"Bearer {meta['tokens'][task.handle]}"}}}}

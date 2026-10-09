@@ -8,6 +8,7 @@ import time
 from messageboard.server import db
 from messageboard.server.admin import hash_token
 from tests import sealing
+from tests.fake_waker import on_node, open_run
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 
@@ -693,7 +694,7 @@ def test_events_follow_what_happens(env):
 def test_a_threads_screen_is_one_request(env):
     """MB-313: include=posts,pins,runs brings what the apps' thread screen shows in the thread's own answer,
     the same as the posts list (order=newest), the pins and the active runs give separately."""
-    c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
+    c, james, scene = env["client"], env["james"], env["scene"]
     general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
                    if ch["name"] == "general")
     t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Loft", "text": "relight @scene"},
@@ -702,8 +703,7 @@ def test_a_threads_screen_is_one_request(env):
         c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": f"note {n}"}, headers=scene)
     c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": "/pin https://example.com/docs Docs"},
            headers=james)
-    rid = c.post("/api/runs", json={"handle": "scene", "message_id": int(t["id"][4:]), "session_id": "s1"},
-                 headers=mac).json()["id"]
+    rid = open_run(env["data"], "scene", int(t["id"][4:]), "s1")
     base = f"/v1/workspaces/ws_1/threads/{t['id']}"
 
     one = c.get(base, params={"include": "posts,pins,runs", "limit": 3}, headers=james).json()
@@ -729,7 +729,7 @@ def test_agents_available_runs_and_stopping_one(env):
     start = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]
     # the node starts a run for the mention, and reports what it's doing
     root = int(t["id"][4:])
-    rid = c.post("/api/runs", json={"handle": "scene", "message_id": root, "session_id": "s1"}, headers=mac).json()["id"]
+    rid = open_run(env["data"], "scene", root, "s1")
     c.patch(f"/api/runs/{rid}", json={"activity": "Rendering frame 12", "steps": 4}, headers=mac)
     runs = c.get("/v1/workspaces/ws_1/runs", params={"active": True}, headers=james).json()["items"]
     assert [(r["id"], r["agent"]["handle"], r["status"], r["activity"]) for r in runs] == [
@@ -758,7 +758,7 @@ def test_agents_available_runs_and_stopping_one(env):
     dm = next(ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json() if ch["kind"] == "dm")
     d = c.post(f"/v1/workspaces/ws_1/channels/{dm['id']}/threads", json={"title": "psst", "text": "@scene x"},
                headers=james).json()
-    private = c.post("/api/runs", json={"handle": "scene", "message_id": int(d["id"][4:])}, headers=mac).json()["id"]
+    private = open_run(env["data"], "scene", int(d["id"][4:]))
     assert c.get(f"/v1/workspaces/ws_1/runs/run_{private}", headers=james).status_code == 200
     assert c.get(f"/v1/workspaces/ws_1/runs/run_{private}", headers=env["editor"]).status_code == 404
     assert f"run_{private}" not in {r["id"] for r in c.get("/v1/workspaces/ws_1/runs",
@@ -821,23 +821,20 @@ def test_what_the_apps_draw(env):
 def test_the_agent_registry(env):
     c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
     start = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]
-    # a machine reports its wake.toml: the registry is seeded from it
-    c.put("/api/wake/agents", json={"handles": ["scene"], "machine": "studio", "agents": [
-        {"handle": "scene", "dir": "/Users/j/Documents/youtube/scene", "model": "opus", "mcp": "board",
-         "type": "claude", "resident": False}]}, headers=mac)
+    # its machine sets it up (a /spawn): the registry is seeded from that
+    on_node(env["data"], "scene", "studio", "/Users/j/Documents/youtube/scene", model="opus")
     scene_cfg = c.get("/v1/workspaces/ws_1/agents/scene", headers=james).json()
     assert scene_cfg["machine"] == "studio" and scene_cfg["folder"] == "/Users/j/Documents/youtube/scene"
     assert scene_cfg["source"] == "node" and scene_cfg["wakes"] and scene_cfg["model"] == "opus"
     assert "scene" in {a["handle"] for a in c.get("/v1/workspaces/ws_1/agents", headers=james).json()}
-    # an owner edits it: audited with what it was, and the machine's file no longer overwrites it
+    # an owner edits it: audited with what it was, and setting it up again no longer overwrites it
     r = c.patch("/v1/workspaces/ws_1/agents/scene", json={"resident": True, "limits": {"max_minutes": 30}},
                 headers=james)
     assert r.status_code == 200 and r.json()["resident"] and r.json()["limits"]["max_minutes"] == 30
     assert r.json()["source"] == "core" and r.json()["updated_by"] == "james"
     audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"][0]
     assert audit["action"] == "agent.settings" and audit["detail"]["before"]["resident"] == 0
-    c.put("/api/wake/agents", json={"handles": ["scene"], "machine": "studio", "agents": [
-        {"handle": "scene", "dir": "/elsewhere", "type": "claude"}]}, headers=mac)
+    on_node(env["data"], "scene", "studio", "/elsewhere")
     assert c.get("/v1/workspaces/ws_1/agents/scene", headers=james).json()["folder"] == "/Users/j/Documents/youtube/scene"
     # checked: no relative folders, no .., known clients only; agents and nodes can't edit
     for bad in ({"folder": "relative/path"}, {"folder": "/a/../etc"}, {"client": "bash"}, {"mcp": "everything"}):
@@ -854,17 +851,12 @@ def test_the_agent_registry(env):
     assert len(agent_events) == 2 and agent_events[-1]["agent"]["resident"] and agent_events[-1]["channel"] is None
 
 
-def test_behaviours_in_the_registry_reach_the_node_with_each_run(env):
-    """An agent's behaviours (docs/dev/behaviors.md): seeded from wake.toml, edited by owners, checked,
-    and sent with each run a node starts, so it adds those it has installed to the wake prompt."""
-    c, james, mac = env["client"], env["james"], env["mac"]
-    c.put("/api/wake/agents", json={"handles": ["scene"], "machine": "studio", "agents": [
-        {"handle": "scene", "dir": "/Users/j/scene", "type": "claude", "behaviors": ["karpathy"]}]}, headers=mac)
+def test_behaviours_in_the_registry(env):
+    """An agent's behaviours (docs/dev/behaviors.md): in the registry, edited by owners and checked. Each
+    wake core sends carries them (test_behaviors), so its node adds those it has installed to the prompt."""
+    c, james = env["client"], env["james"]
+    on_node(env["data"], "scene", "studio", "/Users/j/scene", behaviors=["karpathy"])
     assert c.get("/v1/workspaces/ws_1/agents/scene", headers=james).json()["behaviors"] == ["karpathy"]
-    ch = next(x["id"] for x in c.get("/api/channels", headers=james).json() if x.get("name") == "general")
-    post = c.post(f"/api/channels/{ch}/messages", json={"body": "@scene relight"}, headers=james).json()
-    run = c.post("/v1/node/runs", json={"handle": "scene", "message_id": post["id"]}, headers=mac).json()
-    assert run["behaviors"] == ["karpathy"] and run["handle"] == "scene"
     # an owner edits the list: the whole list, once each, audited; [] turns them all off
     r = c.patch("/v1/workspaces/ws_1/agents/scene", json={"behaviors": ["karpathy", "terse", "karpathy"]},
                 headers=james)
@@ -872,9 +864,6 @@ def test_behaviours_in_the_registry_reach_the_node_with_each_run(env):
     audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"][0]
     assert audit["action"] == "agent.settings" and json.loads(audit["detail"]["after"]["behaviors"]) == ["karpathy", "terse"]
     assert c.patch("/v1/workspaces/ws_1/agents/scene", json={"behaviors": []}, headers=james).json()["behaviors"] == []
-    post = c.post(f"/api/channels/{ch}/messages", json={"body": "@scene again"}, headers=james).json()
-    assert c.post("/v1/node/runs", json={"handle": "scene", "message_id": post["id"]},
-                  headers=mac).json()["behaviors"] == []
     # extension ids only (no hyphens, no paths), at most 16
     for bad in (["mb-karpathy"], ["../x"], [f"b{i:02d}" for i in range(17)]):
         r = c.patch("/v1/workspaces/ws_1/agents/scene", json={"behaviors": bad}, headers=james)
@@ -952,11 +941,11 @@ def test_a_runs_activity_history(env):
     c, james, mac = env["client"], env["james"], env["mac"]
     ch = next(x["id"] for x in c.get("/api/channels", headers=james).json() if x.get("name") == "general")
     post = c.post(f"/api/channels/{ch}/messages", json={"body": "@scene relight"}, headers=james).json()
-    run = c.post("/v1/node/runs", json={"handle": "scene", "message_id": post["id"]}, headers=mac).json()
+    run = open_run(env["data"], "scene", post["id"])
     for activity, steps in (("Reading loft.blend", 1), ("Reading loft.blend", 2), ("Rendering frame 1", 5),
                             ("Posting on the board", 9)):
-        c.patch(f"/v1/node/runs/{run['id']}", json={"activity": activity, "steps": steps}, headers=mac)
-    got = c.get(f"/v1/workspaces/ws_1/runs/run_{run['id']}/activity", headers=james).json()
+        c.patch(f"/v1/node/runs/{run}", json={"activity": activity, "steps": steps}, headers=mac)
+    got = c.get(f"/v1/workspaces/ws_1/runs/run_{run}/activity", headers=james).json()
     assert [(x["activity"], x["steps"]) for x in got] == [("Reading loft.blend", 1), ("Rendering frame 1", 5),
                                                           ("Posting on the board", 9)]
     assert got[0]["at"] <= got[-1]["at"]
@@ -1373,7 +1362,7 @@ def test_nodes_reach_core_through_v1(env):
     assert c.patch(f"/v1/node/requests/{claimed['id']}", json={"status": "done", "message": "pong"},
                    headers=mac).status_code == 200
     assert c.get(f"/v1/workspaces/ws_1/jobs/{job['id']}", headers=james).json()["status"] == "done"
-    assert c.get("/v1/node/wake/pending", headers=mac).status_code == 200
+    assert c.get("/v1/node/requests", headers=mac).status_code == 200
     # still only nodes, and errors in /v1's shape
     r = c.post("/v1/node/requests/claim", json={"kinds": ["node_ping"]}, headers=james)
     assert r.status_code == 403 and r.json()["error"]["code"] == "forbidden"

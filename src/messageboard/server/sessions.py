@@ -252,17 +252,3 @@ def detach(conn, session_id: str, parent_id: int) -> None:
         return
     conn.execute("UPDATE members SET channel_until = NULL WHERE session_id = ? AND parent_id = ?",
                  (session_id, parent_id))
-
-
-def waking(conn) -> dict[str, dict]:
-    """How to wake each session member: its session, folder, and whether it's open now (then
-    the Mac forks it, so the open one isn't disturbed; a closed one is resumed). A session with
-    its channel attached isn't here: it gets its messages itself."""
-    out = {}
-    for m in conn.execute("""SELECT m.handle, m.session_id, m.cwd, m.machine, m.session_status, p.handle AS parent
-                             FROM members m LEFT JOIN members p ON p.id = m.parent_id
-                             WHERE m.session_id IS NOT NULL AND m.wake = 1
-                               AND (m.channel_until IS NULL OR m.channel_until < ?)""", (db.now(),)).fetchall():
-        out[m["handle"]] = {"session_id": m["session_id"], "cwd": m["cwd"], "machine": m["machine"],
-                            "open": m["session_status"] in OPEN, "parent": m["parent"]}
-    return out

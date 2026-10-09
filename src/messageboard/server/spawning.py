@@ -264,7 +264,7 @@ def ready(conn, rid: int) -> int:
     r = spawn_request(conn, rid)
     p = db.loads(r["params"], {})
     # it wakes on that machine from now on, in the folder and on the model the /spawn gave it, before its
-    # hello: what a node's wake.toml said (PUT /wake/agents), which the Rust node doesn't keep (MB-349)
+    # hello: core's wakes take them from here (MB-349)
     member_id = board.member_by_handle(conn, p["handle"])["id"]
     conn.execute("UPDATE members SET wake = 1, wake_machine = ? WHERE id = ?", (r["machine"], member_id))
     agent_registry.from_spawn(conn, member_id, r["machine"], p["dir"], p["type"], p.get("model"))

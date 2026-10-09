@@ -138,8 +138,7 @@ def main() -> None:
         tid = http.post(f"/api/channels/{general}/threads", headers=james,
                         json={"title": "Keys", "body": "@scene @editor"}).json()["id"]
         for n, h in enumerate(("scene", "editor")):
-            r = http.post("/api/runs", headers=mac, json={"handle": h, "message_id": tid, "session_id": f"S{n}"})
-            assert r.status_code == 200, r.text
+            core.open_run(h, tid, f"S{n}")
 
         # ---- studio: its key goes to core, and James approves it by the fingerprint it logs
         studio = Node(binary, scratch, url, files["mac"], "studio-rs", "studio")

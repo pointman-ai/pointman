@@ -24,7 +24,6 @@ def test_an_admins_app_has_no_node_powers(core):
     c, james = core["c"], core["james"]
     for method, path, body in (("post", "/api/requests/claim", {"kinds": ["publish"], "machine": "studio"}),
                                ("post", "/api/agent/resident", {"machine": "studio", "sessions": []}),
-                               ("put", "/api/wake/agents", {"handles": [], "machine": "studio"}),
                                ("post", "/api/agent/heartbeat", {"info": {}})):
         r = getattr(c, method)(path, json=body, headers=james)
         assert r.status_code == 403 and "node" in r.json()["detail"], path
@@ -47,7 +46,7 @@ def test_a_node_speaks_for_one_machine(core, monkeypatch):
     monkeypatch.setenv("MB_NODE_BINDING", "enforce")
     r = c.post("/api/agent/resident", json={"machine": "laptop", "sessions": []}, headers=mac)
     assert r.status_code == 403 and "studio" in r.json()["detail"]
-    assert c.put("/api/wake/agents", json={"handles": [], "machine": "studio"}, headers=mac).status_code == 200
+    assert c.post("/api/agent/resident", json={"machine": "studio", "sessions": []}, headers=mac).status_code == 200
     # on the stream too: a hello naming another machine is refused
     with c.websocket_connect("/v1/stream", headers=mac) as ws:
         ws.send_json({**HELLO, "machine": "laptop"})

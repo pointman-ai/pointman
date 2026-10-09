@@ -3,7 +3,6 @@ becomes a run, and an `agent.wake` for the node on the agent's machine with the 
 is a fake one (tests/fake_waker.py) that answers as the Rust node does; what the Rust node does with a wake
 (the command line, the session, its MCP config) is tested in node/."""
 
-import threading
 import time
 
 from messageboard.server.wake_prompts import prompt_v4
@@ -127,31 +126,6 @@ def test_a_mention_reaches_the_node_at_once(world):
     assert cmd["params"]["thread"] == msg["id"] and time.monotonic() - t < 3
 
 
-def test_the_wake_long_poll_returns_as_soon_as_theres_a_mention(world):
-    """GET /v1/node/wake/next: an agent no node on the stream wakes (here @editor: no folder in the registry)
-    is listed as soon as it's mentioned."""
-    http, james, mac, data = world["http"], world["james"], world["mac"], world["data"]
-    make_token(data, "editor", "member", "agent")
-    r = http.put("/v1/node/wake/agents", headers=mac, json={"handles": ["editor"], "machine": "laptop"})
-    assert r.status_code == 200
-    ch = general(http, james)
-    first = http.get("/v1/node/wake/next", params={"wait": 0}, headers=mac).json()     # at once: the state now
-    assert "scene" not in first["pending"]                 # core wakes scene itself
-    got = {}
-
-    def wait():
-        t = time.monotonic()
-        got["r"] = http.get("/v1/node/wake/next", params={"after": first["etag"], "wait": 15}, headers=mac).json()
-        got["s"] = time.monotonic() - t
-
-    th = threading.Thread(target=wait)
-    th.start()
-    time.sleep(0.5)
-    msg = post(http, james, ch, "@editor quick one")
-    th.join(10)
-    assert got["s"] < 3 and [i["id"] for i in got["r"]["pending"]["editor"]] == [msg["id"]], got
-
-
 def test_waker_takes_only_what_the_prompt_shows(world):
     """More than 10 new posts at once: the wake's prompt carries 10 and says how many more there are; the rest
     go into that run as it starts (one agent is one session: James, thread 1018 [5655])."""
@@ -181,30 +155,6 @@ def test_long_messages_are_marked_as_cut_in_the_prompt():
     assert "cut short: get_message(7) has all of it" in text
     short = {**item, "body": "hi", "length": 2}
     assert "cut short" not in prompt_v4("scene", [short])
-
-
-def test_a_session_mentioned_by_name_is_offered_to_its_own_machine(world):
-    """An agent session that's a member of its own (server/sessions.py) wakes as itself: wake/next lists its
-    post with its session, folder and machine, and whether it's open (forked, so the open one isn't disturbed)
-    or closed (resumed)."""
-    http, james, mac, data = world["http"], world["james"], world["mac"], world["data"]
-    from messageboard.server import db as _db
-    conn = _db.connect(data / "board.db")
-    claude = conn.execute("INSERT INTO members (handle, name, kind, created_at) VALUES ('claude', 'Claude', 'agent', 0) "
-                          "RETURNING id").fetchone()[0]
-    conn.execute("""INSERT INTO members (handle, name, kind, created_at, wake, session_id, parent_id, cwd, machine,
-                    session_status) VALUES ('message-board-56', 'message-board-56', 'agent', 0, 1, 'S1', ?, ?, ?,
-                    'idle')""", (claude, "/Users/j/message-board", "studio"))
-    ch = general(http, james)
-    msg = post(http, james, ch, "@message-board-56 status?")
-    got = http.get("/v1/node/wake/next", params={"wait": 0}, headers=mac).json()
-    assert [i["id"] for i in got["pending"]["message-board-56"]] == [msg["id"]]
-    assert got["sessions"]["message-board-56"] == {"session_id": "S1", "cwd": "/Users/j/message-board",
-                                                   "machine": "studio", "open": True, "parent": "claude"}
-    conn.execute("UPDATE members SET session_status = 'closed' WHERE handle = 'message-board-56'")
-    got = http.get("/v1/node/wake/next", params={"wait": 0}, headers=mac).json()
-    assert got["sessions"]["message-board-56"]["open"] is False
-    conn.close()
 
 
 def test_another_agents_post_in_a_thread_doesnt_wake_the_agents_in_it(world):
