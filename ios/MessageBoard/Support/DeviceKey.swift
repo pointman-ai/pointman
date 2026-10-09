@@ -32,7 +32,7 @@ extension P256.Signing.PrivateKey: DeviceSigner {
 
 enum DeviceKey {
     /// where the key (the Secure Enclave's handle to it) is kept: only this device's chip can use it
-    static let service = "ai.aurelio.pointman.device-key"
+    static var service: String { PairedBoard.keychain("ai.aurelio.pointman.device-key") }
     static let account = "p256-signing"
 
     /// The prefix every signed payload goes under (thread 2800 [4002]).

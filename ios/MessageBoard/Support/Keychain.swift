@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 enum Keychain {
-    private static let service = "ai.aurelio.dailies"
+    private static var service: String { PairedBoard.keychain("ai.aurelio.dailies") }
 
     static func set(_ value: String, for key: String) {
         delete(key)

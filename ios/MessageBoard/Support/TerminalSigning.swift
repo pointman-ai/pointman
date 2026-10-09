@@ -67,7 +67,7 @@ enum TerminalSigning {
 /// terminal's key only to one of these, whatever core says the machine's key is. Kept in the Keychain,
 /// this app's only: on a Mac, agents running as the person can write its UserDefaults (shipwright, [4204]).
 enum MachineTrust {
-    static let service = "ai.aurelio.pointman.trusted-machines"
+    static var service: String { PairedBoard.keychain("ai.aurelio.pointman.trusted-machines") }
     static let account = "v1"
 
     /// "9F91-BD99-0A58-A985" for a machine's X25519 key in base64 (vault.py's `fingerprint`)

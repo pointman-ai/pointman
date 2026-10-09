@@ -821,4 +821,10 @@ enum PairedBoard {
     static var usable: Bool {
         NSClassFromString("XCTestCase") == nil || ProcessInfo.processInfo.environment["MB_TESTS_USE_PAIRED_BOARD"] == "1"
     }
+
+    /// A Keychain item's service: the app's own, or in tests, one of the tests' own, by the same rule.
+    /// A test emptied the list of James's trusted machines and put it back after (TerminalTests), which a
+    /// test run stopped halfway would have lost; and a test build that can't read the app's items has
+    /// macOS ask for the login password, on James's screen, with the suite waiting on it (9 Oct).
+    static func keychain(_ service: String) -> String { usable ? service : service + ".tests" }
 }

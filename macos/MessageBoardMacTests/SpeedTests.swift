@@ -88,6 +88,33 @@ final class RealThreadDrawTests: XCTestCase {
     }
 }
 
+/// What a post's text costs before it's laid out: its links found and its markdown read
+/// (MessageText.attributed), for every post of a real thread. Local only, as above.
+@MainActor
+final class PostTextCostTests: XCTestCase {
+    func testWhatReadingPostsTextCosts() throws {
+        for path in ["/tmp/loupe-649.json", "/tmp/loupe-1018.json"] {
+            guard let data = FileManager.default.contents(atPath: path) else { continue }
+            let posts = try JSONDecoder().decode(ThreadDetail.self, from: data).posts.suffix(50)
+            _ = posts.map { MessageText.attributed($0.body, me: "james") }                // warm up
+            let start = DispatchTime.now().uptimeNanoseconds
+            for _ in 0..<10 { for m in posts { _ = MessageText.attributed(m.body, me: "james", here: m.channelId) } }
+            let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000 / 10
+            print(String(format: "TEXTCOST %@: %.1f ms for %d posts (%.2f ms each)", path, ms, posts.count, ms / Double(posts.count)))
+            let parts = DispatchTime.now().uptimeNanoseconds
+            for _ in 0..<10 { for m in posts { _ = PostSegments.split(m.body); _ = PostShape.isLong(m.body) } }
+            let partsMs = Double(DispatchTime.now().uptimeNanoseconds - parts) / 1_000_000 / 10
+            let code = posts.flatMap { PostSegments.split($0.body) }.compactMap { part -> CodeBlock? in
+                if case .code(let c) = part { return c } else { return nil }
+            }
+            let coloured = DispatchTime.now().uptimeNanoseconds
+            for _ in 0..<10 { for c in code { _ = Syntax.attributed(c.lines.joined(separator: "\n"), fence: c.language, palette: ActiveLook.shared.syntax) } }
+            let codeMs = Double(DispatchTime.now().uptimeNanoseconds - coloured) / 1_000_000 / 10
+            print(String(format: "TEXTCOST %@: parts %.1f ms, %d code blocks coloured %.1f ms", path, partsMs, code.count, codeMs))
+        }
+    }
+}
+
 /// MB-309: a thread you've seen, from the click to its newest post drawn, as the window draws it:
 /// the whole ThreadView (title, status, posts, reply box) from the memory cache. Local only, from a
 /// copy of a thread's disk cache at /tmp/loupe-649.json.
