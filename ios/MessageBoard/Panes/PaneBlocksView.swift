@@ -23,6 +23,10 @@ struct PaneBlocksView: View {
     /// the block that sent the last input: a refusal is about it
     @State private var sender: String?
     @State private var refusals = 0
+    /// the block waiting for the node's answer to its input, and how many answers there have been
+    @State private var waiting: String?
+    @State private var answers = 0
+    @State private var answered: PaneRefusal?
 
     var body: some View {
         ScrollView {
@@ -39,7 +43,17 @@ struct PaneBlocksView: View {
         .animation(.snappy(duration: 0.2), value: enabled)
         .environment(\.paneSend, sending)
         .environment(\.paneRefused, refusal.flatMap { reason in sender.map { PaneRefusal(block: $0, reason: reason, n: refusals) } })
-        .onChange(of: revision) { if refusal != nil { refusals += 1 } }
+        .environment(\.paneAnswered, answered)
+        .onChange(of: revision) {
+            if refusal != nil {
+                refusals += 1
+            } else if let block = waiting {
+                // the node's content moved with no refusal: it took the input (a form clears; patchbay, 6117 [6164])
+                answers += 1
+                answered = PaneRefusal(block: block, reason: "", n: answers)
+            }
+            waiting = nil
+        }
         .accessibilityIdentifier("pane-blocks")
     }
 
@@ -48,6 +62,7 @@ struct PaneBlocksView: View {
         guard enabled else { return { _ in } }
         return { input in
             sender = input.block
+            waiting = input.block
             send(input)
         }
     }
@@ -64,6 +79,8 @@ extension EnvironmentValues {
     /// where a pane's blocks send what's done in them (PaneBlocksView)
     @Entry var paneSend: (PaneInput) -> Void = { _ in }
     @Entry var paneRefused: PaneRefusal? = nil
+    /// the node took a block's last input (its content moved with no refusal): `reason` is empty
+    @Entry var paneAnswered: PaneRefusal? = nil
 }
 
 /// One block, and the node's reason when it refused this block's last input.
@@ -599,7 +616,11 @@ private struct PaneForm: View {
     let fields: [PaneBlock.Field]
     let submit: String?
     @Environment(\.paneSend) private var send
+    @Environment(\.paneAnswered) private var answered
+    @Environment(\.paneRefused) private var refused
     @State private var edits: (basis: [PaneBlock.Field], values: [String: JSONValue])?
+    /// submitted, and the node hasn't answered yet: taken, what was typed goes; refused, it stays to fix
+    @State private var submitted = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.m) {
@@ -634,7 +655,10 @@ private struct PaneForm: View {
             }
             HStack {
                 Spacer()
-                Button(submit ?? "Submit") { send(.submit(block: id, values: values)) }
+                Button(submit ?? "Submit") {
+                    submitted = true
+                    send(.submit(block: id, values: values))
+                }
                     .buttonStyle(.borderedProminent)
                     .disabled(!fits)
                     .clickable()
@@ -643,6 +667,12 @@ private struct PaneForm: View {
         }
         .padding(Space.m)
         .modifier(PaneCard())
+        .onChange(of: answered) { _, a in
+            guard submitted, a?.block == id else { return }
+            submitted = false
+            edits = nil                                         // taken: the box is empty for the next one
+        }
+        .onChange(of: refused) { _, r in if r?.block == id { submitted = false } }
     }
 
     private func value(_ f: PaneBlock.Field) -> JSONValue? {
