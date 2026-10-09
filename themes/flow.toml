@@ -1,0 +1,45 @@
+# Flow: glowing arcs of blue, cyan and orange on black (James, thread 5827 [6198], asset 1454)
+format = 1
+
+[theme]
+id = "flow"
+name = "Flow"
+summary = "Glowing arcs of blue, cyan and orange on black"
+scheme = "dark"
+order = 200
+
+[sky]
+stops = [{ color = "#070A18", at = 0.0 }, { color = "#03050D", at = 0.4 }, { color = "#000000", at = 1.0 }]
+surface = "#8FB4FF10"
+edge = "#8FB4FF21"
+track = "#8FB4FF1A"
+glows = [{ color = "#2D5BFF1A", x = 0.15, y = 0.0 }, { color = "#FF7A2E12", x = 0.9, y = 0.04 }]
+
+[hues]
+accent = "#3FE6EE"
+highlight = "#FF8A3D"
+alert = "#FF5A5F"
+warm = "#FFC24D"
+done = "#5BE38F"
+ink = "#00040A"
+series = ["#3FE6EE", "#FF8A3D", "#6E86FF", "#E070D0", "#FFC24D", "#5BE38F"]
+
+[syntax]
+plain = "#E6EAF2"
+keyword = "#3FE6EE"
+string = "#FFAE70"
+number = "#FFC24D"
+comment = "#6D7790"
+type = "#8FA6FF"
+function = "#B79CFF"
+key = "#56B6FF"
+added = "#5BE38F"
+removed = "#FF6B6B"
+
+[terminal]
+background = "#04060C"
+foreground = "#E6EAF2"
+cursor = "#3FE6EE"
+selection = "#3FE6EE40"
+palette = ["#0B0E16", "#FF5A5F", "#5BE38F", "#FFC24D", "#5B7CFF", "#D46BFF", "#3FE6EE", "#C8CEDA",
+           "#4A5266", "#FF8A8D", "#8CF0B0", "#FFD98A", "#8FA6FF", "#E9A0FF", "#8FF4F8", "#FFFFFF"]

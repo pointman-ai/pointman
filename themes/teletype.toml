@@ -1,0 +1,44 @@
+# Teletype: black ink and a typewriter ribbon's red on cream paper
+format = 1
+
+[theme]
+id = "teletype"
+name = "Teletype"
+summary = "Black ink and a typewriter's red on cream paper"
+scheme = "light"
+order = 290
+
+[sky]
+stops = [{ color = "#FBF7E9", at = 0.0 }, { color = "#F6F0DC", at = 0.4 }, { color = "#F0E8CF", at = 1.0 }]
+surface = "#FFFDF4D9"
+edge = "#3A2E1A1F"
+track = "#3A2E1A1A"
+
+[hues]
+accent = "#B3211E"
+highlight = "#1E4A7A"
+alert = "#C4161C"
+warm = "#9C5400"
+done = "#2E7031"
+ink = "#FFFFFF"
+series = ["#B3211E", "#1E4A7A", "#2E7031", "#A65A00", "#6B3E8A", "#4A4A4A"]
+
+[syntax]
+plain = "#1A1A1A"
+keyword = "#B3211E"
+string = "#3D6B35"
+number = "#1E4A7A"
+comment = "#857B6A"
+type = "#6B3E8A"
+function = "#7A3E12"
+key = "#8C1C3A"
+added = "#2E7031"
+removed = "#B3211E"
+
+[terminal]
+background = "#F6F0DC"
+foreground = "#1A1A1A"
+cursor = "#B3211E"
+selection = "#B3211E33"
+palette = ["#1A1A1A", "#A91314", "#1E6123", "#754C00", "#1E4A8A", "#8A2E7A", "#015E62", "#7A7366",
+           "#5A5448", "#CB2E27", "#2F7B2B", "#936100", "#2E62B0", "#A63E96", "#0B787D", "#9A9384"]

@@ -1,0 +1,45 @@
+# C64: the Commodore 64's blue screen and light blue type; the terminal takes its 16 colours (Pepto's),
+# lightened to read on the blue
+format = 1
+
+[theme]
+id = "c64"
+name = "C64"
+summary = "The Commodore 64's blue screen and light blue type"
+scheme = "dark"
+order = 250
+
+[sky]
+stops = [{ color = "#40318D", at = 0.0 }, { color = "#3A2D84", at = 0.5 }, { color = "#352879", at = 1.0 }]
+surface = "#FFFFFF0E"
+edge = "#7C70DA59"
+track = "#7C70DA40"
+
+[hues]
+accent = "#B7B4FF"
+highlight = "#EEEE77"
+alert = "#FFA29E"
+warm = "#FEA673"
+done = "#AAFF66"
+ink = "#352879"
+series = ["#8B80EC", "#EEEE77", "#AAFF66", "#FF7777", "#AAFFEE", "#DC54DB"]
+
+[syntax]
+plain = "#B7B4FF"
+keyword = "#EEEE77"
+string = "#AAFF66"
+number = "#FEA673"
+comment = "#998FE1"
+type = "#AAFFEE"
+function = "#FFFFFF"
+key = "#FF94FD"
+added = "#9AD284"
+removed = "#FFA29E"
+
+[terminal]
+background = "#352879"
+foreground = "#A094F0"
+cursor = "#B7B4FF"
+selection = "#B7B4FF60"
+palette = ["#000000", "#CB9284", "#77AE63", "#BD9A6E", "#A094F0", "#C18CDB", "#74A8B6", "#959595",
+           "#6C6C6C", "#EBB2A3", "#9AD284", "#B8C76F", "#C1C1FF", "#E6B4FF", "#99CFDD", "#FFFFFF"]

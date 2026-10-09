@@ -1,0 +1,46 @@
+# Amber: an amber CRT, #FFB000 phosphor on black and nothing else (red and green only where they mean
+# something)
+format = 1
+
+[theme]
+id = "amber"
+name = "Amber"
+summary = "Amber phosphor on a black CRT"
+scheme = "dark"
+order = 240
+
+[sky]
+stops = [{ color = "#1A0E00", at = 0.0 }, { color = "#0D0700", at = 0.3 }, { color = "#000000", at = 1.0 }]
+surface = "#FFB0000D"
+edge = "#FFB00033"
+track = "#FFB0001F"
+glows = [{ color = "#FFB00014", x = 0.5, y = 0.0 }]
+
+[hues]
+accent = "#FFB000"
+highlight = "#FFD580"
+alert = "#FF5A36"
+warm = "#FF8A1F"
+done = "#D4E157"
+ink = "#000000"
+series = ["#FFB000", "#FFD580", "#FF8A1F", "#CC8800", "#FFE8B8", "#E09A3A"]
+
+[syntax]
+plain = "#FFB000"
+keyword = "#FFE3A3"
+string = "#FFCF66"
+number = "#FF9A2E"
+comment = "#9C6A12"
+type = "#FFD98A"
+function = "#FFF0CC"
+key = "#FFC266"
+added = "#D4E157"
+removed = "#FF5A36"
+
+[terminal]
+background = "#0A0600"
+foreground = "#FFB000"
+cursor = "#FFB000"
+selection = "#FFB00040"
+palette = ["#1A1000", "#FF5A36", "#D4E157", "#FFD24D", "#FFCF8A", "#FF9A5A", "#FFE3B0", "#FFC14D",
+           "#6B4A10", "#FF8A66", "#E8F08A", "#FFE680", "#FFDDB0", "#FFB88A", "#FFF0D6", "#FFE2A0"]

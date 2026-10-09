@@ -1,0 +1,45 @@
+# Outrun: a neon sun over a chrome grid on an indigo night; hot pink, cyan and chrome
+format = 1
+
+[theme]
+id = "outrun"
+name = "Outrun"
+summary = "A neon sun over a chrome grid, on an indigo night"
+scheme = "dark"
+order = 210
+
+[sky]
+stops = [{ color = "#2B1055", at = 0.0 }, { color = "#1C0B40", at = 0.3 }, { color = "#0F0728", at = 0.65 }, { color = "#06030F", at = 1.0 }]
+surface = "#E6D9FF10"
+edge = "#E6D9FF21"
+track = "#E6D9FF1A"
+glows = [{ color = "#FF2E9718", x = 0.5, y = 0.0 }]
+
+[hues]
+accent = "#FF52A0"
+highlight = "#00E5FF"
+alert = "#FF5C57"
+warm = "#FF9A3C"
+done = "#3CF0B0"
+ink = "#12062A"
+series = ["#FF2E97", "#00E5FF", "#FFD319", "#B967FF", "#FF9A3C", "#C9D3E6"]
+
+[syntax]
+plain = "#EDE7FF"
+keyword = "#FF52A0"
+string = "#FFD319"
+number = "#FF9A3C"
+comment = "#8A7FB0"
+type = "#C9D3E6"
+function = "#B98CFF"
+key = "#00E5FF"
+added = "#3CF0B0"
+removed = "#FF5A6E"
+
+[terminal]
+background = "#0D0624"
+foreground = "#EDE7FF"
+cursor = "#FF52A0"
+selection = "#FF52A040"
+palette = ["#1A1033", "#FF4D6D", "#3CF0B0", "#FFD319", "#7A7BFF", "#FF2E97", "#00E5FF", "#D6D0EA",
+           "#5A4F80", "#FF7A93", "#7DFFCF", "#FFE36E", "#A0A6FF", "#FF6FB8", "#6FF2FF", "#FFFFFF"]

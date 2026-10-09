@@ -1,0 +1,45 @@
+# Game Boy: the DMG's four greens (#0F380F, #306230, #8BAC0F, #9BBC0F), darkest for text; the A and B buttons'
+# crimson and the logo's navy for what the greens can't say
+format = 1
+
+[theme]
+id = "gameboy"
+name = "Game Boy"
+summary = "The DMG's four greens, darkest for text"
+scheme = "light"
+order = 300
+
+[sky]
+stops = [{ color = "#9BBC0F", at = 0.0 }, { color = "#8BAC0F", at = 1.0 }]
+surface = "#D8EB8A99"
+edge = "#0F380F33"
+track = "#0F380F26"
+
+[hues]
+accent = "#0F380F"
+highlight = "#5E1238"
+alert = "#6E0A0A"
+warm = "#4C3000"
+done = "#133F02"
+ink = "#9BBC0F"
+series = ["#0F380F", "#275928", "#5E1238", "#2B2A6A", "#4A4A1A", "#185858"]
+
+[syntax]
+plain = "#0F380F"
+keyword = "#5E1238"
+string = "#2B2A6A"
+number = "#5A3A00"
+comment = "#306230"
+type = "#1E4A4A"
+function = "#3A1E5E"
+key = "#4A2A00"
+added = "#1E4A0F"
+removed = "#6E0A0A"
+
+[terminal]
+background = "#9BBC0F"
+foreground = "#0F380F"
+cursor = "#0F380F"
+selection = "#0F380F33"
+palette = ["#0F380F", "#5A0015", "#0B3100", "#342800", "#23205F", "#540630", "#002F2F", "#306230",
+           "#306230", "#7A1A2A", "#1E4A1E", "#4E4000", "#34337A", "#6E1A48", "#09494A", "#8BAC0F"]

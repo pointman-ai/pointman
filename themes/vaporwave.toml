@@ -1,0 +1,45 @@
+# Vaporwave: a purple to pink dusk, pastel pink and teal, lavender
+format = 1
+
+[theme]
+id = "vaporwave"
+name = "Vaporwave"
+summary = "Pastel pink and teal in a purple-to-pink dusk"
+scheme = "dark"
+order = 220
+
+[sky]
+stops = [{ color = "#2A1850", at = 0.0 }, { color = "#43205E", at = 0.35 }, { color = "#5E2558", at = 0.7 }, { color = "#4A1C4A", at = 1.0 }]
+surface = "#FFE3F512"
+edge = "#FFD6F021"
+track = "#FFFFFF1A"
+glows = [{ color = "#FF9ED814", x = 0.8, y = 0.0 }]
+
+[hues]
+accent = "#FF9ED8"
+highlight = "#7FF5E6"
+alert = "#FF9AA2"
+warm = "#FFB38A"
+done = "#8CF2B0"
+ink = "#2A1240"
+series = ["#FF9ED8", "#7FF5E6", "#C7B8FF", "#FFD6A5", "#8CC8FF", "#B8F2A0"]
+
+[syntax]
+plain = "#F7EEFF"
+keyword = "#FF9ED8"
+string = "#7FF5E6"
+number = "#FFB38A"
+comment = "#A08CC0"
+type = "#C7B8FF"
+function = "#8CC8FF"
+key = "#FFE29A"
+added = "#8CF2B0"
+removed = "#FF99A5"
+
+[terminal]
+background = "#1E1236"
+foreground = "#F7EEFF"
+cursor = "#FF9ED8"
+selection = "#FF9ED840"
+palette = ["#2E1F4A", "#FF7A90", "#8CF2B0", "#FFE29A", "#8CC8FF", "#FF9ED8", "#7FF5E6", "#E6DDF5",
+           "#6E5A90", "#FFA3B3", "#B5FFCF", "#FFF0B8", "#B3DCFF", "#FFC2E6", "#B0FFF5", "#FFFFFF"]

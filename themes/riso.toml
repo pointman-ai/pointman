@@ -1,0 +1,45 @@
+# Riso: a risograph print, its fluorescent pink and blue inks on off-white (darkened where they're type)
+format = 1
+
+[theme]
+id = "riso"
+name = "Riso"
+summary = "A risograph print: fluorescent pink and blue on off-white"
+scheme = "light"
+order = 320
+
+[sky]
+stops = [{ color = "#FAF7F0", at = 0.0 }, { color = "#F6F2E9", at = 1.0 }]
+surface = "#FFFFFFB3"
+edge = "#3255A426"
+track = "#FF48B026"
+glows = [{ color = "#FF48B012", x = 0.15, y = 0.0 }, { color = "#0078BF0E", x = 0.9, y = 0.05 }]
+
+[hues]
+accent = "#D10089"
+highlight = "#3255A4"
+alert = "#CE2C44"
+warm = "#C04400"
+done = "#007E43"
+ink = "#FFFFFF"
+series = ["#F43CA7", "#0078BF", "#009E56", "#EC5A16", "#765BA7", "#F15060"]
+
+[syntax]
+plain = "#1E1E2A"
+keyword = "#D8148F"
+string = "#0077BE"
+number = "#765BA7"
+comment = "#8A8A9A"
+type = "#007F86"
+function = "#3255A4"
+key = "#D5334A"
+added = "#008447"
+removed = "#D5334A"
+
+[terminal]
+background = "#F7F4EC"
+foreground = "#1E1E2A"
+cursor = "#D10089"
+selection = "#D1008933"
+palette = ["#1E1E2A", "#B0002F", "#006434", "#735000", "#005A92", "#A8006D", "#006065", "#8A8A9A",
+           "#5A5A6A", "#C93944", "#007F49", "#916700", "#3255A4", "#C52D8D", "#007A81", "#B0B0BC"]

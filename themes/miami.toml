@@ -1,0 +1,45 @@
+# Miami: a sunset over the sea, Miami Vice pink and teal on a deep navy
+format = 1
+
+[theme]
+id = "miami"
+name = "Miami"
+summary = "Miami Vice pink and teal: a sunset over the sea"
+scheme = "dark"
+order = 230
+
+[sky]
+stops = [{ color = "#0E1A3D", at = 0.0 }, { color = "#2A1C4E", at = 0.4 }, { color = "#431E50", at = 0.58 }, { color = "#0C2036", at = 0.8 }, { color = "#050E1C", at = 1.0 }]
+surface = "#D6F5FF10"
+edge = "#D6F5FF21"
+track = "#FFFFFF1A"
+glows = [{ color = "#FF7AC014", x = 0.8, y = 0.0 }]
+
+[hues]
+accent = "#2FE0CF"
+highlight = "#FF7AC0"
+alert = "#FF7B76"
+warm = "#FFA55C"
+done = "#7CF29A"
+ink = "#061428"
+series = ["#2FE0CF", "#FF7AC0", "#FFA55C", "#8AB4FF", "#FFE07A", "#B79CFF"]
+
+[syntax]
+plain = "#EAF4FA"
+keyword = "#FF7AC0"
+string = "#2FE0CF"
+number = "#FFA55C"
+comment = "#7F8FB0"
+type = "#FFE07A"
+function = "#8AB4FF"
+key = "#B79CFF"
+added = "#7CF29A"
+removed = "#FF7B7B"
+
+[terminal]
+background = "#071428"
+foreground = "#EAF4FA"
+cursor = "#2FE0CF"
+selection = "#2FE0CF40"
+palette = ["#13233D", "#FF5C7A", "#7CF29A", "#FFE07A", "#6EA0FF", "#FF7AC0", "#2FE0CF", "#D0DCE6",
+           "#4A5D80", "#FF8FA3", "#A8FFC0", "#FFF0A8", "#9CC0FF", "#FFA3D6", "#7FF5EA", "#FFFFFF"]

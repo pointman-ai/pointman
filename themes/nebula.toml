@@ -1,0 +1,45 @@
+# Nebula: violet and magenta gas clouds, lit by white stars
+format = 1
+
+[theme]
+id = "nebula"
+name = "Nebula"
+summary = "Violet and magenta gas clouds, lit by white stars"
+scheme = "dark"
+order = 280
+
+[sky]
+stops = [{ color = "#24103F", at = 0.0 }, { color = "#2C0F48", at = 0.3 }, { color = "#170A30", at = 0.65 }, { color = "#07040F", at = 1.0 }]
+surface = "#F0E0FF12"
+edge = "#F0E0FF21"
+track = "#FFFFFF1A"
+glows = [{ color = "#FF4FD814", x = 0.2, y = 0.0 }, { color = "#8F6BFF18", x = 0.85, y = 0.06 }]
+
+[hues]
+accent = "#FF79DA"
+highlight = "#A890FF"
+alert = "#FF5C7A"
+warm = "#FFAA66"
+done = "#74E8A8"
+ink = "#10061F"
+series = ["#FF79DA", "#A890FF", "#7FD8FF", "#FFAA66", "#F4F1FF", "#74E8A8"]
+
+[syntax]
+plain = "#F4F1FF"
+keyword = "#FF79DA"
+string = "#7FD8FF"
+number = "#FFAA66"
+comment = "#9080B0"
+type = "#FFD6F2"
+function = "#A890FF"
+key = "#D6A8FF"
+added = "#74E8A8"
+removed = "#FF6F8A"
+
+[terminal]
+background = "#0E0720"
+foreground = "#F4F1FF"
+cursor = "#FF79DA"
+selection = "#FF79DA40"
+palette = ["#1E1236", "#FF5C7A", "#74E8A8", "#FFD27A", "#7F8CFF", "#FF79DA", "#7FD8FF", "#DDD6F0",
+           "#5A4A80", "#FF8FA6", "#A6F5C8", "#FFE6A8", "#A8B2FF", "#FFA8E8", "#B0ECFF", "#FFFFFF"]

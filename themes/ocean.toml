@@ -1,0 +1,45 @@
+# Ocean: the deep sea, teal near the top to navy below, with bioluminescent cyan and an anglerfish's gold
+format = 1
+
+[theme]
+id = "ocean"
+name = "Ocean"
+summary = "The deep sea, teal to navy, with bioluminescent cyan"
+scheme = "dark"
+order = 270
+
+[sky]
+stops = [{ color = "#0A3340", at = 0.0 }, { color = "#0A2236", at = 0.3 }, { color = "#071730", at = 0.6 }, { color = "#030A1A", at = 1.0 }]
+surface = "#CFF8FF10"
+edge = "#CFF8FF21"
+track = "#FFFFFF1A"
+glows = [{ color = "#3DF5FF14", x = 0.3, y = 0.0 }, { color = "#2E8BFF10", x = 0.85, y = 0.04 }]
+
+[hues]
+accent = "#4CF2FF"
+highlight = "#FFC46B"
+alert = "#FF7E88"
+warm = "#FF9F5A"
+done = "#6EF0A0"
+ink = "#021018"
+series = ["#4CF2FF", "#FFC46B", "#6EF0A0", "#8CA8FF", "#FF8FB0", "#C3A6FF"]
+
+[syntax]
+plain = "#E2F4F8"
+keyword = "#4CF2FF"
+string = "#6EF0A0"
+number = "#FFC46B"
+comment = "#6F8FA0"
+type = "#8CC8FF"
+function = "#C3A6FF"
+key = "#7FD8FF"
+added = "#6EF0A0"
+removed = "#FF7F8A"
+
+[terminal]
+background = "#04101C"
+foreground = "#E2F4F8"
+cursor = "#4CF2FF"
+selection = "#4CF2FF40"
+palette = ["#0E2232", "#FF6B7A", "#6EF0A0", "#FFC46B", "#5E9BFF", "#C38AFF", "#4CF2FF", "#C9DCE2",
+           "#3F5A6B", "#FF97A0", "#A3FFC5", "#FFDB9E", "#8FBAFF", "#DDB5FF", "#9AF8FF", "#FFFFFF"]

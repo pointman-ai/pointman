@@ -1,0 +1,45 @@
+# Shore: sand and sea by day, with a coral accent
+format = 1
+
+[theme]
+id = "shore"
+name = "Shore"
+summary = "Sand and sea by day, with a coral accent"
+scheme = "light"
+order = 310
+
+[sky]
+stops = [{ color = "#DDF0F0", at = 0.0 }, { color = "#EAF1E6", at = 0.2 }, { color = "#F5EEDC", at = 0.45 }, { color = "#F2E7D0", at = 1.0 }]
+surface = "#FFFDF7CC"
+edge = "#3A4A4A1F"
+track = "#3A4A4A1A"
+glows = [{ color = "#7FD6D61A", x = 0.8, y = 0.0 }]
+
+[hues]
+accent = "#B83B27"
+highlight = "#0E6E78"
+alert = "#A0153E"
+warm = "#A05200"
+done = "#257548"
+ink = "#FFFFFF"
+series = ["#D95A44", "#0E6E78", "#B57500", "#3A6EA5", "#6E8D2C", "#A0527A"]
+
+[syntax]
+plain = "#1F2A2E"
+keyword = "#C2492F"
+string = "#0E6E78"
+number = "#9A5A00"
+comment = "#7A8580"
+type = "#3A5FA0"
+function = "#8A3A6A"
+key = "#0E5E8A"
+added = "#2E7D4F"
+removed = "#B3261E"
+
+[terminal]
+background = "#F7F1E3"
+foreground = "#1F2A2E"
+cursor = "#B83B27"
+selection = "#B83B2733"
+palette = ["#1F2A2E", "#A81712", "#066236", "#764C00", "#205595", "#883868", "#005E67", "#7A8580",
+           "#5A6560", "#C43D2B", "#297B4C", "#966100", "#386EB3", "#A04A80", "#007883", "#A9B0AC"]

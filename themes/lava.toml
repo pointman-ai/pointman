@@ -1,0 +1,45 @@
+# Lava lamp: molten orange and magenta rising through deep red and purple
+format = 1
+
+[theme]
+id = "lava"
+name = "Lava lamp"
+summary = "Molten orange and magenta in deep red and purple"
+scheme = "dark"
+order = 260
+
+[sky]
+stops = [{ color = "#3D0A1F", at = 0.0 }, { color = "#2E0A33", at = 0.4 }, { color = "#1A0726", at = 0.7 }, { color = "#0C0412", at = 1.0 }]
+surface = "#FFD6E612"
+edge = "#FFC8DC21"
+track = "#FFFFFF1A"
+glows = [{ color = "#FF5A2E18", x = 0.2, y = 0.0 }, { color = "#E040FB12", x = 0.85, y = 0.05 }]
+
+[hues]
+accent = "#FF7A3D"
+highlight = "#FF5CD6"
+alert = "#FF5664"
+warm = "#FFC247"
+done = "#7FE08A"
+ink = "#1A0610"
+series = ["#FF7A3D", "#FF5CD6", "#FFC247", "#B98CFF", "#FF4D7A", "#7FE08A"]
+
+[syntax]
+plain = "#FBE9F0"
+keyword = "#FF5CD6"
+string = "#FFC247"
+number = "#FF7A3D"
+comment = "#A07890"
+type = "#FFA3C8"
+function = "#B98CFF"
+key = "#FF9A6B"
+added = "#7FE08A"
+removed = "#FF6070"
+
+[terminal]
+background = "#14051A"
+foreground = "#FBE9F0"
+cursor = "#FF7A3D"
+selection = "#FF7A3D40"
+palette = ["#2A0F2A", "#FF4D5E", "#7FE08A", "#FFC247", "#8A8CFF", "#FF5CD6", "#5CE0E0", "#E8D6E0",
+           "#6A4A66", "#FF7A88", "#A8F5B0", "#FFD98A", "#B0B2FF", "#FF9AE6", "#9AF0F0", "#FFFFFF"]
