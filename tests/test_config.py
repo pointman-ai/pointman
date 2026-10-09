@@ -19,7 +19,7 @@ def test_the_schema_says_what_each_setting_takes(env):  # noqa: F811
     assert keys[ON_EXIT]["default"] == "close" and keys[ON_EXIT]["doc"]               # James, 4841 [5634]
     assert keys["app.panes.agents"] == {**keys["app.panes.agents"], "type": "bool", "default": True}
     assert keys["app.panes.blocked"] == {**keys["app.panes.blocked"], "type": "handles", "default": []}
-    assert keys["app.panes.bar"]["values"] == ["always", "hover", "hidden"]
+    assert keys["app.panes.bar"]["values"] == ["always", "hover", "hidden"] and keys["app.panes.bar"]["default"] == "hover"
     assert c.get("/v1/config/schema", headers=env["mac"]).status_code == 200      # a node renders app.toml from it
 
 

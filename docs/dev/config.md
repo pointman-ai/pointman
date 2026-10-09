@@ -34,7 +34,7 @@ approved, which then read them.
 | Key | Takes | Default | What it does |
 |---|---|---|---|
 | `app.panes.terminal.on_exit` | `close`, `retry` | `close` | When a terminal pane's session ends: close the pane, or go back to Open a terminal (no "Open Shell on …" line) |
-| `app.panes.bar` | `always`, `hover`, `hidden` | `always` | A pane's bar (title and buttons): always shown, on hover, or hidden |
+| `app.panes.bar` | `always`, `hover`, `hidden` | `hover` | A pane's bar (title and buttons): always shown, on hover, or hidden |
 | `app.panes.agents` | true, false | true | Whether agents may open, move and close your panes |
 | `app.panes.blocked` | a list of handles | `[]` | Agents that may not, even while `app.panes.agents` is on |
 
