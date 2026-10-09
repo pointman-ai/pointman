@@ -131,6 +131,24 @@ def test_core_wakes_a_resident_agent_through_its_node(core):
             queue(core, cmd)
 
 
+def test_a_post_for_a_new_agent_before_core_first_sees_it_still_wakes_it(core):
+    """MB-349 on the Mac (10 Oct, @swcheck): a /spawn's hello, with its task, is posted as the agent is set
+    up, before core's first look at it, and that look took it for a backlog: a spawned agent never woke.
+    What was posted since it was made wakes it; an older backlog doesn't."""
+    from messageboard.server import db
+
+    c, mac, james = core["c"], core["mac"], core["james"]
+    ch = general(c, james)
+    old = c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene an old ask"}).json()
+    db.connect(core["data"] / "board.db").execute(
+        "UPDATE messages SET created_at = created_at - 3600 WHERE id = ?", (old["id"],))
+    task = c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene your first task"}).json()
+    with node(c, mac) as ws:
+        cmd = command(ws)
+        assert cmd["kind"] == "agent.wake" and cmd["params"]["thread"] == task["id"], queue(core, cmd)
+        assert "your first task" in cmd["params"]["prompt"] and "an old ask" not in cmd["params"]["prompt"]
+
+
 def test_without_a_node_taking_wakes_the_python_waker_keeps_them(core):
     c, mac, james = core["c"], core["mac"], core["james"]
     ch = general(c, james)

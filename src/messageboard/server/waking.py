@@ -26,6 +26,7 @@ KINDS = ("agent.wake", "agent.prompt", "agent.stop")
 # a node that also takes this runs agents that aren't resident (`claude -p`, the Rust node's runs.rs): core then
 # wakes every agent on its machine, not only resident ones (James, thread 649 [4328]: Rust-only)
 RUNS = "agent.run"
+FRESH = 600      # seconds: on an agent's first sight, posts older than this are a backlog
 NAMESPACE = uuid.UUID("6f1c2a52-3a0e-4c7e-9a35-8b1f0d2a9e11")   # the waker's, so ids look alike
 OPEN = ("working", "idle", "blocked")
 
@@ -139,10 +140,18 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
             continue
         row = conn.execute("SELECT last_id, starts FROM core_wakes WHERE handle = ?", (handle,)).fetchone()
         waiting = pending.get(handle, [])
-        if row is None:            # first sight: only what arrives from now on wakes it, not a backlog
-            conn.execute("INSERT INTO core_wakes (handle, last_id) VALUES (?, ?)",
-                         (handle, max((i["id"] for i in waiting), default=0)))
-            continue
+        if row is None:
+            # first sight: a backlog doesn't wake it, but what was posted for it since it was made does: a
+            # /spawn's hello with its task is posted as it's set up, before core has seen it (MB-349: the
+            # Rust node's spawns never woke). Posts older than FRESH count as backlog, so an agent brought
+            # back doesn't wake for everything since it was first made
+            born = max(m["created_at"], now - FRESH)
+            ids = [i["id"] for i in waiting]
+            at = dict(conn.execute(f"SELECT id, created_at FROM messages WHERE id IN ({','.join('?' * len(ids))})",
+                                   ids).fetchall()) if ids else {}
+            seen = max((i for i in ids if at.get(i, 0) < born), default=0)
+            conn.execute("INSERT INTO core_wakes (handle, last_id) VALUES (?, ?)", (handle, seen))
+            row = {"last_id": seen, "starts": None}
         new = [i for i in waiting if i["id"] > row["last_id"] and i["author"] not in daemons]
         items = [i for i in new if not i.get("thanks")]
         if new and not items:
