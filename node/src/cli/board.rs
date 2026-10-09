@@ -1,8 +1,8 @@
 //! P3 of the CLI's switch to Rust (MB-332, docs/dev/rust-cli-switch.md): the board and file verbs,
 //! with the Python `pointman`'s arguments, help and printed lines (cli.py's `cmd_push`, `cmd_sync`,
 //! `cmd_projects`, `cmd_tasks`, `cmd_pair`, and agent/channel.py). What stays on Python passes
-//! through: `projects check` (offline, on cairn's parser), `sync` itself, and `pair` where core's
-//! data is on this machine.
+//! through: `projects check` (offline, on cairn's parser), and `pair` where core's data is on this
+//! machine.
 
 pub mod channel;
 
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use anyhow::{bail, Context, Result};
-use clap::{Args, Parser};
+use clap::Args;
 use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -42,13 +42,6 @@ pub struct PushArgs {
     pub watching: bool,
     #[arg(long, value_name = "ID", help = "stop watching one (its id from --watching)")]
     pub unwatch: Option<String>,
-}
-
-/// `pointman sync …`: its old names (add, list, remove) are `push`'s now; the rest is Python's.
-#[derive(Args)]
-pub struct SyncArgs {
-    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-    pub rest: Vec<String>,
 }
 
 #[derive(Args)]
@@ -111,14 +104,6 @@ pub struct ChannelArgs {
     #[arg(long, default_value = channel::NAME, hide_default_value = true,
           help = "the name it has in Claude Code's MCP config (default message-board-channel)")]
     pub name: String,
-}
-
-/// `push` on its own, for `sync add|list|remove`'s new names.
-#[derive(Parser)]
-#[command(name = "pointman push")]
-struct PushOnly {
-    #[command(flatten)]
-    a: PushArgs,
 }
 
 // ---------------------------------------------------------------- agent.toml
@@ -656,43 +641,6 @@ fn watch_add(cfg: &Setup, target: &str, a: &PushArgs) -> Result<()> {
     Ok(())
 }
 
-/// main()'s mapping of `sync add|list|remove` to `push`'s new names. Any other `sync` was to make this
-/// node match core, which `pointman upgrade` does (MB-305).
-pub fn sync(rest: Vec<String>) -> Result<()> {
-    let Some(new) = sync_as_push(&rest) else {
-        eprintln!("pointman sync: `pointman upgrade` does that: Pointman itself, then every extension");
-        std::process::exit(1);
-    };
-    if unsafe { libc::isatty(2) } == 1 {
-        // the new name, without the arguments that came after the old one
-        let shown = &new[..new.len() - rest.len().saturating_sub(if rest[0] == "list" { 1 } else { 2 })];
-        eprintln!(
-            "(`pointman sync {}` is now `pointman {}`; the old name keeps working for now)",
-            rest[0],
-            shown.join(" ")
-        );
-    }
-    push(PushOnly::parse_from(std::iter::once("pointman push".to_string()).chain(new.into_iter().skip(1))).a)
-}
-
-/// `sync add X …` is `push X --watch …`, `sync list …` is `push --watching …`, `sync remove X …` is
-/// `push --unwatch X …`; None for anything else.
-fn sync_as_push(rest: &[String]) -> Option<Vec<String>> {
-    let verb = rest.first()?.as_str();
-    let (target, more): (Vec<String>, &[String]) = match verb {
-        "add" | "remove" => (rest.get(1).cloned().into_iter().collect(), rest.get(2..).unwrap_or_default()),
-        "list" => (vec![], &rest[1..]),
-        _ => return None,
-    };
-    let mut new: Vec<String> = match verb {
-        "add" => [vec!["push".to_string()], target, vec!["--watch".to_string()]].concat(),
-        "list" => vec!["push".into(), "--watching".into()],
-        _ => [vec!["push".to_string(), "--unwatch".to_string()], target].concat(),
-    };
-    new.extend(more.iter().cloned());
-    Some(new)
-}
-
 // ---------------------------------------------------------------- projects and tasks
 
 /// cli.py's ProjectsClient: projects on /v1 as a person or agent (nodes don't read projects, so a
@@ -1143,18 +1091,6 @@ mod tests {
         assert_eq!(base, Profile { height: 720, bitrate: "3000000".into(), audio_bitrate: "160k".into() });
         let rule = profile(Some(&toml::from_str("audio_bitrate = \"96k\"").unwrap()), &base);
         assert_eq!(rule, Profile { height: 720, bitrate: "3000000".into(), audio_bitrate: "96k".into() });
-    }
-
-    #[test]
-    fn syncs_old_names_are_pushs() {
-        let s = |v: &[&str]| sync_as_push(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-        assert_eq!(s(&["add", "renders", "--thread", "5"]).unwrap(), ["push", "renders", "--watch", "--thread", "5"]);
-        assert_eq!(s(&["list"]).unwrap(), ["push", "--watching"]);
-        assert_eq!(s(&["remove", "3"]).unwrap(), ["push", "--unwatch", "3"]);
-        assert!(s(&[]).is_none());
-        assert!(s(&["--help"]).is_none());
-        let a = PushOnly::parse_from(["pointman push", "renders", "--watch", "--thread", "5", "--existing"]).a;
-        assert_eq!((a.paths, a.watch, a.thread, a.existing), (vec!["renders".to_string()], true, Some(5), true));
     }
 
     #[test]

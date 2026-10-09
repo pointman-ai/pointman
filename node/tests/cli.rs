@@ -172,7 +172,7 @@ fn vault_run_sets_variables_for_one_command() {
     let out = pointman(
         &dir,
         &[
-            "vault",
+            "secrets",
             "run",
             "tk_1",
             "--key-file",
@@ -207,7 +207,7 @@ fn vault_run_puts_a_file_in_a_private_folder_and_removes_it() {
     let out = pointman(
         &dir,
         &[
-            "vault",
+            "secrets",
             "run",
             "tk_2",
             "--file-var",
@@ -233,7 +233,7 @@ fn vault_run_without_a_key_spends_no_ticket() {
     let core = Core::start(vec![]);
     let dir = scratch("nokey", &core);
     let missing = dir.join("no.key");
-    let out = pointman(&dir, &["vault", "run", "tk_3", "--key-file", missing.to_str().unwrap(), "--", "true"]);
+    let out = pointman(&dir, &["secrets", "run", "tk_3", "--key-file", missing.to_str().unwrap(), "--", "true"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).contains("no key for secrets"), "{}", text(&out.stderr));
     assert!(!missing.exists(), "no key is made");
@@ -317,4 +317,59 @@ fn pointman_fingerprint(key: &str) -> String {
     let digest = sha2::Sha256::digest(base64::engine::general_purpose::STANDARD.decode(key).unwrap());
     let hex: String = digest[..8].iter().map(|b| format!("{b:02X}")).collect();
     format!("{}-{}-{}-{}", &hex[..4], &hex[4..8], &hex[8..12], &hex[12..])
+}
+
+/// One name per command (James, thread 868 [5730]): an old name is refused here, never handed to the
+/// Python `pointman-py`, which still has some; only core's own commands go there.
+#[test]
+fn old_names_are_refused_and_only_cores_commands_reach_python() {
+    let dir = std::env::temp_dir().join(format!("pointman-cli-names-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let py = dir.join("pointman-py");
+    std::fs::write(&py, "#!/bin/sh\necho PYTHON \"$@\"\n").unwrap();
+    std::fs::set_permissions(&py, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_pointman"))
+            .args(args)
+            .env_clear()
+            .env("HOME", &dir)
+            .env("PATH", "/usr/bin:/bin")
+            .env("POINTMAN_PYTHON_CLI", &py)
+            .env("POINTMAN_AGENT_CONFIG", dir.join("agent.toml"))
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+        (out.status.success(), said)
+    };
+    for old in [
+        &["node", "upgrade"][..],
+        &["node", "add", "rota"],
+        &["node", "remove", "rota"],
+        &["node", "list"],
+        &["node", "run"],
+        &["node", "status"],
+        &["node", "restart"],
+        &["node", "allow", "--folder", "/x"],
+        &["node", "open", "scene"],
+        &["node", "setup"],
+        &["node", "agents", "list"],
+        &["node", "service", "install", "--server"],
+        &["wake", "list"],
+        &["vault", "run", "tk", "--", "env"],
+        &["sync", "list"],
+        &["integrations"],
+        &["ext", "add", "./x"],
+        &["serve"],
+        &["token", "keep"],
+        &["run", "--takeover"],
+        &["post", "#general", "hi", "--thread", "5"],
+    ] {
+        let (ok, said) = run(old);
+        assert!(!ok && !said.contains("PYTHON"), "{old:?}: {said}");
+    }
+    let (ok, said) = run(&["core", "token", "keep"]);
+    assert!(ok && said.trim() == "PYTHON core token keep", "{said}");
+    let (ok, said) = run(&["launchd", "install", "--server"]);
+    assert!(ok && said.trim() == "PYTHON launchd install --server", "{said}");
+    std::fs::remove_dir_all(&dir).ok();
 }

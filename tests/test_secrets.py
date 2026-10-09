@@ -508,10 +508,10 @@ def test_the_vault_keeps_a_secret_by_name_for_whoever_may_use_it(two_machines, m
                          keys=["OPENAI_API_KEY"], wait_seconds=15)
         assert not err and "Stored OPENAI_API_KEY v2" in text
         assert f"v1 was saved at: {home / 'b' / '.env'} on laptop" in text
-        # one command gets it, without a file: a ticket for `mb vault run`
+        # one command gets it, without a file: a ticket for `pointman secrets run`
         text, err = call(c, s["editor"], "use_secret", secret_id="OPENAI_API_KEY", wait_seconds=15)
-    assert not err and "pointman vault run " in text and "sets OPENAI_API_KEY" in text and KEY2 not in text
-    ticket = text.split("pointman vault run ")[1].split()[0]
+    assert not err and "pointman secrets run " in text and "sets OPENAI_API_KEY" in text and KEY2 not in text
+    ticket = text.split("pointman secrets run ")[1].split()[0]
     code = _vault_run(b, monkeypatch, ticket, [sys.executable, "-c",
                                                f"import os,sys; sys.exit(0 if os.environ['OPENAI_API_KEY'] == "
                                                f"{KEY2!r} else 3)"])
@@ -580,7 +580,7 @@ def test_granting_a_vault_item_and_whole_files(two_machines, monkeypatch):
         assert not err and "Gave @editor gcp-sa" in text
         text, err = call(c, s["editor"], "use_secret", secret_id="gcp-sa", wait_seconds=15)
     assert not err and "$MB_SECRET_FILE" in text
-    ticket = text.split("pointman vault run ")[1].split()[0]
+    ticket = text.split("pointman secrets run ")[1].split()[0]
     check = ("import os,sys; p=os.environ['MB_SECRET_FILE']; "
              "sys.exit(0 if open(p).read()=='{\"private_key\": \"PEM\"}' and oct(os.stat(p).st_mode)[-3:]=='600' "
              "else 3)")

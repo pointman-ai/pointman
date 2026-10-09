@@ -48,8 +48,8 @@ use tracing_subscriber::filter::LevelFilter;
     name = "pointman",
     version,
     about = "Pointman: this machine's node, and the board from the command line",
-    after_help = "Core's own commands (`pointman core …`) and `projects check` run on the Python `pointman-py`, \
-                  which this hands them to."
+    after_help = "Core's own commands (`pointman core …`, `launchd`) and `projects check` run on the Python \
+                  `pointman-py`, which this hands them to."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -58,20 +58,17 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// This machine's node: run it, what it allows, its extensions and agents
+    /// This machine's node: its background service
     Node(NodeArgs),
     /// Post a message: to '#channel' or '@handle', the text or stdin
     Post(PostArgs),
     /// What each node runs that's outdated, needs signing in or a restart; check again; fix it
     Health(HealthArgs),
     /// The vault: add, list or remove a secret, allow or disallow who uses one (as you); agents run one without seeing it
-    #[command(name = "secrets", alias = "vault")]
+    #[command(name = "secrets")]
     Vault(VaultArgs),
     /// The nodes core knows: how each reaches it, its jobs, its resident sessions
     Nodes,
-    /// Every extension in the workspace (old name of `pointman list --all`)
-    #[command(hide = true)]
-    Integrations,
     /// Computers agent sessions run on (the name beside their posts), and their keys for secrets
     Machine(MachineArgs),
     /// People and agents on the board
@@ -85,7 +82,6 @@ enum Cmd {
     #[command(hide = true)]
     Update(UpdateArgs),
     /// What this machine's node allows: folders agents run in, terminals and questions, what needs a device's signature
-    #[command(hide = true)]
     Allow(AllowArgs),
     /// Claude Code permission rules in ~/.claude/settings.json: request one, add (approved in the app), remove, list
     Permissions(cli::permissions::PermissionsArgs),
@@ -136,7 +132,6 @@ enum Cmd {
     /// Same as /despawn: no more sessions; its posts stay
     Despawn { name: String },
     /// Agents this node wakes when mentioned: add, list, remove, grant, revoke
-    #[command(alias = "wake")]
     Agents(AgentsArgs),
     /// This node: connected?, its agents and runs, the queue (--node: another's)
     Status {
@@ -148,8 +143,6 @@ enum Cmd {
     // P3 (MB-332): the board and file verbs (cli/board.rs)
     /// Publish files or folders now; --watch keeps one published into a thread
     Push(cli::board::PushArgs),
-    /// Old name: `pointman upgrade` makes this node match core; folder syncs are push --watch
-    Sync(cli::board::SyncArgs),
     /// Projects as TOML files: export, apply, check, list (docs/dev/projects.md)
     Projects(cli::board::ProjectsArgs),
     /// Find tasks: by number as typed (286, MB-28) or by words, best match first
@@ -170,8 +163,7 @@ enum Cmd {
     Remove(cli::extensions::RemoveArgs),
     /// This node's extensions, with core's newest beside each (--node: another's)
     List(cli::extensions::ListArgs),
-    /// agent <name> [add|remove <extension>]: an agent's own extensions (behaviours, MCP servers); agent
-    /// init|run are old names of init and run
+    /// agent <name> [add|remove <extension>]: an agent's own extensions (behaviours, MCP servers)
     Agent(cli::extensions::AgentArgs),
     // end P1
     #[command(external_subcommand)]
@@ -227,17 +219,7 @@ struct NodeArgs {
 }
 
 #[derive(Subcommand)]
-#[command(after_help = "`node add`, `upgrade`, `remove` and `list` are old names of `pointman add` and the \
-                        others.")]
 enum NodeCmd {
-    /// Connect to core and stay connected: take jobs, and carry sessions' MCP calls from the socket.
-    Run(Box<RunArgs>),
-    /// Allow resident agents in a folder (and the folders inside it): adds it to this node's allowlist.
-    Allow(AllowArgs),
-    /// Core and the nodes it knows: online?, their queues, Resolve
-    Status,
-    /// Restart this machine's node (launchd or systemd starts it again); woken runs carry on
-    Restart,
     // P2 (MB-331)
     /// install | remove: the Rust node as this machine's background service, which starts it at login and again if it
     /// stops (launchd on a Mac, systemd on Linux); install stops the Python node's
@@ -246,8 +228,6 @@ enum NodeCmd {
         action: String,
     },
     // (end of P2)
-    #[command(external_subcommand)]
-    Other(Vec<String>),
 }
 
 #[derive(Args)]
@@ -257,7 +237,7 @@ struct PostArgs {
     /// The message [default: stdin]
     text: Vec<String>,
     /// Reply in this thread
-    #[arg(long, alias = "thread")]
+    #[arg(long)]
     reply_to: Option<i64>,
     /// Post as this token's member, not this machine
     #[arg(long)]
@@ -547,24 +527,15 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
 }
 
 fn main() -> Result<()> {
-    // P2 (MB-331): old names of the setup verbs, and the Python node's own `run` (cli/setup.rs)
+    // P2 (MB-331): `run --node` names this machine's node (cli/setup.rs)
     let here = || cli::setup::node_here(&config::default_config_path());
-    let cli = match cli::setup::argv(std::env::args_os().collect(), &here, &mut std::io::stderr())? {
-        cli::setup::Argv::Python(args) => return cli::python(&args),
-        cli::setup::Argv::Rust(args) => Cli::parse_from(args),
-    };
+    let cli = Cli::parse_from(cli::setup::argv(std::env::args_os().collect(), &here)?);
     match cli.cmd {
-        Cmd::Node(NodeArgs { cmd: NodeCmd::Run(a) }) | Cmd::Run(a) => {
+        Cmd::Run(a) => {
             node_logging(LevelFilter::INFO);
             runtime()?.block_on(run(*a))
         }
-        Cmd::Node(NodeArgs { cmd: NodeCmd::Allow(a) }) | Cmd::Allow(a) => allow(a),
-        Cmd::Node(NodeArgs { cmd: NodeCmd::Status }) => {
-            let board = cli::board()?;
-            cli::node::status(&board.core(None)?, &board.server)
-        }
-        Cmd::Node(NodeArgs { cmd: NodeCmd::Restart }) => cli::node::restart(),
-        Cmd::Node(NodeArgs { cmd: NodeCmd::Other(rest) }) => cli::python(&[vec!["node".to_string()], rest].concat()),
+        Cmd::Allow(a) => allow(a),
         Cmd::Post(a) => {
             let board = cli::board()?;
             cli::post::run(&board.core(a.token.as_deref())?, &a.channel, &a.text, a.reply_to)
@@ -603,8 +574,6 @@ fn main() -> Result<()> {
         }
         // end P4
         Cmd::Nodes => cli::admin::nodes(&cli::board()?.as_person()?),
-        // MB-238: what `pointman list --all` shows, read with the node's own token
-        Cmd::Integrations => cli::admin::integrations(&cli::board()?.core(None)?),
         Cmd::Machine(MachineArgs { cmd }) => match cmd {
             MachineCmd::Fingerprint { key_file } => cli::machine::fingerprint(
                 &key_file.map(|p| config::expand(&p)).unwrap_or_else(secrets::default_key_file),
@@ -675,13 +644,12 @@ fn main() -> Result<()> {
         Cmd::Devices(a) => cli::devices::run(a),
         Cmd::Attach(a) => cli::attach::run(a), // P9 (MB-346)
         Cmd::Push(a) => cli::board::push(a),
-        Cmd::Sync(a) => cli::board::sync(a.rest),
         Cmd::Projects(a) => cli::board::projects(a),
         Cmd::Tasks(a) => cli::board::tasks(a),
         Cmd::Pair(a) => cli::board::pair(a),
         Cmd::Channel(a) => cli::board::channel(a),
         // end P3
-        Cmd::Other(args) => cli::python(&args),
+        Cmd::Other(args) => cli::other(&args),
         // P1 (MB-330): extensions
         Cmd::Add(a) => cli::extensions::add(a),
         Cmd::Upgrade(a) => cli::extensions::upgrade(a),

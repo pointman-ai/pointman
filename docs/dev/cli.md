@@ -9,12 +9,11 @@ subcommand, wired up in `main()` with argparse.
 | Command | Runs on | What it does |
 |---|---|---|
 | [`mb serve`](#mb-serve) | the server (or a Mac) | Runs the board (FastAPI under uvicorn) |
-| [`mb agent init\|run\|retry`](#mb-agent) | each machine | Writes `agent.toml`, runs the machine agent, retries failed publishes |
+| `pointman run` | each machine | The node in the foreground (its service runs this) |
 | [`pointman init [--trust-device FP]`](#pointman-devices-listaddremove) | each machine | A new node: `agent.toml`, its service, and which of your devices may open terminals here |
 | [`pointman devices list\|add\|remove`](#pointman-devices-listaddremove) | each machine | Your phones and Macs, and which of them this machine trusts to open terminals and answer questions |
 | [`pointman allow`](#pointman-allow) | each machine | What this node allows: terminals and questions, folders, what needs a device's signature (the Rust node's own `allow`) |
 | [`mb push`](#mb-push) | the Mac | Publishes files now, and optionally posts them |
-| [`mb sync add\|list\|remove`](#mb-sync) | anywhere with `agent.toml` | Folders published into a thread whenever they change |
 | [`mb post`](#mb-post) | anywhere with `agent.toml` | Posts a message from a script |
 | [`mb projects export\|apply\|check\|list`](#mb-projects) | anywhere, with a member's token | Projects as TOML files |
 | [`pointman tasks search`](#pointman-tasks-search) | anywhere, with a member's token | Find tasks by number or words |
@@ -22,12 +21,12 @@ subcommand, wired up in `main()` with argparse.
 | [`mb token create\|list\|revoke\|device`](#mb-token) | admin | Access tokens |
 | [`mb pair`](#mb-pair) | admin | A phone/Mac app token as a QR code |
 | [`mb machine …`](#mb-machine) | admin / each machine | Names, secret-key approval, fingerprints |
-| [`mb wake add\|list\|remove`](#mb-wake) | each machine | Agents this machine starts a session for when mentioned |
+| `pointman agents add\|list\|remove\|grant\|revoke` | each machine | Agents this machine starts a session for when mentioned |
 | [`mb channel`](#mb-channel) | started by Claude Code | Board messages live in an open session |
 | [`pointman secrets add\|list\|remove\|allow\|disallow`](#pointman-secrets-addlistremoveallowdisallow) | anywhere with `agent.toml` | The vault as you: a value sealed here; who may use one |
-| [`mb vault run`](#mb-vault-run-also-pointman-secrets-run) | each machine | Runs one command with a vault secret |
+| [`pointman secrets run`](#mb-vault-run-also-pointman-secrets-run) | each machine | Runs one command with a vault secret |
 | [`pointman add\|upgrade\|remove`](#pointman-add-upgrade-remove) | each machine | Adds an extension where it runs (this node, `--node`'s, or core), with versions as uv's; `upgrade` moves them within those, then the node to the build core runs |
-| [`pointman restart`](#mb-node-restart) | each machine | Restarts this machine's nodes, Python's and Rust's; woken runs carry on (updating them is `pointman upgrade`'s) |
+| [`pointman restart`](#mb-node-restart) | each machine | Restarts this machine's node; woken runs carry on (updating it is `pointman upgrade`'s) |
 | [`pointman node service install\|remove`](#mb-launchd) | each machine | The node's background service: starts it at login and again if it stops |
 | [`mb status`](#mb-status) | anywhere with `agent.toml` | Server, agents, queue, Resolve |
 | [`mb launchd install\|uninstall`](#mb-launchd) | the Mac | Background jobs at login |
@@ -40,39 +39,26 @@ subcommand, wired up in `main()` with argparse.
 
 ## The command tree (MB-113; James agreed it, thread 2255 [2789])
 
-Nouns first, and three homes: `mb node` is this machine's node (what a person runs most), `mb core` is
-the server (its admins), and the rest act on the board as you. `mb node` is this one; `mb nodes` lists
-them all. Every old name keeps working; typed in a terminal, it says its new one.
+One name per command (James, thread 868 [5730]): the old names (`node add|upgrade|remove|list|run|status|
+restart|open|setup|agents|allow`, `agent init|run|retry`, `wake`, `vault`, `sync`, `integrations`, `ext`,
+`post --thread`) are gone, with nothing forwarding them. Core's own commands live under `pointman core`.
 
 ```text
-mb node add <name>                         install an extension or behaviour from core's catalogue, allow it, start it
-mb node upgrade [<name>]                   move one, or every one, to core's latest version
-mb node remove <name>                      stop it and take it off this node's allowlist (its files stay)
-mb node list                               what's installed here: versions, kinds, on or off, and core's latest
-mb node restart                            restart it, Python's and Rust's (updates: `pointman upgrade`)
-mb node open <agent>                       Claude Code as one of this machine's agents, through the node (MB-94)
-mb node agents add|list|remove|grant|revoke   agents this node wakes, and MCP servers for their runs (was wake)
-mb node status                             connected?, its agents and runs, the queue               (was status)
-mb node setup                              first run: write agent.toml                              (was agent init)
-mb node run                                the node itself in the foreground; launchd runs this    (was agent run)
+pointman init | run | restart | status       this machine's node: set it up, run it, restart it, how it is
+pointman node service install | remove       the node's background service (launchd on a Mac, systemd elsewhere)
+pointman allow · pointman devices …          what this node lets run, and which of your devices it trusts
+pointman permissions …                       Claude Code permission rules for agents' runs
+pointman add | upgrade | remove | list       extensions (here, --node's, or core's); `list --all`: the workspace's
+pointman agent <name> [add|remove <ext>]     an agent's own extensions
+pointman agents add|list|remove|grant|revoke agents this node wakes
+pointman spawn | despawn                     as /spawn and /despawn
+pointman post · push · projects · tasks · pair · channel · mcp
+pointman secrets add|list|remove|allow|disallow|run
+pointman health · nodes · machine … · member …
 
-mb core serve                              the server                                                (was serve)
-mb core token create | list | revoke       access tokens                                            (was token)
-mb core backup | db … | storage …          upkeep                                                   (moved as they are)
-mb core setup-local                        one-time setup with the server on this Mac               (was setup-local)
-mb core ext add <owner/mb-id> [tag] | list | remove <id>   the workspace's catalogue of extensions (MB-37)
-
-mb health [show | check | fix]             every node's health
-mb nodes · mb machine … · mb member … · mb pair · pointman list --all (was integrations)
-mb post · mb push · mb sync … · mb projects … · mb channel · mb mcp · mb vault run
+pointman core serve | token … | backup | db … | storage … | setup-local | ext …   core's own (Python)
+pointman launchd install --server                                               the local server's job (Python)
 ```
-
-**Installs and upgrades are `pointman` commands only** (MB-230; James, thread 2921 [3191]): `mb node add
-rota`, `mb node upgrade`, `mb node list`, all from core's catalogue, as below. A folder or `owner/repo`
-is for development.
-
-`main()` maps each new verb to the old command (`NEW_HOMES`), so their arguments and help are the
-old ones (`mb node agents --help` is `mb wake`'s); `OLD_NAMES` is the hint.
 
 ## `pointman`, in Rust (MB-114)
 
@@ -82,12 +68,10 @@ and to grow it from the Rust node (thread 2255 [2811], [2919]). So `pointman` is
 `pyproject.toml` still installs a Python `pointman`; `pointman upgrade` puts the binary beside it as
 `pointman-node`, for each platform core has a build for (below, "Updating the node").
 
-- **In Rust now:** `pointman node run | allow | status | restart`, `post`, `health [show|check|fix]`,
-  `nodes`, `integrations` (`list --all`'s old name), `machine list|rename|approve|reject|fingerprint`, `member list|add|remove`,
-  `vault run`, `mcp`. Each reads agent.toml as `mb` does, and its output matches `mb`'s.
-- **Everything else** goes to `mb` with the same arguments, so `pointman` answers every command
-  from the start. Each command moves over in turn: the rest of `node …` next, then `push` and `sync`
-  with the node's publishing.
+- **In Rust:** every command but core's own. Each reads agent.toml as `mb` did, and its output matches
+  `mb`'s.
+- **Core's own** (`core …`, `launchd`), `projects check` and `pair` for a local core go to the Python
+  `pointman-py` with the same arguments; any other word is refused.
 - **Kept in step with core:** each /v1 path the binary calls is listed in `node/src/cli/api.rs`'s
   `PATHS`, and tests/test_rust_cli.py checks that core serves each one with that method.
 
@@ -113,9 +97,9 @@ your token. Agents run as you on your machines, so a token in agent.toml is one 
 as you (MB-270; James, thread 2800 [3968]). So:
 
 - **On a Mac,** it's kept in the login Keychain with no app trusted to read it (`ai.pointman.person`, one per
-  server). `pointman token keep` puts it there: it moves agent.toml's `admin_token` if there is one, otherwise
+  server). `pointman core token keep` puts it there: it moves agent.toml's `admin_token` if there is one, otherwise
   it asks for the token. macOS asks you each time a command reads it: click **Allow** when you ran the command,
-  never **Always Allow**, because that would trust `security`, which any agent can run. `pointman token forget`
+  never **Always Allow**, because that would trust `security`, which any agent can run. `pointman core token forget`
   takes it out.
 - **Elsewhere,** nothing is kept: the command asks for the token in the terminal, without showing it.
 - **Agents applying project files as you** use agent.toml's `projects_token`. It's yours, but it only reads and
@@ -352,7 +336,7 @@ mb member remove thumbnails
   the API. The first device then pairs the others.
 
 ```bash
-pointman token keep                                  # on a Mac: your token into the Keychain, behind a prompt
+pointman core token keep                             # on a Mac: your token into the Keychain, behind a prompt
 pointman token create linux --role daemon --member linux
 pointman token create agents-apply --role projects   # only the workspace and project files: agent.toml's projects_token
 pointman token list

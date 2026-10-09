@@ -1600,13 +1600,9 @@ fn latest_column(r: &Row, latest: Option<&BTreeMap<String, String>>) -> String {
 // ------------------------------------------------------------------------------- pointman agent
 
 /// `pointman agent <name> [add|remove <extension>]` (James, thread 2484 [3458]): an agent's own extensions,
-/// the same as `/agent` in a thread, as you and unposted. `agent init|run` are old names of `init` and
-/// `run` (setup.rs's MOVED); `agent retry` was the Python node's, retired with it (MB-283).
+/// the same as `/agent` in a thread, as you and unposted.
 pub fn agent(a: AgentArgs) -> Result<()> {
     let w = &a.words;
-    if w.first().is_some_and(|first| first == "retry") {
-        exit("pointman agent retry: that was the Python node's queue of files, retired with it (MB-283)");
-    }
     if !(w.len() == 1 || (w.len() == 3 && (w[1] == "add" || w[1] == "remove"))) || w[0].starts_with('-') {
         exit("pointman agent <name> [add|remove <extension>]");
     }

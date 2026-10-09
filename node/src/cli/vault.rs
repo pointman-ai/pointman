@@ -1,5 +1,5 @@
-//! `pointman vault run TICKET -- cmd …`: a vault secret for one command, without anyone seeing it
-//! (as `mb vault run`). The ticket is one use, from the use_secret tool, so core knows which session
+//! `pointman secrets run TICKET -- cmd …`: a vault secret for one command, without anyone seeing it.
+//! The ticket is one use, from the use_secret tool, so core knows which session
 //! asked and its access list applies. Variables are set for that command only; a whole file goes in a
 //! private temporary folder (its path in `$MB_SECRET_FILE`, or `--file-var`), removed afterwards.
 
@@ -25,7 +25,7 @@ pub fn run(
         Some("--") => &command[1..],
         _ => command,
     };
-    let Some(program) = command.first() else { bail!("what to run: pointman vault run TICKET -- <command>") };
+    let Some(program) = command.first() else { bail!("what to run: pointman secrets run TICKET -- <command>") };
     if !key_file.exists() {
         // MachineKey::load would make one, and nothing is sealed to a new key
         bail!("this machine has no key for secrets ({}): its node makes one when it starts", key_file.display());

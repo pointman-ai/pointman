@@ -1986,7 +1986,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.post("/api/agent/vault/redeem")
     def redeem_ticket(body: VaultRedeemIn, p: Principal = Depends(agent), conn=Depends(get_db)):
-        """`mb vault run`: a ticket from use_secret, once, for that machine's seal."""
+        """`pointman secrets run`: a ticket from use_secret, once, for that machine's seal."""
         try:
             with db.transaction(conn):
                 s = vault.redeem(conn, body.ticket, body.machine, body.command)

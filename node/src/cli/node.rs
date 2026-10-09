@@ -1,6 +1,4 @@
-//! `pointman node status | restart` (MB-191): this machine's node as `mb` shows and restarts it. The node
-//! these act on is still the Python one (launchd's `ai.aurelio.messageboard.agent`, systemd's
-//! `mb-agent`) until the Rust node takes over its parts.
+//! What `pointman status` and `pointman devices` read from core about this machine's node (MB-191).
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -9,16 +7,7 @@ use serde_json::Value;
 
 use super::api::Core;
 
-/// `pointman node status`: core, and each node it knows, as `mb status` prints them.
-pub fn status(core: &Core, server: &str) -> Result<()> {
-    let s = core.get("/v1/node/status")?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
-    for line in lines(&s, server, now) {
-        println!("{line}");
-    }
-    Ok(())
-}
-
+/// Core, and each node it knows, as `mb status` printed them (`pointman status`'s lines).
 pub(crate) fn lines(s: &Value, server: &str, now: f64) -> Vec<String> {
     let c = &s["counts"];
     let n = |v: &Value| v.as_i64().unwrap_or(0);
@@ -70,28 +59,6 @@ fn text(v: &Value) -> String {
         Value::Null => "None".into(),
         other => other.to_string(),
     }
-}
-
-/// `pointman node restart`: its service stops it and starts it again; woken runs carry on.
-pub fn restart() -> Result<()> {
-    let (program, args): (&str, Vec<String>) = if cfg!(target_os = "macos") {
-        // SAFETY: getuid has no preconditions and can't fail
-        let uid = unsafe { libc::getuid() };
-        ("launchctl", vec!["kickstart".into(), "-k".into(), format!("gui/{uid}/ai.aurelio.messageboard.agent")])
-    } else {
-        ("systemctl", vec!["--user".into(), "restart".into(), "mb-agent".into()])
-    };
-    let out = match std::process::Command::new(program).args(&args).output() {
-        Ok(o) => o,
-        Err(e) => bail!("node restart: {program}: {e}"),
-    };
-    if !out.status.success() {
-        let said = String::from_utf8_lossy(if out.stderr.is_empty() { &out.stdout } else { &out.stderr });
-        let said = said.trim();
-        bail!("node restart: {}", if said.is_empty() { "it failed" } else { said });
-    }
-    println!("The node is restarting: it's back in about 10 s, and woken runs carry on.");
-    Ok(())
 }
 
 /// `devices add`: the device with this fingerprint among the workspace owners' devices core lists

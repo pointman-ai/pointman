@@ -109,71 +109,17 @@ pub fn wake_path() -> PathBuf {
     }
 }
 
-fn stderr_tty() -> bool {
-    // SAFETY: isatty only reads the descriptor's state
-    unsafe { libc::isatty(2) == 1 }
-}
+// ------------------------------------------------------------------------------- run --node
 
-// ------------------------------------------------------------------------------- old names, and the Python node's run
-
-/// What `pointman` runs after [`argv`]: these arguments here, or the Python `pointman` with them.
-pub enum Argv {
-    Rust(Vec<OsString>),
-    Python(Vec<String>),
-}
-
-/// Old names of these verbs (cli.py's MOVED and OLD_NAMES), as `pointman <new>`.
-const MOVED: [(&str, &str, &[&str]); 13] = [
-    ("node", "setup", &["init", "--no-service"]),
-    ("agent", "init", &["init", "--no-service"]),
-    ("node", "run", &["run"]),
-    ("agent", "run", &["run"]),
-    ("node", "status", &["status"]),
-    ("node", "restart", &["restart"]),
-    ("node", "agents", &["agents"]),
-    ("node", "open", &["spawn"]),
-    ("node", "add", &["add"]),
-    ("node", "upgrade", &["upgrade"]),
-    ("node", "remove", &["remove"]),
-    ("node", "list", &["list"]),
-    ("ext", "add", &["add"]),
-];
-
-/// The Python node's own `run` flags, refused: the Python node is retired (MB-283), and `run` is the
-/// Rust node.
-const PYTHON_NODE_FLAGS: [&str; 6] = ["--once", "--no-dailies", "--takeover", "--since", "-v", "--verbose"];
-
-/// Before clap reads the command line, as Python's main() does for these verbs: an old name becomes its
-/// new one (and says so at a terminal, for now); `run` with the Python node's flags is refused; `run
-/// --node` must name this machine's node (`here` says which that is).
-pub fn argv(mut args: Vec<OsString>, here: &dyn Fn() -> Result<String>, err: &mut dyn Write) -> Result<Argv> {
+/// Before clap reads the command line: `run --node` must name this machine's node (`here` says which that
+/// is), and goes on as `run`. Nothing else is rewritten: every command has one name (James, thread 868
+/// [5730]).
+pub fn argv(mut args: Vec<OsString>, here: &dyn Fn() -> Result<String>) -> Result<Vec<OsString>> {
     let word = |args: &[OsString], i: usize| args.get(i).and_then(|a| a.to_str()).map(str::to_string);
-    let (first, second) = (word(&args, 1), word(&args, 2));
-    // `node service install|remove` with launchd's other options (the server's job): the Python one's
-    if first.as_deref() == Some("node") && second.as_deref() == Some("service") && args.len() > 4 {
-        return Ok(Argv::Python(lossy(&args[1..])));
-    }
-    if let (Some(a), Some(b)) = (&first, &second) {
-        if let Some((_, _, new)) = MOVED.iter().find(|(x, y, _)| x == a && y == b) {
-            if stderr_tty() {
-                writeln!(err, "(`pointman {a} {b}` is now `pointman {}`; the old name keeps working for now)", new[0])?;
-            }
-            args.splice(1..3, new.iter().map(OsString::from));
-        }
-    }
-    if first.as_deref() == Some("wake") && stderr_tty() {
-        writeln!(err, "(`pointman wake` is now `pointman agents`; the old name keeps working)")?;
-    }
     if word(&args, 1).as_deref() != Some("run") {
-        return Ok(Argv::Rust(args));
+        return Ok(args);
     }
     let rest: Vec<String> = lossy(&args[2..]);
-    if let Some(flag) = rest.iter().find(|a| PYTHON_NODE_FLAGS.contains(&a.as_str()) || a.starts_with("--since=")) {
-        bail!(
-            "pointman run {flag}: that was the Python node's, which is retired (MB-283). `pointman run` is the \
-             Rust node: pointman run --help"
-        );
-    }
     // `run --node X`: this machine's node only, so far (cli.py's here_only)
     let at = rest.iter().position(|a| a == "--node" || a.starts_with("--node="));
     if let Some(i) = at {
@@ -186,7 +132,7 @@ pub fn argv(mut args: Vec<OsString>, here: &dyn Fn() -> Result<String>, err: &mu
         }
         args.drain(2 + i..(2 + i + n).min(args.len()));
     }
-    Ok(Argv::Rust(args))
+    Ok(args)
 }
 
 fn lossy(args: &[OsString]) -> Vec<String> {
@@ -2786,47 +2732,22 @@ mod tests {
     }
 
     #[test]
-    fn old_names_and_the_python_nodes_flags() {
+    fn run_node_names_this_machines_node_and_nothing_else_is_rewritten() {
         let here = || Ok("mac".to_string());
-        let go = |v: &[&str]| -> Result<Argv> {
+        let go = |v: &[&str]| -> Result<Vec<String>> {
             let args = std::iter::once("pointman").chain(v.iter().copied()).map(OsString::from).collect();
-            argv(args, &here, &mut Vec::new())
+            Ok(lossy(&argv(args, &here)?[1..]))
         };
-        let rust = |v: &[&str]| match go(v).unwrap() {
-            Argv::Rust(a) => a.iter().skip(1).map(|x| x.to_string_lossy().into_owned()).collect::<Vec<_>>(),
-            Argv::Python(a) => panic!("went to Python: {a:?}"),
-        };
-        let python = |v: &[&str]| match go(v).unwrap() {
-            Argv::Python(a) => a,
-            Argv::Rust(a) => panic!("stayed here: {a:?}"),
-        };
-        assert_eq!(rust(&["node", "setup", "--force"]), ["init", "--no-service", "--force"]);
-        assert_eq!(rust(&["agent", "init"]), ["init", "--no-service"]);
-        assert_eq!(rust(&["node", "open", "scene"]), ["spawn", "scene"]);
-        assert_eq!(rust(&["node", "agents", "list"]), ["agents", "list"]);
-        assert_eq!(rust(&["node", "status", "--node", "all"]), ["status", "--node", "all"]);
-        assert_eq!(rust(&["wake", "list"]), ["wake", "list"]);
-        assert_eq!(rust(&["node", "service", "remove"]), ["node", "service", "remove"]);
-        assert_eq!(python(&["node", "service", "install", "--server"]), ["node", "service", "install", "--server"]);
-        assert_eq!(rust(&["node", "add", "rota"]), ["add", "rota"]);
-        assert_eq!(rust(&["node", "upgrade"]), ["upgrade"]);
-        assert_eq!(rust(&["node", "remove", "rota"]), ["remove", "rota"]);
-        assert_eq!(rust(&["node", "list"]), ["list"]);
-        assert_eq!(rust(&["ext", "add", "./ext"]), ["add", "./ext"]);
-        // the Python node's own flags: it's retired (MB-283)
-        for v in [&["node", "run", "--takeover"][..], &["run", "--once", "-v"], &["run", "--since=2d"]] {
-            let err = go(v).err().unwrap().to_string();
-            assert!(err.contains("the Python node's, which is retired"), "{err}");
-        }
-        // the Rust node: --node only this machine's
-        assert_eq!(rust(&["run", "--kinds", "node_ping"]), ["run", "--kinds", "node_ping"]);
-        assert_eq!(rust(&["run", "--node", "mac", "--reports"]), ["run", "--reports"]);
-        assert_eq!(rust(&["node", "run", "--node=mac"]), ["run"]);
+        assert_eq!(go(&["run", "--kinds", "node_ping"]).unwrap(), ["run", "--kinds", "node_ping"]);
+        assert_eq!(go(&["run", "--node", "mac", "--reports"]).unwrap(), ["run", "--reports"]);
+        assert_eq!(go(&["run", "--node=mac"]).unwrap(), ["run"]);
         assert_eq!(
-            go(&["run", "--node", "nixos"]).err().unwrap().to_string(),
+            go(&["run", "--node", "nixos"]).unwrap_err().to_string(),
             "pointman run --node nixos: this machine's node is mac, and run can't reach another node from here yet"
         );
-        assert_eq!(rust(&["agent", "run", "--reports"]), ["run", "--reports"]);
-        assert_eq!(rust(&["post", "#general", "hi"]), ["post", "#general", "hi"]);
+        // old names stay as typed, for clap to refuse (main.rs's tests)
+        for v in [&["node", "upgrade"][..], &["node", "run", "--node=mac"], &["agent", "init"], &["wake", "list"]] {
+            assert_eq!(go(v).unwrap(), v);
+        }
     }
 }

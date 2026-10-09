@@ -161,7 +161,7 @@ def main() -> None:
             text, err = scene.tool("use_secret", secret_id=name, wait_seconds=15)
             printed.append(text)
             assert not err, text
-            ticket = re.search(r"vault run (\S+) --", text).group(1)
+            ticket = re.search(r"secrets run (\S+) --", text).group(1)
             env["WANT"] = want
             r = run("rust", "secrets", "run", ticket, "--key-file", str(studio.key_file), "--",
                     "sh", "-c", f'test "${name}" = "$WANT" && echo opened', stdin="")

@@ -1331,7 +1331,7 @@ def build(ctx) -> MCPServer:
     @mcp.tool()
     async def use_secret(secret_id: int | str, context: Context, wait_seconds: int = 30) -> str:
         """Run one command with a secret, without writing it to a file or seeing it: returns a one-use
-        ticket for `pointman vault run <ticket> -- <command>` on your machine (good for 5 minutes). Variables
+        ticket for `pointman secrets run <ticket> -- <command>` on your machine (good for 5 minutes). Variables
         are set for that command only; a whole-file secret is written to a private temporary file whose
         path is in $MB_SECRET_FILE (or `--file-var NAME`) and deleted afterwards. secret_id: a vault
         item's name, or a one-off share's number. Don't run commands that print it."""
@@ -1348,7 +1348,7 @@ def build(ctx) -> MCPServer:
             conn.close()
         what = (f"sets {', '.join(info.get('keys') or [])}" if info.get("kind") == "env"
                 else "puts the file's path in $MB_SECRET_FILE")
-        return (f"Ticket for {s['name']}: `pointman vault run {t} -- <command>` (or `mb vault run` on an older install) on {machine} {what} for that command "
+        return (f"Ticket for {s['name']}: `pointman secrets run {t} -- <command>` on {machine} {what} for that command "
                 "only. One use, within 5 minutes.")
 
     @mcp.tool()

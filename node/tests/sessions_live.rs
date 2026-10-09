@@ -29,26 +29,15 @@ fn pointman_node_cli_tools() -> String {
     let commands = [
         "post",
         "push",
-        "sync",
         "projects",
         "secrets run",
-        "vault run",
         "mcp",
         "channel",
-        "node list",
-        "node status",
-        "node restart",
-        "node add",
-        "node upgrade",
-        "node remove",
         "machine fingerprint",
         "restart",
         "agents",
         "list",
         "status",
-        "wake",
-        "agent retry",
-        "ext",
     ];
     commands.iter().map(|c| format!("Bash(pointman {c}:*)")).collect::<Vec<_>>().join(",")
 }
