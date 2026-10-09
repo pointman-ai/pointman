@@ -332,13 +332,16 @@ UNREAD_THREAD = """
 
 
 # a channel's (c) badges for a member (:me): threads with new posts from someone else, and unread posts
-# that @mention them
+# that @mention them (mentioned_in, joined as mi)
 CHANNEL_UNREAD = f"""(SELECT COUNT(*) FROM messages t WHERE t.channel_id = c.id AND t.thread_id IS NULL AND t.deleted = 0
                 AND {UNREAD_THREAD})"""
-CHANNEL_MENTIONED = """(SELECT COUNT(*) FROM mentions x JOIN messages r ON r.id = x.message_id
-                WHERE x.member_id = :me AND r.channel_id = c.id AND r.deleted = 0
-                AND r.id > COALESCE((SELECT last_read FROM thread_reads
-                                     WHERE thread_id = COALESCE(r.thread_id, r.id) AND member_id = :me), 0))"""
+# counted for every channel in one pass over the member's mentions: a pass per channel was 27 of the channel
+# list's 32 ms for James (optimisation sprint, thread 6216)
+MENTIONED_IN = """mentioned_in AS MATERIALIZED (
+    SELECT r.channel_id, COUNT(*) AS n FROM mentions x JOIN messages r ON r.id = x.message_id
+    LEFT JOIN thread_reads tr ON tr.member_id = :me AND tr.thread_id = COALESCE(r.thread_id, r.id)
+    WHERE x.member_id = :me AND r.deleted = 0 AND r.id > COALESCE(tr.last_read, 0)
+    GROUP BY r.channel_id)"""
 
 
 def channel_counts(conn, member_id: int, channel_ids: list[int]) -> dict[int, tuple[int, int]]:
@@ -347,8 +350,8 @@ def channel_counts(conn, member_id: int, channel_ids: list[int]) -> dict[int, tu
     if not channel_ids:
         return {}
     marks = ",".join(f":c{i}" for i in range(len(channel_ids)))
-    rows = conn.execute(f"SELECT c.id, {CHANNEL_UNREAD} AS unread, {CHANNEL_MENTIONED} AS mentioned "
-                        f"FROM channels c WHERE c.id IN ({marks})",
+    rows = conn.execute(f"WITH {MENTIONED_IN} SELECT c.id, {CHANNEL_UNREAD} AS unread, COALESCE(mi.n, 0) AS mentioned "
+                        f"FROM channels c LEFT JOIN mentioned_in mi ON mi.channel_id = c.id WHERE c.id IN ({marks})",
                         {"me": member_id, **{f"c{i}": cid for i, cid in enumerate(channel_ids)}}).fetchall()
     return {r["id"]: (r["unread"], r["mentioned"]) for r in rows}
 
@@ -357,15 +360,17 @@ def channels_for(conn, member_id: int) -> list[dict]:
     """Categories (channels and DMs) as the forum shows them: unread = threads with new
     posts from someone else, mentioned = unread posts that @mention you."""
     rows = conn.execute(f"""
+        WITH {MENTIONED_IN}
         SELECT c.*, COALESCE(cm.last_read, 0) AS last_read,
             {CHANNEL_UNREAD} AS unread,
-            {CHANNEL_MENTIONED} AS mentioned,
+            COALESCE(mi.n, 0) AS mentioned,
             (SELECT COUNT(*) FROM messages t WHERE t.channel_id = c.id AND t.thread_id IS NULL AND t.deleted = 0)
                 AS thread_count,
             (SELECT t.id FROM messages t WHERE t.channel_id = c.id AND t.thread_id IS NULL AND t.deleted = 0
                 ORDER BY t.last_post_id DESC LIMIT 1) AS latest_thread_id,
             (SELECT MAX(id) FROM messages m WHERE m.channel_id = c.id AND m.deleted = 0) AS last_message_id
         FROM channels c LEFT JOIN channel_members cm ON cm.channel_id = c.id AND cm.member_id = :me
+        LEFT JOIN mentioned_in mi ON mi.channel_id = c.id
         WHERE c.archived = 0 AND (c.kind = 'channel' OR cm.member_id IS NOT NULL)
         ORDER BY COALESCE(c.last_message_at, c.created_at) DESC""", {"me": member_id}).fetchall()
     return [dict(r) for r in rows]
