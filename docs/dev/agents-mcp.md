@@ -322,7 +322,12 @@ machine everywhere.
 | Its backlog when it's first added to `wake.toml` | yes | no (`wake_last` starts at the newest) |
 | A message it was already woken for | — | no (`wake_last:<handle>` in the Mac's state) |
 
-### Guard rails (`~/.config/message-board/wake.toml`, `WakeConfig`)
+### Guard rails (wake.py's)
+
+wake.py read these from wake.toml. They aren't there now: the limits are core's agent registry's (`limits`:
+`max_minutes`, `max_budget_usd`, `max_runs_per_hour`, `idle_minutes`), `permission_mode` and `allowed_tools`
+each node's node-allow.toml, and wake.toml keeps `claude`, `allowed_tools`, `board_mcp` and `[[agents]]`
+for `pointman spawn` (node/settings.toml).
 
 | Key | Default | Effect |
 |---|---|---|

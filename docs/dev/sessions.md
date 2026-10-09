@@ -71,8 +71,8 @@ The node's Unix socket (docs/dev/stream.md) already carries sessions' MCP calls 
   If what it said to the run is Claude Code's model error (`There's an issue with the selected model
   (sonnet-5.5)…`: a `--model` it can't use), the run fails with that error instead, the session left
   open for core. A despawn closes the agent's session as `agent.stop` does.
-- After `resident_idle_minutes` (default 30, PRD open question 3) idle, the waker stops it
-  (`session.stop`); the next post resumes it (`--resume`), conversation intact.
+- After its agent's `idle_minutes` in core's registry (default 30, PRD open question 3) idle, core
+  stops it (`agent.stop`); the next post resumes it (`--resume`), conversation intact.
 - If the node isn't running, the agent is woken the old way (`claude -p`), so nothing is lost.
 
 ## Checked end to end (3 October)

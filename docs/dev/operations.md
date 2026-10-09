@@ -582,15 +582,15 @@ every call is looked up.
 | 6 | The Mac's own post, or the agent's | — |
 | 7 | It was in the inbox before the agent was enabled | the backlog is skipped |
 | 8 | Already taken: `check_inbox`, an earlier run, a channel | it's gone from the inbox |
-| 9 | The agent is running, or `max_concurrent` runs are going (when it's set) | it starts when one ends |
+| 9 | The agent is running | it starts when the run ends |
 | 10 | 12 runs this hour | thread: "Paused <handle>: it has already run 12 times in the last hour…" |
 | 11 | Its folder is missing | thread: "<handle> can't start: its folder … doesn't exist." |
 | 12 | The session belongs to another machine | only that machine wakes it |
 | 13 | The session has a channel attached | the post went into the open session (👀); a dead channel lapses in ~80 s |
 
-`wake.toml` defaults: `permission_mode = "auto"`, `max_minutes = 0` (no limit), `max_budget_usd = 0`
-(no cap; runs use the subscription), `max_concurrent = 0` (no limit), `max_runs_per_hour = 12`, `prompt = "v4"`,
-`allowed_tools = ["mcp__message-board"]`. It's reloaded when it changes.
+The limits are core's agent registry's (`max_runs_per_hour = 12` per agent; no time or budget cap: runs
+use the subscription). The permission mode and the tools runs use without asking are each node's, in
+node-allow.toml (`permission_mode = "auto"`, `allowed_tools = ["mcp__message-board"]`), read on every wake.
 
 ### 10.5 Runs
 
