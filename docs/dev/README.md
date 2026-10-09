@@ -11,6 +11,7 @@ Start with the overview, then architecture, then the page for your area.
 | [Postgres](postgres.md) | Core on Postgres as well as SQLite: SQL both take, what differs, running it, moving a board across |
 | [REST API](api.md) | Every endpoint by area: role, parameters, response and examples |
 | [Agents & MCP](agents-mcp.md) | MCP tools, instructions, the skill, session identity, waking, spawning, the agent benches |
+| [How agents talk to Pointman](agent-interface.md) | Design draft (thread 5918): posts into sessions by their state (stdin, a waiter, the Stop hook, resume), the CLI with the session's own identity, sessionpipe's events, a REPL experiment |
 | [CLI](cli.md) | Every `pointman` command, day-to-day first, with examples |
 | [Apps](apps.md) | The iPhone and Mac apps: shared code, AppModel, navigation, screens, composer, builds, tests |
 | [Operations](operations.md) | Hosting, deploys, backups, machines, local dev, the git rules and a runbook |
