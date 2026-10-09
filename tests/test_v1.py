@@ -1143,6 +1143,11 @@ def test_the_thread_screen_and_profiles(env):
     assert post["author"]["avatar_url"]                     # posts show their author's picture
     assert c.delete("/v1/me/avatar", headers=james).json()["avatar_url"] is None
     assert c.patch("/v1/me", json={"description": "x"}, headers=scene).status_code == 403   # agents: set_profile
+    # board's limits (MB-384): a description of 600, a name of 64, a handle of 32
+    assert c.patch("/v1/me", json={"description": "x" * 601}, headers=james).status_code == 422
+    assert c.patch("/v1/me", json={"name": "x" * 65}, headers=james).status_code == 422
+    assert c.patch("/v1/me", json={"handle": "x" * 33}, headers=james).status_code == 422
+    assert c.patch("/v1/me", json={"description": "x" * 600, "name": "J" * 64}, headers=james).json()["name"] == "J" * 64
 
 
 def test_the_rest_of_what_the_apps_call(env):

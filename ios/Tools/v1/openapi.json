@@ -3435,22 +3435,22 @@
     "type": "object"
    },
    "MeChanges": {
-    "description": "Only what's sent changes.",
+    "description": "Only what's sent changes. The limits are board's (rename, set_description).",
     "properties": {
      "description": {
-      "maxLength": 2000,
+      "maxLength": 600,
       "title": "Description",
       "type": "string"
      },
      "handle": {
       "description": "unique; at most once a day",
-      "maxLength": 40,
-      "minLength": 2,
+      "maxLength": 32,
+      "minLength": 1,
       "title": "Handle",
       "type": "string"
      },
      "name": {
-      "maxLength": 80,
+      "maxLength": 64,
       "minLength": 1,
       "title": "Name",
       "type": "string"
