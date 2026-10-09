@@ -101,8 +101,8 @@ struct PagePane: View {
                     Button { page.web?.goBack() } label: { Image(systemName: "chevron.backward").hoverTarget() }
                         .help("The page before this one")
                 }
-                Button { page.web?.reload() } label: { Image(systemName: "arrow.clockwise").hoverTarget() }
-                    .help("Reload")
+                Button { if page.held { page.loadNow() } else { page.web?.reload() } } label: { Image(systemName: "arrow.clockwise").hoverTarget() }
+                    .help(page.held ? "Load" : "Reload")
                 Button { NSWorkspace.shared.open(page.web?.url ?? open.url) } label: { Image(systemName: "safari").hoverTarget() }
                     .help("Open in Browser")
                 if !inPanel {
@@ -126,6 +126,7 @@ struct PagePane: View {
             DocWebView(page: page, url: open.url, bottomCorners: corner) { pick, url in
                 NotificationCenter.default.post(name: .addToReply, object: PageAddition(thread: thread, pick: pick, page: url))
             }
+            .overlay { if page.held { HeldPage(url: open.url) { page.loadNow() } } }
         }
     }
 }
@@ -191,6 +192,7 @@ struct DocPageView: View {
 
     var body: some View {
         DocWebView(page: page, url: url)
+            .overlay { if page.held { HeldPage(url: url) { page.loadNow() } } }
             .navigationTitle(page.title.isEmpty ? (url.host ?? "Doc") : page.title)
             .toolbar {
                 ToolbarItemGroup {
@@ -219,6 +221,9 @@ struct DocPageView: View {
     var title = ""
     var loading = false
     var canGoBack = false
+    /// not loaded by itself this launch (PageLoads): it waits for Load
+    private(set) var held = !PageLoads.automatic
+    @ObservationIgnored private var heldURL: URL?
     /// made once and kept here, not by SwiftUI, so the page keeps its place when its view is rebuilt
     @ObservationIgnored private(set) var web: PageWebView?
     /// its first load is timed, from the web view made to the page loaded ("PERF page")
@@ -228,24 +233,88 @@ struct DocPageView: View {
     /// sign-in lasts.
     func webView(loading url: URL) -> PageWebView {
         if let web { return web }
-        let config = WKWebViewConfiguration()
+        let config = WKWebViewConfiguration.board()
         config.websiteDataStore = .default()
         let picker = PagePicker.install(in: config.userContentController)
         let web = PageWebView(frame: .zero, configuration: config)
         picker.web = web
         web.allowsBackForwardNavigationGestures = true
+        self.web = web
+        if held { heldURL = url } else { load(url, in: web) }
+        return web
+    }
+
+    /// The page held this launch, loaded now that it's asked for.
+    func loadNow() {
+        guard held, let web, let url = heldURL else { return }
+        held = false
+        load(url, in: web)
+    }
+
+    private func load(_ url: URL, in web: WKWebView) {
+        PageLoads.starting()
         timing = ("page-\(ObjectIdentifier(self).hashValue)", url.host() ?? "")
         Perf.start(timing!.key)
         web.load(URLRequest(url: url))
-        self.web = web
-        return web
     }
 
     /// Its first load ended (loaded or not).
     func loaded(_ ok: Bool) {
+        if ok { PageLoads.clear() }                  // the app got through a page: pages load by themselves again
         guard let t = timing else { return }
         timing = nil
         Perf.end(t.key, t.host + (ok ? "" : " (failed)"), as: "page")
+    }
+}
+
+/// Pages wait to be asked for after a launch that stopped responding while its pages loaded (9 Oct, from
+/// 16:25 UTC: launch after launch froze as the page panels loaded, inside macOS's own code, any build;
+/// without its pages the app ran normally; thread 6216). A file marks pages loading; it goes once a page
+/// has loaded, or once the app has gone on answering for 15 s. A launch that finds it there didn't get
+/// that far: its pages wait for Load, and one that loads clears it.
+@MainActor enum PageLoads {
+    private static let mark = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+        .appending(path: PairedBoard.usable ? "Pointman/pages-loading" : "Pointman/pages-loading.tests")   // tests share the app's container
+    /// pages load by themselves this launch: the last one left no mark
+    static let automatic: Bool = mark.map { !FileManager.default.fileExists(atPath: $0.path) } ?? true
+    private static var marked = false
+
+    /// A page is about to load: marked until the app shows it got through.
+    static func starting() {
+        guard !marked, let mark else { return }
+        marked = true
+        try? FileManager.default.createDirectory(at: mark.deletingLastPathComponent(), withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: mark.path, contents: Data())
+        Task {
+            try? await Task.sleep(for: .seconds(15))
+            clear()
+        }
+    }
+
+    /// The app got through its pages: next launch's load by themselves.
+    static func clear() {
+        guard let mark else { return }
+        try? FileManager.default.removeItem(at: mark)
+    }
+}
+
+/// A page held this launch (PageLoads): where it is, why it waits, and Load.
+struct HeldPage: View {
+    let url: URL
+    let load: () -> Void
+
+    var body: some View {
+        VStack(spacing: Space.s) {
+            Image(systemName: "pause.circle").font(.title2).foregroundStyle(.secondary)
+            Text(url.host() ?? url.absoluteString).font(.headline)
+            Text("Not loaded yet: last time the app stopped responding while pages loaded.")
+                .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Button("Load Page", action: load)
+        }
+        .padding(Space.l)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .accessibilityIdentifier("held-page")
     }
 }
 
