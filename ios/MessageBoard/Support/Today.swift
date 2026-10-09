@@ -215,6 +215,19 @@ struct TodayView: View {
         #endif
         .refreshable { await load() }
         .onAppear { showKept() }
+        // agents starting and finishing, as their run events say, between loads
+        .onChange(of: model.liveRunsAll) { old, new in
+            let changed = LiveRuns.changed(old, new)
+            guard loaded, !changed.isEmpty else { return }
+            var next = state
+            next.working = LiveRuns.merged(state.working, with: changed)
+            let midnight = Calendar.current.startOfDay(for: .now).timeIntervalSince1970
+            for run in changed where run.startedAt >= midnight {
+                next.today.removeAll { $0.id == run.id }
+                next.today.append(run)
+            }
+            if next != state { withAnimation { state = next } }
+        }
         .sheet(isPresented: $showWorking) {
             WorkingNowSheet(runs: state.workingNow) { route in
                 showWorking = false

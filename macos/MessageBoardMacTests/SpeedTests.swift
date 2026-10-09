@@ -245,6 +245,14 @@ final class LiveRunsTests: XCTestCase {
         bare["cursor"] = "ev_8"
         model.apply([try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: bare))])
         XCTAssertEqual(model.runRevs[9], "ev_8", "an older core's event without its run: the thread asks, as before")
+        XCTAssertEqual(model.liveRunsAll.map(\.id), [5], "and the workspace's, for Today")
+        var threadless = json
+        threadless["thread"] = nil
+        threadless["cursor"] = "ev_9"
+        threadless["run"] = ["id": "run_6", "status": "running", "channel": "ch_3", "started_at": "2026-10-09T18:01:00Z",
+                             "agent": ["id": "mem_5", "handle": "loupe", "name": "Loupe", "kind": "agent"]]
+        model.apply([try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: threadless))])
+        XCTAssertEqual(model.liveRunsAll.map(\.id), [5, 6], "a run outside a thread counts for Today too")
     }
 }
 
