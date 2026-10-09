@@ -2,10 +2,13 @@
 //! one): which run here, their processes, the jobs core sends them, what they add to agents' runs,
 //! and what the node reports of them.
 //!
-//! - **The Python node's files, as they are:** agent.toml's `extensions` and `[extension_settings]`,
-//!   node-allow.toml's `extensions`, and in the node's state folder `extensions/enabled.json`,
-//!   `requirements.json` and `failed.json`, and each extension's own folder (its state, log and
-//!   checkpoints). So the switch from one node to the other changes nothing an extension keeps.
+//! - **The Python node's files, as they are:** agent.toml's `extensions`, node-allow.toml's
+//!   `extensions`, and in the node's state folder `extensions/enabled.json`, `requirements.json` and
+//!   `failed.json`, and each extension's own folder (its state, log and checkpoints). So the switch from
+//!   one node to the other changes nothing an extension keeps.
+//! - **Settings, a folder each** ([`settings`], MB-383): `~/.config/pointman/extensions/<id>/config.toml`,
+//!   written and checked as it starts (one that's wrong is kept stopped, and node health says why), and
+//!   looked at every 2 s: an edit starts it again. agent.toml's `[extension_settings]` moved there once.
 //! - **Which version:** the newest in `<extensions_dir>/<id>/<version>` within its range that hasn't
 //!   failed to start here (a development copy, `<extensions_dir>/<id>/extension.toml`, wins).
 //! - **Kept up with:** every 10 s, as the Python node's `follow()`: one added starts, one turned off
@@ -32,6 +35,7 @@ pub mod manifest;
 pub mod mcp;
 pub mod outputs; // MB-353
 pub mod panes;
+pub mod settings; // MB-383
 pub mod splits; // MB-356
 pub mod version;
 
@@ -147,6 +151,8 @@ pub struct Options {
     pub state_dir: PathBuf,
     pub agent_config: PathBuf,
     pub allow_file: PathBuf,
+    /// every extension's settings folder is in this (`~/.config/pointman/extensions`, settings.rs)
+    pub config_dir: PathBuf,
     pub node: String,
     pub machine: String,
     /// what the node takes besides its extensions' kinds (`--kinds`)
@@ -183,6 +189,85 @@ pub struct Extensions {
     changed: Arc<tokio::sync::Notify>,
     /// the extensions whose folders are being looked at ([`Extensions::looked_up`])
     looking: Arc<Mutex<BTreeSet<String>>>,
+    /// each one's settings as it was last started: an edit since starts it again (MB-383)
+    seen: Mutex<HashMap<String, Seen>>,
+    /// agent.toml's tables that couldn't move to their files yet, by name, and why (settings.rs)
+    stuck: Mutex<BTreeMap<String, String>>,
+    /// the move is done: nothing to try again
+    moved_done: AtomicBool,
+    /// what the last move said when it failed, so it's said once
+    move_said: Mutex<Option<String>>,
+    /// a newest version kept from starting by its settings while an older one goes on: its version, why
+    newer_held: Mutex<HashMap<String, (String, String)>>,
+    /// agent.toml's stamp at the last 2 s look, and the extensions it had tables for
+    agent_tables: Mutex<Option<(Option<settings::Stamp>, BTreeSet<String>)>>,
+    /// a 2 s look is going (off the runtime): the next waits for it rather than piling up
+    settings_look: Arc<AtomicBool>,
+    /// a move is going (off the runtime), likewise
+    moving_settings: AtomicBool,
+}
+
+/// What an extension's settings were when it was started: its config.toml as it was read (None when there
+/// was none), that file's stamp from before the read (None when the node wrote it), and whether agent.toml
+/// still had a table for it.
+#[derive(Clone, PartialEq, Debug)]
+struct Seen {
+    file: Option<String>,
+    stamp: Option<settings::Stamp>,
+    left_behind: bool,
+}
+
+/// One 2 s look at the extensions' settings (off the runtime): agent.toml parsed only when its stamp
+/// changed, and each config.toml read only when its stamp did. The extensions to start again (an edit,
+/// or a table that came or went), those whose file was only touched (its new stamp, the same text), and
+/// agent.toml's stamp and tables for the next look.
+#[allow(clippy::type_complexity)]
+fn look_at_settings(
+    root: &Path,
+    agent: &Path,
+    cache: Option<(Option<settings::Stamp>, BTreeSet<String>)>,
+    seen: Vec<(String, Seen)>,
+) -> (Vec<String>, Vec<(String, Option<settings::Stamp>, Option<String>)>, (Option<settings::Stamp>, BTreeSet<String>))
+{
+    let agent_stamp = settings::stamp(agent);
+    let tables = match cache {
+        Some((stamp, tables)) if stamp == agent_stamp => tables,
+        _ => std::fs::read_to_string(agent)
+            .ok()
+            .and_then(|t| t.parse::<toml::Table>().ok())
+            .and_then(|t| {
+                t.get("extension_settings").and_then(toml::Value::as_table).map(|t| t.keys().cloned().collect())
+            })
+            .unwrap_or_default(),
+    };
+    let (mut again, mut touched) = (vec![], vec![]);
+    for (id, was) in seen {
+        if tables.contains(&id) != was.left_behind {
+            again.push(id);
+            continue;
+        }
+        let path = settings::file(root, &id);
+        let stamp = settings::stamp(&path);
+        if stamp == was.stamp {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).ok();
+        if text == was.file {
+            touched.push((id, stamp, text));
+        } else {
+            again.push(id);
+        }
+    }
+    (again, touched, (agent_stamp, tables))
+}
+
+/// Stops an extension's process and waits (up to 10 s) until it has: two never share its state.
+async fn stop_and_wait(host: &Host) {
+    host.stop();
+    let until = Instant::now() + Duration::from_secs(10);
+    while host.held().is_none() && host.state() != "off" && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 /// One job going in an extension, counted until it's dropped.
@@ -317,6 +402,14 @@ impl Extensions {
             jobs: Arc::default(),
             changed: Arc::default(),
             looking: Arc::default(),
+            seen: Mutex::default(),
+            stuck: Mutex::default(),
+            moved_done: AtomicBool::new(false),
+            move_said: Mutex::default(),
+            newer_held: Mutex::default(),
+            agent_tables: Mutex::default(),
+            settings_look: Arc::default(),
+            moving_settings: AtomicBool::new(false),
         })
     }
 
@@ -396,12 +489,83 @@ impl Extensions {
         out
     }
 
-    fn settings(&self, id: &str) -> Value {
-        self.agent_toml()
-            .get("extension_settings")
-            .and_then(|s| s.get(id))
-            .and_then(|s| serde_json::to_value(s).ok())
-            .unwrap_or_else(|| json!({}))
+    /// Its settings as it starts: config.toml, written when it isn't there and checked against the
+    /// manifest; what's wrong when it can't start with them, a table in agent.toml included (one that
+    /// couldn't move says why). What it was started with is kept, the text as it was read, so an edit
+    /// after that read is seen.
+    fn settings(&self, manifest: &Manifest) -> Result<Map<String, Value>, String> {
+        let id = manifest.id();
+        let left = settings::left_in_agent_toml(&self.agent_toml(), id);
+        let held = self.stuck.lock().unwrap().get(id).cloned();
+        let got = match held.or_else(|| left.then(|| settings::left_behind(id, &self.opts.config_dir))) {
+            Some(why) => {
+                let (text, stamp) = settings::snapshot(&self.opts.config_dir, id);
+                settings::Prepared { values: Err(why), text, stamp }
+            }
+            None => settings::prepare(&self.opts.config_dir, manifest),
+        };
+        self.seen.lock().unwrap().insert(id.to_string(), Seen { file: got.text, stamp: got.stamp, left_behind: left });
+        got.values
+    }
+
+    /// agent.toml's `[extension_settings]` moved to each extension's config.toml (MB-383): at the start,
+    /// then again every 10 s while a table couldn't move (until it can, or it's done). Each file gets just
+    /// its values, and every key when the extension first starts: no extension's folder is read here, on
+    /// the runtime (thread 868 [5911]).
+    pub fn move_settings(&self) {
+        if self.moved_done.load(Ordering::Relaxed) {
+            return;
+        }
+        let moved = settings::move_from_agent_toml(
+            &self.opts.agent_config,
+            &self.opts.config_dir,
+            &self.ext_state().join(settings::MOVED),
+            &settings::today(),
+            &|_| None,
+        );
+        match moved {
+            Ok(m) => {
+                if !m.moved.is_empty() {
+                    info!(
+                        "extensions: agent.toml's settings for {} moved to {}",
+                        m.moved.join(", "),
+                        settings::tilde(&self.opts.config_dir)
+                    );
+                }
+                let mut stuck = self.stuck.lock().unwrap();
+                for (name, why) in &m.stuck {
+                    if stuck.get(name) != Some(why) {
+                        warn!("extensions: {why}");
+                    }
+                }
+                *stuck = m.stuck;
+                self.moved_done.store(m.done, Ordering::Relaxed);
+                *self.move_said.lock().unwrap() = None;
+            }
+            Err(e) => {
+                let mut said = self.move_said.lock().unwrap();
+                if said.as_deref() != Some(e.as_str()) {
+                    warn!("extensions: agent.toml's [extension_settings] weren't moved: {e}");
+                    *said = Some(e);
+                }
+            }
+        }
+    }
+
+    /// [`Extensions::move_settings`] on a blocking thread, waited for up to [`LOOK_WAIT`]; one still going
+    /// (a disk that makes it wait) isn't started again until it's back.
+    async fn move_settings_off_runtime(self: &Arc<Self>) {
+        if self.moved_done.load(Ordering::Relaxed) || self.moving_settings.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let me = self.clone();
+        let task = tokio::task::spawn_blocking(move || {
+            me.move_settings();
+            me.moving_settings.store(false, Ordering::SeqCst);
+        });
+        if tokio::time::timeout(LOOK_WAIT, task).await.is_err() {
+            warn!("extensions: moving agent.toml's settings didn't finish in {LOOK_WAIT:?}; the extensions go on");
+        }
     }
 
     fn failed(&self) -> Map<String, Value> {
@@ -481,10 +645,12 @@ impl Extensions {
         if let Some(dailies) = self.agent_toml().get("root").and_then(|r| r.as_str()) {
             roots.push(expand(dailies));
         }
+        let settings = self.settings(&manifest);
         let launch = Launch {
             node: self.opts.node.clone(),
             machine: self.opts.machine.clone(),
-            settings: self.settings(id),
+            settings: Value::Object(settings.clone().unwrap_or_default()),
+            config_dir: self.opts.config_dir.join(id),
             roots,
             env: vec![],
             python: self.opts.python.clone(),
@@ -492,7 +658,11 @@ impl Extensions {
         };
         let methods: Arc<dyn NodeMethods> = self.clone();
         let events = self.events.lock().unwrap().clone();
-        Some(Host::new(root.to_path_buf(), manifest, &self.ext_state(), launch, methods, events))
+        let host = Host::new(root.to_path_buf(), manifest, &self.ext_state(), launch, methods, events);
+        if let Err(why) = settings {
+            host.hold(why);
+        }
+        Some(host)
     }
 
     /// Starts what's wanted, and keeps up with it every 10 s; counts credentials every minute.
@@ -504,6 +674,7 @@ impl Extensions {
         tokio::spawn(async move {
             let mut counted = Instant::now() - CREDENTIALS_EVERY;
             loop {
+                me.move_settings_off_runtime().await; // first, and then a table that couldn't move goes once it can
                 let done = me.follow().await;
                 if !done.is_empty() {
                     info!("extensions: {}", done.join(", "));
@@ -514,6 +685,17 @@ impl Extensions {
                     me.refresh_credentials().await;
                 }
                 tokio::time::sleep(FOLLOW_EVERY).await;
+            }
+        });
+        let me = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(settings::LOOK_EVERY).await;
+                let again = me.settings_changed().await;
+                if !again.is_empty() {
+                    info!("extensions: settings changed: {}", again.join(", "));
+                    me.changed.notify_one();
+                }
             }
         });
         let me = self.clone();
@@ -560,15 +742,40 @@ impl Extensions {
             self.tried.lock().unwrap().insert(id.clone(), root.clone());
             let Some(new) = self.make_from(id, &root, manifest) else { continue };
             let old = self.hosts.lock().unwrap().get(id).cloned();
+            if let Some(why) = new.held() {
+                match old.filter(|o| o.held().is_none()) {
+                    // a new version that won't take these settings: the old one goes on, as with one that
+                    // didn't start (an edit to them tries the new one again)
+                    Some(old) => {
+                        let v = new.manifest.version().to_string();
+                        done.push(format!(
+                            "{id} {v} can't start with its settings ({why}); {} goes on",
+                            old.manifest.version()
+                        ));
+                        self.newer_held.lock().unwrap().insert(id.clone(), (v, why));
+                    }
+                    // its settings are wrong: it stays stopped until they're fixed
+                    None => {
+                        warn!("extension {id} can't start: {why}");
+                        if let Some(old) = self.hosts.lock().unwrap().insert(id.clone(), new.clone()) {
+                            old.stop();
+                        }
+                        done.push(format!("{id} kept stopped ({why})"));
+                    }
+                }
+                continue;
+            }
             new.start();
             match old {
                 None => {
                     self.hosts.lock().unwrap().insert(id.clone(), new.clone());
+                    self.newer_held.lock().unwrap().remove(id);
                     done.push(format!("started {id} {}", new.manifest.version()));
                 }
                 Some(old) => {
                     if new.started(START_WAIT).await {
                         self.hosts.lock().unwrap().insert(id.clone(), new.clone());
+                        self.newer_held.lock().unwrap().remove(id);
                         old.stop();
                         done.push(format!("moved {id} to {}", new.manifest.version()));
                     } else {
@@ -604,17 +811,100 @@ impl Extensions {
             "auth" if mcp && !own.is_empty() => self.fix_sign_in(&id, own, None, None).await,
             "auth" if mcp => Err(format!("sign-ins are per person: pick one under {id}")),
             "restart" => {
-                if let Some(old) = self.hosts.lock().unwrap().remove(&id) {
-                    old.stop();
-                }
-                self.tried.lock().unwrap().remove(&id);
-                self.follow().await;
+                self.restart(&id).await;
                 Ok(json!({"ok": true, "message": format!("{id} is starting again on {}", self.opts.machine)}))
             }
             "update" => Err(format!("update {id} with `pointman upgrade {id}` on {}", self.opts.machine)),
             "auth" => Err(format!("add {id}'s account from the apps: /{id} add in any thread")),
             other => Err(format!("nothing to {other} for {part}")),
         }
+    }
+
+    /// Starts it again, its settings read again (they changed, or node health's fix). It waits its turn
+    /// behind a look at the extensions that's going, rather than being dropped, and the old process has
+    /// stopped before the new one starts. A newest version that won't take the settings leaves the older
+    /// one that's running going, with them, as [`Extensions::follow`] does. What it did.
+    async fn restart(self: &Arc<Self>, id: &str) -> Vec<String> {
+        let _moving = self.moving.lock().await;
+        let old = self.hosts.lock().unwrap().get(id).cloned();
+        if !self.wanted().iter().any(|w| w == id) {
+            let Some(old) = self.hosts.lock().unwrap().remove(id) else { return vec![] };
+            self.tried.lock().unwrap().remove(id);
+            stop_and_wait(&old).await;
+            return vec![format!("stopped {id}")];
+        }
+        let Some((_, root, manifest)) = self.looked_up(&[id.to_string()]).await.into_iter().next() else {
+            return vec![]; // its folder didn't answer: the next look tries again
+        };
+        self.tried.lock().unwrap().insert(id.to_string(), root.clone());
+        let Some(mut new) = self.make_from(id, &root, manifest) else { return vec![] };
+        let mut newer = None;
+        if let (Some(why), Some(o)) = (new.held(), old.as_ref()) {
+            if o.root != root {
+                if let Some(alt) = self.make_from(id, &o.root, Ok(o.manifest.clone())).filter(|a| a.held().is_none()) {
+                    newer = Some((new.manifest.version().to_string(), why));
+                    new = alt;
+                }
+            }
+        }
+        if let Some(old) = &old {
+            stop_and_wait(old).await;
+        }
+        self.hosts.lock().unwrap().insert(id.to_string(), new.clone());
+        let did = match new.held() {
+            Some(why) => {
+                warn!("extension {id} can't start: {why}");
+                format!("{id} kept stopped ({why})")
+            }
+            None => {
+                new.start();
+                format!("started {id} {} again", new.manifest.version())
+            }
+        };
+        match newer {
+            Some(n) => self.newer_held.lock().unwrap().insert(id.to_string(), n),
+            None => self.newer_held.lock().unwrap().remove(id),
+        };
+        self.offer();
+        vec![did]
+    }
+
+    /// Each one whose config.toml changed since it started (or whose table came to agent.toml or went) is
+    /// started again with it; one with a job going waits for that to finish. Looked at every 2 s, off the
+    /// runtime: each file's stamp first, and agent.toml parsed only when its own changed. What was done.
+    pub async fn settings_changed(self: &Arc<Self>) -> Vec<String> {
+        if self.settings_look.swap(true, Ordering::SeqCst) {
+            return vec![]; // the last look hasn't come back (a disk that makes it wait)
+        }
+        let seen: Vec<(String, Seen)> = {
+            let (hosts, seen) = (self.hosts.lock().unwrap(), self.seen.lock().unwrap());
+            hosts.keys().filter_map(|id| seen.get(id).map(|s| (id.clone(), s.clone()))).collect()
+        };
+        let (root, agent, busy) =
+            (self.opts.config_dir.clone(), self.opts.agent_config.clone(), self.settings_look.clone());
+        let cache = self.agent_tables.lock().unwrap().clone();
+        let task = tokio::task::spawn_blocking(move || {
+            let got = look_at_settings(&root, &agent, cache, seen);
+            busy.store(false, Ordering::SeqCst);
+            got
+        });
+        let Ok(Ok((again, touched, tables))) = tokio::time::timeout(LOOK_WAIT, task).await else { return vec![] };
+        *self.agent_tables.lock().unwrap() = Some(tables);
+        {
+            let mut seen = self.seen.lock().unwrap();
+            for (id, stamp, text) in touched {
+                if let Some(s) = seen.get_mut(&id).filter(|s| s.file == text) {
+                    s.stamp = stamp;
+                }
+            }
+        }
+        let mut done = vec![];
+        for id in again {
+            if self.jobs_going(Some(&id)) == 0 {
+                done.extend(self.restart(&id).await);
+            }
+        }
+        done
     }
 
     /// Stops every extension (the node is stopping).
@@ -786,6 +1076,7 @@ impl Extensions {
         let wants = read_json(&self.ext_state().join("requirements.json"));
         let have = self.have.lock().unwrap().clone();
         let mut out = vec![];
+        let reported = ids.clone();
         for id in ids {
             let pid = format!("extension/{id}");
             let Some(host) = hosts.get(&id) else {
@@ -803,14 +1094,22 @@ impl Extensions {
                 ));
                 continue;
             };
+            let version = host.manifest.version();
+            let name =
+                if host.manifest.extension.name.is_empty() { id.clone() } else { host.manifest.extension.name.clone() };
+            if let Some(why) = host.held() {
+                // its settings are wrong: fixing the file starts it, a restart wouldn't
+                out.push(part(&pid, "extension", &name, Some(version), "failing", &[], Some(why)));
+                continue;
+            }
+            let newer = self.newer_held.lock().unwrap().get(&id).cloned();
             let state = match host.state() {
                 "running" | "starting" => "ok",
                 "failed" => "failing",
                 "off" => "stopped",
                 _ => "unknown",
             };
-            let version = host.manifest.version();
-            let held: Vec<String> = failed
+            let mut held: Vec<String> = failed
                 .get(&id)
                 .and_then(Value::as_object)
                 .map(|m| {
@@ -822,6 +1121,9 @@ impl Extensions {
                         .collect()
                 })
                 .unwrap_or_default();
+            if let Some((v, why)) = newer.filter(|(v, _)| version::cmp(v, version) == std::cmp::Ordering::Greater) {
+                held.push(format!("{v} can't start with its settings ({why}), so {version} goes on"));
+            }
             let why = if state != "ok" {
                 host.error()
             } else if held.is_empty() {
@@ -829,8 +1131,6 @@ impl Extensions {
             } else {
                 Some(held.join("; "))
             };
-            let name =
-                if host.manifest.extension.name.is_empty() { id.clone() } else { host.manifest.extension.name.clone() };
             let mut p = part(
                 &pid,
                 "extension",
@@ -909,6 +1209,20 @@ impl Extensions {
                 q["parent"] = json!(pid);
                 out.push(q);
             }
+        }
+        // agent.toml's tables that couldn't move, for extensions that aren't here to say so themselves
+        // (an id that isn't one, one not installed)
+        for (name, why) in self.stuck.lock().unwrap().iter().filter(|(n, _)| !reported.contains(*n)) {
+            let pid = format!("extension_settings/{name}");
+            out.push(part(
+                &pid,
+                "settings",
+                &format!("agent.toml's [extension_settings.{name}]"),
+                None,
+                "failing",
+                &[],
+                Some(why.clone()),
+            ));
         }
         out
     }
@@ -1652,7 +1966,146 @@ for line in sys.stdin:
         say({"env": {"DEMO_TOKEN": "t-" + p["handle"], "PATH": "/evil"}, "account": "work"})
     elif meth == "shutdown":
         say({}); break
+    elif i is not None:
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": i, "error": {"code": -32601, "message": "no " + meth}}) + "\n")
+        sys.stdout.flush()
 "#;
+
+    /// The stand-in as `demo` at `version`, with one setting, `count`, of at most `max`.
+    fn install_demo(dir: &Path, version: &str, max: u32) {
+        let root = dir.join("ext/demo").join(version);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("extension.toml"),
+            format!(
+                "[extension]\nid = \"demo\"\nname = \"Demo\"\nversion = \"{version}\"\n\
+                 [run]\ncommand = [\"python\", \"demo.py\"]\nruntime = \"python3.12\"\n\
+                 [settings]\ntype = \"object\"\n[settings.properties.count]\ntype = \"integer\"\nmaximum = {max}\ndefault = 1\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(root.join("demo.py"), PY).unwrap();
+    }
+
+    fn demo_node(dir: &Path, py: &str) -> Arc<Extensions> {
+        std::fs::write(dir.join("agent.toml"), "extensions = [\"demo\"]\n").unwrap();
+        Extensions::new(
+            Options {
+                extensions_dir: dir.join("ext"),
+                state_dir: dir.join("state"),
+                agent_config: dir.join("agent.toml"),
+                allow_file: dir.join("allow.toml"),
+                config_dir: dir.join("config"),
+                node: "studio".into(),
+                machine: "studio".into(),
+                base_kinds: vec![],
+                python: Some(PathBuf::from(py)),
+                sdk: None,
+            },
+            Stream::with_wait(Duration::from_millis(50), Default::default()),
+            Vault::new(dir.join("k"), "studio".into(), dir.to_path_buf()),
+        )
+    }
+
+    fn python3() -> Option<&'static str> {
+        ["/usr/bin/python3", "/opt/homebrew/bin/python3"].into_iter().find(|p| Path::new(p).exists())
+    }
+
+    /// MB-383: a newest version whose schema refuses the settings leaves the older one running (health
+    /// says so), an edit the older one takes starts it again, one the newest takes moves to it, and a
+    /// restart asked for while a look is going waits its turn rather than being dropped.
+    #[tokio::test]
+    async fn a_new_version_that_refuses_the_settings_leaves_the_old_one_going() {
+        let Some(py) = python3() else { return };
+        let dir = std::env::temp_dir().join(format!("mbn-newer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        install_demo(&dir, "0.1.0", 10);
+        let x = demo_node(&dir, py);
+        let file = settings::file(&dir.join("config"), "demo");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "count = 8\n").unwrap();
+        assert_eq!(x.follow().await, ["started demo 0.1.0"]);
+        let old = x.host("demo").unwrap();
+        assert!(old.started(Duration::from_secs(10)).await, "{:?}", old.error());
+
+        // 0.2.0 takes at most 5
+        install_demo(&dir, "0.2.0", 5);
+        let done = x.follow().await;
+        assert!(done.len() == 1 && done[0].starts_with("demo 0.2.0 can't start with its settings ("), "{done:?}");
+        assert!(done[0].ends_with("count must be at most 5 (it's 8)); 0.1.0 goes on"), "{done:?}");
+        assert!(Arc::ptr_eq(&x.host("demo").unwrap(), &old) && old.state() == "running");
+        let parts = x.health_parts().await;
+        let part = parts.iter().find(|p| p["id"] == "extension/demo").unwrap();
+        assert_eq!((part["state"].as_str(), part["version"].as_str()), (Some("ok"), Some("0.1.0")), "{part}");
+        let why = part["why"].as_str().unwrap();
+        assert!(why.contains("0.2.0 can't start with its settings (") && why.ends_with("), so 0.1.0 goes on"), "{why}");
+
+        // an edit 0.1.0 takes and 0.2.0 still refuses: 0.1.0 starts again with it
+        std::fs::write(&file, "count = 9  \n").unwrap();
+        assert_eq!(x.settings_changed().await, ["started demo 0.1.0 again"]);
+        let again = x.host("demo").unwrap();
+        assert!(!Arc::ptr_eq(&again, &old) && again.root.ends_with("0.1.0"));
+        assert!(again.started(Duration::from_secs(10)).await, "{:?}", again.error());
+        assert!(x.newer_held.lock().unwrap().contains_key("demo"));
+
+        // one 0.2.0 takes: it moves to 0.2.0
+        std::fs::write(&file, "count = 2\n").unwrap();
+        assert_eq!(x.settings_changed().await, ["started demo 0.2.0 again"]);
+        let newest = x.host("demo").unwrap();
+        assert!(newest.root.ends_with("0.2.0") && x.newer_held.lock().unwrap().is_empty());
+        assert!(newest.started(Duration::from_secs(10)).await, "{:?}", newest.error());
+        assert!(x.settings_changed().await.is_empty(), "nothing changed since");
+
+        // a restart while a look is going waits for it, and then happens
+        let moving = x.moving.lock().await;
+        let y = x.clone();
+        let restart = tokio::spawn(async move { y.restart("demo").await });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!restart.is_finished());
+        drop(moving);
+        assert_eq!(restart.await.unwrap(), ["started demo 0.2.0 again"]);
+        x.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// MB-383's 2 s look: nothing read when nothing's stamp changed, a file only touched gives its new
+    /// stamp without a restart, an edit or a table coming to agent.toml does, and agent.toml is parsed only
+    /// when its own stamp changed.
+    #[test]
+    fn the_2s_look_reads_only_what_changed() {
+        let dir = std::env::temp_dir().join(format!("mbn-setlook-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (root, agent) = (dir.join("config"), dir.join("agent.toml"));
+        let file = settings::file(&root, "demo");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&agent, "x = 1\n").unwrap();
+        std::fs::write(&file, "count = 1\n").unwrap();
+        let was = Seen { file: Some("count = 1\n".into()), stamp: settings::stamp(&file), left_behind: false };
+        let seen = || vec![("demo".to_string(), was.clone())];
+        let (again, touched, cache) = look_at_settings(&root, &agent, None, seen());
+        assert!(again.is_empty() && touched.is_empty() && cache.1.is_empty());
+        // touched: its new stamp, not a restart
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(&file, "count = 1\n").unwrap();
+        let (again, touched, _) = look_at_settings(&root, &agent, Some(cache.clone()), seen());
+        assert!(again.is_empty(), "{again:?}");
+        assert_eq!(touched, [("demo".to_string(), settings::stamp(&file), Some("count = 1\n".to_string()))]);
+        // edited: a restart
+        std::fs::write(&file, "count = 2\n").unwrap();
+        assert_eq!(look_at_settings(&root, &agent, Some(cache.clone()), seen()).0, ["demo"]);
+        // agent.toml's stamp unchanged: what was parsed last time is trusted, not parsed again
+        let stale = (cache.0, BTreeSet::from(["demo".to_string()]));
+        std::fs::write(&file, "count = 1\n").unwrap();
+        let was = Seen { stamp: settings::stamp(&file), ..was.clone() };
+        let (again, _, kept) = look_at_settings(&root, &agent, Some(stale.clone()), vec![("demo".into(), was.clone())]);
+        assert_eq!((again, kept), (vec!["demo".to_string()], stale));
+        // a table coming to agent.toml is seen
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(&agent, "x = 1\n[extension_settings.demo]\ncount = 3\n").unwrap();
+        let (again, _, fresh) = look_at_settings(&root, &agent, Some(cache), vec![("demo".into(), was)]);
+        assert_eq!((again, fresh.1), (vec!["demo".to_string()], BTreeSet::from(["demo".to_string()])));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[tokio::test]
     async fn a_run_gets_only_the_env_its_manifest_names() {
@@ -1680,6 +2133,7 @@ for line in sys.stdin:
                 state_dir: dir.join("state"),
                 agent_config: dir.join("agent.toml"),
                 allow_file: dir.join("allow.toml"),
+                config_dir: dir.join("config"),
                 node: "studio".into(),
                 machine: "studio".into(),
                 base_kinds: vec![],
@@ -1762,6 +2216,7 @@ for line in sys.stdin:
                 state_dir: dir.join("state"),
                 agent_config: dir.join("agent.toml"),
                 allow_file: dir.join("allow.toml"),
+                config_dir: dir.join("config"),
                 node: "studio".into(),
                 machine: "studio".into(),
                 base_kinds: vec![],

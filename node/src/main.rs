@@ -824,6 +824,7 @@ async fn run(a: RunArgs) -> Result<()> {
                 state_dir: extensions::default_state_dir(),
                 agent_config: agent_config.clone(),
                 allow_file: allow_file.clone(),
+                config_dir: extensions::settings::default_root(),
                 node: cfg.name.clone(),
                 machine: machine_name.clone(),
                 base_kinds: base_kinds.clone(),

@@ -256,6 +256,25 @@ fn serve_package(core: &Core, id: &str, name: &str, version: &str, extra: &str) 
     );
 }
 
+/// Added, an extension with settings has its file at once (MB-383): every key commented out at its default.
+#[test]
+fn add_writes_its_settings_file() {
+    let core = Core::start();
+    let m = Machine::new("addcfg", &core, false);
+    core.set("GET /v1/extensions", answer(200, json!([{"id": "demo", "version": "0.2.0"}])));
+    serve_package(
+        &core,
+        "demo",
+        "Demo",
+        "0.2.0",
+        "[settings]\ntype = \"object\"\n[settings.properties.count]\ntype = \"integer\"\ndefault = 3\n",
+    );
+    let out = m.ok(&["add", "demo"]);
+    assert!(out.contains("\nits settings: ~/.config/pointman/extensions/demo/config.toml\n"), "{out}");
+    let text = std::fs::read_to_string(m.dir.join("home/.config/pointman/extensions/demo/config.toml")).unwrap();
+    assert!(text.contains("# extension demo 0.2.0 ") && text.contains("\n# count = 3\n"), "{text}");
+}
+
 #[test]
 fn add_list_and_upgrade_from_cores_package() {
     let core = Core::start();

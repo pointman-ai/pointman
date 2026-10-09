@@ -132,6 +132,8 @@ struct Inner {
     runs: HashMap<String, mpsc::UnboundedSender<RunMsg>>,
     panes: HashMap<String, mpsc::Sender<PaneNote>>,
     pid: Option<u32>,
+    /// why it's kept from starting (its config.toml is wrong, MB-383)
+    held: Option<String>,
 }
 
 /// How the process is started: what `initialize` says, and where Python extensions find Python.
@@ -139,7 +141,10 @@ struct Inner {
 pub struct Launch {
     pub node: String,
     pub machine: String,
+    /// what its config.toml sets (settings.rs, MB-383)
     pub settings: Value,
+    /// its own folder for settings, config.toml in it (`~/.config/pointman/extensions/<id>`)
+    pub config_dir: PathBuf,
     /// folders it may read and write beyond its own (the dailies folder, agents' folders)
     pub roots: Vec<PathBuf>,
     pub env: Vec<(String, String)>,
@@ -193,6 +198,7 @@ impl Host {
                 runs: HashMap::new(),
                 panes: HashMap::new(),
                 pid: None,
+                held: None,
             }),
             ids: AtomicU64::new(1),
             ready: watch::channel(false).0,
@@ -207,6 +213,20 @@ impl Host {
 
     pub fn error(&self) -> Option<String> {
         self.inner.lock().unwrap().error.clone()
+    }
+
+    /// Kept from starting, for `why` (its settings are wrong): it reports `failed` with that, and
+    /// [`Host::start`] isn't called.
+    pub fn hold(&self, why: String) {
+        let mut i = self.inner.lock().unwrap();
+        i.state = "failed";
+        i.error = Some(why.clone());
+        i.held = Some(why);
+    }
+
+    /// Why it's kept from starting, if it is.
+    pub fn held(&self) -> Option<String> {
+        self.inner.lock().unwrap().held.clone()
     }
 
     /// Whether its latest status (event `<id>.status`) says `field` is true: a command's `ready_when`.
@@ -384,7 +404,7 @@ impl Host {
         let init = json!({
             "protocol": PROTOCOL, "node": self.launch.node, "machine": self.launch.machine,
             "settings": self.launch.settings, "work_dir": self.work_dir, "state_dir": self.state_dir,
-            "roots": self.launch.roots,
+            "config_dir": self.launch.config_dir, "roots": self.launch.roots,
         });
         let info = match self.request("initialize", init, Duration::from_secs(20)).await {
             Ok(info) => info,

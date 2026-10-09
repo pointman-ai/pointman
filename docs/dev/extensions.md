@@ -110,7 +110,7 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | | `runtime` | yes | `python3.12` etc. (the node makes a uv environment from the package's lockfile, so extensions never share dependencies) or `binary`, whose `command` is `["bin/<id>", …]`: see [Compiled extensions](#compiled-extensions) |
 | `detect` | per platform | no | Paths whose presence means the machine could use it. Only for suggestions; never installs anything |
 | `permissions` | `drives_apps`, `network`, `gpu`, `secrets`, `folders` | no | Shown when someone adds it. `secrets` are vault names, or every name under a prefix (`rota.*`: rota.work, rota.spare). The node opens only those for this extension, with the machine's key, from the seal core keeps for that machine (`GET /v1/node/vault/{name}`), and lists only those (`secret.list`) |
-| `settings` | | no | A JSON Schema object. Per machine; the apps draw the form; changes reach the running extension. Nothing secret is ever a setting's value: a setting names a vault secret (one of `permissions.secrets`), and the extension asks the node for it with `secret.get` |
+| `settings` | | no | A JSON Schema object. Per machine, in a folder of the extension's own: `~/.config/pointman/extensions/<id>/config.toml` ([config.md](config.md#extension-settings-a-folder-each), MB-383), which the node writes with every key (commented out at its default, with its title and description) and checks against this schema when the extension starts. A value it refuses or an unknown key keeps the extension stopped, and node health says which key and why; an edit starts it again. On the command line: `pointman config set node.extensions.<id>.<key> <value>`. Nothing secret is ever a setting's value: a setting names a vault secret (one of `permissions.secrets`), and the extension asks the node for it with `secret.get` |
 | `commands[]` | `kind` | yes | `<id>.<verb>`. What core's request log and the stream's `command` carry |
 | | `title` | yes | What the apps show on the job |
 | | `params` | yes | JSON Schema for the parameters |
@@ -205,10 +205,10 @@ and the extension's process.
 
 | Method | Direction | Params | Answer |
 |---|---|---|---|
-| `initialize` | node → ext | `protocol`, `node`, `machine`, `settings`, `work_dir`, `state_dir`, `roots` (the folders it may use) | `{protocol, id, version}` |
+| `initialize` | node → ext | `protocol`, `node`, `machine`, `settings` (what its config.toml sets), `work_dir`, `state_dir`, `config_dir` (its settings folder, `~/.config/pointman/extensions/<id>`: config.toml, and any files of its own beside it), `roots` (the folders it may use) | `{protocol, id, version}` |
 | `command.start` | node → ext | `id`, `kind`, `params`, `work` (its folder), `checkpoint` (when resuming) | `{accepted: true}`, at once; the same `id` again is the same command |
 | `command.cancel` | node → ext | `id` | `{}` |
-| `settings.changed` | node → ext | `settings` | `{}` |
+| `settings.changed` | node → ext | `settings` | `{}`. The node doesn't send it since MB-383: a change to config.toml starts the extension again, with the new settings in `initialize`. The stand-in node's `change_settings` still does, for an extension's own `@ext.on_settings` |
 | `secret.get` | ext → node | `name` (one `permissions.secrets` names or covers) | `{value}`, opened with the machine's key; any other name is refused before core is asked |
 | `secret.list` | ext → node | `prefix` | `{names}`: the vault items this machine holds a seal for, under the prefix, that `permissions.secrets` covers. Rota finds its accounts (`rota.*`) this way |
 | `shutdown` | node → ext | | `{}`, then it exits |
@@ -315,7 +315,8 @@ with StandInNode(".", settings={"greeting": "Hi"}, secrets={"hello.key": "k"}) a
 ```
 
 It starts the extension as a node does (its `[run]` command, from its folder, `pointman_extension` on
-the path), says hello with the settings, and answers `secret.get` and `secret.list` from the fakes
+the path), says hello with the settings and a settings folder (`config_dir=`, else one in a temporary
+folder; the extension has it as `ext.config_dir`), and answers `secret.get` and `secret.list` from the fakes
 it's given, within the manifest's `permissions.secrets` as the node does. A failed command raises
 `ExtensionFailed` with `retry`. It doesn't restart a crashed extension, keep checkpoint files or
 check params against the manifest's schemas: check the manifest itself with
@@ -702,8 +703,12 @@ node's side is [`node/src/health`](../../node/src/health).
   - `client/claude`, `client/codex`, `client/gemini`: the version (an npm package's from its
     package.json), the newest from wherever it was installed from (Homebrew, npm), and whether it's
     signed in (`claude auth status`, `codex login status`; Gemini can't say).
-  - `extension/<id>`: running, failing or stopped, and one that's turned on but missing. Under it,
-    whatever the extension answers to `health.check`. An `mcp` extension (Spacesheep) answers with
+  - `extension/<id>`: running, failing or stopped, and one that's turned on but missing. One kept stopped
+    by its settings (MB-383) is failing, with nothing to fix from the apps, and its `why` names the file,
+    each key and what's wrong (`~/.config/pointman/extensions/dailies/config.toml: stable_seconds must be
+    at least 0 (it's -1)`), or the table in agent.toml. A table there that couldn't move to its file
+    says why on its extension's part, or on `extension_settings/<name>` of its own when no extension here
+    has that name. Under it, whatever the extension answers to `health.check`. An `mcp` extension (Spacesheep) answers with
     each person whose sign-in this machine has used: connecting refreshes a token, and one that can't
     be refreshed any more needs that person to sign in again.
   - `mcp/<name>` and `mcp/<name>@<folder>`: the MCP servers in Claude Code's config that the node's
@@ -798,7 +803,7 @@ Everything is built and core is deployed. These steps need James, or a restart h
    **Install on GitHub** on the page you land on, and pick the repos. Then
    `POST /v1/workspaces/ws_1/github/follows {"repo": "jamescalam/message-board", "channel": <#board-eng>}`.
 6. **Open Design** (on for the Mac since 4 October): `extensions = ["opendesign"]` in its
-   `agent.toml`, with `[extension_settings.opendesign]` `path` and `node` ([below](#open-design)).
+   `agent.toml`, and its `path` and `node` in its config.toml ([below](#open-design)).
 
 ## Claude Design (dropped)
 
@@ -843,18 +848,18 @@ it ([1985]). [`extensions/opendesign`](../../extensions/opendesign) runs it as a
 - **Not the board's sessions:** its runs work in folders under the node's extensions folder, and
   the Python node leaves sessions there out of what it tells the board, so they don't become
   members (loupe's trial runs did, as @mb-pulse-ad and the like).
-- **Settings,** per machine, in `agent.toml` (the node passes each extension its own table):
+- **Settings,** per machine, in `~/.config/pointman/extensions/opendesign/config.toml` (MB-383; until
+  then agent.toml's `[extension_settings.opendesign]`, which the node moved there once):
 
   ```toml
-  extensions = ["opendesign"]
-
-  [extension_settings.opendesign]
   path = "~/Documents/message-board-loupe-tools/open-design"   # a built checkout
   node = "~/Documents/message-board-loupe-tools/node-v24.21.0-darwin-arm64/bin/node"
   ```
 
-  `plugin` (`od-default`), `still` and `still_width` are the rest. To add it from the apps instead,
-  the machine's `node-allow.toml` lists `opendesign` in `extensions`.
+  or `pointman config set node.extensions.opendesign.path <folder>`. `plugin` (`od-default`), `still` and
+  `still_width` are the rest, each in the file with its default. agent.toml's `extensions =
+  ["opendesign"]` turns it on; to add it from the apps instead, the machine's `node-allow.toml` lists
+  `opendesign` in `extensions`.
 - **Tests** run it against a stand-in for Open Design's daemon and for Claude Code
   (`tests/fake_opendesign`): a design from a brief, a revision, the node's permission mode,
   failing, cancelling, the daemon stopping with the extension, and the node publishing the page

@@ -27,6 +27,10 @@ pub struct Manifest {
     pub mcp: Option<toml::Value>,
     #[serde(default)]
     pub behavior: Option<toml::Value>,
+    /// A JSON Schema object: its properties are the keys of `<config>/extensions/<id>/config.toml`
+    /// (settings.rs, MB-383)
+    #[serde(default)]
+    pub settings: Option<toml::Value>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -145,6 +149,15 @@ impl Manifest {
     /// sessions (`[mcp]`, Spacesheep) runs too, and sessions reach it through the node (mcp.rs).
     pub fn runs_here(&self) -> bool {
         self.run.is_some() && self.behavior.is_none()
+    }
+
+    /// `[settings]` as JSON Schema; none is an object with no properties.
+    pub fn settings_schema(&self) -> Value {
+        self.settings
+            .as_ref()
+            .and_then(|s| serde_json::to_value(s).ok())
+            .filter(Value::is_object)
+            .unwrap_or_else(|| serde_json::json!({"type": "object", "properties": {}}))
     }
 
     pub fn command(&self, kind: &str) -> Option<&Command> {

@@ -353,8 +353,25 @@ and leave a file with unsent changes as it is. The Rust node does the same by it
 when it connects and when core's `{"t": "config"}` frame says the settings changed (`GET /v1/node/config`,
 the person who approved the machine), and sends what you save in it (looked at every 2 s).
 
-Your token ("Your token"): `--token`, `$POINTMAN_TOKEN`, else agent.toml's `projects_token`. Node settings
-(`node.*`, each machine's `node.toml`) come with MB-368.
+Your token ("Your token"): `--token`, `$POINTMAN_TOKEN`, else agent.toml's `projects_token`.
+
+**This machine's extensions** (MB-383, [config.md](config.md#extension-settings-a-folder-each)):
+`node.extensions.<id>.<key>` are an installed extension's settings, in
+`~/.config/pointman/extensions/<id>/config.toml`. They stay on the machine: the CLI reads and writes the file
+without core, checks each key and value against the extension's manifest `[settings]`, and the node starts
+the extension again within 2 s of the file changing.
+
+- `pointman config show node.extensions.<id>` lists its keys and values (`(default)`, or `(not set)` for one
+  with no default); `show node.extensions` lists every extension installed here, and `show` lists them
+  after your app settings. `show --defaults` adds each installed extension's keys after core's.
+- `get node.extensions.<id>.<key>` prints its value, or its default.
+- `set node.extensions.<id>.<key> <value>` takes the value as the key's type (`30`, `2.5`, `on`, `["a", "b"]`)
+  and checks it against the schema (enum, minimum, maximum…) before writing the file again with every key.
+  `unset` puts it back to its default.
+- `edit node.extensions.<id>` opens the file in `$VISUAL` or `$EDITOR` and checks it when you close it: a
+  mistake says which key and what's wrong, and the extension stays stopped until it's fixed.
+
+The rest of `node.*` (each machine's `node.toml`) comes with MB-368.
 
 ### `pointman secrets add|list|remove|allow|disallow`
 

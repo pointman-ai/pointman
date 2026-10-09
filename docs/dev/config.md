@@ -5,8 +5,9 @@ James, thread 4841 ([5609], [5610], picked [5626]); epic MB-364.
 One hierarchy of dotted keys, in a file per scope under `~/.config/pointman/`:
 
 ```
-node.toml      each machine's: node.extensions.<id>.…, node.terminal.default, the allowlist (MB-368)
-app.toml       yours: app.panes.terminal.on_exit, app.panes.agents, app.panes.blocked, … (kept in core, MB-365)
+node.toml                     each machine's: node.terminal.default, the allowlist (MB-368)
+extensions/<id>/config.toml   each machine's, one per extension: node.extensions.<id>.… (MB-383)
+app.toml                      yours: app.panes.terminal.on_exit, app.panes.agents, app.panes.blocked, … (kept in core, MB-365)
 ```
 
 Like Ghostty's, every key is documented with its default (`pointman config show --defaults`), set one with
@@ -42,3 +43,97 @@ There are no other routes for these: the panes switch that was `/v1/me/panes` is
 rows moved here once (James, [5634]: a full switch, no old routes).
 
 A new key is a line in `person_config.KEYS` (server/person_config.py), with its doc.
+
+## Extension settings: a folder each
+
+James, thread 5827 ([6198]). Each extension's settings are a file of their own, in a folder of their own:
+
+```
+~/.config/pointman/extensions/<id>/config.toml     ($XDG_CONFIG_HOME/pointman/… when that's set)
+```
+
+- **The keys** are the properties of the extension's manifest `[settings]` (its JSON Schema), with no prefix
+  in the file. On the command line they're `node.extensions.<id>.<key>`: `pointman config set
+  node.extensions.dailies.stable_seconds 30` edits this machine's file, as `app.*` keys edit core's.
+- **Every key is in the file.** The node writes it when the extension is added or first starts here: each
+  setting commented out with its default and description (as app.toml), the ones you set as values.
+- **Checked when the extension starts**, against the manifest's schema (type, enum, minimum, maximum). A bad
+  file keeps the extension from starting, and node health names the key and what's wrong. An unknown key is
+  an error, not ignored.
+- **An edit restarts the extension**: the node looks every 2 s.
+- **The folder is the extension's.** `initialize` passes `config_dir`, so an extension can keep its own files
+  there next to config.toml.
+- **agent.toml's `[extension_settings.<id>]` moves once.** On the node's first start after the change, each
+  table goes to its extension's config.toml and leaves agent.toml (backup `agent.toml.bak-extconf-<date>`).
+  A table found there afterwards is an error, not read.
+
+How it's built (MB-383, [`node/src/extensions/settings.rs`](../../node/src/extensions/settings.rs)):
+
+- **The file** looks like app.toml: a few lines on what it is, then each key with its title and description,
+  `# (what it takes · default …)`, and the line itself, commented out unless it's set. Keys are sorted.
+  A line `# extension <id> <version>` says which version it was written for: a new version writes it again
+  (its new keys added, what was set kept), so every key stays in it. A value the manifest has no key for
+  stays too, under a line saying the extension won't start until it's gone.
+- **Written** by `pointman add`, and by the node when it first starts the extension here (or when the file
+  was deleted: that's every key back to its default).
+- **Checked** for each key's `type`, `enum`, `const`, `minimum`/`maximum` (and the exclusive ones),
+  `minLength`/`maxLength`/`pattern`, `minItems`/`maxItems`, a list's `items`, and a table's own
+  properties. An extension kept stopped reports `failed` with the reason (the apps show it under the
+  machine), and its node health part is failing with nothing to fix from there: fixing the file starts it.
+  A new version whose schema refuses what's set doesn't stop the one running: that goes on, and health
+  says why the new one didn't start, as for one that failed to; the next edit tries the new one again.
+- **Values on one line:** a string with a newline in it is written as a basic string with `\n`, so a
+  commented-out default stays one comment.
+- **Started again** when its config.toml changes, or a table for it comes to agent.toml or goes, within 2 s.
+  The node looks off its async runtime, at each file's size and time first, reading a file only when those
+  changed and parsing agent.toml only when its own did. It compares the text it started the extension
+  with (a save just after it read the file is seen). One with a job going waits for the job to finish; a
+  restart waits its turn behind a look at the extensions that's going, and the old process has stopped
+  before the new one starts.
+- **The move** runs when the node starts its extensions, and again every 10 s (off the runtime) while a
+  table couldn't move, until it's done:
+  - Each table that can move goes to its file, over what that file set. `settings-moved.json`, in the
+    node's extensions state, keeps the table as it moved, so a later run never writes that file again
+    (what `pointman config set` changed since stays).
+  - Only the tables' own lines leave agent.toml: a table's header through its last value, comments among
+    them included. Comments above and below a table, and every other byte, stay as they were, and the
+    result is checked to parse as the same file less those tables before it's written.
+  - agent.toml is kept as `agent.toml.bak-extconf-<date>` before it's first changed, once, and only when
+    it can be written. A read-only one (Nix's, or a symlink to one) is never copied: the tables' settings are in
+    their files, the tables stay, and each of those extensions stays stopped, health saying to take the table
+    out where agent.toml is made.
+  - A table that can't move stays where it is, and the rest go: an id that isn't one (`open-design`), a
+    value that isn't a table, a config.toml that isn't TOML. Health says why, and that agent.toml's table is
+    still the only copy: on the extension's own part, or on a part of its own (`extension_settings/<name>`).
+  - Done once nothing's stuck. A table found there afterwards isn't read: the extension stays stopped until
+    it's gone, health saying to put what it sets in the file first.
+- **The command line**, with no core:
+
+  | Command | What it does |
+  |---|---|
+  | `pointman config show node.extensions.<id>` | each key and its value, `(default)` or `(not set)` for the rest; `node.extensions` for every extension installed here |
+  | `pointman config get node.extensions.<id>.<key>` | its value, or its default |
+  | `pointman config set node.extensions.<id>.<key> <value>` | checked against the schema (`30`, `true`, `["a", "b"]`), then the file written again with every key |
+  | `pointman config unset node.extensions.<id>.<key>` | back to its default |
+  | `pointman config edit node.extensions.<id>` | the file in `$VISUAL`/`$EDITOR`, checked when it's closed |
+
+  `pointman config show` lists them after your app settings, and `show --defaults` lists every installed
+  extension's keys after core's. The rest of `node.*` waits for node.toml (MB-368).
+- **The extension** gets `config_dir` in `initialize` (the Python SDK's `ext.config_dir`), and may keep
+  files of its own there.
+
+## Settings docs come from the code
+
+Every option has one source in the code, with its type, default and doc, and the Settings page
+(https://spacesheep.dev/@james/pointman-settings) is built from those on every push to main with the rest of
+these docs. A test fails when the code reads an option its source doesn't list.
+
+| Scope | Its source |
+|---|---|
+| `app.*` (yours, in core) | `person_config.KEYS` |
+| `node.extensions.<id>.*` | each extension's manifest `[settings]` |
+| Themes | [themes.md](themes.md)'s format and `themes/*.toml` |
+| Core's environment | `SETTINGS` in `src/messageboard/server/settings.py` |
+| A node's files, environment and flags | `node/settings.toml` (the node embeds it) |
+| The apps' own settings (each device) | `ios/settings.toml` |
+| Workspace and project files | the projects module's models |

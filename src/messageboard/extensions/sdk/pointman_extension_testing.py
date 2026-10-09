@@ -359,10 +359,13 @@ class StandInNode:
     def __init__(self, root: str | Path = ".", *, settings: dict | None = None,
                  secrets: dict[str, str] | None = None, methods: dict[str, Callable[[dict], Any]] | None = None,
                  state_dir: str | Path | None = None, roots: list[str | Path] | None = None,
-                 env: dict[str, str] | None = None, node: str = "stand-in", machine: str = "test-machine"):
+                 env: dict[str, str] | None = None, node: str = "stand-in", machine: str = "test-machine",
+                 config_dir: str | Path | None = None):
         """root: the extension's folder (its extension.toml). secrets: the vault as the extension may see
         it, by name; secret.get and secret.list only reach the names its permissions cover. methods:
-        anything more it may ask the node (an mcp extension's `oauth.load`), answered by these."""
+        anything more it may ask the node (an mcp extension's `oauth.load`), answered by these.
+        config_dir: its settings folder (a node's `~/.config/pointman/extensions/<id>`); one in the
+        state folder's parent when not given."""
         self.root = Path(root).resolve()
         self.manifest = tomllib.loads((self.root / "extension.toml").read_text(encoding="utf-8"))
         self.id = self.manifest["extension"]["id"]
@@ -374,6 +377,7 @@ class StandInNode:
         self._tmp = None if state_dir else tempfile.TemporaryDirectory(prefix=f"{self.id}-")
         self.state_dir = Path(state_dir or self._tmp.name) / "extensions" / self.id
         self.work_dir = self.state_dir / "work"
+        self.config_dir = Path(config_dir) if config_dir else self.state_dir.parent.parent / "config" / self.id
         self.roots = [str(Path(r).expanduser().resolve()) for r in (roots or [])]
         self.extra_env = env or {}
         self.node, self.machine = node, machine
@@ -407,13 +411,15 @@ class StandInNode:
         env["PYTHONPATH"] = os.pathsep.join([str(self.root), str(SDK)])
         env.update(self.extra_env)
         self.work_dir.mkdir(parents=True, exist_ok=True)
+        self.config_dir.mkdir(parents=True, exist_ok=True)
         self._proc = subprocess.Popen(argv, cwd=self.root, env=env, stdin=subprocess.PIPE,
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         threading.Thread(target=self._read, daemon=True).start()
         threading.Thread(target=self._read_stderr, daemon=True).start()
         self.info = self._request("initialize", {
             "protocol": PROTOCOL, "node": self.node, "machine": self.machine, "settings": self.settings,
-            "work_dir": str(self.work_dir), "state_dir": str(self.state_dir), "roots": self.roots}, timeout)
+            "work_dir": str(self.work_dir), "state_dir": str(self.state_dir), "config_dir": str(self.config_dir),
+            "roots": self.roots}, timeout)
         if self.info.get("protocol") != PROTOCOL:
             raise ExtensionFailed(f"{self.id} speaks protocol {self.info.get('protocol')}, nodes {PROTOCOL}")
         return self.info
