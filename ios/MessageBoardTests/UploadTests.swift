@@ -119,6 +119,38 @@ final class WireTests: XCTestCase {
         XCTAssertTrue(Wire.deadConnection(URLError(.networkConnectionLost)))
         XCTAssertFalse(Wire.deadConnection(URLError(.notConnectedToInternet)), "offline: a new connection won't help")
         XCTAssertFalse(Wire.deadConnection(URLError(.cancelled)))
-        XCTAssertEqual(BoardV1.longPoll.timeout, BoardV1.maxWait + 5)
+        XCTAssertEqual(BoardV1.longPollWait, BoardV1.maxWait + 5)
+    }
+
+    /// Answers after a second: a long poll core held until something happened.
+    final class Held: URLProtocol, @unchecked Sendable {
+        override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "held.test" }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func startLoading() {
+            DispatchQueue.global().asyncAfter(deadline: .now() + 1) { [self] in
+                let answer = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/2", headerFields: nil)!
+                client?.urlProtocol(self, didReceive: answer, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: Data("held".utf8))
+                client?.urlProtocolDidFinishLoading(self)
+            }
+        }
+        override func stopLoading() {}
+    }
+
+    /// Long polls share the app's Wire (and so its connection, which they keep busy) with a wait of
+    /// their own: a read's half second of silence doesn't cut them off or retire the session.
+    func testALongPollOnTheSharedWireWaitsItsOwnTime() async throws {
+        let wire = Wire(timeout: 1, reads: 0.5) { $0.protocolClasses = [Held.self] }
+        let first = wire.session
+        let req = URLRequest(url: URL(string: "https://held.test/events")!)
+        let (data, _) = try await wire.data(for: req, wait: 3)
+        XCTAssertEqual(String(data: data, encoding: .utf8), "held")
+        XCTAssertTrue(wire.session === first, "nothing died: the same session, the same connection")
+        do {
+            _ = try await wire.data(for: req)
+            XCTFail("an ordinary read gives up after half a second")
+        } catch {
+            XCTAssertTrue(Wire.deadConnection(error))
+        }
     }
 }

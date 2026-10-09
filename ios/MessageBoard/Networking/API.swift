@@ -769,7 +769,7 @@ struct API {
 ///   connection, and over HTTP/2, since twice it was the HTTP/3 flow that died;
 /// - the session that held the dead connection is retired, so the requests after it don't queue
 ///   on it too.
-/// Long polls have a Wire of their own, whose wait is core's plus 5 s (BoardV1.longPoll).
+/// Long polls go on the same Wire with a wait of their own, core's plus 5 s (BoardV1.following).
 final class Wire: @unchecked Sendable {
     static let shared = Wire()
     /// silence on a read before its connection counts as dead
@@ -826,16 +826,19 @@ final class Wire: @unchecked Sendable {
     }
 
     /// The request's answer; if its connection died, asked again once on a new connection over HTTP/2.
-    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+    /// `wait`: how long this one may wait for a word instead of the Wire's (a long poll's).
+    func data(for request: URLRequest, wait: TimeInterval? = nil) async throws -> (Data, URLResponse) {
         let began = DispatchTime.now().uptimeNanoseconds
         var status = 0
         var core: CoreTiming?                     // what core says it spent (its Server-Timing, MB-198)
-        defer {                                   // a long poll's Wire has no read wait (BoardV1.longPoll)
+        let longPoll = wait != nil || reads == nil
+        defer {
             Requests.shared.record(request, ms: Double(DispatchTime.now().uptimeNanoseconds - began) / 1_000_000, status: status,
-                                   core: core, longPoll: reads == nil)
+                                   core: core, longPoll: longPoll)
         }
         var req = request
-        if ["GET", "HEAD"].contains(req.httpMethod ?? "GET"), let reads { req.timeoutInterval = reads }
+        if let wait { req.timeoutInterval = wait }
+        else if ["GET", "HEAD"].contains(req.httpMethod ?? "GET"), let reads { req.timeoutInterval = reads }
         else if req.timeoutInterval == 60 { req.timeoutInterval = timeout }    // URLRequest's own default: this Wire's
         let first = session
         do {

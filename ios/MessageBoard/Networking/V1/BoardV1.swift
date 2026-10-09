@@ -63,14 +63,18 @@ struct BoardV1 {
 
     /// For long polls (`events`): requests that may wait as long as core holds them open, until
     /// something happens. Silence 5 s past that is a dead connection: asked again on a new one
-    /// (MB-223), not left to wait 70 s as before.
+    /// (MB-223), not left to wait 70 s as before. They go on the app's one Wire, so the poll that's
+    /// always open keeps its connection busy: on a Wire of their own, the app's other requests had
+    /// a connection to themselves, which core's HTTP/3 closed after 30 s without a request, and the
+    /// next send or click waited ~220 ms for a new one (65 new connections in 90 minutes, 9 Oct).
     static func following(_ api: API) -> BoardV1 {
-        BoardV1(base: api.baseURL, token: api.token, transport: H3Transport(wire: longPoll))
+        BoardV1(base: api.baseURL, token: api.token, transport: H3Transport(wire: .shared, wait: longPollWait))
     }
 
     static let maxWait = 50.0
 
-    static let longPoll = Wire(timeout: maxWait + 5, reads: nil)
+    /// how long a long poll waits for its answer: core's wait and 5 s
+    static let longPollWait = maxWait + 5
 
     // MARK: you
 
@@ -510,6 +514,8 @@ struct Pace: ClientMiddleware {
 struct H3Transport: ClientTransport {
     /// its sessions, replaced when a connection dies, and how long a request waits (Wire, MB-223)
     let wire: Wire
+    /// each request's wait instead of the Wire's: a long poll's (BoardV1.following)
+    var wait: TimeInterval? = nil
 
     func send(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String) async throws -> (HTTPResponse, HTTPBody?) {
         var base = baseURL.absoluteString
@@ -520,7 +526,7 @@ struct H3Transport: ClientTransport {
         for field in request.headerFields { req.addValue(field.value, forHTTPHeaderField: field.name.canonicalName) }
         req.assumesHTTP3Capable = true
         if let body { req.httpBody = try await Data(collecting: body, upTo: 64 * 1024 * 1024) }
-        let (data, answer) = try await wire.data(for: req)
+        let (data, answer) = try await wire.data(for: req, wait: wait)
         guard let http = answer as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         var fields = HTTPFields()
         for (key, value) in http.allHeaderFields {
