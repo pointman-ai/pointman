@@ -963,6 +963,9 @@ class MachineKeyOut(BaseModel):
     approved_at: str | None = None
     approved_by: str | None = None
     key: str | None = Field(None, description="the approved public key (base64), to seal to; null until approved")
+    devices: list[str] = Field(default_factory=list, examples=[["1A2B-3C4D-5E6F-7A8B"]],
+                               description="the devices its node has pinned, by fingerprint, as it last said: where "
+                                           "each of your devices is trusted (empty when it pins none, or doesn't say)")
 
 
 class MachineDecision(BaseModel):
@@ -1577,6 +1580,12 @@ class Signed(BaseModel):
                                                       "machine, ts (unix seconds) and nonce (32 hex)")
     signature: str = Field(max_length=200, description='ECDSA P-256 over SHA-256 of "pointman-sig-v1\\n" + payload, '
                                                        "base64 of the raw r‖s (64 bytes)")
+
+
+class DeviceApproval(BaseModel):
+    signed: Signed = Field(description='op "device.allow" (or "device.remove"), with ws, machine and device: the '
+                                       "fingerprint of the device to trust (or stop trusting) there, signed by one "
+                                       "of your devices that machine trusts")
 
 
 class QuestionAnswer(BaseModel):

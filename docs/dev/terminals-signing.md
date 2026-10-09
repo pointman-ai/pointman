@@ -118,7 +118,9 @@ signed one. A key core swapped in fails that check.
    is the job, followed as any job is.
 2. **Core** (D2): only a paired app's token, as for terminals (B2), and only for the signer's own person.
    It queues a `device.allow` or `device.remove` job to that machine's node with `signed` unchanged, and
-   audits it. Core never reads more than the routing fields.
+   audits it. Core never reads more than the routing fields. The answer is 202 with the job; 409 while the
+   machine's node isn't on the stream taking that kind, since a signature is good for only 60 s
+   (terminals.md has every answer).
 3. **Node** (D1): takes the kinds `device.allow` and `device.remove`. It checks the envelope as §4 does
    (pinned signer, signature, machine, workspace, `ts`, nonce). For an allow, it fetches the key by
    fingerprint, checks it, and pins it with `added_by` set to the signer's fingerprint. For a remove,

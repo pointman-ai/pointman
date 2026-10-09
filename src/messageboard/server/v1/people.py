@@ -9,7 +9,7 @@ import time
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from .. import audit, avatars, board, db as core_db, node_binding, pairing, sessions, vault
+from .. import audit, avatars, board, db as core_db, devices, node_binding, pairing, sessions, vault
 from .common import FAILED_AUTH, ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, person, workspace
 from .models import (ApiCallOut, AppOut, AuditOut, MachineDecision, MachineKeyOut, MeChanges, MeOut, MemberOut, NodeOut,
                      MemberChanges, NewPairing, NodePublishingOut, Page, ResidentSessionOut, Pair, Paired, PairingOut, ProgressOut, SessionOut, StatusCountsOut, StatusOut, PublishingFailureOut, PublishingJobOut,
@@ -383,10 +383,11 @@ def publishing_out(info: dict) -> NodePublishingOut | None:
 # ---------------------------------------------------------------- machines' keys (the vault)
 
 
-def key_out(k: dict) -> MachineKeyOut:
+def key_out(k: dict, pinned: list[str] | None = None) -> MachineKeyOut:
     return MachineKeyOut(machine=k["machine"], status=k["status"], fingerprint=k["fingerprint"],
                          approved_fingerprint=k["approved_fingerprint"], sent_at=iso(k["sent_at"]),
-                         approved_at=iso(k["approved_at"]), approved_by=k["approved_by"], key=k.get("key"))
+                         approved_at=iso(k["approved_at"]), approved_by=k["approved_by"], key=k.get("key"),
+                         devices=pinned or [])
 
 
 def owner_or_admin(w: Workspace, p) -> None:
@@ -397,8 +398,11 @@ def owner_or_admin(w: Workspace, p) -> None:
 
 @router.get("/workspaces/{ws}/machines", response_model=list[MachineKeyOut], tags=["nodes"])
 def list_machines(w: Workspace = Depends(workspace), p=Depends(person), c: sqlite3.Connection = Depends(conn)):
-    """The workspace's machines that sent a key for secrets: approved, waiting, or with a new key to approve."""
-    return [key_out(k) for k in vault.all_machine_keys(c) if node_binding.workspace_of_machine(c, k["machine"]) == w.id]
+    """The workspace's machines that sent a key for secrets: approved, waiting, or with a new key to approve.
+    Each with the devices its node has pinned (`devices`, from its heartbeat)."""
+    keys = [k for k in vault.all_machine_keys(c) if node_binding.workspace_of_machine(c, k["machine"]) == w.id]
+    pinned = devices.pinned_on(c, [k["machine"] for k in keys])
+    return [key_out(k, pinned.get(k["machine"])) for k in keys]
 
 
 def own_machine(c: sqlite3.Connection, w: Workspace, machine: str) -> None:
@@ -419,7 +423,7 @@ def approve_machine(machine: str, body: MachineDecision, w: Workspace = Depends(
             audit.by(c, p, "machine.approve", machine, {"fingerprint": body.fingerprint}, w.id)
     except board.BoardError as e:
         raise ApiError(400, "invalid_request", str(e)) from None
-    return key_out(out)
+    return key_out(out, devices.pinned_on(c, [machine]).get(machine))
 
 
 @router.post("/workspaces/{ws}/machines/{machine}/reject", status_code=204, tags=["nodes"])

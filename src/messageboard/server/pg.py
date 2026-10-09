@@ -1894,6 +1894,13 @@ CREATE OR REPLACE TRIGGER events_lock BEFORE UPDATE ON permission_requests
     FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
 CREATE OR REPLACE TRIGGER events_permission_changed AFTER UPDATE OF state ON permission_requests
     FOR EACH ROW WHEN (new.state IS DISTINCT FROM old.state) EXECUTE FUNCTION events_permission();
+-- the devices each machine's node has pinned, as its last heartbeat that said so (devices.py; terminals-signing.md
+-- D2): fingerprints only, a JSON list, so the apps know where a device is trusted and where to offer Trust on …
+CREATE TABLE IF NOT EXISTS machine_devices (
+    machine text PRIMARY KEY,
+    devices text NOT NULL,
+    updated_at double precision NOT NULL
+);
 
 -- until a second workspace exists, a new member joins the one there is; on a new board the first
 -- person is its owner, and it takes their name

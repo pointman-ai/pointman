@@ -7,6 +7,7 @@ stream (stream.py), never here."""
 
 from __future__ import annotations
 
+import json
 import sqlite3
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -14,8 +15,9 @@ from fastapi import APIRouter, Depends, Request, Response
 from .. import audit, devices, node_binding, pairing, sessions, terminals
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, person, workspace
-from .models import (DeviceOut, NewDevice, NewQuestion, NewTerminal, QuestionAnswer, QuestionMade, QuestionOption,
-                     QuestionOut, QuestionPatch, Signed, TerminalOut)
+from .jobs import job_out
+from .models import (DeviceApproval, DeviceOut, JobOut, NewDevice, NewQuestion, NewTerminal, QuestionAnswer,
+                     QuestionMade, QuestionOption, QuestionOut, QuestionPatch, Signed, TerminalOut)
 
 router = APIRouter()
 
@@ -26,16 +28,15 @@ def node(p=Depends(caller)):
     return p
 
 
-def owner(c: sqlite3.Connection, w: Workspace, p) -> None:
+def owner(c: sqlite3.Connection, w: Workspace, p, what: str = "answer sessions' questions and open terminals") -> None:
     if p.token_kind != "app" or w.role != "owner":
-        raise ApiError(403, "forbidden", "only the workspace's owners answer sessions' questions and open "
-                                         "terminals, through an app")
+        raise ApiError(403, "forbidden", f"only the workspace's owners {what}, through an app")
     if not pairing.is_device(c, p.token_id):
         # a token made over the API (the admin token in a Mac's agent.toml, which agents there can read)
         # isn't a device's (security review 2026-10-07, B2)
-        raise ApiError(403, "forbidden", "only an app paired as a device answers sessions' questions and opens "
-                                         "terminals: pair this one from a device that is (Settings › Apps), or "
-                                         "mark it with `pointman token device <name>` where core runs")
+        raise ApiError(403, "forbidden", f"only an app paired as a device can {what}: pair this one from a device "
+                                         "that is (Settings › Apps), or mark it with `pointman token device <name>` "
+                                         "where core runs")
 
 
 def refused(e: terminals.Refused) -> ApiError:
@@ -282,3 +283,72 @@ def node_devices(p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> dict
     return {"ws": encode("workspace", ws),
             "devices": [{"fingerprint": d["fingerprint"], "key": d["public_key"], "name": d["name"],
                          "handle": d["handle"]} for d in devices.of(c, terminals.owners(c, ws))]}
+
+
+# ---------------------------------------------------------------- a trusted device approves another (D2)
+
+
+def machine_here(c: sqlite3.Connection, w: Workspace, machine: str) -> str:
+    """A machine of this workspace's, by name: one whose node speaks for it or sent its key."""
+    m = sessions.clean_machine(machine)
+    if not m or node_binding.workspace_of_machine(c, m) != w.id or not c.execute(
+            "SELECT 1 FROM node_machines WHERE machine = ? UNION ALL SELECT 1 FROM machine_keys WHERE machine = ?",
+            (m, m)).fetchone():
+        raise not_found("machine")
+    return m
+
+
+def device_job(c: sqlite3.Connection, request: Request, w: Workspace, p, machine: str, kind: str, signed: Signed,
+               fingerprint) -> JobOut:
+    """Send a machine's node a device approval, signed by one of the person's devices it trusts, unchanged.
+    Core reads only what routes it (op, ws, machine, device) and checks the signature, so a mistake shows
+    at once: the node's checks are the ones that count (docs/dev/terminals-signing.md, D1–D2)."""
+    owner(c, w, p, "trust devices on machines")
+    machine = machine_here(c, w, machine)
+    if not isinstance(fingerprint, str) or not devices.FINGERPRINT.fullmatch(fingerprint):
+        raise ApiError(400, "invalid_request", "device: the fingerprint of the device to trust or stop trusting "
+                                               "there, as Settings › This device shows it (XXXX-XXXX-XXXX-XXXX)")
+    whose = {r[0] for r in c.execute("SELECT member_id FROM devices WHERE fingerprint = ?", (fingerprint,))}
+    if whose and p.member_id not in whose:
+        raise ApiError(403, "forbidden", "that's someone else's device: only its own person trusts it on a machine, "
+                                         "or stops trusting it")
+    if kind == devices.ALLOW_KIND and not whose:
+        # its node takes the key from core's list by this fingerprint (GET /v1/node/devices)
+        raise ApiError(400, "invalid_request", "device: not one of your devices (its app registers it, "
+                                               "POST /v1/me/devices)")
+    signer = checked(c, p, signed, {"op": kind, "ws": encode("workspace", w.id), "machine": machine,
+                                    "device": fingerprint})
+    if not request.app.state.ctx.streams.takes(machine, kind, w.id):
+        raise ApiError(409, "conflict", f"{machine}'s node isn't on the stream taking device approvals: try again when "
+                                        f"it's back, or run `pointman devices add {fingerprint}` on {machine}")
+    with core_db.transaction(c):
+        rid = terminals.queue(c, kind, {"signed": signed.model_dump()}, machine, p, w.id)
+        audit.by(c, p, f"{kind}_asked", fingerprint, {"machine": machine, "by": signer, "job": encode("job", rid)},
+                 w.id)
+    return job_out(c.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone())
+
+
+@router.post("/workspaces/{ws}/machines/{machine}/devices", response_model=JobOut, status_code=202, tags=["terminals"])
+def trust_device(machine: str, body: DeviceApproval, request: Request, w: Workspace = Depends(workspace),
+                 p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
+    """Trust one of your devices on a machine, from a device that machine trusts already: `signed` is
+    `device.allow` with the new device's fingerprint, signed behind Face ID or Touch ID. The machine's
+    node checks the signature, fetches the key by that fingerprint and pins it. The answer is the job:
+    follow it as any job (GET …/jobs/{job}, `job.updated` events); its result says what the node did.
+    Owners only, through a device's app; audited. 409 while the machine's node isn't on the stream taking
+    device approvals (a signature is good for a minute, so it can't wait)."""
+    try:
+        fingerprint = json.loads(body.signed.payload).get("device")
+    except (ValueError, AttributeError):
+        fingerprint = None
+    return device_job(c, request, w, p, machine, devices.ALLOW_KIND, body.signed, fingerprint)
+
+
+@router.delete("/workspaces/{ws}/machines/{machine}/devices/{fingerprint}", response_model=JobOut, status_code=202,
+               tags=["terminals"])
+def untrust_device(machine: str, fingerprint: str, body: DeviceApproval, request: Request,
+                   w: Workspace = Depends(workspace), p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
+    """Stop trusting a device on a machine (a lost phone, say), from one it trusts: `signed` is
+    `device.remove` with that fingerprint. The node unpins it, unless it's the last one there. Answered,
+    and refused, as trusting one is."""
+    return device_job(c, request, w, p, machine, devices.REMOVE_KIND, body.signed, fingerprint)
