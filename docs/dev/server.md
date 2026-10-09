@@ -88,19 +88,9 @@ A few rules sit on top of the role:
 
 ### Settings
 
-| Env (`MB_` or old `DAILIES_` prefix, `env.py`) | Default | Effect |
-|---|---|---|
-| `MB_DATA` | see above | Data dir: `board.db`, `blobs/`, `cache/`, `renditions/`, `uploads/`, `secret` |
-| `MB_SECRET` | `<data>/secret` | HMAC key for `/media` and `/p` links |
-| `MB_STORAGE` | `local` | `local` or `s3` |
-| `MB_S3_BUCKET`, `_ENDPOINT`, `_REGION`, `_ACCESS_KEY`, `_SECRET_KEY`, `_PATH_STYLE` | | S3 settings |
-| `MB_CACHE_GB`, `MB_CACHE_MAX_BLOB_MB` | 8, 16 | Small-blob disk cache (S3 only) |
-| `MB_RENDITIONS_GB`, `MB_RESIZE_MAX_MB` | 4, 300 | Image renditions cache, largest original to resize |
-| `MB_APNS_KEY`, `_KEY_ID`, `_TEAM_ID`, `_TOPIC` | off, `ai.aurelio.dailies` | Push |
-| `MB_OWNER` | first human | The board's owner handle (`db.owner_member`) |
-| `MB_AGENT_REST` | `0` | Let agent tokens use REST |
-| `MB_MCP_VARIANT`, `MB_LOOKUP_WAIT`, `MB_SURE_WAIT` | `dyn`, 3.5, 30 | MCP instructions and session lookup (see [Agents & MCP](agents-mcp.md)) |
-| `OPENAI_API_KEY` (no prefix) | | Avatar generation |
+Core's environment (data folder, secret, storage, caches, push, MCP tuning, switches) is in `SETTINGS`
+(`server/settings.py`), and on the [Settings page](https://spacesheep.dev/@james/pointman-settings)
+built from it.
 
 ## 2. SQLite: schema and migrations
 
