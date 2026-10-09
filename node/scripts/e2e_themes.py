@@ -54,9 +54,11 @@ def main() -> None:
         tok = {k: Path(v).read_text().strip() for k, v in info["tokens"].items()}
         james = {"Authorization": f"Bearer {tok['james']}"}
         with core.db() as db:
+            # approved by james, as sent with the local node's token (only that token speaks for the machine)
             db.execute("""INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key,
-                                                    approved_at, approved_by)
-                          VALUES (%s, 'k', 'localnode', %s, 'k', %s, 'james')""", (MACHINE, time.time(), time.time()))
+                                                    approved_at, approved_by, approved_token_name)
+                          VALUES (%s, 'k', 'localnode', %s, 'k', %s, 'james', 'localnode')""",
+                       (MACHINE, time.time(), time.time()))
         c = httpx.Client(base_url=server, timeout=20)
 
         def mine() -> dict:
