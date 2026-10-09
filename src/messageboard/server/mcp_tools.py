@@ -1529,12 +1529,13 @@ def build(ctx) -> MCPServer:
     @mcp.tool()
     async def open_pane(context: Context, extension: str | None = None, pane: str = "view",
                         target: dict | None = None, thread_id: int | None = None, terminal_of: str | None = None,
-                        board_view: bool = False, at: str | None = None, split: str = "h",
+                        project: str | None = None, at: str | None = None, split: str = "h",
                         new_tab: str | None = None) -> str:
         """Open a pane on the screen of the person you're working for (whoever's post woke you), to show
         them what you're talking about: an extension's pane (extension, pane = which of its [[panes]],
-        target as it takes it, like {"url": "https://github.com/…/pull/42"}), a thread (thread_id), the
-        board (board_view), or a terminal on an agent's session (terminal_of = its handle). It goes beside
+        target as it takes it, like {"url": "https://github.com/…/pull/42"}), a thread (thread_id), a project's
+        board (project = its key, like MB or a Linear team's), or a terminal on an agent's session (terminal_of =
+        its handle). It goes beside
         `at` (w1:t2:p3, or a tab: t2), else beside the thread you're working in; split h or v; new_tab: in a
         new tab with that title. They see it at once, marked as yours, with an Undo. Returns its address."""
         async with session(context) as (conn, p, url):
@@ -1547,10 +1548,10 @@ def build(ctx) -> MCPServer:
                 spec = {"kind": "thread", "thread": f"thr_{m['thread_id'] or m['id']}"}
             elif terminal_of:
                 spec = {"kind": "terminal", "terminal": {"kind": "session", "handle": terminal_of.lstrip("@").lower()}}
-            elif board_view:
-                spec = {"kind": "board"}
+            elif project:
+                spec = {"kind": "project", "project": project.strip().upper()}
             else:
-                raise ToolError("say what to open: extension (+ pane, target), thread_id, terminal_of or board_view")
+                raise ToolError("say what to open: extension (+ pane, target), thread_id, terminal_of or project")
             try:
                 version, address = pane_agents.open_pane(conn, p, person, ws, pane=spec, at=at, split=split,
                                                          thread=pane_agents.working_in(conn, p.member_id), tab=new_tab)
@@ -1597,6 +1598,7 @@ def build(ctx) -> MCPServer:
                 what = (f"{x['extension']}:{x.get('open')} {json.dumps(x.get('target') or {})}" if x.get("extension")
                         else x.get("thread") if x.get("kind") == "thread"
                         else f"terminal on @{(x.get('terminal') or {}).get('handle')}" if x.get("kind") == "terminal"
+                        else f"project {x.get('project') or '(picking one)'}" if x.get("kind") == "project"
                         else x.get("kind"))
                 by = f" · opened by @{x['opened_by']}" if x.get("opened_by") else ""
                 lines.append(f"- {x['address']} ({x['tab']}{', in front' if x['front'] else ''}): {what}{by}")

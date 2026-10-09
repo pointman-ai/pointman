@@ -7,18 +7,28 @@ is a 409 listing each conflict.
 from __future__ import annotations
 
 import sqlite3
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, Response
+from fastapi import APIRouter, Depends, Header, Query, Response
 
 from .. import db as core_db
 from .. import project_files as files
+from .. import project_sources
 from .. import projects as pj
 from .common import ApiError, Workspace, conn, not_found, workspace
 from .conversations import actor
 from .items import item_row, writer
-from .models import ProjectFileApplied, ProjectFileIn, ProjectFileOut
+from .models import ConnectedProject, ConnectProject, ProjectFileApplied, ProjectFileIn, ProjectFileOut
 
 router = APIRouter()
+
+
+class _DryRun(Exception):
+    """A check of a file (`?dry_run=true`): applied in its transaction, answered, and rolled back."""
+
+    def __init__(self, out: dict):
+        super().__init__("dry run")
+        self.out = out
 
 
 @router.get("/workspaces/{ws}/projects/{key}/toml", response_model=ProjectFileOut, tags=["projects"])
@@ -37,11 +47,13 @@ def get_project_file(key: str, response: Response, w: Workspace = Depends(worksp
 
 @router.put("/workspaces/{ws}/projects/{key}/toml", response_model=ProjectFileApplied, tags=["projects"])
 def put_project_file(key: str, body: ProjectFileIn, response: Response, if_match: str | None = Header(None),
+                     dry_run: Annotated[bool, Query(description="check it: the same answer, nothing saved")] = False,
                      w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Apply a project file (making the project, if its key is new), in one transaction. With If-Match
     (the revision you read), what you changed is merged with what changed on the board since, and an
     item you took out is dropped; without it, the file wins and nothing is dropped. Answers with the
-    file as applied: new items' refs and states filled in, your comments kept."""
+    file as applied: new items' refs and states filled in, your comments kept. With `dry_run`, the file is
+    checked the same way and nothing is saved (`pointman projects check`, MB-379)."""
     writer(w, p)
     if not pj.KEY.match(key.upper()):
         raise not_found("project")
@@ -51,6 +63,10 @@ def put_project_file(key: str, body: ProjectFileIn, response: Response, if_match
     try:
         with core_db.transaction(c):
             out = files.apply(c, w.id, key, body.text, p.member_id, int(tag) if tag else None)
+            if dry_run:
+                raise _DryRun(out)
+    except _DryRun as d:
+        return d.out
     except files.FileProblems as e:
         raise ApiError(422, "invalid_request", str(e)[:2000], more={"problems": e.problems}) from None
     except files.FileConflict as e:
@@ -74,9 +90,9 @@ def _id(c, w: Workspace, ref: str) -> int | None:
         return None
 
 
-def _owners(w: Workspace, p) -> None:
+def _owners(w: Workspace, p, what: str = "the workspace file (teams, kinds, initiatives) is") -> None:
     if w.role not in ("owner", "admin"):
-        raise ApiError(403, "forbidden", "the workspace file (teams, kinds, initiatives) is for owners and admins")
+        raise ApiError(403, "forbidden", f"{what} for owners and admins")
 
 
 @router.get("/workspaces/{ws}/projects.toml", response_model=ProjectFileOut, tags=["projects"])
@@ -91,6 +107,7 @@ def get_workspace_file(response: Response, w: Workspace = Depends(workspace), p=
 
 @router.put("/workspaces/{ws}/projects.toml", response_model=ProjectFileApplied, tags=["projects"])
 def put_workspace_file(body: ProjectFileIn, response: Response, if_match: str | None = Header(None),
+                       dry_run: Annotated[bool, Query(description="check it: the same answer, nothing saved")] = False,
                        w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Apply the workspace file, as a project file is: one transaction, three ways with If-Match. A
     kind is refused while items would be left in a state it no longer has. Owners and admins."""
@@ -101,6 +118,10 @@ def put_workspace_file(body: ProjectFileIn, response: Response, if_match: str | 
     try:
         with core_db.transaction(c):
             out = files.apply_workspace(c, w.id, body.text, p.member_id, int(tag) if tag else None)
+            if dry_run:
+                raise _DryRun(out)
+    except _DryRun as d:
+        return d.out
     except files.FileProblems as e:
         raise ApiError(422, "invalid_request", str(e)[:2000], more={"problems": e.problems}) from None
     except files.FileConflict as e:
@@ -110,3 +131,45 @@ def put_workspace_file(body: ProjectFileIn, response: Response, if_match: str | 
         raise ApiError(422, "invalid_request", str(e)) from None
     response.headers["ETag"] = str(out["revision"])
     return out
+
+
+# ---------------------------------------------------------------- the projects a Project pane shows (MB-376)
+
+
+@router.get("/workspaces/{ws}/projects", response_model=list[ConnectedProject], tags=["projects"])
+def list_projects(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """Every project here, with where its board comes from: core's own (`native`), or an extension's pane
+    (`{extension, open, target}`). The Project pane offers these."""
+    return [ConnectedProject(**x) for x in project_sources.listing(c, w.id)]
+
+
+def _refused(e: project_sources.Refused) -> ApiError:
+    code = {400: "invalid_request", 404: "not_found", 409: "conflict"}.get(e.status, "invalid_request")
+    return ApiError(e.status, code, e.message)
+
+
+@router.post("/workspaces/{ws}/projects", response_model=ConnectedProject, status_code=201, tags=["projects"])
+def connect_project(body: ConnectProject, w: Workspace = Depends(workspace), p=Depends(actor),
+                    c: sqlite3.Connection = Depends(conn)):
+    """A new project for the Project pane: a native one (its key and name), or one an extension serves (the
+    `{extension, open, target}` its board pane's `targets` command offered). Owners and admins."""
+    _owners(w, p, "connecting a project is")
+    try:
+        with core_db.transaction(c):
+            return ConnectedProject(**project_sources.connect(c, w.id, body.key, body.name, body.source, p.member_id))
+    except project_sources.Refused as e:
+        raise _refused(e) from None
+
+
+@router.delete("/workspaces/{ws}/projects/{key}", status_code=204, tags=["projects"])
+def disconnect_project(key: str, w: Workspace = Depends(workspace), p=Depends(actor),
+                       c: sqlite3.Connection = Depends(conn)):
+    """Take a project an extension serves off the panes (its items stay in the tracker). Owners and admins."""
+    _owners(w, p, "disconnecting a project is")
+    try:
+        with core_db.transaction(c):
+            project_sources.disconnect(c, w.id, key, p)
+    except project_sources.Refused as e:
+        raise _refused(e) from None
+    return Response(status_code=204)
+

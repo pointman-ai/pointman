@@ -444,6 +444,8 @@ class ExtensionPaneOut(BaseModel):
     title: str
     format: str = Field(description="blocks | board | page")
     opens: list[str] = Field([], description="link | item | command | menu (picked by hand, no target)")
+    targets: str | None = Field(None, description="the command that lists what it can open "
+                                                  "({targets: [{target, name, key}]}), for the Project pane's Add")
 
 
 class ExtensionOut(BaseModel):
@@ -618,7 +620,8 @@ class EventOut(BaseModel):
                                   "gone) | permission.updated (a permission card approved, added, failed or "
                                   "declined) | layout.updated (yours: your panes' layout, saved from another device "
                                   "or by an agent of yours) | config.updated (yours: your settings, changed on "
-                                  "another device, by the CLI or in app.toml)")
+                                  "another device, by the CLI or in app.toml) | project.updated (a project made, "
+                                  "connected or gone: `projects` is the workspace's list now)")
     at: str
     workspace: str
     channel: str | None = None
@@ -643,6 +646,8 @@ class EventOut(BaseModel):
                                                            "your badges after it, so the apps needn't ask")
     layout: "LayoutOut | None" = Field(None, description="layout.updated (yours): your layout as it is now")
     config: "ConfigOut | None" = Field(None, description="config.updated (yours): your settings as they are now")
+    projects: "list[ConnectedProject] | None" = Field(None, description="project.updated: the workspace's projects "
+                                                       "as GET /v1/workspaces/{ws}/projects lists them now")
 
 
 class EventCounts(BaseModel):
@@ -1538,6 +1543,19 @@ class ConfigOut(BaseModel):
 class ConfigIn(BaseModel):
     version: int = Field(description="the version you read (0 for none yet): 409 with `current` if it moved on")
     values: dict[str, Any] = Field(description="only these keys change; null puts one back to its default")
+
+
+class ConnectedProject(BaseModel):
+    """A project a Project pane can show (MB-376): core's own, or one an extension serves."""
+    key: str = Field(examples=["MB", "ALA"])
+    name: str
+    source: Any = Field(description='"native", or {extension, open, target}: the extension\'s pane that shows its board')
+
+
+class ConnectProject(BaseModel):
+    key: str = Field(description="2-10 capitals and digits; a new native project, or the key an extension's project goes by")
+    name: str | None = None
+    source: Any = Field("native", description='"native", or {extension, open, target} from a board pane\'s `targets`')
 
 
 EventOut.model_rebuild()

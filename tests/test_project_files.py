@@ -352,3 +352,24 @@ def test_start_dates_go_through_the_files(env):  # noqa: F811
     assert r.status_code == 200, r.text
     ini = c.get(f"{BASE}/items", params={"level": "initiative"}, headers=james).json()["items"]
     assert ini[0]["start"] == "2026-10-01" and "start = 2026-10-01" in r.json()["text"]
+
+
+def test_a_dry_run_checks_a_file_and_saves_nothing(env):  # noqa: F811
+    """pm-cli, thread 868 [5889]: `pointman projects check` asks core instead of a Python parser on the node:
+    the same answer as an apply, or the same refusal, and nothing kept."""
+    c, james = env["client"], env["james"]
+    r = c.put(f"{BASE}/projects/MB/toml?dry_run=true", json={"text": FILE}, headers=james)
+    assert r.status_code == 200, r.text
+    assert r.json()["created"] == {"projects": "MB-1", "core-model": "MB-2", "toml-routes": "MB-3"}
+    assert c.get(f"{BASE}/items/MB", headers=james).status_code == 404            # nothing saved
+    bad = c.put(f"{BASE}/projects/MB/toml?dry_run=true", json={"text": FILE.replace('owner = "@scene"', 'owner = "@nobody"')},
+                headers=james)
+    assert bad.status_code == 422 and "@nobody" in bad.json()["error"]["message"]
+    assert put(c, james, FILE).json()["revision"] == 1                           # the real apply: first revision
+    again = c.put(f"{BASE}/projects/MB/toml?dry_run=true", json={"text": FILE + '\n[task.more]\ntitle = "More"\nparent = "projects"\n'},
+                  headers=james)
+    assert again.status_code == 200 and again.json()["created"].get("more")
+    assert c.get(f"{BASE}/projects/MB/toml", headers=james).json()["revision"] == 1   # still 1
+    ws = c.put(f"{BASE}/projects.toml?dry_run=true", json={"text": c.get(f"{BASE}/projects.toml", headers=james).json()["text"]},
+               headers=james)
+    assert ws.status_code == 200, ws.text

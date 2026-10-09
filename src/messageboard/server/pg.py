@@ -1606,7 +1606,7 @@ BEGIN
     INSERT INTO events (at, workspace_id, kind, subject) VALUES (mb_now(), new.workspace_id, 'item.moved', new.id);
     RETURN NULL;
 END $$;
-CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE ON items
+CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE OR DELETE ON items
     FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
 CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT ON item_moves
     FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
@@ -1616,6 +1616,20 @@ CREATE OR REPLACE TRIGGER events_item_updated AFTER UPDATE OF revision ON items
     FOR EACH ROW WHEN (new.revision <> old.revision AND new.state = old.state) EXECUTE FUNCTION events_item();
 CREATE OR REPLACE TRIGGER events_item_moved AFTER INSERT ON item_moves
     FOR EACH ROW EXECUTE FUNCTION events_item_move();
+-- a project made, connected or gone (MB-376) changes the list a Project pane picks from
+CREATE OR REPLACE FUNCTION events_project() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        INSERT INTO events (at, workspace_id, kind, subject) VALUES (mb_now(), old.workspace_id, 'project.updated', old.id);
+    ELSE
+        INSERT INTO events (at, workspace_id, kind, subject) VALUES (mb_now(), new.workspace_id, 'project.updated', new.id);
+    END IF;
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_project_created AFTER INSERT ON items
+    FOR EACH ROW WHEN (new.level = 'project') EXECUTE FUNCTION events_project();
+CREATE OR REPLACE TRIGGER events_project_deleted AFTER DELETE ON items
+    FOR EACH ROW WHEN (old.level = 'project') EXECUTE FUNCTION events_project();
 
 -- full-text search (board.search): each post's title and body as a tsvector, kept by a trigger
 -- (FTS5's external-content table on SQLite). Its own table, so SELECT m.* doesn't carry it.
@@ -1809,6 +1823,18 @@ CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE ON layouts
     FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
 CREATE OR REPLACE TRIGGER events_layout AFTER INSERT OR UPDATE ON layouts
     FOR EACH ROW EXECUTE FUNCTION events_layout();
+-- a project an extension serves (project_sources.py, MB-376): its extension, the pane that shows its board and
+-- that pane's target; a project with no row is core's own
+CREATE TABLE IF NOT EXISTS project_sources (
+    item_id bigint PRIMARY KEY REFERENCES items(id),
+    extension text NOT NULL,
+    open text NOT NULL,
+    target text NOT NULL,
+    created_at double precision NOT NULL
+);
+-- the Project pane replaced the board pane (James, thread 5179 [5880]): layouts move over once
+UPDATE layouts SET layout = replace(layout, '"kind":"board"', '"kind":"project"')
+    WHERE layout LIKE '%"kind":"board"%';
 -- a person's app settings (person_config.py, MB-365): dotted keys, the same on every device of theirs;
 -- a change is a `config.updated` for them, in each of their workspaces
 CREATE TABLE IF NOT EXISTS person_config (

@@ -179,6 +179,8 @@ class Pane(_Strict):
     opens: list[Literal["link", "item", "command", "menu"]] = Field(
         default=[], description="link: one its [[links]] match; item: a project item; command: a /command; menu: "
                                 "by hand, with no target (rota's accounts, a team's board; loupe, 5179 [5301])")
+    targets: str | None = Field(None, description="one of its commands that lists what it can open, as "
+                                                  "{targets: [{target, name, key}]}: the Project pane's Add (a board's)")
 
 
 class Tool(_Strict):
@@ -359,6 +361,9 @@ class Manifest(_Strict):
             raise ValueError("commands, tools, events, an MCP server, sessions, credentials, panels and panes need a "
                              "process: add [run]")
         _unique([p.id for p in self.panes], "panes id")
+        for pn in self.panes:
+            if pn.targets is not None and pn.targets not in {c.kind for c in self.commands}:
+                raise ValueError(f"panes {pn.id}: targets names {pn.targets}, which isn't one of its commands")
         _unique([c.id for c in self.credentials], "credentials id")
         for c in self.credentials:
             if not c.item.startswith(f"{ext}."):
