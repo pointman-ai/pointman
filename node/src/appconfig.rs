@@ -1,0 +1,617 @@
+//! A person's app settings as a file (MB-366, epic MB-364; James, thread 4841 [5609], [5610], [5626]).
+//! Core keeps each person's `app.*` keys, and every app (Mac, iPhone, iPad) follows them; the file
+//! `~/.config/pointman/app.toml` is a copy kept in step, to read and edit like Ghostty's or Neovim's.
+//! Keys are dotted (`app.panes.terminal.on_exit`); in the file, `app.` is left off and the rest are TOML
+//! tables (`[panes.terminal]` `on_exit = "retry"`).
+//!
+//! The file shows every key: the ones the person set as values, the others commented out with their
+//! defaults, each with its doc from core's schema. Uncommenting a line sets it; taking a line out puts the
+//! key back to its default.
+//!
+//! Keeping it in step is a three-way merge: what the file says now, what was last written to it (kept
+//! beside the node's state as `app.toml.synced`), and core. What changed in the file since it was last
+//! written goes to core (only those keys, so a change made in the app meanwhile stays); then the file is
+//! written again from core. A file with no record of being written (made by hand) sends only the keys it
+//! sets that differ from core, never takes one back to its default.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use serde_json::{json, Map, Value};
+use tokio::sync::mpsc;
+use tracing::{debug, info, warn};
+
+use crate::config;
+use crate::stream::Stream;
+
+/// Every app key starts with this; the file leaves it off.
+pub const SCOPE: &str = "app.";
+
+/// `$XDG_CONFIG_HOME/pointman/app.toml`, else `~/.config/pointman/app.toml`.
+pub fn app_file() -> PathBuf {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| config::home().join(".config"));
+    base.join("pointman/app.toml")
+}
+
+/// What was last written to `file`, kept with the node's state: the merge's base.
+pub fn synced_file(state_dir: &Path) -> PathBuf {
+    state_dir.join("app.toml.synced")
+}
+
+/// One key of core's schema (`GET /v1/config/schema`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Key {
+    pub key: String,
+    pub kind: String,
+    pub values: Vec<String>,
+    pub default: Value,
+    pub doc: String,
+}
+
+/// The schema's `app.*` keys (or all of them), sorted.
+pub fn keys(schema: &Value, scope: Option<&str>) -> Vec<Key> {
+    let mut out: Vec<Key> = schema["keys"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|k| {
+            let key = k["key"].as_str()?.to_string();
+            Some(Key {
+                kind: k["type"].as_str().unwrap_or("string").to_string(),
+                values: k["values"]
+                    .as_array()
+                    .map(|v| v.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                    .unwrap_or_default(),
+                default: k.get("default").cloned().unwrap_or(Value::Null),
+                doc: k["doc"].as_str().unwrap_or_default().to_string(),
+                key,
+            })
+        })
+        .filter(|k| scope.is_none_or(|s| k.key.starts_with(s)))
+        .collect();
+    out.sort_by(|a, b| a.key.cmp(&b.key));
+    out
+}
+
+/// A key typed on the command line: `app.panes.terminal.on_exit`, or the same without `app.`.
+pub fn find<'a>(keys: &'a [Key], typed: &str) -> Result<&'a Key, String> {
+    let typed = typed.trim();
+    if let Some(k) = keys.iter().find(|k| k.key == typed || k.key.strip_prefix(SCOPE) == Some(typed)) {
+        return Ok(k);
+    }
+    if typed.starts_with("node.") {
+        return Err(format!("{typed} is a node setting: those go in each machine's node.toml (MB-368), not here yet"));
+    }
+    let last = typed.rsplit('.').next().unwrap_or(typed);
+    let near: Vec<&str> = keys.iter().map(|k| k.key.as_str()).filter(|k| k.rsplit('.').next() == Some(last)).collect();
+    Err(match near.as_slice() {
+        [] => format!("no setting {typed}: `pointman config show --defaults` lists them"),
+        _ => format!("no setting {typed}; did you mean {}?", near.join(" or ")),
+    })
+}
+
+/// A value typed on the command line, as the key's type takes it: an enum's or a string's as it is,
+/// true/false (yes/no, on/off) for a bool, a number for a number; else JSON if it parses.
+pub fn coerce(key: &Key, typed: &str) -> Result<Value, String> {
+    let t = typed.trim();
+    match key.kind.as_str() {
+        "enum" => {
+            if key.values.is_empty() || key.values.iter().any(|v| v == t) {
+                Ok(json!(t))
+            } else {
+                Err(format!("{}: one of {}", key.key, key.values.join(", ")))
+            }
+        }
+        "string" | "str" => Ok(json!(typed)),
+        "bool" | "boolean" => match t.to_ascii_lowercase().as_str() {
+            "true" | "yes" | "on" | "1" => Ok(json!(true)),
+            "false" | "no" | "off" | "0" => Ok(json!(false)),
+            _ => Err(format!("{}: true or false", key.key)),
+        },
+        "int" | "integer" => t.parse::<i64>().map(|n| json!(n)).map_err(|_| format!("{}: a whole number", key.key)),
+        "number" | "float" => t.parse::<f64>().map(|n| json!(n)).map_err(|_| format!("{}: a number", key.key)),
+        _ => Ok(serde_json::from_str(t).unwrap_or_else(|_| json!(typed))),
+    }
+}
+
+/// A value as TOML writes it (`"close"`, `true`, `3`).
+pub fn toml_value(v: &Value) -> String {
+    match toml::Value::try_from(v) {
+        Ok(t) => t.to_string(),
+        Err(_) => v.to_string(),
+    }
+}
+
+/// The table a key sits in, and its name there: `app.panes.terminal.on_exit` is (`panes.terminal`,
+/// `on_exit`); `app.theme` is (``, `theme`).
+fn place(key: &str) -> (&str, &str) {
+    let rest = key.strip_prefix(SCOPE).unwrap_or(key);
+    match rest.rsplit_once('.') {
+        Some((table, leaf)) => (table, leaf),
+        None => ("", rest),
+    }
+}
+
+/// The file for core's config (`GET /v1/me/config`): every app key, set ones as values, the rest
+/// commented out with their defaults, each with its doc.
+pub fn render(keys: &[Key], config: &Value) -> String {
+    let set: Vec<&str> =
+        config["set"].as_array().map(Vec::as_slice).unwrap_or_default().iter().filter_map(Value::as_str).collect();
+    let mut out = format!(
+        "# Your Pointman app settings. Core keeps them and every app follows them; this file is a copy kept\n\
+         # in step. Uncomment a line to set it, take it out to go back to the default. `pointman config edit`\n\
+         # sends what you change, and so does the node when you save. Every key: pointman config show --defaults\n\
+         # version {} (core's: leave this line)\n",
+        config["version"].as_i64().unwrap_or(0)
+    );
+    let mut tables: BTreeMap<&str, Vec<&Key>> = BTreeMap::new();
+    for k in keys.iter().filter(|k| k.key.starts_with(SCOPE)) {
+        tables.entry(place(&k.key).0).or_default().push(k);
+    }
+    for (table, ks) in tables {
+        out.push('\n');
+        if !table.is_empty() {
+            out.push_str(&format!("[{table}]\n"));
+        }
+        for k in ks {
+            for line in k.doc.lines().filter(|l| !l.trim().is_empty()) {
+                out.push_str(&format!("# {}\n", line.trim()));
+            }
+            let mut about = format!("default {}", toml_value(&k.default));
+            if !k.values.is_empty() {
+                about = format!("{} · {about}", k.values.join(" | "));
+            }
+            out.push_str(&format!("# ({about})\n"));
+            let leaf = place(&k.key).1;
+            if set.contains(&k.key.as_str()) {
+                out.push_str(&format!("{leaf} = {}\n", toml_value(&config["values"][&k.key])));
+            } else {
+                out.push_str(&format!("# {leaf} = {}\n", toml_value(&k.default)));
+            }
+        }
+    }
+    out
+}
+
+/// The keys a file sets (dotted, with `app.`), and their values. A value that is itself a table is taken
+/// whole when its key is one of `known` (an object-valued setting); otherwise its keys are read as
+/// deeper settings.
+pub fn parse(text: &str, known: &[Key]) -> Result<Map<String, Value>, String> {
+    let table: toml::Table = toml::from_str(text).map_err(|e| format!("app.toml isn't valid TOML: {e}"))?;
+    let mut out = Map::new();
+    fn walk(prefix: &str, t: &toml::Table, known: &[Key], out: &mut Map<String, Value>) {
+        for (k, v) in t {
+            let key = format!("{prefix}{k}");
+            match v {
+                toml::Value::Table(inner) if !known.iter().any(|x| x.key == key) => {
+                    walk(&format!("{key}."), inner, known, out);
+                }
+                _ => {
+                    out.insert(key, serde_json::to_value(v).unwrap_or(Value::Null));
+                }
+            }
+        }
+    }
+    walk(SCOPE, &table, known, &mut out);
+    Ok(out)
+}
+
+/// What to send core for a file: each key whose value changed since `base` (what was last written), and
+/// `null` for each key the file stopped setting. With no base (a file made by hand), the keys it sets
+/// whose value isn't core's, and nothing put back to its default.
+pub fn changes(now: &Map<String, Value>, base: Option<&Map<String, Value>>, core: &Value) -> Map<String, Value> {
+    let mut out = Map::new();
+    match base {
+        Some(base) => {
+            for (k, v) in now {
+                if base.get(k) != Some(v) {
+                    out.insert(k.clone(), v.clone());
+                }
+            }
+            for k in base.keys() {
+                if !now.contains_key(k) {
+                    out.insert(k.clone(), Value::Null);
+                }
+            }
+        }
+        None => {
+            for (k, v) in now {
+                if core["values"].get(k) != Some(v) {
+                    out.insert(k.clone(), v.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Where a person's config is kept: core, as the CLI or the node reaches it.
+pub trait Store {
+    fn schema(&self) -> Result<Value, String>;
+    fn get(&self) -> Result<Value, String>;
+    /// `PUT` the changed keys at a version: the new config, or a conflict with core's current one.
+    fn put(&self, version: i64, values: &Map<String, Value>) -> Result<Put, String>;
+}
+
+pub enum Put {
+    Done(Value),
+    Stale(Value),
+}
+
+/// Sends `values` at core's version, again once at the current one when another change got there first.
+pub fn put(store: &dyn Store, config: &Value, values: &Map<String, Value>) -> Result<Value, String> {
+    match store.put(config["version"].as_i64().unwrap_or(0), values)? {
+        Put::Done(c) => Ok(c),
+        Put::Stale(current) => match store.put(current["version"].as_i64().unwrap_or(0), values)? {
+            Put::Done(c) => Ok(c),
+            Put::Stale(_) => Err("core's config kept changing while this was sent: try again".into()),
+        },
+    }
+}
+
+/// What a sync did.
+#[derive(Debug, Default, PartialEq)]
+pub struct Synced {
+    /// The keys sent from the file, and what to.
+    pub sent: Map<String, Value>,
+    /// Whether the file was (re)written from core.
+    pub wrote: bool,
+    /// Whether the file has changes that weren't sent (`send` false), so it was left as it is.
+    pub kept: bool,
+}
+
+/// Keeps `file` in step with core: what changed in it since it was last written goes to core first,
+/// then it's written again from core's config. Returns core's config and what happened. With `send`
+/// false, the file's changes stay in it and it's rewritten only if it has none.
+pub fn sync(store: &dyn Store, file: &Path, synced: &Path, send: bool) -> Result<(Value, Value, Synced), String> {
+    // the config first: a machine nobody approved stops at one call
+    let mut config = store.get()?;
+    let schema = store.schema()?;
+    let all = keys(&schema, Some(SCOPE));
+    let mut did = Synced::default();
+    let text = std::fs::read_to_string(file).ok();
+    let base_text = std::fs::read_to_string(synced).ok();
+    let mut keep_file = false;
+    if let Some(text) = &text {
+        let now = parse(text, &all)?;
+        let base = match &base_text {
+            Some(b) => Some(parse(b, &all)?),
+            None => None,
+        };
+        let edits = changes(&now, base.as_ref(), &config);
+        if !edits.is_empty() {
+            if send {
+                for k in edits.keys() {
+                    find(&all, k).map_err(|e| format!("{}: {e}", file.display()))?;
+                }
+                config = put(store, &config, &edits)?;
+                did.sent = edits;
+            } else {
+                keep_file = true;
+                did.kept = true;
+            }
+        }
+    }
+    let fresh = render(&all, &config);
+    if !keep_file && text.as_deref() != Some(fresh.as_str()) {
+        write(file, &fresh)?;
+        did.wrote = true;
+    }
+    if !keep_file && base_text.as_deref() != Some(fresh.as_str()) {
+        write(synced, &fresh)?;
+    }
+    Ok((schema, config, did))
+}
+
+// ------------------------------------------------------------------------------- the node's half
+
+/// Core as the node reaches it, over its stream: `/v1/node/config` is the config of the person who
+/// approved this machine (404 until someone has). Used from a blocking thread.
+struct NodeStore {
+    stream: Arc<Stream>,
+    rt: tokio::runtime::Handle,
+}
+
+impl NodeStore {
+    fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Value), String> {
+        let raw = body.map(serde_json::value::to_raw_value).transpose().map_err(|e| e.to_string())?;
+        let reply = self
+            .rt
+            .block_on(self.stream.call(method, path, &Map::new(), &BTreeMap::new(), raw.as_deref()))
+            .map_err(|e| format!("{method} {path}: {e}"))?;
+        let v: Value = reply.body.as_deref().and_then(|b| serde_json::from_str(b.get()).ok()).unwrap_or(Value::Null);
+        Ok((reply.status, v))
+    }
+
+    fn ok(&self, path: &str) -> Result<Value, String> {
+        match self.call("GET", path, None)? {
+            (200..=299, v) => Ok(v),
+            (status, v) => Err(format!("GET {path}: {status} {}", message(&v))),
+        }
+    }
+}
+
+/// /v1's error message, whichever way it came.
+fn message(v: &Value) -> String {
+    v.pointer("/error/message").or_else(|| v.get("message")).and_then(Value::as_str).unwrap_or_default().to_string()
+}
+
+impl Store for NodeStore {
+    fn schema(&self) -> Result<Value, String> {
+        self.ok("/v1/config/schema")
+    }
+
+    fn get(&self) -> Result<Value, String> {
+        self.ok("/v1/node/config")
+    }
+
+    fn put(&self, version: i64, values: &Map<String, Value>) -> Result<Put, String> {
+        match self.call("PUT", "/v1/node/config", Some(&json!({"version": version, "values": values})))? {
+            (200..=299, v) if v.is_object() => Ok(Put::Done(v)),
+            (200..=299, _) => Ok(Put::Done(self.get()?)),
+            (409, v) => {
+                let current = v.pointer("/error/current").or_else(|| v.get("current")).filter(|c| c.is_object());
+                Ok(Put::Stale(match current {
+                    Some(c) => c.clone(),
+                    None => self.get()?,
+                }))
+            }
+            (status, v) => Err(format!("PUT /v1/node/config: {status} {}", message(&v))),
+        }
+    }
+}
+
+/// How often the node looks at app.toml for an edit.
+pub const LOOK_EVERY: Duration = Duration::from_secs(2);
+
+fn stamp(file: &Path) -> Option<(SystemTime, u64)> {
+    std::fs::metadata(file).ok().map(|m| (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len()))
+}
+
+/// The node keeps `file` in step (MB-366): when core says the person's settings changed (a `config`
+/// frame), when the stream comes up, and when the file is saved, whose changes then go to core.
+pub fn follow(stream: Arc<Stream>, file: PathBuf, synced: PathBuf) {
+    let (tx, mut frames) = mpsc::unbounded_channel();
+    stream.take_config_frames(tx);
+    tokio::spawn(async move {
+        let mut up = stream.watch_up();
+        let mut tick = tokio::time::interval(LOOK_EVERY);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut seen = stamp(&file);
+        let mut said: Option<String> = None;
+        loop {
+            let why = tokio::select! {
+                Some(_) = frames.recv() => "core changed it",
+                Ok(()) = up.changed() => {
+                    if !*up.borrow() {
+                        continue;
+                    }
+                    "connected"
+                }
+                _ = tick.tick() => {
+                    let now = stamp(&file);
+                    if now == seen || now.is_none() {
+                        continue;
+                    }
+                    seen = now;
+                    "saved"
+                }
+            };
+            if !stream.is_up() {
+                continue;
+            }
+            let store = NodeStore { stream: stream.clone(), rt: tokio::runtime::Handle::current() };
+            let (f, s) = (file.clone(), synced.clone());
+            let done = tokio::task::spawn_blocking(move || sync(&store, &f, &s, true)).await;
+            seen = stamp(&file);
+            match done {
+                Ok(Ok((_, config, did))) => {
+                    said = None;
+                    if !did.sent.is_empty() {
+                        info!("app.toml: sent {} change(s) to core ({why})", did.sent.len());
+                    }
+                    if did.wrote {
+                        info!("app.toml: written for version {} ({why})", config["version"]);
+                    }
+                }
+                Ok(Err(e)) => {
+                    // said once, not every 2 s: a file with a mistake in it stays until it's fixed
+                    if said.as_deref() != Some(e.as_str()) {
+                        if e.contains(" 404 ") {
+                            debug!("app.toml: core has no settings for this machine's person yet ({e})");
+                        } else {
+                            warn!("app.toml: {e}");
+                        }
+                        said = Some(e);
+                    }
+                }
+                Err(e) => warn!("app.toml: {e}"),
+            }
+        }
+    });
+}
+
+/// Written whole and renamed over (through a symlink, to where it points).
+pub fn write(path: &Path, text: &str) -> Result<(), String> {
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let dir = real.parent().ok_or_else(|| format!("{} has no folder", real.display()))?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("making {}: {e}", dir.display()))?;
+    let name = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, text)
+        .and_then(|_| std::fs::rename(&tmp, &real))
+        .map_err(|e| format!("writing {}: {e}", real.display()))
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    pub fn schema() -> Value {
+        json!({"keys": [
+            {"key": "app.panes.terminal.on_exit", "type": "enum", "values": ["close", "retry"], "default": "retry",
+             "doc": "What a terminal pane does when its shell ends: close the pane, or go back to Open a terminal."},
+            {"key": "app.panes.agents", "type": "bool", "default": true, "doc": "Whether agents may arrange your panes."},
+            {"key": "node.terminal.default", "type": "string", "default": "ghostty", "doc": "a node's"},
+        ]})
+    }
+
+    /// A core in memory, as /v1/me/config answers.
+    pub struct Fake {
+        pub config: RefCell<Value>,
+        pub puts: RefCell<Vec<Map<String, Value>>>,
+        /// a change made elsewhere just before the next PUT
+        pub race: RefCell<Option<(String, Value)>>,
+    }
+
+    impl Fake {
+        pub fn new() -> Fake {
+            Fake {
+                config: RefCell::new(json!({"version": 1, "values": {"app.panes.terminal.on_exit": "retry",
+                                                                     "app.panes.agents": true}, "set": []})),
+                puts: RefCell::default(),
+                race: RefCell::default(),
+            }
+        }
+
+        fn apply(&self, values: &Map<String, Value>) {
+            let mut c = self.config.borrow_mut();
+            let defaults = keys(&schema(), None);
+            for (k, v) in values {
+                let mut set: Vec<String> =
+                    c["set"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+                set.retain(|s| s != k);
+                if v.is_null() {
+                    c["values"][k] = defaults.iter().find(|d| &d.key == k).unwrap().default.clone();
+                } else {
+                    c["values"][k] = v.clone();
+                    set.push(k.clone());
+                }
+                c["set"] = json!(set);
+            }
+            c["version"] = json!(c["version"].as_i64().unwrap() + 1);
+        }
+    }
+
+    impl Store for Fake {
+        fn schema(&self) -> Result<Value, String> {
+            Ok(schema())
+        }
+        fn get(&self) -> Result<Value, String> {
+            Ok(self.config.borrow().clone())
+        }
+        fn put(&self, version: i64, values: &Map<String, Value>) -> Result<Put, String> {
+            if let Some((k, v)) = self.race.borrow_mut().take() {
+                self.apply(&Map::from_iter([(k, v)]));
+            }
+            if version != self.config.borrow()["version"].as_i64().unwrap() {
+                return Ok(Put::Stale(self.config.borrow().clone()));
+            }
+            self.puts.borrow_mut().push(values.clone());
+            self.apply(values);
+            Ok(Put::Done(self.config.borrow().clone()))
+        }
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("pm-appconfig-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn renders_every_key_and_reads_back_only_the_set_ones() {
+        let all = keys(&schema(), Some(SCOPE));
+        assert_eq!(all.len(), 2, "app keys only");
+        let config = json!({"version": 3, "values": {"app.panes.terminal.on_exit": "close", "app.panes.agents": true},
+                            "set": ["app.panes.terminal.on_exit"]});
+        let text = render(&all, &config);
+        assert!(text.contains("[panes]\n"), "{text}");
+        assert!(text.contains("[panes.terminal]\n# What a terminal pane does"), "{text}");
+        assert!(text.contains("# (close | retry · default \"retry\")\non_exit = \"close\"\n"), "{text}");
+        assert!(text.contains("# agents = true\n"), "{text}");
+        assert!(text.contains("# version 3 "), "{text}");
+        let back = parse(&text, &all).unwrap();
+        assert_eq!(Value::Object(back), json!({"app.panes.terminal.on_exit": "close"}));
+    }
+
+    #[test]
+    fn finds_and_coerces_keys_as_typed() {
+        let all = keys(&schema(), None);
+        assert_eq!(find(&all, "panes.terminal.on_exit").unwrap().key, "app.panes.terminal.on_exit");
+        assert!(find(&all, "app.panes.terminal.on_exits").unwrap_err().contains("show --defaults"));
+        assert!(find(&all, "app.terminal.on_exit").unwrap_err().contains("did you mean app.panes.terminal.on_exit"));
+        let on_exit = find(&all, "app.panes.terminal.on_exit").unwrap();
+        assert_eq!(coerce(on_exit, "close").unwrap(), json!("close"));
+        assert!(coerce(on_exit, "quit").unwrap_err().contains("close, retry"));
+        let agents = find(&all, "app.panes.agents").unwrap();
+        assert_eq!(coerce(agents, "off").unwrap(), json!(false));
+        assert!(coerce(agents, "maybe").is_err());
+    }
+
+    #[test]
+    fn an_edit_goes_to_core_and_a_change_elsewhere_stays() {
+        let d = tmp("sync");
+        let (file, synced) = (d.join("pointman/app.toml"), d.join("state/app.toml.synced"));
+        let core = Fake::new();
+        // first sync: the file is made from core
+        let (_, _, did) = sync(&core, &file, &synced, true).unwrap();
+        assert!(did.wrote && did.sent.is_empty());
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("# on_exit = \"retry\""));
+        // the person uncomments and changes a line; meanwhile the app turns agents off
+        std::fs::write(&file, text.replace("# on_exit = \"retry\"", "on_exit = \"close\"")).unwrap();
+        *core.race.borrow_mut() = Some(("app.panes.agents".into(), json!(false)));
+        let (_, config, did) = sync(&core, &file, &synced, true).unwrap();
+        assert_eq!(Value::Object(did.sent), json!({"app.panes.terminal.on_exit": "close"}));
+        assert_eq!(config["values"], json!({"app.panes.terminal.on_exit": "close", "app.panes.agents": false}));
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("\non_exit = \"close\"\n") && text.contains("\nagents = false\n"), "{text}");
+        // taking the line out puts it back to its default
+        std::fs::write(&file, text.replace("\non_exit = \"close\"\n", "\n")).unwrap();
+        let (_, config, did) = sync(&core, &file, &synced, true).unwrap();
+        assert_eq!(Value::Object(did.sent), json!({"app.panes.terminal.on_exit": null}));
+        assert_eq!(config["values"]["app.panes.terminal.on_exit"], json!("retry"));
+        // nothing changed: nothing sent, nothing written
+        let (_, _, did) = sync(&core, &file, &synced, true).unwrap();
+        assert_eq!(did, Synced::default());
+    }
+
+    #[test]
+    fn a_file_made_by_hand_sets_only_what_it_says() {
+        let d = tmp("hand");
+        let (file, synced) = (d.join("app.toml"), d.join("app.toml.synced"));
+        let core = Fake::new();
+        core.apply(&Map::from_iter([("app.panes.agents".to_string(), json!(false))]));
+        std::fs::write(&file, "[panes.terminal]\non_exit = \"close\"\n").unwrap();
+        let (_, config, did) = sync(&core, &file, &synced, true).unwrap();
+        assert_eq!(Value::Object(did.sent), json!({"app.panes.terminal.on_exit": "close"}));
+        assert_eq!(config["values"]["app.panes.agents"], json!(false), "not put back to its default");
+    }
+
+    #[test]
+    fn a_read_leaves_unsent_edits_alone_and_bad_ones_are_refused() {
+        let d = tmp("read");
+        let (file, synced) = (d.join("app.toml"), d.join("app.toml.synced"));
+        let core = Fake::new();
+        sync(&core, &file, &synced, true).unwrap();
+        let edited = std::fs::read_to_string(&file).unwrap().replace("# on_exit = \"retry\"", "on_exit = \"close\"");
+        std::fs::write(&file, &edited).unwrap();
+        let (_, _, did) = sync(&core, &file, &synced, false).unwrap();
+        assert!(!did.wrote && did.sent.is_empty() && did.kept);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), edited, "the edit is still there");
+        assert!(core.puts.borrow().is_empty());
+        std::fs::write(&file, edited.replace("[panes.terminal]", "[panes.terminal]\nbogus = 1")).unwrap();
+        assert!(sync(&core, &file, &synced, true).unwrap_err().contains("no setting app.panes.terminal.bogus"));
+        std::fs::write(&file, "on_exit = ").unwrap();
+        assert!(sync(&core, &file, &synced, true).unwrap_err().contains("isn't valid TOML"));
+    }
+}

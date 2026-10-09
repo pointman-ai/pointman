@@ -76,6 +76,10 @@ pub const PATHS: &[(&str, &str)] = &[
     ("POST", "/v1/workspaces/{ws}/permissions"),
     ("GET", "/v1/workspaces/{ws}/permissions/{permission}"),
     ("GET", "/v1/workspaces/{ws}/machines/{machine}/permissions"),
+    // MB-366: your app settings (`pointman config`)
+    ("GET", "/v1/config/schema"),
+    ("GET", "/v1/me/config"),
+    ("PUT", "/v1/me/config"),
 ];
 
 /// How many times a call is tried, and the wait before the second try (doubled each time).

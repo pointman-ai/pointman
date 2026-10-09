@@ -15,6 +15,7 @@ pub mod node;
 pub mod permissions; // MB-335
 pub mod post;
 pub mod secrets; // P4
+pub mod settings; // MB-366: `pointman config`
 pub mod setup; // P2
 pub mod vault;
 

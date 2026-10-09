@@ -303,6 +303,25 @@ def test_attach_is_the_rust_nodes_own(tmp_path, monkeypatch):
     assert not any(t.startswith("Bash(pointman attach") for t in wake.session_tools([]))
 
 
+def test_config_is_the_rust_nodes_own(tmp_path, monkeypatch):
+    """MB-366: `pointman config …` runs the Rust node's verbs under this name, as `permissions` does."""
+    import os
+    import shutil
+
+    from messageboard import cli
+    from messageboard.agent import node_update
+
+    monkeypatch.setattr(node_update, "tool_bin_dir", lambda: tmp_path)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    ran = []
+    monkeypatch.setattr(os, "execv", lambda path, argv: ran.append((path, argv)))
+    with pytest.raises(SystemExit, match="isn't installed here yet"):
+        cli.main(["config", "show"])
+    (tmp_path / "pointman-node").write_text("#!/bin/sh\n")
+    cli.main(["config", "set", "app.panes.terminal.on_exit", "close"])
+    assert ran == [(str(tmp_path / "pointman-node"), ["pointman", "config", "set", "app.panes.terminal.on_exit", "close"])]
+
+
 @pytest.fixture
 def devices_here(tmp_path, monkeypatch):
     """`pointman init`'s device step on a machine with the Rust node, against a fake core."""
