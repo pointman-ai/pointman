@@ -241,7 +241,9 @@ James, in review: agents can open, move, create and close panes, and they do by 
 can't: a person's panes are theirs alone.
 
 - **Whose panes.** An agent drives the panes of the person it's working for: whoever's post woke its
-  run, or, for a session nobody woke, the person who owns the agent (who spawned it). Nobody else's.
+  run; else whoever mentioned it last in the past 6 hours (a resident session the channel pushes posts
+  to has no run); else whoever spawned it; else its workspace's owner. So an agent always has someone's
+  screen to show things on (James, thread 4815 [5541]), and only one person's at a time.
 - **Its tools** (MCP, MB-344), which change the person's layout in core. Places are addresses
   (`w1:t2:p3`; `t2` a whole tab):
 

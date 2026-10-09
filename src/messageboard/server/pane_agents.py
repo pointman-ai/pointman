@@ -40,7 +40,8 @@ class Refused(Exception):
 def person_for(conn, agent_id: int) -> int | None:
     """The person an agent is working for now: whoever's post woke its newest run going, else the person
     who mentioned it last in the past 6 hours (a session that isn't a run: the channel pushed the post to
-    it), else whoever spawned it (through agents that spawned it)."""
+    it), else whoever spawned it (through agents that spawned it), else its workspace's owner. An agent
+    always has someone's screen to show things on (James, thread 4815 [5541])."""
     run = conn.execute("""SELECT m.author_id FROM agent_runs r JOIN messages m ON m.id = r.trigger_message_id
                           JOIN members a ON a.id = m.author_id
                           WHERE r.member_id = ? AND r.status IN ('running', 'cancelling') AND a.kind = 'human'
@@ -58,12 +59,17 @@ def person_for(conn, agent_id: int) -> int | None:
     for _ in range(MAX_SPAWN_HOPS):
         row = conn.execute("SELECT spawned_by FROM members WHERE id = ?", (who,)).fetchone()
         if row is None or row["spawned_by"] is None:
-            return None
+            break
         who = row["spawned_by"]
         kind = conn.execute("SELECT kind FROM members WHERE id = ?", (who,)).fetchone()
         if kind is not None and kind["kind"] == "human":
             return who
-    return None
+    owner = conn.execute("""SELECT o.member_id FROM workspace_members me
+                            JOIN workspace_members o ON o.workspace_id = me.workspace_id AND o.role = 'owner'
+                            JOIN members h ON h.id = o.member_id AND h.kind = 'human'
+                            WHERE me.member_id = ? ORDER BY me.workspace_id, o.joined_at LIMIT 1""",
+                         (agent_id,)).fetchone()
+    return owner[0] if owner is not None else None
 
 
 def settings(conn, person: int) -> dict:

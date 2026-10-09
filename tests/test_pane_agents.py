@@ -117,7 +117,10 @@ def test_a_shell_is_a_request_and_nobody_elses_panes_move(woken):
     woken["conn"].execute("UPDATE agent_runs SET status = 'done'")
     woken["conn"].execute("UPDATE messages SET created_at = created_at - 7 * 3600")   # James's mention: hours ago
     text, err = call(c, scene, "read_layout")
-    assert err and "aren't working for anyone" in text                       # no run, no recent mention, no spawner
+    assert not err, text                         # no run, recent mention or spawner: the workspace's owner, James
+    woken["conn"].execute("UPDATE workspace_members SET role = 'admin' WHERE role = 'owner'")
+    text, err = call(c, scene, "read_layout")
+    assert err and "nobody whose panes" in text                              # and with no owner, nobody
 
 
 def test_an_agent_spawned_by_a_person_works_for_them_between_runs(woken):
@@ -132,7 +135,7 @@ def test_an_agent_spawned_by_a_person_works_for_them_between_runs(woken):
     for who in (gantt, helper):
         text, err = call(c, who, "open_pane", board_view=True)
         assert not err and "@james" in text, text
-    assert pane_agents.person_for(conn, woken["ids"]["scene"]) is None
+    assert pane_agents.person_for(conn, woken["ids"]["scene"]) == woken["ids"]["james"]     # the workspace's owner
 
 
 def test_a_layout_an_agent_changed_reaches_the_persons_apps(woken):
@@ -149,8 +152,9 @@ def test_a_layout_an_agent_changed_reaches_the_persons_apps(woken):
 
 
 def test_a_session_that_isnt_a_run_works_for_whoever_mentioned_it_last(woken):
-    """James, thread 4815 [5539]: a resident session (the channel pushed his mention to it, no run) was
-    refused as working for nobody. The person who mentioned it last, in the past 6 hours, counts."""
+    """James, thread 4815 [5539]/[5541]: a resident session (the channel pushed his mention to it, no run)
+    was refused as working for nobody. The person who mentioned it last, in the past 6 hours, counts, and
+    the workspace's owner after everything else."""
     conn, c, scene = woken["conn"], woken["client"], woken["scene"]
     conn.execute("UPDATE agent_runs SET status = 'done'")                       # no run: only the mention
     assert pane_agents.person_for(conn, woken["ids"]["scene"]) == woken["ids"]["james"]
@@ -166,6 +170,6 @@ def test_a_session_that_isnt_a_run_works_for_whoever_mentioned_it_last(woken):
     helper_id = conn.execute("SELECT id FROM members WHERE handle = 'helper'").fetchone()[0]
     board.post(conn, general, helper_id, "@scene over to you")
     assert pane_agents.person_for(conn, woken["ids"]["scene"]) == olive_id and bot
-    conn.execute("UPDATE messages SET created_at = created_at - 7 * 3600")       # all of it hours ago: nobody
-    assert pane_agents.person_for(conn, woken["ids"]["scene"]) is None
+    conn.execute("UPDATE messages SET created_at = created_at - 7 * 3600")       # all of it hours ago: the owner
+    assert pane_agents.person_for(conn, woken["ids"]["scene"]) == woken["ids"]["james"]
 
