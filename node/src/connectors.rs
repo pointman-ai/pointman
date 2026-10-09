@@ -6,16 +6,22 @@
 
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 pub const PREFIX: &str = "claude.ai ";
-/// `claude mcp list` checks every server's health: not on every session.
+/// `claude mcp list` checks every server's health (4–8 s on the Mac): not on every session.
 const REFRESH: Duration = Duration::from_secs(300);
+/// A list older than REFRESH and this young is still used while a fresh one is made behind it, so a wake
+/// doesn't wait on those checks (each of @search's and @loupe's wakes that did took 3–16 s, thread 6216);
+/// one older is made first, so a connector added since is denied too.
+const STALE_OK: Duration = Duration::from_secs(1800);
 
 static CACHE: Mutex<Option<(Instant, Vec<String>)>> = Mutex::new(None);
+static LISTING: AtomicBool = AtomicBool::new(false);
 
 pub fn is_connector(name: &str) -> bool {
     name.strip_prefix(PREFIX).is_some_and(|rest| {
@@ -40,16 +46,37 @@ pub fn read_list(text: &str) -> Vec<String> {
 
 /// The account's connectors as Claude Code lists them here, kept a while; None if it can't say.
 pub fn listed(claude: &Path) -> Option<Vec<String>> {
-    if let Some((at, names)) = CACHE.lock().unwrap().as_ref() {
-        if at.elapsed() < REFRESH {
-            return Some(names.clone());
+    listed_within(claude, REFRESH, STALE_OK)
+}
+
+fn listed_within(claude: &Path, refresh: Duration, stale_ok: Duration) -> Option<Vec<String>> {
+    let kept = CACHE.lock().unwrap().clone();
+    if let Some((at, names)) = kept {
+        if at.elapsed() < refresh {
+            return Some(names);
+        }
+        if at.elapsed() < stale_ok {
+            if !LISTING.swap(true, Ordering::SeqCst) {
+                let claude = claude.to_path_buf();
+                std::thread::spawn(move || {
+                    list(&claude);
+                    LISTING.store(false, Ordering::SeqCst);
+                });
+            }
+            return Some(names);
         }
     }
+    list(claude)
+}
+
+fn list(claude: &Path) -> Option<Vec<String>> {
+    let started = Instant::now();
     let out = Command::new(claude).args(["mcp", "list"]).current_dir(crate::config::home()).output().ok()?;
     if !out.status.success() {
         return None;
     }
     let names = read_list(&String::from_utf8_lossy(&out.stdout));
+    tracing::info!("claude.ai connectors listed in {:.1} s: {}", started.elapsed().as_secs_f64(), names.len());
     *CACHE.lock().unwrap() = Some((Instant::now(), names.clone()));
     Some(names)
 }
@@ -128,5 +155,41 @@ mod tests {
         );
         // the account's list unknown: no connector rather than all of them
         assert!(settings(&own, &s(&["claude.ai Google Drive"]), None, &machine, &[]).get("deniedMcpServers").is_none());
+    }
+
+    #[test]
+    fn a_kept_list_is_used_while_a_fresh_one_is_made_and_one_too_old_is_made_first() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("pointman-connectors-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let claude = dir.join("claude");
+        let says = |name: &str| {
+            let script = format!(
+                "#!/bin/sh\necho x >> \"$(dirname \"$0\")/calls\"\nsleep 0.3\necho 'claude.ai {name}: https://c - ✓ Connected'\n"
+            );
+            std::fs::write(&claude, script).unwrap();
+            std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let calls = || std::fs::read_to_string(dir.join("calls")).map_or(0, |t| t.lines().count());
+        let (refresh, stale_ok) = (Duration::from_millis(500), Duration::from_secs(3));
+        let got = |want: &str| Some(vec![format!("claude.ai {want}")]);
+
+        says("Gmail");
+        assert_eq!(listed_within(&claude, refresh, stale_ok), got("Gmail"));
+        assert_eq!((listed_within(&claude, refresh, stale_ok), calls()), (got("Gmail"), 1), "kept, not listed again");
+        // past refresh: the kept one at once, and the fresh one for the next
+        std::thread::sleep(refresh);
+        says("Drive");
+        assert_eq!(listed_within(&claude, refresh, stale_ok), got("Gmail"));
+        let until = Instant::now() + Duration::from_secs(10);
+        while CACHE.lock().unwrap().as_ref().map(|c| c.1.clone()) != got("Drive") && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(listed_within(&claude, refresh, stale_ok), got("Drive"));
+        // past stale_ok: listed before it's used
+        std::thread::sleep(stale_ok);
+        says("Slack");
+        assert_eq!(listed_within(&claude, refresh, stale_ok), got("Slack"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
