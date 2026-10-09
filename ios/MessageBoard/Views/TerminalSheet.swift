@@ -168,6 +168,7 @@ final class TerminalScreenBox {
 struct TerminalCanvas: View {
     let session: TerminalSession
     let box: TerminalScreenBox
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Group {
@@ -176,7 +177,7 @@ struct TerminalCanvas: View {
             } else {
                 TerminalScreen(session: session, box: box)
                     .padding(TerminalScreen.inset)
-                    .background(Color(uiColor: TerminalScreen.background))
+                    .background(Color(uiColor: TerminalScreen.background(scheme)))
             }
         }
         .accessibilityIdentifier("terminal-screen")
@@ -201,7 +202,8 @@ struct ZoomingPane: UIViewRepresentable {
         scroll.showsVerticalScrollIndicator = false
         scroll.bouncesZoom = true
         scroll.contentInsetAdjustmentBehavior = .never
-        let tv = TerminalScreen.attach(session: session, box: box, coordinator: context.coordinator)
+        let tv = TerminalScreen.attach(session: session, box: box, coordinator: context.coordinator,
+                                       scheme: context.environment.colorScheme)
         tv.isScrollEnabled = false                       // a pane's screen, repainted: no scrollback to move through
         scroll.card.addSubview(tv)
         scroll.terminal = tv
@@ -213,8 +215,8 @@ struct ZoomingPane: UIViewRepresentable {
 
     func updateUIView(_ scroll: PaneScrollView, context: Context) {
         guard let tv = scroll.terminal else { return }
-        TerminalScreen.paint(tv)
-        scroll.card.backgroundColor = TerminalScreen.background
+        TerminalScreen.paint(tv, context.environment.colorScheme)
+        scroll.card.backgroundColor = TerminalScreen.background(context.environment.colorScheme)
         if tv.acceptsKeys != session.keysOn { tv.acceptsKeys = session.keysOn }
         let cell = box.cell.width > 0 ? box.cell : CGSize(width: 8, height: 16)
         let natural = CGSize(width: CGFloat(pane.cols) * cell.width + 1, height: CGFloat(pane.rows) * cell.height + 1)
@@ -237,7 +239,7 @@ final class PaneScrollView: UIScrollView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        card.backgroundColor = TerminalScreen.background
+        card.backgroundColor = TerminalScreen.standardBackground       // the theme's, once it's shown (ZoomingPane)
         card.layer.cornerRadius = Radius.card
         card.layer.cornerCurve = .continuous
         card.clipsToBounds = true
@@ -311,7 +313,7 @@ final class KeyedTerminalView: TerminalView {
         didSet { if !acceptsKeys && isFirstResponder { _ = resignFirstResponder() } }
     }
     override var canBecomeFirstResponder: Bool { acceptsKeys }
-    /// the theme's colours it has (ActiveLook's revision), and whether a theme's 16 are installed
+    /// the theme's colours it has (ActiveLook's revision and the colour scheme), and whether a theme's 16 are installed
     var painted = -1
     var themePalette = false
 }
@@ -323,18 +325,21 @@ struct TerminalScreen: UIViewRepresentable {
     /// SwiftTerm's own selection
     static let standardSelection = UIColor(red: 204 / 255, green: 221 / 255, blue: 237 / 255, alpha: 1)
 
-    /// The theme's terminal background, or today's.
-    static var background: UIColor { ActiveLook.shared.terminal.map { UIColor($0.background.color) } ?? standardBackground }
+    /// The theme's terminal background in a colour scheme (Automatic: its day or night theme's), or today's.
+    static func background(_ scheme: ColorScheme) -> UIColor {
+        ActiveLook.shared.terminal(scheme).map { UIColor($0.background.color) } ?? standardBackground
+    }
 
-    /// The theme's terminal colours on SwiftTerm's view, as it's made and when the theme changes. Its 16
-    /// only once a theme has given some (Terminal.app's put back after), so a view no theme coloured
-    /// draws as it always has.
-    static func paint(_ tv: KeyedTerminalView) {
+    /// The theme's terminal colours on SwiftTerm's view, as it's made and when the theme or the colour
+    /// scheme changes. Its 16 only once a theme has given some (Terminal.app's put back after), so a view
+    /// no theme coloured draws as it always has.
+    static func paint(_ tv: KeyedTerminalView, _ scheme: ColorScheme) {
         let look = ActiveLook.shared
-        guard tv.painted != look.revision else { return }
-        tv.painted = look.revision
-        let t = look.terminal
-        tv.nativeBackgroundColor = background
+        let key = look.revision * 2 + (scheme == .dark ? 1 : 0)
+        guard tv.painted != key else { return }
+        tv.painted = key
+        let t = look.terminal(scheme)
+        tv.nativeBackgroundColor = background(scheme)
         tv.nativeForegroundColor = t.map { UIColor($0.foreground.color) } ?? standardForeground
         tv.caretColor = t.map { UIColor($0.cursor.color) } ?? UIColor(Tone.working)
         tv.selectedTextBackgroundColor = t.map { UIColor($0.selection.color) } ?? standardSelection
@@ -355,17 +360,18 @@ struct TerminalScreen: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(session: session, box: box) }
 
     func makeUIView(context: Context) -> KeyedTerminalView {
-        let tv = Self.attach(session: session, box: box, coordinator: context.coordinator)
+        let tv = Self.attach(session: session, box: box, coordinator: context.coordinator, scheme: context.environment.colorScheme)
         tv.isScrollEnabled = true
         return tv
     }
 
     /// The session's SwiftTerm view (made once, then taken back from wherever it was), wired to this
     /// host: its delegate, its keys, the cell size and the node's bytes.
-    static func attach(session: TerminalSession, box: TerminalScreenBox, coordinator: Coordinator) -> KeyedTerminalView {
+    static func attach(session: TerminalSession, box: TerminalScreenBox, coordinator: Coordinator,
+                       scheme: ColorScheme) -> KeyedTerminalView {
         let (tv, new) = TerminalViewCache.view(for: session.id) {
             let tv = KeyedTerminalView(frame: .zero, font: .monospacedSystemFont(ofSize: 13, weight: .regular))
-            Self.paint(tv)
+            Self.paint(tv, scheme)
             tv.inputAccessoryView = nil              // the sheet's own key bar, under the terminal
             tv.optionAsMetaKey = true
             return tv
@@ -383,7 +389,7 @@ struct TerminalScreen: UIViewRepresentable {
     }
 
     func updateUIView(_ tv: KeyedTerminalView, context: Context) {
-        Self.paint(tv)
+        Self.paint(tv, context.environment.colorScheme)
         if tv.acceptsKeys != session.keysOn { tv.acceptsKeys = session.keysOn }
         // a shell is for typing: the keyboard comes up once it's live (a session waits for Take the keys)
         if session.isLive, session.target.kind == .shell, !context.coordinator.focused, tv.window != nil {

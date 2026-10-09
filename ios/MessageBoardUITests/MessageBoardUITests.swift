@@ -162,7 +162,7 @@ final class MessageBoardUITests: XCTestCase {
                 shot(app, "palette-\(name)-settings")
                 theme.tap()
                 sleep(1)
-                if look == "automatic" {
+                if name == "automatic" {
                     XCTAssertTrue(app.descendants(matching: .any)["night-picker"].waitForExistence(timeout: 5), "the day and night themes")
                 }
                 shot(app, "palette-\(name)-theme")

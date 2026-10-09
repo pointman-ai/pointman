@@ -301,8 +301,53 @@ final class RenderTests: XCTestCase {
                 let page = PaletteSheet(title: automatic ? "Automatic: \(theme.name)" : theme.name, state: state,
                                         charts: [specs[1], specs[0], specs[4]])
                     .background { SkyBackground() }
-                    .lookPalette(theme, as: automatic ? .automatic : nil)
+                    .lookPalette(theme)
                 try render("palette-\(automatic ? "automatic-" : "")\(theme.id)", page, looks: [(theme.scheme, .large)])
+            }
+        }
+    }
+
+    /// MB-380's proof: each of today's themes drawn whole (its scene alone, Today with its scene on, and its
+    /// palette sheet), as PNGs in THEME_PROOF_DIR, to compare with the same drawn before theme files.
+    func testRenderThemeProof() throws {
+        let dir = URL(fileURLWithPath: ProcessInfo.processInfo.environment["THEME_PROOF_DIR"] ?? NSTemporaryDirectory())
+            .appending(path: "theme-proof")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = try XCTUnwrap(Bundle(for: RenderTests.self).url(forResource: "chart-specs", withExtension: "json"))
+        let specs = try JSONDecoder().decode([ChartSpec].self, from: Data(contentsOf: url))
+        func run(_ id: Int, _ handle: String, _ status: String) throws -> AgentRun {
+            try decode(AgentRun.self, ["id": id, "handle": handle, "name": handle.capitalized, "status": status, "started_at": now - 600])
+        }
+        let needs = try [decode(NeedsYouItem.self, ["kind": "question",
+                                                   "message": message(1202, by: shipwright, "@james which accent?", ago: 600),
+                                                   "thread": ["id": 649, "title": "UI/UX"],
+                                                   "channel": ["id": 3, "name": "board-eng", "kind": "channel"]])]
+        let working = try [run(1, "shipwright", "running"), run(2, "palette", "running")]
+        let state = TodayState(needs: needs, working: working, today: working + [try run(3, "loupe", "done")],
+                               machinesOnline: 1, machines: 2)
+        func png<V: View>(_ view: V, _ scheme: ColorScheme, _ name: String) throws {
+            let content = view.frame(width: 390, alignment: .topLeading)
+                .background(scheme == .dark ? Color.black : Color.white)
+                .environment(try model()).environment(\.colorScheme, scheme).dynamicTypeSize(.large)
+            let renderer = ImageRenderer(content: content)
+            renderer.scale = 2
+            try XCTUnwrap(renderer.uiImage?.pngData()).write(to: dir.appending(path: "\(name).png"))
+        }
+        let defaults = UserDefaults.standard
+        for theme in ThemeRegistry.shared.builtIns {
+            defaults.set(true, forKey: Backdrop.key(theme.id))
+            defer { defaults.removeObject(forKey: Backdrop.key(theme.id)) }
+            try showing(theme) {
+                try png(ThemeScene(theme: theme).frame(height: 360), theme.scheme, "scene-\(theme.id)")
+                try png(VStack(alignment: .leading, spacing: 0) {
+                    Text("Today").font(.largeTitle.bold()).padding(.horizontal, Space.l).padding(.top, 62)
+                    TodayContent(state: state, loaded: true, open: { _ in })
+                }
+                    .frame(maxHeight: .infinity, alignment: .top).frame(height: 852)
+                    .background { TodayBackdrop() }.background { SkyBackground() }
+                    .lookPalette(theme), theme.scheme, "today-\(theme.id)")
+                try png(PaletteSheet(title: theme.name, state: state, charts: [specs[1], specs[0], specs[4]])
+                    .background { SkyBackground() }.lookPalette(theme), theme.scheme, "palette-\(theme.id)")
             }
         }
     }

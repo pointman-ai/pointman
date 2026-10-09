@@ -212,19 +212,18 @@ private struct LookScheme: ViewModifier {
     /// Automatic asks for no colour scheme, so `scheme` is the system's, and picks its day or night theme by it.
     func body(content: Content) -> some View {
         let shown = look.resolved(scheme)
-        content.lookPalette(shown, as: look).preferredColorScheme(look == .automatic ? nil : shown.scheme)
+        content.lookPalette(shown).preferredColorScheme(look == .automatic ? nil : shown.scheme)
     }
 }
 
 extension View {
     /// One theme's palette and sky, for what's inside: its accent as the tint (and as `Color.accentColor`,
     /// so nothing shows the app's own), its sky, and its type (Hackerman's monospaced). `.lookScheme()` uses
-    /// it with the theme picked in Settings (`as`: Automatic, which switches with the colour scheme);
-    /// renders use it with each theme.
-    func lookPalette(_ theme: Theme, as look: Look? = nil) -> some View {
+    /// it with the theme picked in Settings (Automatic's showing one); renders use it with each theme.
+    func lookPalette(_ theme: Theme) -> some View {
         tint(theme.hues.accent).accentColor(theme.hues.accent)
             .fontDesign(theme.font)
-            .environment(\.look, look ?? Look(theme.id))
+            .environment(\.look, Look(theme.id))
     }
 }
 
@@ -278,8 +277,6 @@ struct Hues {
     private(set) var hues: Hues
     /// and how it colours code, the same way (MB-208)
     private(set) var syntax: SyntaxPalette
-    /// and its terminals' (nil: today's dark terminal); Automatic's night theme's, as terminals are dark
-    private(set) var terminal: TerminalPalette?
     /// one more each time it changes, for what draws outside SwiftUI (terminals) to follow
     private(set) var revision = 0
 
@@ -320,11 +317,9 @@ struct Hues {
         if look != .automatic, let one = themes.theme(look.rawValue) {
             hues = one.hues
             syntax = one.syntax
-            terminal = one.terminal
         } else {
             hues = .adaptive(light: day.hues, dark: night.hues)
             syntax = .adaptive(light: day.syntax, dark: night.syntax)
-            terminal = night.terminal
         }
     }
 
@@ -333,6 +328,9 @@ struct Hues {
         if look != .automatic, let one = ThemeRegistry.shared.theme(look.rawValue) { return one }
         return scheme == .dark ? night : day
     }
+
+    /// Its terminals' colours in a colour scheme (nil: today's dark terminal).
+    func terminal(_ scheme: ColorScheme) -> TerminalPalette? { shown(scheme).terminal }
 }
 
 extension Color {
