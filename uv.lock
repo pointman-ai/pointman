@@ -716,7 +716,6 @@ dependencies = [
     { name = "qrcode" },
     { name = "tomlkit" },
     { name = "uvicorn", extra = ["standard"] },
-    { name = "watchfiles" },
 ]
 
 [package.optional-dependencies]
@@ -759,7 +758,6 @@ requires-dist = [
     { name = "qrcode", specifier = ">=8.2" },
     { name = "tomlkit", specifier = ">=0.15.1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.54.0" },
-    { name = "watchfiles", specifier = ">=1.3.0" },
 ]
 provides-extras = ["s3", "postgres", "local"]
 
