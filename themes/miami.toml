@@ -43,3 +43,46 @@ cursor = "#2FE0CF"
 selection = "#2FE0CF40"
 palette = ["#13233D", "#FF5C7A", "#7CF29A", "#FFE07A", "#6EA0FF", "#FF7AC0", "#2FE0CF", "#D0DCE6",
            "#4A5D80", "#FF8FA3", "#A8FFC0", "#FFF0A8", "#9CC0FF", "#FFA3D6", "#7FF5EA", "#FFFFFF"]
+
+[scene]
+caption = "Sunset over the bay"
+sky = ["#0E1A3D", "#4A1D5E", "#C33F86", "#FF9A76"]
+motion = true
+
+[[scene.layer]]
+kind = "sun"
+x = 0.5
+y = 0.55
+size = 0.17
+disc = ["#FFE08A", "#FF8FB8"]
+glow = "#FF6AD580"
+
+[[scene.layer]]
+kind = "skyline"
+base = 0.62
+rise = 0.12
+color = "#1A0B2E"
+window = "#2FE0CF"
+seed = 33
+
+[[scene.layer]]
+kind = "waves"
+count = 7
+top = 0.62
+bottom = 0.98
+color = ["#5B2A6E", "#2A1F55", "#0D1B3A"]
+amplitude = 0.008
+length = 0.4
+fill = true
+speed = 0.4
+
+[[scene.layer]]
+kind = "waves"
+count = 6
+top = 0.645
+bottom = 0.95
+color = ["#FF7AC0B3", "#2FE0CF66"]
+amplitude = 0.006
+length = 0.22
+line = 1.2
+speed = 0.7

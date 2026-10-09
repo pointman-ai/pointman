@@ -43,3 +43,43 @@ cursor = "#FF9ED8"
 selection = "#FF9ED840"
 palette = ["#2E1F4A", "#FF7A90", "#8CF2B0", "#FFE29A", "#8CC8FF", "#FF9ED8", "#7FF5E6", "#E6DDF5",
            "#6E5A90", "#FFA3B3", "#B5FFCF", "#FFF0B8", "#B3DCFF", "#FFC2E6", "#B0FFF5", "#FFFFFF"]
+
+[scene]
+caption = "A pastel sun over a teal grid"
+sky = ["#1F0F3D", "#4B2378", "#B9488F", "#FF9ECF"]
+motion = true
+
+[[scene.layer]]
+kind = "pixels"
+color = "#FF9ED8"
+spacing = 9
+from = 0.32
+to = 0.0
+top = 0.0
+bottom = 0.45
+speed = 0.25
+
+[[scene.layer]]
+kind = "sun"
+x = 0.5
+y = 0.5
+size = 0.22
+disc = ["#FFF6B8", "#FFB3DE", "#FF71CE"]
+glow = "#FF71CE66"
+stripes = 5
+
+[[scene.layer]]
+kind = "grid"
+horizon = 0.62
+color = "#7FF5E6"
+floor = ["#3A1466", "#150828"]
+glow = "#B967FF"
+spacing = 0.12
+rows = 12
+speed = 0.35
+
+[[scene.layer]]
+kind = "scanlines"
+spacing = 4
+opacity = 0.18
+vignette = 0.3

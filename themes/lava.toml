@@ -43,3 +43,32 @@ cursor = "#FF7A3D"
 selection = "#FF7A3D40"
 palette = ["#2A0F2A", "#FF4D5E", "#7FE08A", "#FFC247", "#8A8CFF", "#FF5CD6", "#5CE0E0", "#E8D6E0",
            "#6A4A66", "#FF7A88", "#A8F5B0", "#FFD98A", "#B0B2FF", "#FF9AE6", "#9AF0F0", "#FFFFFF"]
+
+[scene]
+caption = "A lava lamp"
+sky = ["#24061A", "#3D0A27", "#160410"]
+motion = true
+
+[[scene.layer]]
+kind = "blobs"
+colors = ["#FF2E6340", "#FF8A3D33", "#C2185B40"]
+count = 5
+size = 0.5
+softness = 1.0
+seed = 11
+speed = 0.1
+blend = "add"
+
+[[scene.layer]]
+kind = "blobs"
+colors = ["#FFB03A", "#FF5E3A", "#FF2E63", "#E0245E"]
+count = 9
+size = 0.1
+seed = 4
+speed = 0.18
+goo = true
+
+[[scene.layer]]
+kind = "grain"
+color = "#FFFFFF"
+opacity = 0.05

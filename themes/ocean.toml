@@ -43,3 +43,47 @@ cursor = "#4CF2FF"
 selection = "#4CF2FF40"
 palette = ["#0E2232", "#FF6B7A", "#6EF0A0", "#FFC46B", "#5E9BFF", "#C38AFF", "#4CF2FF", "#C9DCE2",
            "#3F5A6B", "#FF97A0", "#A3FFC5", "#FFDB9E", "#8FBAFF", "#DDB5FF", "#9AF8FF", "#FFFFFF"]
+
+[scene]
+caption = "Glowing plankton in the deep"
+sky = ["#06304A", "#03203A", "#020B1A"]
+motion = true
+
+[[scene.layer]]
+kind = "waves"
+count = 4
+top = 0.04
+bottom = 0.16
+color = ["#4FD8E866", "#2FA8C833"]
+amplitude = 0.012
+length = 0.5
+line = 1.5
+speed = 0.5
+
+[[scene.layer]]
+kind = "blobs"
+colors = ["#00E5FF22", "#2E6BFF22", "#00FFC81A"]
+count = 6
+size = 0.35
+softness = 1.0
+seed = 8
+speed = 0.08
+blend = "add"
+
+[[scene.layer]]
+kind = "stars"
+count = 160
+color = "#7FF6FF"
+seed = 12
+twinkle = true
+
+[[scene.layer]]
+kind = "waves"
+count = 5
+top = 0.62
+bottom = 0.96
+color = ["#05243B", "#03182A", "#020B16"]
+amplitude = 0.03
+length = 0.7
+fill = true
+speed = 0.15

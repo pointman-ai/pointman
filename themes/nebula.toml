@@ -43,3 +43,38 @@ cursor = "#FF79DA"
 selection = "#FF79DA40"
 palette = ["#1E1236", "#FF5C7A", "#74E8A8", "#FFD27A", "#7F8CFF", "#FF79DA", "#7FD8FF", "#DDD6F0",
            "#5A4A80", "#FF8FA6", "#A6F5C8", "#FFE6A8", "#A8B2FF", "#FFA8E8", "#B0ECFF", "#FFFFFF"]
+
+[scene]
+caption = "Gas clouds among the stars"
+sky = ["#1A0A33", "#120428", "#07040F"]
+motion = true
+
+[[scene.layer]]
+kind = "blobs"
+colors = ["#7B2FF759", "#FF2E9740", "#2E6BFF4D", "#00E5FF26"]
+count = 9
+size = 0.32
+softness = 1.0
+seed = 21
+speed = 0.05
+blend = "add"
+
+[[scene.layer]]
+kind = "stars"
+count = 320
+color = "#F4F0FF"
+seed = 9
+twinkle = true
+
+[[scene.layer]]
+kind = "sun"
+x = 0.72
+y = 0.22
+size = 0.012
+disc = "#FFFFFF"
+glow = "#B79CFF99"
+
+[[scene.layer]]
+kind = "grain"
+color = "#FFFFFF"
+opacity = 0.04

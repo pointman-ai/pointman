@@ -43,3 +43,35 @@ cursor = "#B7B4FF"
 selection = "#B7B4FF60"
 palette = ["#000000", "#CB9284", "#77AE63", "#BD9A6E", "#A094F0", "#C18CDB", "#74A8B6", "#959595",
            "#6C6C6C", "#EBB2A3", "#9AD284", "#B8C76F", "#C1C1FF", "#E6B4FF", "#99CFDD", "#FFFFFF"]
+
+[scene]
+caption = "Raster bars on a C64"
+sky = ["#7869C4", "#40318D", "#40318D", "#40318D"]
+motion = true
+
+[[scene.layer]]
+kind = "waves"
+count = 8
+top = 0.2
+bottom = 0.62
+color = ["#9F4E44", "#CB7E75", "#C9D487", "#9AE29B", "#6ABFC6", "#887ECB", "#A057A3", "#C9D487"]
+amplitude = 0.035
+length = 1.6
+line = 7
+speed = 1.4
+
+[[scene.layer]]
+kind = "pixels"
+color = "#7869C4"
+spacing = 8
+from = 0.0
+to = 0.95
+top = 0.72
+bottom = 1.0
+shape = "square"
+
+[[scene.layer]]
+kind = "scanlines"
+spacing = 3
+opacity = 0.22
+vignette = 0.35

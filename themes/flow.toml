@@ -43,3 +43,31 @@ cursor = "#3FE6EE"
 selection = "#3FE6EE40"
 palette = ["#0B0E16", "#FF5A5F", "#5BE38F", "#FFC24D", "#5B7CFF", "#D46BFF", "#3FE6EE", "#C8CEDA",
            "#4A5266", "#FF8A8D", "#8CF0B0", "#FFD98A", "#8FA6FF", "#E9A0FF", "#8FF4F8", "#FFFFFF"]
+
+[scene]
+caption = "Glowing rings on a CRT"
+sky = ["#04040A", "#020205", "#000000"]
+motion = true
+
+[[scene.layer]]
+kind = "flow"
+x = -0.45
+y = 0.6
+inner = 0.35
+gap = 0.08
+rings = 24
+squash = 1.25
+width = 3
+glow = 14
+speed = 0.08
+angle = -90
+sweep = 180
+colors = ["#FF4A3AE6", "#E0409AD9", "#A040FFD9", "#6A3CFFD9", "#3046FFE6", "#2E50FFE6", "#46F0FF", "#2E50FFE6", "#FF6A2AF2",
+          "#FF8A34", "#FF9A3C", "#FF8A34", "#FF6A3A"]
+
+[[scene.layer]]
+kind = "scanlines"
+spacing = 3
+opacity = 0.35
+rgb = 0.3
+vignette = 0.5

@@ -43,3 +43,50 @@ cursor = "#0F380F"
 selection = "#0F380F33"
 palette = ["#0F380F", "#5A0015", "#0B3100", "#342800", "#23205F", "#540630", "#002F2F", "#306230",
            "#306230", "#7A1A2A", "#1E4A1E", "#4E4000", "#34337A", "#6E1A48", "#09494A", "#8BAC0F"]
+
+[scene]
+caption = "Hills on a pocket screen"
+sky = ["#9BBC0F", "#9BBC0F", "#8BAC0F"]
+
+[[scene.layer]]
+kind = "sun"
+x = 0.74
+y = 0.22
+size = 0.07
+disc = "#8BAC0F"
+glow = "#8BAC0F00"
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.62
+rise = 0.1
+waves = 5
+phase = 0.8
+top = "#8BAC0F"
+bottom = "#8BAC0F"
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.76
+rise = 0.09
+waves = 4
+phase = 2.6
+top = "#306230"
+bottom = "#306230"
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.9
+rise = 0.07
+waves = 3
+phase = 4.4
+top = "#0F380F"
+bottom = "#0F380F"
+
+[[scene.layer]]
+kind = "pixels"
+color = "#0F380F1F"
+spacing = 4
+from = 0.95
+to = 0.95
+shape = "square"

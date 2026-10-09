@@ -43,3 +43,40 @@ cursor = "#D10089"
 selection = "#D1008933"
 palette = ["#1E1E2A", "#B0002F", "#006434", "#735000", "#005A92", "#A8006D", "#006065", "#8A8A9A",
            "#5A5A6A", "#C93944", "#007F49", "#916700", "#3255A4", "#C52D8D", "#007A81", "#B0B0BC"]
+
+[scene]
+caption = "Pink and blue, overprinted"
+sky = ["#F7F3EA", "#F1EBDD"]
+
+[[scene.layer]]
+kind = "sun"
+x = 0.68
+y = 0.34
+size = 0.2
+disc = "#FF48B0"
+glow = "#FF48B000"
+
+[[scene.layer]]
+kind = "pixels"
+color = "#0078BF"
+spacing = 7
+from = 0.0
+to = 0.7
+angle = 15
+blend = "multiply"
+
+[[scene.layer]]
+kind = "pixels"
+color = "#FF48B0"
+spacing = 7
+from = 0.6
+to = 0.0
+angle = 75
+top = 0.0
+bottom = 0.7
+blend = "multiply"
+
+[[scene.layer]]
+kind = "grain"
+color = "#2A2238"
+opacity = 0.12

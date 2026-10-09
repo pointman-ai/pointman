@@ -43,3 +43,44 @@ cursor = "#FF52A0"
 selection = "#FF52A040"
 palette = ["#1A1033", "#FF4D6D", "#3CF0B0", "#FFD319", "#7A7BFF", "#FF2E97", "#00E5FF", "#D6D0EA",
            "#5A4F80", "#FF7A93", "#7DFFCF", "#FFE36E", "#A0A6FF", "#FF6FB8", "#6FF2FF", "#FFFFFF"]
+
+[scene]
+caption = "A neon sun over the grid"
+sky = ["#0B0221", "#240844", "#6A1B6E", "#FF4F7B"]
+motion = true
+
+[[scene.layer]]
+kind = "stars"
+count = 90
+color = "#FFD6F5"
+twinkle = true
+
+[[scene.layer]]
+kind = "sun"
+x = 0.5
+y = 0.47
+size = 0.27
+disc = ["#FFF35C", "#FF9A3D", "#FF2E97"]
+glow = "#FF2E9780"
+stripes = 7
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.6
+rise = 0.15
+waves = 7
+phase = 2.2
+top = "#1A0636"
+bottom = "#0B0221"
+stroke = "#00E5FF"
+mesh = 3
+
+[[scene.layer]]
+kind = "grid"
+horizon = 0.6
+color = "#FF52A0"
+floor = ["#12032B", "#0B0221"]
+glow = "#FF52A0"
+spacing = 0.1
+rows = 14
+speed = 0.6
