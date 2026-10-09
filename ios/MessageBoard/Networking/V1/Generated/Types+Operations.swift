@@ -10183,6 +10183,582 @@ internal enum Operations {
             }
         }
     }
+    /// Get Folder
+    ///
+    /// A spawn's folder card as it is now (the same as its post's `folder`).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/folders/{fold}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/{fold}/get(getFolder)`.
+    internal enum GetFolder {
+        internal static let id: Swift.String = "getFolder"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/GET/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/GET/path/fold`.
+                internal var fold: Swift.String
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/GET/path/ws`.
+                internal var ws: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - fold:
+                ///   - ws:
+                internal init(
+                    fold: Swift.String,
+                    ws: Swift.String
+                ) {
+                    self.fold = fold
+                    self.ws = ws
+                }
+            }
+            internal var path: Operations.GetFolder.Input.Path
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/GET/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.GetFolder.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.GetFolder.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.GetFolder.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            internal init(
+                path: Operations.GetFolder.Input.Path,
+                headers: Operations.GetFolder.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/GET/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/GET/responses/200/content/application\/json`.
+                    case json(Components.Schemas.SpawnFolder)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.SpawnFolder {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.GetFolder.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.GetFolder.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/{fold}/get(getFolder)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.GetFolder.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.GetFolder.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            internal struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/GET/responses/422/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/GET/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.GetFolder.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.GetFolder.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/{fold}/get(getFolder)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.GetFolder.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Operations.GetFolder.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Allow Folder
+    ///
+    /// Allow it, signed by your device: its machine's node is sent `folder.allow` with the signature, checks it
+    /// against the devices pinned there, makes the folder and adds it, and the agent starts there. Owners only,
+    /// through a device's app; audited. 409 once it isn't open, or while the node isn't on the stream taking it.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/folders/{fold}/allow`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/{fold}/allow/post(allowFolder)`.
+    internal enum AllowFolder {
+        internal static let id: Swift.String = "allowFolder"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/allow/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/allow/POST/path/fold`.
+                internal var fold: Swift.String
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/allow/POST/path/ws`.
+                internal var ws: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - fold:
+                ///   - ws:
+                internal init(
+                    fold: Swift.String,
+                    ws: Swift.String
+                ) {
+                    self.fold = fold
+                    self.ws = ws
+                }
+            }
+            internal var path: Operations.AllowFolder.Input.Path
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/allow/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.AllowFolder.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.AllowFolder.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.AllowFolder.Input.Headers
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/allow/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/allow/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.FolderApproval)
+            }
+            internal var body: Operations.AllowFolder.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.AllowFolder.Input.Path,
+                headers: Operations.AllowFolder.Input.Headers = .init(),
+                body: Operations.AllowFolder.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/allow/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/allow/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.SpawnFolder)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.SpawnFolder {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.AllowFolder.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.AllowFolder.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/{fold}/allow/post(allowFolder)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.AllowFolder.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.AllowFolder.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            internal struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/allow/POST/responses/422/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/allow/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.AllowFolder.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.AllowFolder.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/{fold}/allow/post(allowFolder)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.AllowFolder.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Operations.AllowFolder.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Decline Folder
+    ///
+    /// Not now: the agent starts in ~/agents/<name> on that machine instead. Owners only, unsigned; audited.
+    /// 409 once it isn't open.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/folders/{fold}/decline`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/{fold}/decline/post(declineFolder)`.
+    internal enum DeclineFolder {
+        internal static let id: Swift.String = "declineFolder"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/decline/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/decline/POST/path/fold`.
+                internal var fold: Swift.String
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/decline/POST/path/ws`.
+                internal var ws: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - fold:
+                ///   - ws:
+                internal init(
+                    fold: Swift.String,
+                    ws: Swift.String
+                ) {
+                    self.fold = fold
+                    self.ws = ws
+                }
+            }
+            internal var path: Operations.DeclineFolder.Input.Path
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/decline/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.DeclineFolder.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.DeclineFolder.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.DeclineFolder.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            internal init(
+                path: Operations.DeclineFolder.Input.Path,
+                headers: Operations.DeclineFolder.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/decline/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/decline/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.SpawnFolder)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.SpawnFolder {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.DeclineFolder.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.DeclineFolder.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/{fold}/decline/post(declineFolder)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.DeclineFolder.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.DeclineFolder.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            internal struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/decline/POST/responses/422/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/folders/{fold}/decline/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.DeclineFolder.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.DeclineFolder.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/{fold}/decline/post(declineFolder)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.DeclineFolder.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Operations.DeclineFolder.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Offer App
     ///
     /// Ask for the board's GitHub App to be made: core DMs the owner a one-time link (whoever makes
@@ -23234,6 +23810,379 @@ internal enum Operations {
             }
         }
     }
+    /// List Projects
+    ///
+    /// Every project here, with where its board comes from: core's own (`native`), or an extension's pane
+    /// (`{extension, open, target}`). The Project pane offers these.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/projects`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/get(listProjects)`.
+    internal enum ListProjects {
+        internal static let id: Swift.String = "listProjects"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/GET/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/GET/path/ws`.
+                internal var ws: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - ws:
+                internal init(ws: Swift.String) {
+                    self.ws = ws
+                }
+            }
+            internal var path: Operations.ListProjects.Input.Path
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/GET/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListProjects.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListProjects.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.ListProjects.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            internal init(
+                path: Operations.ListProjects.Input.Path,
+                headers: Operations.ListProjects.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/GET/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/GET/responses/200/content/application\/json`.
+                    case json([Components.Schemas.ConnectedProject])
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: [Components.Schemas.ConnectedProject] {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ListProjects.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ListProjects.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/get(listProjects)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.ListProjects.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.ListProjects.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            internal struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/GET/responses/422/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/GET/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ListProjects.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ListProjects.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/get(listProjects)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.ListProjects.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Operations.ListProjects.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Connect Project
+    ///
+    /// A new project for the Project pane: a native one (its key and name), or one an extension serves (the
+    /// `{extension, open, target}` its board pane's `targets` command offered). Owners and admins.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/projects`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/post(connectProject)`.
+    internal enum ConnectProject {
+        internal static let id: Swift.String = "connectProject"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/POST/path/ws`.
+                internal var ws: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - ws:
+                internal init(ws: Swift.String) {
+                    self.ws = ws
+                }
+            }
+            internal var path: Operations.ConnectProject.Input.Path
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ConnectProject.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ConnectProject.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.ConnectProject.Input.Headers
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.ConnectProject)
+            }
+            internal var body: Operations.ConnectProject.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.ConnectProject.Input.Path,
+                headers: Operations.ConnectProject.Input.Headers = .init(),
+                body: Operations.ConnectProject.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Created: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/POST/responses/201/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/POST/responses/201/content/application\/json`.
+                    case json(Components.Schemas.ConnectedProject)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.ConnectedProject {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ConnectProject.Output.Created.Body
+                /// Creates a new `Created`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ConnectProject.Output.Created.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/post(connectProject)/responses/201`.
+            ///
+            /// HTTP response code: `201 created`.
+            case created(Operations.ConnectProject.Output.Created)
+            /// The associated value of the enum case if `self` is `.created`.
+            ///
+            /// - Throws: An error if `self` is not `.created`.
+            /// - SeeAlso: `.created`.
+            internal var created: Operations.ConnectProject.Output.Created {
+                get throws {
+                    switch self {
+                    case let .created(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "created",
+                            response: self
+                        )
+                    }
+                }
+            }
+            internal struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/POST/responses/422/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ConnectProject.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ConnectProject.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/post(connectProject)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.ConnectProject.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Operations.ConnectProject.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Get Workspace File
     ///
     /// The workspace file (TOML): teams and their sprint cadences, initiatives, and kinds.
@@ -23438,6 +24387,21 @@ internal enum Operations {
                 }
             }
             internal var path: Operations.PutWorkspaceFile.Input.Path
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/projects.toml/PUT/query`.
+            internal struct Query: Sendable, Hashable {
+                /// check it: the same answer, nothing saved
+                ///
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/projects.toml/PUT/query/dry_run`.
+                internal var dryRun: Swift.Bool?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - dryRun: check it: the same answer, nothing saved
+                internal init(dryRun: Swift.Bool? = nil) {
+                    self.dryRun = dryRun
+                }
+            }
+            internal var query: Operations.PutWorkspaceFile.Input.Query
             /// - Remark: Generated from `#/paths/workspaces/{ws}/projects.toml/PUT/header`.
             internal struct Headers: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/workspaces/{ws}/projects.toml/PUT/header/if-match`.
@@ -23467,14 +24431,17 @@ internal enum Operations {
             ///
             /// - Parameters:
             ///   - path:
+            ///   - query:
             ///   - headers:
             ///   - body:
             internal init(
                 path: Operations.PutWorkspaceFile.Input.Path,
+                query: Operations.PutWorkspaceFile.Input.Query = .init(),
                 headers: Operations.PutWorkspaceFile.Input.Headers = .init(),
                 body: Operations.PutWorkspaceFile.Input.Body
             ) {
                 self.path = path
+                self.query = query
                 self.headers = headers
                 self.body = body
             }
@@ -23570,6 +24537,178 @@ internal enum Operations {
             /// - Throws: An error if `self` is not `.unprocessableContent`.
             /// - SeeAlso: `.unprocessableContent`.
             internal var unprocessableContent: Operations.PutWorkspaceFile.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Disconnect Project
+    ///
+    /// Take a project an extension serves off the panes (its items stay in the tracker). Owners and admins.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/projects/{key}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/delete(disconnectProject)`.
+    internal enum DisconnectProject {
+        internal static let id: Swift.String = "disconnectProject"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/{key}/DELETE/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/{key}/DELETE/path/key`.
+                internal var key: Swift.String
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/{key}/DELETE/path/ws`.
+                internal var ws: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - key:
+                ///   - ws:
+                internal init(
+                    key: Swift.String,
+                    ws: Swift.String
+                ) {
+                    self.key = key
+                    self.ws = ws
+                }
+            }
+            internal var path: Operations.DisconnectProject.Input.Path
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/{key}/DELETE/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.DisconnectProject.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.DisconnectProject.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.DisconnectProject.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            internal init(
+                path: Operations.DisconnectProject.Input.Path,
+                headers: Operations.DisconnectProject.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct NoContent: Sendable, Hashable {
+                /// Creates a new `NoContent`.
+                internal init() {}
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/delete(disconnectProject)/responses/204`.
+            ///
+            /// HTTP response code: `204 noContent`.
+            case noContent(Operations.DisconnectProject.Output.NoContent)
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/delete(disconnectProject)/responses/204`.
+            ///
+            /// HTTP response code: `204 noContent`.
+            internal static var noContent: Self {
+                .noContent(.init())
+            }
+            /// The associated value of the enum case if `self` is `.noContent`.
+            ///
+            /// - Throws: An error if `self` is not `.noContent`.
+            /// - SeeAlso: `.noContent`.
+            internal var noContent: Operations.DisconnectProject.Output.NoContent {
+                get throws {
+                    switch self {
+                    case let .noContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "noContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            internal struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/{key}/DELETE/responses/422/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/{key}/DELETE/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.DisconnectProject.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.DisconnectProject.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/delete(disconnectProject)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.DisconnectProject.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Operations.DisconnectProject.Output.UnprocessableContent {
                 get throws {
                     switch self {
                     case let .unprocessableContent(response):
@@ -23807,7 +24946,8 @@ internal enum Operations {
     /// Apply a project file (making the project, if its key is new), in one transaction. With If-Match
     /// (the revision you read), what you changed is merged with what changed on the board since, and an
     /// item you took out is dropped; without it, the file wins and nothing is dropped. Answers with the
-    /// file as applied: new items' refs and states filled in, your comments kept.
+    /// file as applied: new items' refs and states filled in, your comments kept. With `dry_run`, the file is
+    /// checked the same way and nothing is saved (`pointman projects check`, MB-379).
     ///
     /// - Remark: HTTP `PUT /workspaces/{ws}/projects/{key}/toml`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/toml/put(putProjectFile)`.
@@ -23834,6 +24974,21 @@ internal enum Operations {
                 }
             }
             internal var path: Operations.PutProjectFile.Input.Path
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/{key}/toml/PUT/query`.
+            internal struct Query: Sendable, Hashable {
+                /// check it: the same answer, nothing saved
+                ///
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/{key}/toml/PUT/query/dry_run`.
+                internal var dryRun: Swift.Bool?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - dryRun: check it: the same answer, nothing saved
+                internal init(dryRun: Swift.Bool? = nil) {
+                    self.dryRun = dryRun
+                }
+            }
+            internal var query: Operations.PutProjectFile.Input.Query
             /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/{key}/toml/PUT/header`.
             internal struct Headers: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/workspaces/{ws}/projects/{key}/toml/PUT/header/if-match`.
@@ -23863,14 +25018,17 @@ internal enum Operations {
             ///
             /// - Parameters:
             ///   - path:
+            ///   - query:
             ///   - headers:
             ///   - body:
             internal init(
                 path: Operations.PutProjectFile.Input.Path,
+                query: Operations.PutProjectFile.Input.Query = .init(),
                 headers: Operations.PutProjectFile.Input.Headers = .init(),
                 body: Operations.PutProjectFile.Input.Body
             ) {
                 self.path = path
+                self.query = query
                 self.headers = headers
                 self.body = body
             }

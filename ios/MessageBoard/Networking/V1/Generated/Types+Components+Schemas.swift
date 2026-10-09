@@ -1428,6 +1428,72 @@ extension Components {
                 case keys
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ConnectProject`.
+        internal struct ConnectProject: Codable, Hashable, Sendable {
+            /// 2-10 capitals and digits; a new native project, or the key an extension's project goes by
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConnectProject/key`.
+            internal var key: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ConnectProject/name`.
+            internal var name: Swift.String?
+            /// "native", or {extension, open, target} from a board pane's `targets`
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConnectProject/source`.
+            internal var source: OpenAPIRuntime.OpenAPIValueContainer?
+            /// Creates a new `ConnectProject`.
+            ///
+            /// - Parameters:
+            ///   - key: 2-10 capitals and digits; a new native project, or the key an extension's project goes by
+            ///   - name:
+            ///   - source: "native", or {extension, open, target} from a board pane's `targets`
+            internal init(
+                key: Swift.String,
+                name: Swift.String? = nil,
+                source: OpenAPIRuntime.OpenAPIValueContainer? = nil
+            ) {
+                self.key = key
+                self.name = name
+                self.source = source
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case key
+                case name
+                case source
+            }
+        }
+        /// A project a Project pane can show (MB-376): core's own, or one an extension serves.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ConnectedProject`.
+        internal struct ConnectedProject: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ConnectedProject/key`.
+            internal var key: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ConnectedProject/name`.
+            internal var name: Swift.String
+            /// "native", or {extension, open, target}: the extension's pane that shows its board
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConnectedProject/source`.
+            internal var source: OpenAPIRuntime.OpenAPIValueContainer
+            /// Creates a new `ConnectedProject`.
+            ///
+            /// - Parameters:
+            ///   - key:
+            ///   - name:
+            ///   - source: "native", or {extension, open, target}: the extension's pane that shows its board
+            internal init(
+                key: Swift.String,
+                name: Swift.String,
+                source: OpenAPIRuntime.OpenAPIValueContainer
+            ) {
+                self.key = key
+                self.name = name
+                self.source = source
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case key
+                case name
+                case source
+            }
+        }
         /// A post that asks a person to choose (an agent's options and its pick).
         ///
         /// - Remark: Generated from `#/components/schemas/DecisionOut`.
@@ -1691,6 +1757,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/cursor`.
             internal var cursor: Swift.String
+            /// folder.updated: the card as it is now (also in `post`)
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/folder`.
+            internal var folder: Components.Schemas.SpawnFolder?
             /// item.created / item.updated / item.moved: the item as it is now
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/item`.
@@ -1721,6 +1791,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/present`.
             internal var present: [Components.Schemas.PresentOut]?
+            /// project.updated: the workspace's projects as GET /v1/workspaces/{ws}/projects lists them now
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/projects`.
+            internal var projects: [Components.Schemas.ConnectedProject]?
             /// question.updated: the question as it is now (also in `post`)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/question`.
@@ -1739,7 +1813,7 @@ extension Components {
             internal var status: [Components.Schemas.StatusLineOut]?
             /// - Remark: Generated from `#/components/schemas/EventOut/thread`.
             internal var thread: Swift.String?
-            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (yours: your panes' layout, saved from another device or by an agent of yours) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml)
+            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (yours: your panes' layout, saved from another device or by an agent of yours) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/type`.
             internal var _type: Swift.String
@@ -1758,6 +1832,7 @@ extension Components {
             ///   - config: config.updated (yours): your settings as they are now
             ///   - counts: thread.created, post.created, post.deleted, thread.read: your badges after it, so the apps needn't ask
             ///   - cursor: pass back as `after` to continue from here
+            ///   - folder: folder.updated: the card as it is now (also in `post`)
             ///   - item: item.created / item.updated / item.moved: the item as it is now
             ///   - job: job.updated: the job as it is now
             ///   - layout: layout.updated (yours): your layout as it is now
@@ -1766,12 +1841,13 @@ extension Components {
             ///   - post:
             ///   - postId: the post it's about (thread.read: none)
             ///   - present: thread.present: who's in the thread now
+            ///   - projects: project.updated: the workspace's projects as GET /v1/workspaces/{ws}/projects lists them now
             ///   - question: question.updated: the question as it is now (also in `post`)
             ///   - readThrough: thread.read: read up to this post
             ///   - run: run.updated: the run as it is now
             ///   - status: thread.status: what's going on in the thread now
             ///   - thread:
-            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (yours: your panes' layout, saved from another device or by an agent of yours) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml)
+            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (yours: your panes' layout, saved from another device or by an agent of yours) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now)
             ///   - work: work.updated: that agent at work now, as GET …/at-work shows it (empty: it's stopped)
             ///   - workspace:
             internal init(
@@ -1781,6 +1857,7 @@ extension Components {
                 config: Components.Schemas.ConfigOut? = nil,
                 counts: Components.Schemas.EventCounts? = nil,
                 cursor: Swift.String,
+                folder: Components.Schemas.SpawnFolder? = nil,
                 item: Components.Schemas.ItemOut? = nil,
                 job: Components.Schemas.JobOut? = nil,
                 layout: Components.Schemas.LayoutOut? = nil,
@@ -1789,6 +1866,7 @@ extension Components {
                 post: Components.Schemas.PostOut? = nil,
                 postId: Swift.String? = nil,
                 present: [Components.Schemas.PresentOut]? = nil,
+                projects: [Components.Schemas.ConnectedProject]? = nil,
                 question: Components.Schemas.QuestionOut? = nil,
                 readThrough: Swift.String? = nil,
                 run: Components.Schemas.RunOut? = nil,
@@ -1804,6 +1882,7 @@ extension Components {
                 self.config = config
                 self.counts = counts
                 self.cursor = cursor
+                self.folder = folder
                 self.item = item
                 self.job = job
                 self.layout = layout
@@ -1812,6 +1891,7 @@ extension Components {
                 self.post = post
                 self.postId = postId
                 self.present = present
+                self.projects = projects
                 self.question = question
                 self.readThrough = readThrough
                 self.run = run
@@ -1828,6 +1908,7 @@ extension Components {
                 case config
                 case counts
                 case cursor
+                case folder
                 case item
                 case job
                 case layout
@@ -1836,6 +1917,7 @@ extension Components {
                 case post
                 case postId = "post_id"
                 case present
+                case projects
                 case question
                 case readThrough = "read_through"
                 case run
@@ -2202,6 +2284,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionPaneOut/opens`.
             internal var opens: [Swift.String]?
+            /// the command that lists what it can open ({targets: [{target, name, key}]}), for the Project pane's Add
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionPaneOut/targets`.
+            internal var targets: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ExtensionPaneOut/title`.
             internal var title: Swift.String
             /// Creates a new `ExtensionPaneOut`.
@@ -2210,22 +2296,26 @@ extension Components {
             ///   - format: blocks | board | page
             ///   - id:
             ///   - opens: link | item | command | menu (picked by hand, no target)
+            ///   - targets: the command that lists what it can open ({targets: [{target, name, key}]}), for the Project pane's Add
             ///   - title:
             internal init(
                 format: Swift.String,
                 id: Swift.String,
                 opens: [Swift.String]? = nil,
+                targets: Swift.String? = nil,
                 title: Swift.String
             ) {
                 self.format = format
                 self.id = id
                 self.opens = opens
+                self.targets = targets
                 self.title = title
             }
             internal enum CodingKeys: String, CodingKey {
                 case format
                 case id
                 case opens
+                case targets
                 case title
             }
         }
@@ -2475,6 +2565,23 @@ extension Components {
                 case updatedAt = "updated_at"
                 case versionCount = "version_count"
                 case versions
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/FolderApproval`.
+        internal struct FolderApproval: Codable, Hashable, Sendable {
+            /// op "folder.allow", request, machine and folder, as on the card
+            ///
+            /// - Remark: Generated from `#/components/schemas/FolderApproval/signed`.
+            internal var signed: Components.Schemas.Signed
+            /// Creates a new `FolderApproval`.
+            ///
+            /// - Parameters:
+            ///   - signed: op "folder.allow", request, machine and folder, as on the card
+            internal init(signed: Components.Schemas.Signed) {
+                self.signed = signed
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case signed
             }
         }
         /// - Remark: Generated from `#/components/schemas/FolderEntryOut`.
@@ -7317,6 +7424,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/files`.
             internal var files: [Components.Schemas.AttachedFileOut]?
+            /// a spawn into a folder its node doesn't allow yet (kind folder): the apps draw it as a card an owner allows, signed, or not
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/folder`.
+            internal var folder: Components.Schemas.SpawnFolder?
             /// - Remark: Generated from `#/components/schemas/PostOut/id`.
             internal var id: Swift.String
             /// message | chart | … (the apps draw a chart from `chart`)
@@ -7384,6 +7495,7 @@ extension Components {
             ///   - editedAt:
             ///   - _extension: an extension's answer (MB-276): {id, name, command, machine, asked_by, status: running | done | failed, error?, problems?, tapped_by?, tapped?}
             ///   - files: the files attached, in order
+            ///   - folder: a spawn into a folder its node doesn't allow yet (kind folder): the apps draw it as a card an owner allows, signed, or not
             ///   - id:
             ///   - kind: message | chart | … (the apps draw a chart from `chart`)
             ///   - machine: the computer an agent posted from
@@ -7405,6 +7517,7 @@ extension Components {
                 editedAt: Swift.String? = nil,
                 _extension: Components.Schemas.PostOut.ExtensionPayload? = nil,
                 files: [Components.Schemas.AttachedFileOut]? = nil,
+                folder: Components.Schemas.SpawnFolder? = nil,
                 id: Swift.String,
                 kind: Swift.String? = nil,
                 machine: Swift.String? = nil,
@@ -7426,6 +7539,7 @@ extension Components {
                 self.editedAt = editedAt
                 self._extension = _extension
                 self.files = files
+                self.folder = folder
                 self.id = id
                 self.kind = kind
                 self.machine = machine
@@ -7448,6 +7562,7 @@ extension Components {
                 case editedAt = "edited_at"
                 case _extension = "extension"
                 case files
+                case folder
                 case id
                 case kind
                 case machine
@@ -9151,6 +9266,109 @@ extension Components {
                 case device
                 case payload
                 case signature
+            }
+        }
+        /// A spawn into a folder its machine's node doesn't let agents run in (spawn_folders.py; James, thread 1018
+        /// [6064]): an owner allows it, signed by their device (POST …/folders/{id}/allow), and the node adds the
+        /// folder and the agent starts there. Not now, or nobody by `deadline`: it starts in `instead`.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SpawnFolder`.
+        internal struct SpawnFolder: Codable, Hashable, Sendable {
+            /// the agent being spawned (handle)
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnFolder/agent`.
+            internal var agent: Swift.String
+            /// who spawned it (handle)
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnFolder/asked_by`.
+            internal var askedBy: Swift.String?
+            /// when, unanswered, the agent starts in `instead` (ISO 8601)
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnFolder/deadline`.
+            internal var deadline: Swift.String
+            /// who allowed it or said not now (handle)
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnFolder/decided_by`.
+            internal var decidedBy: Swift.String?
+            /// the device that signed the approval (its fingerprint)
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnFolder/device`.
+            internal var device: Swift.String?
+            /// as the spawn asked: a signed approval names it
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnFolder/folder`.
+            internal var folder: Swift.String
+            /// a signed approval names it as `request`
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnFolder/id`.
+            internal var id: Swift.String
+            /// the node's own folder for it
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnFolder/instead`.
+            internal var instead: Swift.String
+            /// whose node: a signed approval names it
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnFolder/machine`.
+            internal var machine: Swift.String
+            /// why it starts in `instead`, once it does
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnFolder/result`.
+            internal var result: Swift.String?
+            /// open | approved (its node is adding it) | added (the agent starts there) | declined | expired | failed (each: the agent starts in `instead`)
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnFolder/state`.
+            internal var state: Swift.String
+            /// Creates a new `SpawnFolder`.
+            ///
+            /// - Parameters:
+            ///   - agent: the agent being spawned (handle)
+            ///   - askedBy: who spawned it (handle)
+            ///   - deadline: when, unanswered, the agent starts in `instead` (ISO 8601)
+            ///   - decidedBy: who allowed it or said not now (handle)
+            ///   - device: the device that signed the approval (its fingerprint)
+            ///   - folder: as the spawn asked: a signed approval names it
+            ///   - id: a signed approval names it as `request`
+            ///   - instead: the node's own folder for it
+            ///   - machine: whose node: a signed approval names it
+            ///   - result: why it starts in `instead`, once it does
+            ///   - state: open | approved (its node is adding it) | added (the agent starts there) | declined | expired | failed (each: the agent starts in `instead`)
+            internal init(
+                agent: Swift.String,
+                askedBy: Swift.String? = nil,
+                deadline: Swift.String,
+                decidedBy: Swift.String? = nil,
+                device: Swift.String? = nil,
+                folder: Swift.String,
+                id: Swift.String,
+                instead: Swift.String,
+                machine: Swift.String,
+                result: Swift.String? = nil,
+                state: Swift.String
+            ) {
+                self.agent = agent
+                self.askedBy = askedBy
+                self.deadline = deadline
+                self.decidedBy = decidedBy
+                self.device = device
+                self.folder = folder
+                self.id = id
+                self.instead = instead
+                self.machine = machine
+                self.result = result
+                self.state = state
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agent
+                case askedBy = "asked_by"
+                case deadline
+                case decidedBy = "decided_by"
+                case device
+                case folder
+                case id
+                case instead
+                case machine
+                case result
+                case state
             }
         }
         /// - Remark: Generated from `#/components/schemas/SprintOut`.

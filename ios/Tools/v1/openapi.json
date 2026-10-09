@@ -1016,6 +1016,57 @@
     "title": "ConfigSchemaOut",
     "type": "object"
    },
+   "ConnectProject": {
+    "properties": {
+     "key": {
+      "description": "2-10 capitals and digits; a new native project, or the key an extension's project goes by",
+      "title": "Key",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "source": {
+      "default": "native",
+      "description": "\"native\", or {extension, open, target} from a board pane's `targets`",
+      "title": "Source"
+     }
+    },
+    "required": [
+     "key"
+    ],
+    "title": "ConnectProject",
+    "type": "object"
+   },
+   "ConnectedProject": {
+    "description": "A project a Project pane can show (MB-376): core's own, or one an extension serves.",
+    "properties": {
+     "key": {
+      "examples": [
+       "MB",
+       "ALA"
+      ],
+      "title": "Key",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "source": {
+      "description": "\"native\", or {extension, open, target}: the extension's pane that shows its board",
+      "title": "Source"
+     }
+    },
+    "required": [
+     "key",
+     "name",
+     "source"
+    ],
+    "title": "ConnectedProject",
+    "type": "object"
+   },
    "DecisionOut": {
     "description": "A post that asks a person to choose (an agent's options and its pick).",
     "properties": {
@@ -1248,6 +1299,10 @@
       "title": "Cursor",
       "type": "string"
      },
+     "folder": {
+      "$ref": "#/components/schemas/SpawnFolder",
+      "description": "folder.updated: the card as it is now (also in `post`)"
+     },
      "item": {
       "$ref": "#/components/schemas/ItemOut",
       "description": "item.created / item.updated / item.moved: the item as it is now"
@@ -1284,6 +1339,14 @@
       "title": "Present",
       "type": "array"
      },
+     "projects": {
+      "description": "project.updated: the workspace's projects as GET /v1/workspaces/{ws}/projects lists them now",
+      "items": {
+       "$ref": "#/components/schemas/ConnectedProject"
+      },
+      "title": "Projects",
+      "type": "array"
+     },
      "question": {
       "$ref": "#/components/schemas/QuestionOut",
       "description": "question.updated: the question as it is now (also in `post`)"
@@ -1310,7 +1373,7 @@
       "type": "string"
      },
      "type": {
-      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (yours: your panes' layout, saved from another device or by an agent of yours) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml)",
+      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (yours: your panes' layout, saved from another device or by an agent of yours) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now)",
       "examples": [
        "post.created"
       ],
@@ -1583,6 +1646,11 @@
       "title": "Opens",
       "type": "array"
      },
+     "targets": {
+      "description": "the command that lists what it can open ({targets: [{target, name, key}]}), for the Project pane's Add",
+      "title": "Targets",
+      "type": "string"
+     },
      "title": {
       "title": "Title",
       "type": "string"
@@ -1794,6 +1862,19 @@
      "version_count"
     ],
     "title": "FileOut",
+    "type": "object"
+   },
+   "FolderApproval": {
+    "properties": {
+     "signed": {
+      "$ref": "#/components/schemas/Signed",
+      "description": "op \"folder.allow\", request, machine and folder, as on the card"
+     }
+    },
+    "required": [
+     "signed"
+    ],
+    "title": "FolderApproval",
     "type": "object"
    },
    "FolderEntryOut": {
@@ -5401,6 +5482,10 @@
       "title": "Files",
       "type": "array"
      },
+     "folder": {
+      "$ref": "#/components/schemas/SpawnFolder",
+      "description": "a spawn into a folder its node doesn't allow yet (kind folder): the apps draw it as a card an owner allows, signed, or not"
+     },
      "id": {
       "examples": [
        "post_1803"
@@ -6785,6 +6870,89 @@
      "signature"
     ],
     "title": "Signed",
+    "type": "object"
+   },
+   "SpawnFolder": {
+    "description": "A spawn into a folder its machine's node doesn't let agents run in (spawn_folders.py; James, thread 1018\n[6064]): an owner allows it, signed by their device (POST \u2026/folders/{id}/allow), and the node adds the\nfolder and the agent starts there. Not now, or nobody by `deadline`: it starts in `instead`.",
+    "properties": {
+     "agent": {
+      "description": "the agent being spawned (handle)",
+      "examples": [
+       "synth-nixos"
+      ],
+      "title": "Agent",
+      "type": "string"
+     },
+     "asked_by": {
+      "description": "who spawned it (handle)",
+      "title": "Asked By",
+      "type": "string"
+     },
+     "deadline": {
+      "description": "when, unanswered, the agent starts in `instead` (ISO 8601)",
+      "title": "Deadline",
+      "type": "string"
+     },
+     "decided_by": {
+      "description": "who allowed it or said not now (handle)",
+      "title": "Decided By",
+      "type": "string"
+     },
+     "device": {
+      "description": "the device that signed the approval (its fingerprint)",
+      "title": "Device",
+      "type": "string"
+     },
+     "folder": {
+      "description": "as the spawn asked: a signed approval names it",
+      "examples": [
+       "~/Documents/sheepbench"
+      ],
+      "title": "Folder",
+      "type": "string"
+     },
+     "id": {
+      "description": "a signed approval names it as `request`",
+      "examples": [
+       "fold_3"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "instead": {
+      "description": "the node's own folder for it",
+      "examples": [
+       "~/agents/synth-nixos"
+      ],
+      "title": "Instead",
+      "type": "string"
+     },
+     "machine": {
+      "description": "whose node: a signed approval names it",
+      "title": "Machine",
+      "type": "string"
+     },
+     "result": {
+      "description": "why it starts in `instead`, once it does",
+      "title": "Result",
+      "type": "string"
+     },
+     "state": {
+      "description": "open | approved (its node is adding it) | added (the agent starts there) | declined | expired | failed (each: the agent starts in `instead`)",
+      "title": "State",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "machine",
+     "folder",
+     "agent",
+     "state",
+     "deadline",
+     "instead"
+    ],
+    "title": "SpawnFolder",
     "type": "object"
    },
    "SprintOut": {
@@ -10894,6 +11062,187 @@
     "summary": "Browse",
     "tags": [
      "syncs"
+    ]
+   }
+  },
+  "/workspaces/{ws}/folders/{fold}": {
+   "get": {
+    "description": "A spawn's folder card as it is now (the same as its post's `folder`).",
+    "operationId": "getFolder",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "fold",
+      "required": true,
+      "schema": {
+       "title": "Fold",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SpawnFolder"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Folder",
+    "tags": [
+     "spawning"
+    ]
+   }
+  },
+  "/workspaces/{ws}/folders/{fold}/allow": {
+   "post": {
+    "description": "Allow it, signed by your device: its machine's node is sent `folder.allow` with the signature, checks it\nagainst the devices pinned there, makes the folder and adds it, and the agent starts there. Owners only,\nthrough a device's app; audited. 409 once it isn't open, or while the node isn't on the stream taking it.",
+    "operationId": "allowFolder",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "fold",
+      "required": true,
+      "schema": {
+       "title": "Fold",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FolderApproval"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SpawnFolder"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Allow Folder",
+    "tags": [
+     "spawning"
+    ]
+   }
+  },
+  "/workspaces/{ws}/folders/{fold}/decline": {
+   "post": {
+    "description": "Not now: the agent starts in ~/agents/<name> on that machine instead. Owners only, unsigned; audited.\n409 once it isn't open.",
+    "operationId": "declineFolder",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "fold",
+      "required": true,
+      "schema": {
+       "title": "Fold",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SpawnFolder"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Decline Folder",
+    "tags": [
+     "spawning"
     ]
    }
   },
@@ -15099,6 +15448,114 @@
     ]
    }
   },
+  "/workspaces/{ws}/projects": {
+   "get": {
+    "description": "Every project here, with where its board comes from: core's own (`native`), or an extension's pane\n(`{extension, open, target}`). The Project pane offers these.",
+    "operationId": "listProjects",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ConnectedProject"
+         },
+         "title": "Response Listprojects",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Projects",
+    "tags": [
+     "projects"
+    ]
+   },
+   "post": {
+    "description": "A new project for the Project pane: a native one (its key and name), or one an extension serves (the\n`{extension, open, target}` its board pane's `targets` command offered). Owners and admins.",
+    "operationId": "connectProject",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ConnectProject"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConnectedProject"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Connect Project",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
   "/workspaces/{ws}/projects.toml": {
    "get": {
     "description": "The workspace file (TOML): teams and their sprint cadences, initiatives, and kinds.",
@@ -15160,6 +15617,18 @@
       }
      },
      {
+      "description": "check it: the same answer, nothing saved",
+      "in": "query",
+      "name": "dry_run",
+      "required": false,
+      "schema": {
+       "default": false,
+       "description": "check it: the same answer, nothing saved",
+       "title": "Dry Run",
+       "type": "boolean"
+      }
+     },
+     {
       "in": "header",
       "name": "if-match",
       "required": false,
@@ -15207,6 +15676,56 @@
      }
     ],
     "summary": "Put Workspace File",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/workspaces/{ws}/projects/{key}": {
+   "delete": {
+    "description": "Take a project an extension serves off the panes (its items stay in the tracker). Owners and admins.",
+    "operationId": "disconnectProject",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "key",
+      "required": true,
+      "schema": {
+       "title": "Key",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Disconnect Project",
     "tags": [
      "projects"
     ]
@@ -15269,7 +15788,7 @@
     ]
    },
    "put": {
-    "description": "Apply a project file (making the project, if its key is new), in one transaction. With If-Match\n(the revision you read), what you changed is merged with what changed on the board since, and an\nitem you took out is dropped; without it, the file wins and nothing is dropped. Answers with the\nfile as applied: new items' refs and states filled in, your comments kept.",
+    "description": "Apply a project file (making the project, if its key is new), in one transaction. With If-Match\n(the revision you read), what you changed is merged with what changed on the board since, and an\nitem you took out is dropped; without it, the file wins and nothing is dropped. Answers with the\nfile as applied: new items' refs and states filled in, your comments kept. With `dry_run`, the file is\nchecked the same way and nothing is saved (`pointman projects check`, MB-379).",
     "operationId": "putProjectFile",
     "parameters": [
      {
@@ -15288,6 +15807,18 @@
       "schema": {
        "title": "Ws",
        "type": "string"
+      }
+     },
+     {
+      "description": "check it: the same answer, nothing saved",
+      "in": "query",
+      "name": "dry_run",
+      "required": false,
+      "schema": {
+       "default": false,
+       "description": "check it: the same answer, nothing saved",
+       "title": "Dry Run",
+       "type": "boolean"
       }
      },
      {

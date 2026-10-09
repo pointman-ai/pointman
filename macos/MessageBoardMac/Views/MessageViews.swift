@@ -210,6 +210,13 @@ struct MessageRow: View {
                 if let question = message.question, !message.deleted {
                     QuestionCard(message: message, question: question)
                 }
+                // the Mac never drew these: approvals by keyboard too (A / N on the selected post)
+                if let permission = message.permission, !message.deleted {
+                    PermissionCard(message: message, permission: permission)
+                }
+                if let folder = message.folder, !message.deleted {
+                    FolderCard(message: message, folder: folder)
+                }
                 if !message.attachments.isEmpty {
                     AttachmentsView(message: message)
                 }
