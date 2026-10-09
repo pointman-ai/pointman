@@ -1294,7 +1294,7 @@ struct WorkingRow: View {
                     if let pace { PaceBar(pace: pace).frame(maxWidth: 220).padding(.top, 3) }
                 }
                 Spacer()
-                OpenSessionButton(handle: run.handle, thread: run.threadId)
+                OpenSessionButton(handle: run.handle)
                 if run.status == "running" {
                     Button("Stop", role: .destructive, action: onStop).controlSize(.small)
                 }

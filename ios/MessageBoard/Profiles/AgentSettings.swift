@@ -23,7 +23,7 @@ struct AgentSettingsSection: View {
                     }
                     if agent.resident == true, let machine = agent.machine, model.canOpenTerminals {
                         Button {
-                            Task { await model.openTerminal(.session(handle, on: machine, thread: nil)) }
+                            Task { await model.openTerminal(.session(handle, on: machine)) }
                         } label: {
                             TerminalButtonLabel(title: "Open session", symbol: "apple.terminal")
                         }

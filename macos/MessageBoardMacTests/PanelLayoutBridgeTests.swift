@@ -14,7 +14,7 @@ final class PanelLayoutBridgeTests: XCTestCase {
 
     func testRoundTripKeepsPanels() {
         let old = tiles()
-        let shell = TerminalTarget.session("shipwright", on: "mac-m4", thread: 4159)
+        let shell = TerminalTarget.session("shipwright", on: "mac-m4")
         let node = PanelLayoutBridge.node(old) { $0 == "s1" ? shell : nil }
         XCTAssertEqual(node.panes.map(\.kind), ["thread", "extension", "terminal"])
         XCTAssertEqual(node.panes[0].raw["thread"], .string("thr_4159"))

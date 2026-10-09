@@ -901,6 +901,121 @@
     "title": "CommandRun",
     "type": "object"
    },
+   "ConfigIn": {
+    "properties": {
+     "values": {
+      "additionalProperties": true,
+      "description": "only these keys change; null puts one back to its default",
+      "title": "Values",
+      "type": "object"
+     },
+     "version": {
+      "description": "the version you read (0 for none yet): 409 with `current` if it moved on",
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "version",
+     "values"
+    ],
+    "title": "ConfigIn",
+    "type": "object"
+   },
+   "ConfigKeyOut": {
+    "description": "One setting: what it takes, its default, and what it does (`pointman config show --defaults`).",
+    "properties": {
+     "default": {
+      "title": "Default"
+     },
+     "doc": {
+      "title": "Doc",
+      "type": "string"
+     },
+     "key": {
+      "examples": [
+       "app.panes.terminal.on_exit"
+      ],
+      "title": "Key",
+      "type": "string"
+     },
+     "type": {
+      "description": "enum | bool",
+      "title": "Type",
+      "type": "string"
+     },
+     "values": {
+      "description": "an enum's",
+      "items": {
+       "type": "string"
+      },
+      "title": "Values",
+      "type": "array"
+     }
+    },
+    "required": [
+     "key",
+     "type",
+     "doc"
+    ],
+    "title": "ConfigKeyOut",
+    "type": "object"
+   },
+   "ConfigOut": {
+    "description": "A person's settings (MB-364): the same on every device of theirs, and in ~/.config/pointman/app.toml.",
+    "properties": {
+     "set": {
+      "description": "the keys they set themselves",
+      "items": {
+       "type": "string"
+      },
+      "title": "Set",
+      "type": "array"
+     },
+     "updated_at": {
+      "title": "Updated At",
+      "type": "string"
+     },
+     "updated_by": {
+      "description": "who changed them last (a handle)",
+      "title": "Updated By",
+      "type": "string"
+     },
+     "values": {
+      "additionalProperties": true,
+      "description": "every key, its default filled in where they set none",
+      "title": "Values",
+      "type": "object"
+     },
+     "version": {
+      "description": "0: none set yet",
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "version",
+     "values"
+    ],
+    "title": "ConfigOut",
+    "type": "object"
+   },
+   "ConfigSchemaOut": {
+    "properties": {
+     "keys": {
+      "items": {
+       "$ref": "#/components/schemas/ConfigKeyOut"
+      },
+      "title": "Keys",
+      "type": "array"
+     }
+    },
+    "required": [
+     "keys"
+    ],
+    "title": "ConfigSchemaOut",
+    "type": "object"
+   },
    "DecisionOut": {
     "description": "A post that asks a person to choose (an agent's options and its pick).",
     "properties": {
@@ -947,7 +1062,7 @@
     "type": "object"
    },
    "DeviceOut": {
-    "description": "An app's own key, made in its Secure Enclave: a node trusts it once it's pinned there by fingerprint\n(`pointman-node allow --device`).",
+    "description": "An app's own key, made in its Secure Enclave: a node trusts it once it's pinned there by fingerprint\n(`pointman devices add`).",
     "properties": {
      "created_at": {
       "title": "Created At",
@@ -1104,6 +1219,10 @@
       "title": "Channel",
       "type": "string"
      },
+     "config": {
+      "$ref": "#/components/schemas/ConfigOut",
+      "description": "config.updated (yours): your settings as they are now"
+     },
      "counts": {
       "$ref": "#/components/schemas/EventCounts",
       "description": "thread.created, post.created, post.deleted, thread.read: your badges after it, so the apps needn't ask"
@@ -1178,7 +1297,7 @@
       "type": "string"
      },
      "type": {
-      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (yours: your panes' layout, saved from another device or by an agent of yours)",
+      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (yours: your panes' layout, saved from another device or by an agent of yours) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml)",
       "examples": [
        "post.created"
       ],
@@ -4257,7 +4376,7 @@
       "type": "string"
      },
      "handle": {
-      "description": "session: the agent",
+      "description": "session: the agent (its one session)",
       "maxLength": 64,
       "title": "Handle",
       "type": "string"
@@ -4296,19 +4415,7 @@
      },
      "signed": {
       "$ref": "#/components/schemas/Signed",
-      "description": "op \"terminal.open\", kind, handle, thread, folder, open_id and sealed_key_sha256 (of its 92 bytes, lowercase hex)"
-     },
-     "thread": {
-      "anyOf": [
-       {
-        "type": "integer"
-       },
-       {
-        "type": "string"
-       }
-      ],
-      "description": "session: which of its sessions (thr_\u2026); else its only one",
-      "title": "Thread"
+      "description": "op \"terminal.open\", kind, handle, folder, open_id and sealed_key_sha256 (of its 92 bytes, lowercase hex)"
      }
     },
     "required": [
@@ -5004,26 +5111,6 @@
      "state"
     ],
     "title": "PaneOut",
-    "type": "object"
-   },
-   "PaneSettings": {
-    "description": "Whether agents may arrange your panes (open, move, close them), for the agents you work with. On\nunless you turn it off; `blocked`: agents that may not, by handle.",
-    "properties": {
-     "agents": {
-      "default": true,
-      "title": "Agents",
-      "type": "boolean"
-     },
-     "blocked": {
-      "items": {
-       "type": "string"
-      },
-      "maxItems": 200,
-      "title": "Blocked",
-      "type": "array"
-     }
-    },
-    "title": "PaneSettings",
     "type": "object"
    },
    "PaneSnapshot": {
@@ -6068,6 +6155,7 @@
     "type": "object"
    },
    "ResidentSessionOut": {
+    "description": "An agent's one session on the node (James, thread 1018 [5655]): what it's working on is its run's.",
     "properties": {
      "handle": {
       "title": "Handle",
@@ -6081,15 +6169,10 @@
      "state_since": {
       "title": "State Since",
       "type": "string"
-     },
-     "thread": {
-      "title": "Thread",
-      "type": "string"
      }
     },
     "required": [
      "handle",
-     "thread",
      "state"
     ],
     "title": "ResidentSessionOut",
@@ -7044,10 +7127,6 @@
      "opened_at": {
       "title": "Opened At",
       "type": "string"
-     },
-     "thread": {
-      "title": "Thread",
-      "type": "string"
      }
     },
     "required": [
@@ -7835,6 +7914,33 @@
     ]
    }
   },
+  "/config/schema": {
+   "get": {
+    "description": "Every setting: what it takes, its default, and what it does. Any token: a node renders app.toml\nfrom it, the CLI checks `set` against it.",
+    "operationId": "configSchema",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConfigSchemaOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Config Schema",
+    "tags": [
+     "config"
+    ]
+   }
+  },
   "/extensions": {
    "get": {
     "description": "Every extension the caller can install: what it adds (commands, tools for agents) and its\nsettings, as a JSON Schema the apps draw as a form. Core's own, then those from their own repos\nin the caller's workspaces (MB-37), each with its `source`. `version` is the latest.",
@@ -8193,6 +8299,78 @@
     ]
    }
   },
+  "/me/config": {
+   "get": {
+    "description": "Your settings, every key with its default filled in where you set none.",
+    "operationId": "getConfig",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConfigOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Config",
+    "tags": [
+     "config"
+    ]
+   },
+   "put": {
+    "description": "Change some of your settings, with the version you read: 409 with `current` if another device of\nyours changed them since; 400 for a key there's no such setting for, or a value it doesn't take. Your\napps get `config.updated`.",
+    "operationId": "putConfig",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ConfigIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConfigOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Put Config",
+    "tags": [
+     "config"
+    ]
+   }
+  },
   "/me/devices": {
    "get": {
     "description": "Your devices' keys, oldest first.",
@@ -8271,7 +8449,7 @@
   },
   "/me/devices/{device}": {
    "delete": {
-    "description": "Forget one of your devices' keys here. Nodes that pinned it keep it until it's unpinned there\n(`pointman-node allow --device-remove`). A device's app only; audited.",
+    "description": "Forget one of your devices' keys here. Nodes that pinned it keep it until it's unpinned there\n(`pointman devices remove`). A device's app only; audited.",
     "operationId": "removeDevice",
     "parameters": [
      {
@@ -8354,78 +8532,6 @@
     "summary": "New Pairing",
     "tags": [
      "you"
-    ]
-   }
-  },
-  "/me/panes": {
-   "get": {
-    "description": "Whether agents may arrange your panes (docs/dev/panes.md, \"Agents drive panes\").",
-    "operationId": "getPaneSettings",
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/PaneSettings"
-        }
-       }
-      },
-      "description": "Successful Response"
-     }
-    },
-    "security": [
-     {
-      "HTTPBearer": []
-     }
-    ],
-    "summary": "Get Pane Settings",
-    "tags": [
-     "panes"
-    ]
-   },
-   "put": {
-    "description": "Let agents arrange your panes, or not; or not these ones.",
-    "operationId": "putPaneSettings",
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/PaneSettings"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/PaneSettings"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "security": [
-     {
-      "HTTPBearer": []
-     }
-    ],
-    "summary": "Put Pane Settings",
-    "tags": [
-     "panes"
     ]
    }
   },

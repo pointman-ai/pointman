@@ -417,9 +417,23 @@ struct MachinePartsList: View {
                 }
             }
         }
-        if parts.contains(where: { $0.id == "extension/rota" && $0.state != "stopped" }) {
-            RotaAccountsSection(machine: machine)          // its Claude accounts and their limits (MB-44)
+        if parts.contains(where: { $0.id == "extension/rota" }) {
+            Section("Claude accounts") { MachineAccountsPane(machine: machine) }   // its accounts and their limits (MB-44)
         }
+    }
+}
+
+/// A machine's Claude accounts: rota's accounts pane there, the one version of them (P5; James, 5179
+/// [5635], shipwright [5755]), or the line saying no node runs rota. A list row has no height of its
+/// own, so the pane gets one and scrolls inside it.
+struct MachineAccountsPane: View {
+    let machine: String
+    @State private var slot = UUID()
+
+    var body: some View {
+        ExtensionPane(slot: slot, request: .accounts(source: "rota/accounts@\(machine)"), isGone: { true })
+            .frame(height: 380)
+            .listRowInsets(EdgeInsets())
     }
 }
 

@@ -55,7 +55,7 @@ final class PanesUITests: XCTestCase {
 
     private static let thread1 = #"{"pane": {"kind": "thread", "thread": "thr_1"}}"#
     private static let thread5 = #"{"pane": {"kind": "thread", "thread": "thr_5"}}"#
-    private static let terminal = #"{"pane": {"kind": "terminal", "opened_by": "cairn", "terminal": {"kind": "session", "handle": "cairn", "machine": "mac-m4", "thread": "thr_5"}}}"#
+    private static let terminal = #"{"pane": {"kind": "terminal", "opened_by": "cairn", "terminal": {"kind": "session", "handle": "cairn", "machine": "mac-m4"}}}"#
 
     @MainActor
     func testIPadTiles() throws {

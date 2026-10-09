@@ -41,7 +41,6 @@ enum TerminalSigning {
             "op": "terminal.open",
             "kind": target.kind.rawValue,
             "handle": target.handle,
-            "thread": target.thread,
             "folder": target.kind == .session ? nil : target.folder,
             "open_id": openID,
             "sealed_key_sha256": sealedKeySHA256(sealedKey),

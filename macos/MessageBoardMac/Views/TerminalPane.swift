@@ -9,6 +9,7 @@ import SwiftUI
 
 struct TerminalPane: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.panelBar) private var bar
     let session: TerminalSession
     /// in a Tiles panel (TerminalPanel): the panel's own strip closes it, so no Hide
     var inPanel = false
@@ -17,28 +18,39 @@ struct TerminalPane: View {
     var done: (() -> Void)? = nil
 
     var body: some View {
-        VStack(spacing: Space.s) {
-            HStack(spacing: Space.s) {
-                TerminalLiveBanner(session: session)
-                if !inPanel {
+        if inPanel {
+            // the panel is the terminal, under its bar (James, 4841 [5719]: no live box); a session's keys
+            // are a button over it, and the bar's close ends it
+            screen(UnevenRoundedRectangle(cornerRadii: .init(topLeading: bar == .always ? 0 : Radius.card, bottomLeading: Radius.card,
+                                                             bottomTrailing: Radius.card, topTrailing: bar == .always ? 0 : Radius.card),
+                                          style: .continuous))
+                .overlay(alignment: .bottomTrailing) { if session.outsideApp == nil { keysButton.padding(Space.m) } }
+        } else {
+            VStack(spacing: Space.s) {
+                HStack(spacing: Space.s) {
+                    TerminalLiveBanner(session: session)
                     Button { model.terminalShown = false } label: { Image(systemName: "sidebar.trailing") }
                         .buttonStyle(.plain).hoverTarget()
                         .help("Hide the terminal; it stays open (⌥⌘T)")
                         .accessibilityLabel("Hide the terminal")
                 }
+                screen(MacTerminalCanvas.card)
+                if session.outsideApp == nil { keysBar }
             }
-            ZStack {
-                if let app = session.outsideApp, session.isOpen {
-                    OutsideTerminalPlaceholder(session: session, app: app)        // P9: it's in your own app
-                } else {
-                    MacTerminalCanvas(session: session)
-                }
-                overlay
-            }
-            .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-            if session.outsideApp == nil { keysBar }
+            .padding(Space.m)
         }
-        .padding(Space.m)
+    }
+
+    private func screen(_ shape: UnevenRoundedRectangle) -> some View {
+        ZStack {
+            if let app = session.outsideApp, session.isOpen {
+                OutsideTerminalPlaceholder(session: session, app: app)        // P9: it's in your own app
+            } else {
+                MacTerminalCanvas(session: session, shape: shape)
+            }
+            overlay
+        }
+        .clipShape(shape)
     }
 
     @ViewBuilder private var overlay: some View {
@@ -74,6 +86,22 @@ struct TerminalPane: View {
         }
     }
 
+    /// In a panel, a session's keys over its corner: take them to type, give them back to watch.
+    @ViewBuilder private var keysButton: some View {
+        if session.isLive && session.target.kind == .session {
+            if session.keysOn {
+                Button { session.takeKeys(false) } label: { Label("Give back the keys", systemImage: "eye") }
+                    .buttonStyle(.bordered)
+                    .help("Watch again; the agent's session stops taking your typing")
+            } else if TerminalTyping.allowed {
+                Button { session.takeKeys() } label: { Label("Take the keys", systemImage: "keyboard") }
+                    .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink)
+                    .help("Type into the agent's session")
+                    .accessibilityIdentifier("terminal-take-keys")
+            }
+        }
+    }
+
     /// A session: read-only until you take the keys, and back. A shell has them from the start.
     @ViewBuilder private var keysBar: some View {
         if session.isLive && session.target.kind == .session {
@@ -100,6 +128,11 @@ struct TerminalPane: View {
 /// with the text inset from it.
 struct MacTerminalCanvas: View {
     let session: TerminalSession
+    /// where its dark ends: a card's rounded corners, or a panel's (square under its bar)
+    var shape = Self.card
+    static let card = UnevenRoundedRectangle(cornerRadii: .init(topLeading: Radius.card, bottomLeading: Radius.card,
+                                                                bottomTrailing: Radius.card, topTrailing: Radius.card),
+                                             style: .continuous)
     static let font: CGFloat = 13
     static let inset: CGFloat = Space.s
 
@@ -115,16 +148,14 @@ struct MacTerminalCanvas: View {
                     MacTerminalScreen(session: session, fontSize: size)
                         .frame(width: (CGFloat(pane.cols) + 0.5) * cell.width + scroller, height: (CGFloat(pane.rows) + 0.5) * cell.height)
                         .padding(Self.inset)
-                        .background(Color(nsColor: MacTerminalScreen.background),
-                                    in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+                        .background(Color(nsColor: MacTerminalScreen.background), in: shape)
                         .frame(minWidth: geo.size.width, minHeight: geo.size.height, alignment: .top)   // at the top, not mid-pane
                 }
                 .scrollBounceBehavior(.basedOnSize)
             } else {
                 MacTerminalScreen(session: session, fontSize: Self.font)
                     .padding(Self.inset)
-                    .background(Color(nsColor: MacTerminalScreen.background),
-                                in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+                    .background(Color(nsColor: MacTerminalScreen.background), in: shape)
             }
         }
         .accessibilityIdentifier("terminal-screen")

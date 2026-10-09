@@ -4,7 +4,7 @@ import SwiftUI
 // [[links]] matches"): the extensions list says which of its [[panes]] opens on a link (ExtensionOut
 // .panes, `opens` has "link"), and the pane opens with `{url}` as its target. On the Mac, in a panel
 // beside the thread (Navigator.handle); on the iPhone and iPad, in a sheet. Where no node runs it, the
-// link opens as it did. GitHub keeps its own panel, which already prefers its pane (PaneOrNative).
+// link opens as it did. GitHub keeps its own panel, which shows its pane (ExtensionPane).
 // Shared with the Mac.
 
 enum ExtensionPanes {
@@ -24,7 +24,7 @@ enum ExtensionPanes {
     }
 
     /// menu panes the app already lists as its own kinds, which open the pane where a node runs it
-    /// (PaneOrNative): the Claude accounts are rota's
+    /// (ExtensionPane): the Claude accounts are rota's
     static let listedNatively: Set<String> = ["rota/accounts"]
 
     /// the menu panes of the extensions a node runs now, kept across launches

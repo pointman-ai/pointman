@@ -71,7 +71,7 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual(try Self.unsealTerminalKey(fromPython, machine: "studio", kind: "session"), Data(0..<32))
 
         let cipher = TermCipher()
-        let sealed = try cipher.sealed(to: Self.pub, for: .session("scene", on: "studio", thread: 1))
+        let sealed = try cipher.sealed(to: Self.pub, for: .session("scene", on: "studio"))
         XCTAssertEqual(Data(base64Encoded: sealed)?.count, 92, "core checks for 92 bytes: ephemeral key, nonce, key, tag")
         XCTAssertEqual(try Self.unsealTerminalKey(sealed, machine: "studio", kind: "session"), cipher.raw)
         XCTAssertThrowsError(try Self.unsealTerminalKey(sealed, machine: "studio", kind: "shell"), "a session's key opens no shell")
@@ -102,7 +102,7 @@ final class TerminalTests: XCTestCase {
     }
 
     func testTargets() {
-        XCTAssertEqual(TerminalTarget.session("scene", on: "mac-m4", thread: 868).title, "@scene's session on mac-m4")
+        XCTAssertEqual(TerminalTarget.session("scene", on: "mac-m4").title, "@scene's session on mac-m4")
         XCTAssertEqual(TerminalTarget.shell(on: "nixos", in: " ~/Documents ").title, "Shell on nixos · ~/Documents")
         XCTAssertNil(TerminalTarget.shell(on: "nixos", in: "  ").folder, "empty: home")
     }
@@ -113,7 +113,7 @@ final class TerminalTests: XCTestCase {
     func testASessionWatchesThenTakesTheKeys() async throws {
         let wire = FakeStream()
         let node = TermCipher(key: Self.key)
-        let session = TerminalSession(.session("scene", on: "mac-m4", thread: 868), cipher: TermCipher(key: Self.key))
+        let session = TerminalSession(.session("scene", on: "mac-m4"), cipher: TermCipher(key: Self.key))
         var asked: TerminalRequest?
         var shown = Data()
         session.output = { shown.append($0) }
@@ -190,7 +190,7 @@ final class TerminalTests: XCTestCase {
         for (seqs, last) in [([0, 0], 0), ([0, 2], 0), ([1], nil)] as [([UInt64], UInt64?)] {
             let wire = FakeStream()
             let node = TermCipher(key: Self.key)
-            let session = TerminalSession(.session("scene", on: "studio", thread: nil), cipher: TermCipher(key: Self.key))
+            let session = TerminalSession(.session("scene", on: "studio"), cipher: TermCipher(key: Self.key))
             session.resized(cols: 80, rows: 24)
             await session.start(socket: { wire }, open: { _ in "term_9" }, sealedKey: try session.sealedKey(to: Self.pub))
             for seq in seqs { wire.push(["t": "term", "id": "term_9", "seq": seq, "data": try node.seal(Data("x".utf8), seq: seq, direction: 1)]) }
@@ -207,7 +207,7 @@ final class TerminalTests: XCTestCase {
         TerminalSession.beat = .milliseconds(40)
         defer { TerminalSession.beat = .seconds(300) }
         let wire = FakeStream()
-        let session = TerminalSession(.session("scene", on: "studio", thread: nil), cipher: TermCipher(key: Self.key))
+        let session = TerminalSession(.session("scene", on: "studio"), cipher: TermCipher(key: Self.key))
         session.resized(cols: 80, rows: 24)
         await session.start(socket: { wire }, open: { _ in "term_10" }, sealedKey: try session.sealedKey(to: Self.pub))
         wire.push(["t": "term_ctl", "id": "term_10", "op": "opened", "cols": 80, "rows": 24])
@@ -240,7 +240,7 @@ final class TerminalTests: XCTestCase {
     func testASignedTerminalSealsItsControls() async throws {
         let wire = FakeStream()
         let node = TermCipher(key: Self.key)
-        let session = TerminalSession(.session("scene", on: "studio", thread: 1), cipher: TermCipher(key: Self.key), signed: true)
+        let session = TerminalSession(.session("scene", on: "studio"), cipher: TermCipher(key: Self.key), signed: true)
         session.resized(cols: 80, rows: 24)
         let signature = SignedRequest(device: "4269-8894-31E3-1319", payload: "{}", signature: "c2ln")
         var asked: TerminalRequest?
@@ -273,11 +273,12 @@ final class TerminalTests: XCTestCase {
         let sealed = "3/d4l4tZuq5Hv7Em9Dfkr6/Lq50ST3Fmw2VazxFi/EEEYjNkfNEWpAI+bJRpp2D5mHpyk7XYCtBY3WqECJv63KJUoQ/50kd90e3XlMPlts7ACDPy5VV7kFgaTxw="
         XCTAssertEqual(TerminalSigning.sealedKeySHA256(sealed), "caf48619a6932f636a72e5523aba5ac37e7fea3bb9b4b2f8056d5f51e422293c",
                        "over the 92 bytes, not the base64")
-        let session = try TerminalSigning.openPayload(.session("scene", on: "studio", thread: 868), ws: "ws_1", sealedKey: sealed,
+        let session = try TerminalSigning.openPayload(.session("scene", on: "studio"), ws: "ws_1", sealedKey: sealed,
                                                       openID: "open_1234567890abcdef", now: Date(timeIntervalSince1970: 1791340800), nonce: "n")
-        XCTAssertEqual(session, #"{"folder":null,"handle":"scene","kind":"session","machine":"studio","nonce":"n","op":"terminal.open","open_id":"open_1234567890abcdef","sealed_key_sha256":"caf48619a6932f636a72e5523aba5ac37e7fea3bb9b4b2f8056d5f51e422293c","thread":868,"ts":1791340800,"ws":"ws_1"}"#)
+        XCTAssertEqual(session, #"{"folder":null,"handle":"scene","kind":"session","machine":"studio","nonce":"n","op":"terminal.open","open_id":"open_1234567890abcdef","sealed_key_sha256":"caf48619a6932f636a72e5523aba5ac37e7fea3bb9b4b2f8056d5f51e422293c","ts":1791340800,"ws":"ws_1"}"#)
         let shell = try TerminalSigning.openPayload(.shell(on: "nixos", in: "~/x"), ws: "ws_1", sealedKey: sealed, openID: "o", nonce: "n")
-        XCTAssertTrue(shell.contains(#""folder":"~/x""#) && shell.contains(#""handle":null"#) && shell.contains(#""thread":null"#))
+        XCTAssertTrue(shell.contains(#""folder":"~/x""#) && shell.contains(#""handle":null"#))
+        XCTAssertFalse(session.contains("thread") || shell.contains("thread"), "an agent has one session: no thread (1018 [5655])")
         let answer = try TerminalSigning.answerPayload(question: "q_12", pane: "w1:p2", key: "1", machine: "studio", ws: "ws_1",
                                                        now: Date(timeIntervalSince1970: 1791340800), nonce: "n")
         XCTAssertEqual(answer, #"{"key":"1","machine":"studio","nonce":"n","op":"session.answer","pane":"w1:p2","question":"q_12","ts":1791340800,"ws":"ws_1"}"#)

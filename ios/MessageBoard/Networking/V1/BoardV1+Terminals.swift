@@ -31,7 +31,7 @@ extension BoardV1 {
         let body = Components.Schemas.NewTerminal(
             cols: r.cols, folder: r.target.folder, handle: r.target.handle,
             kind: r.target.kind == .shell ? .shell : .session, machine: r.target.machine, openId: r.openID, rows: r.rows,
-            sealedKey: r.sealedKey, signed: r.signed.map(Self.signed), thread: r.target.thread.map { .init(value2: "thr_\($0)") })
+            sealedKey: r.sealedKey, signed: r.signed.map(Self.signed))
         switch try await client.openTerminal(path: .init(ws: ws), body: .json(body)) {
         case .created(let made): return try made.body.json.id
         case .unprocessableContent: throw Failure.invalid("Core couldn't take that terminal.")

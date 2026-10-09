@@ -286,7 +286,7 @@ private struct PaneStat: View {
     }
 }
 
-/// A bar, as an account's 5 hours are drawn (RotaWindowBar): its label, how full, and a note.
+/// A bar, as rota draws an account's 5 hours: its label, how full, and a note.
 private struct PaneMeter: View {
     let label: String
     let value: Double
@@ -398,7 +398,7 @@ private struct PaneCode: View {
 
     var body: some View {
         if code.path != nil || code.lines != nil || code.start != nil {
-            GitHubFileBox(file: GitHubView.File(path: code.path ?? "", text: code.text, language: code.language, start: code.start),
+            GitHubFileBox(file: GitHubFile(path: code.path ?? "", text: code.text, language: code.language, start: code.start),
                           lines: code.lines, measured: { _ in })
         } else {
             PostCode(code: CodeBlock(language: code.language, lines: code.text.components(separatedBy: "\n")))
@@ -417,8 +417,8 @@ private struct PaneDiff: View {
         let flips = flipped?.paths == paths ? flipped?.set ?? [] : []
         LazyVStack(alignment: .leading, spacing: Space.m) {
             ForEach(files) { f in
-                GitHubDiffBox(file: GitHubView.FileDiff(path: f.path, previousPath: f.previousPath, status: f.status,
-                                                        additions: f.additions, deletions: f.deletions, patch: f.patch),
+                GitHubDiffBox(file: GitHubFileDiff(path: f.path, previousPath: f.previousPath, status: f.status,
+                                                    additions: f.additions, deletions: f.deletions, patch: f.patch),
                               lines: f.lines, folded: (f.lines.count > GitHubDiff.long) != flips.contains(f.path)) {
                     var now = flips
                     if now.contains(f.path) { now.remove(f.path) } else { now.insert(f.path) }

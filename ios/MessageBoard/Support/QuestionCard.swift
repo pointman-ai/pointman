@@ -122,7 +122,7 @@ struct QuestionCard: View {
     private var footer: some View {
         if model.canOpenTerminals, let handle = message.author?.handle, let machine = message.machine {
             Button {
-                Task { await model.openTerminal(.session(handle, on: machine, thread: message.threadId ?? message.id)) }
+                Task { await model.openTerminal(.session(handle, on: machine)) }
             } label: {
                 TerminalButtonLabel(title: "See it in the session", symbol: "terminal")
                     .font(.caption.weight(.semibold))

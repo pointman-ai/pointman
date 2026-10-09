@@ -1,29 +1,28 @@
 import SwiftUI
 
-// The first panes (P5, MB-343; docs/dev/panes.md, "Moving what's there onto panes"): the GitHub viewer
-// becomes the `github` extension's `view` pane, and the Claude accounts rota's `accounts` pane, drawn
-// alike on every app. Until a node runs those, the app's own views stay: this asks core for the pane
-// and shows it where one opens, else the native view, asking again each minute until a node runs it.
+// The first panes (P5, MB-343; docs/dev/panes.md, "Moving what's there onto panes"): a GitHub link is the
+// `github` extension's `view` pane, and the Claude accounts rota's `accounts` pane, drawn alike on every
+// app. Those panes only (James, 5179 [5635]: no fallbacks): this asks core for the pane and shows it,
+// and where no node runs the extension, one line says so, asked again each minute until one does.
 // Shared with the Mac.
 
-struct PaneOrNative<Native: View>: View {
+struct ExtensionPane: View {
     @Environment(AppModel.self) private var model
     /// the panel's id: the pane's slot
     let slot: UUID
     let request: PaneRequest
     /// the panel is gone from the tiles (not just off screen): its pane closes with it
     var isGone: () -> Bool = { false }
-    @ViewBuilder let native: () -> Native
-    /// core said no node runs it: the app's own view, asked again each minute
+    /// core said no node runs it: asked again each minute
     @State private var failed = false
-    /// its node closed it before it opened (it can't show this): the app's own view, for good
+    /// its node closed it before it opened: it can't show this
     @State private var refused = false
 
     private var hub: PaneHub? { model.paneHub }
     private var pane: PaneSession? { hub?.session(slot).flatMap { $0.request == request ? $0 : nil } }
 
     /// The pane once it has something to show: live, or its last content while its node is away
-    /// (greyed, "as of"), which reads better than switching views (James, 5179 [5500]).
+    /// (greyed, "as of"; James, 5179 [5500]).
     private var showsPane: Bool {
         guard !refused, let pane else { return false }
         return !pane.unopened || pane.content != nil
@@ -33,8 +32,10 @@ struct PaneOrNative<Native: View>: View {
         Group {
             if showsPane, let pane {
                 PaneView(pane: pane, connected: hub?.connected ?? false)
-            } else if refused || failed || hub == nil || pane?.unopened == true {
-                native()
+            } else if refused {
+                Self.line("The \(request.ext) extension can't show this.")
+            } else if failed || hub == nil || pane?.unopened == true {
+                Self.line("No node runs the \(request.ext) extension.")
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -48,7 +49,7 @@ struct PaneOrNative<Native: View>: View {
             }
         }
         .onChange(of: pane?.phase) { _, phase in
-            // a pane the node closed before it opened (it couldn't show that link): the native view
+            // a pane the node closed before it opened (it couldn't show that link)
             if case .closed? = phase, pane?.format == nil, !(pane?.reopens ?? false) {
                 refused = true
                 hub?.close(slot)
@@ -58,6 +59,16 @@ struct PaneOrNative<Native: View>: View {
             let hub = hub, slot = slot, gone = isGone
             DispatchQueue.main.async { if gone() { hub?.close(slot) } }
         }
+    }
+
+    /// The one plain line in place of a pane.
+    static func line(_ words: String) -> some View {
+        Text(words)
+            .font(.callout).foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .padding(Space.xl)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityIdentifier("extension-pane-line")
     }
 
     private func open() async {

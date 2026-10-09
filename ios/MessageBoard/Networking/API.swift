@@ -622,13 +622,31 @@ struct API {
         return .saved(try JSONDecoder().decode(PaneLayout.self, from: try checked(data, response)))
     }
 
-    /// Whether agents may arrange your panes, and which may not (GET /v1/me/panes).
-    func paneSettings() async throws -> PaneSettings {
-        try JSONDecoder().decode(PaneSettings.self, from: try await fetch(request("GET", "/v1/me/panes")))
+    /// Your settings, every key with its default filled in where you set none (Support/AppConfig.swift).
+    func config() async throws -> AppConfig {
+        try JSONDecoder().decode(AppConfig.self, from: try await fetch(request("GET", "/v1/me/config")))
     }
 
-    func savePaneSettings(_ s: PaneSettings) async throws -> PaneSettings {
-        try JSONDecoder().decode(PaneSettings.self, from: try await fetch(request("PUT", "/v1/me/panes", body: try JSONEncoder().encode(s))))
+    /// What saving settings came to: saved (core's, with its new version), or another device of yours
+    /// saved first, and here's theirs (the 409's `current`).
+    enum ConfigSave {
+        case saved(AppConfig)
+        case newer(AppConfig)
+    }
+
+    /// Changes only the keys given (`.null` puts one back to its default), with the version they were read at.
+    func saveConfig(_ values: [String: JSONValue], version: Int) async throws -> ConfigSave {
+        struct Change: Encodable { let version: Int; let values: [String: JSONValue] }
+        let body = try JSONEncoder().encode(Change(version: version, values: values))
+        let (data, response) = try await Wire.shared.data(for: request("PUT", "/v1/me/config", body: body))
+        // core's 409 carries the newer settings in its error: {"error": {code, message, current}}
+        if (response as? HTTPURLResponse)?.statusCode == 409,
+           let error = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? [String: Any],
+           let current = error["current"], let raw = try? JSONSerialization.data(withJSONObject: current),
+           let newer = try? JSONDecoder().decode(AppConfig.self, from: raw) {
+            return .newer(newer)
+        }
+        return .saved(try JSONDecoder().decode(AppConfig.self, from: try checked(data, response)))
     }
 
     /// Starts signing in to an extension (Settings › Extensions' Sign In): core picks the machine

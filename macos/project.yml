@@ -121,6 +121,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Docs.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/AppConfig.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/GitHub.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/GitHubViewer.swift
@@ -140,8 +142,6 @@ targets:
       - path: ../ios/MessageBoard/Support/MachineParts.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/ExtensionForms.swift
-        group: Shared
-      - path: ../ios/MessageBoard/Support/RotaAccounts.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Secrets.swift
         group: Shared
@@ -231,7 +231,7 @@ targets:
       # terminals' frames, seal and session (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/TerminalTests.swift
       - path: ../ios/MessageBoardTests/DeviceKeyTests.swift
-      # the GitHub viewer's links, diffs and job (shared with the iOS tests)
+      # GitHub's links, diffs and markdown, as the github pane draws them (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/GitHubViewerTests.swift
       # panes' frames, patches and blocks (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/Panes

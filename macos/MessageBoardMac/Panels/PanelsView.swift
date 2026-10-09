@@ -161,6 +161,17 @@ enum PanelTitles {
             return model.channels.first { $0.id == channel }.map { $0.isDM ? $0.title : "#\($0.name ?? $0.title)" }
         case .accounts: return "rota"
         case .artifact: return "artifact"
+        case .terminal:
+            // what the live box said, now the box is gone (James, 4841 [5719]): a session's keys, the connection
+            guard let s = content.session.flatMap({ id in model.terminals.first { $0.id.uuidString == id } }) else { return nil }
+            switch s.phase {
+            case .connecting, .opening: return "connecting…"
+            case .closed: return "closed"
+            case .live:
+                let words = [s.target.kind == .session ? (s.keysOn ? "you have the keys" : "read-only") : nil,
+                             s.reconnected > 0 ? "reconnected" : nil].compactMap { $0 }
+                return words.isEmpty ? nil : words.joined(separator: " · ")
+            }
         case .pane:
             // an agent's pane says who opened it (panes.md, "Agents drive panes")
             let open = model.paneHub?.panes.values.first { $0.request == content.pane?.request() }
@@ -171,8 +182,11 @@ enum PanelTitles {
     }
 }
 
-/// One panel: with several, a strip on top (its number, what it is, split and close) and a ring
-/// while it has the focus; alone, just what it shows.
+/// One panel: with several, a strip on top (its number, what it is, split and close: its bar) and a
+/// ring while it has the focus; alone, just what it shows. The bar follows `app.panes.bar` (James, 4841
+/// [5719]): on top; over the panel's top while the pointer's near it, in a band the bar's height and a
+/// little more (so what's under keeps its size, and a terminal you type in keeps its top rows; loupe,
+/// 5179 [5771]); or not at all.
 private struct PanelFrame: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
@@ -180,16 +194,35 @@ private struct PanelFrame: View {
     let number: Int
     let chrome: Bool
     let focused: Bool
+    /// the pointer's in the band at the panel's top, where a hover bar shows
+    @State private var nearTop = false
+    static let band: CGFloat = 42
+
+    private var bar: AppConfig.Bar { chrome ? (model.config ?? AppConfig()).panesBar : .hidden }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
         VStack(spacing: 0) {
-            if chrome { strip }
+            if bar == .always { strip }
             PanelBody(panel: panel, focused: focused)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .overlay(alignment: .top) {
+            // kept while it's held, as the pointer leaves the panel mid-drag (panedrag's PanelMove)
+            if bar == .hover && (nearTop || nav.panels.moving.panel == panel.id) { strip.transition(.opacity) }
+        }
+        .onContinuousHover { phase in
+            guard bar == .hover else { return }
+            let near: Bool
+            switch phase {
+            case .active(let at): near = at.y < Self.band
+            case .ended: near = false
+            }
+            if near != nearTop { withAnimation(.easeOut(duration: 0.12)) { nearTop = near } }
+        }
         .environment(\.panelFocused, focused)
         .environment(\.inPanel, chrome)
+        .environment(\.panelBar, bar)
         // the panel's sky is rounded, not what's in it: a clipShape around selectable text (its AppKit
         // selection overlay) loops SwiftUI's layout and froze the Mac (7 Oct, 42ad238; again 8 Oct 14:35,
         // under every thread, since Tiles clipped even a lone panel to a rectangle)
@@ -217,10 +250,8 @@ private struct PanelFrame: View {
             }
             Spacer(minLength: Space.s)
             Group {
-                if panel.content?.kind == .github, let view = panels.gitHubView(panel) {
-                    Button { view.reload() } label: { Image(systemName: "arrow.clockwise") }
-                        .help("Ask GitHub again")
-                    Button { GitHubViewer.openOutside(view.url) } label: { Image(systemName: "safari") }
+                if panel.content?.kind == .github, let url = panel.content?.url.flatMap(URL.init(string:)) {
+                    Button { GitHubViewer.openOutside(url) } label: { Image(systemName: "safari") }
                         .help("Open on GitHub")
                         .accessibilityLabel("Open on GitHub")
                 }
@@ -311,11 +342,9 @@ private struct PanelBody: View {
         case .artifact?:
             if let asset = panel.content?.asset { ArtifactPanel(asset: asset) }
         case .accounts?:
-            // rota's own pane where a node runs it (P5), else the app's
-            PaneOrNative(slot: panel.id, request: .accounts(source: panel.content?.source),
-                         isGone: { [panels = nav.panels, id = panel.id] in panels.tree.panel(id) == nil }) {
-                AccountsPanel(source: panel.content?.source)
-            }
+            // rota's own pane (P5), and only that (James, 5179 [5635])
+            ExtensionPane(slot: panel.id, request: .accounts(source: panel.content?.source),
+                          isGone: { [panels = nav.panels, id = panel.id] in panels.tree.panel(id) == nil })
         case .terminal?:
             TerminalPanel(panel: panel)
         case .page?:
@@ -327,46 +356,11 @@ private struct PanelBody: View {
             PanePanel(panel: panel)
         case .github?:
             if let url = panel.content?.url.flatMap(URL.init(string:)) {
-                // the github extension's view pane where a node runs it (P5), else the app's own viewer
-                PaneOrNative(slot: panel.id, request: .gitHub(url),
-                             isGone: { [panels = nav.panels, id = panel.id] in panels.tree.panel(id) == nil }) { gitHubViewer }
+                // the github extension's view pane (P5), and only that (James, 5179 [5635])
+                ExtensionPane(slot: panel.id, request: .gitHub(url),
+                              isGone: { [panels = nav.panels, id = panel.id] in panels.tree.panel(id) == nil })
             }
         }
-    }
-}
-
-extension PanelBody {
-    @ViewBuilder var gitHubViewer: some View {
-        if let view = nav.panels.gitHubView(panel) {
-            GitHubViewerView(load: view) { url in        // the GitHub App can't see it: GitHub's own page instead
-                GitHubViewer.openOutside(url)
-                withAnimation(.snappy(duration: 0.2)) { nav.panels.close(panel.id) }
-            }
-            .safeAreaInset(edge: .top, spacing: 0) { if !inPanel { GitHubAloneBar(view: view) } }
-            .id(ObjectIdentifier(view))
-        }
-    }
-}
-
-/// A GitHub panel left on its own (no strip): Ask Again and Open on GitHub above the diff.
-private struct GitHubAloneBar: View {
-    let view: GitHubViewLoad
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: PanelKind.github.symbol).foregroundStyle(.secondary)
-            Text(GitHubViewer.label(view.url)).font(.callout.weight(.semibold)).lineLimit(1)
-            Spacer(minLength: 8)
-            Button { view.reload() } label: { Image(systemName: "arrow.clockwise").hoverTarget() }
-                .help("Ask GitHub again")
-            Button { GitHubViewer.openOutside(view.url) } label: { Image(systemName: "safari").hoverTarget() }
-                .help("Open on GitHub")
-                .accessibilityLabel("Open on GitHub")
-        }
-        .buttonStyle(.plain).foregroundStyle(.secondary)
-        .padding(.horizontal, 12).padding(.vertical, 5)
-        .background(.bar)
-        .overlay(alignment: .bottom) { Divider() }
     }
 }
 

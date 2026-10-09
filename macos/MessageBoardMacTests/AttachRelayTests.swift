@@ -23,7 +23,7 @@ final class AttachRelayTests: XCTestCase {
     func testTheSessionRelaysAndHandsOverItsKey() async throws {
         let wire = FakeStream()
         let key = SymmetricKey(data: Data(0..<32))
-        let session = TerminalSession(.session("scene", on: "mac-m4", thread: 868), cipher: TermCipher(key: key), signed: true)
+        let session = TerminalSession(.session("scene", on: "mac-m4"), cipher: TermCipher(key: key), signed: true)
         session.outsideApp = "Ghostty"
         session.resized(cols: 80, rows: 24)
         await session.start(socket: { wire }, open: { _ in "term_7" }, sealedKey: try session.sealedKey(to: TerminalTests.pub))

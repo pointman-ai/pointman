@@ -26,8 +26,6 @@ final class Panels: TileTree {
     private var lastThread: UUID?
     /// each page panel's web view, made when it's first drawn (its address is in the tree)
     @ObservationIgnored private var webPages: [UUID: OpenPage] = [:]
-    /// each GitHub panel's link and what it shows, the same way
-    @ObservationIgnored private var gitHubViews: [UUID: GitHubViewLoad] = [:]
 
     /// told after each change, so the layout in core follows (LayoutSync)
     @ObservationIgnored var changed: (() -> Void)?
@@ -176,8 +174,7 @@ final class Panels: TileTree {
     func openGitHub(_ url: URL, from thread: Int) {
         let content = PanelContent(kind: .github, thread: thread, url: url.absoluteString)
         if let there = tree.leaves.first(where: { $0.content?.kind == .github && $0.content?.thread == thread }) {
-            tree.set(there.id, content: content)
-            gitHubViews[there.id]?.open(url)
+            tree.set(there.id, content: content)                // its pane opens the new link (ExtensionPane)
             if zoomed != nil { zoomed = nil }
             persist()
             return
@@ -187,15 +184,6 @@ final class Panels: TileTree {
         split(beside, .h, before: false, content: content)
         focused = was
         persist()
-    }
-
-    /// A GitHub panel's viewer: the same one while the panel stays, so it keeps what it loaded.
-    func gitHubView(_ panel: Panel) -> GitHubViewLoad? {
-        if let open = gitHubViews[panel.id] { return open }
-        guard let address = panel.content?.url, let url = URL(string: address) else { return nil }
-        let open = GitHubViewLoad(url: url)
-        gitHubViews[panel.id] = open
-        return open
     }
 
     // MARK: splitting, closing, moving
@@ -235,7 +223,6 @@ final class Panels: TileTree {
         let neighbours = PanelDirection.allCases.compactMap { tree.neighbour(of: id, $0) }
         guard let gone = tree.close(id) else { return }
         webPages[id] = nil
-        gitHubViews[id] = nil
         closed.append(gone)
         if closed.count > 20 { closed.removeFirst() }
         if zoomed == id { zoomed = nil }
@@ -423,6 +410,8 @@ extension EnvironmentValues {
     @Entry var panelFocused = true
     /// This view is one of several panels: its thread's title is on the panel's strip, not the window's.
     @Entry var inPanel = false
+    /// how the panel's strip shows (`app.panes.bar`): `.always` is a strip above it, the rest leave it the panel's top
+    @Entry var panelBar: AppConfig.Bar = .hidden
 }
 
 extension View {

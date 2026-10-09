@@ -56,7 +56,6 @@ enum PanelLayoutBridge {
     static func terminalSpec(_ target: TerminalTarget) -> PaneLayout.Spec {
         var t: [String: JSONValue] = ["kind": .string(target.kind.rawValue), "machine": .string(target.machine)]
         if let h = target.handle { t["handle"] = .string(h) }
-        if let th = target.thread { t["thread"] = .string("thr_\(th)") }
         if let f = target.folder { t["folder"] = .string(f) }
         return PaneLayout.Spec(["kind": .string("terminal"), "terminal": .object(t)])
     }

@@ -26,9 +26,25 @@ struct TerminalPanel: View {
                 opener
             }
         }
+        .onChange(of: session?.ended ?? false, initial: true) { _, ended in if ended { exited() } }
         .onDisappear {                              // the panel closed (⌘W): its terminal ends with it
             let id = panel.id, held = session
             DispatchQueue.main.async { if nav.panels.tree.panel(id) == nil, let held { model.dismissTerminal(held) } }
+        }
+    }
+
+    /// Its shell exited or its agent's session ended: the panel closes, or goes back to Open a terminal
+    /// with no line to open the same one again (`app.panes.terminal.on_exit`; James, 4841 [5609]).
+    private func exited() {
+        guard let s = session else { return }
+        model.dismissTerminal(s)
+        switch (model.config ?? AppConfig()).terminalOnExit {
+        case .close where nav.panels.tree.leaves.count > 1:
+            withAnimation(.snappy(duration: 0.2)) { nav.panels.close(panel.id) }
+        case .close:
+            nav.panels.set(panel.id, content: nil)          // the window's last panel stays, asking what goes in it
+        case .retry:
+            nav.panels.set(panel.id, content: PanelContent(kind: .terminal))
         }
     }
 
@@ -42,8 +58,7 @@ struct TerminalPanel: View {
     /// what the layout says this panel opened, when it isn't open now
     private var saved: TerminalTarget? {
         guard case .object(let t)? = panel.content?.pane?.raw["terminal"], let machine = t["machine"]?.string else { return nil }
-        let thread = t["thread"]?.string.flatMap { Int($0.replacingOccurrences(of: "thr_", with: "")) }
-        if t["kind"]?.string == "session", let handle = t["handle"]?.string { return .session(handle, on: machine, thread: thread) }
+        if t["kind"]?.string == "session", let handle = t["handle"]?.string { return .session(handle, on: machine) }
         return .shell(on: machine, in: t["folder"]?.string)
     }
 

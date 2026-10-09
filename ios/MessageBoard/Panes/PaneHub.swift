@@ -63,8 +63,8 @@ final class PaneHub: PaneLink {
 
     func session(_ slot: UUID) -> PaneSession? { panes[slot] }
 
-    /// Extensions no node would open a pane for, a moment ago: the app's own view shows instead for a
-    /// minute before it asks again (PaneOrNative; a node restarting is often back by then).
+    /// Extensions no node would open a pane for, a moment ago: a line says so for a minute before it
+    /// asks again (ExtensionPane; a node restarting is often back by then).
     @ObservationIgnored private var unavailable: [String: Date] = [:]
 
     func isUnavailable(_ ext: String) -> Bool { unavailable[ext].map { Date().timeIntervalSince($0) < 60 } ?? false }
