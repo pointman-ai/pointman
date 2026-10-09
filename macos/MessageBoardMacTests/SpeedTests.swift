@@ -295,3 +295,23 @@ final class FreezeTests: XCTestCase {
         XCTAssertLessThan(slowest, 1.0, "the main thread kept busy after the thread opened")
     }
 }
+
+/// A real web page loads in the app's own web view (opt-in, MB_PAGE_URL): to tell whether WebKit page
+/// loads freeze this app on this Mac (9 Oct from 16:25 UTC, thread 6216).
+@MainActor
+final class PageLoadProbeTests: XCTestCase {
+    func testAPageLoads() async throws {
+        guard let url = ProcessInfo.processInfo.environment["MB_PAGE_URL"].flatMap(URL.init(string:)) else { throw XCTSkip("set MB_PAGE_URL") }
+        let page = WebPageModel()
+        let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 800, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = NSHostingView(rootView: DocWebView(page: page, url: url).frame(width: 800, height: 600))
+        window.orderFront(nil)
+        let start = Date()
+        while Date().timeIntervalSince(start) < 20 {
+            try await Task.sleep(for: .milliseconds(100))
+            if !page.loading, !page.title.isEmpty { break }
+        }
+        print(String(format: "PAGEPROBE %@ title %@ in %.1f s", url.absoluteString, page.title, Date().timeIntervalSince(start)))
+        window.orderOut(nil)
+    }
+}
