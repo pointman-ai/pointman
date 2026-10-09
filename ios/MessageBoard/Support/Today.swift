@@ -12,7 +12,22 @@ enum TodayPlace {
 }
 
 /// What Today shows, worked out from what core says (pure, so tests can check it).
-struct TodayState: Equatable {
+/// Today's page as last loaded, and the day it was for (DiskCache).
+struct KeptToday: Codable {
+    let day: Double
+    let state: TodayState
+
+    /// What it can show on the day starting at `midnight`: all of it that day; another day's only what
+    /// isn't the day's own (what needs you, the machines).
+    func shown(on midnight: Double) -> TodayState {
+        guard day != midnight else { return state }
+        var s = state
+        s.working = []; s.today = []; s.done = []; s.closed = []
+        return s
+    }
+}
+
+struct TodayState: Equatable, Codable {
     var needs: [NeedsYouItem] = []
     var working: [AgentRun] = []        // running now
     var today: [AgentRun] = []          // started since midnight, running or done
@@ -199,6 +214,7 @@ struct TodayView: View {
         }
         #endif
         .refreshable { await load() }
+        .onAppear { showKept() }
         .sheet(isPresented: $showWorking) {
             WorkingNowSheet(runs: state.workingNow) { route in
                 showWorking = false
@@ -220,6 +236,14 @@ struct TodayView: View {
                 Task { if let n = try? await model.api?.needsYou() { state.needs = n } }
             }
         }
+    }
+
+    /// Today as it was last loaded on this device, at once while it loads again (sprint, thread 6216: the Mac
+    /// opens on Today, which filled in 1.6-3 s after launch, its rings and done list jumping in). Another
+    /// day's lends only what isn't the day's own: what needs you and the machines.
+    private func showKept() {
+        guard !loaded, state == TodayState(), let kept = model.disk?.today() else { return }
+        state = kept.shown(on: Calendar.current.startOfDay(for: .now).timeIntervalSince1970)
     }
 
     private func load() async {
@@ -248,7 +272,10 @@ struct TodayView: View {
         if whole, items != nil, done != nil { wholeAt = (midnight, Date()) }
         next.machines = model.machines.count
         next.machinesOnline = model.machines.filter(\.online).count
-        if next != state { withAnimation(loaded ? .default : nil) { state = next } }
+        if next != state {
+            withAnimation(loaded ? .default : nil) { state = next }
+            model.disk?.save(today: KeptToday(day: midnight, state: next))
+        }
         if !loaded { Perf.end("today", "\(next.needs.count) need you") }
         loaded = true
     }

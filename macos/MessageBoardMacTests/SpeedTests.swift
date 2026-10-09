@@ -188,6 +188,25 @@ final class CachedOpenTests: XCTestCase {
     }
 }
 
+/// Today draws as it was last loaded, at once, while it loads again (sprint, thread 6216).
+final class KeptTodayTests: XCTestCase {
+    func testTodayIsKeptAndAnotherDaysLendsOnlyWhatIsntTheDays() throws {
+        let run = AgentRun(id: 1, handle: "scene", name: "Scene", channelId: 3, threadId: 9, triggerMessageId: nil, status: "running",
+                           sessionId: nil, startedAt: 100, finishedAt: nil, costUsd: nil, error: nil, summary: nil, activity: nil, steps: nil)
+        var state = TodayState()
+        state.working = [run]
+        state.today = [run]
+        state.machines = 3
+        state.machinesOnline = 2
+        let kept = try JSONDecoder().decode(KeptToday.self, from: JSONEncoder().encode(KeptToday(day: 1000, state: state)))
+        XCTAssertEqual(kept.shown(on: 1000), state, "the same day: all of it")
+        let tomorrow = kept.shown(on: 1000 + 86_400)
+        XCTAssertTrue(tomorrow.working.isEmpty && tomorrow.today.isEmpty, "yesterday's runs aren't today's")
+        XCTAssertEqual(tomorrow.machines, 3)
+        XCTAssertEqual(tomorrow.machinesOnline, 2)
+    }
+}
+
 /// A thread's agents at work from run events, which carry the run (sprint, thread 6216): no request
 /// after each, and a run that ended goes.
 @MainActor
