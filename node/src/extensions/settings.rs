@@ -15,13 +15,14 @@
 //! - **agent.toml's `[extension_settings.<id>]` moved once** ([`move_from_agent_toml`]); a table there
 //!   afterwards is an error, not read.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use serde_json::{Map, Value};
 
 use super::manifest::Manifest;
-use crate::appconfig::{self, Key};
+use crate::appconfig::{self, toml_key, Key};
 
 /// Every extension's key starts with this on the command line; its file leaves it off.
 pub const SCOPE: &str = "node.extensions.";
@@ -146,15 +147,6 @@ fn blank(s: &Value) -> Value {
         Some("array") => Value::Array(vec![]),
         Some("object") => Value::Object(Map::new()),
         _ => Value::String(String::new()),
-    }
-}
-
-/// A file key: bare when TOML lets it be, else quoted.
-fn toml_key(name: &str) -> String {
-    if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-        name.to_string()
-    } else {
-        Value::String(name.to_string()).to_string()
     }
 }
 
@@ -421,33 +413,76 @@ fn read(path: &Path) -> Result<Option<String>, String> {
     }
 }
 
+/// A file's modification time and size: what the node compares every 2 s before reading it again.
+pub type Stamp = (SystemTime, u64);
+
+/// `path`'s [`Stamp`], None when it isn't there.
+pub fn stamp(path: &Path) -> Option<Stamp> {
+    std::fs::metadata(path).ok().map(|m| (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len()))
+}
+
+/// What the node starts an extension with: its settings, or what's wrong; and its file's text as that came
+/// from (None: there's none), with the file's stamp from before it was read. The stamp is None when the
+/// node wrote the file itself, so its next look reads it again.
+#[derive(Debug)]
+pub struct Prepared {
+    pub values: Result<Map<String, Value>, String>,
+    pub text: Option<String>,
+    pub stamp: Option<Stamp>,
+}
+
+/// The file's text and its stamp from before it was read: for an extension kept stopped for something
+/// else, so an edit is still seen.
+pub fn snapshot(root: &Path, id: &str) -> (Option<String>, Option<Stamp>) {
+    let path = file(root, id);
+    let stamp = stamp(&path);
+    (read(&path).ok().flatten(), stamp)
+}
+
 /// The file as the node starts the extension (`root` is the folder of every extension's): written whole
 /// when it isn't there, or when it was written for another version and its values still fit; then read
 /// and checked. Its settings, or what's wrong (the file named, each key and its problem). One with no
 /// settings gets its folder, and a file only if someone makes one.
-pub fn prepare(root: &Path, m: &Manifest) -> Result<Map<String, Value>, String> {
+pub fn prepare(root: &Path, m: &Manifest) -> Prepared {
     let path = file(root, m.id());
-    let Some(text) = read(&path)? else {
+    let stamp = stamp(&path);
+    let failed = |e: String, text: Option<String>, stamp: Option<Stamp>| Prepared { values: Err(e), text, stamp };
+    let text = match read(&path) {
+        Ok(t) => t,
+        Err(e) => return failed(e, None, None),
+    };
+    let Some(text) = text else {
         if properties(m).is_empty() {
             let dir = root.join(m.id());
-            std::fs::create_dir_all(&dir).map_err(|e| format!("making {}: {e}", tilde(&dir)))?;
-        } else {
-            appconfig::write(&path, &render(m.id(), Some(m), &Map::new()))?;
+            return match std::fs::create_dir_all(&dir) {
+                Ok(()) => Prepared { values: Ok(Map::new()), text: None, stamp: None },
+                Err(e) => failed(format!("making {}: {e}", tilde(&dir)), None, None),
+            };
         }
-        return Ok(Map::new());
+        let fresh = render(m.id(), Some(m), &Map::new());
+        return match appconfig::write(&path, &fresh) {
+            Ok(()) => Prepared { values: Ok(Map::new()), text: Some(fresh), stamp: None },
+            Err(e) => failed(e, None, None),
+        };
     };
-    let values = parse(&text).map_err(|e| format!("{} {e}", tilde(&path)))?;
+    let values = match parse(&text) {
+        Ok(v) => v,
+        Err(e) => return failed(format!("{} {e}", tilde(&path)), Some(text), stamp),
+    };
     let wrong = check(m, &values);
     if !wrong.is_empty() {
-        return Err(format!("{}: {}", tilde(&path), wrong.join("; ")));
+        return failed(format!("{}: {}", tilde(&path), wrong.join("; ")), Some(text), stamp);
     }
     if written_for(&text) != Some(m.version()) {
         let fresh = render(m.id(), Some(m), &values);
         if fresh != text {
-            appconfig::write(&path, &fresh)?;
+            return match appconfig::write(&path, &fresh) {
+                Ok(()) => Prepared { values: Ok(values), text: Some(fresh), stamp: None },
+                Err(e) => failed(e, Some(text), stamp),
+            };
         }
     }
-    Ok(values)
+    Prepared { values: Ok(values), text: Some(text), stamp }
 }
 
 /// The file there, written with every key when it isn't (`pointman add`, `pointman config edit`).
@@ -485,62 +520,300 @@ pub fn left_in_agent_toml(agent_toml: &toml::Table, id: &str) -> bool {
     agent_toml.get("extension_settings").and_then(|s| s.get(id)).is_some()
 }
 
-/// What node health says of a table left in agent.toml after the move.
+/// What node health says of a table in agent.toml once the move is done: it isn't read, and what it
+/// sets belongs in the extension's file.
 pub fn left_behind(id: &str, root: &Path) -> String {
     format!(
-        "agent.toml's [extension_settings.{id}] isn't read any more: {id}'s settings are in {} (pointman config set \
-         {SCOPE}{id}.<key> <value>). Take the table out of agent.toml",
+        "agent.toml's [extension_settings.{id}] isn't read: {id}'s settings are in {}. Put what the table sets \
+         there (pointman config set {SCOPE}{id}.<key> <value>), then take it out of agent.toml",
         tilde(&file(root, id))
     )
 }
 
-/// agent.toml's `[extension_settings.<id>]` tables, moved once (the node's first start after MB-383): each
-/// to its extension's config.toml (over what that file set), then out of agent.toml, which is kept first
-/// as `agent.toml.bak-extconf-<today>`. `moved` records that it's done, so a table there afterwards is an
-/// error rather than moved again. Nothing changes when something can't be (a table that isn't one, a
-/// config.toml that isn't TOML). The extensions moved.
+/// What a move did (MB-383): the extensions whose tables went to their files this time, each table that
+/// couldn't, by its name under `[extension_settings]`, with why (for node health), and whether it's done.
+#[derive(Debug, Default, PartialEq)]
+pub struct Moved {
+    pub moved: Vec<String>,
+    pub stuck: BTreeMap<String, String>,
+    /// nothing's left to move: from now on a table there is an error, not moved
+    pub done: bool,
+}
+
+/// agent.toml's `[extension_settings.<id>]` tables moved to their extensions' files (the node's first
+/// start after MB-383), each as far as it can go:
+///
+/// - **Each valid table** goes to its config.toml (over what that file set), and `record` says so, with the
+///   table as it was: a later run never writes that file again, so `pointman config set` changes stay.
+/// - **Out of agent.toml** go only those tables' own lines ([`without`]); comments above and below them
+///   and every other byte stay. agent.toml is kept first as `agent.toml.bak-extconf-<today>`, once, and
+///   only when it can be written (a Nix one can't: then nothing's made).
+/// - **A table that can't move** (an id that isn't one, a value that isn't a table, a config.toml that
+///   isn't TOML) stays where it is, and [`Moved::stuck`] says why and that it's the only copy. The rest go.
+/// - **Done** once nothing's stuck: `record` says so, and from then on a table there is an error.
 pub fn move_from_agent_toml(
     agent_toml: &Path,
     root: &Path,
-    moved: &Path,
+    record: &Path,
     today: &str,
     manifest: &dyn Fn(&str) -> Option<Manifest>,
-) -> Result<Vec<String>, String> {
-    if moved.exists() {
-        return Ok(vec![]);
+) -> Result<Moved, String> {
+    let mut rec: Map<String, Value> = read(record)?
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    let mut out = Moved::default();
+    if rec.get("done") == Some(&Value::Bool(true)) {
+        out.done = true;
+        return Ok(out);
     }
-    let mut ids = vec![];
-    if let Some(text) = read(agent_toml)? {
-        let plain: toml::Table = text.parse().map_err(|e| format!("{} isn't valid TOML: {e}", tilde(agent_toml)))?;
-        if let Some(tables) = plain.get("extension_settings") {
-            let tables =
-                tables.as_table().ok_or_else(|| format!("{}'s extension_settings isn't a table", tilde(agent_toml)))?;
-            // everything checked before anything changes
-            let mut files = vec![];
-            for (id, table) in tables {
-                let table = table.as_table().filter(|_| crate::behaviors::valid_id(id)).ok_or_else(|| {
-                    format!("{}'s extension_settings.{id} isn't an extension's table", tilde(agent_toml))
-                })?;
-                let mut now = values(root, id)?;
-                for (k, v) in table {
-                    now.insert(k.clone(), serde_json::to_value(v).map_err(|e| e.to_string())?);
+    let text = read(agent_toml)?.unwrap_or_default();
+    let plain: toml::Table = text.parse().map_err(|e| format!("{} isn't valid TOML: {e}", tilde(agent_toml)))?;
+    let Some(tables) = plain.get("extension_settings") else {
+        out.done = true;
+        rec.insert("done".into(), Value::Bool(true));
+        appconfig::write(record, &Value::Object(rec).to_string())?;
+        return Ok(out);
+    };
+    let only_copy = "agent.toml's table is still the only copy of these settings";
+    let Some(tables) = tables.as_table() else {
+        out.stuck.insert(
+            "extension_settings".into(),
+            format!(
+                "agent.toml's extension_settings isn't a table of extensions' tables, so none of it moved; {only_copy}"
+            ),
+        );
+        return Ok(out);
+    };
+    let mut take = vec![];
+    for (id, table) in tables {
+        let to = tilde(&file(root, id));
+        if !crate::behaviors::valid_id(id) {
+            out.stuck.insert(
+                id.clone(),
+                format!(
+                    "agent.toml's [extension_settings.{id}] can't move: {id:?} isn't an extension's id (lowercase \
+                     letters, digits and _, as its manifest has it). {only_copy}: name it as the extension is named"
+                ),
+            );
+            continue;
+        }
+        let Some(t) = table.as_table() else {
+            out.stuck.insert(
+                id.clone(),
+                format!("agent.toml's extension_settings.{id} can't move: it isn't a table. {only_copy}"),
+            );
+            continue;
+        };
+        let as_moved = serde_json::to_value(t).map_err(|e| e.to_string())?;
+        match rec.get("moved").and_then(|m| m.get(id)) {
+            // moved before, when agent.toml couldn't be changed: only its table goes now
+            Some(before) if *before == as_moved => take.push(id.clone()),
+            Some(_) => {
+                out.stuck.insert(id.clone(), left_behind(id, root));
+            }
+            None => {
+                let mut now = match values(root, id) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        out.stuck.insert(
+                            id.clone(),
+                            format!(
+                                "agent.toml's [extension_settings.{id}] can't move: {e}. Fix that file and the node \
+                                 moves the table within 10 s; {only_copy}"
+                            ),
+                        );
+                        continue;
+                    }
+                };
+                for (k, v) in &as_moved.as_object().cloned().unwrap_or_default() {
+                    now.insert(k.clone(), v.clone());
                 }
-                files.push((id.clone(), render(id, manifest(id).as_ref(), &now)));
+                if let Err(e) = appconfig::write(&file(root, id), &render(id, manifest(id).as_ref(), &now)) {
+                    out.stuck.insert(
+                        id.clone(),
+                        format!("agent.toml's [extension_settings.{id}] can't move to {to}: {e}. {only_copy}"),
+                    );
+                    continue;
+                }
+                let moved = rec.entry("moved").or_insert_with(|| Value::Object(Map::new()));
+                if let Some(m) = moved.as_object_mut() {
+                    m.insert(id.clone(), as_moved);
+                }
+                appconfig::write(record, &Value::Object(rec.clone()).to_string())?;
+                out.moved.push(id.clone());
+                take.push(id.clone());
             }
-            let mut doc: toml_edit::DocumentMut =
-                text.parse().map_err(|e| format!("{} isn't valid TOML: {e}", tilde(agent_toml)))?;
-            doc.remove("extension_settings");
-            let backup = backup_path(agent_toml, today);
-            std::fs::copy(agent_toml, &backup).map_err(|e| format!("keeping {}: {e}", tilde(&backup)))?;
-            for (id, text) in files {
-                appconfig::write(&file(root, &id), &text)?;
-                ids.push(id);
-            }
-            write_keeping_mode(agent_toml, &doc.to_string())?;
         }
     }
-    appconfig::write(moved, &serde_json::json!({"on": today, "moved": ids}).to_string())?;
-    Ok(ids)
+    if !take.is_empty() {
+        let kept = |why: &str, out: &mut Moved| {
+            for id in &take {
+                out.stuck.insert(
+                    id.clone(),
+                    format!(
+                        "{id}'s settings moved to {}, but {why}, so agent.toml's [extension_settings.{id}] is still \
+                         there, and isn't read. Take it out of agent.toml (or wherever agent.toml is made)",
+                        tilde(&file(root, id))
+                    ),
+                );
+            }
+        };
+        match without(&text, &take) {
+            Err(e) => kept(&format!("its table couldn't be taken out of agent.toml ({e})"), &mut out),
+            Ok(left) => match writable(agent_toml) {
+                Err(e) => kept(&format!("agent.toml can't be written ({e})"), &mut out),
+                Ok(()) => {
+                    let mut ready = true;
+                    if !rec.get("backup").is_some_and(Value::is_string) {
+                        let backup = backup_path(agent_toml, today);
+                        match std::fs::copy(agent_toml, &backup) {
+                            Ok(_) => {
+                                rec.insert("backup".into(), Value::String(backup.display().to_string()));
+                                appconfig::write(record, &Value::Object(rec.clone()).to_string())?;
+                            }
+                            Err(e) => {
+                                kept(
+                                    &format!("agent.toml couldn't be kept as {} first ({e})", tilde(&backup)),
+                                    &mut out,
+                                );
+                                ready = false;
+                            }
+                        }
+                    }
+                    if ready {
+                        if let Err(e) = write_keeping_mode(agent_toml, &left) {
+                            kept(&format!("agent.toml can't be written ({e})"), &mut out);
+                        }
+                    }
+                }
+            },
+        }
+    }
+    out.done = out.stuck.is_empty();
+    rec.insert("done".into(), Value::Bool(out.done));
+    rec.entry("on").or_insert_with(|| Value::String(today.to_string()));
+    appconfig::write(record, &Value::Object(rec).to_string())?;
+    Ok(out)
+}
+
+/// agent.toml's text less these extensions' `[extension_settings.<id>]` tables: only their own lines go
+/// (a table's header through its last value, comments among them included; a dotted or inline one's
+/// lines), and `[extension_settings]`'s own header once nothing's left under it. Comments above or below
+/// a table, and every other byte, stay as they were. Checked: the result parses as the same file less
+/// those tables, or nothing's given.
+pub fn without(text: &str, ids: &[String]) -> Result<String, String> {
+    use toml_edit::Item;
+    let doc = toml_edit::Document::parse(text).map_err(|e| format!("it isn't valid TOML: {e}"))?;
+    let item = doc.as_table().get("extension_settings").ok_or("it has no extension_settings")?;
+    let tables = item.as_table_like().ok_or("its extension_settings isn't a table")?;
+    let all = tables.iter().all(|(k, _)| ids.iter().any(|i| i == k));
+    let mut cut: Vec<std::ops::Range<usize>> = vec![];
+    match item {
+        Item::Value(v) => {
+            // `extension_settings = { … }`: its whole line, when everything in it goes
+            if !all {
+                return Err("its extension_settings is one inline table, and some of it can't move".into());
+            }
+            let span = v.span().ok_or("extension_settings has no place in it")?;
+            let key = doc.as_table().key("extension_settings").and_then(|k| k.span());
+            cut.push(key.map_or(span.start, |k| k.start)..span.end);
+        }
+        Item::Table(t) => {
+            for id in ids {
+                let (key, child) = t.get_key_value(id).ok_or_else(|| format!("it has no extension_settings.{id}"))?;
+                cover(key, child, &mut cut)?;
+            }
+            if all && !t.is_implicit() && !t.is_dotted() {
+                let head = t.span().ok_or("[extension_settings] has no place in it")?;
+                cut.push(head.start..reach(t, head.end));
+            }
+        }
+        _ => return Err("its extension_settings isn't a table".into()),
+    }
+    // whole lines, each once
+    let mut lines: Vec<std::ops::Range<usize>> = cut
+        .into_iter()
+        .map(|r| {
+            let start = text[..r.start].rfind('\n').map_or(0, |i| i + 1);
+            let end = text[r.end..].find('\n').map_or(text.len(), |i| r.end + i + 1);
+            start..end
+        })
+        .collect();
+    lines.sort_by_key(|r| r.start);
+    let (mut out, mut at) = (String::with_capacity(text.len()), 0);
+    for r in lines {
+        if r.start > at {
+            out.push_str(&text[at..r.start]);
+        }
+        at = at.max(r.end);
+    }
+    out.push_str(&text[at..]);
+    let mut want: toml::Table = text.parse().map_err(|e| format!("it isn't valid TOML: {e}"))?;
+    if all {
+        want.remove("extension_settings");
+    } else if let Some(es) = want.get_mut("extension_settings").and_then(toml::Value::as_table_mut) {
+        for id in ids {
+            es.remove(id);
+        }
+    }
+    let got: toml::Table = out.parse().map_err(|e| format!("taking the tables out would break it ({e})"))?;
+    if got != want {
+        return Err("taking the tables out would change more than them".into());
+    }
+    Ok(out)
+}
+
+/// The places in agent.toml of one table under `[extension_settings]` (and of what's in it): a table's
+/// header through its last value, nested tables each the same, a value from its key to its end.
+fn cover(key: &toml_edit::Key, item: &toml_edit::Item, cut: &mut Vec<std::ops::Range<usize>>) -> Result<(), String> {
+    use toml_edit::Item;
+    let lost = || format!("{} has no place in it", key.get());
+    let table = |t: &toml_edit::Table, cut: &mut Vec<std::ops::Range<usize>>| -> Result<(), String> {
+        if !t.is_implicit() && !t.is_dotted() {
+            let head = t.span().ok_or_else(lost)?;
+            cut.push(head.start..reach(t, head.end));
+        }
+        for (k, child) in t.iter() {
+            cover(t.key(k).ok_or_else(lost)?, child, cut)?;
+        }
+        Ok(())
+    };
+    match item {
+        Item::Value(v) => {
+            let span = v.span().ok_or_else(lost)?;
+            cut.push(key.span().map_or(span.start, |k| k.start)..span.end);
+        }
+        Item::Table(t) => table(t, cut)?,
+        Item::ArrayOfTables(a) => {
+            for t in a.iter() {
+                table(t, cut)?;
+            }
+        }
+        Item::None => {}
+    }
+    Ok(())
+}
+
+/// The furthest a table's own values reach from `end` (its header's): through dotted keys, not into the
+/// tables after it with headers of their own. Comments among its values are inside that.
+fn reach(t: &toml_edit::Table, end: usize) -> usize {
+    t.iter().fold(end, |end, (_, item)| match item {
+        toml_edit::Item::Value(v) => end.max(v.span().map_or(0, |s| s.end)),
+        toml_edit::Item::Table(inner) if inner.is_dotted() => reach(inner, end),
+        _ => end,
+    })
+}
+
+/// Whether agent.toml (where it points, through a symlink) and its folder can be written.
+fn writable(path: &Path) -> Result<(), String> {
+    let real = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
+    std::fs::OpenOptions::new().append(true).open(&real).map_err(|e| e.to_string())?;
+    let dir = real.parent().ok_or("it has no folder")?;
+    let probe = dir.join(format!(".pointman-extconf-probe.{}", std::process::id()));
+    std::fs::write(&probe, "").map_err(|e| format!("its folder: {e}"))?;
+    let _ = std::fs::remove_file(&probe);
+    Ok(())
 }
 
 /// `agent.toml.bak-extconf-<today>`, or `…-2`, `…-3` when that's taken.
@@ -722,33 +995,49 @@ description = "A built checkout."
         let root = tmp("prepare");
         let m = manifest("0.2.0", "");
         let path = file(&root, "demo");
-        // first start: written with every key, nothing set
-        assert_eq!(prepare(&root, &m).unwrap(), Map::new());
+        // first start: written with every key, nothing set; what was written is what it started with
+        let first = prepare(&root, &m);
+        assert_eq!(first.values.unwrap(), Map::new());
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("# settle = 20\n"), "{text}");
-        // a line uncommented and changed
+        assert_eq!((first.text.as_deref(), first.stamp), (Some(text.as_str()), None), "written: looked at again");
+        // a line uncommented and changed: the text it read, with the stamp from before the read
         std::fs::write(&path, text.replace("# settle = 20", "settle = 5")).unwrap();
-        assert_eq!(Value::Object(prepare(&root, &m).unwrap()), json!({"settle": 5}));
+        let read = prepare(&root, &m);
+        assert_eq!(Value::Object(read.values.unwrap()), json!({"settle": 5}));
+        assert_eq!(read.text.as_deref(), Some(text.replace("# settle = 20", "settle = 5").as_str()));
+        assert_eq!(read.stamp, stamp(&path));
         // a bad value and an unknown key keep it from starting, each named
         std::fs::write(&path, text.replace("# settle = 20", "settle = -5\nspeed = 2")).unwrap();
-        let why = prepare(&root, &m).unwrap_err();
+        let why = prepare(&root, &m).values.unwrap_err();
         assert!(why.contains("/demo/config.toml: settle must be at least 0 (it's -5); speed isn't one of"), "{why}");
         // not TOML
         std::fs::write(&path, "settle = = 1\n").unwrap();
-        assert!(prepare(&root, &m).unwrap_err().contains("config.toml isn't valid TOML (line 1"));
+        assert!(prepare(&root, &m).values.unwrap_err().contains("config.toml isn't valid TOML (line 1"));
         // a new version with a new key: written again, what was set kept
         std::fs::write(&path, text.replace("# settle = 20", "settle = 5")).unwrap();
         let newer = manifest("0.3.0", "\n[settings.properties.speed]\ntype = \"integer\"\ndefault = 1\n");
-        assert_eq!(Value::Object(prepare(&root, &newer).unwrap()), json!({"settle": 5}));
+        assert_eq!(Value::Object(prepare(&root, &newer).values.unwrap()), json!({"settle": 5}));
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("# extension demo 0.3.0 ") && text.contains("# speed = 1\n"), "{text}");
         assert!(text.contains("\nsettle = 5\n"), "{text}");
+        // a new version whose schema refuses what's set: not written for it, and it says why
+        let mut narrower: Manifest = manifest("0.4.0", "");
+        narrower.settings = Some(
+            toml::Value::try_from(
+                json!({"type": "object", "properties": {"settle": {"type": "number", "maximum": 3}}}),
+            )
+            .unwrap(),
+        );
+        assert!(prepare(&root, &narrower).values.unwrap_err().contains("settle must be at most 3 (it's 5)"));
+        assert!(std::fs::read_to_string(&path).unwrap().contains("# extension demo 0.3.0 "), "left as it was");
         // one with no settings: its folder, no file; a file someone made is checked all the same
-        let bare: Manifest = toml::from_str(&MANIFEST[..MANIFEST.find("[settings]").unwrap()].replace("demo", "bare")).unwrap();
-        assert_eq!(prepare(&root, &bare).unwrap(), Map::new());
+        let bare: Manifest =
+            toml::from_str(&MANIFEST[..MANIFEST.find("[settings]").unwrap()].replace("demo", "bare")).unwrap();
+        assert_eq!(prepare(&root, &bare).values.unwrap(), Map::new());
         assert!(root.join("bare").is_dir() && !file(&root, "bare").exists());
         std::fs::write(file(&root, "bare"), "x = 1\n").unwrap();
-        assert!(prepare(&root, &bare).unwrap_err().ends_with("x isn't a setting: bare has none"));
+        assert!(prepare(&root, &bare).values.unwrap_err().ends_with("x isn't a setting: bare has none"));
         // set and unset, from the command line
         set(&root, &newer, "speed", Some(json!(3))).unwrap();
         set(&root, &newer, "settle", None).unwrap();
@@ -757,59 +1046,175 @@ description = "A built checkout."
     }
 
     #[test]
+    fn a_default_with_a_newline_stays_one_comment() {
+        let m = manifest("0.2.0", "\n[settings.properties.banner]\ntype = \"string\"\ndefault = \"line one\\nline two \\\"quoted\\\" \\u007F\"\n");
+        let text = render("demo", Some(&m), &map(json!({"path": "a\nb"})));
+        assert!(text.contains("# banner = \"line one\\nline two \\\"quoted\\\" \\u007F\"\n"), "{text}");
+        assert!(text.contains("\npath = \"a\\nb\"\n"), "{text}");
+        assert!(!text.contains("\"\"\""), "{text}");
+        assert_eq!(Value::Object(parse(&text).unwrap()), json!({"path": "a\nb"}));
+        let open = text.replace("# banner = ", "banner = ");
+        assert_eq!(parse(&open).unwrap()["banner"], json!("line one\nline two \"quoted\" \u{7f}"));
+    }
+
+    /// A Mac-like agent.toml: the node's keys, a commented-out block above the table, comments inside and
+    /// after it, and another table after.
+    const AGENT: &str = "# the node's\nname = \"studio\"\ntoken = \"t0k\"\nextensions = [\"demo\", \"other\"]\n\n\
+                         # [[rules]]\n# match = \"*.mov\"\n# skip = true\n\n\
+                         [extension_settings.demo]\n# its checkout\nsettle = 7 # seconds\nignore = [\n  \"tmp\",\n]\n\n\
+                         # after demo's\n[extension_settings.other]\nspeed = 2\n\n[rules]\nquiet = true\n";
+
+    #[test]
+    fn only_the_tables_own_lines_leave_agent_toml() {
+        let all = without(AGENT, &["demo".into(), "other".into()]).unwrap();
+        assert_eq!(
+            all,
+            "# the node's\nname = \"studio\"\ntoken = \"t0k\"\nextensions = [\"demo\", \"other\"]\n\n\
+             # [[rules]]\n# match = \"*.mov\"\n# skip = true\n\n\n# after demo's\n\n[rules]\nquiet = true\n"
+        );
+        let one = without(AGENT, &["demo".into()]).unwrap();
+        assert!(one.contains("# skip = true\n\n\n# after demo's\n[extension_settings.other]\nspeed = 2\n"), "{one}");
+        // a header of its own, dotted and inline ones
+        let other =
+            "[extension_settings]\n# kept? no: inside it\ndemo = { settle = 1 }\nother.speed = 2\n\n[rules]\nx = 1\n";
+        assert_eq!(
+            without(other, &["demo".into()]).unwrap(),
+            "[extension_settings]\n# kept? no: inside it\nother.speed = 2\n\n[rules]\nx = 1\n"
+        );
+        assert_eq!(without(other, &["demo".into(), "other".into()]).unwrap(), "\n[rules]\nx = 1\n");
+        let dotted = "a = 1\nextension_settings.demo.settle = 3\nb = 2\n";
+        assert_eq!(without(dotted, &["demo".into()]).unwrap(), "a = 1\nb = 2\n");
+        let inline = "a = 1\nextension_settings = { demo = { settle = 3 }, other = 1 }\n";
+        assert!(without(inline, &["demo".into()]).unwrap_err().contains("inline"));
+        assert_eq!(without(inline, &["demo".into(), "other".into()]).unwrap(), "a = 1\n");
+        // a nested table moves with its extension's
+        let nested =
+            "[extension_settings.demo]\nsettle = 1\n[extension_settings.demo.video]\nheight = 720\n[rules]\nx = 1\n";
+        assert_eq!(without(nested, &["demo".into()]).unwrap(), "[rules]\nx = 1\n");
+    }
+
+    fn record(path: &Path) -> Value {
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
     fn agent_toml_tables_move_once() {
         use std::os::unix::fs::PermissionsExt;
         let d = tmp("move");
-        let (agent, root, moved) = (d.join("agent.toml"), d.join("config"), d.join("state/settings-moved.json"));
-        let original = "# the node's\nname = \"studio\"\ntoken = \"t0k\"\nextensions = [\"demo\", \"other\"]\n\n\
-                        [extension_settings.demo]\nsettle = 7\n\n[extension_settings.other]\nspeed = 2\n\n\
-                        [rules]\nquiet = true\n";
-        std::fs::write(&agent, original).unwrap();
+        let (agent, root, rec) = (d.join("agent.toml"), d.join("config"), d.join("state/settings-moved.json"));
+        std::fs::write(&agent, AGENT).unwrap();
         std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o600)).unwrap();
         // other's file already sets something: the table's values go over it
         std::fs::create_dir_all(root.join("other")).unwrap();
         std::fs::write(file(&root, "other"), "speed = 1\nkeep = true\n").unwrap();
         let m = manifest("0.2.0", "");
         let find = |id: &str| (id == "demo").then(|| m.clone());
-        let ids = move_from_agent_toml(&agent, &root, &moved, "2026-10-09", &find).unwrap();
-        assert_eq!(ids, ["demo", "other"]);
+        let moved = move_from_agent_toml(&agent, &root, &rec, "2026-10-09", &find).unwrap();
+        assert_eq!(moved, Moved { moved: vec!["demo".into(), "other".into()], stuck: BTreeMap::new(), done: true });
         // each to its file, demo's written whole from its manifest
         let demo = std::fs::read_to_string(file(&root, "demo")).unwrap();
         assert!(demo.contains("\nsettle = 7\n") && demo.contains("# extension demo 0.2.0 "), "{demo}");
         assert_eq!(Value::Object(values(&root, "other").unwrap()), json!({"keep": true, "speed": 2}));
-        // out of agent.toml, the rest as it was, its mode kept; the old file kept beside it
-        let now = std::fs::read_to_string(&agent).unwrap();
-        assert!(!now.contains("extension_settings") && !now.contains("settle"), "{now}");
-        assert!(
-            now.starts_with("# the node's\nname = \"studio\"\ntoken = \"t0k\"\n")
-                && now.contains("[rules]\nquiet = true")
-        );
+        // out of agent.toml, only the tables' lines; its mode kept; the old file kept beside it
+        assert_eq!(std::fs::read_to_string(&agent).unwrap(), without(AGENT, &["demo".into(), "other".into()]).unwrap());
+        assert!(std::fs::read_to_string(&agent).unwrap().contains("# [[rules]]\n# match = \"*.mov\"\n"));
         assert_eq!(std::fs::metadata(&agent).unwrap().permissions().mode() & 0o777, 0o600);
-        assert_eq!(std::fs::read_to_string(d.join("agent.toml.bak-extconf-2026-10-09")).unwrap(), original);
-        // once: a table put back afterwards isn't moved (it's an error the node reports)
+        assert_eq!(std::fs::read_to_string(d.join("agent.toml.bak-extconf-2026-10-09")).unwrap(), AGENT);
+        let r = record(&rec);
+        assert_eq!(
+            (r["done"].clone(), r["moved"]["demo"].clone()),
+            (json!(true), json!({"settle": 7, "ignore": ["tmp"]}))
+        );
+        // done: a table put back afterwards isn't moved (it's an error the node reports)
+        let now = std::fs::read_to_string(&agent).unwrap();
         std::fs::write(&agent, format!("{now}\n[extension_settings.demo]\nsettle = 9\n")).unwrap();
-        assert!(move_from_agent_toml(&agent, &root, &moved, "2026-10-10", &find).unwrap().is_empty());
+        assert!(move_from_agent_toml(&agent, &root, &rec, "2026-10-10", &find).unwrap().done);
         assert!(std::fs::read_to_string(&agent).unwrap().contains("settle = 9"));
         let table: toml::Table = std::fs::read_to_string(&agent).unwrap().parse().unwrap();
         assert!(left_in_agent_toml(&table, "demo") && !left_in_agent_toml(&table, "other"));
-        assert!(left_behind("demo", &root).contains("isn't read any more"));
-        // a table that isn't one: nothing changes, and it isn't marked done
-        let d2 = tmp("move-bad");
-        let (agent2, moved2) = (d2.join("agent.toml"), d2.join("moved.json"));
-        std::fs::write(&agent2, "extension_settings = 3\n").unwrap();
-        assert!(move_from_agent_toml(&agent2, &root, &moved2, "2026-10-09", &find)
-            .unwrap_err()
-            .contains("isn't a table"));
-        assert!(!moved2.exists() && std::fs::read_to_string(&agent2).unwrap() == "extension_settings = 3\n");
-        // a node with no agent.toml table: marked done, nothing written
+        assert!(left_behind("demo", &root).contains("isn't read: demo's settings are in"));
+        // a node with no agent.toml table: done, nothing written
         let d3 = tmp("move-none");
         std::fs::write(d3.join("agent.toml"), "name = \"x\"\n").unwrap();
         let none = move_from_agent_toml(&d3.join("agent.toml"), &root, &d3.join("m.json"), "2026-10-09", &find);
-        assert!(none.unwrap().is_empty() && d3.join("m.json").exists());
+        assert!(none.unwrap().done && record(&d3.join("m.json"))["done"] == json!(true));
         assert!(!d3.join("agent.toml.bak-extconf-2026-10-09").exists());
-        for x in [d, d2, d3] {
+        for x in [d, d3] {
             let _ = std::fs::remove_dir_all(x);
         }
+    }
+
+    #[test]
+    fn what_can_move_does_and_the_rest_says_why() {
+        let d = tmp("move-some");
+        let (agent, root, rec) = (d.join("agent.toml"), d.join("config"), d.join("moved.json"));
+        let text =
+            "name = \"x\"\n[extension_settings]\nnot_a_table = 3\n[extension_settings.open-design]\npath = \"a\"\n\
+                    [extension_settings.demo]\nsettle = 1\n[extension_settings.broken]\nspeed = 2\n";
+        std::fs::write(&agent, text).unwrap();
+        std::fs::create_dir_all(root.join("broken")).unwrap();
+        std::fs::write(file(&root, "broken"), "speed = = 1\n").unwrap();
+        let moved = move_from_agent_toml(&agent, &root, &rec, "2026-10-09", &|_| None).unwrap();
+        assert_eq!((moved.moved.clone(), moved.done), (vec!["demo".to_string()], false));
+        let stuck = |k: &str| moved.stuck.get(k).cloned().unwrap_or_default();
+        assert!(stuck("open-design").contains("\"open-design\" isn't an extension's id"), "{moved:?}");
+        assert!(stuck("not_a_table").contains("it isn't a table"), "{moved:?}");
+        assert!(stuck("broken").contains("isn't valid TOML") && stuck("broken").contains("Fix that file"), "{moved:?}");
+        for k in ["open-design", "not_a_table", "broken"] {
+            assert!(stuck(k).contains("still the only copy of these settings"), "{k}: {}", stuck(k));
+        }
+        // only demo's lines went
+        assert_eq!(
+            std::fs::read_to_string(&agent).unwrap(),
+            "name = \"x\"\n[extension_settings]\nnot_a_table = 3\n[extension_settings.open-design]\npath = \"a\"\n\
+             [extension_settings.broken]\nspeed = 2\n"
+        );
+        // broken's file fixed: it goes at the next try; demo's isn't written again, and no second backup
+        std::fs::write(file(&root, "demo"), "settle = 4\n").unwrap();
+        std::fs::write(file(&root, "broken"), "speed = 1\n").unwrap();
+        let again = move_from_agent_toml(&agent, &root, &rec, "2026-10-09", &|_| None).unwrap();
+        assert_eq!(again.moved, ["broken"]);
+        assert_eq!(Value::Object(values(&root, "demo").unwrap()), json!({"settle": 4}), "a later change stays");
+        assert_eq!(Value::Object(values(&root, "broken").unwrap()), json!({"speed": 2}));
+        assert!(!d.join("agent.toml.bak-extconf-2026-10-09-2").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_read_only_agent_toml_moves_its_tables_once_and_keeps_no_copies() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("move-ro");
+        let (real, agent, root, rec) =
+            (d.join("nix/agent.toml"), d.join("agent.toml"), d.join("config"), d.join("moved.json"));
+        std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+        std::fs::write(&real, "name = \"x\"\n[extension_settings.demo]\nsettle = 1\n").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o444)).unwrap();
+        std::os::unix::fs::symlink(&real, &agent).unwrap();
+        let first = move_from_agent_toml(&agent, &root, &rec, "2026-10-09", &|_| None).unwrap();
+        assert_eq!((first.moved.clone(), first.done), (vec!["demo".to_string()], false));
+        assert!(first.stuck["demo"].contains("agent.toml can't be written"), "{first:?}");
+        assert!(first.stuck["demo"].contains("settings moved to"), "{first:?}");
+        // a change made since stays; nothing's kept as a backup, now or on any later try
+        std::fs::write(file(&root, "demo"), "settle = 5\n").unwrap();
+        for _ in 0..2 {
+            let again = move_from_agent_toml(&agent, &root, &rec, "2026-10-09", &|_| None).unwrap();
+            assert!(again.moved.is_empty() && again.stuck.contains_key("demo"), "{again:?}");
+        }
+        assert_eq!(Value::Object(values(&root, "demo").unwrap()), json!({"settle": 5}));
+        assert!(std::fs::read_dir(&d).unwrap().all(|e| !e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .contains("bak-extconf")));
+        assert!(std::fs::symlink_metadata(&agent).unwrap().file_type().is_symlink());
+        // writable again: the table goes, through the symlink, kept once first; done
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let last = move_from_agent_toml(&agent, &root, &rec, "2026-10-09", &|_| None).unwrap();
+        assert!(last.done && last.moved.is_empty(), "{last:?}");
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "name = \"x\"\n");
+        assert!(std::fs::symlink_metadata(&agent).unwrap().file_type().is_symlink());
+        assert_eq!(Value::Object(values(&root, "demo").unwrap()), json!({"settle": 5}));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

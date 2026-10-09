@@ -706,8 +706,9 @@ node's side is [`node/src/health`](../../node/src/health).
   - `extension/<id>`: running, failing or stopped, and one that's turned on but missing. One kept stopped
     by its settings (MB-383) is failing, with nothing to fix from the apps, and its `why` names the file,
     each key and what's wrong (`~/.config/pointman/extensions/dailies/config.toml: stable_seconds must be
-    at least 0 (it's -1)`), or the table left in agent.toml. Under it, whatever the extension answers to
-    `health.check`. An `mcp` extension (Spacesheep) answers with
+    at least 0 (it's -1)`), or the table in agent.toml. A table there that couldn't move to its file
+    says why on its extension's part, or on `extension_settings/<name>` of its own when no extension here
+    has that name. Under it, whatever the extension answers to `health.check`. An `mcp` extension (Spacesheep) answers with
     each person whose sign-in this machine has used: connecting refreshes a token, and one that can't
     be refreshed any more needs that person to sign in again.
   - `mcp/<name>` and `mcp/<name>@<folder>`: the MCP servers in Claude Code's config that the node's

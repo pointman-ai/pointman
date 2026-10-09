@@ -270,7 +270,15 @@ async fn its_settings_are_a_file_of_its_own() {
     std::fs::write(dir.path("ext/demo/0.2.0/extension.toml"), manifest).unwrap();
     let agent = dir.path("agent.toml");
     let before = std::fs::read_to_string(&agent).unwrap();
-    std::fs::write(&agent, format!("{before}\n[extension_settings.demo]\ngreeting = \"hello\"\n")).unwrap();
+    // one that can move, and one that can't (an id that isn't one): it stays, and health says why
+    std::fs::write(
+        &agent,
+        format!(
+            "{before}\n# a comment above, kept\n[extension_settings.demo]\ngreeting = \"hello\"\n\n\
+             [extension_settings.open-design]\npath = \"~/od\"\n"
+        ),
+    )
+    .unwrap();
     let mut core = Mock::start(Opts::default()).await;
     let node = start(&dir, &core);
     let _ = core.hello(5.0).await.expect("hello");
@@ -282,7 +290,9 @@ async fn its_settings_are_a_file_of_its_own() {
     let file = dir.path("xdg/pointman/extensions/demo/config.toml");
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.contains("\ngreeting = \"hello\"\n") && text.contains("\n# count = 3\n"), "{text}");
-    assert!(!std::fs::read_to_string(&agent).unwrap().contains("extension_settings"));
+    let now = std::fs::read_to_string(&agent).unwrap();
+    assert!(!now.contains("[extension_settings.demo]") && !now.contains("greeting"), "{now}");
+    assert!(now.contains("# a comment above, kept\n") && now.contains("[extension_settings.open-design]"), "{now}");
     let backup = std::fs::read_dir(dir.0.clone())
         .unwrap()
         .filter_map(Result::ok)
@@ -290,6 +300,13 @@ async fn its_settings_are_a_file_of_its_own() {
         .expect("agent.toml kept");
     assert!(std::fs::read_to_string(backup.path()).unwrap().contains("[extension_settings.demo]"));
     assert!(dir.path("state/extensions/settings-moved.json").exists());
+
+    let health = socket_op(&node.socket, json!({"id": 9, "op": "node.health"})).await;
+    let stuck = health["parts"].as_array().unwrap().iter().find(|p| p["id"] == "extension_settings/open-design").cloned();
+    let stuck = stuck.unwrap_or_else(|| panic!("{health}"));
+    let why = stuck["why"].as_str().unwrap();
+    assert_eq!((stuck["state"].as_str(), stuck["needs"].clone()), (Some("failing"), json!([])), "{stuck}");
+    assert!(why.contains("isn't an extension's id") && why.contains("still the only copy"), "{why}");
 
     // what initialize gave it
     let status = |node: &Node| {
@@ -340,7 +357,7 @@ async fn its_settings_are_a_file_of_its_own() {
         .await
         .unwrap_or_else(|| panic!("a table in agent.toml didn't stop it:\n{}", node.log_text()));
     let error = status(&node).await["error"].as_str().unwrap_or_default().to_string();
-    assert!(error.contains("agent.toml's [extension_settings.demo] isn't read any more"), "{error}");
+    assert!(error.contains("agent.toml's [extension_settings.demo] isn't read: demo's settings are in"), "{error}");
 }
 
 /// The real rota (a compiled extension), when this machine has it installed: runs on the Rust node,

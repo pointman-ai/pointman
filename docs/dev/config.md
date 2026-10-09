@@ -80,13 +80,33 @@ How it's built (MB-383, [`node/src/extensions/settings.rs`](../../node/src/exten
   `minLength`/`maxLength`/`pattern`, `minItems`/`maxItems`, a list's `items`, and a table's own
   properties. An extension kept stopped reports `failed` with the reason (the apps show it under the
   machine), and its node health part is failing with nothing to fix from there: fixing the file starts it.
-- **Started again** when its config.toml changes, or a table for it comes back to agent.toml, within 2 s.
-  One with a job going waits for the job to finish; the old process has stopped before the new one starts.
-- **The move** runs when the node starts its extensions, once: `settings-moved.json` in the node's
-  extensions state says it's done. A table's values go over what that extension's file already set; an
-  extension not installed yet gets a file of just its values, written whole when it first starts. A table
-  that isn't one, or a config.toml that isn't TOML, stops the move with nothing changed (the node's log says
-  why), and the extension stays stopped until it's sorted out.
+  A new version whose schema refuses what's set doesn't stop the one running: that goes on, and health
+  says why the new one didn't start, as for one that failed to; the next edit tries the new one again.
+- **Values on one line:** a string with a newline in it is written as a basic string with `\n`, so a
+  commented-out default stays one comment.
+- **Started again** when its config.toml changes, or a table for it comes to agent.toml or goes, within 2 s.
+  The node looks off its async runtime, at each file's size and time first, reading a file only when those
+  changed and parsing agent.toml only when its own did. It compares the text it started the extension
+  with (a save just after it read the file is seen). One with a job going waits for the job to finish; a
+  restart waits its turn behind a look at the extensions that's going, and the old process has stopped
+  before the new one starts.
+- **The move** runs when the node starts its extensions, and again every 10 s (off the runtime) while a
+  table couldn't move, until it's done:
+  - Each table that can move goes to its file, over what that file set. `settings-moved.json`, in the
+    node's extensions state, keeps the table as it moved, so a later run never writes that file again
+    (what `pointman config set` changed since stays).
+  - Only the tables' own lines leave agent.toml: a table's header through its last value, comments among
+    them included. Comments above and below a table, and every other byte, stay as they were, and the
+    result is checked to parse as the same file less those tables before it's written.
+  - agent.toml is kept as `agent.toml.bak-extconf-<date>` before it's first changed, once, and only when
+    it can be written. A read-only one (Nix's, or a symlink to one) is never copied: the tables' settings are in
+    their files, the tables stay, and each of those extensions stays stopped, health saying to take the table
+    out where agent.toml is made.
+  - A table that can't move stays where it is, and the rest go: an id that isn't one (`open-design`), a
+    value that isn't a table, a config.toml that isn't TOML. Health says why, and that agent.toml's table is
+    still the only copy: on the extension's own part, or on a part of its own (`extension_settings/<name>`).
+  - Done once nothing's stuck. A table found there afterwards isn't read: the extension stays stopped until
+    it's gone, health saying to put what it sets in the file first.
 - **The command line**, with no core:
 
   | Command | What it does |

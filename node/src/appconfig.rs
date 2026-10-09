@@ -147,11 +147,30 @@ pub fn coerce(key: &Key, typed: &str) -> Result<Value, String> {
     }
 }
 
-/// A value as TOML writes it (`"close"`, `true`, `3`).
+/// A value as TOML writes it (`"close"`, `true`, `3`), always on one line: a string with a newline in it
+/// is a basic string with `\n`, never a `"""` block, so a commented-out default stays one comment (MB-383).
 pub fn toml_value(v: &Value) -> String {
-    match toml::Value::try_from(v) {
-        Ok(t) => t.to_string(),
-        Err(_) => v.to_string(),
+    match v {
+        // JSON's escapes are TOML's, but for DEL, which TOML wants escaped too
+        Value::String(s) => serde_json::to_string(s).unwrap_or_default().replace('\u{7f}', "\\u007F"),
+        Value::Array(items) => format!("[{}]", items.iter().map(toml_value).collect::<Vec<_>>().join(", ")),
+        Value::Object(o) if o.is_empty() => "{}".into(),
+        Value::Object(o) => {
+            format!(
+                "{{ {} }}",
+                o.iter().map(|(k, v)| format!("{} = {}", toml_key(k), toml_value(v))).collect::<Vec<_>>().join(", ")
+            )
+        }
+        _ => v.to_string(),
+    }
+}
+
+/// A key as TOML writes it: bare when it may be, else quoted.
+pub fn toml_key(name: &str) -> String {
+    if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        name.to_string()
+    } else {
+        toml_value(&Value::String(name.to_string()))
     }
 }
 
