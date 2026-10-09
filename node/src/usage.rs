@@ -557,8 +557,18 @@ mod tests {
         // the first round's first batch fails, so nothing more goes that round; the next sends them all
         let calls = fake_core(&stream, vec![500]);
         let usage = Usage { stream: stream.clone(), machine: "mac-test".into(), projects: d.clone() };
-        let ran = tokio::time::timeout(Duration::from_secs(2), usage.run(Duration::from_millis(50))).await;
-        assert!(ran.is_err(), "it keeps going");
+        // rounds every 50 ms until the three batches are in (a loaded machine scans slowly: a fixed 2 s
+        // failed there, 9 Oct), then some more, which find nothing new and so send nothing
+        let run = tokio::spawn(async move { usage.run(Duration::from_millis(50)).await });
+        let started = std::time::Instant::now();
+        while calls.lock().unwrap().len() < 3 {
+            assert!(started.elapsed() < Duration::from_secs(30), "the batches never all went");
+            assert!(!run.is_finished(), "it keeps going");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(!run.is_finished(), "it keeps going");
+        run.abort();
         let calls = calls.lock().unwrap();
         let sizes: Vec<usize> = calls.iter().map(|b| b["rows"].as_array().unwrap().len()).collect();
         assert_eq!(sizes, [2000, 2000, 1], "nothing new after that, nothing sent");

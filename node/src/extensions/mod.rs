@@ -58,6 +58,9 @@ type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// How often the node looks at what's installed and turned on (MB-105's 10 s).
 const FOLLOW_EVERY: Duration = Duration::from_secs(10);
+/// How long one look at the extensions' folders waits on them: a folder macOS holds while it asks whether
+/// the node may open it (a development copy linked into ~/Documents) is passed over until it answers.
+const LOOK_WAIT: Duration = Duration::from_secs(3);
 /// How often each extension's credentials are counted from the vault (MB-154's minute).
 const CREDENTIALS_EVERY: Duration = Duration::from_secs(60);
 /// How long a new version gets to start beside the old one before it's given up (START_WAIT).
@@ -176,6 +179,8 @@ pub struct Extensions {
     /// one started, stopped or moved, or its credentials' count changed: node health reports again
     /// (core opens an extension's vault items once a report lists it)
     changed: Arc<tokio::sync::Notify>,
+    /// the extensions whose folders are being looked at ([`Extensions::looked_up`])
+    looking: Arc<Mutex<BTreeSet<String>>>,
 }
 
 /// One job going in an extension, counted until it's dropped.
@@ -198,6 +203,34 @@ impl Drop for Going {
 
 fn read_json(path: &Path) -> Value {
     std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null)
+}
+
+/// The folder an extension runs from, in `dir` with the node's extensions state in `state`: a development
+/// copy, else the newest installed version within its range that hasn't failed to start here.
+fn root_in(dir: &Path, state: &Path, id: &str) -> Option<PathBuf> {
+    let base = dir.join(id);
+    if base.join("extension.toml").exists() {
+        return Some(base);
+    }
+    let failed = failed_in(state);
+    let skip: Vec<String> =
+        failed.get(id).and_then(Value::as_object).map(|m| m.keys().cloned().collect()).unwrap_or_default();
+    let want = read_json(&state.join("requirements.json")).get(id).and_then(Value::as_str).map(str::to_string);
+    let mut versions: Vec<String> = std::fs::read_dir(&base)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|v| !v.starts_with('.') && version::valid(v) && base.join(v).join("extension.toml").exists())
+        .filter(|v| !skip.contains(v))
+        .filter(|v| want.as_deref().is_none_or(|w| version::in_range(v, w).unwrap_or(true)))
+        .collect();
+    versions.sort_by(|a, b| version::cmp(a, b));
+    versions.pop().map(|v| base.join(v))
+}
+
+/// The versions that didn't start here, by extension (`failed.json` in the extensions state).
+fn failed_in(state: &Path) -> Map<String, Value> {
+    read_json(&state.join("failed.json")).as_object().cloned().unwrap_or_default()
 }
 
 fn write_json(path: &Path, v: &Value) {
@@ -281,6 +314,7 @@ impl Extensions {
             mcp,
             jobs: Arc::default(),
             changed: Arc::default(),
+            looking: Arc::default(),
         })
     }
 
@@ -369,7 +403,7 @@ impl Extensions {
     }
 
     fn failed(&self) -> Map<String, Value> {
-        read_json(&self.ext_state().join("failed.json")).as_object().cloned().unwrap_or_default()
+        failed_in(&self.ext_state())
     }
 
     fn mark_failed(&self, id: &str, version: &str, why: &str) {
@@ -384,29 +418,54 @@ impl Extensions {
     /// The folder it runs from: a development copy, else the newest installed version within its
     /// range that hasn't failed to start here.
     pub fn root_for(&self, id: &str) -> Option<PathBuf> {
-        let base = self.opts.extensions_dir.join(id);
-        if base.join("extension.toml").exists() {
-            return Some(base);
+        root_in(&self.opts.extensions_dir, &self.ext_state(), id)
+    }
+
+    /// Each of `ids` with the folder it runs from and its manifest, each looked at on a blocking thread of
+    /// its own (Pointman thread 868 [5911]: one development copy linked into ~/Documents, waiting on
+    /// macOS's question, held up every extension's start). One that hasn't answered in [`LOOK_WAIT`] is
+    /// left out this time, and isn't looked at again until that look returns; the others go on.
+    async fn looked_up(&self, ids: &[String]) -> Vec<(String, PathBuf, anyhow::Result<Manifest>)> {
+        let deadline = tokio::time::Instant::now() + LOOK_WAIT;
+        let mut looks = vec![];
+        for id in ids {
+            if !self.looking.lock().unwrap().insert(id.clone()) {
+                continue; // its last look hasn't come back
+            }
+            let (dir, state, looking, of) =
+                (self.opts.extensions_dir.clone(), self.ext_state(), self.looking.clone(), id.clone());
+            let task = tokio::task::spawn_blocking(move || {
+                let found = root_in(&dir, &state, &of).map(|root| {
+                    let manifest = Manifest::load(&root);
+                    (root, manifest)
+                });
+                looking.lock().unwrap().remove(&of);
+                found
+            });
+            looks.push((id.clone(), task));
         }
-        let failed = self.failed();
-        let skip: Vec<String> =
-            failed.get(id).and_then(Value::as_object).map(|m| m.keys().cloned().collect()).unwrap_or_default();
-        let want =
-            read_json(&self.ext_state().join("requirements.json")).get(id).and_then(Value::as_str).map(str::to_string);
-        let mut versions: Vec<String> = std::fs::read_dir(&base)
-            .ok()?
-            .filter_map(Result::ok)
-            .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|v| !v.starts_with('.') && version::valid(v) && base.join(v).join("extension.toml").exists())
-            .filter(|v| !skip.contains(v))
-            .filter(|v| want.as_deref().is_none_or(|w| version::in_range(v, w).unwrap_or(true)))
-            .collect();
-        versions.sort_by(|a, b| version::cmp(a, b));
-        versions.pop().map(|v| base.join(v))
+        let mut out = vec![];
+        for (id, task) in looks {
+            match tokio::time::timeout_at(deadline, task).await {
+                Ok(Ok(Some((root, manifest)))) => out.push((id, root, manifest)),
+                Ok(_) => {}
+                Err(_) => warn!(
+                    "extension {id}: its folder didn't answer in {LOOK_WAIT:?} (macOS asking whether the node may \
+                     open it?); the others go on"
+                ),
+            }
+        }
+        out
     }
 
     fn make(self: &Arc<Self>, id: &str, root: &Path) -> Option<Arc<Host>> {
-        let manifest = match Manifest::load(root) {
+        self.make_from(id, root, Manifest::load(root))
+    }
+
+    /// As [`Extensions::make`], with its manifest already read ([`Extensions::looked_up`] reads it off the
+    /// runtime, so a folder that makes the node wait never holds up the others here either).
+    fn make_from(self: &Arc<Self>, id: &str, root: &Path, manifest: anyhow::Result<Manifest>) -> Option<Arc<Host>> {
+        let manifest = match manifest {
             Ok(m) => m,
             Err(e) => {
                 warn!("extension {id} can't start: {e:#}");
@@ -489,15 +548,15 @@ impl Extensions {
                 done.push(format!("stopped {id}"));
             }
         }
-        for id in &want {
-            let Some(root) = self.root_for(id) else { continue };
+        for (id, root, manifest) in self.looked_up(&want).await {
+            let id = &id;
             // running from there already (a newer one that didn't start leaves it so), or tried from there
             let running = self.hosts.lock().unwrap().get(id).is_some_and(|h| h.root == root);
             if running || self.tried.lock().unwrap().get(id) == Some(&root) {
                 continue;
             }
             self.tried.lock().unwrap().insert(id.clone(), root.clone());
-            let Some(new) = self.make(id, &root) else { continue };
+            let Some(new) = self.make_from(id, &root, manifest) else { continue };
             let old = self.hosts.lock().unwrap().get(id).cloned();
             new.start();
             match old {
@@ -712,10 +771,12 @@ impl Extensions {
         }
         let hosts: BTreeMap<String, Arc<Host>> = self.hosts.lock().unwrap().clone();
         let mut ids: BTreeSet<String> = hosts.keys().cloned().collect();
-        for id in self.wanted() {
-            let installed = self.root_for(&id).and_then(|r| Manifest::load(&r).ok());
+        let wanted = self.wanted();
+        let looked = self.looked_up(&wanted).await;
+        for id in wanted {
+            let installed = looked.iter().find(|(i, _, _)| *i == id).and_then(|(_, _, m)| m.as_ref().ok());
             // a behaviour isn't this host's: its own parts say how it is
-            if installed.as_ref().is_none_or(|m| m.runs_here()) {
+            if installed.is_none_or(|m| m.runs_here()) {
                 ids.insert(id);
             }
         }
@@ -1630,6 +1691,83 @@ for line in sys.stdin:
         // a codex run: not one of its clients
         let none = x.prepare_session(json!({"run": 2, "handle": "scene", "client": "codex"})).await;
         assert!(none.env.is_empty() && none.account.is_none());
+        x.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A development copy whose folder makes the node wait (here its extension.toml is a FIFO, whose open
+    /// waits for a writer, as macOS holds ~/Documents while it asks): the others start without it, the
+    /// next look doesn't wait on it again, and node health still reports (thread 868 [5911]).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_folder_that_makes_the_node_wait_holds_up_only_its_extension() {
+        let Some(py) = ["/usr/bin/python3", "/opt/homebrew/bin/python3"].into_iter().find(|p| Path::new(p).exists())
+        else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("mbn-look-{}", std::process::id()));
+        let root = dir.join("ext/demo/0.1.0");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("extension.toml"),
+            "[extension]\nid = \"demo\"\nname = \"Demo\"\nversion = \"0.1.0\"\n\
+             [run]\ncommand = [\"python\", \"demo.py\"]\nruntime = \"python3.12\"\n",
+        )
+        .unwrap();
+        let answers_all = "import json, sys\nfor line in sys.stdin:\n    m = json.loads(line)\n    \
+            sys.stdout.write(json.dumps({\"jsonrpc\": \"2.0\", \"id\": m.get(\"id\"), \"result\": {}}) + \"\\n\")\n    \
+            sys.stdout.flush()\n    if m.get(\"method\") == \"shutdown\":\n        break\n";
+        std::fs::write(root.join("demo.py"), answers_all).unwrap();
+        let stuck = dir.join("ext/stuck");
+        std::fs::create_dir_all(&stuck).unwrap();
+        let fifo = stuck.join("extension.toml");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        // the waiting read gets its answer even when an assertion fails first (else the runtime's end would
+        // wait on it for ever): read and write, a FIFO opens at once
+        struct Answer(PathBuf);
+        impl Drop for Answer {
+            fn drop(&mut self) {
+                use std::io::Write;
+                if let Ok(mut f) = std::fs::OpenOptions::new().read(true).write(true).open(&self.0) {
+                    let _ = f.write_all(b"not toml");
+                }
+            }
+        }
+        let answer = Answer(fifo.clone());
+        std::fs::write(dir.join("agent.toml"), "extensions = [\"demo\", \"stuck\"]\n").unwrap();
+        let x = Extensions::new(
+            Options {
+                extensions_dir: dir.join("ext"),
+                state_dir: dir.join("state"),
+                agent_config: dir.join("agent.toml"),
+                allow_file: dir.join("allow.toml"),
+                node: "studio".into(),
+                machine: "studio".into(),
+                base_kinds: vec![],
+                python: Some(PathBuf::from(py)),
+                sdk: None,
+            },
+            Stream::with_wait(Duration::from_millis(50), Default::default()),
+            Vault::new(dir.join("k"), "studio".into(), dir.clone()),
+        );
+        let t = Instant::now();
+        assert_eq!(x.follow().await, ["started demo 0.1.0"]);
+        assert!(t.elapsed() < LOOK_WAIT + Duration::from_secs(2), "{:?}", t.elapsed());
+        // its look is still out: the next round doesn't wait on it, nor start another
+        assert!(x.looking.lock().unwrap().contains("stuck"));
+        let t = Instant::now();
+        assert!(x.follow().await.is_empty());
+        let parts = x.health_parts().await;
+        assert!(t.elapsed() < LOOK_WAIT - Duration::from_secs(1), "{:?}", t.elapsed()); // health's own wait, not the look's
+        assert!(parts.iter().any(|p| p["id"] == "extension/demo"), "{parts:?}");
+        // the answer comes (here a manifest that doesn't read): the look returns, and the next one goes on
+        drop(answer);
+        let t = Instant::now();
+        while x.looking.lock().unwrap().contains("stuck") {
+            assert!(t.elapsed() < Duration::from_secs(5), "the look never came back");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        std::fs::remove_file(stuck.join("extension.toml")).unwrap();
+        assert!(x.follow().await.is_empty());
         x.stop();
         let _ = std::fs::remove_dir_all(&dir);
     }
