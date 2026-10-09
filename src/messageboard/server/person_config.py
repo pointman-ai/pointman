@@ -26,9 +26,9 @@ KEYS: tuple[Key, ...] = (
         "closes the pane.", ("close", "retry")),
     Key("app.panes.bar", "enum", "hover",
         "A pane's bar (its title and buttons): `always` shown, shown on `hover`, or `hidden`. The pane's content "
-        "takes the rest (James, thread 4841 [5719]; hover by default, [5724]).", ("always", "hover", "hidden")),
+        "takes the rest.", ("always", "hover", "hidden")),
     Key("app.panes.agents", "bool", True,
-        "Whether agents may open, move and close your panes (docs/dev/panes.md, \"Agents drive panes\")."),
+        "Whether agents may open, move and close your panes."),
     Key("app.panes.blocked", "handles", [],
         "Agents that may not arrange your panes even while app.panes.agents is on, by handle."),
 )
