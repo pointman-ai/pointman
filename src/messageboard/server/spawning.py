@@ -281,16 +281,16 @@ def ready(conn, rid: int) -> int:
     mid = board.post(conn, p["channel_id"], p["spawned_by"], hello, thread_id=p["thread_id"])
     conn.execute("UPDATE requests SET status = 'done', message = ?, result = ?, updated_at = ? WHERE id = ?",
                  (f"@{p['handle']} is ready", db.dumps({"message_id": mid}), db.now(), rid))
-    card(conn, p.get("card_id"), status="ready")
+    update_card(conn, p.get("card_id"), status="ready")
     return mid
 
 
 def failed(conn, req, message: str | None) -> None:
     """The Mac couldn't set it up: the card says why."""
-    card(conn, (db.loads(req["params"], {}) or {}).get("card_id"), status="failed", note=(message or "")[:200])
+    update_card(conn, (db.loads(req["params"], {}) or {}).get("card_id"), status="failed", note=(message or "")[:200])
 
 
-def card(conn, message_id: int | None, **changes) -> None:
+def update_card(conn, message_id: int | None, **changes) -> None:
     """Update a spawn card's state (the apps redraw it)."""
     row = conn.execute("SELECT meta FROM messages WHERE id = ? AND kind = 'spawn'", (message_id or 0,)).fetchone()
     if row is None:
@@ -302,7 +302,7 @@ def card(conn, message_id: int | None, **changes) -> None:
 
 def moved(conn, p: dict, machine: str, folder: str) -> None:
     """Its spawn goes again in another folder (spawn_folders.py): its card and description say where."""
-    card(conn, p.get("card_id"), status="spawning", dir=folder, note=None)
+    update_card(conn, p.get("card_id"), status="spawning", dir=folder, note=None)
     m = board.member_by_handle(conn, p["handle"])
     label = TYPES.get(p.get("type"), p.get("type") or "") + (f" ({p['model']})" if p.get("model") else "")
     by = board.member(conn, p["spawned_by"])["handle"]
@@ -380,7 +380,7 @@ def never_started(conn, member_id: int, error: str | None) -> int | None:
         return None
     why = " ".join((error or "its first session failed before it started work").split())
     _take_away(conn, m, board.member(conn, me))
-    card(conn, p["card_id"], status="failed", note=why[:200])
+    update_card(conn, p["card_id"], status="failed", note=why[:200])
     audit.record(conn, me, "agent.despawn", f"@{m['handle']}", {"why": why[:200]})
     kind, model = p.get("type") or "claude", p.get("model")
     # bringing it back with no model keeps this one, so the way back names another: the nearest it knows

@@ -55,7 +55,7 @@ def ask(conn, spawn_req, folder: str) -> int:
                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                        (channel["workspace_id"], p["channel_id"], mid, p["thread_id"], p["spawned_by"],
                         spawn_req["machine"], folder, p["handle"], spawn_req["params"], t + WAIT, t, t)).fetchone()[0]
-    spawning.card(conn, p.get("card_id"), status="waiting",
+    spawning.update_card(conn, p.get("card_id"), status="waiting",
                   note=f"waiting for a person to allow {folder} on {spawn_req['machine']}")
     return fid
 
