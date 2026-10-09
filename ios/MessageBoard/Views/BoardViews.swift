@@ -647,7 +647,10 @@ struct ThreadView: View {
         } message: { _ in
             Text("It can't be undone.")
         }
-        .task { Perf.start("thread"); opening = model.openingFrom(threadId); showCached(); await load() }
+        // what the app has, in the first frame rather than after it (the Mac's MB-309/310): in .task it came a
+        // frame late, after the empty thread had drawn, and its timing missed that frame (sprint, thread 6216)
+        .onAppear { Perf.start("thread"); opening = model.openingFrom(threadId); showCached() }
+        .task { await load() }
         .keepsDraft($text, place: "thread-\(threadId)")      // what you were writing, back when you return (649 [2420])
         .keepsDraftFiles($pending, place: "thread-\(threadId)")
         .onChange(of: model.arrived[threadId]) { _, arrived in      // shown at once; the reload fills in the rest
