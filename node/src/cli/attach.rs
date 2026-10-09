@@ -471,9 +471,9 @@ fn attach(conn: Box<dyn Duplex>) -> Result<i32> {
     let raw = Raw::on();
     // SAFETY: the handlers only set flags the loop below reads
     unsafe {
-        libc::signal(libc::SIGWINCH, on_winch as libc::sighandler_t);
-        libc::signal(libc::SIGHUP, on_quit as libc::sighandler_t);
-        libc::signal(libc::SIGTERM, on_quit as libc::sighandler_t);
+        libc::signal(libc::SIGWINCH, on_winch as *const () as libc::sighandler_t);
+        libc::signal(libc::SIGHUP, on_quit as *const () as libc::sighandler_t);
+        libc::signal(libc::SIGTERM, on_quit as *const () as libc::sighandler_t);
     }
 
     let (tx, rx) = mpsc::channel::<Event>();
