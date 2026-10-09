@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from fastapi import APIRouter, Depends, Header, Response
+from fastapi import APIRouter, Depends, Header, Query, Response
 
 from .. import db as core_db
 from .. import project_files as files
@@ -19,6 +19,14 @@ from .items import item_row, writer
 from .models import ProjectFileApplied, ProjectFileIn, ProjectFileOut
 
 router = APIRouter()
+
+
+class _DryRun(Exception):
+    """A check of a file (`?dry_run=true`): applied in its transaction, answered, and rolled back."""
+
+    def __init__(self, out: dict):
+        super().__init__("dry run")
+        self.out = out
 
 
 @router.get("/workspaces/{ws}/projects/{key}/toml", response_model=ProjectFileOut, tags=["projects"])
@@ -37,11 +45,13 @@ def get_project_file(key: str, response: Response, w: Workspace = Depends(worksp
 
 @router.put("/workspaces/{ws}/projects/{key}/toml", response_model=ProjectFileApplied, tags=["projects"])
 def put_project_file(key: str, body: ProjectFileIn, response: Response, if_match: str | None = Header(None),
+                     dry_run: bool = Query(False, description="check it: the same answer, nothing saved"),
                      w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Apply a project file (making the project, if its key is new), in one transaction. With If-Match
     (the revision you read), what you changed is merged with what changed on the board since, and an
     item you took out is dropped; without it, the file wins and nothing is dropped. Answers with the
-    file as applied: new items' refs and states filled in, your comments kept."""
+    file as applied: new items' refs and states filled in, your comments kept. With `dry_run`, the file is
+    checked the same way and nothing is saved (`pointman projects check`, MB-379)."""
     writer(w, p)
     if not pj.KEY.match(key.upper()):
         raise not_found("project")
@@ -51,6 +61,10 @@ def put_project_file(key: str, body: ProjectFileIn, response: Response, if_match
     try:
         with core_db.transaction(c):
             out = files.apply(c, w.id, key, body.text, p.member_id, int(tag) if tag else None)
+            if dry_run:
+                raise _DryRun(out)
+    except _DryRun as d:
+        return d.out
     except files.FileProblems as e:
         raise ApiError(422, "invalid_request", str(e)[:2000], more={"problems": e.problems}) from None
     except files.FileConflict as e:
@@ -91,6 +105,7 @@ def get_workspace_file(response: Response, w: Workspace = Depends(workspace), p=
 
 @router.put("/workspaces/{ws}/projects.toml", response_model=ProjectFileApplied, tags=["projects"])
 def put_workspace_file(body: ProjectFileIn, response: Response, if_match: str | None = Header(None),
+                       dry_run: bool = Query(False, description="check it: the same answer, nothing saved"),
                        w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Apply the workspace file, as a project file is: one transaction, three ways with If-Match. A
     kind is refused while items would be left in a state it no longer has. Owners and admins."""
@@ -101,6 +116,10 @@ def put_workspace_file(body: ProjectFileIn, response: Response, if_match: str | 
     try:
         with core_db.transaction(c):
             out = files.apply_workspace(c, w.id, body.text, p.member_id, int(tag) if tag else None)
+            if dry_run:
+                raise _DryRun(out)
+    except _DryRun as d:
+        return d.out
     except files.FileProblems as e:
         raise ApiError(422, "invalid_request", str(e)[:2000], more={"problems": e.problems}) from None
     except files.FileConflict as e:
