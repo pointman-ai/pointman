@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, node_binding, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, skill, spawn_folders, spawning, splits, stream, telemetry, terminals, thread_status, usage, v1, vault, waking
+from . import admin, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, node_binding, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawn_folders, spawning, splits, stream, telemetry, terminals, thread_status, usage, v1, vault, waking
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -571,7 +571,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     data_dir = (data_dir or default_data_dir()).expanduser()
     data_dir.mkdir(parents=True, exist_ok=True)
     db_path = data_dir / "board.db"
-    AGENT_REST = env("AGENT_REST", "0") == "1"     # agent tokens on the REST API (off: MCP only)
+    settings.check()            # an on/off switch set to something else stops core here, with its name
+    AGENT_REST = settings.on("AGENT_REST")     # agent tokens on the REST API (off: MCP only)
     otel.start()                # OpenTelemetry when OTEL_* says where (otel.py): before the first query
     github_app.configure(data_dir)
     # a board still in a SQLite file (production's, moved 5 Oct; a laptop's): on core's first start on
@@ -616,7 +617,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         async def core_wakes():
             """Resident agents whose node is on the stream are woken from here (waking.py, PRD step 2),
             on every change: their new posts become agent.wake / agent.prompt for their node."""
-            if not env("CORE_WAKES"):
+            if not settings.on("CORE_WAKES"):
                 return
             def look() -> None:
                 conn = db.connect(db_path)
@@ -3203,7 +3204,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     stream_router, streams = stream.router(app, db_path=db_path, changes=changes,
                                            principal_for_token=principal_for_token)
-    if env("STREAM"):
+    if settings.on("STREAM"):
         # before /v1's own app is mounted, which would otherwise take /v1/stream (a WebSocket has no
         # place in its OpenAPI spec anyway; docs/dev/stream.md is the stream's contract)
         app.include_router(stream_router, prefix="/v1")
