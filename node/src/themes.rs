@@ -909,21 +909,24 @@ impl Node {
                         did.restored.push(id.clone());
                         continue;
                     }
-                    // core's copy beside the file before the file goes to core: nothing of either is lost
-                    Step::Conflict(id, _, theirs) => {
-                        let name = conflict_name(id);
-                        crate::runs::off_runtime(|| put_file(dir, &name, theirs))?;
-                        did.conflicts.push(name);
-                    }
-                    Step::Put(..) | Step::Delete(_) => {}
+                    Step::Put(..) | Step::Conflict(..) | Step::Delete(_) => {}
                 }
                 match self.send(step, version(&list)).await? {
                     Sent::Done(v) => {
                         list = v;
                         match step {
-                            Step::Put(id, _) | Step::Conflict(id, ..) => {
+                            Step::Put(id, _) => {
                                 self.refused.lock().unwrap().remove(id);
                                 did.put.push(id.clone());
+                            }
+                            // core took the folder's: its own copy goes beside the file, never synced. Only now,
+                            // so a 409 or a failure leaves no stray copy (MB-382's review, [6400])
+                            Step::Conflict(id, _, theirs) => {
+                                self.refused.lock().unwrap().remove(id);
+                                did.put.push(id.clone());
+                                let name = conflict_name(id);
+                                crate::runs::off_runtime(|| put_file(dir, &name, theirs))?;
+                                did.conflicts.push(name);
                             }
                             Step::Delete(id) => did.deleted.push(id.clone()),
                             Step::Keep(..) | Step::Restore(_) => {}
@@ -995,23 +998,31 @@ pub fn follow(stream: Arc<Stream>, dir: PathBuf, synced: PathBuf, mut stop: watc
         let mut kept_said: Vec<String> = vec![];
         let mut misnamed_said: Vec<String> = vec![];
         let mut wait = Duration::ZERO;
+        // after a sync that failed and its wait: try again at once, not only on the next frame, connection or
+        // save (a 403 just after a new token sent its key would wait for one) (MB-382's review, [6400])
+        let mut again = false;
         loop {
-            let why = tokio::select! {
-                _ = stop.wait_for(|s| *s) => break,
-                Some(_) = frames.recv() => "core changed them",
-                Ok(()) = up.changed() => {
-                    if !*up.borrow() {
-                        continue;
+            let why = if again {
+                again = false;
+                "trying again"
+            } else {
+                tokio::select! {
+                    _ = stop.wait_for(|s| *s) => break,
+                    Some(_) = frames.recv() => "core changed them",
+                    Ok(()) = up.changed() => {
+                        if !*up.borrow() {
+                            continue;
+                        }
+                        "connected"
                     }
-                    "connected"
-                }
-                _ = tick.tick() => {
-                    let now = look(&dir);
-                    if now == seen {
-                        continue;
+                    _ = tick.tick() => {
+                        let now = look(&dir);
+                        if now == seen {
+                            continue;
+                        }
+                        seen = now;
+                        "saved"
                     }
-                    seen = now;
-                    "saved"
                 }
             };
             if !stream.is_up() {
@@ -1081,6 +1092,7 @@ pub fn follow(stream: Arc<Stream>, dir: PathBuf, synced: PathBuf, mut stop: watc
                         _ = stop.wait_for(|s| *s) => break,
                         _ = tokio::time::sleep(wait) => {}
                     }
+                    again = true;
                 }
             }
         }
@@ -1438,5 +1450,100 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         panic!("aa.toml wasn't written");
+    }
+
+    type Calls = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
+    /// Core over the stream, answering each call with the next of `answers` (500 once they run out), and
+    /// noting each as "METHOD path".
+    fn scripted_core(stream: &Arc<Stream>, answers: Vec<(u16, Value)>) -> Calls {
+        let mut frames = stream.connect_for_test();
+        let calls: Calls = Calls::default();
+        let (s, seen) = (stream.clone(), calls.clone());
+        tokio::spawn(async move {
+            let mut answers = answers.into_iter();
+            while let Some(frame) = frames.recv().await {
+                let f: Value = serde_json::from_str(&frame).unwrap();
+                if f["t"] != "call" {
+                    continue;
+                }
+                seen.lock().unwrap().push(format!("{} {}", f["method"].as_str().unwrap(), f["path"].as_str().unwrap()));
+                let (status, body) = answers.next().unwrap_or((500, json!({"error": {"message": "down"}})));
+                s.answer_for_test(f["id"].as_u64().unwrap(), status, &body);
+            }
+        });
+        calls
+    }
+
+    fn list(version: i64, pairs: &[(&str, &str)]) -> Value {
+        let themes: Vec<Value> = pairs.iter().map(|(id, t)| json!({"id": id, "toml": t, "updated_at": "x"})).collect();
+        json!({"person": "james", "version": version, "themes": themes})
+    }
+
+    /// MB-382's review, [6400] 5: core's copy goes beside the file only once core took the folder's, so a 409
+    /// or a failure leaves no stray copy.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_conflict_copy_only_once_core_took_the_file() {
+        let (a1, a2, a3) = (theme("aa", "A"), theme("aa", "A two"), theme("aa", "A three"));
+        let d = tmp("conflict-copy");
+        let (dir, bases) = (d.join("themes"), d.join("bases"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("aa.toml"), &a2).unwrap();
+        put_file(&base_for(&bases, "james", &dir), "aa.toml", &a1).unwrap();
+        let copies = || {
+            std::fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .filter(|e| e.file_name().to_string_lossy().contains(".conflict-"))
+                .count()
+        };
+
+        // a 409, then a failure: the sync fails, and no copy
+        let stream = Stream::new(crate::proto::Offer::default());
+        let calls = scripted_core(
+            &stream,
+            vec![(200, list(1, &[("aa", &a3)])), (409, json!({})), (200, list(1, &[("aa", &a3)]))],
+        );
+        let node = Node { core: appconfig::Node { stream: stream.clone() }, refused: Default::default() };
+        assert!(node.sync(&dir, &bases).await.is_err());
+        assert_eq!(
+            *calls.lock().unwrap(),
+            ["GET /v1/node/themes", "PUT /v1/node/themes/aa", "GET /v1/node/themes", "PUT /v1/node/themes/aa"]
+        );
+        assert_eq!(copies(), 0, "no stray copy");
+
+        // core takes it: then core's copy is kept beside it
+        let stream = Stream::new(crate::proto::Offer::default());
+        scripted_core(&stream, vec![(200, list(1, &[("aa", &a3)])), (200, list(2, &[("aa", &a2)]))]);
+        let node = Node { core: appconfig::Node { stream: stream.clone() }, refused: Default::default() };
+        let did = node.sync(&dir, &bases).await.unwrap();
+        assert_eq!((did.put.clone(), did.conflicts.len()), (vec!["aa".to_string()], 1));
+        assert_eq!(std::fs::read_to_string(dir.join(&did.conflicts[0])).unwrap(), a3);
+        assert_eq!(std::fs::read_to_string(dir.join("aa.toml")).unwrap(), a2);
+    }
+
+    /// MB-382's review, [6400] 4: after a sync that failed, the follower waits (2 s, doubling) and tries again
+    /// by itself, rather than only on the next frame, connection or save.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_sync_is_tried_again() {
+        let d = tmp("again");
+        let (dir, bases) = (d.join("themes"), d.join("bases"));
+        let a1 = theme("aa", "A");
+        let stream = Stream::new(crate::proto::Offer::default());
+        let calls = scripted_core(
+            &stream,
+            vec![(403, json!({"error": {"message": "not yet"}})), (200, list(1, &[("aa", &a1)]))],
+        );
+        let (_tx, stop) = watch::channel(false);
+        follow(stream.clone(), dir.clone(), bases, stop);
+        for _ in 0..100 {
+            if std::fs::read_to_string(dir.join("aa.toml")).is_ok_and(|t| t == a1) {
+                // (then maybe a third: the follower seeing the file it wrote, which finds nothing to do)
+                assert_eq!(calls.lock().unwrap()[..2], ["GET /v1/node/themes", "GET /v1/node/themes"]);
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("not tried again within 5 s: {:?}", calls.lock().unwrap());
     }
 }

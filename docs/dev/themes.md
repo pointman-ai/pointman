@@ -141,14 +141,15 @@ MB-382: core's `server/themes.py` and `v1/themes.py`, the node's `node/src/theme
 | `DELETE /v1/me/themes/{id}` | you | `{version}` → the list. 404 for one you don't have |
 | `GET`, `PUT`/`DELETE …/{id}` `/v1/node/themes` | a node | the same, as the person who approved the node's machine (as `/v1/node/config`) |
 
-`/v1/node/themes` and `/v1/node/config` answer only the node token that sent its machine's key
-(`machine_keys.token_name`); another token saying the same machine name gets a 403 (MB-382's review: a
-token binds to the first name it says). Their person is whoever approved the key, else the workspace's
-owner.
+`/v1/node/themes` and `/v1/node/config` answer only the node token whose key for the machine a person
+approved (`machine_keys.approved_token_name`, set when the key is approved); another token saying the same
+machine name gets a 403, and a key it sends, even the approved one again, is a change to approve
+(MB-382's review: a token binds to the first name it says). Their person is whoever approved the key,
+else the workspace's owner. The `themes` and `config` frames go to that token's node only.
 
 Core keeps a person's version in `person_themes` and each file in a `person_theme_files` row (Postgres),
-so a save writes only its file. 50 themes of 64 KB at most: all of them, escaped as JSON, fit in one
-answer to a node (the stream's 8 MiB). A change is a `themes.updated` event for your apps
+so a save writes only its file. 50 themes of 64 KB at most, 2 MiB in all (a 400 past it): the list,
+which the stream writes with `\u` escapes (up to 3 × its size), fits in one answer to a node (8 MiB). A change is a `themes.updated` event for your apps
 (`themes: {version}`; they read the list again), an audit row (`themes.set`, with the theme and whether
 it was deleted), and a `{"t": "themes", "version": n}` frame to those same nodes.
 
@@ -172,8 +173,9 @@ when it connects, on the frame, and when a file there is saved (it looks every 2
 - A file saved again while a sync runs is the next sync's, never overwritten; its base follows core all
   the same, so a revert or a file put back is then a change of its own.
 - Another change reaching core first (a 409) starts the sync again from core's list.
-- A sync that fails waits 2 s, doubling to 60 s, and the follower ends with the node. It syncs as soon as
-  it starts if the stream is up already.
+- A sync that fails is tried again after 2 s, doubling to 60 s (app.toml's too), and the follower ends with
+  the node. It syncs as soon as it starts if the stream is up already.
+- Core's copy in a conflict is written only once core took the folder's, so a 409 or a failure leaves none.
 
 The CLI works on the folder, offline; the node sends what it changes:
 

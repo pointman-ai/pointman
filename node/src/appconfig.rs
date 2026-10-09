@@ -457,23 +457,31 @@ pub fn follow(stream: Arc<Stream>, file: PathBuf, synced: PathBuf, mut stop: wat
         let mut seen = stamp(&file);
         let mut said: Option<String> = None;
         let mut wait = Duration::ZERO;
+        // after a sync that failed and its wait: try again at once, not only on the next frame, connection or
+        // save (a 403 just after a new token sent its key would wait for one) (MB-382's review, [6400])
+        let mut again = false;
         loop {
-            let why = tokio::select! {
-                _ = stop.wait_for(|s| *s) => break,
-                Some(_) = frames.recv() => "core changed it",
-                Ok(()) = up.changed() => {
-                    if !*up.borrow() {
-                        continue;
+            let why = if again {
+                again = false;
+                "trying again"
+            } else {
+                tokio::select! {
+                    _ = stop.wait_for(|s| *s) => break,
+                    Some(_) = frames.recv() => "core changed it",
+                    Ok(()) = up.changed() => {
+                        if !*up.borrow() {
+                            continue;
+                        }
+                        "connected"
                     }
-                    "connected"
-                }
-                _ = tick.tick() => {
-                    let now = stamp(&file);
-                    if now == seen || now.is_none() {
-                        continue;
+                    _ = tick.tick() => {
+                        let now = stamp(&file);
+                        if now == seen || now.is_none() {
+                            continue;
+                        }
+                        seen = now;
+                        "saved"
                     }
-                    seen = now;
-                    "saved"
                 }
             };
             if !stream.is_up() {
@@ -511,6 +519,7 @@ pub fn follow(stream: Arc<Stream>, file: PathBuf, synced: PathBuf, mut stop: wat
                         _ = stop.wait_for(|s| *s) => break,
                         _ = tokio::time::sleep(wait) => {}
                     }
+                    again = true;
                 }
             }
         }
@@ -722,5 +731,27 @@ pub mod tests {
         .await
         .expect("no sync within 1.5 s of starting on a stream that was up");
         assert_eq!((call["method"].as_str(), call["path"].as_str()), (Some("GET"), Some("/v1/node/config")));
+    }
+
+    /// MB-382's review, [6400] 4: after a sync that failed, the follower waits (2 s, doubling) and tries again
+    /// by itself, rather than only on the next frame, connection or save.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_sync_is_tried_again() {
+        let d = tmp("again");
+        let stream = Stream::new(crate::proto::Offer::default());
+        let mut frames = stream.connect_for_test();
+        let (_tx, stop) = watch::channel(false);
+        follow(stream.clone(), d.join("app.toml"), d.join("app.toml.synced"), stop);
+        let mut gets = 0;
+        let until = tokio::time::Instant::now() + Duration::from_secs(5);
+        while gets < 2 {
+            let frame =
+                tokio::time::timeout_at(until, frames.recv()).await.expect("not tried again within 5 s").unwrap();
+            let f: Value = serde_json::from_str(&frame).unwrap();
+            if f["t"] == "call" && f["path"] == "/v1/node/config" {
+                gets += 1;
+                stream.answer_for_test(f["id"].as_u64().unwrap(), 500, &json!({"error": {"message": "down"}}));
+            }
+        }
     }
 }
