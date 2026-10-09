@@ -72,7 +72,6 @@ def node_report(body: NodeHealthReport, p=Depends(node), c: sqlite3.Connection =
                          for name, path in sorted(node_binaries().items())}}
 
 
-WHEELS = Path(env("NODE_WHEELS", "/app/dist"))   # the Dockerfile builds core's own wheel there
 _sha: dict[tuple, str] = {}
 
 
@@ -81,16 +80,6 @@ def _sha256(path: Path) -> str:
     if key not in _sha:
         _sha[key] = hashlib.sha256(path.read_bytes()).hexdigest()
     return _sha[key]
-
-
-def node_wheel() -> tuple[Path, str] | None:
-    """The node package core ships: the wheel built from the code it runs, and its SHA-256 (worked
-    out once per file). None from a checkout, where nothing built one."""
-    wheels = sorted(WHEELS.glob("message_board-*.whl"), key=lambda p: p.stat().st_mtime)
-    if not wheels:
-        return None
-    path = wheels[-1]
-    return path, _sha256(path)
 
 
 # `pointman` in Rust (MB-191; James, thread 2255 [2919]), by platform: the image builds Linux's
@@ -114,9 +103,8 @@ def node_binaries() -> dict[str, Path]:
 
 @router.get("/node/binary/{platform}", include_in_schema=False)
 def node_binary(platform: str, p=Depends(node)):
-    """`pointman` for a node's platform (MB-191), as `pointman-<arch>-<os>`: `pointman upgrade` installs it
-    beside the Python node. `X-MB-SHA256` is its hash for the node to check, and `X-MB-Version` the
-    commit it was built from."""
+    """`pointman` for a node's platform (MB-191), as `pointman-<arch>-<os>`: `pointman upgrade` installs it.
+    `X-MB-SHA256` is its hash for the node to check, and `X-MB-Version` the commit it was built from."""
     found = node_binaries()
     path = found.get(platform)
     if path is None:
@@ -132,21 +120,6 @@ def _binary_commit(path: Path) -> str:
     commit_file = path.with_name(path.name + ".commit")
     commit = commit_file.read_text().strip() if commit_file.is_file() else github_evidence.deployed_commit()
     return commit or ""
-
-
-@router.get("/node/package", include_in_schema=False)
-def node_package(p=Depends(node)):
-    """The node package for this core (patchbay, thread 2255 [2670]; MB-107): a node updates from it rather
-    than from git, with `pointman upgrade` or the Update button on Machines. The wheel's SHA-256 is in
-    `X-MB-SHA256` for the node to check, and `X-MB-Version` is the commit core runs (its version from a
-    checkout); the wheel carries the commit too (messageboard/DEPLOYED)."""
-    found = node_wheel()
-    if found is None:
-        raise ApiError(404, "not_found", "this core runs from a checkout: only a deployed core has a node package")
-    path, sha = found
-    version = github_evidence.deployed_commit() or path.name.split("-")[1]
-    return FileResponse(path, media_type="application/octet-stream", filename=path.name,
-                        headers={"X-MB-SHA256": sha, "X-MB-Version": version})
 
 
 @router.get("/node/otlp", include_in_schema=False)
