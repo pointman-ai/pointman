@@ -97,9 +97,8 @@ source = "node/src/extensions/mod.rs"
 [[group.setting]]
 key = "extension_settings.<id>"
 type = "table"
-default = {}
-doc = "An extension's settings, given to it as they are when it starts; the keys are its manifest's `[settings]`, whose defaults count for the rest."
-source = "node/src/extensions/mod.rs"
+doc = "Moved: each extension's settings are in `~/.config/pointman/extensions/<id>/config.toml` (`pointman config set node.extensions.<id>.<key>`). The node moves a table here to that file once; one found here afterwards keeps that extension stopped until it's taken out."
+source = "node/src/extensions/settings.rs"
 
 [[group.setting]]
 key = "docs_repo"
