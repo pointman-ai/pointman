@@ -443,6 +443,13 @@ impl Runs {
         *self.hooks.lock().unwrap() = Some(hooks);
     }
 
+    /// What the hooks (rota) say for a session the node starts other than a run (a resident one): its env
+    /// and account. None while there are no hooks.
+    pub async fn prepare(&self, info: Value) -> Option<Prepared> {
+        let hooks = self.hooks.lock().unwrap().clone()?;
+        Some(hooks.prepare(info).await)
+    }
+
     /// The runs going on, for the heartbeat: `[{handle, run_id, thread}]`.
     pub fn running(&self) -> Value {
         let live = self.live.lock().unwrap();

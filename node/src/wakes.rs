@@ -929,7 +929,60 @@ struct Kept {
     /// The session id each (handle, thread) was woken with, for reports when herdr hasn't one.
     #[serde(default)]
     sessions: Vec<(String, u64, String)>,
+    /// How each resident session was started, to start it again on another account.
+    #[serde(default)]
+    launched: Vec<Launched>,
 }
+
+/// How a resident session was started (James, thread 1018 [5621]: a `/rota swap` left every resident
+/// session on the old account): its command line to resume it (no first prompt, `--resume`), what the
+/// hooks are asked, and the account they put it on. Its env here is the node's own (run id, PATH); the
+/// hooks' (a token) is asked again each time and never kept.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+struct Launched {
+    handle: String,
+    thread: u64,
+    argv: Vec<String>,
+    folder: String,
+    label: String,
+    env: BTreeMap<String, String>,
+    client: String,
+    model: Option<String>,
+    connectors: Vec<String>,
+    account: Option<String>,
+    /// When it last moved, so a session doesn't move again at once.
+    #[serde(default)]
+    moved_at: f64,
+}
+
+impl Launched {
+    /// What the hooks are asked for it: the waker's fields, as for a run.
+    fn info(&self) -> Value {
+        json!({"handle": self.handle, "client": self.client, "folder": self.folder, "model": self.model,
+               "connectors": self.connectors})
+    }
+}
+
+/// A resident command line (`argv`, prompt first) to resume its session: the same, without the prompt,
+/// `--resume` in place of `--session-id`.
+fn resume_argv(argv: &[String]) -> Vec<String> {
+    argv.iter()
+        .enumerate()
+        .filter(|(i, _)| *i != 1)
+        .map(|(_, a)| if a == "--session-id" { "--resume".to_string() } else { a.clone() })
+        .collect()
+}
+
+/// The account a session should move to: the hooks' pick when it isn't the one it's on. A session the
+/// hooks never placed runs on the machine's own login (rota's `default`).
+fn move_to(on: Option<&str>, pick: Option<&str>) -> Option<String> {
+    let pick = pick?;
+    (on.unwrap_or("default") != pick).then(|| pick.to_string())
+}
+
+/// How often idle resident sessions are checked against the hooks' pick, and how long one that moved stays.
+const FOLLOW_EVERY: Duration = Duration::from_secs(30);
+const MOVED_STAYS: f64 = 120.0;
 
 /// Where a `claude -p` run's stream and errors are kept: the Python node's place on a Mac, so what reads
 /// them (bench/wake_split.py) still finds them; the node's state elsewhere.
@@ -967,6 +1020,11 @@ pub struct Waker {
     served: Mutex<Option<Served>>,
     /// By handle: the behaviours its last wake asked for that this node lacks (node health says so).
     pub missing_behaviors: Arc<Mutex<BTreeMap<String, Vec<String>>>>,
+    /// How each resident session was started ([`Launched`]).
+    launched: Mutex<HashMap<(String, u64), Launched>>,
+    /// Held while a resident session moves to another account, so a prompt for it waits.
+    moving: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    following: std::sync::atomic::AtomicBool,
 }
 
 /// The MCP servers running in this node's extensions (extensions/mcp.rs: Spacesheep), by name, and the
@@ -998,6 +1056,9 @@ impl Waker {
             known: Mutex::default(),
             served: Mutex::default(),
             missing_behaviors: Arc::default(),
+            launched: Mutex::default(),
+            moving: Mutex::default(),
+            following: std::sync::atomic::AtomicBool::new(false),
         };
         // runs and sessions a previous run of the node was keeping
         if let Some(kept) = std::fs::read(w.kept_file()).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok()) {
@@ -1006,6 +1067,7 @@ impl Waker {
             }
             w.live.lock().unwrap().extend(kept.runs.into_iter().map(|r| (r.run_id, r)));
             w.known.lock().unwrap().extend(kept.sessions.into_iter().map(|(h, t, id)| ((h, t), id)));
+            w.launched.lock().unwrap().extend(kept.launched.into_iter().map(|l| ((l.handle.clone(), l.thread), l)));
         }
         Arc::new(w)
     }
@@ -1024,6 +1086,7 @@ impl Waker {
         let kept = Kept {
             runs: self.live.lock().unwrap().values().cloned().collect(),
             sessions: self.known.lock().unwrap().iter().map(|((h, t), id)| (h.clone(), *t, id.clone())).collect(),
+            launched: self.launched.lock().unwrap().values().cloned().collect(),
         };
         let tmp = self.kept_file().with_extension("json.tmp");
         let wrote = std::fs::create_dir_all(&self.opts.state_dir)
@@ -1194,16 +1257,37 @@ impl Waker {
                 json!({"pid": pid, "state": "working"}),
             ));
         }
-        let env =
+        let base =
             BTreeMap::from([("MB_RUN_ID".to_string(), wake.run_id.to_string()), ("PATH".to_string(), session_path())]);
+        let mut launched = Launched {
+            handle: wake.handle.clone(),
+            thread: wake.thread,
+            argv: resume_argv(&argv),
+            folder: folder.to_string_lossy().into_owned(),
+            label: sessions::tab_label(&wake.handle, wake.thread),
+            env: base.clone(),
+            client: wake.client.clone(),
+            model: wake.model.clone(),
+            connectors: wake.mcp_servers.iter().filter(|g| crate::connectors::is_connector(g)).cloned().collect(),
+            account: None,
+            moved_at: 0.0,
+        };
+        // the account it runs on (rota), as a run's: the hooks' env goes in the owner-only launch file
+        let mut env = base;
+        let mut info = launched.info();
+        info["run"] = json!(wake.run_id);
+        if let Some(prepared) = self.runs.prepare(info).await {
+            env.extend(prepared.env);
+            launched.account = prepared.account;
+        }
         let req = sessions::Request {
             op: "session.start".into(),
             handle: Some(wake.handle.clone()),
             thread: Some(wake.thread),
-            folder: Some(folder.to_string_lossy().into_owned()),
+            folder: Some(launched.folder.clone()),
             argv: Some(argv),
             env: Some(env),
-            label: Some(sessions::tab_label(&wake.handle, wake.thread)),
+            label: Some(launched.label.clone()),
             text: None,
         };
         let answer = self.sessions.handle(req).await?;
@@ -1238,6 +1322,9 @@ impl Waker {
             ));
         }
         self.known.lock().unwrap().insert((wake.handle.clone(), wake.thread), wake.session_id.clone());
+        if launched.client == "claude" {
+            self.launched.lock().unwrap().insert((wake.handle.clone(), wake.thread), launched);
+        }
         self.track(wake.run_id, &wake.handle, wake.thread, state == "working" || state == "blocked");
         let how = if wake.resume { "resumed" } else { "new" };
         info!("agent.wake: @{} #{} ({how}) in pane {pane}: {state} (run {})", wake.handle, wake.thread, wake.run_id);
@@ -1268,6 +1355,12 @@ impl Waker {
             let run = self.runs.prompt(&handle, thread, text).await?;
             info!("agent.prompt: @{handle} #{thread}: into run {run}");
             return Ok((format!("gave @{handle}'s run for thread {thread} the posts"), json!({"state": "working"})));
+        }
+        // on the account the hooks pick now: one that moved since it started is resumed there first
+        let lock = self.move_lock(&handle);
+        let _held = lock.lock().await;
+        if let Err(e) = self.follow(&handle, thread).await {
+            warn!("agent.prompt: @{handle} #{thread} stays on its account: {e}");
         }
         let req = sessions::Request {
             op: "session.prompt".into(),
@@ -1302,6 +1395,9 @@ impl Waker {
             ..Default::default()
         };
         self.sessions.handle(req).await?;
+        if self.launched.lock().unwrap().remove(&(handle.clone(), thread)).is_some() {
+            self.keep();
+        }
         let ending: Vec<Run> =
             self.live.lock().unwrap().values().filter(|r| r.handle == handle && r.thread == thread).cloned().collect();
         for r in ending {
@@ -1316,10 +1412,125 @@ impl Waker {
         Ok((format!("@{handle}'s session for thread {thread} stopped"), json!({})))
     }
 
+    // ------------------------------------------------------------ resident sessions follow the account
+
+    fn move_lock(&self, handle: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.moving.lock().unwrap().entry(handle.to_string()).or_default().clone()
+    }
+
+    /// An idle resident session the node started, on the account the hooks (rota) pick now: if that's
+    /// another, it's stopped and resumed there, its conversation kept (`--resume`). Ok(None) when it stays.
+    /// The caller holds the handle's move lock.
+    async fn follow(&self, handle: &str, thread: u64) -> Result<Option<String>, String> {
+        let key = (handle.to_string(), thread);
+        let Some(mut l) = self.launched.lock().unwrap().get(&key).cloned() else { return Ok(None) };
+        if now() - l.moved_at < MOVED_STAYS {
+            return Ok(None);
+        }
+        let status = self
+            .sessions
+            .handle(sessions::Request {
+                op: "session.status".into(),
+                handle: Some(handle.to_string()),
+                thread: Some(thread),
+                ..Default::default()
+            })
+            .await?;
+        if status["state"] != "idle" {
+            return Ok(None); // mid-turn or asking something: it moves once it's idle
+        }
+        let Some(prepared) = self.runs.prepare(l.info()).await else { return Ok(None) };
+        let Some(to) = move_to(l.account.as_deref(), prepared.account.as_deref()) else { return Ok(None) };
+        let from = l.account.clone().unwrap_or_else(|| "default".into());
+        self.sessions
+            .handle(sessions::Request {
+                op: "session.stop".into(),
+                handle: Some(handle.to_string()),
+                thread: Some(thread),
+                ..Default::default()
+            })
+            .await?;
+        let mut env = l.env.clone();
+        env.extend(prepared.env);
+        let answer = self
+            .sessions
+            .handle(sessions::Request {
+                op: "session.start".into(),
+                handle: Some(handle.to_string()),
+                thread: Some(thread),
+                folder: Some(l.folder.clone()),
+                argv: Some(l.argv.clone()),
+                env: Some(env),
+                label: Some(l.label.clone()),
+                text: None,
+            })
+            .await;
+        let state = answer.as_ref().ok().and_then(|a| a["state"].as_str()).unwrap_or("missing").to_string();
+        if answer.is_err() || matches!(state.as_str(), "exited" | "missing" | "blocked") {
+            // stopped either way: core resumes it at the next post, through a wake (on the new account)
+            self.launched.lock().unwrap().remove(&key);
+            self.keep();
+            return Err(format!(
+                "resuming it on {to} didn't take ({}); core resumes it at its next post",
+                answer.err().unwrap_or(state)
+            ));
+        }
+        l.account = Some(to.clone());
+        l.moved_at = now();
+        self.launched.lock().unwrap().insert(key, l);
+        self.keep();
+        info!("session @{handle} #{thread} moved from {from} to {to} (resumed)");
+        Ok(Some(to))
+    }
+
+    /// Every idle resident session onto the account the hooks pick now (a `/rota swap`, or rota moving
+    /// runs off a full account). One the node didn't start or doesn't remember is put away instead when
+    /// it would move: core resumes it at its next post, on the new account.
+    async fn follow_all(self: Arc<Self>, views: Vec<sessions::View>) {
+        let busy: Vec<(String, u64)> =
+            self.live.lock().unwrap().values().map(|r| (r.handle.clone(), r.thread)).collect();
+        for v in views.into_iter().filter(|v| v.state == State::Idle) {
+            let key = (v.handle.clone(), v.thread);
+            if busy.contains(&key) || self.runs.has(&v.handle, v.thread).is_some() {
+                continue;
+            }
+            let lock = self.move_lock(&v.handle);
+            let _held = lock.lock().await;
+            if self.launched.lock().unwrap().contains_key(&key) {
+                if let Err(e) = self.follow(&v.handle, v.thread).await {
+                    warn!("session @{} #{} didn't move: {e}", v.handle, v.thread);
+                }
+                continue;
+            }
+            let info = json!({"handle": v.handle, "client": "claude"});
+            let Some(prepared) = self.runs.prepare(info).await else { return };
+            if let Some(to) = move_to(None, prepared.account.as_deref()) {
+                let stopped = self
+                    .sessions
+                    .handle(sessions::Request {
+                        op: "session.stop".into(),
+                        handle: Some(v.handle.clone()),
+                        thread: Some(v.thread),
+                        ..Default::default()
+                    })
+                    .await;
+                match stopped {
+                    Ok(_) => info!(
+                        "session @{} #{} put away: started without an account, runs start on {to} now; \
+                         core resumes it at its next post",
+                        v.handle, v.thread
+                    ),
+                    Err(e) => warn!("session @{} #{} couldn't be put away: {e}", v.handle, v.thread),
+                }
+            }
+        }
+    }
+
     /// Watches the sessions: finishes runs, and tells core what its sessions are doing.
     pub async fn monitor(self: Arc<Self>) {
         let mut reported = Reported::default();
         let mut state_since: HashMap<(String, u64), (State, f64)> = HashMap::new();
+        let mut followed = std::time::Instant::now();
         loop {
             tokio::time::sleep(self.opts.poll).await;
             let views = match self.sessions.views().await {
@@ -1332,6 +1543,14 @@ impl Waker {
             let states: HashMap<(String, u64), State> =
                 views.iter().map(|v| ((v.handle.clone(), v.thread), v.state)).collect();
             self.reap(&states);
+            if followed.elapsed() >= FOLLOW_EVERY && !self.following.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                followed = std::time::Instant::now();
+                let (me, views) = (self.clone(), views.clone());
+                tokio::spawn(async move {
+                    me.clone().follow_all(views).await;
+                    me.following.store(false, std::sync::atomic::Ordering::SeqCst);
+                });
+            }
             let t = now();
             state_since.retain(|k, _| states.contains_key(k));
             for (k, s) in &states {
@@ -1595,6 +1814,50 @@ mod tests {
         let a = argv(Path::new("claude"), &w, Path::new("/m.json"), None);
         let at = a.iter().position(|x| x == "--add-dir=/x/ext/youtube/0.1.0").unwrap();
         assert_eq!(a[at + 1], "--resume");
+    }
+
+    #[test]
+    fn a_resident_session_resumes_on_another_account() {
+        // its command line to resume it: the first prompt out, --resume in place of --session-id
+        let w = parse_wake(&with("model", json!("opus"))).unwrap();
+        let a = argv(Path::new("/opt/homebrew/bin/claude"), &w, Path::new("/s/mcp/scene-1229.json"), None);
+        let r = resume_argv(&a);
+        assert_eq!(r.len(), a.len() - 1);
+        assert_eq!(r[0], "/opt/homebrew/bin/claude");
+        assert!(!r.contains(&"You are @scene on the Message Board".to_string()));
+        assert!(r.windows(2).any(|p| p[0] == "--resume" && p[1] == w.session_id));
+        assert!(!r.contains(&"--session-id".to_string()));
+        // it moves when the hooks pick another account; one they never placed is on the machine's own login
+        assert_eq!(move_to(Some("aurelio-team"), Some("hotmail-max")).as_deref(), Some("hotmail-max"));
+        assert_eq!(move_to(Some("hotmail-max"), Some("hotmail-max")), None);
+        assert_eq!(move_to(None, Some("default")), None);
+        assert_eq!(move_to(None, Some("hotmail-max")).as_deref(), Some("hotmail-max"));
+        assert_eq!(move_to(Some("work"), None), None); // no hooks' word: it stays
+
+        // what the hooks are asked: a run's fields, its connectors kept on the machine's own login by rota
+        let l = Launched {
+            handle: "scene".into(),
+            thread: 1229,
+            argv: r,
+            folder: "/Users/x/scene".into(),
+            label: "scene #1229".into(),
+            env: BTreeMap::from([("PATH".to_string(), "/usr/bin".to_string())]),
+            client: "claude".into(),
+            model: Some("opus".into()),
+            connectors: vec!["claude.ai Google Drive".into()],
+            account: Some("aurelio-team".into()),
+            moved_at: 0.0,
+        };
+        assert_eq!(
+            l.info(),
+            json!({"handle": "scene", "client": "claude", "folder": "/Users/x/scene", "model": "opus",
+                   "connectors": ["claude.ai Google Drive"]})
+        );
+        // kept across node restarts, with no token in it
+        let kept: Kept = serde_json::from_value(json!({"runs": [], "launched": [l.clone()]})).unwrap();
+        assert_eq!(kept.launched, vec![l]);
+        let old: Kept = serde_json::from_value(json!({"runs": []})).unwrap();
+        assert!(old.launched.is_empty());
     }
 
     #[test]
