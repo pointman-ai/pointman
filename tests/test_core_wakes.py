@@ -195,18 +195,29 @@ def test_a_wake_or_prompt_its_node_refuses_gives_its_posts_back(core):
         c.patch(f"/api/runs/{wake['params']['run_id']}", headers=mac, json={"status": "failed", "error": why})
         assert inbox_ids() == ([loft["id"]], set())           # refused: back, unseen
 
-        # a run going that refuses what's pointed out to it: those come back too
+        # nothing more by itself (that run never ran), but the next wake carries it along
         barn = thread(c, james, ch, "Barn", "@scene and the barn")
         wake = command(ws)
         assert wake["kind"] == "agent.wake", queue(core, wake)
+        assert "relight the loft" in wake["params"]["prompt"] and "and the barn" in wake["params"]["prompt"]
+        assert wake["params"]["thread"] == barn["id"]          # the run's thread: what woke it
         c.patch(f"/api/requests/{wake['id']}", headers=mac, json={"status": "done", "message": "started"})
-        assert loft["id"] not in inbox_ids()[0]               # the wake that started took the older one along
+        assert inbox_ids()[0] == []
+
+        # a run going that refuses what's pointed out to it (its turn is over): back too, and when that run
+        # ends, having worked, the agent is woken for it once (patchbay, 6216 [6425])
+        run = wake["params"]["run_id"]
+        c.patch(f"/api/runs/{run}", headers=mac, json={"activity": "Reading the loft's lights"})
         hay = thread(c, james, ch, "Hay", "@scene and the hay")
         prompt = command(ws)
         assert prompt["kind"] == "agent.prompt", queue(core, prompt)
         c.patch(f"/api/requests/{prompt['id']}", headers=mac,
-                json={"status": "failed", "message": "@scene's run 9 has finished its turn"})
-        assert hay["id"] in inbox_ids()[0] and barn["id"] not in inbox_ids()[0]
+                json={"status": "failed", "message": f"@scene's run {run} has finished its turn"})
+        assert inbox_ids()[0] == [hay["id"]]
+        c.patch(f"/api/runs/{run}", headers=mac, json={"status": "done"})
+        again = command(ws)
+        assert again["kind"] == "agent.wake" and "and the hay" in again["params"]["prompt"], queue(core, again)
+        assert "and the barn" not in again["params"]["prompt"]
 
 
 def test_the_agent_resumes_its_one_session_whatever_the_thread(core):

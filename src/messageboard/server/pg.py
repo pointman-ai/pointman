@@ -1327,8 +1327,10 @@ CREATE TABLE IF NOT EXISTS agent_sessions (
 CREATE TABLE IF NOT EXISTS core_wakes (
     handle text PRIMARY KEY,
     last_id bigint NOT NULL,
-    starts text NOT NULL DEFAULT '[]'
+    starts text NOT NULL DEFAULT '[]',
+    given_back bigint                   -- the first post a refused wake or prompt gave back (waking.give_back)
 );
+ALTER TABLE core_wakes ADD COLUMN IF NOT EXISTS given_back bigint;
 
 -- the agent registry (agent_registry.py): each agent's settings, and an agent.updated event (a
 -- workspace's, in no channel) when they change

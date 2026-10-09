@@ -642,7 +642,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                         return
                     daemons = {r[0] for r in conn.execute(
                         "SELECT m.handle FROM members m JOIN tokens t ON t.member_id = m.id WHERE t.role = 'daemon'")}
-                    after = dict(conn.execute("SELECT handle, last_id FROM core_wakes").fetchall())
+                    after = dict(conn.execute(waking.FROM).fetchall())
                     waking.tick(conn, agents, board.pending_wakes(conn, only=set(agents), after=after), daemons)
                     waking.put_away(conn, agents)
                 finally:
@@ -3165,6 +3165,9 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
             # a spawned agent that never got going is dropped, and its spawner told
             with db.transaction(conn):
                 spawning.never_started(conn, r["member_id"], fields.get("error"))
+        if fields.get("status") in ("done", "failed", "cancelled"):
+            with db.transaction(conn):        # what its node refused while it went: the agent's next wake
+                waking.run_ended(conn, conn.execute("SELECT * FROM agent_runs WHERE id = ?", (rid,)).fetchone())
         return one_run(conn, rid)
 
     @app.get("/api/runs")

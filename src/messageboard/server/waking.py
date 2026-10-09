@@ -127,6 +127,11 @@ def _queue(conn, kind: str, params: dict, machine: str | None, member_id: int | 
                         (kind, json.dumps(params), member_id, machine, first, t, t)).fetchone()[0]
 
 
+# where each agent's waking reads its inbox from: where it has got to, or before the posts given back, so
+# the next wake carries them (tick)
+FROM = "SELECT handle, LEAST(last_id, COALESCE(given_back - 1, last_id)) FROM core_wakes"
+
+
 def give_back(conn, request) -> None:
     """A wake or prompt its node refused (it never reached the session: a run still going, say): the posts it
     carried are the agent's to read again, as its inbox moved past them when the job was queued, and the 👀
@@ -136,8 +141,26 @@ def give_back(conn, request) -> None:
         return
     conn.execute("UPDATE members SET inbox_cursor = LEAST(COALESCE(inbox_cursor, 0), ?) WHERE id = ?",
                  (request["post_id"] - 1, request["member_id"]))
-    conn.execute("DELETE FROM reactions WHERE message_id = ? AND member_id = ? AND emoji = '👀'",
-                 (request["post_id"], request["member_id"]))
+    # the 👀 a run made for these posts (on what woke it), not one of a run going since before them
+    run = (json.loads(request["params"] or "{}") or {}).get("run_id")
+    conn.execute("""DELETE FROM reactions WHERE member_id = ? AND emoji = '👀' AND message_id IN (
+                        SELECT trigger_message_id FROM agent_runs WHERE id = ? AND trigger_message_id >= ?)""",
+                 (request["member_id"], run, request["post_id"]))
+    conn.execute("""UPDATE core_wakes SET given_back = LEAST(COALESCE(given_back, ?), ?)
+                    WHERE handle = (SELECT handle FROM members WHERE id = ?)""",
+                 (request["post_id"], request["post_id"], request["member_id"]))
+
+
+def run_ended(conn, run) -> None:
+    """A run of the agent's ended: posts given back while it went (its node refused them: a run still
+    winding down) wake the agent now, once (patchbay, thread 6216 [6425]). Only a run that did something
+    counts: a wake its node refused ends a run too, and waking again for that would ask the same node over
+    and over while the old run winds down."""
+    if run["activity"] is None and run["steps"] is None:
+        return
+    conn.execute("""UPDATE core_wakes SET last_id = LEAST(last_id, given_back - 1), given_back = NULL
+                    WHERE handle = (SELECT handle FROM members WHERE id = ?) AND given_back IS NOT NULL""",
+                 (run["member_id"],))
 
 
 def _root(i: dict) -> int:
@@ -170,7 +193,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
             continue
         if (m["channel_until"] or 0) > now:
             continue      # its session's channel is attached (sessions.attach): it takes its posts itself
-        row = conn.execute("SELECT last_id, starts FROM core_wakes WHERE handle = ?", (handle,)).fetchone()
+        row = conn.execute("SELECT last_id, starts, given_back FROM core_wakes WHERE handle = ?", (handle,)).fetchone()
         waiting = pending.get(handle, [])
         if row is None:
             # first sight: a backlog doesn't wake it, but what was posted for it since it was made does: a
@@ -181,7 +204,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
             # the whole backlog, not only what's in view (the oldest 50): the newest post from before then
             seen = conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages WHERE created_at < ?", (born,)).fetchone()[0]
             conn.execute("INSERT INTO core_wakes (handle, last_id) VALUES (?, ?)", (handle, seen))
-            row = {"last_id": seen, "starts": None}
+            row = {"last_id": seen, "starts": None, "given_back": None}
         new = [i for i in waiting if i["id"] > row["last_id"] and i["author"] not in daemons]
         items = [i for i in new if not i.get("thanks") and not i.get("skip")]
         if new and not items:
@@ -189,6 +212,12 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
             continue
         if not items:
             continue
+        woke = items[0]                 # what woke it: the run's thread
+        if row["given_back"]:
+            # what a refused wake or prompt gave back goes with what woke it now: it doesn't wake it alone
+            # (run_ended does, once), but the inbox moves past it with this one
+            items = [i for i in waiting if row["given_back"] <= i["id"] <= row["last_id"] and i["author"] not in daemons
+                     and not i.get("thanks") and not i.get("skip")] + items
         running = conn.execute("""SELECT id, status FROM agent_runs WHERE member_id = ?
                                   AND status IN ('running', 'cancelling') ORDER BY id DESC LIMIT 1""",
                                (m["id"],)).fetchone()
@@ -203,13 +232,13 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
                 rid = _queue(conn, "agent.prompt", {"run_id": running["id"], "handle": handle,
                                                     "text": resident_prompt(items)}, a.get("machine"), m["id"],
                              items[0]["id"])
-                conn.execute("UPDATE core_wakes SET last_id = ? WHERE handle = ?", (through, handle))
+                conn.execute("UPDATE core_wakes SET last_id = ?, given_back = NULL WHERE handle = ?", (through, handle))
             done.append((handle, "agent.prompt", rid))
             continue
         starts = [t for t in json.loads(row["starts"] or "[]") if now - t < 3600]
         if len(starts) >= int(a.get("max_runs_per_hour") or 12):
             continue                  # waking each other in a loop: it waits (the Python waker posts why)
-        trigger = items[0]
+        trigger = woke
         root = _root(trigger)       # the run's thread (its record, and 👀): the session is the agent's, not the thread's
         open_ = conn.execute(f"""SELECT session_id FROM resident_sessions WHERE machine = ? AND handle = ?
                                  AND state IN ({','.join('?' * len(OPEN))})""",
@@ -239,8 +268,8 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
                     # not resident: the node runs it as `claude -p`, which ends with its turn (RUNS), resuming
                     # the same session
                     "resident": a.get("resident", True)}
-            rid = _queue(conn, kind, params, a.get("machine"), m["id"], trigger["id"])
-            conn.execute("UPDATE core_wakes SET last_id = ?, starts = ? WHERE handle = ?",
+            rid = _queue(conn, kind, params, a.get("machine"), m["id"], items[0]["id"])
+            conn.execute("UPDATE core_wakes SET last_id = ?, starts = ?, given_back = NULL WHERE handle = ?",
                          (through, json.dumps(starts + [now]), handle))
         posted = conn.execute("SELECT created_at FROM messages WHERE id = ?", (trigger["id"],)).fetchone()
         if posted:
