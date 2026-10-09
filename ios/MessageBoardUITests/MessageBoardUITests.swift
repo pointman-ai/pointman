@@ -83,8 +83,7 @@ final class MessageBoardUITests: XCTestCase {
     /// Background images (649 [2054]): Today with each theme's scene, and Settings › Theme › Background.
     func testBackgroundsTour() throws {
         for look in ["pulse", "aurora", "loft", "dawn"] {
-            let app = try launch(["-look", look, "-backgroundOn.\(look)", "YES", "-backgroundMigrated", "YES",
-                                  "-themesEarned", "aurora,dusk,loft"])
+            let app = try launch(["-look", look, "-backgroundOn.\(look)", "YES", "-themesEarned", "aurora,dusk,loft"])
             XCTAssertTrue(app.staticTexts["Today"].firstMatch.waitForExistence(timeout: 15))
             sleep(2)
             shot(app, "background-\(look)-today")
@@ -106,8 +105,8 @@ final class MessageBoardUITests: XCTestCase {
     /// Hackerman and Catppuccin (649 [2168], [2171]): Today with their scenes, Catppuccin's flavour
     /// under it in Settings › Theme.
     func testNewThemesTour() throws {
-        for (look, extra) in [("hackerman", [String]()), ("catppuccin", ["-catppuccin", "mocha"])] {
-            let app = try launch(["-look", look, "-backgroundOn.\(look)", "YES", "-backgroundMigrated", "YES"] + extra)
+        for look in ["hackerman", "catppuccin-mocha"] {
+            let app = try launch(["-look", look, "-backgroundOn.\(look)", "YES"])
             XCTAssertTrue(app.staticTexts["Today"].firstMatch.waitForExistence(timeout: 15))
             sleep(2)
             shot(app, "theme-\(look)-today")
@@ -116,8 +115,8 @@ final class MessageBoardUITests: XCTestCase {
             XCTAssertTrue(theme.waitForExistence(timeout: 5))
             theme.tap()
             sleep(1)
-            if look == "catppuccin" {
-                XCTAssertTrue(app.descendants(matching: .any)["flavour-picker"].waitForExistence(timeout: 5), "the flavour under Catppuccin")
+            if look == "catppuccin-mocha" {
+                XCTAssertTrue(app.descendants(matching: .any)["family-picker"].waitForExistence(timeout: 5), "the flavour under Catppuccin")
             }
             shot(app, "theme-\(look)-settings")
             app.terminate()
@@ -131,13 +130,12 @@ final class MessageBoardUITests: XCTestCase {
         let only = env["DAILIES_LOOKS"].map { Set($0.split(separator: ",").map(String.init)) }
         let looks: [(String, [String])] = [
             ("dawn", []), ("pulse", []), ("dusk", []), ("aurora", []), ("loft", []), ("hackerman", []),
-            ("catppuccin-latte", ["-catppuccin", "latte"]), ("catppuccin-mocha", ["-catppuccin", "mocha"]),
-            ("automatic", ["-lookDay", "catppuccin.latte", "-lookNight", "hackerman"]),
+            ("catppuccin-latte", []), ("catppuccin-mocha", []),
+            ("automatic", ["-lookDay", "catppuccin-latte", "-lookNight", "hackerman"]),
         ]
         for (name, extra) in looks where only?.contains(name) ?? true {
-            let look = String(name.split(separator: "-")[0])
-            let app = try launch(["-look", look, "-backgroundMigrated", "YES", "-themesEarned", "dusk,aurora,loft",
-                                  "-backgroundOn.\(look == "automatic" ? "hackerman" : look)", "YES"] + extra)
+            let app = try launch(["-look", name, "-themesEarned", "dusk,aurora,loft",
+                                  "-backgroundOn.\(name == "automatic" ? "hackerman" : name)", "YES"] + extra)
             XCTAssertTrue(app.staticTexts["Today"].firstMatch.waitForExistence(timeout: 15))
             sleep(2)
             shot(app, "palette-\(name)-today")
@@ -739,8 +737,8 @@ final class MessageBoardUITests: XCTestCase {
             + "```\ndiff --git a/x b/x\n@@ -1,2 +1,2 @@\n-let old = 1\n+let new = 2\n```"
         let made = try api(try v1("channels/ch_1/threads"), ["title": "Code \(stamp())", "text": post])
         let thread = String((made["id"] as? String ?? "").split(separator: "_").last ?? "")
-        for (name, extra) in [("dawn", [String]()), ("pulse", []), ("catppuccin", ["-catppuccin", "mocha"]), ("hackerman", [])] {
-            let app = try launch(["-DailiesThread", thread, "-look", name, "-backgroundMigrated", "YES", "-themesEarned", "dusk,aurora,loft"] + extra)
+        for name in ["dawn", "pulse", "catppuccin-mocha", "hackerman"] {
+            let app = try launch(["-DailiesThread", thread, "-look", name, "-themesEarned", "dusk,aurora,loft"])
             let copy = app.buttons["copy-code"].firstMatch
             XCTAssertTrue(copy.waitForExistence(timeout: 15), "a code block has Copy")
             sleep(1)

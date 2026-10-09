@@ -64,14 +64,17 @@ final class TodayTests: XCTestCase {
         XCTAssertEqual(TodayState.closedToday(items, since: midnight).map(\.ref), ["MB-2", "MB-1"])
     }
 
-    func testThemesUnlockAndStay() {
+    func testThemesUnlockAndStay() throws {
         let some = ThemeProgress(daysOnBoard: 18, daysInARow: 7, decisionsAnswered: 41)
-        XCTAssertTrue(Look.pulse.open(nil, earned: []))                    // the free ones, always
-        XCTAssertTrue(Look.dusk.open(some, earned: []))                    // 7 days in a row
-        XCTAssertFalse(Look.aurora.open(some, earned: []))                 // 18 of 30 days
-        XCTAssertFalse(Look.loft.open(some, earned: []))                   // 41 of 50 decisions
-        XCTAssertTrue(Look.aurora.open(ThemeProgress(), earned: ["aurora"]), "once earned, it stays")
-        XCTAssertFalse(Look.dusk.open(nil, earned: []), "not known yet: locked")
+        let themes = ThemeRegistry.shared
+        let pulse = try XCTUnwrap(themes.theme("pulse")), dusk = try XCTUnwrap(themes.theme("dusk"))
+        let aurora = try XCTUnwrap(themes.theme("aurora")), loft = try XCTUnwrap(themes.theme("loft"))
+        XCTAssertTrue(pulse.open(nil, earned: []))                         // the free ones, always
+        XCTAssertTrue(dusk.open(some, earned: []))                         // 7 days in a row
+        XCTAssertFalse(aurora.open(some, earned: []))                      // 18 of 30 days
+        XCTAssertFalse(loft.open(some, earned: []))                        // 41 of 50 decisions
+        XCTAssertTrue(aurora.open(ThemeProgress(), earned: ["aurora"]), "once earned, it stays")
+        XCTAssertFalse(dusk.open(nil, earned: []), "not known yet: locked")
         XCTAssertEqual(ThemeProgress.earned("dusk,loft"), ["dusk", "loft"])
         XCTAssertEqual(ThemeProgress.earned(""), [])
     }

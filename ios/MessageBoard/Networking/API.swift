@@ -685,6 +685,15 @@ struct API {
         try JSONDecoder().decode(AppConfig.self, from: try await fetch(request("GET", "/v1/me/config")))
     }
 
+    /// Your themes (Support/Themes.swift), or nil while core has no themes routes (a 404).
+    func myThemes() async throws -> YourThemes? {
+        do {
+            return try JSONDecoder().decode(YourThemes.self, from: try await fetch(request("GET", "/v1/me/themes")))
+        } catch APIError.http(404, _) {
+            return nil
+        }
+    }
+
     /// What saving settings came to: saved (core's, with its new version), or another device of yours
     /// saved first, and here's theirs (the 409's `current`).
     enum ConfigSave {

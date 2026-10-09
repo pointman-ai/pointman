@@ -1,0 +1,48 @@
+# Hackerman: green code on a black screen, the Matrix's, in a terminal's type (James, thread 649 [2168]).
+# A terminal's hues: phosphor green, amber, red, and cyan for done.
+format = 1
+
+[theme]
+id = "hackerman"
+name = "Hackerman"
+summary = "Green code on a black screen"
+scheme = "dark"
+font = "monospaced"
+order = 60
+
+[sky]
+stops = [{ color = "#021A0B", at = 0.0 }, { color = "#010C05", at = 0.3 }, { color = "#000000", at = 1.0 }]
+surface = "#00FF410D"
+edge = "#00FF4133"
+track = "#00FF411F"
+glows = [{ color = "#00FF4114", x = 0.5, y = 0.0 }]
+
+[hues]
+accent = "#00FF41"
+highlight = "#00FF41"
+alert = "#FF3B3B"
+warm = "#FFB000"
+done = "#2EE6D6"
+ink = "#000000"
+series = ["#00FF41", "#00B32C", "#9DFFB5", "#2EE6D6", "#FFB000", "#007A1F"]
+
+[syntax]
+plain = "#00FF41"
+keyword = "#9DFFB5"
+string = "#FFB000"
+number = "#2EE6D6"
+comment = "#00A82B"
+type = "#7DFF9C"
+function = "#C8FFD4"
+key = "#2EE6D6"
+added = "#00FF41"
+removed = "#FF3B3B"
+
+[scene]
+caption = "Falling code"
+sky = ["#021A0B", "#010C05", "#000000"]
+
+[[scene.layer]]
+kind = "rain"
+color = "#00FF41"
+size = 13.0

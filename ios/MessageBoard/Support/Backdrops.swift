@@ -4,43 +4,19 @@ import SwiftUI
 // background either on or off"): every theme has a scene of its own, drawn here (so there's nothing
 // to license), and a switch in Settings › Theme, off until you turn it on. On, the scene sits
 // behind the top of Today, fading into the theme's sky under a veil so the rings stay readable; the
-// lists below stay on the plain sky. Shared with the Mac.
+// lists below stay on the plain sky. Since MB-380 a scene is its theme file's `[scene]`: a sky and
+// layers, each drawn by its kind (SceneLayers.swift; today's kinds below). Scenes with layers that move
+// do while Motion is on (Settings › Theme). Shared with the Mac.
 
 enum Backdrop {
-    static func key(_ theme: Look) -> String { "backgroundOn.\(theme.rawValue)" }
+    /// A theme's Background switch, by its id.
+    static func key(_ theme: String) -> String { "backgroundOn.\(theme)" }
 
-    /// The first build (9cbeccd) kept a choice per theme, and your photos: a theme set to its scene
-    /// or a photo keeps its background on; the rest is cleared. Once.
-    static func migrate() {
-        let defaults = UserDefaults.standard
-        guard !defaults.bool(forKey: "backgroundMigrated") else { return }
-        for theme in Look.allCases {
-            let old = "background.\(theme.rawValue)"
-            if let choice = defaults.string(forKey: old), choice != "none" { defaults.set(true, forKey: key(theme)) }
-            defaults.removeObject(forKey: old)
-        }
-        defaults.removeObject(forKey: "background.version")
-        try? FileManager.default.removeItem(at: URL.applicationSupportDirectory.appending(path: "MessageBoard/backgrounds"))
-        defaults.set(true, forKey: "backgroundMigrated")
-    }
-}
+    /// Settings › Theme's Motion: a scene with layers that move moves (on until you turn it off).
+    static let motionKey = "themeMotion"
 
-extension Look {
-    /// The theme that's showing: Automatic is its day theme in light and its night theme in dark.
-    func resolved(_ scheme: ColorScheme) -> Look { self == .automatic ? ActiveLook.shared.shown(scheme).look : self }
-
-    /// Its scene's name.
-    var sceneName: String {
-        switch self {
-        case .dawn: "Hills at sunrise"
-        case .pulse, .automatic: "Night over the ridges"
-        case .dusk: "Last light"
-        case .aurora: "Northern lights"
-        case .loft: "The city at night"
-        case .hackerman: "Falling code"
-        case .catppuccin: "Pastel hills"
-        }
-    }
+    /// Whether scenes move: Motion on, and neither Reduce Motion nor Low Power Mode.
+    static func moves(_ motion: Bool, reduceMotion: Bool, lowPower: Bool) -> Bool { motion && !reduceMotion && !lowPower }
 }
 
 /// Behind the top of Today: the theme's scene, if its background is on, fading into its sky.
@@ -51,23 +27,22 @@ struct TodayBackdrop: View {
 
     var body: some View {
         let theme = look.resolved(scheme)
-        BackdropLayer(theme: theme).id(theme)
-            .onAppear { Backdrop.migrate() }
+        BackdropLayer(theme: theme).id(theme.id)
     }
 }
 
 private struct BackdropLayer: View {
-    let theme: Look
+    let theme: Theme
     @AppStorage private var on: Bool
 
-    init(theme: Look) {
+    init(theme: Theme) {
         self.theme = theme
-        _on = AppStorage(wrappedValue: false, Backdrop.key(theme))
+        _on = AppStorage(wrappedValue: false, Backdrop.key(theme.id))
     }
 
     var body: some View {
         GeometryReader { geo in
-            if on {
+            if on && theme.scene != nil {
                 BackdropScene(theme: theme)
                     .frame(width: geo.size.width, height: min(geo.size.height * 0.62, 620))
                     .clipped()
@@ -81,9 +56,9 @@ private struct BackdropLayer: View {
     }
 }
 
-/// A theme's scene under its veil: dark themes dim it, Dawn lightens it.
+/// A theme's scene under its veil: dark themes dim it, light ones lighten it.
 struct BackdropScene: View {
-    let theme: Look
+    let theme: Theme
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -91,18 +66,46 @@ struct BackdropScene: View {
     }
 }
 
-/// A theme's scene, drawn: layered ridges under its sky, with stars at night, the sun low at dawn
-/// and dusk, and the northern lights for Aurora. The same every time (no randomness at draw).
+/// A theme's scene, drawn: its sky, then its layers back to front, each by its kind. The same every
+/// time (no randomness at draw). It moves while its scene has `motion`, Motion is on, Reduce Motion and
+/// Low Power Mode are off, and it's on screen, at most 30 frames a second; otherwise it's its still frame
+/// (time 0), as screenshots take it.
 struct ThemeScene: View {
-    let theme: Look
-    @Environment(\.flavour) private var flavour
-    @Environment(\.colorScheme) private var scheme
+    let theme: Theme
+    @AppStorage(Backdrop.motionKey) private var motion = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var phase
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    @State private var onScreen = false
+    @State private var start = Date()
 
     var body: some View {
-        let p = ScenePalette.of(theme, flavour: flavour)
-        let layers = p.layers
+        if let scene = theme.scene {
+            let moving = scene.motion && onScreen && phase != .background
+                && Backdrop.moves(motion, reduceMotion: reduceMotion, lowPower: lowPower)
+            Group {
+                if moving {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
+                        Self.canvas(scene, time: context.date.timeIntervalSince(start))
+                    }
+                } else {
+                    Self.canvas(scene, time: 0)
+                }
+            }
+            .onAppear {
+                onScreen = true
+                start = Date()
+            }
+            .onDisappear { onScreen = false }
+            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in
+                lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+            }
+        }
+    }
+
+    static func canvas(_ scene: ScenePalette, time: Double) -> some View {
         Canvas { ctx, size in
-            SceneKinds.draw(sky: p.sky, layers: layers, in: ctx, size: size, time: 0)
+            SceneKinds.draw(sky: scene.sky, layers: scene.layers, in: ctx, size: size, time: time)
         }
     }
 }
@@ -228,117 +231,6 @@ extension SceneKinds {
     }
 }
 
-/// What a scene is made of.
-struct ScenePalette {
-    struct Sun { let at: UnitPoint; let size: Double; let disc: Color; let glow: Color }
-    struct Ribbon { let y: Double; let depth: Double; let phase: Double; let color: Color }
-    /// back to front: `base` is where it sits (0 top, 1 bottom), `rise` how high its peaks go
-    struct Ridge { let base: Double; let rise: Double; let waves: Double; let phase: Double; let top: Color; let bottom: Color }
-
-    var sky: [Color]
-    var sun: Sun? = nil
-    var stars = 0
-    var ribbons: [Ribbon] = []
-    var ridges: [Ridge]
-    /// buildings along the bottom, with lit windows: `base` is the street, `rise` the tallest
-    struct Skyline { let base: Double; let rise: Double; let color: Color; let window: Color }
-    var skyline: Skyline? = nil
-    /// code falling in columns (Hackerman): the glyphs' green, and how big
-    struct Rain { let color: Color; let size: Double }
-    var rain: Rain? = nil
-
-    /// Its layers in today's draw order: sun, stars, ribbons, ridges, rain, skyline.
-    var layers: [SceneLayer] {
-        func c(_ color: Color) -> ThemeValue {
-            let r = color.resolve(in: EnvironmentValues())
-            func b(_ v: Float) -> UInt8 { UInt8(max(0, min(255, (Double(v) * 255).rounded()))) }
-            return .color(ThemeColor(r: b(r.red), g: b(r.green), b: b(r.blue), a: b(r.opacity)))
-        }
-        var out: [SceneLayer] = []
-        if let sun {
-            out.append(SceneLayer(kind: "sun", values: ["x": .number(sun.at.x), "y": .number(sun.at.y), "size": .number(sun.size),
-                                                        "disc": c(sun.disc), "glow": c(sun.glow), "stripes": .int(0)]))
-        }
-        if stars > 0 {
-            out.append(SceneLayer(kind: "stars", values: ["count": .int(stars), "color": .color(ThemeColor("#FFFFFF")!), "seed": .int(7),
-                                                          "twinkle": .bool(false)]))
-        }
-        for r in ribbons {
-            out.append(SceneLayer(kind: "ribbon", values: ["y": .number(r.y), "depth": .number(r.depth), "phase": .number(r.phase),
-                                                           "color": c(r.color), "drift": .number(0)]))
-        }
-        for r in ridges {
-            out.append(SceneLayer(kind: "ridge", values: ["base": .number(r.base), "rise": .number(r.rise), "waves": .number(r.waves),
-                                                          "phase": .number(r.phase), "top": c(r.top), "bottom": c(r.bottom),
-                                                          "stroke": .none]))
-        }
-        if let rain {
-            out.append(SceneLayer(kind: "rain", values: ["color": c(rain.color), "size": .number(rain.size), "speed": .number(0),
-                                                         "glyphs": .string("ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾜﾝ0123456789Z:.=*+<>")]))
-        }
-        if let skyline {
-            out.append(SceneLayer(kind: "skyline", values: ["base": .number(skyline.base), "rise": .number(skyline.rise),
-                                                            "color": c(skyline.color), "window": c(skyline.window), "seed": .int(21)]))
-        }
-        return out
-    }
-
-    static func of(_ theme: Look, flavour: Catppuccin = .mocha) -> ScenePalette {
-        let c = Sky.hex
-        switch theme {
-        case .dawn:
-            return ScenePalette(sky: [c(0xE4DDF3), c(0xFFD9C4), c(0xFDECD1)],
-                                sun: Sun(at: UnitPoint(x: 0.8, y: 0.68), size: 0.065, disc: c(0xFFF4E0), glow: c(0xFFC796)),
-                                ridges: [Ridge(base: 0.6, rise: 0.09, waves: 5, phase: 0.4, top: c(0xE8C4BA), bottom: c(0xF1D6CB)),
-                                         Ridge(base: 0.72, rise: 0.1, waves: 4, phase: 2.1, top: c(0xD9AC97), bottom: c(0xE6C1AD)),
-                                         Ridge(base: 0.86, rise: 0.09, waves: 3, phase: 4.0, top: c(0xC4937A), bottom: c(0xD7AB92))])
-        case .pulse, .automatic:
-            return ScenePalette(sky: [c(0x0B1530), c(0x13223F), c(0x0A1224)],
-                                sun: Sun(at: UnitPoint(x: 0.64, y: 0.17), size: 0.022, disc: c(0xF2F4FF), glow: c(0x9FB4FF).opacity(0.4)),
-                                stars: 130,
-                                ridges: [Ridge(base: 0.6, rise: 0.12, waves: 6, phase: 1.2, top: c(0x26385E), bottom: c(0x1B2A49)),
-                                         Ridge(base: 0.73, rise: 0.11, waves: 4, phase: 3.3, top: c(0x172542), bottom: c(0x101B33)),
-                                         Ridge(base: 0.87, rise: 0.09, waves: 3, phase: 5.2, top: c(0x0C1427), bottom: c(0x070C18))])
-        case .dusk:
-            return ScenePalette(sky: [c(0x47284F), c(0x8E4F74), c(0xE58E73)],
-                                sun: Sun(at: UnitPoint(x: 0.76, y: 0.71), size: 0.06, disc: c(0xFFD7A8), glow: c(0xFF9F7A)),
-                                stars: 30,
-                                ridges: [Ridge(base: 0.64, rise: 0.09, waves: 5, phase: 0.9, top: c(0x7A3F64), bottom: c(0x653558)),
-                                         Ridge(base: 0.76, rise: 0.1, waves: 4, phase: 2.8, top: c(0x4E2A50), bottom: c(0x3C2042)),
-                                         Ridge(base: 0.89, rise: 0.08, waves: 3, phase: 4.6, top: c(0x2A1A33), bottom: c(0x170E1F))])
-        case .aurora:
-            return ScenePalette(sky: [c(0x041014), c(0x08232A), c(0x0C3433)],
-                                stars: 80,
-                                ribbons: [Ribbon(y: 0.08, depth: 0.36, phase: 0.6, color: c(0x4FE0A8).opacity(0.85)),
-                                          Ribbon(y: 0.2, depth: 0.26, phase: 2.4, color: c(0x3CC8D0).opacity(0.65)),
-                                          Ribbon(y: 0.02, depth: 0.18, phase: 4.2, color: c(0x9B8CFF).opacity(0.35))],
-                                ridges: [Ridge(base: 0.64, rise: 0.13, waves: 7, phase: 2.0, top: c(0x143A3B), bottom: c(0x0E2B2E)),
-                                         Ridge(base: 0.77, rise: 0.1, waves: 5, phase: 4.1, top: c(0x0A2125), bottom: c(0x061518)),
-                                         Ridge(base: 0.9, rise: 0.07, waves: 3, phase: 0.3, top: c(0x040C0F), bottom: c(0x020607))])
-        case .catppuccin:                               // pastel hills in the flavour's own colours
-            let f = flavour.palette, light = flavour == .latte
-            let hill = { (color: Color, by: Double) in color.mix(with: f.base, by: by) }
-            return ScenePalette(sky: [f.crust, f.base, f.mantle],
-                                sun: Sun(at: UnitPoint(x: light ? 0.8 : 0.64, y: light ? 0.72 : 0.17), size: light ? 0.055 : 0.022,
-                                         disc: light ? f.peach.mix(with: .white, by: 0.5) : f.rosewater,
-                                         glow: (light ? f.peach : f.lavender).opacity(light ? 0.45 : 0.3)),
-                                stars: light ? 0 : 60,
-                                ridges: [Ridge(base: 0.62, rise: 0.1, waves: 5, phase: 1.4, top: hill(f.lavender, light ? 0.6 : 0.55), bottom: hill(f.lavender, light ? 0.75 : 0.7)),
-                                         Ridge(base: 0.75, rise: 0.1, waves: 4, phase: 3.0, top: hill(f.mauve, light ? 0.55 : 0.5), bottom: hill(f.mauve, light ? 0.7 : 0.65)),
-                                         Ridge(base: 0.88, rise: 0.08, waves: 3, phase: 4.9, top: hill(f.pink, light ? 0.5 : 0.45), bottom: hill(f.pink, light ? 0.65 : 0.6))])
-        case .hackerman:
-            return ScenePalette(sky: [c(0x021A0B), c(0x010C05), c(0x000000)], ridges: [],
-                                rain: Rain(color: c(0x00FF41), size: 13))
-        case .loft:                                     // from the studio's window: the city at night, the lamp's glow
-            return ScenePalette(sky: [c(0x140E0A), c(0x2A1B12), c(0x6A4220)],
-                                sun: Sun(at: UnitPoint(x: 0.1, y: 0.1), size: 0.12, disc: .clear, glow: c(0xFFB866).opacity(0.3)),
-                                stars: 12,
-                                ridges: [],
-                                skyline: Skyline(base: 1.0, rise: 0.34, color: c(0x120B07), window: c(0xFFC877)))
-        }
-    }
-}
-
 /// A fixed sequence of numbers in 0..<1, so stars land in the same places every time.
 struct Seeded {
     var state: UInt64
@@ -349,46 +241,71 @@ struct Seeded {
 }
 
 /// Settings › Theme › Background, for the theme in use: its scene, on or off. With Automatic, the
-/// day theme's and the night theme's switch together, so it doesn't change with the time of day.
+/// day theme's and the night theme's switch together, so it doesn't change with the time of day. Then
+/// Motion, for every theme on this device.
 struct BackdropPicker: View {
     @AppStorage(Look.key) private var look = Look.automatic
-    @AppStorage(LookPick.dayKey) private var day = LookPick.day
-    @AppStorage(LookPick.nightKey) private var night = LookPick.night
+    @AppStorage(LookDefaults.dayKey) private var day = LookDefaults.day
+    @AppStorage(LookDefaults.nightKey) private var night = LookDefaults.night
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let theme = look == .automatic ? (scheme == .dark ? night : day).look : look
-        BackdropSwitch(theme: theme, together: look == .automatic ? [day.look, night.look] : [theme]).id(theme)
+        let theme = look.resolved(scheme)
+        let active = ActiveLook.shared
+        BackdropSwitch(theme: theme, together: look == .automatic ? [active.day.id, active.night.id] : [theme.id]).id(theme.id)
+        MotionSwitch()
     }
 }
 
 private struct BackdropSwitch: View {
-    let theme: Look
-    let together: [Look]
+    let theme: Theme
+    let together: [String]
     @AppStorage private var on: Bool
 
-    init(theme: Look, together: [Look]) {
+    init(theme: Theme, together: [String]) {
         self.theme = theme
         self.together = together
-        _on = AppStorage(wrappedValue: false, Backdrop.key(theme))
+        _on = AppStorage(wrappedValue: false, Backdrop.key(theme.id))
     }
 
     var body: some View {
-        Toggle(isOn: Binding(get: { on }, set: { value in
-            for t in together { UserDefaults.standard.set(value, forKey: Backdrop.key(t)) }
-        })) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Background")
-                Text(theme.sceneName).font(.caption).foregroundStyle(.secondary)
+        if let scene = theme.scene {
+            Toggle(isOn: Binding(get: { on }, set: { value in
+                for t in together { UserDefaults.standard.set(value, forKey: Backdrop.key(t)) }
+            })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Background")
+                    Text(scene.caption).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityIdentifier("background-switch")
+            if on {
+                BackdropScene(theme: theme)
+                    .frame(height: 120)
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.card))
+                    .accessibilityHidden(true)
             }
         }
-        .accessibilityIdentifier("background-switch")
-        .onAppear { Backdrop.migrate() }
-        if on {
-            BackdropScene(theme: theme)
-                .frame(height: 120)
-                .clipShape(RoundedRectangle(cornerRadius: Radius.card))
-                .accessibilityHidden(true)
+    }
+}
+
+/// Motion: scenes that move do, while they're on screen. Off with Reduce Motion or Low Power Mode, whatever it's set to.
+private struct MotionSwitch: View {
+    @AppStorage(Backdrop.motionKey) private var motion = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+
+    var body: some View {
+        Toggle(isOn: $motion) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Motion")
+                Text(reduceMotion ? "Still while Reduce Motion is on" : lowPower ? "Still in Low Power Mode" : "Scenes that move, while they're on screen")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityIdentifier("motion-switch")
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in
+            lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
     }
 }

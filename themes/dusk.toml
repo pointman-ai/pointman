@@ -1,0 +1,81 @@
+# Dusk: the hour after sunset, plum and rose to indigo, with a rose accent. Earned with 7 days in a row on
+# the board (as designed in Open Design, thread 649 [2031]).
+format = 1
+
+[theme]
+id = "dusk"
+name = "Dusk"
+summary = "The hour after sunset"
+scheme = "dark"
+unlock = "days_in_a_row:7"
+order = 30
+
+[sky]
+stops = [{ color = "#6B3A5B", at = 0.0 }, { color = "#47284F", at = 0.22 }, { color = "#211A45", at = 0.5 }, { color = "#0B0A1C", at = 1.0 }]
+surface = "#FFE3EE12"
+edge = "#FFD3E41F"
+track = "#FFFFFF1A"
+
+[hues]
+accent = "#FF94C9"
+highlight = "#B7A1FF"
+alert = "#FF4F4F"
+warm = "#FFA06E"
+done = "#7FD8A4"
+ink = "#0B0A1C"
+series = ["#FF94C9", "#B7A1FF", "#FFA06E", "#7FB6FF", "#F4D58A", "#7FD8A4"]
+
+[syntax]
+plain = "#EDE7F6"
+keyword = "#FF94C9"
+string = "#7FD8A4"
+number = "#FFA06E"
+comment = "#9189B0"
+type = "#F4D58A"
+function = "#B7A1FF"
+key = "#7FB6FF"
+added = "#7FD8A4"
+removed = "#FF6F8E"
+
+[scene]
+caption = "Last light"
+sky = ["#47284F", "#8E4F74", "#E58E73"]
+
+[[scene.layer]]
+kind = "sun"
+x = 0.76
+y = 0.71
+size = 0.06
+disc = "#FFD7A8"
+glow = "#FF9F7A"
+
+[[scene.layer]]
+kind = "stars"
+count = 30
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.64
+rise = 0.09
+waves = 5.0
+phase = 0.9
+top = "#7A3F64"
+bottom = "#653558"
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.76
+rise = 0.1
+waves = 4.0
+phase = 2.8
+top = "#4E2A50"
+bottom = "#3C2042"
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.89
+rise = 0.08
+waves = 3.0
+phase = 4.6
+top = "#2A1A33"
+bottom = "#170E1F"

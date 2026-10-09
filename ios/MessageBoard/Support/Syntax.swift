@@ -3,7 +3,7 @@ import SwiftUI
 // Code blocks in colour (James, thread 649 [2994]; MB-208): a small highlighter for the languages
 // posts carry most (shell, Python, Swift, Rust, TypeScript and JavaScript, Go, JSON, TOML, YAML, SQL,
 // diff), from the fence's language or a guess, coloured by the theme's syntax palette. Each theme has
-// one beside its Hues (Looks.swift); a few common ones come with it to take as they are. Shared with
+// one beside its Hues (its theme file's [syntax]); a few common ones come with it to take as they are. Shared with
 // the Mac.
 
 /// The colours a theme gives code: one per kind of token.
@@ -49,15 +49,9 @@ struct SyntaxPalette: Equatable {
     static let oneDark = SyntaxPalette(plain: c(0xABB2BF), keyword: c(0xC678DD), string: c(0x98C379), number: c(0xD19A66),
                                        comment: c(0x7F848E), type: c(0xE5C07B), function: c(0x61AFEF), key: c(0xE06C75),
                                        added: c(0x98C379), removed: c(0xE06C75))
-    /// Catppuccin's own, in a flavour (its style guide's roles).
-    static func catppuccin(_ flavour: Catppuccin) -> SyntaxPalette {
-        let p = flavour.palette
-        return SyntaxPalette(plain: p.text, keyword: p.mauve, string: p.green, number: p.peach, comment: p.overlay,
-                             type: p.yellow, function: p.blue, key: p.lavender, added: p.green, removed: p.red)
-    }
-    /// The defaults a theme can take, by name.
+    /// The defaults a theme can take, by name (Catppuccin's is in its theme files, themes/catppuccin-*.toml).
     static let defaults: [(name: String, palette: SyntaxPalette)] = [("GitHub light", githubLight), ("GitHub dark", githubDark),
-                                                                     ("One Dark", oneDark), ("Catppuccin Mocha", catppuccin(.mocha))]
+                                                                     ("One Dark", oneDark)]
 
     /// One palette in light and another in dark (Automatic's day and night themes).
     static func adaptive(light: SyntaxPalette, dark: SyntaxPalette) -> SyntaxPalette {

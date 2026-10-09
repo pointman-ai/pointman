@@ -235,47 +235,48 @@ final class RenderTests: XCTestCase {
         XCTAssertEqual(state.done.count, 2, "only ✅ results, not the decision")
         try render("today", TodayContent(state: state, loaded: true, open: { _ in }).background { SkyBackground() },
                    looks: [(.light, .large), (.dark, .large), (.dark, .accessibility3)])
-        for theme in [Look.dusk, .aurora, .loft] {        // the themes you unlock, as designed
-            try render("today-\(theme.rawValue)", TodayContent(state: state, loaded: true, open: { _ in })
-                .background { SkyBackground() }.environment(\.look, theme), looks: [(.dark, .large)])
+        for theme in ["dusk", "aurora", "loft"] {          // the themes you unlock, as designed
+            try render("today-\(theme)", TodayContent(state: state, loaded: true, open: { _ in })
+                .background { SkyBackground() }.environment(\.look, Look(theme)), looks: [(.dark, .large)])
         }
     }
 
     /// Catppuccin (649 [2171]) in its four flavours, with its scene on.
     func testRenderCatppuccin() throws {
         let defaults = UserDefaults.standard
-        defer { defaults.removeObject(forKey: Backdrop.key(.catppuccin)) }
-        defaults.set(true, forKey: "backgroundMigrated")
-        defaults.set(true, forKey: Backdrop.key(.catppuccin))
+        let flavours = ThemeRegistry.shared.builtIns.filter { $0.family == "catppuccin" }
+        XCTAssertEqual(flavours.map(\.id), ["catppuccin-latte", "catppuccin-frappe", "catppuccin-macchiato", "catppuccin-mocha"])
+        defer { for theme in flavours { defaults.removeObject(forKey: Backdrop.key(theme.id)) } }
+        for theme in flavours { defaults.set(true, forKey: Backdrop.key(theme.id)) }
         let state = TodayState(machinesOnline: 2, machines: 2)
-        for flavour in Catppuccin.allCases {
-            let pick = LookPick(.catppuccin, flavour)
-            try showing(pick) {
+        for theme in flavours {
+            try showing(theme) {
                 let page = VStack(alignment: .leading, spacing: 0) {
                     Text("Today").font(.largeTitle.bold()).padding(.horizontal, Space.l).padding(.top, 62)
                     TodayContent(state: state, loaded: true, open: { _ in })
                 }
                     .frame(maxHeight: .infinity, alignment: .top).frame(height: 852)
                     .background { TodayBackdrop() }.background { SkyBackground() }
-                    .lookPalette(pick)
-                try render("catppuccin-\(flavour.rawValue)", page, looks: [(pick.scheme, .large)])
+                    .lookPalette(theme)
+                try render(theme.id, page, looks: [(theme.scheme, .large)])
             }
         }
     }
 
     /// With a theme in use, as Settings › Theme sets it (Tone reads its colours from there).
-    private func showing(_ pick: LookPick, automatic: Bool = false, _ body: () throws -> Void) rethrows {
+    private func showing(_ theme: Theme, automatic: Bool = false, _ body: () throws -> Void) rethrows {
         let defaults = UserDefaults.standard
         defer {
-            for key in [Look.key, Catppuccin.key, LookPick.dayKey, LookPick.nightKey] { defaults.removeObject(forKey: key) }
+            for key in [Look.key, LookDefaults.dayKey, LookDefaults.nightKey] { defaults.removeObject(forKey: key) }
             ActiveLook.shared.reload()
         }
-        defaults.set(automatic ? Look.automatic.rawValue : pick.look.rawValue, forKey: Look.key)
-        defaults.set(pick.flavour.rawValue, forKey: Catppuccin.key)
-        if automatic { defaults.set(pick.rawValue, forKey: pick.scheme == .dark ? LookPick.nightKey : LookPick.dayKey) }
+        defaults.set(automatic ? Look.automatic.rawValue : theme.id, forKey: Look.key)
+        if automatic { defaults.set(theme.id, forKey: theme.scheme == .dark ? LookDefaults.nightKey : LookDefaults.dayKey) }
         ActiveLook.shared.reload()
         try body()
     }
+
+    private func builtIn(_ id: String) throws -> Theme { try XCTUnwrap(ThemeRegistry.shared.theme(id), id) }
 
     /// Every theme's whole palette (649 [2231], [2233], [2246]): Today's rings, count badges and dots,
     /// an open row, the status cards, a failure, controls and charts, on its sky, in the colour scheme it
@@ -293,15 +294,15 @@ final class RenderTests: XCTestCase {
         let working = try [run(1, "shipwright", "running"), run(2, "palette", "running")]
         let state = TodayState(needs: needs, working: working, today: working + [try run(3, "loupe", "done")],
                                machinesOnline: 1, machines: 2)
-        var picks = LookPick.days.map { ($0, false) } + LookPick.nights.map { ($0, false) }
-        picks += [(LookPick.day, true), (LookPick.night, true), (LookPick(.catppuccin, .latte), true), (LookPick(.hackerman), true)]
-        for (pick, automatic) in picks {
-            try showing(pick, automatic: automatic) {
-                let page = PaletteSheet(title: automatic ? "Automatic: \(pick.name)" : pick.name, state: state,
+        var picks = ThemeRegistry.shared.builtIns.map { ($0, false) }
+        picks += try ["dawn", "pulse", "catppuccin-latte", "hackerman"].map { (try builtIn($0), true) }
+        for (theme, automatic) in picks {
+            try showing(theme, automatic: automatic) {
+                let page = PaletteSheet(title: automatic ? "Automatic: \(theme.name)" : theme.name, state: state,
                                         charts: [specs[1], specs[0], specs[4]])
                     .background { SkyBackground() }
-                    .lookPalette(pick)
-                try render("palette-\(automatic ? "automatic-" : "")\(pick.rawValue)", page, looks: [(pick.scheme, .large)])
+                    .lookPalette(theme, as: automatic ? .automatic : nil)
+                try render("palette-\(automatic ? "automatic-" : "")\(theme.id)", page, looks: [(theme.scheme, .large)])
             }
         }
     }
@@ -309,39 +310,39 @@ final class RenderTests: XCTestCase {
     /// Settings › Theme with Automatic's day and night themes picked (649 [2234]).
     func testRenderThemesWithAutomatic() throws {
         let progress = ThemeProgress(daysOnBoard: 18, daysInARow: 5, decisionsAnswered: 41)
-        try showing(LookPick(.catppuccin, .latte), automatic: true) {
+        try showing(try builtIn("catppuccin-latte"), automatic: true) {
             try render("themes-automatic", VStack(alignment: .leading, spacing: Space.s) {   // pickers don't render here
-                ForEach(Look.allCases) { theme in
-                    ThemeRow(theme: theme, picked: theme == .automatic, open: theme.open(progress, earned: []), progress: progress)
+                ForEach(ThemeEntry.list(ThemeRegistry.shared)) { entry in
+                    ThemeRow(entry: entry, picked: entry.holds(.automatic), open: entry.open(progress, earned: []), progress: progress)
                 }
-            }.padding(16).lookPalette(LookPick.day), looks: [(.light, .large)])
+            }.padding(16).lookPalette(try builtIn("dawn")), looks: [(.light, .large)])
         }
     }
 
     /// Background images (649 [2054], [2059]): each theme's scene behind Today, switched on.
     func testRenderTodayBackgrounds() throws {
         let defaults = UserDefaults.standard
-        defer { for theme in Look.allCases { defaults.removeObject(forKey: Backdrop.key(theme)) } }
-        defaults.set(true, forKey: "backgroundMigrated")
-        for theme in Look.allCases { defaults.set(true, forKey: Backdrop.key(theme)) }
+        let themes = ThemeRegistry.shared.builtIns
+        defer { for theme in themes { defaults.removeObject(forKey: Backdrop.key(theme.id)) } }
+        for theme in themes { defaults.set(true, forKey: Backdrop.key(theme.id)) }
         let state = TodayState(machinesOnline: 2, machines: 2)
-        for theme in Look.allCases where theme != .automatic {
+        for theme in themes {
             let page = VStack(alignment: .leading, spacing: 0) {    // the large title the screen has above it
                 Text("Today").font(.largeTitle.bold()).padding(.horizontal, Space.l).padding(.top, 62)
                 TodayContent(state: state, loaded: true, open: { _ in })
             }
                 .frame(maxHeight: .infinity, alignment: .top).frame(height: 852)
                 .background { TodayBackdrop() }.background { SkyBackground() }
-                .environment(\.look, theme)
-            try render("today-background-\(theme.rawValue)", page, looks: [(theme == .dawn ? .light : .dark, .large)])
+                .lookPalette(theme)
+            try render("today-background-\(theme.id)", page, looks: [(theme.scheme, .large)])
         }
     }
 
     func testRenderThemes() throws {
         let progress = ThemeProgress(daysOnBoard: 18, daysInARow: 5, decisionsAnswered: 41)
         try render("themes", VStack(alignment: .leading, spacing: Space.s) {
-            ForEach(Look.allCases) { theme in
-                ThemeRow(theme: theme, picked: theme == .automatic, open: theme.goal == nil, progress: progress)
+            ForEach(ThemeEntry.list(ThemeRegistry.shared)) { entry in
+                ThemeRow(entry: entry, picked: entry.holds(.automatic), open: entry.open(progress, earned: []), progress: progress)
             }
         }.padding(16), looks: [(.light, .large), (.dark, .large)])
     }

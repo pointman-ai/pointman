@@ -213,6 +213,8 @@ struct ZoomingPane: UIViewRepresentable {
 
     func updateUIView(_ scroll: PaneScrollView, context: Context) {
         guard let tv = scroll.terminal else { return }
+        TerminalScreen.paint(tv)
+        scroll.card.backgroundColor = TerminalScreen.background
         if tv.acceptsKeys != session.keysOn { tv.acceptsKeys = session.keysOn }
         let cell = box.cell.width > 0 ? box.cell : CGSize(width: 8, height: 16)
         let natural = CGSize(width: CGFloat(pane.cols) * cell.width + 1, height: CGFloat(pane.rows) * cell.height + 1)
@@ -309,11 +311,41 @@ final class KeyedTerminalView: TerminalView {
         didSet { if !acceptsKeys && isFirstResponder { _ = resignFirstResponder() } }
     }
     override var canBecomeFirstResponder: Bool { acceptsKeys }
+    /// the theme's colours it has (ActiveLook's revision), and whether a theme's 16 are installed
+    var painted = -1
+    var themePalette = false
 }
 
 struct TerminalScreen: UIViewRepresentable {
-    static let background = UIColor(red: 0.055, green: 0.063, blue: 0.082, alpha: 1)
-    static let foreground = UIColor(white: 0.9, alpha: 1)
+    /// today's dark terminal, for a theme with no [terminal] of its own (MB-380)
+    static let standardBackground = UIColor(red: 0.055, green: 0.063, blue: 0.082, alpha: 1)
+    static let standardForeground = UIColor(white: 0.9, alpha: 1)
+    /// SwiftTerm's own selection
+    static let standardSelection = UIColor(red: 204 / 255, green: 221 / 255, blue: 237 / 255, alpha: 1)
+
+    /// The theme's terminal background, or today's.
+    static var background: UIColor { ActiveLook.shared.terminal.map { UIColor($0.background.color) } ?? standardBackground }
+
+    /// The theme's terminal colours on SwiftTerm's view, as it's made and when the theme changes. Its 16
+    /// only once a theme has given some (Terminal.app's put back after), so a view no theme coloured
+    /// draws as it always has.
+    static func paint(_ tv: KeyedTerminalView) {
+        let look = ActiveLook.shared
+        guard tv.painted != look.revision else { return }
+        tv.painted = look.revision
+        let t = look.terminal
+        tv.nativeBackgroundColor = background
+        tv.nativeForegroundColor = t.map { UIColor($0.foreground.color) } ?? standardForeground
+        tv.caretColor = t.map { UIColor($0.cursor.color) } ?? UIColor(Tone.working)
+        tv.selectedTextBackgroundColor = t.map { UIColor($0.selection.color) } ?? standardSelection
+        if let palette = t?.palette {
+            tv.installColors(palette.map(\.terminalColor))
+            tv.themePalette = true
+        } else if tv.themePalette {
+            tv.installColors(TerminalPalette.terminalApp.map(\.terminalColor))
+            tv.themePalette = false
+        }
+    }
     /// the text's distance from the dark's edge (loupe, [4096]: it touched it, and the corner clipped it)
     static let inset: CGFloat = Space.s
 
@@ -333,9 +365,7 @@ struct TerminalScreen: UIViewRepresentable {
     static func attach(session: TerminalSession, box: TerminalScreenBox, coordinator: Coordinator) -> KeyedTerminalView {
         let (tv, new) = TerminalViewCache.view(for: session.id) {
             let tv = KeyedTerminalView(frame: .zero, font: .monospacedSystemFont(ofSize: 13, weight: .regular))
-            tv.nativeBackgroundColor = Self.background
-            tv.nativeForegroundColor = Self.foreground
-            tv.caretColor = UIColor(Tone.working)
+            Self.paint(tv)
             tv.inputAccessoryView = nil              // the sheet's own key bar, under the terminal
             tv.optionAsMetaKey = true
             return tv
@@ -353,6 +383,7 @@ struct TerminalScreen: UIViewRepresentable {
     }
 
     func updateUIView(_ tv: KeyedTerminalView, context: Context) {
+        Self.paint(tv)
         if tv.acceptsKeys != session.keysOn { tv.acceptsKeys = session.keysOn }
         // a shell is for typing: the keyboard comes up once it's live (a session waits for Take the keys)
         if session.isLive, session.target.kind == .shell, !context.coordinator.focused, tv.window != nil {
@@ -528,5 +559,17 @@ struct TerminalBannerInset: View {
                 .padding(.horizontal, Space.m).padding(.vertical, Space.xs)
                 .transition(.move(edge: .top).combined(with: .opacity))
         }
+    }
+}
+
+extension ThemeColor {
+    /// As SwiftTerm takes a colour: 16 bits a channel.
+    var terminalColor: SwiftTerm.Color {
+        guard case .rgba(let r, let g, let b, _) = spec else {
+            let c = UIColor(color).cgColor.components ?? [0, 0, 0]
+            func v(_ i: Int) -> UInt16 { UInt16(max(0, min(1, c[min(i, c.count - 1)])) * 65535) }
+            return SwiftTerm.Color(red: v(0), green: v(1), blue: v(2))
+        }
+        return SwiftTerm.Color(red: UInt16(r) * 257, green: UInt16(g) * 257, blue: UInt16(b) * 257)
     }
 }

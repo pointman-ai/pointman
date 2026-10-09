@@ -33,6 +33,7 @@ family = ""                        # optional: themes with the same family show 
                                    #   (Catppuccin's four flavours)
 unlock = ""                        # optional: "days_in_a_row:7", "days_on_board:30" or "decisions_answered:50"
 order = 100                        # optional: where it sits in the picker, lowest first
+font = "default"                   # optional: default | monospaced | rounded | serif, the type everything's set in
 
 [sky]                              # required: what everything sits on
 stops = [{ color = "#13223F", at = 0.0 }, { color = "#080F1F", at = 0.45 }, { color = "#030408", at = 1.0 }]

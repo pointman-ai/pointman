@@ -87,6 +87,25 @@ enum ThemeValue: Equatable {
     case colors([ThemeColor])
     /// an optional colour left out (its default is "")
     case none
+    /// a sky's gradient
+    case stops([ThemeStop])
+    /// its soft lights
+    case glows([ThemeGlow])
+    /// a scene's layers
+    case layers([SceneLayer])
+}
+
+/// A stop of a sky's gradient: its colour, and where it is, 0 at the top to 1 at the bottom.
+struct ThemeStop: Equatable {
+    let color: ThemeColor
+    let at: Double
+}
+
+/// A soft light at the top of a sky: its colour and its middle, as fractions of the sky.
+struct ThemeGlow: Equatable {
+    let color: ThemeColor
+    let x: Double
+    let y: Double
 }
 
 /// One `[[scene.layer]]`: its kind and its keys, checked, with every default filled in, so a kind's

@@ -1,0 +1,82 @@
+# Catppuccin Macchiato (catppuccin.com/palette): a dark flavour. Mauve accent, lavender highlight,
+# red, peach and green; cards on surface0; its scene is pastel hills in the flavour's colours,
+# each its lavender, mauve or pink mixed into its base.
+format = 1
+
+[theme]
+id = "catppuccin-macchiato"
+name = "Catppuccin Macchiato"
+summary = "Soothing pastels, in four flavours"
+scheme = "dark"
+family = "catppuccin"
+order = 72
+
+[sky]
+stops = [{ color = "#181926", at = 0.0 }, { color = "#24273A", at = 0.25 }, { color = "#24273A", at = 1.0 }]
+surface = "#363A4F"
+edge = "#494D64"
+track = "#494D64"
+
+[hues]
+accent = "#C6A0F6"
+highlight = "#B7BDF8"
+alert = "#ED8796"
+warm = "#F5A97F"
+done = "#A6DA95"
+ink = "#24273A"
+series = ["#C6A0F6", "#8AADF4", "#8BD5CA", "#F5A97F", "#F5BDE6", "#EED49F", "#A6DA95", "#91D7E3"]
+
+[syntax]
+plain = "#CAD3F5"
+keyword = "#C6A0F6"
+string = "#A6DA95"
+number = "#F5A97F"
+comment = "#939AB7"
+type = "#EED49F"
+function = "#8AADF4"
+key = "#B7BDF8"
+added = "#A6DA95"
+removed = "#ED8796"
+
+[scene]
+caption = "Pastel hills"
+sky = ["#181926", "#24273A", "#1E2030"]
+
+[[scene.layer]]
+kind = "sun"
+x = 0.64
+y = 0.17
+size = 0.022
+disc = "#F4DBD6"
+glow = "#B7BDF84D"
+
+[[scene.layer]]
+kind = "stars"
+count = 60
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.62
+rise = 0.1
+waves = 5.0
+phase = 1.4
+top = "#61668A"
+bottom = "#4C506E"
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.75
+rise = 0.1
+waves = 4.0
+phase = 3.0
+top = "#706092"
+bottom = "#584E76"
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.88
+rise = 0.08
+waves = 3.0
+phase = 4.9
+top = "#907594"
+bottom = "#705F7A"

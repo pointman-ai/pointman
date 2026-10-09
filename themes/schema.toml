@@ -22,6 +22,7 @@ keys.scheme = { type = "enum", required = true, values = ["light", "dark"], doc 
 keys.family = { type = "string", default = "", doc = "Themes with the same family show as one row with a picker" }
 keys.unlock = { type = "unlock", default = "", doc = "What earns it: days_in_a_row:N, days_on_board:N or decisions_answered:N" }
 keys.order = { type = "int", default = 100, doc = "Where it sits in the picker, lowest first" }
+keys.font = { type = "enum", default = "default", values = ["default", "monospaced", "rounded", "serif"], doc = "The type everything's set in (Hackerman's is monospaced)" }
 
 [sky]
 required = true

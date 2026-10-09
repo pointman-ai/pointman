@@ -1,18 +1,10 @@
 import SwiftUI
 
 // The apps' themes, "looks" in the code (James, thread 649 [1987], [1988]; designed in Open Design,
-// [1971]-[1983], then through the board's Open Design integration):
-//
-//   Dawn    by day: Oura in daylight. Sand and cream under a soft sunrise (lilac, peach, gold).
-//   Pulse   by night: a calm night sky, ink blue to near black, with glass on it.
-//   Dusk    earned with 7 days in a row on the board: the hour after sunset, plum and rose to indigo;
-//           a rose accent.
-//   Aurora  earned with 30 days on the board: northern lights over a dark sky; a teal accent.
-//   Loft    earned with 50 decisions answered: a lamp-lit studio, walnut and amber; a brass accent.
-//   Hackerman  green code on a black screen, the Matrix's: monospaced type, the code falling behind
-//              Today (James, thread 649 [2168]).
-//   Catppuccin the soothing pastel palette (James, [2171]), in its four flavours: Latte is light,
-//              Frappé, Macchiato and Mocha dark (Catppuccin, below).
+// [1971]-[1983], then through the board's Open Design integration). Each is one file since MB-380
+// (thread 5827 [6198]; docs/dev/themes.md, Themes.swift): the built-ins in the repo's themes/ folder,
+// which the apps bundle (Dawn by day, Pulse by night; Dusk, Aurora and Loft that you unlock; Hackerman;
+// Catppuccin's four flavours), and yours from core.
 //
 // Automatic follows the system's light and dark (which can switch at sunset), with a day theme (any
 // light one) and a night theme (any dark one) picked in Settings › Theme (James, 649 [2234]); or
@@ -21,98 +13,54 @@ import SwiftUI
 // warm an orange, done a green, in the theme's shade. Dawn and Pulse's accent is Ink, no colour ([2305]).
 // What earns a theme is counted by core (GET /v1/me/progress); once earned, it stays. Shared with the Mac.
 
-enum Look: String, CaseIterable, Identifiable {
-    case automatic, dawn, pulse, dusk, aurora, loft, hackerman, catppuccin
+/// What Settings › Theme has picked: Automatic, or one theme for good, by its id.
+struct Look: Hashable, Identifiable, RawRepresentable {
+    let rawValue: String
+
+    init(rawValue: String) { self.rawValue = rawValue }
+    init(_ id: String) { rawValue = id }
 
     static let key = "look"
+    static let automatic = Look("automatic")
     var id: String { rawValue }
 
-    var name: String {
-        switch self {
-        case .automatic: "Automatic"
-        case .dawn: "Dawn"
-        case .pulse: "Pulse"
-        case .dusk: "Dusk"
-        case .aurora: "Aurora"
-        case .loft: "Loft"
-        case .hackerman: "Hackerman"
-        case .catppuccin: "Catppuccin"
+    /// The theme showing in a colour scheme: Automatic's day theme in light and night theme in dark, or the
+    /// one picked (Automatic's, if it's gone: one of yours deleted on another device).
+    func resolved(_ scheme: ColorScheme) -> Theme {
+        if self != .automatic, let theme = ThemeRegistry.shared.theme(rawValue) { return theme }
+        return ActiveLook.shared.shown(scheme)
+    }
+
+    /// Settings' line for it.
+    var name: String { self == .automatic ? "Automatic" : ThemeRegistry.shared.theme(rawValue)?.name ?? rawValue }
+
+    /// The settings that kept a theme before theme files (MB-380), moved once: Catppuccin was a theme with
+    /// a flavour of its own (`look` "catppuccin", `catppuccin` "latte"), "catppuccin.latte" by day or
+    /// night, and one Background switch for its four flavours.
+    static func migrate(_ defaults: UserDefaults) {
+        let flavour = defaults.string(forKey: "catppuccin") ?? "mocha"
+        if defaults.string(forKey: key) == "catppuccin" { defaults.set("catppuccin-\(flavour)", forKey: key) }
+        for k in [LookDefaults.dayKey, LookDefaults.nightKey] {
+            if let v = defaults.string(forKey: k), v.hasPrefix("catppuccin.") { defaults.set(v.replacingOccurrences(of: ".", with: "-"), forKey: k) }
         }
-    }
-
-    var summary: String {
-        switch self {
-        case .automatic: "A day theme and a night theme, with your light and dark setting"
-        case .dawn: "Sand and cream under a soft sunrise"
-        case .pulse: "A calm night sky"
-        case .dusk: "The hour after sunset"
-        case .aurora: "Northern lights over a dark sky"
-        case .loft: "A lamp-lit studio at night"
-        case .hackerman: "Green code on a black screen"
-        case .catppuccin: "Soothing pastels, in four flavours"
+        if let on = defaults.object(forKey: "backgroundOn.catppuccin") as? Bool {
+            for f in ["latte", "frappe", "macchiato", "mocha"] where defaults.object(forKey: "backgroundOn.catppuccin-\(f)") == nil {
+                defaults.set(on, forKey: "backgroundOn.catppuccin-\(f)")
+            }
+            defaults.removeObject(forKey: "backgroundOn.catppuccin")
         }
+        defaults.removeObject(forKey: "catppuccin")
+        defaults.removeObject(forKey: "backgroundMigrated")
     }
+}
 
-    /// The colour scheme it asks for: nil follows the system's.
-    var scheme: ColorScheme? {
-        switch self {
-        case .automatic, .catppuccin: nil        // Catppuccin: its flavour's (LookPick)
-        case .dawn: .light
-        case .pulse, .dusk, .aurora, .loft, .hackerman: .dark
-        }
-    }
-
-    /// Its colours (Catppuccin's are its flavour's). Automatic's are its day theme's and night theme's.
-    var hues: Hues {
-        let c = Sky.hex
-        switch self {
-        case .automatic, .dawn, .pulse:
-            return .board
-        // Dusk, Aurora and Loft each take a hue from their sky (James, 649 [2311]): Dusk's rose, Aurora's
-        // teal, Loft's brass lamp; their violets as designed pick things out
-        case .dusk:
-            return Hues(accent: c(0xFF94C9), highlight: c(0xB7A1FF), alert: c(0xFF4F4F), warm: c(0xFFA06E),
-                        done: c(0x7FD8A4), ink: c(0x0B0A1C),
-                        series: [c(0xFF94C9), c(0xB7A1FF), c(0xFFA06E), c(0x7FB6FF), c(0xF4D58A), c(0x7FD8A4)])
-        case .aurora:
-            return Hues(accent: c(0x38C8E0), highlight: c(0xA69CFF), alert: c(0xFF6B6B), warm: c(0xFFB46B),
-                        done: c(0x6EE07A), ink: c(0x030608),
-                        series: [c(0x38C8E0), c(0x6EE07A), c(0xA69CFF), c(0xFF9FC5), c(0xF4D58A), c(0x4FE0A8)])
-        case .loft:
-            return Hues(accent: c(0xE3B86A), highlight: c(0xC3AAFF), alert: c(0xFF4F4F), warm: c(0xFF7A45),
-                        done: c(0x9CD48A), ink: c(0x140E0A),
-                        series: [c(0xE3B86A), c(0xC3AAFF), c(0xE07A5F), c(0x8FC1A9), c(0x7FA6D9), c(0xF3EADB)])
-        case .hackerman:                          // a terminal's: phosphor green, amber, red, and cyan for done
-            return Hues(accent: c(0x00FF41), highlight: c(0x00FF41), alert: c(0xFF3B3B), warm: c(0xFFB000),
-                        done: c(0x2EE6D6), ink: .black,
-                        series: [c(0x00FF41), c(0x00B32C), c(0x9DFFB5), c(0x2EE6D6), c(0xFFB000), c(0x007A1F)])
-        case .catppuccin:
-            return Catppuccin.mocha.hues
-        }
-    }
-
-    /// What earns a theme you unlock: a count core keeps, how many, and the words for it.
-    var goal: (count: KeyPath<ThemeProgress, Int>, of: Int, words: String)? {
-        switch self {
-        case .dusk: (\.daysInARow, 7, "days in a row")
-        case .aurora: (\.daysOnBoard, 30, "days on the board")
-        case .loft: (\.decisionsAnswered, 50, "decisions answered")
-        default: nil
-        }
-    }
-
-    /// Whether you can pick it: the free ones always, the others once earned (and from then on), or
-    /// all of them when an owner has unlocked them for you (`unlock_all`, for testing).
-    func open(_ progress: ThemeProgress?, earned: Set<String>) -> Bool {
-        guard goal != nil else { return true }
-        return earned.contains(rawValue) || reached(progress) || progress?.unlockAll == true
-    }
-
-    /// Whether you've earned it: its count reached its goal.
-    func reached(_ progress: ThemeProgress?) -> Bool {
-        guard let goal, let progress else { return false }
-        return progress[keyPath: goal.count] >= goal.of
-    }
+/// Automatic's day and night themes, by id.
+enum LookDefaults {
+    static let dayKey = "lookDay"
+    static let nightKey = "lookNight"
+    /// until you pick others
+    static let day = "dawn"
+    static let night = "pulse"
 }
 
 /// What core counts toward the themes you unlock (GET /v1/me/progress).
@@ -143,10 +91,8 @@ extension BoardV1 {
 }
 
 extension EnvironmentValues {
-    /// The theme picked in Settings (`.lookScheme()` sets it for a window).
+    /// The theme picked in Settings (`.lookScheme()` sets it for a window), or the one a render draws.
     @Entry var look: Look = .automatic
-    /// Catppuccin's flavour, when that's the theme.
-    @Entry var flavour: Catppuccin = .mocha
 }
 
 /// A theme's sky and surfaces.
@@ -169,66 +115,16 @@ struct Sky {
 
     /// The sky for a theme, in the colour scheme in use (Automatic: its day theme's in light, its
     /// night theme's in dark).
-    static func of(_ scheme: ColorScheme, look: Look = .automatic, flavour: Catppuccin = .mocha) -> Sky {
-        switch look {
-        case .automatic: ActiveLook.shared.shown(scheme).sky
-        case .dawn: dawn
-        case .pulse: pulse
-        case .dusk: dusk
-        case .aurora: aurora
-        case .loft: loft
-        case .hackerman: hackerman
-        case .catppuccin: flavour.sky
-        }
+    static func of(_ scheme: ColorScheme, look: Look = .automatic) -> Sky { look.resolved(scheme).sky }
+
+    static func hex(_ v: UInt32) -> Color {
+        Color(red: Double(v >> 16 & 0xFF) / 255, green: Double(v >> 8 & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
     }
-
-    // Hackerman: a CRT's black with a breath of green, and green glass on it
-    static let hackerman = Sky(
-        stops: [.init(color: hex(0x021A0B), location: 0), .init(color: hex(0x010C05), location: 0.3),
-                .init(color: hex(0x000000), location: 1)],
-        surface: hex(0x00FF41).opacity(0.05), edge: hex(0x00FF41).opacity(0.2), track: hex(0x00FF41).opacity(0.12),
-        glows: [.init(color: hex(0x00FF41).opacity(0.08), at: UnitPoint(x: 0.5, y: 0))])
-
-    static let pulse = Sky(
-        stops: [.init(color: rgb(19, 34, 63), location: 0), .init(color: rgb(8, 15, 31), location: 0.45),
-                .init(color: rgb(3, 4, 8), location: 1)],
-        surface: .white.opacity(0.055), edge: .white.opacity(0.09), track: .white.opacity(0.1))
-
-    static let dawn = Sky(
-        stops: [.init(color: rgb(228, 221, 243), location: 0), .init(color: rgb(255, 221, 202), location: 0.16),
-                .init(color: rgb(253, 236, 209), location: 0.3), .init(color: rgb(250, 245, 236), location: 0.48)],
-        surface: rgb(254, 253, 249).opacity(0.85), edge: rgb(89, 61, 38).opacity(0.12), track: rgb(89, 61, 38).opacity(0.1))
-
-    // Dusk, Aurora and Loft as designed in Open Design (thread 649 [2031], the "three themes you unlock" card)
-    static let dusk = Sky(
-        stops: [.init(color: hex(0x6B3A5B), location: 0), .init(color: hex(0x47284F), location: 0.22),
-                .init(color: hex(0x211A45), location: 0.5), .init(color: hex(0x0B0A1C), location: 1)],
-        surface: hex(0xFFE3EE).opacity(0.07), edge: hex(0xFFD3E4).opacity(0.12), track: .white.opacity(0.1))
-
-    static let aurora = Sky(
-        stops: [.init(color: hex(0x0C3433), location: 0), .init(color: hex(0x08232A), location: 0.2),
-                .init(color: hex(0x05121A), location: 0.42), .init(color: hex(0x030608), location: 1)],
-        surface: hex(0xE3FFF6).opacity(0.055), edge: hex(0xD2FFF1).opacity(0.1), track: .white.opacity(0.1),
-        glows: [.init(color: hex(0x4FE0A8).opacity(0.16), at: UnitPoint(x: 0.15, y: 0.02)),
-                .init(color: hex(0x3CC8D0).opacity(0.12), at: UnitPoint(x: 0.9, y: 0.08))])
-
-    // Loft's design puts every card on paper (#F3EADB) with dark ink; until cards can switch their
-    // text to ink, they're warm glass of that paper on the walnut sky
-    static let loft = Sky(
-        stops: [.init(color: hex(0x6A4220), location: 0), .init(color: hex(0x432A1A), location: 0.22),
-                .init(color: hex(0x2A1B12), location: 0.5), .init(color: hex(0x140E0A), location: 1)],
-        surface: hex(0xF3EADB).opacity(0.09), edge: hex(0xFFE9CC).opacity(0.14), track: hex(0xFFE9CC).opacity(0.12))
-
-    private static func rgb(_ r: Double, _ g: Double, _ b: Double) -> Color {
-        Color(red: r / 255, green: g / 255, blue: b / 255)
-    }
-
-    static func hex(_ v: UInt32) -> Color { rgb(Double(v >> 16 & 0xFF), Double(v >> 8 & 0xFF), Double(v & 0xFF)) }
 }
 
 extension EnvironmentValues {
-    /// The theme's sky here: its theme, its flavour (Catppuccin's) and the colour scheme.
-    var sky: Sky { Sky.of(colorScheme, look: look, flavour: flavour) }
+    /// The theme's sky here: its theme and the colour scheme.
+    var sky: Sky { Sky.of(colorScheme, look: look) }
 }
 
 /// The theme's surface (a card on the sky), as a fill: `.background(LookSurface(), in: shape)`.
@@ -262,10 +158,9 @@ struct LookTrack: ShapeStyle {
 struct SkyBackground: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.look) private var look
-    @Environment(\.flavour) private var flavour
 
     var body: some View {
-        let sky = Sky.of(scheme, look: look, flavour: flavour)
+        let sky = Sky.of(scheme, look: look)
         LinearGradient(stops: sky.stops, startPoint: .top, endPoint: .bottom)
             .overlay {
                 GeometryReader { size in
@@ -302,36 +197,34 @@ private struct LookSky: ViewModifier {
 private struct LookRow: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.look) private var look
-    @Environment(\.flavour) private var flavour
 
     func body(content: Content) -> some View {
-        content.listRowBackground(Sky.of(scheme, look: look, flavour: flavour).surface)
+        content.listRowBackground(Sky.of(scheme, look: look).surface)
     }
 }
 
 private struct LookScheme: ViewModifier {
     @AppStorage(Look.key) private var look = Look.automatic
-    @AppStorage(Catppuccin.key) private var flavour = Catppuccin.mocha
-    @AppStorage(LookPick.dayKey) private var day = LookPick.day
-    @AppStorage(LookPick.nightKey) private var night = LookPick.night
+    @AppStorage(LookDefaults.dayKey) private var day = LookDefaults.day
+    @AppStorage(LookDefaults.nightKey) private var night = LookDefaults.night
     @Environment(\.colorScheme) private var scheme
 
     /// Automatic asks for no colour scheme, so `scheme` is the system's, and picks its day or night theme by it.
     func body(content: Content) -> some View {
-        let shown = look == .automatic ? (scheme == .dark ? night : day) : LookPick(look, flavour)
-        content.lookPalette(shown).preferredColorScheme(look == .automatic ? nil : shown.scheme)
+        let shown = look.resolved(scheme)
+        content.lookPalette(shown, as: look).preferredColorScheme(look == .automatic ? nil : shown.scheme)
     }
 }
 
 extension View {
     /// One theme's palette and sky, for what's inside: its accent as the tint (and as `Color.accentColor`,
-    /// so nothing shows the app's own), its look and flavour for the sky, and Hackerman's type.
-    /// `.lookScheme()` uses it with the theme picked in Settings; renders use it with each theme.
-    func lookPalette(_ pick: LookPick) -> some View {
-        let hues = pick.hues
-        return tint(hues.accent).accentColor(hues.accent)
-            .fontDesign(pick.look == .hackerman ? .monospaced : nil)   // a terminal's type, everywhere
-            .environment(\.look, pick.look).environment(\.flavour, pick.flavour)
+    /// so nothing shows the app's own), its sky, and its type (Hackerman's monospaced). `.lookScheme()` uses
+    /// it with the theme picked in Settings (`as`: Automatic, which switches with the colour scheme);
+    /// renders use it with each theme.
+    func lookPalette(_ theme: Theme, as look: Look? = nil) -> some View {
+        tint(theme.hues.accent).accentColor(theme.hues.accent)
+            .fontDesign(theme.font)
+            .environment(\.look, look ?? Look(theme.id))
     }
 }
 
@@ -359,13 +252,6 @@ struct Hues {
     /// a chart's series, in order (valence aside: done for positive, alert for negative)
     var series: [Color]
 
-    /// The board's own, for Dawn and Pulse: Ink, no colour (James, 649 [2305], from the options in [2303]),
-    /// so only red, orange and green stand out; and the system's colours.
-    static let board = Hues(accent: inkAccent, highlight: inkAccent, ink: .adaptive(light: .white, dark: Sky.hex(0x1C1C1E)),
-                            series: [inkAccent, .teal, .orange, .pink, .blue, .yellow, .mint, .brown])
-    /// Ink: near black by day, near white by night (Assets' AccentColor too, for what the system draws).
-    static let inkAccent = Color.adaptive(light: Sky.hex(0x1C1C1E), dark: Sky.hex(0xF2F2F7))
-
     /// One set in light and another in dark (Automatic's day and night themes).
     static func adaptive(light: Hues, dark: Hues) -> Hues {
         let a = Color.adaptive
@@ -378,197 +264,74 @@ struct Hues {
     }
 }
 
-/// A theme as it's drawn: a look that isn't Automatic, and the flavour when it's Catppuccin.
-/// Automatic switches between two of them: a light one by day and a dark one by night.
-struct LookPick: Hashable, Identifiable, RawRepresentable {
-    let look: Look
-    let flavour: Catppuccin
-
-    init(_ look: Look, _ flavour: Catppuccin = .mocha) {
-        self.look = look == .automatic ? .pulse : look
-        self.flavour = flavour
-    }
-
-    /// "dawn", or "catppuccin.latte"
-    var rawValue: String { look == .catppuccin ? "catppuccin.\(flavour.rawValue)" : look.rawValue }
-    var id: String { rawValue }
-
-    init?(rawValue: String) {
-        let parts = rawValue.split(separator: ".").map(String.init)
-        guard let first = parts.first, let look = Look(rawValue: first), look != .automatic else { return nil }
-        if look == .catppuccin {
-            guard parts.count == 2, let flavour = Catppuccin(rawValue: parts[1]) else { return nil }
-            self.init(look, flavour)
-        } else {
-            self.init(look)
-        }
-    }
-
-    var name: String { look == .catppuccin ? "Catppuccin \(flavour.name)" : look.name }
-    var scheme: ColorScheme { look == .catppuccin ? flavour.scheme : look.scheme ?? .dark }
-    var sky: Sky { Sky.of(scheme, look: look, flavour: flavour) }
-    var hues: Hues { look == .catppuccin ? flavour.hues : look.hues }
-    /// How it colours code (MB-208): Dawn and Pulse take GitHub's, Catppuccin its own; the others are
-    /// drawn from their own hues.
-    var syntax: SyntaxPalette {
-        let c = Sky.hex
-        switch look {
-        case .automatic, .dawn: return .githubLight
-        case .pulse: return .githubDark
-        case .catppuccin: return .catppuccin(flavour)
-        case .dusk:
-            return SyntaxPalette(plain: c(0xEDE7F6), keyword: c(0xFF94C9), string: c(0x7FD8A4), number: c(0xFFA06E),
-                                 comment: c(0x9189B0), type: c(0xF4D58A), function: c(0xB7A1FF), key: c(0x7FB6FF),
-                                 added: c(0x7FD8A4), removed: c(0xFF6F8E))
-        case .aurora:
-            return SyntaxPalette(plain: c(0xE4EEF2), keyword: c(0x38C8E0), string: c(0x6EE07A), number: c(0xFFB46B),
-                                 comment: c(0x7F909E), type: c(0xF4D58A), function: c(0xA69CFF), key: c(0xFF9FC5),
-                                 added: c(0x6EE07A), removed: c(0xFF6B6B))
-        case .loft:
-            return SyntaxPalette(plain: c(0xF3EADB), keyword: c(0xE3B86A), string: c(0x9CD48A), number: c(0xFF9A6B),
-                                 comment: c(0x958676), type: c(0xC3AAFF), function: c(0x8FC1A9), key: c(0x7FA6D9),
-                                 added: c(0x9CD48A), removed: c(0xFF6F5E))
-        case .hackerman:                          // all terminal: greens, with amber strings and cyan numbers
-            return SyntaxPalette(plain: c(0x00FF41), keyword: c(0x9DFFB5), string: c(0xFFB000), number: c(0x2EE6D6),
-                                 comment: c(0x00A82B), type: c(0x7DFF9C), function: c(0xC8FFD4), key: c(0x2EE6D6),
-                                 added: c(0x00FF41), removed: c(0xFF3B3B))
-        }
-    }
-
-    static let dayKey = "lookDay"
-    static let nightKey = "lookNight"
-    /// Automatic's until you pick others.
-    static let day = LookPick(.dawn)
-    static let night = LookPick(.pulse)
-
-    /// What Automatic can show by day: the light themes.
-    static let days = [LookPick(.dawn), LookPick(.catppuccin, .latte)]
-    /// And by night: the dark ones.
-    static let nights = [LookPick(.pulse), LookPick(.dusk), LookPick(.aurora), LookPick(.loft), LookPick(.hackerman),
-                         LookPick(.catppuccin, .frappe), LookPick(.catppuccin, .macchiato), LookPick(.catppuccin, .mocha)]
-}
-
 /// The theme in use, for what can't read it from the environment: Tokens.swift's `Tone` is a plain
 /// `Color` in some 80 places, so it reads its colours here, and views that use it update when the theme
-/// does (it's observed). Kept from the settings `.lookScheme()` reads (Settings › Theme, or `-look` at launch).
+/// does (it's observed). Kept from the settings `.lookScheme()` reads (Settings › Theme, or `-look` at
+/// launch) and the themes there are (ThemeRegistry).
 @Observable final class ActiveLook {
     static let shared = ActiveLook()
 
     private(set) var look = Look.automatic
-    private(set) var flavour = Catppuccin.mocha
-    private(set) var day = LookPick.day
-    private(set) var night = LookPick.night
+    private(set) var day: Theme
+    private(set) var night: Theme
     /// its colours: for Automatic, the day theme's in light and the night theme's in dark
-    private(set) var hues = Hues.board
+    private(set) var hues: Hues
     /// and how it colours code, the same way (MB-208)
-    private(set) var syntax = SyntaxPalette.adaptive(light: .githubLight, dark: .githubDark)
+    private(set) var syntax: SyntaxPalette
+    /// and its terminals' (nil: today's dark terminal); Automatic's night theme's, as terminals are dark
+    private(set) var terminal: TerminalPalette?
+    /// one more each time it changes, for what draws outside SwiftUI (terminals) to follow
+    private(set) var revision = 0
 
     @ObservationIgnored private var watching: NSObjectProtocol?
-    @ObservationIgnored private var loaded = false
+    @ObservationIgnored private var ids: [String] = []
 
     private init() {
-        reload()
+        // the Mac's tests run in the app's own settings: they test the move on settings of their own
+        if NSClassFromString("XCTestCase") == nil { Look.migrate(.standard) }
+        let themes = ThemeRegistry.shared
+        // the built-ins always have Dawn and Pulse (the tests check)
+        let dawn = themes.theme(LookDefaults.day)!
+        day = dawn
+        night = themes.theme(LookDefaults.night)!
+        hues = dawn.hues
+        syntax = dawn.syntax
+        reload(force: true)
         watching = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil,
                                                           queue: nil) { [weak self] _ in
             if Thread.isMainThread { self?.reload() } else { DispatchQueue.main.async { self?.reload() } }
         }
     }
 
-    /// Reads the settings again (they changed, or a test set them).
-    func reload() {
+    /// Reads the settings again (they changed, or a test set them), or the themes (yours arrived: `force`).
+    func reload(force: Bool = false) {
         let defaults = UserDefaults.standard
-        let look = defaults.string(forKey: Look.key).flatMap(Look.init) ?? .automatic
-        let flavour = defaults.string(forKey: Catppuccin.key).flatMap(Catppuccin.init) ?? .mocha
-        let day = defaults.string(forKey: LookPick.dayKey).flatMap(LookPick.init) ?? .day
-        let night = defaults.string(forKey: LookPick.nightKey).flatMap(LookPick.init) ?? .night
-        guard look != self.look || flavour != self.flavour || day != self.day || night != self.night || !loaded else { return }
-        loaded = true
+        let themes = ThemeRegistry.shared
+        let look = defaults.string(forKey: Look.key).map { Look($0) } ?? .automatic
+        let dayID = defaults.string(forKey: LookDefaults.dayKey) ?? LookDefaults.day
+        let nightID = defaults.string(forKey: LookDefaults.nightKey) ?? LookDefaults.night
+        let ids = [look.rawValue, dayID, nightID]
+        guard force || ids != self.ids else { return }
+        self.ids = ids
         self.look = look
-        self.flavour = flavour
-        self.day = day
-        self.night = night
-        hues = look == .automatic ? .adaptive(light: day.hues, dark: night.hues) : LookPick(look, flavour).hues
-        syntax = look == .automatic ? .adaptive(light: day.syntax, dark: night.syntax) : LookPick(look, flavour).syntax
+        revision += 1
+        day = themes.theme(dayID) ?? themes.theme(LookDefaults.day)!
+        night = themes.theme(nightID) ?? themes.theme(LookDefaults.night)!
+        if look != .automatic, let one = themes.theme(look.rawValue) {
+            hues = one.hues
+            syntax = one.syntax
+            terminal = one.terminal
+        } else {
+            hues = .adaptive(light: day.hues, dark: night.hues)
+            syntax = .adaptive(light: day.syntax, dark: night.syntax)
+            terminal = night.terminal
+        }
     }
 
     /// The theme showing in a colour scheme.
-    func shown(_ scheme: ColorScheme) -> LookPick {
-        look == .automatic ? (scheme == .dark ? night : day) : LookPick(look, flavour)
-    }
-}
-
-/// Catppuccin's flavours (catppuccin.com/palette): Latte is light; Frappé, Macchiato and Mocha get
-/// darker in that order. A family in Settings › Theme; Automatic can take Latte by day and any of the
-/// others by night.
-enum Catppuccin: String, CaseIterable, Identifiable {
-    case latte, frappe, macchiato, mocha
-
-    static let key = "catppuccin"
-    var id: String { rawValue }
-
-    var name: String {
-        switch self {
-        case .latte: "Latte"
-        case .frappe: "Frappé"
-        case .macchiato: "Macchiato"
-        case .mocha: "Mocha"
-        }
-    }
-
-    var scheme: ColorScheme { self == .latte ? .light : .dark }
-
-    /// The flavour's colours, by Catppuccin's names.
-    struct Palette {
-        let crust, mantle, base, surface0, surface1, text, mauve, lavender, pink, peach, rosewater: Color
-        let red, green, yellow, teal, blue, sky: Color
-        /// overlay 2: comments in code
-        var overlay: Color = .gray
-    }
-
-    var palette: Palette {
-        let c = Sky.hex
-        switch self {
-        case .latte:
-            return Palette(crust: c(0xDCE0E8), mantle: c(0xE6E9EF), base: c(0xEFF1F5), surface0: c(0xCCD0DA), surface1: c(0xBCC0CC),
-                           text: c(0x4C4F69), mauve: c(0x8839EF), lavender: c(0x7287FD), pink: c(0xEA76CB), peach: c(0xFE640B),
-                           rosewater: c(0xDC8A78), red: c(0xD20F39), green: c(0x40A02B), yellow: c(0xDF8E1D), teal: c(0x179299),
-                           blue: c(0x1E66F5), sky: c(0x04A5E5), overlay: c(0x7C7F93))
-        case .frappe:
-            return Palette(crust: c(0x232634), mantle: c(0x292C3C), base: c(0x303446), surface0: c(0x414559), surface1: c(0x51576D),
-                           text: c(0xC6D0F5), mauve: c(0xCA9EE6), lavender: c(0xBABBF1), pink: c(0xF4B8E4), peach: c(0xEF9F76),
-                           rosewater: c(0xF2D5CF), red: c(0xE78284), green: c(0xA6D189), yellow: c(0xE5C890), teal: c(0x81C8BE),
-                           blue: c(0x8CAAEE), sky: c(0x99D1DB), overlay: c(0x949CBB))
-        case .macchiato:
-            return Palette(crust: c(0x181926), mantle: c(0x1E2030), base: c(0x24273A), surface0: c(0x363A4F), surface1: c(0x494D64),
-                           text: c(0xCAD3F5), mauve: c(0xC6A0F6), lavender: c(0xB7BDF8), pink: c(0xF5BDE6), peach: c(0xF5A97F),
-                           rosewater: c(0xF4DBD6), red: c(0xED8796), green: c(0xA6DA95), yellow: c(0xEED49F), teal: c(0x8BD5CA),
-                           blue: c(0x8AADF4), sky: c(0x91D7E3), overlay: c(0x939AB7))
-        case .mocha:
-            return Palette(crust: c(0x11111B), mantle: c(0x181825), base: c(0x1E1E2E), surface0: c(0x313244), surface1: c(0x45475A),
-                           text: c(0xCDD6F4), mauve: c(0xCBA6F7), lavender: c(0xB4BEFE), pink: c(0xF5C2E7), peach: c(0xFAB387),
-                           rosewater: c(0xF5E0DC), red: c(0xF38BA8), green: c(0xA6E3A1), yellow: c(0xF9E2AF), teal: c(0x94E2D5),
-                           blue: c(0x89B4FA), sky: c(0x89DCEB), overlay: c(0x9399B2))
-        }
-    }
-
-    /// Flat, as Catppuccin is: the crust at the very top easing into the base; cards on the mantle
-    /// (Latte) or surface0.
-    var sky: Sky {
-        let p = palette
-        let light = self == .latte
-        return Sky(stops: [.init(color: p.crust, location: 0), .init(color: p.base, location: 0.25), .init(color: p.base, location: 1)],
-                   surface: light ? p.mantle : p.surface0, edge: light ? p.surface0 : p.surface1, track: light ? p.surface0 : p.surface1)
-    }
-
-    /// Its mauve, the accent.
-    var accent: Color { palette.mauve }
-
-    /// Catppuccin's own roles: mauve accent, lavender highlight, red, peach and green; text on them in base
-    /// (white on the red, as in every theme).
-    var hues: Hues {
-        let p = palette
-        return Hues(accent: p.mauve, highlight: p.lavender, alert: p.red, warm: p.peach, done: p.green, ink: p.base,
-                    series: [p.mauve, p.blue, p.teal, p.peach, p.pink, p.yellow, p.green, p.sky])
+    func shown(_ scheme: ColorScheme) -> Theme {
+        if look != .automatic, let one = ThemeRegistry.shared.theme(look.rawValue) { return one }
+        return scheme == .dark ? night : day
     }
 }
 
@@ -583,39 +346,132 @@ extension Color {
     }
 }
 
-/// Settings › Theme, under Catppuccin when it's picked: which flavour.
-struct FlavourPicker: View {
-    @AppStorage(Catppuccin.key) private var flavour = Catppuccin.mocha
+/// A row of Settings › Theme.
+enum ThemeEntry: Identifiable {
+    case automatic
+    case theme(Theme)
+    /// themes of one family (Catppuccin's four flavours): one row, with a picker under it while it's picked
+    case family(ThemeFamily)
+    /// one of yours that doesn't load, with what's wrong
+    case trouble(ThemeTrouble)
 
-    var body: some View {
-        Picker("Flavour", selection: $flavour) {
-            ForEach(Catppuccin.allCases) { Text($0.name).tag($0) }
+    var id: String {
+        switch self {
+        case .automatic: "automatic"
+        case .theme(let t): t.id
+        case .family(let f): "family:\(f.id)"
+        case .trouble(let t): "trouble:\(t.id)"
         }
-        .accessibilityIdentifier("flavour-picker")
+    }
+
+    /// Automatic, the built-ins, then yours (each by order and name, a family where its first one is),
+    /// then yours that don't load.
+    static func list(_ registry: ThemeRegistry) -> [ThemeEntry] {
+        var out: [ThemeEntry] = [.automatic]
+        var families: Set<String> = []
+        for group in [registry.builtIns, registry.yours] {
+            for theme in group {
+                guard !theme.family.isEmpty else { out.append(.theme(theme)); continue }
+                guard families.insert(theme.family).inserted else { continue }
+                out.append(.family(ThemeFamily(id: theme.family, members: group.filter { $0.family == theme.family })))
+            }
+        }
+        return out + registry.troubles.map { .trouble($0) }
+    }
+
+    /// Whether it's the one picked.
+    func holds(_ look: Look) -> Bool {
+        switch self {
+        case .automatic: look == .automatic
+        case .theme(let t): look.rawValue == t.id
+        case .family(let f): f.members.contains { $0.id == look.rawValue }
+        case .trouble: false
+        }
+    }
+
+    /// Whether you can pick it (a family: any of it).
+    func open(_ progress: ThemeProgress?, earned: Set<String>) -> Bool {
+        switch self {
+        case .automatic: true
+        case .theme(let t): t.open(progress, earned: earned)
+        case .family(let f): f.members.contains { $0.open(progress, earned: earned) }
+        case .trouble: false
+        }
+    }
+
+    /// What picking it sets: a family's one already picked, else its first you can pick.
+    func pick(_ look: Look, _ progress: ThemeProgress?, earned: Set<String>) -> Look? {
+        switch self {
+        case .automatic: return .automatic
+        case .theme(let t): return Look(t.id)
+        case .family(let f):
+            if holds(look) { return look }
+            return f.members.first { $0.open(progress, earned: earned) }.map { Look($0.id) }
+        case .trouble: return nil
+        }
     }
 }
 
-/// Settings › Theme, under Automatic when it's picked: the theme by day and the theme by night (the
-/// ones you've opened).
-struct DayNightPicker: View {
-    let open: (Look) -> Bool
-    @AppStorage(LookPick.dayKey) private var day = LookPick.day
-    @AppStorage(LookPick.nightKey) private var night = LookPick.night
+/// Themes with the same `family`, shown as one.
+struct ThemeFamily: Equatable {
+    let id: String
+    let members: [Theme]
+
+    /// The words their names start with ("Catppuccin" for "Catppuccin Latte", "Catppuccin Mocha"…), else the
+    /// family's id.
+    var name: String { prefix.isEmpty ? id.prefix(1).uppercased() + id.dropFirst() : prefix.joined(separator: " ") }
+
+    /// A member's own name, in the picker: "Latte".
+    func short(_ theme: Theme) -> String {
+        prefix.isEmpty ? theme.name : theme.name.split(separator: " ").dropFirst(prefix.count).joined(separator: " ")
+    }
+
+    /// the words every member's name starts with, as long as each has more
+    private var prefix: [Substring] {
+        let names = members.map { $0.name.split(separator: " ") }
+        guard let first = names.first else { return [] }
+        var n = 0
+        while names.allSatisfy({ $0.count > n + 1 && $0[n] == first[n] }) { n += 1 }
+        return Array(first.prefix(n))
+    }
+}
+
+/// Settings › Theme, under a family when it's picked: which of it (Catppuccin's flavour).
+struct FamilyPicker: View {
+    let family: ThemeFamily
+    let open: (Theme) -> Bool
+    @AppStorage(Look.key) private var look = Look.automatic
 
     var body: some View {
+        Picker("Flavour", selection: $look) {
+            ForEach(family.members.filter { open($0) || Look($0.id) == look }) { Text(family.short($0)).tag(Look($0.id)) }
+        }
+        .accessibilityIdentifier("family-picker")
+    }
+}
+
+/// Settings › Theme, under Automatic when it's picked: the theme by day (a light one) and the theme by
+/// night (a dark one), of the ones you've opened.
+struct DayNightPicker: View {
+    let open: (Theme) -> Bool
+    @AppStorage(LookDefaults.dayKey) private var day = LookDefaults.day
+    @AppStorage(LookDefaults.nightKey) private var night = LookDefaults.night
+
+    var body: some View {
+        let all = ThemeRegistry.shared.all
         Picker("By day", selection: $day) {
-            ForEach(LookPick.days.filter { open($0.look) || $0 == day }) { Text($0.name).tag($0) }
+            ForEach(all.filter { $0.scheme == .light && (open($0) || $0.id == day) }) { Text($0.name).tag($0.id) }
         }
         .accessibilityIdentifier("day-picker")
         Picker("By night", selection: $night) {
-            ForEach(LookPick.nights.filter { open($0.look) || $0 == night }) { Text($0.name).tag($0) }
+            ForEach(all.filter { $0.scheme == .dark && (open($0) || $0.id == night) }) { Text($0.name).tag($0.id) }
         }
         .accessibilityIdentifier("night-picker")
     }
 }
 
 /// Settings › Theme: each theme with a swatch of its sky; the ones you unlock show what earns them
-/// and how far you are, and open once you're there.
+/// and how far you are, and open once you're there; yours that don't load say why.
 struct LookPicker: View {
     @Environment(AppModel.self) private var model
     @AppStorage(Look.key) private var look = Look.automatic
@@ -623,29 +479,34 @@ struct LookPicker: View {
     @State private var progress: ThemeProgress?
 
     var body: some View {
-        ForEach(Look.allCases) { theme in
-            let open = theme.open(progress, earned: ThemeProgress.earned(earnedList))
-            Button { if open { look = theme } } label: { ThemeRow(theme: theme, picked: look == theme, open: open, progress: progress) }
-                .buttonStyle(.plain)
-                .disabled(!open)
-                .accessibilityAddTraits(look == theme ? .isSelected : [])
-            if theme == .automatic && look == .automatic {
-                DayNightPicker { $0.open(progress, earned: ThemeProgress.earned(earnedList)) }
+        let earned = ThemeProgress.earned(earnedList)
+        ForEach(ThemeEntry.list(ThemeRegistry.shared)) { entry in
+            let open = entry.open(progress, earned: earned)
+            Button { if open, let pick = entry.pick(look, progress, earned: earned) { look = pick } } label: {
+                ThemeRow(entry: entry, picked: entry.holds(look), open: open, progress: progress)
             }
-            if theme == .catppuccin && look == .catppuccin { FlavourPicker() }
+            .buttonStyle(.plain)
+            .disabled(!open)
+            .accessibilityAddTraits(entry.holds(look) ? .isSelected : [])
+            if case .automatic = entry, look == .automatic {
+                DayNightPicker { $0.open(progress, earned: earned) }
+            }
+            if case .family(let family) = entry, entry.holds(look) {
+                FamilyPicker(family: family) { $0.open(progress, earned: earned) }
+            }
         }
         .task {
             guard let api = model.api, let got = try? await BoardV1(api).progress() else { return }
             progress = got
             var earned = ThemeProgress.earned(earnedList)
-            for theme in Look.allCases where theme.reached(got) { earned.insert(theme.rawValue) }
+            for theme in ThemeRegistry.shared.all where theme.reached(got) { earned.insert(theme.id) }
             let list = earned.sorted().joined(separator: ",")
             if list != earnedList { earnedList = list }
         }
     }
 }
 
-/// The iPhone's Settings row for the theme: its name, opening the five (so Settings stays short).
+/// The iPhone's Settings row for the theme: its name, opening the list (so Settings stays short).
 struct ThemeLink: View {
     @AppStorage(Look.key) private var look = Look.automatic
 
@@ -670,30 +531,33 @@ struct ThemeLink: View {
     }
 }
 
-/// One theme in Settings: its swatch, name and line, then a tick, or the ring of what earns it.
+/// One row in Settings › Theme: its swatch, name and line, then a tick, or the ring of what earns it.
 struct ThemeRow: View {
-    let theme: Look
+    let entry: ThemeEntry
     let picked: Bool
     let open: Bool
     let progress: ThemeProgress?
-    @AppStorage(LookPick.dayKey) private var day = LookPick.day
-    @AppStorage(LookPick.nightKey) private var night = LookPick.night
+    @AppStorage(LookDefaults.dayKey) private var day = LookDefaults.day
+    @AppStorage(LookDefaults.nightKey) private var night = LookDefaults.night
+    @AppStorage(Look.key) private var look = Look.automatic
 
     var body: some View {
         HStack(spacing: Space.m) {
             swatch
             VStack(alignment: .leading, spacing: 2) {
-                Text(theme.name).font(.body.weight(picked ? .semibold : .regular))
+                Text(title).font(.body.weight(picked ? .semibold : .regular))
                 Text(line).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: Space.s)
             if picked {
                 Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Tone.new)
-            } else if !open, let goal = theme.goal {
-                let have = progress?[keyPath: goal.count] ?? 0
+            } else if case .trouble = entry {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Tone.warm).accessibilityHidden(true)
+            } else if !open, let unlock = locked?.unlock {
+                let have = progress?[keyPath: unlock.count] ?? 0
                 ZStack {
                     Circle().stroke(.secondary.opacity(0.25), lineWidth: 3)
-                    Circle().trim(from: 0, to: min(1, Double(have) / Double(goal.of)))
+                    Circle().trim(from: 0, to: min(1, Double(have) / Double(unlock.of)))
                         .stroke(Tone.new, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90))
                     Image(systemName: "lock.fill").font(.system(size: 10)).foregroundStyle(.secondary)
                 }
@@ -706,32 +570,68 @@ struct ThemeRow: View {
         .opacity(open ? 1 : 0.75)
     }
 
-    /// What it is, or for one you unlock, how far you are: "5 of 7 days in a row".
-    private var line: String {
-        if theme == .automatic { return "\(day.name) by day, \(night.name) by night" }
-        guard !open, let goal = theme.goal else { return theme.summary }
-        let have = progress.map { "\(min($0[keyPath: goal.count], goal.of)) of \(goal.of)" } ?? "\(goal.of)"
-        return "\(have) \(goal.words) unlocks it"
+    private var title: String {
+        switch entry {
+        case .automatic: "Automatic"
+        case .theme(let t): t.name
+        case .family(let f): f.name
+        case .trouble(let t): t.id
+        }
     }
 
-    /// A rounded swatch of the theme's sky (Automatic: its day and night themes side by side).
+    /// the theme whose unlock shows (a family's first that has one)
+    private var locked: Theme? {
+        switch entry {
+        case .theme(let t): t
+        case .family(let f): f.members.first { $0.unlock != nil }
+        default: nil
+        }
+    }
+
+    /// What it is, or for one you unlock, how far you are: "5 of 7 days in a row"; for one of yours that
+    /// doesn't load, what's wrong.
+    private var line: String {
+        let themes = ThemeRegistry.shared
+        switch entry {
+        case .automatic:
+            return "\(themes.theme(day)?.name ?? day) by day, \(themes.theme(night)?.name ?? night) by night"
+        case .trouble(let t):
+            return t.problems.description
+        case .family(let f) where open:
+            return (f.members.first { $0.id == look.rawValue } ?? f.members[0]).summary
+        default:
+            guard !open, let theme = locked, let unlock = theme.unlock else {
+                if case .theme(let t) = entry { return t.summary }
+                return ""
+            }
+            let have = progress.map { "\(min($0[keyPath: unlock.count], unlock.of)) of \(unlock.of)" } ?? "\(unlock.of)"
+            return "\(have) \(unlock.words) unlocks it"
+        }
+    }
+
+    /// A rounded swatch of the theme's sky with its accent along the bottom (Automatic: its day and night
+    /// themes side by side; a family: each of it).
     @ViewBuilder private var swatch: some View {
         let shape = RoundedRectangle(cornerRadius: Radius.control)
+        let themes = ThemeRegistry.shared
         Group {
-            if theme == .automatic {
+            switch entry {
+            case .automatic:
                 HStack(spacing: 0) {
-                    LinearGradient(stops: day.sky.stops, startPoint: .top, endPoint: .bottom)
-                    LinearGradient(stops: night.sky.stops, startPoint: .top, endPoint: .bottom)
+                    if let d = themes.theme(day) { LinearGradient(stops: d.sky.stops, startPoint: .top, endPoint: .bottom) }
+                    if let n = themes.theme(night) { LinearGradient(stops: n.sky.stops, startPoint: .top, endPoint: .bottom) }
                 }
-            } else if theme == .catppuccin {           // its four flavours
+            case .theme(let t):
+                LinearGradient(stops: t.sky.stops, startPoint: .top, endPoint: .bottom)
+                    .overlay(alignment: .bottom) { t.hues.accent.frame(height: 6) }
+            case .family(let f):
                 HStack(spacing: 0) {
-                    ForEach([Catppuccin.latte, .frappe, .macchiato, .mocha]) { f in
-                        f.palette.base.overlay(alignment: .bottom) { f.palette.mauve.frame(height: 6) }
+                    ForEach(f.members) { t in
+                        (t.sky.stops.last?.color ?? .clear).overlay(alignment: .bottom) { t.hues.accent.frame(height: 6) }
                     }
                 }
-            } else {
-                LinearGradient(stops: Sky.of(.dark, look: theme).stops, startPoint: .top, endPoint: .bottom)
-                    .overlay(alignment: .bottom) { theme.hues.accent.frame(height: 6) }   // its accent, as Catppuccin's
+            case .trouble:
+                Color.secondary.opacity(0.15)
             }
         }
         .frame(width: 40, height: 40)

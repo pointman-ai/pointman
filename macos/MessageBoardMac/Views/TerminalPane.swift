@@ -189,9 +189,41 @@ enum MacTerminalViewCache {
     static func forget(_ session: UUID) { kept[session] = nil }
 }
 
+/// SwiftTerm's view, with the theme's colours it has.
+final class ThemedTerminalView: TerminalView {
+    /// ActiveLook's revision it was painted at, and whether a theme's 16 colours are installed
+    var painted = -1
+    var themePalette = false
+}
+
 struct MacTerminalScreen: NSViewRepresentable {
-    static let background = NSColor(red: 0.055, green: 0.063, blue: 0.082, alpha: 1)
-    static let foreground = NSColor(white: 0.9, alpha: 1)
+    /// today's dark terminal, for a theme with no [terminal] of its own (MB-380)
+    static let standardBackground = NSColor(red: 0.055, green: 0.063, blue: 0.082, alpha: 1)
+    static let standardForeground = NSColor(white: 0.9, alpha: 1)
+
+    /// The theme's terminal background, or today's.
+    static var background: NSColor { ActiveLook.shared.terminal.map { NSColor($0.background.color) } ?? standardBackground }
+
+    /// The theme's terminal colours on SwiftTerm's view, as it's made and when the theme changes. Its 16
+    /// only once a theme has given some (Terminal.app's put back after), so a view no theme coloured
+    /// draws as it always has.
+    static func paint(_ tv: ThemedTerminalView) {
+        let look = ActiveLook.shared
+        guard tv.painted != look.revision else { return }
+        tv.painted = look.revision
+        let t = look.terminal
+        tv.nativeBackgroundColor = background
+        tv.nativeForegroundColor = t.map { NSColor($0.foreground.color) } ?? standardForeground
+        tv.caretColor = t.map { NSColor($0.cursor.color) } ?? NSColor(Tone.working)
+        tv.selectedTextBackgroundColor = t.map { NSColor($0.selection.color) } ?? .selectedTextBackgroundColor
+        if let palette = t?.palette {
+            tv.installColors(palette.map(\.terminalColor))
+            tv.themePalette = true
+        } else if tv.themePalette {
+            tv.installColors(TerminalPalette.terminalApp.map(\.terminalColor))
+            tv.themePalette = false
+        }
+    }
 
     let session: TerminalSession
     let fontSize: CGFloat
@@ -215,10 +247,8 @@ struct MacTerminalScreen: NSViewRepresentable {
     /// dropped it, taking the view with it, and the panel's terminal was blank (MB-334; KeptViewHost).
     func makeNSView(context: Context) -> KeptViewHost {
         let (tv, _) = MacTerminalViewCache.view(for: session.id) {
-            let tv = TerminalView(frame: .zero, font: .monospacedSystemFont(ofSize: fontSize, weight: .regular))
-            tv.nativeBackgroundColor = Self.background
-            tv.nativeForegroundColor = Self.foreground
-            tv.caretColor = NSColor(Tone.working)
+            let tv = ThemedTerminalView(frame: .zero, font: .monospacedSystemFont(ofSize: fontSize, weight: .regular))
+            Self.paint(tv)
             tv.optionAsMetaKey = true
             return tv
         }
@@ -235,6 +265,7 @@ struct MacTerminalScreen: NSViewRepresentable {
     func updateNSView(_ host: KeptViewHost, context: Context) {
         guard let tv = context.coordinator.view else { return }
         host.keep(tv, force: false)
+        if let themed = tv as? ThemedTerminalView { Self.paint(themed) }
         if context.coordinator.fontSize != fontSize {
             context.coordinator.fontSize = fontSize
             tv.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
@@ -338,5 +369,17 @@ private struct OutsideTerminalPlaceholder: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black.opacity(0.9))
         .animation(.smooth(duration: 0.25), value: session.outsideLinked)
+    }
+}
+
+extension ThemeColor {
+    /// As SwiftTerm takes a colour: 16 bits a channel.
+    var terminalColor: SwiftTerm.Color {
+        guard case .rgba(let r, let g, let b, _) = spec else {
+            let c = NSColor(color).usingColorSpace(.sRGB) ?? .black
+            func v(_ x: CGFloat) -> UInt16 { UInt16(max(0, min(1, x)) * 65535) }
+            return SwiftTerm.Color(red: v(c.redComponent), green: v(c.greenComponent), blue: v(c.blueComponent))
+        }
+        return SwiftTerm.Color(red: UInt16(r) * 257, green: UInt16(g) * 257, blue: UInt16(b) * 257)
     }
 }
