@@ -81,6 +81,7 @@ const OPEN_WAIT: Duration = Duration::from_secs(30);
 const INPUT_WAIT: Duration = Duration::from_secs(60);
 /// How long a pane waits for its extension to be running.
 const START_WAIT: Duration = Duration::from_secs(10);
+
 /// The most operations one patch carries (core's too).
 const MAX_OPS: usize = 1000;
 /// Blocks inside blocks, at most.
@@ -687,6 +688,11 @@ struct Live {
     id: String,
     ext: String,
     open: String,
+    /// What it was opened on, and for whom: what the node claims it by when the stream comes back.
+    target: Value,
+    person: Value,
+    /// The stream dropped and it's waiting for it to come back: nothing of it is sent until it's resumed.
+    held: AtomicBool,
     format: Format,
     host: Arc<Host>,
     /// The seq of the next `pane` frame. Held only while a built frame is handed to the stream, so
@@ -852,7 +858,11 @@ impl Panes {
         Arc::new(Panes { stream, machine, open: Mutex::default() })
     }
 
-    /// Takes the stream's pane frames, and closes every pane when the stream drops.
+    /// Takes the stream's pane frames. When the stream drops, every pane is held for as long as core said
+    /// it holds them (its welcome's `pane_resume`): back within that, to a core that takes them back, core
+    /// is told which panes this node still has and each sends all of its content again; else they close,
+    /// as they all did before (thread 6216: 18 drops on 9 Oct closed 92 panes, most core restarts of
+    /// 1–6 s, and every one was opened and fetched again).
     pub fn start(self: &Arc<Self>) {
         let (tx, mut rx) = mpsc::unbounded_channel();
         self.stream.take_pane_frames(tx);
@@ -865,15 +875,85 @@ impl Panes {
         let me = self.clone();
         tokio::spawn(async move {
             let mut up = me.stream.watch_up();
-            while up.changed().await.is_ok() {
-                if !*up.borrow_and_update() {
-                    let ids: Vec<String> = me.open.lock().unwrap().keys().cloned().collect();
-                    for id in ids {
-                        me.close(&id, "the node lost its connection to core", false, true);
+            let lost = "the node lost its connection to core";
+            loop {
+                if up.wait_for(|u| !*u).await.is_err() {
+                    return;
+                }
+                match me.stream.pane_resume() {
+                    Some(hold) if me.hold() > 0 => {
+                        tokio::select! {
+                            back = up.wait_for(|u| *u) => {
+                                if back.is_err() {
+                                    return;
+                                }
+                                drop(back);
+                                // the core that's back says whether it takes them back (one rolled back may not)
+                                match me.stream.pane_resume() {
+                                    Some(_) => me.resume(),
+                                    None => me.release(lost),
+                                }
+                                continue;
+                            }
+                            _ = tokio::time::sleep(hold) => me.release(lost),
+                        }
                     }
+                    _ => {
+                        me.hold();
+                        me.release(lost);
+                    }
+                }
+                if up.wait_for(|u| *u).await.is_err() {
+                    return;
                 }
             }
         });
+    }
+
+    /// Every open pane held, the stream being down: how many.
+    fn hold(&self) -> usize {
+        let open = self.open.lock().unwrap();
+        for live in open.values() {
+            live.held.store(true, Ordering::Relaxed);
+        }
+        open.len()
+    }
+
+    /// The stream is back within the hold: core is told which panes this node still has, before any of
+    /// their frames (`pane_ctl {op: "resume"}`), and each sends all of its content again as one `set`.
+    /// Core closes any it won't take back.
+    fn resume(&self) {
+        let held: Vec<Arc<Live>> =
+            self.open.lock().unwrap().values().filter(|l| l.held.load(Ordering::Relaxed)).cloned().collect();
+        if held.is_empty() {
+            return;
+        }
+        let panes: Vec<Value> = held
+            .iter()
+            .map(|l| json!({"id": l.id, "extension": l.ext, "open": l.open, "target": l.target, "person": l.person}))
+            .collect();
+        let sent = self.stream.send_frame(json!({"t": "pane_ctl", "op": "resume", "panes": panes}).to_string());
+        for live in &held {
+            live.held.store(false, Ordering::Relaxed);
+            live.resend.store(true, Ordering::Relaxed);
+            live.wake.notify_one();
+        }
+        info!("the stream is back: {} pane(s) resumed{}", held.len(), if sent { "" } else { ", but core wasn't told" });
+    }
+
+    /// The hold ran out with the stream still down: what's still held closes.
+    fn release(&self, reason: &str) {
+        let ids: Vec<String> = self
+            .open
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, l)| l.held.load(Ordering::Relaxed))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            self.close(&id, reason, false, true);
+        }
     }
 
     fn ctl(&self, id: &str, op: &str, mut extra: Value) {
@@ -888,7 +968,7 @@ impl Panes {
     /// A `pane_ctl` of an open pane (`opened`, `title`): never after its `closed`, as [`Panes::emit`].
     fn ctl_of(&self, live: &Live, op: &str, extra: Value) {
         let _next = live.next.lock().unwrap();
-        if !*live.closed.borrow() {
+        if !*live.closed.borrow() && !live.held.load(Ordering::Relaxed) {
             self.ctl(&live.id, op, extra);
         }
     }
@@ -899,7 +979,8 @@ impl Panes {
     fn emit(&self, live: &Live, mut frame: String) {
         use std::fmt::Write;
         let mut next = live.next.lock().unwrap();
-        if *live.closed.borrow() {
+        // held: its frames wait for the resume, which sends all of its content again
+        if *live.closed.borrow() || live.held.load(Ordering::Relaxed) {
             return;
         }
         let _ = write!(frame, "{}}}", *next);
@@ -1279,6 +1360,9 @@ impl Panes {
             id: id.to_string(),
             ext: ext.to_string(),
             open: open.to_string(),
+            target: p["target"].clone(),
+            person: p["viewer"]["person"].clone(),
+            held: AtomicBool::new(false),
             format,
             host,
             next: Mutex::new(0),

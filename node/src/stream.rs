@@ -156,6 +156,9 @@ pub struct Stream {
     wait: Duration,
     /// Counts connections (each `welcome`), so what core must hear again after a reconnect can be.
     generation: AtomicU64,
+    /// What the last welcome said of pane resume: how long core holds a dropped node's panes, in ms (0:
+    /// it doesn't)
+    pane_resume: AtomicU64,
     /// Bytes handed to the connection and not yet written: a terminal waits while it's high.
     queued: AtomicUsize,
 }
@@ -178,6 +181,7 @@ impl Stream {
             next_id: AtomicU64::new(0),
             wait,
             generation: AtomicU64::new(0),
+            pane_resume: AtomicU64::new(0),
             queued: AtomicUsize::new(0),
         })
     }
@@ -189,6 +193,12 @@ impl Stream {
     /// Which connection this is (0 before the first).
     pub fn generation(&self) -> u64 {
         self.generation.load(Ordering::Relaxed)
+    }
+
+    /// How long core holds this node's panes when the stream drops, for the node to claim them back, as
+    /// its last welcome said: none from a core that doesn't.
+    pub fn pane_resume(&self) -> Option<Duration> {
+        Some(self.pane_resume.load(Ordering::Relaxed)).filter(|ms| *ms > 0).map(Duration::from_millis)
     }
 
     /// Follows the connection going up and down.
@@ -449,6 +459,9 @@ impl Stream {
         .map_err(|_| anyhow!("no welcome from core in {CONNECT_TIMEOUT:?}"))??;
 
         let ping = ping_interval(welcome.ping);
+        let resume =
+            welcome.pane_resume.filter(|s| s.is_finite() && *s > 0.0).map_or(0, |s| (s.min(600.0) * 1000.0) as u64);
+        self.pane_resume.store(resume, Ordering::Relaxed);
         let dead = ping * DEAD_AFTER_PINGS;
         if welcome.protocol.is_some_and(|p| p != PROTOCOL) {
             warn!("core answered with protocol {:?}; this node speaks {PROTOCOL}", welcome.protocol);

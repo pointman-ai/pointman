@@ -45,6 +45,8 @@ pub enum Ctl {
 pub struct Opts {
     pub token: String,
     pub ping: f64,
+    /// What the welcome says of pane resume: seconds core holds a dropped node's panes (none: it doesn't)
+    pub pane_resume: Option<f64>,
     pub refuse_hello: bool,
     /// Never answer the first `PATCH /v1/node/requests/...` (as if the stream dropped before the reply).
     pub hang_first_patch: Arc<AtomicBool>,
@@ -94,6 +96,7 @@ impl Default for Opts {
         Opts {
             token: TOKEN.into(),
             ping: 20.0,
+            pane_resume: None,
             refuse_hello: false,
             hang_first_patch: Arc::new(AtomicBool::new(false)),
             vault: Arc::default(),
@@ -237,7 +240,10 @@ async fn connection(
         let _ = ws.send(Message::Close(Some(CloseFrame { code: CloseCode::from(4400), reason: "".into() }))).await;
         return;
     }
-    let welcome = json!({"t": "welcome", "protocol": 1, "core": "mock", "node": hello["node"], "ping": opts.ping});
+    let mut welcome = json!({"t": "welcome", "protocol": 1, "core": "mock", "node": hello["node"], "ping": opts.ping});
+    if let Some(s) = opts.pane_resume {
+        welcome["pane_resume"] = json!(s);
+    }
     if ws.send(Message::text(welcome.to_string())).await.is_err() {
         return;
     }

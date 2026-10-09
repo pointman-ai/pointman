@@ -188,8 +188,13 @@ fn start(dir: &Scratch, core: &Mock) -> Node {
 
 /// The node up, the stand-in running, and `pane.open` among what it takes.
 async fn ready(dir: &Scratch) -> (Mock, Node, UnboundedSender<Ctl>) {
+    ready_with(dir, Opts::default()).await
+}
+
+/// As [`ready`], with a core of these `opts`.
+async fn ready_with(dir: &Scratch, opts: Opts) -> (Mock, Node, UnboundedSender<Ctl>) {
     setup(dir);
-    let mut core = Mock::start(Opts::default()).await;
+    let mut core = Mock::start(opts).await;
     let node = start(dir, &core);
     let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
     let update = frame(&mut core, 15.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
@@ -525,8 +530,10 @@ async fn a_flood_while_core_is_behind_doesnt_pile_up() {
     assert!(grew < 64 << 10, "the node grew {} MB", grew >> 10);
 }
 
+/// A core that doesn't take panes back (no `pane_resume` in its welcome): a pane closes as soon as the
+/// stream drops, as one held past the time core gives does.
 #[tokio::test]
-async fn panes_close_when_the_extension_dies_or_the_stream_drops() {
+async fn panes_close_when_the_extension_dies_or_the_stream_drops_from_a_core_that_doesnt_resume() {
     let dir = Scratch::new("paned");
     let (mut core, node, ctl) = ready(&dir).await;
     open(&ctl, 808, "pane_8", "counter", json!({}));
@@ -550,6 +557,39 @@ async fn panes_close_when_the_extension_dies_or_the_stream_drops() {
     let (_, _, _, _ctl) = core.hello(10.0).await.expect("the node comes back");
     let done = report(&core, 809).await;
     assert_eq!(done.unwrap()["body"]["status"], "done");
+}
+
+/// A stream that drops and comes back within the hold (a core restart, 1–6 s): the pane stays open on
+/// the node, which claims it straight after its hello, before any of its frames, then sends all of its
+/// content again; the extension never hears it close, and it goes on (pane resume, thread 6216 [6278]).
+#[tokio::test]
+async fn a_pane_held_through_a_short_drop_is_resumed_with_its_content() {
+    let dir = Scratch::new("resumed");
+    let (mut core, node, ctl) = ready_with(&dir, Opts { pane_resume: Some(60.0), ..Opts::default() }).await;
+    open(&ctl, 820, "pane_20", "counter", json!({}));
+    assert_eq!(next(&mut core, &node, "pane_20").await["op"], "opened");
+    assert_eq!(next(&mut core, &node, "pane_20").await["op"], "set");
+    assert_eq!(next(&mut core, &node, "pane_20").await["op"], "title");
+    input(&ctl, "pane_20", 0, tap("plus"));
+    assert_eq!(next(&mut core, &node, "pane_20").await["op"], "patch");
+
+    ctl.send(Ctl::Close).unwrap();
+    let (_, _, _, ctl) = core.hello(10.0).await.expect("the node comes back");
+    let first = frame(&mut core, 10.0, |f| f["t"] == "pane_ctl" || (f["t"] == "pane" && f["id"] == "pane_20")).await;
+    let first = first.unwrap_or_else(|| panic!("nothing after the hello:\n{}", node.log_text()));
+    assert_eq!(
+        first,
+        json!({"t": "pane_ctl", "op": "resume",
+               "panes": [{"id": "pane_20", "extension": "demo", "open": "counter", "target": {}, "person": "james"}]})
+    );
+    let set = next(&mut core, &node, "pane_20").await;
+    assert_eq!((set["op"].as_str(), &set["blocks"][0]["value"]), (Some("set"), &json!(1)), "{set}");
+    // still open: the next tap counts on
+    input(&ctl, "pane_20", 1, tap("plus"));
+    let patch = next(&mut core, &node, "pane_20").await;
+    assert_eq!(patch["patch"][0]["value"], 2, "{patch}");
+    let closed = std::fs::read_to_string(dir.path("state/extensions/demo/closes.txt")).unwrap_or_default();
+    assert!(!closed.contains("pane_20"), "{closed}");
 }
 
 /// The Rust SDK's own example (pointman-extension's examples/panes, MB-341) on this node: its counter,

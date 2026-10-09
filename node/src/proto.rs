@@ -143,6 +143,10 @@ pub struct Incoming {
     pub node: Option<String>,
     #[serde(default)]
     pub ping: Option<f64>,
+    /// How long core holds a dropped node's panes for it to claim back (`pane_ctl {op: "resume"}`), in
+    /// seconds; none from a core that doesn't (pane resume, thread 6216 [6278])
+    #[serde(default)]
+    pub pane_resume: Option<f64>,
     // error
     #[serde(default)]
     pub error: Option<String>,
