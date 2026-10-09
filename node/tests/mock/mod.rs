@@ -4,12 +4,13 @@
 
 #![allow(dead_code)]
 
+use std::io::{Read, Seek, SeekFrom};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -742,6 +743,29 @@ impl Node {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         panic!("the node's socket never came up:\n{}", self.log_text());
+    }
+
+    /// Its exit status within `secs` (after a SIGTERM): a node still running then fails the test, and
+    /// drop kills it, rather than the test hanging and the node outliving it (thread 868 [5838]: ten
+    /// left spinning at 50% CPU, each writing gigabytes of log).
+    pub async fn exited(&mut self, secs: f64) -> ExitStatus {
+        let until = Instant::now() + Duration::from_secs_f64(secs);
+        while Instant::now() < until {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                return status;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the node hadn't exited after {secs}s; its log ends:\n{}", self.log_tail());
+    }
+
+    /// The last few KB of its log: a hung node's runs to gigabytes.
+    fn log_tail(&self) -> String {
+        let Ok(mut f) = std::fs::File::open(&self.log) else { return String::new() };
+        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        let mut buf = Vec::new();
+        let _ = f.seek(SeekFrom::Start(len.saturating_sub(4096))).and_then(|_| f.read_to_end(&mut buf));
+        String::from_utf8_lossy(&buf).into_owned()
     }
 }
 
