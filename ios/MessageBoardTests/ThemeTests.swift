@@ -190,6 +190,28 @@ final class ThemeTests: XCTestCase {
         XCTAssertFalse(theme.builtIn)
     }
 
+    func testATerminalOfItsOwn() throws {
+        let colours = (0..<16).map { String(format: "\"#%02X%02X%02X\"", $0 * 16, $0 * 8, 255 - $0 * 16) }
+        let terminal = { (palette: [String]) in
+            self.file { $0 = $0.replacingOccurrences(of: "[scene]", with: """
+            [terminal]
+            background = "#0E1015"
+            foreground = "#E8E9EC"
+            cursor = "#FF2E97"
+            selection = "#FF2E9740"
+            palette = [\(palette.joined(separator: ", "))]
+
+            [scene]
+            """) }
+        }
+        let theme = try Theme.load(terminal(colours), id: "neon", builtIn: false).get()
+        XCTAssertEqual(theme.terminal?.selection, ThemeColor("#FF2E9740"))
+        XCTAssertEqual(theme.terminal?.palette?.count, 16)
+        XCTAssertEqual(theme.terminal?.palette?[1], ThemeColor("#1008EF"))
+        XCTAssertEqual(problems(terminal(Array(colours.prefix(15)))), ["line 25: terminal.palette has 15 colours; it takes at least 16"])
+        XCTAssertEqual(TerminalPalette.terminalApp.count, 16, "Terminal.app's, put back after a theme's")
+    }
+
     func testEveryProblemNamesItsKeyAndLine() {
         XCTAssertEqual(problems(file { $0 = $0.replacingOccurrences(of: "accent =", with: "acent =") }),
                        ["line 15: hues.accent is missing", "line 16: hues.acent isn't a key [hues] has"])

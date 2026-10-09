@@ -475,16 +475,21 @@ struct LookPicker: View {
     @AppStorage(Look.key) private var look = Look.automatic
     @AppStorage(ThemeProgress.earnedKey) private var earnedList = ""
     @State private var progress: ThemeProgress?
+    @FocusState private var focused: String?
 
     var body: some View {
         let earned = ThemeProgress.earned(earnedList)
-        ForEach(ThemeEntry.list(ThemeRegistry.shared)) { entry in
+        let entries = ThemeEntry.list(ThemeRegistry.shared)
+        let openIDs = entries.filter { $0.open(progress, earned: earned) }.map(\.id)
+        ForEach(entries) { entry in
             let open = entry.open(progress, earned: earned)
-            Button { if open, let pick = entry.pick(look, progress, earned: earned) { look = pick } } label: {
+            let pick = { if open, let pick = entry.pick(look, progress, earned: earned) { look = pick } }
+            Button(action: pick) {
                 ThemeRow(entry: entry, picked: entry.holds(look), open: open, progress: progress)
             }
             .buttonStyle(.plain)
             .disabled(!open)
+            .modifier(ThemeRowKeys(id: entry.id, ids: openIDs, focused: $focused, pick: pick))
             .accessibilityAddTraits(entry.holds(look) ? .isSelected : [])
             if case .automatic = entry, look == .automatic {
                 DayNightPicker { $0.open(progress, earned: earned) }
@@ -501,6 +506,36 @@ struct LookPicker: View {
             let list = earned.sorted().joined(separator: ",")
             if list != earnedList { earnedList = list }
         }
+    }
+}
+
+/// The Mac's keys for Settings › Theme's rows (James, 5179 [5994]: everything by keyboard): ↑ and ↓ move
+/// between the themes you can pick, Return or Space picks one.
+private struct ThemeRowKeys: ViewModifier {
+    let id: String
+    /// the rows that can take the keys, in order
+    let ids: [String]
+    var focused: FocusState<String?>.Binding
+    let pick: () -> Void
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content
+            .focusable()
+            .focused(focused, equals: id)
+            .onKeyPress(.downArrow) { step(1) }
+            .onKeyPress(.upArrow) { step(-1) }
+            .onKeyPress(.return) { pick(); return .handled }
+            .onKeyPress(.space) { pick(); return .handled }
+        #else
+        content
+        #endif
+    }
+
+    private func step(_ by: Int) -> KeyPress.Result {
+        guard let i = ids.firstIndex(of: id), ids.indices.contains(i + by) else { return .ignored }
+        focused.wrappedValue = ids[i + by]
+        return .handled
     }
 }
 
