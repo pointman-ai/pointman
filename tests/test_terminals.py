@@ -10,12 +10,13 @@ import time
 from contextlib import contextmanager
 
 import pytest
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from fastapi.testclient import TestClient
 
-from messageboard.agent import vault as agent_vault
 from messageboard.server import db, pairing, terminals
 from messageboard.server.app import create_app
+from tests import sealing
 from tests.test_server import make_token
 
 NODE = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
@@ -114,10 +115,9 @@ def ask(core, **over):
 
 def sealed_key(machine_name: str = "studio", kind: str = "shell") -> tuple[str, X25519PrivateKey]:
     """A fresh 32-byte key sealed to a machine's key as the apps seal it: in the terminal's own domain, for
-    that machine and kind (vault.seal_terminal_key, as pointman-vault's)."""
-    machine = X25519PrivateKey.generate()
-    public = base64.b64encode(machine.public_key().public_bytes_raw()).decode()
-    return agent_vault.seal_terminal_key(os.urandom(32), public, machine_name, kind), machine
+    that machine and kind (pointman-vault's seal_terminal_key)."""
+    machine = sealing.new_key()
+    return sealing.seal_terminal_key(os.urandom(32), sealing.public_key(machine), machine_name, kind), machine
 
 
 class Logged(logging.Handler):
@@ -274,11 +274,11 @@ def test_frames_are_relayed_by_id_and_never_opened(core, monkeypatch):
 def frames_relayed(core, caplog):
     c, james = core["c"], core["james"]
     key, machine = sealed_key()
-    assert len(agent_vault.unseal_terminal_key(key, machine, "studio", "shell")) == 32   # what the node will do with it
-    with pytest.raises(agent_vault.SecretError):
-        agent_vault.unseal(key, machine, 0)                                           # never as a secret (B1)
-    with pytest.raises(agent_vault.SecretError):
-        agent_vault.unseal_terminal_key(key, machine, "studio", "session")            # nor as another kind
+    assert len(sealing.unseal_terminal_key(key, machine, "studio", "shell")) == 32   # what the node will do with it
+    with pytest.raises(InvalidTag):
+        sealing.unseal(key, machine, 1)                                               # never as a secret (B1)
+    with pytest.raises(InvalidTag):
+        sealing.unseal_terminal_key(key, machine, "studio", "session")                # nor as another kind
     body = {"machine": "studio", "kind": "shell", "folder": "~/Documents", "cols": 80, "rows": 24, "sealed_key": key}
     r = c.post("/v1/workspaces/ws_1/terminals", headers=james, json=body)
     assert r.status_code == 409                                     # no node on the stream with terminals on

@@ -1,15 +1,10 @@
-"""Signing in to an MCP server through the node (server/oauth.py, agent/integrations.py,
-agent/mcp_bridge.py): a session asks for a link, the person signs in, the code reaches the node from
-core's memory only, the tokens are sealed in the vault as that person's, and the session's calls go
-upstream without it ever seeing a token."""
+"""Signing in to an MCP server through a node (server/oauth.py; the node's side is node/src/extensions/mcp.rs):
+the node asks whose a session is and for a link, the person signs in, the code reaches the node from core's
+memory only, and the tokens are sealed in the vault as that person's, which only their sessions' node
+opens. Core's routes, with tests/fake_vault_node.py making the node's calls and standing in for the
+extension against tests/oauth_upstream.py; the session's bridge is the Rust node's."""
 
-import io
-import json
 import logging
-import shutil
-import tempfile
-import textwrap
-import threading
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -17,86 +12,29 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.agent.config import AgentConfig
-from messageboard.agent.mcp_bridge import Bridge
 from messageboard.server import db, oauth
 
+from .fake_vault_node import McpSignIn, Pump
 from .oauth_upstream import Upstream
 from .test_secrets import board  # noqa: F401 - the fixture
 from .test_server import make_token
 from .test_v1 import app_token
 
 
-def extension(root: Path, url: str) -> Path:
-    pkg = root / "sheep"
-    (pkg / "mb_sheep").mkdir(parents=True)
-    (pkg / "mb_sheep" / "__main__.py").write_text("from pointman_mcp_remote import main\nmain()\n")
-    (pkg / "extension.toml").write_text(textwrap.dedent(f"""
-        [extension]
-        id = "sheep"
-        name = "Sheep"
-        version = "0.1.0"
-        publisher = "aurelio"
-        summary = "A stand-in for Spacesheep."
-        node = ">=0.1,<1"
-        platforms = ["macos-arm64", "linux-x86_64"]
-
-        [run]
-        command = ["python", "-m", "mb_sheep"]
-        runtime = "python3.12"
-
-        [mcp]
-        url = "{url}"
-        instructions = "Sheep publishes pages."
-        """))
-    return root
-
-
 @pytest.fixture
-def node(board, tmp_path, monkeypatch):  # noqa: F811
-    """studio's node running the sheep extension against a stand-in server, and @scene, an agent
-    James spawned, with a session on it."""
-    from messageboard.agent import daemon
-
+def node(board):  # noqa: F811
+    """studio's node running the sheep extension against a stand-in server, doing its jobs in the
+    background, and @scene, an agent James spawned, with a session on it."""
     with Upstream() as up:
-        app, data = board["app"], board["data"]
-        conn = db.connect(data / "board.db")
+        conn = db.connect(board["data"] / "board.db")
         conn.execute("UPDATE members SET spawned_by = (SELECT id FROM members WHERE handle = 'james') "
                      "WHERE handle = 'scene'")
         conn.close()
-        cfg = AgentConfig(server="http://test", token=board["mac"]["Authorization"].split()[1],
-                          root=tmp_path / "youtube", name="studio", stable_seconds=0, resolve=False, min_free_gb=0,
-                          dailies=False, extensions=["sheep"],
-                          extensions_dir=str(extension(tmp_path / "exts", up.url)))
-        (tmp_path / "youtube").mkdir(exist_ok=True)
-        a = daemon.Agent(cfg, since=0)
-        tc = TestClient(app)
-        tc.headers.update(a.client.http.headers)
-        a.client.http = tc
-        a.setup_secrets()
-        assert board["c"].post("/api/machines/approve", headers=board["james"],
-                               json={"machine": "studio"}).status_code == 200
-        sock_dir = Path(tempfile.mkdtemp(prefix="mb", dir="/tmp"))          # unix sockets want short paths
-        a.integrations.socket_path = sock_dir / "mcp.sock"
-        a.integrations.start()
-        stop = threading.Event()
-
-        def poll():                     # the node's request loop
-            while not stop.wait(0.2):
-                a.poll_requests()
-
-        threading.Thread(target=poll, daemon=True).start()
-        scene_token = board["t"]["scene"]["Authorization"].split()[1]
-        yield {**board, "a": a, "up": up, "sock": a.integrations.socket_path, "scene_token": scene_token}
-        stop.set()
-        a.integrations.stop()
-        shutil.rmtree(sock_dir, ignore_errors=True)
-
-
-def ask(bridge: Bridge, method: str, params: dict | None = None) -> dict:
-    out = bridge.answer({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}})
-    assert "error" not in out, out
-    return out["result"]
+        studio = board["node"]()
+        studio.mcp = McpSignIn("sheep", up)
+        with Pump(studio, heartbeats=False) as pump:
+            yield {**board, "studio": studio, "up": up, "pump": pump,
+                   "scene_token": board["t"]["scene"]["Authorization"].split()[1]}
 
 
 def follow_sign_in(up: Upstream, c: TestClient, url: str) -> str:
@@ -119,38 +57,30 @@ def everything_stored(data: Path) -> str:
     return "".join(str(row) for t in tables for row in conn.execute(f"SELECT * FROM {t}"))
 
 
-def test_a_session_signs_in_through_the_node_and_never_sees_a_token(node):
-    c, up = node["c"], node["up"]
-    out = io.StringIO()
-    bridge = Bridge("sheep", node["scene_token"], node["sock"], out=out)
-    init = ask(bridge, "initialize", {"protocolVersion": "2025-06-18"})
-    assert init["serverInfo"]["name"] == "sheep" and init["instructions"] == "Sheep publishes pages."
-    assert bridge.info["person"] == "james" and bridge.info["member"] == "scene"
-    # not signed in yet: the only tool gives a link
-    assert [t["name"] for t in ask(bridge, "tools/list")["tools"]] == ["sheep_sign_in"]
-    got = ask(bridge, "tools/call", {"name": "sheep_sign_in"})
-    text = got["content"][0]["text"]
-    assert "Post this link to @james" in text and not got.get("isError")
-    url = text.split("\n")[-1]
-    assert urlparse(url).netloc == f"127.0.0.1:{up.port}"
-    assert parse_qs(urlparse(url).query)["redirect_uri"] == ["http://test/oauth/callback"]
+def test_a_session_signs_in_through_its_node_and_never_sees_a_token(node):
+    c, up, studio = node["c"], node["up"], node["studio"]
+    sheep = studio.mcp
+    # whose the session is, from its own token: it uses the sign-ins of the person who spawned it
+    who = studio.ask("POST", "/v1/node/agent/oauth/person", json={"token": node["scene_token"]})
+    assert who == {"member": "scene", "person": "james"}
+    assert sheep.load(studio, "james") is None                    # not signed in yet: the node gives a link
+    url = sheep.start(studio, "james", started_by="scene")
 
     page = follow_sign_in(up, c, url)
     assert "Signed in to Sheep" in page and "@james" in page
-
-    tools = ask(bridge, "tools/list")["tools"]
-    assert [t["name"] for t in tools] == ["publish"]
-    res = ask(bridge, "tools/call", {"name": "publish", "arguments": {"name": "notes", "html": "<b>hi</b>"}})
-    assert "published notes" in res["content"][0]["text"] and up.calls == ["notes"]
+    # the node opens James's tokens from its seal, to call upstream with
+    assert sheep.load(studio, "james")["access_token"] in up.access
 
     # the token is sealed in the vault, as James's, and only James is on it
     item = c.get("/api/vault/oauth.sheep.james", headers=node["james"]).json()
     assert item["created_by"] == "james" and item["access"] == ["james"] and item["machines"] == ["studio"]
     assert item["kind"] == "oauth" and {e["action"] for e in item["log"]} >= {"stored", "run"}
-    # nothing anywhere holds the token or the code: not core's database, not what the session saw
-    stored, said = everything_stored(node["data"]), out.getvalue() + text + json.dumps(tools)
+    audit = c.get("/v1/workspaces/ws_1/audit", headers=app_token(node["data"], "james", "iPhone")).json()["items"]
+    assert any(a["action"] == "oauth.sign_in" and a["detail"]["started_by"] == "scene" for a in audit)
+    # nothing in core's database holds the token or the code
+    stored = everything_stored(node["data"])
     for token in up.access:
-        assert token not in stored and token not in said
+        assert token not in stored
     assert not up.codes and "code-" not in stored
 
 
@@ -206,7 +136,7 @@ def test_codes_go_once_to_the_machine_that_asked(node, monkeypatch):
     oauth.register(conn, state="s" * 20, extension="sheep", machine="studio", person_id=james, started_by=None)
     conn.close()
     c, mac = node["c"], node["mac"]
-    monkeypatch.setattr(node["a"], "poll_requests", lambda: None)     # leave the code for this test to take
+    node["pump"].__exit__(None, None, None)                          # leave the code for this test to take
     monkeypatch.setattr(oauth, "CALLBACK_WAIT", 0.5)
     page = c.get("/oauth/callback", params={"state": "s" * 20, "code": "the-code"})
     assert page.status_code == 200 and "Finishing on studio" in page.text
@@ -236,7 +166,7 @@ def test_only_a_node_asks_whose_a_session_is(node):
 
 
 def test_another_persons_session_doesnt_ride_your_sign_in(node):
-    c, up = node["c"], node["up"]
+    c, up, studio = node["c"], node["up"], node["studio"]
     r = c.post("/api/integrations/sheep/sign-in", headers=node["james"], json={"machine": "studio", "wait": 15})
     follow_sign_in(up, c, r.json()["url"])
     ana = make_token(node["data"], "ana", "member", "human")
@@ -245,12 +175,11 @@ def test_another_persons_session_doesnt_ride_your_sign_in(node):
                  "WHERE handle = 'editor'")
     conn.close()
     assert ana
-    bridge = Bridge("sheep", node["t"]["editor"]["Authorization"].split()[1], node["sock"], out=io.StringIO())
-    ask(bridge, "initialize")
-    assert bridge.info["person"] == "ana"
-    assert [t["name"] for t in ask(bridge, "tools/list")["tools"]] == ["sheep_sign_in"]
-    res = ask(bridge, "tools/call", {"name": "publish", "arguments": {"name": "x", "html": ""}})
-    assert res.get("isError") and "@ana isn't signed in" in res["content"][0]["text"] and up.calls == []
+    # @editor's session is Ana's: core gives her no tokens, though James's are there
+    editor = node["t"]["editor"]["Authorization"].split()[1]
+    assert studio.ask("POST", "/v1/node/agent/oauth/person", json={"token": editor}) == {"member": "editor",
+                                                                                         "person": "ana"}
+    assert studio.mcp.load(studio, "ana") is None and studio.mcp.load(studio, "james")
 
 
 def test_the_access_log_never_has_a_code():
@@ -260,18 +189,3 @@ def test_the_access_log_never_has_a_code():
                             ("1.2.3.4", "GET", "/oauth/callback?code=secret&state=x", "1.1", 200), None)
     _NoOAuthCodes().filter(rec)
     assert "secret" not in rec.getMessage() and "/oauth/callback" in rec.getMessage()
-
-
-def test_a_bridge_with_no_node_says_so():
-    bridge = Bridge("sheep", "t", Path("/tmp/mb-no-such.sock"), out=io.StringIO())
-    assert ask(bridge, "initialize")["serverInfo"]["name"] == "sheep"
-    assert ask(bridge, "tools/list") == {"tools": []}
-    res = ask(bridge, "tools/call", {"name": "publish"})
-    assert res["isError"] and "isn't running sheep" in res["content"][0]["text"]
-
-
-def test_an_mcp_extension_runs_once_on_the_node(node):
-    a = node["a"]
-    assert "sheep" in a.integrations.hosts and "sheep" not in a.ext_jobs.hosts
-    assert a.integrations.kinds() == ["oauth_start", "oauth_code"]
-    assert [e["id"] for e in a.info()["extensions"]] == ["sheep"]

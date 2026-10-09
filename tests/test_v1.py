@@ -7,6 +7,7 @@ import time
 
 from messageboard.server import db
 from messageboard.server.admin import hash_token
+from tests import sealing
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 
@@ -1057,12 +1058,10 @@ def test_secrets_names_and_access_never_values(env):
     assert actions == ["secret.revoke", "secret.access_removed"]
 
 
-def test_machines_approved_by_their_fingerprint(env, tmp_path):
-    from messageboard.agent import vault as node_vault
-
+def test_machines_approved_by_their_fingerprint(env):
     c, james, mac = env["client"], env["james"], env["mac"]
-    key = node_vault.load_key(tmp_path / "studio.key")
-    c.put("/api/agent/machine-key", headers=mac, json={"machine": "studio", "public_key": node_vault.public_key(key)})
+    public = sealing.public_key(sealing.new_key())
+    c.put("/api/agent/machine-key", headers=mac, json={"machine": "studio", "public_key": public})
     m = next(k for k in c.get("/v1/workspaces/ws_1/machines", headers=james).json() if k["machine"] == "studio")
     assert m["status"] != "approved" and m["fingerprint"]
     # only the key whose fingerprint the person compared
@@ -1445,8 +1444,6 @@ def test_mb_talks_to_v1(env):
     sync): the calls the Rust `pointman` makes (node/src/cli/)."""
     from fastapi.testclient import TestClient
 
-    from messageboard.agent import vault as node_vault
-
     c, mac, data = env["client"], env["mac"], env["data"]
     adm = TestClient(env["app"], headers=make_token(data, "james", "admin", "human"))
     r = adm.post("/v1/admin/members", json={"handle": "thumbs", "kind": "agent", "name": "Thumbs",
@@ -1458,10 +1455,8 @@ def test_mb_talks_to_v1(env):
     assert adm.delete("/v1/admin/tokens/ci").json()["revoked"] == 1
     c.post("/api/agent/heartbeat", json={"info": {"hostname": "studio", "version": "0.2"}}, headers=mac)
     assert [n["machine"] for n in adm.get("/v1/workspaces/ws_1/nodes").json()] == ["studio"]
-    import tempfile
-    from pathlib import Path
-    key = node_vault.load_key(Path(tempfile.mkdtemp()) / "k")
-    c.put("/api/agent/machine-key", json={"machine": "studio", "public_key": node_vault.public_key(key)}, headers=mac)
+    public = sealing.public_key(sealing.new_key())
+    c.put("/api/agent/machine-key", json={"machine": "studio", "public_key": public}, headers=mac)
     fp = next(k for k in adm.get("/v1/workspaces/ws_1/machines").json() if k["machine"] == "studio")["fingerprint"]
     r = adm.post("/v1/workspaces/ws_1/machines/studio/approve", json={"fingerprint": fp})
     assert r.json()["status"] == "approved"

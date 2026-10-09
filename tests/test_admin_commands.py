@@ -3,7 +3,8 @@ and admins run /member, /token, /machine and /pair from the apps, as themselves,
 token, a pairing link) comes back to them only: nothing is posted. Agents, nodes and other members
 can't, and the "/" menu shows these to owners and admins only."""
 
-from messageboard.server import db
+from messageboard.server import db, vault
+from tests import sealing
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 
@@ -23,9 +24,7 @@ def test_the_menu_shows_them_to_owners_and_admins(env):  # noqa: F811
     assert not {"member", "token", "machine", "pair"} & theirs
 
 
-def test_owners_run_them_privately_as_themselves(env, tmp_path):  # noqa: F811
-    from messageboard.agent import vault as node_vault
-
+def test_owners_run_them_privately_as_themselves(env):  # noqa: F811
     c, james, mac = env["client"], env["james"], env["mac"]
     conn = db.connect(env["data"] / "board.db")
     posts = conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
@@ -43,9 +42,9 @@ def test_owners_run_them_privately_as_themselves(env, tmp_path):  # noqa: F811
     assert run(c, james, "/token revoke ci-bot").status_code == 400
     assert run(c, james, "/member remove thumbs").json()["reply"].startswith("Revoked 1 token(s) for @thumbs")
     # machines: approved only with the fingerprint the machine shows
-    key = node_vault.load_key(tmp_path / "studio.key")
-    c.put("/api/agent/machine-key", headers=mac, json={"machine": "studio", "public_key": node_vault.public_key(key)})
-    fp = node_vault.fingerprint(node_vault.public_key(key))
+    public = sealing.public_key(sealing.new_key())
+    c.put("/api/agent/machine-key", headers=mac, json={"machine": "studio", "public_key": public})
+    fp = vault.fingerprint(public)
     assert "studio · no sessions yet · key pending" in run(c, james, "/machine list").json()["reply"]
     assert run(c, james, "/machine approve studio AAAA-BBBB").status_code == 400
     assert run(c, james, f"/machine approve studio {fp}").json()["reply"].startswith(f"Approved studio ({fp})")
