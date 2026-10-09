@@ -70,7 +70,7 @@ def test_the_rules_decide_who_wakes(env):
     asked = reply(env, tid, "what's the latest?")
 
     def woken():
-        return {h for h, items in board.pending_wakes(env["conn"]).items() if any(i["id"] == asked for i in items)}
+        return {h for h, items in board.pending_wakes(env["conn"]).items() if any(i["id"] == asked and not i.get("skip") for i in items)}
 
     assert woken() == {"editor"}                         # not scene, who also posted here
     assert any(row["id"] == asked for row, _ in board.inbox(env["conn"], env["conn"].execute(
@@ -78,7 +78,7 @@ def test_the_rules_decide_who_wakes(env):
     # continuing a post that named an agent: that agent
     reply(env, tid, "@scene brighter please")
     more = reply(env, tid, "and warmer")
-    assert {h for h, items in board.pending_wakes(env["conn"]).items() if any(i["id"] == more for i in items)} == {"scene"}
+    assert {h for h, items in board.pending_wakes(env["conn"]).items() if any(i["id"] == more and not i.get("skip") for i in items)} == {"scene"}
 
 
 def test_continuing_a_post_that_named_agents_goes_to_them(env):

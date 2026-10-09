@@ -53,9 +53,9 @@ def test_ask_answer_and_only_the_asker_wakes(env):
     assert r.json()["reply"]["body"] == "@scene Option 2: FLUX on this Mac"
     assert r.json()["decision"]["status"] == "answered" and r.json()["decision"]["answer"]["text"] == "FLUX on this Mac"
     # it wakes scene (mentioned) and not editor, though editor posted in the thread
-    pending = board.pending_wakes(conn)
+    pending = {h: [i for i in items if not i.get("skip")] for h, items in board.pending_wakes(conn).items()}
     assert any(i["id"] == r.json()["reply"]["id"] for i in pending["scene"])
-    assert not any(i["id"] == r.json()["reply"]["id"] for i in pending["editor"])
+    assert not any(i["id"] == r.json()["reply"]["id"] for i in pending["editor"])   # (only core's skip marker)
     # once only
     again = c.post(f"/api/messages/{mid}/answer", json={"choice": 1}, headers=env["james"])
     assert again.status_code == 400 and "already answered" in again.json()["detail"]
