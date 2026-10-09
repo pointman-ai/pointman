@@ -176,7 +176,7 @@ pub(super) fn projects_token() -> Option<String> {
 fn agent_toml() -> Result<(PathBuf, AgentToml)> {
     let path = config::default_config_path();
     let Ok(text) = std::fs::read_to_string(&path) else {
-        bail!("No agent config at {}. Run `pointman node setup` (or `pointman core setup-local`).", path.display())
+        bail!("No agent config at {}. Run `pointman init` (or `pointman core setup-local`).", path.display())
     };
     let t = toml::from_str(&text).with_context(|| format!("reading {}", path.display()))?;
     Ok((path, t))

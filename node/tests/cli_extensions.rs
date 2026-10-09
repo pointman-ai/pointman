@@ -476,7 +476,7 @@ fn lists_the_workspace_and_another_node_and_an_agents_own() {
     );
     assert_eq!(m.ok(&["list", "--node", "mac"]), "  nothing core knows of on mac\n");
     assert!(core.got.lock().unwrap().iter().all(|g| g.auth == format!("Bearer {TOKEN}"))); // the node's own token
-    assert_eq!(m.ok(&["list"]), "  nothing added yet: pointman node add <name>\n");
+    assert_eq!(m.ok(&["list"]), "  nothing added yet: pointman add <name>\n");
 
     core.set("POST /v1/workspaces/ws_1/commands/run", answer(200, json!({"reply": "**scene** has terse now"})));
     assert_eq!(m.ok(&["agent", "scene", "add", "terse"]), "scene has terse now\n");

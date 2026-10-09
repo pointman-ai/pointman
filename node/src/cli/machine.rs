@@ -76,7 +76,7 @@ pub fn rename(core: &Core, old: &str, new: &str) -> Result<()> {
     let got = core.post("/v1/admin/machines/rename", &json!({"old": old, "new": new}))?;
     println!(
         "{old} is now {new:?} ({} session(s)). Its agent must report under that name too:\n  name = \"{new}\" in \
-         its agent.toml, then restart its node (pointman node restart).",
+         its agent.toml, then restart its node (pointman restart).",
         got["renamed"].as_i64().unwrap_or(0)
     );
     Ok(())

@@ -1446,7 +1446,7 @@ fn remove_local(here: &Here, id: &str) -> Result<String> {
     } else if here.configured.iter().any(|e| e == id) {
         format!(
             "{id} is off and no longer allowed on {name}. agent.toml's extensions still names it: take it out there \
-             too, then `pointman node restart`"
+             too, then `pointman restart`"
         )
     } else {
         format!("{id} is off and no longer allowed on {name}: the node stops it within 10 s")
@@ -1577,7 +1577,7 @@ fn list_here(here: &Here) -> Result<()> {
         println!("  (core couldn't be reached, so its versions aren't shown: {why})");
     }
     if rows.is_empty() {
-        println!("  nothing added yet: pointman node add <name>");
+        println!("  nothing added yet: pointman add <name>");
     }
     Ok(())
 }

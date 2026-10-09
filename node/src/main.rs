@@ -964,7 +964,7 @@ async fn update(socket: PathBuf, kinds: Vec<String>) -> Result<()> {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let s = tokio::net::UnixStream::connect(&socket)
         .await
-        .with_context(|| format!("no node on {} (is `pointman node run` running?)", socket.display()))?;
+        .with_context(|| format!("no node on {} (is `pointman run` running?)", socket.display()))?;
     let (r, mut w) = s.into_split();
     let change = proto::OfferChange { kinds: Some(stream::clean_kinds(kinds)), extensions: None };
     let line = serde_json::json!({"id": 1, "update": change}).to_string() + "\n";

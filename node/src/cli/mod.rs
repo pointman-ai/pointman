@@ -45,7 +45,7 @@ struct File {
 pub fn board() -> Result<Board> {
     let path = config::default_config_path();
     let text = std::fs::read_to_string(&path)
-        .with_context(|| format!("no agent config at {} (run `pointman node setup`)", path.display()))?;
+        .with_context(|| format!("no agent config at {} (run `pointman init`)", path.display()))?;
     board_from(&text).with_context(|| format!("reading {}", path.display()))
 }
 
