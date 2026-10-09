@@ -128,10 +128,24 @@ back, exactly like `term` frames.
   | `resend` | app | | The whole content again, as a `set` |
   | `close` | either side, or core | `reason` | Close it |
   | `closed` | node, or core to apps | `reason` | It's closed |
+  | `resume` | node, no `id` | `panes: [{id, extension, open, target, person, up}]` | The panes it still has open, straight after its hello (below) |
 
 - **Core closes a pane** for the same reasons as a terminal: idle 30 minutes, the node gone (its stream
-  dropped), the app gone for 30 s, 24 hours old, no node took it in 60 s, or core restarted. A
-  `blocks` pane that closes because its node left keeps its last content (below).
+  dropped) and not back for it within 60 s, the app gone for 30 s, 24 hours old, or no node took it in
+  60 s. A `blocks` pane that closes because its node left keeps its last content (below).
+- **A node that comes back keeps its panes** (James, thread 6216). When a node's stream drops, or core
+  restarts, its panes wait 60 s. Core tells the apps nothing meanwhile and drops their frames for those
+  panes, except a `close`. A node that reconnects sends `pane_ctl {op: "resume", panes: [...]}` straight
+  after its hello, an empty list if it has none. It names each pane it still has open: its `id`,
+  `extension`, `open`, `target`, the `person` it's for, and `up`, the last input `seq` it had (core numbers
+  on from there).
+  - Each one core holds for that machine, as the same extension's pane with the same target and person,
+    is the node's again. Core sends it `resend` so the apps get its content afresh, and the node's own
+    `seq` may start again from 0.
+  - Any other gets `close` back, reason `not held`.
+  - The machine's waiting panes the node didn't name close then, and so do all of them if it doesn't send
+    `resume` within 5 s of its hello. Nobody back within 60 s: they close as `node_gone` (`core
+    restarted` after a restart), with `as_of` for their apps, as before.
 - **A frame for a pane core doesn't hold** (it closed while the app was away and the `closed` was
   lost, core restarted, or it was never this person's) gets `closed {reason: "gone"}` back, the same
   answer in every case. An app still showing that pane reopens it (`POST …/panes` again), so a pane

@@ -134,7 +134,14 @@ def test_a_pane_is_opened_filled_and_used_through_core(core):
     assert kept[1]["value"] == "Approved" and kept[2]["events"] == [{"who": "james", "kind": "approved"}]
 
 
-def test_a_pane_draws_its_last_content_at_once_and_while_its_node_is_away(core):
+@pytest.fixture
+def soon(monkeypatch):
+    """A node's panes wait half a second for its claim, not a minute."""
+    monkeypatch.setattr(panes, "SWEEP_SECONDS", 0.05)
+    monkeypatch.setattr(panes, "RESUME_SECONDS", 0.5)
+
+
+def test_a_pane_draws_its_last_content_at_once_and_while_its_node_is_away(soon, core):
     c, james = core["c"], core["james"]
     with stream(c, james, APP) as app:
         with stream(c, core["mac"], NODE) as node:
@@ -142,7 +149,7 @@ def test_a_pane_draws_its_last_content_at_once_and_while_its_node_is_away(core):
             node.send_json({"t": "pane", "id": pid, "seq": 1, "op": "patch",
                             "patch": [{"op": "replace", "path": "/b/state/value", "value": "Merged"}]})
             next_of(app, "pane")
-        closed = next_of(app, "pane_ctl")                    # the node left: closed, as of when it last showed
+        closed = next_of(app, "pane_ctl")      # the node left and nothing claimed it: closed, as of when it last showed
         assert closed["op"] == "closed" and closed["reason"] == "node_gone" and closed["as_of"].endswith("Z")
     eventually(lambda: rows(core, "SELECT close_reason FROM panes") == [{"close_reason": "node_gone"}])
 
@@ -392,23 +399,91 @@ def test_idle_panes_and_ones_whose_person_left_close(fast, core):
                == ["idle", "app gone"])
 
 
-def test_panes_left_open_by_the_last_core_close_at_start(tmp_path, monkeypatch):
+def claim(pid, **over):
+    """A node's claim on a pane it still has open (pane_ctl resume)."""
+    return {"id": pid, "extension": "github", "open": "view", "target": PR, "person": "james", **over}
+
+
+def test_a_node_back_within_the_minute_claims_its_panes_and_carries_on(core, monkeypatch):
+    """James, thread 6216: a node's stream dropping (a blip, a restart of core) mustn't lose the panes it
+    shows. They wait for it; it claims them straight after its hello and sends their content afresh."""
+    c, james = core["c"], core["james"]
+    listed = lambda: {p["id"]: p["state"] for p in c.get("/v1/workspaces/ws_1/panes", headers=james).json()}  # noqa: E731
+    with stream(c, james, APP) as app:
+        with stream(c, core["mac"], NODE) as node:
+            pid = opened(core, node, app)
+            other = opened(core, node, app, {**BODY, "target": {"url": PR["url"] + "0"}})
+            tap = {"t": "pane", "id": pid, "seq": 0, "op": "input", "event": {"kind": "tap", "block": "approve"}}
+            app.send_json(tap)
+            assert next_of(node, "pane")["seq"] == 0
+        eventually(lambda: listed() == {pid: "away", other: "away"})
+        app.send_json({**tap, "seq": 1})                 # its node away: held, and not answered "gone"
+        with stream(c, core["mac"], NODE) as node:
+            node.send_json({"t": "pane_ctl", "op": "resume", "panes": [
+                claim(pid, up=0), claim("pane_999"), claim(other, person="editor"), "junk"]})
+            assert next_of(node, "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "resend"}
+            assert next_of(node, "pane_ctl") == {"t": "pane_ctl", "id": "pane_999", "op": "close", "reason": "not held"}
+            assert next_of(node, "pane_ctl") == {"t": "pane_ctl", "id": other, "op": "close", "reason": "not held"}
+            closed = next_of(app, "pane_ctl")            # the one it didn't claim as it is: closed, as of its last
+            assert (closed["id"], closed["op"], closed["reason"]) == (other, "closed", "node_gone") and closed["as_of"]
+            node.send_json({"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": BLOCKS})   # its count starts again
+            assert next_of(app, "pane") == {"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": BLOCKS}
+            app.send_json({**tap, "seq": 2})
+            assert next_of(node, "pane")["seq"] == 1     # the held tap never reached it; core counts on from up
+            assert listed() == {pid: "open"}
+    eventually(lambda: rows(core, "SELECT close_reason FROM panes WHERE id = ?", (int(other[5:]),))
+               == [{"close_reason": "node_gone"}])
+
+
+def test_a_node_back_that_claims_nothing_lets_its_panes_close(core, monkeypatch):
+    """A node from before resume says nothing after its hello: its machine's waiting panes close then, as
+    they did when it left, rather than a minute later."""
+    monkeypatch.setattr(panes, "CLAIM_SECONDS", 0.2)
+    c, james = core["c"], core["james"]
+    with stream(c, james, APP) as app:
+        with stream(c, core["mac"], NODE) as node:
+            pid = opened(core, node, app)
+        with stream(c, core["mac"], NODE):
+            closed = next_of(app, "pane_ctl")
+            assert (closed["id"], closed["op"], closed["reason"]) == (pid, "closed", "node_gone")
+
+
+def test_panes_left_open_by_the_last_core_wait_for_their_nodes(tmp_path, monkeypatch):
+    """Core restarting (a deploy) keeps the panes its nodes still show: they claim them when they're back.
+    One nobody claims closes as `core restarted`, its apps keeping what it last showed."""
     monkeypatch.setenv("MB_STORAGE", "local")
     monkeypatch.setenv("MB_STREAM", "1")
     with TestClient(create_app(tmp_path)) as c:
         mac, james = make_token(tmp_path, "mac", "agent"), make_token(tmp_path, "james", "admin")
-        with stream(c, mac, NODE) as node:
-            r = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY)
-            next_of(node, "command")
+        with stream(c, mac, NODE) as node, stream(c, james, APP) as app:
+            first = {"c": c, "james": james}
+            pid = opened(first, node, app)
+            other = opened(first, node, app, {**BODY, "target": {"url": PR["url"] + "0"}})
+            eventually(lambda: len(rows({"data": tmp_path}, "SELECT 1 FROM pane_snapshots")) == 2)
     cx = db.connect(tmp_path / "board.db")
     try:
         cx.execute("UPDATE panes SET closed_at = NULL, close_reason = NULL")   # as a core that died would leave it
     finally:
         cx.close()
-    with TestClient(create_app(tmp_path)):
-        eventually(lambda: rows({"data": tmp_path}, "SELECT close_reason FROM panes")
-                   == [{"close_reason": "core restarted"}])
-    assert r.status_code == 201
+    with TestClient(create_app(tmp_path)) as c:
+        listed = lambda: {p["id"]: p["state"] for p in c.get("/v1/workspaces/ws_1/panes", headers=james).json()}  # noqa: E731
+        eventually(lambda: listed() == {pid: "away", other: "away"})
+        with stream(c, james, APP) as app:
+            tap = {"t": "pane", "id": pid, "seq": 7, "op": "input", "event": {"kind": "tap", "block": "approve"}}
+            app.send_json(tap)                           # held while its node is away, not answered "gone"
+            with stream(c, mac, NODE) as node:
+                node.send_json({"t": "pane_ctl", "op": "resume", "panes": [claim(pid, up=3)]})
+                assert next_of(node, "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "resend"}
+                closed = next_of(app, "pane_ctl")
+                assert (closed["id"], closed["op"], closed["reason"]) == (other, "closed", "core restarted")
+                assert closed["as_of"]                   # its snapshot, kept from before the restart
+                node.send_json({"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": BLOCKS})
+                assert next_of(app, "pane")["op"] == "set"
+                app.send_json({**tap, "seq": 8})
+                assert next_of(node, "pane")["seq"] == 4
+                assert listed() == {pid: "open"}
+    eventually(lambda: rows({"data": tmp_path}, "SELECT close_reason FROM panes WHERE id = ?", (int(other[5:]),))
+               == [{"close_reason": "core restarted"}])
 
 
 def statements(r) -> int:

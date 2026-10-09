@@ -1814,8 +1814,10 @@ CREATE TABLE IF NOT EXISTS panes (
     request_id bigint,
     opened_at double precision NOT NULL,
     closed_at double precision,
-    close_reason text
+    close_reason text,
+    token_id bigint                     -- the app token that opened it (panes_held, after a restart too)
 );
+ALTER TABLE panes ADD COLUMN IF NOT EXISTS token_id bigint;
 CREATE INDEX IF NOT EXISTS panes_open ON panes(member_id) WHERE closed_at IS NULL;
 -- what a blocks or board pane last showed its person, by what it shows (panes.key_of)
 CREATE TABLE IF NOT EXISTS pane_snapshots (

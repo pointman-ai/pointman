@@ -11,8 +11,13 @@ for the Mac and the iPad).
 Core checks each frame's shape and size, keeps the last content of a `blocks` or `board` pane (its
 `set` with its patches applied) as the person's snapshot of what it shows, and closes a pane as it
 closes a terminal: either side says so, 30 idle minutes, its node gone (the apps keep the snapshot,
-"as of"), the person's apps gone 30 s, a day old, no node took it in 60 s, or core restarted. Opens
-and closes are audited; content never is.
+"as of"), the person's apps gone 30 s, a day old, or no node took it in 60 s. Opens and closes are
+audited; content never is.
+
+A pane outlives a dropped node stream, and core's own restart: it waits RESUME_SECONDS for its node to
+come back and claim it (`pane_ctl resume`, straight after the node's hello), holding the apps' frames
+meanwhile, and the node sends its content afresh. One nobody claims closes then, as `node_gone` (or
+`core restarted`), its apps keeping what it last showed.
 
 A person's layout is theirs, in `layouts`, one per workspace: windows, each with tabs, each tab a tree
 of splits and panes (James, 5179 [5226]). A pane's address is `w1:t2:p3` (window 1, tab 2, pane 3 in
@@ -47,6 +52,9 @@ SWEEP_SECONDS = 10                      # also how often a patched snapshot is s
 OPEN_PER_PERSON = 32
 MAX_CONTENT = 1 << 20                   # a pane's content, as JSON: the stream's frame limit
 HELD_GRACE = 5                          # an app's panes_held spares panes opened this recently (in flight)
+RESUME_SECONDS = 60                     # a pane whose node left (or core restarted) waits this long for its claim
+CLAIM_SECONDS = 5                       # a node back on the stream claims its machine's panes by then, or they close
+MAX_CLAIMS = 256                        # panes one resume names
 MAX_TARGET = 4096                       # a pane's target and context, as JSON
 MAX_LAYOUT = 64 * 1024
 MAX_LAYOUT_PANES = 64
@@ -182,9 +190,10 @@ def open_pane(conn, *, p, workspace_id: int, machine: str, extension: str, pane:
                         (p.member_id,)).fetchone()[0] >= OPEN_PER_PERSON:
             raise Refused(429, "rate_limited", f"at most {OPEN_PER_PERSON} panes open at once: close one")
         pid, = conn.execute("""INSERT INTO panes (workspace_id, member_id, opened_by, machine, extension, pane, target,
-                                                  key, opened_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                                                  key, opened_at, token_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                               RETURNING id""",
                             (workspace_id, p.member_id, opened_by, machine, extension, pane, compact(target), key,
-                             t)).fetchone()
+                             t, p.token_id)).fetchone()
         rid = queue(conn, {"pane": f"pane_{pid}", "extension": extension, "open": pane, "target": target,
                            "context": context, "viewer": {"person": p.handle}}, machine, p, workspace_id)
         conn.execute("UPDATE panes SET request_id = ? WHERE id = ?", (rid, pid))
@@ -212,13 +221,15 @@ def record_close(conn, pid: int, reason: str, *, fmt: str | None = None, title: 
                      token_kind="app", workspace_id=row["workspace_id"])
 
 
-def close_left_open(conn) -> int:
-    """At start: panes a core before this one had open can't be relayed any more, so they're closed (the
-    apps open them again from their layouts)."""
-    rows = conn.execute("SELECT id FROM panes WHERE closed_at IS NULL").fetchall()
-    for r in rows:
-        record_close(conn, r["id"], "core restarted")
-    return len(rows)
+def left_open(conn) -> list[dict]:
+    """At start: the panes a core before this one had open, with whose they are and what they last showed,
+    for their nodes to claim (Relay.restore)."""
+    rows = conn.execute("""SELECT p.*, m.handle, s.format AS snap_format, s.content AS snap_content,
+                                  s.as_of AS snap_as_of
+                           FROM panes p JOIN members m ON m.id = p.member_id
+                           LEFT JOIN pane_snapshots s ON s.member_id = p.member_id AND s.key = p.key
+                           WHERE p.closed_at IS NULL ORDER BY p.id""").fetchall()
+    return [dict(r) for r in rows]
 
 
 # ---------------------------------------------------------------- content: set and patch
@@ -447,9 +458,12 @@ class Live:
     asked_next: int = 0
     as_of: float = field(default_factory=db.now)
     token_id: int | None = None       # the app token that opened it: its panes_held says if it still shows it
-    extension: str = ""               # what it is, for its timing (otel.pane_filled)
+    extension: str = ""               # what it is, for its timing (otel.pane_filled) and its node's claim
     pane: str = ""
     filled: bool = False              # its first content has reached core
+    person: str = ""                  # whose it is, by handle: a claim names them
+    away: float | None = None         # its node left (or core restarted) then: it waits RESUME_SECONDS for a claim
+    away_reason: str = "node_gone"    # what it closes as if nobody claims it
 
 
 class Relay:
@@ -466,11 +480,27 @@ class Relay:
         self.loop: asyncio.AbstractEventLoop | None = None
 
     def add(self, pid: int, member_id: int, machine: str, request_id: int, key: str, token_id: int | None = None,
-            extension: str = "", pane: str = "") -> None:
+            extension: str = "", pane: str = "", person: str = "") -> None:
         now = time.monotonic()
         with self.lock:
             self.live[pid] = Live(pid, member_id, machine, request_id, key, now, now, node=self.taken.pop(pid, None),
-                                  token_id=token_id, extension=extension, pane=pane)
+                                  token_id=token_id, extension=extension, pane=pane, person=person)
+
+    def restore(self, rows: list[dict]) -> None:
+        """At start (run): the panes the last core had open wait for their nodes' claims, as if each node had
+        just left, and close as `core restarted` if none comes."""
+        now, wall = time.monotonic(), db.now()
+        apps = {a.member_id for a in list(self.streams.apps.values())}
+        with self.lock:
+            for r in rows:
+                content = db.loads(r["snap_content"], None) if r["snap_format"] in KEPT else None
+                self.live[r["id"]] = Live(
+                    r["id"], r["member_id"], r["machine"], r["request_id"] or 0, r["key"],
+                    opened=now - max(0.0, wall - r["opened_at"]), seen=now, token_id=r["token_id"],
+                    extension=r["extension"], pane=r["pane"], person=r["handle"], format=r["format"] or r["snap_format"],
+                    title=r["title"], content=content, saved=content is not None, filled=True,
+                    as_of=r["snap_as_of"] or wall, apps_left=None if r["member_id"] in apps else now,
+                    away=now, away_reason="core restarted")
 
     def took(self, params: dict, conn_id: str) -> None:
         """A node stream was sent pane.open: that node holds the pane now."""
@@ -508,6 +538,11 @@ class Relay:
                 await app.send({"t": "pane_ctl", "id": got[1]["id"], "op": "closed", "reason": "gone"})
             return
         out = got[1]
+        if p.away is not None:                # its node is away for now: held, not passed on (a resend follows its claim)
+            if out.get("op") == "close":
+                reason = out["reason"] or "closed in the app"
+                await self.close(p, reason, apps={**out, "op": "closed", "reason": reason})
+            return
         if out["t"] == "pane":
             if out["seq"] <= p.up.get(app.conn_id, -1):
                 return                    # seen already from this app (a replay)
@@ -525,6 +560,9 @@ class Relay:
             await self.close(p, reason, apps={**out, "op": "closed", "reason": reason})
 
     async def from_node(self, node, msg: dict) -> None:
+        if msg.get("t") == "pane_ctl" and msg.get("op") == "resume":
+            await self.resume(node, msg.get("panes"))
+            return
         got = frame(msg, "node")
         p = self.live.get(got[0]) if got else None
         if p is None or p.node != node.conn_id:
@@ -644,12 +682,71 @@ class Relay:
         self.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self.close(p, reason, apps=ctl)))
 
     async def node_gone(self, conn_id: str) -> None:
-        """A node's stream dropped: its panes close, and their apps keep showing what they last had."""
-        for p in [p for p in list(self.live.values()) if p.node == conn_id]:
-            ctl = {"t": "pane_ctl", "id": f"pane_{p.id}", "op": "closed", "reason": "node_gone"}
-            if p.content is not None:
-                ctl["as_of"] = iso(p.as_of)
-            await self.close(p, "node_gone", apps=ctl)
+        """A node's stream dropped: its panes wait RESUME_SECONDS for it to come back and claim them, and their
+        apps aren't told unless it doesn't (sweep_once)."""
+        now = time.monotonic()
+        for p in list(self.live.values()):
+            if p.node == conn_id:
+                p.node, p.away, p.away_reason = None, now, "node_gone"
+
+    def node_back(self, node) -> None:
+        """A node said hello: its machine's panes that were waiting are claimed within CLAIM_SECONDS (a node
+        that never sends resume), or close."""
+        if self.loop is None or not node.machine:
+            return
+        back = time.monotonic()
+        self.loop.call_later(CLAIM_SECONDS, lambda: asyncio.ensure_future(self._unclaimed(node.machine, back)))
+
+    async def _unclaimed(self, machine: str, before: float) -> None:
+        """Its machine's node is back and didn't claim these, away since before then: closed."""
+        for p in [p for p in list(self.live.values())
+                  if p.machine == machine and p.away is not None and p.away <= before]:
+            await self._lost(p)
+
+    async def _lost(self, p: Live) -> None:
+        """Nobody claimed it: closed, its apps keeping what it last showed."""
+        ctl = {"t": "pane_ctl", "id": f"pane_{p.id}", "op": "closed", "reason": p.away_reason}
+        if p.content is not None:
+            ctl["as_of"] = iso(p.as_of)
+        await self.close(p, p.away_reason, apps=ctl)
+
+    def _claimed(self, node, claim) -> Live | None:
+        """The pane a node's claim names, if it's that machine's, as the same extension's pane with the same
+        target and person."""
+        if not isinstance(claim, dict) or not node.bound or not node.machine or OPEN_KIND not in node.kinds:
+            return None
+        p = self.live.get(_id(claim.get("id")))
+        target = claim.get("target")
+        if p is None or p.machine != node.machine or not isinstance(target, dict):
+            return None
+        if claim.get("extension") != p.extension or claim.get("open") != p.pane or claim.get("person") != p.person:
+            return None
+        try:
+            return p if key_of(p.extension, p.pane, target) == p.key else None
+        except (TypeError, ValueError, RecursionError):
+            return None
+
+    async def resume(self, node, claims) -> None:
+        """A node back on the stream names the panes it still has open (`pane_ctl resume`, straight after its
+        hello). Each one core holds for that machine, as the same extension's pane with the same target and
+        person, is that node's again, and the node is asked for its content afresh (resend: its frames while
+        away were dropped); any other gets `close`. The machine's waiting panes it didn't name close."""
+        if not isinstance(claims, list):
+            return
+        now = time.monotonic()
+        for claim in claims[:MAX_CLAIMS]:
+            p = self._claimed(node, claim)
+            if p is None:
+                if isinstance(claim, dict) and _id(claim.get("id")) is not None:
+                    await node.send({"t": "pane_ctl", "id": claim["id"], "op": "close", "reason": "not held"})
+                continue
+            p.node, p.away, p.seen, p.down = node.conn_id, None, now, -1    # its seqs may start again: a new count
+            up = claim.get("up")                  # the last input seq it had: core counts on from there
+            if _seq(up):
+                p.up_next = max(p.up_next, up + 1)
+            log.info("pane pane_%d on %s: claimed again by %s", p.id, p.machine, node.name)
+            await node.send({"t": "pane_ctl", "id": f"pane_{p.id}", "op": "resend"})
+        await self._unclaimed(node.machine, now)
 
     async def held(self, app, msg: dict) -> None:
         """An app's `panes_held` (loupe, thread 5179 [6170]): the panes it shows now, sent once per stream
@@ -683,32 +780,36 @@ class Relay:
         now = time.monotonic()
         for p in list(self.live.values()):
             ctl = {"t": "pane_ctl", "id": f"pane_{p.id}", "op": "close"}
-            if now - p.seen >= IDLE_SECONDS or now - p.opened >= MAX_SECONDS:
+            if p.away is not None and now - p.away >= RESUME_SECONDS:
+                await self._lost(p)
+            elif now - p.seen >= IDLE_SECONDS or now - p.opened >= MAX_SECONDS:
                 why = "idle" if now - p.seen >= IDLE_SECONDS else "too long"
                 await self.close(p, why, node={**ctl, "reason": why}, apps={**ctl, "op": "closed", "reason": why})
             elif p.apps_left is not None and now - p.apps_left >= APP_GRACE_SECONDS:
                 await self.close(p, "app gone", node={**ctl, "reason": "app gone"})
-            elif p.node is None and now - p.opened >= UNTAKEN_SECONDS:
+            elif p.node is None and p.away is None and now - p.opened >= UNTAKEN_SECONDS:
                 await self.close(p, "no node took it", apps={**ctl, "op": "closed", "reason": "no node took it"})
             elif p.dirty:
                 p.dirty = False
                 self._save_soon(p)
 
     async def run(self, changes) -> None:
-        """For core's whole life (app.py's lifespan): closes what a core before this one left open, then
-        idle panes and those whose person's apps have gone, and saves patched snapshots."""
+        """For core's whole life (app.py's lifespan): what a core before this one left open waits for its
+        nodes' claims; then idle panes, unclaimed ones and those whose person's apps have gone close, and
+        patched snapshots are saved."""
         self.loop = asyncio.get_running_loop()
         try:
-            def left_open() -> int:
+            def found() -> list[dict]:
                 conn = db.connect(self.db_path)
                 try:
-                    return close_left_open(conn)
+                    return left_open(conn)
                 finally:
                     conn.close()
-            if n := await asyncio.to_thread(left_open):
-                log.info("closed %d pane(s) left open by the last core", n)
+            if rows := await asyncio.to_thread(found):
+                self.restore(rows)
+                log.info("%d pane(s) left open by the last core wait for their nodes", len(rows))
         except Exception:  # noqa: BLE001
-            log.exception("closing panes left open failed")
+            log.exception("restoring panes left open failed")
         while not changes.closing:
             try:
                 await self.sweep_once()

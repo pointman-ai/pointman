@@ -354,6 +354,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     kinds=_kinds(hello.get("kinds")), token_name=p.name, extensions=_extensions(hello.get("extensions")),
                     send=send, bound=bound, workspace_id=workspace_id)
         streams.nodes[conn_id] = node
+        streams.panes.node_back(node)       # its machine's waiting panes: claimed soon, or closed (panes.py)
         otel.connected("node", 1)
         await send({"t": "welcome", "protocol": PROTOCOL, "core": __version__, "node": node.name,
                     "ping": PING_SECONDS})

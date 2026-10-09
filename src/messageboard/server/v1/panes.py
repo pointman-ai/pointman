@@ -32,7 +32,8 @@ def pane_out(r, live: panes.Live | None, snap: dict | None = None, opened_by: st
     if r["closed_at"] is not None:
         state = "closed"
     else:
-        state = "open" if live is not None and live.format else "opening"
+        state = "away" if live is not None and live.away is not None else \
+            "open" if live is not None and live.format else "opening"     # away: its node is to claim it again
     return PaneOut(id=encode("pane", r["id"]), extension=r["extension"], open=r["pane"], machine=r["machine"],
                    state=state, format=(live.format if live else None) or r["format"],
                    title=(live.title if live else None) or r["title"], opened_by=opened_by,
@@ -74,7 +75,7 @@ def open_pane(body: NewPane, request: Request, w: Workspace = Depends(workspace)
     except panes.Refused as e:
         raise refused(e) from None
     streams.panes.add(pid, p.member_id, machine, rid, panes.key_of(body.extension, body.open, target),
-                      token_id=p.token_id, extension=body.extension, pane=body.open)
+                      token_id=p.token_id, extension=body.extension, pane=body.open, person=p.handle)
     return PaneOut(id=encode("pane", pid), extension=body.extension, open=body.open, machine=machine, state="opening",
                    format=snap["format"] if snap else None, title=snap["title"] if snap else None,
                    opened_at=iso(at), snapshot=snapshot_out(snap))
