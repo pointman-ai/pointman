@@ -1,0 +1,122 @@
+# Every key a theme file takes (docs/dev/themes.md). The apps, core, the CLI and the docs check theme files
+# against this one list, so a key added here is a key everywhere.
+#
+# A key: { type, required (default false), default, values (an enum's), min, max, doc }.
+# Types: int, number, bool, string, id (^[a-z][a-z0-9-]{1,31}$), enum, color ("#RRGGBB", "#RRGGBBAA" or
+# "system.<name>"), colors (a list of colours), color_or_colors, stops (a list of {color, at}), glows (a list of
+# {color, x, y}), unlock ("days_in_a_row:N", "days_on_board:N" or "decisions_answered:N").
+# A section with required = true must be in every file; [layer.<kind>] lists each scene layer kind's keys.
+
+system_colors = ["red", "orange", "yellow", "green", "mint", "teal", "cyan", "blue", "indigo", "purple", "pink",
+                 "brown", "gray"]
+
+[file]
+format = { type = "int", required = true, values = [1], doc = "This format's version" }
+
+[theme]
+required = true
+keys.id = { type = "id", required = true, doc = "The theme's id: its file's name" }
+keys.name = { type = "string", required = true, max = 24, doc = "Its name in Settings › Theme" }
+keys.summary = { type = "string", required = true, max = 80, doc = "One line under its name" }
+keys.scheme = { type = "enum", required = true, values = ["light", "dark"], doc = "Light themes are offered by day, dark ones by night" }
+keys.family = { type = "string", default = "", doc = "Themes with the same family show as one row with a picker" }
+keys.unlock = { type = "unlock", default = "", doc = "What earns it: days_in_a_row:N, days_on_board:N or decisions_answered:N" }
+keys.order = { type = "int", default = 100, doc = "Where it sits in the picker, lowest first" }
+
+[sky]
+required = true
+keys.stops = { type = "stops", required = true, doc = "The background, top to bottom" }
+keys.surface = { type = "color", required = true, doc = "Cards and grouped rows" }
+keys.edge = { type = "color", required = true, doc = "Their edge" }
+keys.track = { type = "color", required = true, doc = "A ring's or bar's empty track" }
+keys.glows = { type = "glows", default = [], doc = "Soft light at the top" }
+
+[hues]
+required = true
+keys.accent = { type = "color", required = true, doc = "The board's accent" }
+keys.highlight = { type = "color", required = true, doc = "What picks things out" }
+keys.alert = { type = "color", default = "system.red", doc = "Errors and needs-you" }
+keys.warm = { type = "color", default = "system.orange", doc = "Waiting and warnings" }
+keys.done = { type = "color", default = "system.green", doc = "Done and healthy" }
+keys.ink = { type = "color", default = "#FFFFFF", doc = "Text on a filled badge" }
+keys.alert_ink = { type = "color", default = "#FFFFFF", doc = "Text on an alert" }
+keys.series = { type = "colors", required = true, min = 3, max = 12, doc = "A chart's series, in order" }
+
+[syntax]
+doc = "Code's colours. Left out: GitHub's light or dark, by scheme"
+keys.plain = { type = "color", required = true }
+keys.keyword = { type = "color", required = true }
+keys.string = { type = "color", required = true }
+keys.number = { type = "color", required = true }
+keys.comment = { type = "color", required = true }
+keys.type = { type = "color", required = true }
+keys.function = { type = "color", required = true }
+keys.key = { type = "color", required = true, doc = "A key in JSON, TOML or YAML; a diff's hunk header" }
+keys.added = { type = "color", required = true }
+keys.removed = { type = "color", required = true }
+
+[terminal]
+doc = "Terminals in this theme. Left out: today's dark terminal"
+keys.background = { type = "color", required = true }
+keys.foreground = { type = "color", required = true }
+keys.cursor = { type = "color", required = true }
+keys.selection = { type = "color", required = true }
+keys.palette = { type = "colors", min = 16, max = 16, doc = "The 16 ANSI colours, 0 to 15" }
+
+[scene]
+doc = "The picture behind Today and the Mac's list panes"
+keys.caption = { type = "string", required = true, max = 40, doc = "Settings › Theme › Background's line" }
+keys.sky = { type = "colors", required = true, min = 2, doc = "Its own gradient, top to bottom" }
+keys.motion = { type = "bool", default = false, doc = "True if any layer moves" }
+keys.layer = { type = "layers", default = [], doc = "Back to front; each has a kind and that kind's keys" }
+
+# Scene layer kinds: x across from the left, y down from the top, sizes of the scene's width, all 0 to 1.
+
+[layer.sun]
+doc = "A low sun or moon with its glow"
+keys.x = { type = "number", required = true }
+keys.y = { type = "number", required = true }
+keys.size = { type = "number", required = true, doc = "Its radius" }
+keys.disc = { type = "color_or_colors", required = true, doc = "Its face: a colour, or 2+ top to bottom" }
+keys.glow = { type = "color", required = true }
+keys.stripes = { type = "int", default = 0, min = 0, max = 12, doc = "Bands cut out of its lower half (an outrun sun)" }
+
+[layer.stars]
+doc = "Stars in the top 60%"
+keys.count = { type = "int", required = true, min = 0, max = 2000 }
+keys.color = { type = "color", default = "#FFFFFF" }
+keys.seed = { type = "int", default = 7 }
+keys.twinkle = { type = "bool", default = false, doc = "They twinkle (moves)" }
+
+[layer.ribbon]
+doc = "A band of northern lights"
+keys.y = { type = "number", required = true }
+keys.depth = { type = "number", required = true }
+keys.phase = { type = "number", required = true }
+keys.color = { type = "color", required = true }
+keys.drift = { type = "number", default = 0, doc = "How fast it sways (moves)" }
+
+[layer.ridge]
+doc = "A range of hills"
+keys.base = { type = "number", required = true, doc = "Where it sits" }
+keys.rise = { type = "number", required = true, doc = "How high its peaks go" }
+keys.waves = { type = "number", required = true }
+keys.phase = { type = "number", required = true }
+keys.top = { type = "color", required = true }
+keys.bottom = { type = "color", required = true }
+keys.stroke = { type = "color", default = "", doc = "An outline along its top (wireframe hills)" }
+
+[layer.rain]
+doc = "Code falling in columns"
+keys.color = { type = "color", required = true }
+keys.size = { type = "number", required = true, doc = "The glyphs' size in points" }
+keys.glyphs = { type = "string", default = "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾜﾝ0123456789Z:.=*+<>" }
+keys.speed = { type = "number", default = 0, doc = "How fast it falls (moves)" }
+
+[layer.skyline]
+doc = "Buildings along the bottom with lit windows"
+keys.base = { type = "number", required = true, doc = "The street" }
+keys.rise = { type = "number", required = true, doc = "The tallest" }
+keys.color = { type = "color", required = true }
+keys.window = { type = "color", required = true }
+keys.seed = { type = "int", default = 21 }

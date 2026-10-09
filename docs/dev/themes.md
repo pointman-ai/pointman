@@ -15,7 +15,8 @@ A theme of yours can't take a built-in's id: copy one with `pointman themes new 
 
 ## The file
 
-TOML. A colour is `"#RRGGBB"`, `"#RRGGBBAA"` (alpha last), or `"system.<name>"` for the system's own,
+TOML, checked against [themes/schema.toml](../../themes/schema.toml): every key, its type, default and
+doc, in one list the apps, core, the CLI and these docs all read. A colour is `"#RRGGBB"`, `"#RRGGBBAA"` (alpha last), or `"system.<name>"` for the system's own,
 which adapts as the system's does: red, orange, yellow, green, mint, teal, cyan, blue, indigo, purple,
 pink, brown or gray. An unknown key, a missing required one or a value of the wrong type is an error
 naming the key and line; nothing is ignored.
