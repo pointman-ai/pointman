@@ -531,6 +531,8 @@ const RUST_LABEL: &str = "ai.aurelio.messageboard.node";
 const RUST_UNIT: &str = "pointman-rust-node";
 /// The Python node's systemd units: the one `pointman init` described, else nixos's hand-made one from before.
 const PYTHON_UNITS: [&str; 2] = ["pointman-node", "mb-agent"];
+/// nixos's hourly timer that upgraded and restarted the Python node.
+const PYTHON_UPDATER: &str = "mb-update.timer";
 
 /// The jobs the Rust node takes when it runs the machine alone (install-macos.sh --alone's kinds, MB-283):
 /// the vault's, wakes, terminals and agents' questions, devices and permissions, then spawning agents,
@@ -729,6 +731,13 @@ fn retire_python_node(p: &Places, m: &mut dyn Machine, out: &mut dyn Write) -> R
         let _ = m.run(&strings(&[&"systemctl", &"--user", &"disable", &"--now", &unit]));
         std::fs::rename(&file, off(&file))?;
         writeln!(out, "stopped the Python node ({unit}); its unit is {}", off(&file).display())?;
+    }
+    // its hourly updater (uv tool upgrade + restart-if-idle) would bring the Python node back, as
+    // install-linux.sh --alone says (514d50c)
+    let enabled = m.run(&strings(&[&"systemctl", &"--user", &"is-enabled", &PYTHON_UPDATER]));
+    if enabled.is_ok_and(|r| r.ok) {
+        let _ = m.run(&strings(&[&"systemctl", &"--user", &"disable", &"--now", &PYTHON_UPDATER]));
+        writeln!(out, "stopped the Python node's hourly updater ({PYTHON_UPDATER})")?;
     }
     Ok(())
 }
@@ -1904,7 +1913,10 @@ mod tests {
         fn run(&mut self, argv: &[String]) -> std::io::Result<Ran> {
             self.ran.push(argv.to_vec());
             let two = argv.iter().take(2).cloned().collect::<Vec<_>>().join(" ");
-            if let Some((_, said)) = self.fail.iter().find(|(w, _)| *w == two) {
+            // `fail` keys are the first words of the command: two, or more where those aren't enough
+            let all = argv.join(" ");
+            let starts = |w: &str| all == w || all.starts_with(&format!("{w} "));
+            if let Some((_, said)) = self.fail.iter().find(|(w, _)| starts(w)) {
                 return Ok(Ran { ok: false, stdout: String::new(), stderr: said.clone() });
             }
             let stdout = self.said.iter().find(|(w, _)| *w == two).map(|(_, s)| s.clone()).unwrap_or_default();
@@ -2320,6 +2332,8 @@ mod tests {
             [
                 s(&["systemctl", "--user", "disable", "--now", "pointman-node"]),
                 s(&["systemctl", "--user", "disable", "--now", "mb-agent"]),
+                s(&["systemctl", "--user", "is-enabled", "mb-update.timer"]),
+                s(&["systemctl", "--user", "disable", "--now", "mb-update.timer"]),
                 s(&["systemctl", "--user", "daemon-reload"]),
                 s(&["systemctl", "--user", "enable", "pointman-rust-node"]),
                 s(&["systemctl", "--user", "restart", "pointman-rust-node"]),
@@ -2336,18 +2350,21 @@ mod tests {
         assert!(!units.join("pointman-node.service").exists() && !units.join("mb-agent.service").exists());
         assert!(text(out).ends_with(&format!(
             "stopped the Python node (pointman-node); its unit is {}\nstopped the Python node (mb-agent); its unit is \
-             {}\nrunning pointman-rust-node: {}, taking {}; log: journalctl --user -u pointman-rust-node -f\n",
+             {}\nstopped the Python node's hourly updater (mb-update.timer)\nrunning pointman-rust-node: {}, taking {}; \
+             log: journalctl --user -u pointman-rust-node -f\n",
             old.display(),
             older.display(),
             bin.display(),
             NODE_KINDS.join(",")
         )));
 
-        // again, as `node service install`: nothing left to stop, and with lingering off, a note
-        let mut m = Fake::default();
+        // again, as `node service install`: nothing left to stop (the timer's off), and with lingering off, a note
+        let off_timer = vec![("systemctl --user is-enabled".into(), "disabled\n".into())];
+        let mut m = Fake { fail: off_timer, ..Default::default() };
         let mut out = Vec::new();
         service("install", &p, &mut m, &mut out).unwrap();
-        assert_eq!(m.ran.len(), 4);
+        assert_eq!(m.ran.len(), 5);
+        assert_eq!(m.ran[0], s(&["systemctl", "--user", "is-enabled", "mb-update.timer"]));
         let user = std::env::var("USER").unwrap_or_else(|_| "you".into());
         assert!(text(out).ends_with(&format!(
             "-f\nnote: lingering is off, so it stops when you log out (NixOS: users.users.{user}.linger = true)\n"
