@@ -9,7 +9,6 @@ import json
 import logging
 import re
 import sqlite3
-import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -193,34 +192,27 @@ def build(ctx) -> MCPServer:
         finally:
             conn.close()
 
-    # at most once every REFRESH_EVERY seconds, the last change always followed by one: the change watcher
-    # calls it after every write anywhere (a run's progress is ~2 a second), and a session only reads the
-    # instructions when it connects (optimisation sprint, thread 6216)
-    last, pending, lock = [0.0], [None], threading.Lock()
+    # at most once every REFRESH_EVERY seconds: the change watcher calls it after every write anywhere (a run's
+    # progress is ~2 a second), and a session only reads the instructions when it connects. A change inside
+    # the window is left pending, for the next change after it or core's clock (every 30 s) to make
+    # (optimisation sprint, thread 6216)
+    last, pending = [0.0], [False]
 
     def refresh_soon() -> None:
-        with lock:
-            wait = last[0] + REFRESH_EVERY - time.monotonic()
-            if wait > 0:
-                if pending[0] is None:
-                    pending[0] = threading.Timer(wait, run_refresh)
-                    pending[0].daemon = True
-                    pending[0].start()
-                return
-            last[0] = time.monotonic()
+        if time.monotonic() - last[0] < REFRESH_EVERY:
+            pending[0] = True
+            return
+        last[0], pending[0] = time.monotonic(), False
         refresh_instructions()
 
-    def run_refresh() -> None:
-        with lock:
-            pending[0] = None
-            last[0] = time.monotonic()
-        try:
-            refresh_instructions()
-        except Exception:  # noqa: BLE001 - a later change tries again
-            log.exception("refreshing the MCP instructions failed")
+    def refresh_pending() -> None:
+        if pending[0]:
+            last[0] = 0.0
+            refresh_soon()
 
     ctx.refresh_instructions = refresh_instructions       # now (at start, and in tests)
     ctx.refresh_instructions_soon = refresh_soon          # the change watcher's
+    ctx.refresh_instructions_pending = refresh_pending    # core's clock's
 
     @asynccontextmanager
     async def session(context: Context):

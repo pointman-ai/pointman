@@ -1067,7 +1067,7 @@ def pending_wakes(conn, only: set[str] | None = None,
     every commit, and most of the hundreds of agents (every session ever named) have nothing new, so one
     query finds those that might, and only they get a full look. `only` narrows it to the agents core
     wakes now, as each full look is a whole inbox read (MB-315: this was a quarter of core's CPU)."""
-    maybe = _maybe_inbox(conn)
+    maybe = _maybe_inbox(conn, only, after)
     out: dict[str, list[dict]] = {}
     for m in conn.execute("SELECT id, handle, inbox_cursor FROM members WHERE wake = 1 AND kind = 'agent'").fetchall():
         if only is not None and m["handle"] not in only:
@@ -1083,22 +1083,33 @@ def pending_wakes(conn, only: set[str] | None = None,
     return out
 
 
-def _maybe_inbox(conn) -> set[int]:
+def _maybe_inbox(conn, only: set[str] | None = None, after: dict[str, int] | None = None) -> set[int]:
     """Agents on a wake list with anything in their inbox: inbox()'s three reasons (a mention, a DM,
-    a reply in a thread they've posted in) for all of them at once."""
+    a reply in a thread they've posted in) for all of them at once. Each counts from where it has got to:
+    what it has read, or where core's waking has got to for it (`after`), whichever is later; and only
+    posts past the earliest of those are looked at. It was every thread each agent ever posted in: 100 ms
+    a look, and a look follows every commit (optimisation sprint, thread 6216). `only`: just these."""
+    a = after or {}
+    handles = sorted(only) if only is not None else None
     return {r[0] for r in conn.execute("""
-        WITH w AS (SELECT id, inbox_cursor FROM members WHERE wake = 1 AND kind = 'agent'),
-             joined AS (SELECT m.author_id AS member_id, COALESCE(m.thread_id, m.id) AS thread, MIN(m.id) AS since
-                        FROM messages m JOIN w ON w.id = m.author_id GROUP BY 1, 2)
-        SELECT w.id FROM w JOIN mentions mn ON mn.member_id = w.id JOIN messages r ON r.id = mn.message_id
-        WHERE r.id > w.inbox_cursor AND r.author_id != w.id AND r.deleted = 0
+        WITH a AS (SELECT * FROM unnest(CAST(? AS text[]), CAST(? AS bigint[])) AS a(handle, last_id)),
+             w AS (SELECT m.id, GREATEST(COALESCE(m.inbox_cursor, 0), COALESCE(a.last_id, 0)) AS cur
+                   FROM members m LEFT JOIN a ON a.handle = m.handle
+                   WHERE m.wake = 1 AND m.kind = 'agent'
+                     AND (CAST(? AS text[]) IS NULL OR m.handle = ANY(CAST(? AS text[])))),
+             new AS (SELECT r.id, r.author_id, r.channel_id, r.thread_id FROM messages r
+                     WHERE r.id > (SELECT COALESCE(MIN(cur), 0) FROM w) AND r.deleted = 0)
+        SELECT w.id FROM w JOIN mentions mn ON mn.member_id = w.id JOIN new r ON r.id = mn.message_id
+        WHERE r.id > w.cur AND r.author_id != w.id
         UNION
         SELECT w.id FROM w JOIN channel_members cm ON cm.member_id = w.id
-            JOIN channels c ON c.id = cm.channel_id AND c.kind = 'dm' JOIN messages r ON r.channel_id = c.id
-        WHERE r.id > w.inbox_cursor AND r.author_id != w.id AND r.deleted = 0
+            JOIN channels c ON c.id = cm.channel_id AND c.kind = 'dm' JOIN new r ON r.channel_id = c.id
+        WHERE r.id > w.cur AND r.author_id != w.id
         UNION
-        SELECT w.id FROM w JOIN joined j ON j.member_id = w.id JOIN messages r ON r.thread_id = j.thread
-        WHERE r.id > j.since AND r.id > w.inbox_cursor AND r.author_id != w.id AND r.deleted = 0""")}
+        SELECT w.id FROM w JOIN new r ON r.thread_id IS NOT NULL AND r.id > w.cur AND r.author_id != w.id
+        WHERE EXISTS (SELECT 1 FROM messages mine WHERE mine.author_id = w.id AND mine.id < r.id AND mine.deleted = 0
+                      AND (mine.id = r.thread_id OR mine.thread_id = r.thread_id))""",
+        (list(a), [int(v or 0) for v in a.values()], handles, handles))}
 
 
 def channel_take(conn, member_id: int, after: int) -> tuple[int, list[dict]]:

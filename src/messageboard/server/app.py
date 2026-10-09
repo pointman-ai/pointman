@@ -718,6 +718,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                         log.info("clock: %d reminder(s) posted", reminded)
                     if gave_up := await asyncio.to_thread(spawn_folders.expire_due, db_path):
                         log.info("clock: %d spawn(s) unanswered, started in ~/agents", gave_up)
+                    if pending := getattr(app.state.ctx, "refresh_instructions_pending", None):
+                        await asyncio.to_thread(pending)     # the MCP directory's change left for later
                 except Exception:  # noqa: BLE001 - one bad pass mustn't stop the clock
                     log.exception("thread status failed")
                 await asyncio.sleep(30)
