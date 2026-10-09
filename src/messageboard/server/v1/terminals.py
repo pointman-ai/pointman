@@ -326,7 +326,7 @@ def device_job(c: sqlite3.Connection, request: Request, w: Workspace, p, machine
                                     "device": fingerprint})
     if not request.app.state.ctx.streams.takes(machine, kind, w.id):
         raise ApiError(409, "conflict", f"{machine}'s node isn't on the stream taking device approvals: try again when "
-                                        f"it's back, or run `pointman allow --device {fingerprint}` on {machine}")
+                                        f"it's back, or run `pointman devices add {fingerprint}` on {machine}")
     with core_db.transaction(c):
         rid = terminals.queue(c, kind, {"signed": signed.model_dump()}, machine, p, w.id)
         audit.by(c, p, f"{kind}_asked", fingerprint, {"machine": machine, "by": signer, "job": encode("job", rid)},

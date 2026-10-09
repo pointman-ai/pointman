@@ -830,7 +830,7 @@ def test_only_your_own_devices_from_a_devices_app_on_a_machine_there_is(core):
     # a node that doesn't take device approvals (or none there): the app hears at once, nothing waits
     with stream(c, core["mac"], NODE):
         r = allow()
-        assert r.status_code == 409 and "pointman allow --device" in r.json()["error"]["message"]
+        assert r.status_code == 409 and "pointman devices add" in r.json()["error"]["message"]
     assert rows(core, "SELECT COUNT(*) AS n FROM requests WHERE kind LIKE 'device.%'")[0]["n"] == 1   # ada's
 
 
