@@ -1,7 +1,7 @@
 //! pointman: Pointman on a machine (MB-114; James, thread 2255 [2919]). It's the node, grown from
 //! pointman-node: one stream to core (docs/dev/stream.md), the jobs core sends it, and a local socket that
 //! carries the machine's sessions' MCP calls up that stream. And it's the command line: commands
-//! that act on the board call core's /v1 (`cli`). Core's own go to the Python `pointman-py`.
+//! that act on the board call core's /v1 (`cli`). Core's own run where core is.
 //! pointman-node's own names (`pointman-node run`, `pointman-node mcp`, …) still work, so installs needn't change.
 
 mod appconfig;
@@ -49,8 +49,7 @@ use tracing_subscriber::filter::LevelFilter;
     name = "pointman",
     version,
     about = "Pointman: this machine's node, and the board from the command line",
-    after_help = "Core's own commands (`pointman core …`, `launchd`) run on the Python `pointman-py`, which this \
-                  hands them to."
+    after_help = "`pair` for a core on this machine runs on the Python `pointman-py`, which this hands it to."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -169,6 +168,8 @@ enum Cmd {
     /// agent <name> [add|remove <extension>]: an agent's own extensions (behaviours, MCP servers)
     Agent(cli::extensions::AgentArgs),
     // end P1
+    /// The server, for its admins: tokens and the catalogue of extensions, as you (serve, backups: where core is)
+    Core(cli::core::CoreArgs), // MB-379
     #[command(external_subcommand)]
     Other(Vec<String>),
 }
@@ -661,6 +662,7 @@ fn main() -> Result<()> {
         Cmd::List(a) => cli::extensions::list(a),
         Cmd::Agent(a) => cli::extensions::agent(a),
         // end P1
+        Cmd::Core(a) => cli::core::run(a), // MB-379
         Cmd::Mcp(a) => {
             logging(LevelFilter::WARN);
             if let Some(server) = a.server {

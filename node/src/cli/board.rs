@@ -1051,7 +1051,7 @@ fn local_host(server: &str) -> bool {
     ["localhost", "127.0.0.1", "::1"].contains(&host.as_str()) || host.ends_with(".local")
 }
 
-fn pairing_link(url: &str, token: &str, name: Option<&str>) -> String {
+pub(super) fn pairing_link(url: &str, token: &str, name: Option<&str>) -> String {
     let link = format!("pointman://pair?url={}&token={}", api::part(url), api::part(token));
     match name {
         Some(n) => format!("{link}&name={}", api::part(n)),
@@ -1061,7 +1061,7 @@ fn pairing_link(url: &str, token: &str, name: Option<&str>) -> String {
 
 /// The QR code as Python's qrcode prints it (`QRCode(border=1).print_ascii(invert=True)`): two rows a
 /// line, in half blocks.
-fn qr_text(link: &str) -> Result<String> {
+pub(super) fn qr_text(link: &str) -> Result<String> {
     let code = qrcode::QrCode::new(link.as_bytes()).context("making the QR code")?;
     let n = code.width() as i64;
     let border = 1i64;

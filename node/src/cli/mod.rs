@@ -1,11 +1,12 @@
 //! `pointman`'s commands that act on the board (MB-114; James, thread 2255 [2919]: "Rust, grown from
-//! pointman-node"). Each is a thin client of core's /v1 with agent.toml's server and token. A command that
-//! isn't here (core's own) goes to the Python `pointman-py` ([`python`]).
+//! pointman-node"). Each is a thin client of core's /v1 with agent.toml's server and token. `pair` for a
+//! local core goes to the Python `pointman-py` ([`python`]); core's own run where core is ([`core`]).
 
 pub mod admin;
 pub mod api;
 pub mod attach; // P9 (MB-346)
 pub mod board;
+pub mod core; // MB-379
 pub mod devices; // James, 4551 [5364]
 pub mod extensions;
 pub mod health;
@@ -73,7 +74,11 @@ impl Board {
             eprintln!("agent.toml's admin_token can be read by any agent here: `pointman core token keep` moves it into the Keychain");
             return api::Core::new(&self.server, t);
         }
-        let token = if cfg!(target_os = "macos") { keychain_token(&self.server) } else { ask_token() };
+        let token = if cfg!(target_os = "macos") {
+            keychain_token(&self.server)
+        } else {
+            ask_token("This acts as you. Your Pointman token (not kept): ")
+        };
         let Some(t) = token else {
             bail!(
                 "this acts as you: {}",
@@ -107,8 +112,8 @@ fn keychain_token(server: &str) -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
-/// The token from the terminal, typed without echo; None when there's no terminal.
-fn ask_token() -> Option<String> {
+/// The token from the terminal, typed without echo after `prompt`; None when there's no terminal.
+fn ask_token(prompt: &str) -> Option<String> {
     use std::io::{BufRead, Write};
     use std::os::fd::AsRawFd;
     let tty = std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty").ok()?;
@@ -119,7 +124,7 @@ fn ask_token() -> Option<String> {
     }
     let mut quiet = was;
     quiet.c_lflag &= !libc::ECHO;
-    write!(&tty, "This acts as you. Your Pointman token (not kept): ").ok()?;
+    write!(&tty, "{prompt}").ok()?;
     unsafe { libc::tcsetattr(fd, libc::TCSANOW, &quiet) };
     let mut line = String::new();
     let read = std::io::BufReader::new(&tty).read_line(&mut line);
@@ -130,22 +135,18 @@ fn ask_token() -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
-/// The commands that are core's own, which run on the Python `pointman-py` (where core's data is, or with
-/// your token): `core …` and the server's background job (`launchd`).
-const CORE_VERBS: [&str; 2] = ["core", "launchd"];
-
-/// A command clap doesn't know: core's own go to the Python `pointman-py`; anything else isn't a command
-/// (an old name included: there are none, James, thread 868 [5730]).
+/// A command clap doesn't know: the server's background job (`launchd`) runs where core is; anything else
+/// isn't a command (an old name included: there are none, James, thread 868 [5730]).
 pub fn other(args: &[String]) -> Result<()> {
     let first = args.first().map(String::as_str).unwrap_or("");
-    if CORE_VERBS.contains(&first) {
-        return python(args);
+    if first == "launchd" {
+        return Err(core::where_core_is("launchd"));
     }
     bail!("no command `{first}`: pointman --help lists them")
 }
 
-/// A command this binary doesn't do: core's own ([`CORE_VERBS`]) and `pair` for a local core, which the
-/// Python `pointman-py` does, with the same arguments. Never returns: this process becomes it.
+/// A command this binary doesn't do: `pair` for a local core, which the Python `pointman-py` does, with the
+/// same arguments. Never returns: this process becomes it.
 pub fn python(args: &[String]) -> Result<()> {
     use std::os::unix::process::CommandExt;
     let Some(cli) = find_python_cli() else {

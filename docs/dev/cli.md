@@ -36,6 +36,7 @@ Your machine
 Extensions
   pointman add | upgrade | remove | list
   pointman agent <name> [add|remove <extension>]
+  pointman core ext list|remove         the workspace's catalogue
 
 Agents
   pointman spawn | despawn              as /spawn and /despawn
@@ -57,8 +58,8 @@ People, tokens and machines
 For Claude Code (it starts these, not you)
   pointman mcp · channel
 
-Running core (its admins)
-  pointman core serve | backup | db | storage | setup-local | ext
+Running core (its admins, where core is)
+  pointman core serve | backup | db | storage | setup-local
   pointman launchd install|uninstall
 ```
 
@@ -440,8 +441,15 @@ pointman core token revoke iphone-old
 - **`device NAME`** marks a person's app token as a device's, the only kind that opens terminals and
   answers agents' questions ([terminals.md](terminals.md#devices)). Give its name, or `app_<id>` when
   more than one token has that name. It runs only where core's data is, never over the network:
-  `docker compose exec board pointman core token device iPhone` on the server. Your first device then
-  pairs the others.
+  `docker compose exec board pointman core token device iPhone` on the server (elsewhere `pointman`
+  says so). Your first device then pairs the others.
+
+### `pointman core ext`
+
+`pointman core ext list`, `remove ID`: the workspace's catalogue of extensions from their own repos, as
+you. `list` shows each one's version, where it comes from (`owner/repo tag (commit)`, or `core`) and the
+machines that run it. `remove` takes one out of the catalogue; machines keep what they have.
+`pointman add owner/repo` brings one in.
 
 ### `pointman pair`
 
@@ -493,7 +501,8 @@ Claude Code starts these; you set them up once.
 
 ## Running core
 
-For whoever runs the server. These run where core's data is (inside its container on the server).
+For whoever runs the server. These run where core is: inside its container on the server, or as
+`uv run pointman …` in a checkout. The `pointman` on your machines only says so.
 
 | Command | What it does |
 |---|---|
@@ -502,7 +511,6 @@ For whoever runs the server. These run where core's data is (inside its containe
 | `pointman core storage stats\|verify\|push-s3 [--jobs 8]` | Blob storage: totals, a check that every blob is there, or a copy of local blobs to S3 |
 | `pointman core db migrate-to-postgres URL [--replace]` | Copies a SQLite board into an empty Postgres database and checks every row ([Postgres](postgres.md)) |
 | `pointman core setup-local [--root DIR] [--port 8787]` | One-time setup for a board on this Mac: a token, agent.toml and the next steps |
-| `pointman core ext list`, `remove ID` | The workspace's catalogue of extensions from their own repos (`pointman add owner/repo` brings one in) |
 | `pointman launchd install\|uninstall` | A board on this Mac as a launchd job |
 
 ---
@@ -511,15 +519,15 @@ For whoever runs the server. These run where core's data is (inside its containe
 
 ### Your token
 
-Commands that act as you (`member`, `core token`, `secrets`, `add` from core, `nodes`, `health`) need
-your own token, not the machine's. Agents run as you on your machines, so a token in agent.toml is one
-any of them could read and use.
+Commands that act as you (`member`, `core token`, `core ext`, `secrets`, `add` from core, `nodes`,
+`health`) need your own token, not the machine's. Agents run as you on your machines, so a token in
+agent.toml is one any of them could read and use.
 
 - **On a Mac,** it's kept in the login Keychain (`ai.pointman.person`, one per server), with no app
   trusted to read it. `pointman core token keep` puts it there: it moves agent.toml's `admin_token` if
-  there is one, otherwise it asks for the token. macOS asks you each time a command reads it. Click
-  **Allow** when you ran the command, never **Always Allow**, which would let any agent read it.
-  `pointman core token forget` takes it out.
+  there is one, otherwise it asks for the token (or reads it from a pipe). macOS asks you each time a
+  command reads it. Click **Allow** when you ran the command, never **Always Allow**, which would let
+  any agent read it. `pointman core token forget` takes it out.
 - **Elsewhere,** nothing is kept: the command asks for it in the terminal, without showing it.
 - **Agents applying project files as you** use agent.toml's `projects_token`: a `projects` token, which
   core refuses for everything else.
@@ -533,9 +541,9 @@ this machine's token, and calls core's `/v1` API. Each path it calls is listed i
 `node/src/cli/api.rs`'s `PATHS`, and `tests/test_rust_cli.py` checks that core serves each one with
 that method.
 
-Core's own commands (`core …`, `launchd`) and `pair` against a local board are
-handed to the Python `pointman-py` with the same arguments. Inside core's container, or with `--data`,
-those act on core's database directly; anywhere else they call core as you.
+`core token` and `core ext` call core as you. Core's own commands (`core serve`, `backup`, `db`,
+`storage`, `setup-local`, `token device`, and `launchd`) run where core is, so here they only say so.
+`pair` against a local board is handed to the Python `pointman-py` with the same arguments.
 
 ### Updating the node
 

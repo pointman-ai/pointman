@@ -58,6 +58,10 @@ pub const PATHS: &[(&str, &str)] = &[
     ("GET", "/v1/workspaces/{ws}/projects.toml"),
     ("PUT", "/v1/workspaces/{ws}/projects.toml"),
     ("POST", "/v1/admin/tokens"),
+    // MB-379: `core token` and `core ext`, as you
+    ("GET", "/v1/admin/tokens"),
+    ("DELETE", "/v1/admin/tokens/{name}"),
+    ("DELETE", "/v1/workspaces/{ws}/extensions/{ext}"),
     ("GET", "/v1/node/channel/next"),
     ("DELETE", "/v1/node/channel/{session_id}"),
     // P1: extensions (extensions.rs): core's catalogue and packages with the node's token, the node's own

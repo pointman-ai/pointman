@@ -320,9 +320,9 @@ fn pointman_fingerprint(key: &str) -> String {
 }
 
 /// One name per command (James, thread 868 [5730]): an old name is refused here, never handed to the
-/// Python `pointman-py`, which still has some; only core's own commands go there.
+/// Python `pointman-py`, which still has some; core's own commands aren't handed to it either (MB-379).
 #[test]
-fn old_names_are_refused_and_only_cores_commands_reach_python() {
+fn old_names_and_cores_commands_never_reach_python() {
     let dir = std::env::temp_dir().join(format!("pointman-cli-names-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let py = dir.join("pointman-py");
@@ -367,10 +367,13 @@ fn old_names_are_refused_and_only_cores_commands_reach_python() {
         let (ok, said) = run(old);
         assert!(!ok && !said.contains("PYTHON"), "{old:?}: {said}");
     }
-    let (ok, said) = run(&["core", "token", "keep"]);
-    assert!(ok && said.trim() == "PYTHON core token keep", "{said}");
-    let (ok, said) = run(&["launchd", "install"]);
-    assert!(ok && said.trim() == "PYTHON launchd install", "{said}");
+    // here, or where core is (tests/cli_core.rs)
+    let (ok, said) = run(&["core", "token", "list"]);
+    assert!(!ok && !said.contains("PYTHON") && said.contains("no agent config"), "{said}");
+    for own in [&["core", "serve"][..], &["launchd", "install"]] {
+        let (ok, said) = run(own);
+        assert!(!ok && !said.contains("PYTHON") && said.contains("runs where core is"), "{own:?}: {said}");
+    }
     std::fs::remove_dir_all(&dir).ok();
 }
 
