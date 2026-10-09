@@ -76,6 +76,8 @@ final class PaneHub: PaneLink {
     /// drawn anew, a row recycled) before it's closed on core
     @ObservationIgnored private var parked: [PaneRequest: (pane: PaneSession, closing: Task<Void, Never>)] = [:]
     static var parkFor: Duration = .seconds(2)
+    /// the stream is new and core hasn't heard which panes this app holds (heldReport)
+    @ObservationIgnored private var heldDue = false
     @ObservationIgnored static let log = Logger(subsystem: "ai.aurelio.messageboard", category: "panes")
 
     init(connect: @escaping () async throws -> TermSocket, open: @escaping (PaneRequest) async throws -> PaneOpened,
@@ -148,7 +150,20 @@ final class PaneHub: PaneLink {
         }
         place(pane, in: slot, why: fresh ? "opened again" : "opened")
         if pane.unopened { retryWaiting() }
+        reportHeld()
         return slot
+    }
+
+    /// Tells core which panes this app holds, once per stream, when no open is under way (shipwright, 5179
+    /// [6169]): core closes any other pane this app's token opened, left by a crash or a force-quit, which
+    /// no close ever reached. A core that doesn't know the frame ignores it.
+    private func reportHeld() {
+        guard heldDue, let socket, inFlight.isEmpty, opening == 0 else { return }
+        heldDue = false
+        var ids = Set(panes.values.filter { !$0.unopened }.map(\.id))
+        for (_, kept) in parked where !kept.pane.unopened { ids.insert(kept.pane.id) }
+        socket.send(["t": "panes_held", "ids": ids.sorted()])
+        Self.log.notice("panes held, told core: \(ids.sorted().joined(separator: " "), privacy: .public)")
     }
 
     /// A pane to show still, or to share: not closed, its node not away.
@@ -296,6 +311,8 @@ final class PaneHub: PaneLink {
         socket = s
         connected = true
         reader = Task { [weak self] in await self?.read(s) }
+        heldDue = true
+        reportHeld()
     }
 
     private func stop() {

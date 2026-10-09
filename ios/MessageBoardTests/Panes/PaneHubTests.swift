@@ -196,6 +196,18 @@ final class PaneHubTests: XCTestCase {
         XCTAssertEqual(deleted, [], "core closed the away one itself")
     }
 
+    /// Once per stream, when no open is under way, core hears which panes this app holds, so it can
+    /// close what a crashed run left (shipwright, 5179 [6169]).
+    func testCoreHearsWhichPanesAreHeld() async throws {
+        let hub = hub()
+        let a = try await hub.open(Self.request)
+        _ = try await hub.open(Self.other)
+        let held = sockets[0].sent.filter { $0["t"] as? String == "panes_held" }
+        XCTAssertEqual(held.count, 1, "once per stream")
+        XCTAssertEqual(held.first?["ids"] as? [String], ["pane_1"], "told after the first open answered, not before")
+        hub.close(a)
+    }
+
     func testAwayTooLongOpensAgainInTheSameSlot() async throws {
         let hub = hub()
         let slot = try await hub.open(Self.request)
