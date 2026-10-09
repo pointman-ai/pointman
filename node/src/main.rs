@@ -533,7 +533,12 @@ fn main() -> Result<()> {
     match cli.cmd {
         Cmd::Run(a) => {
             node_logging(LevelFilter::INFO);
-            runtime()?.block_on(run(*a))
+            let rt = runtime()?;
+            let ran = rt.block_on(run(*a));
+            // a read that macOS holds (a folder waiting on a privacy prompt) is on a blocking thread: the node
+            // ends without waiting for it
+            rt.shutdown_timeout(std::time::Duration::from_secs(2));
+            ran
         }
         Cmd::Allow(a) => allow(a),
         Cmd::Post(a) => {
