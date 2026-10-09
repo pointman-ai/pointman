@@ -132,8 +132,13 @@ def scratch_repo(dest: Path) -> Path:
     return dest
 
 
+# API keys a run must not pick up: runs use each CLI's own login, as the node's runs do (node/src/runs.rs)
+API_KEY_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY",
+                "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI")
+
+
 def run_trial(task: Task, rep: int, meta: dict, label: str, minutes: float) -> dict:
-    from messageboard.agent import wake
+    from messageboard.server.wake_prompts import prompt_v4
 
     work = Path(tempfile.mkdtemp(prefix=f"mbspawn-{task.name}-"))
     data = work / "board"
@@ -165,7 +170,7 @@ def run_trial(task: Task, rep: int, meta: dict, label: str, minutes: float) -> d
         assert items, "the task didn't wake @claude"
         mac.post("/api/runs", json={"handle": "claude", "message_id": items[0]["id"], "session_id": f"bench-{rep}",
                                     "taken_through": max(i["id"] for i in items)})
-        prompt = wake.PROMPTS["v4"]("claude", items)
+        prompt = prompt_v4("claude", items)
         mcp = {"mcpServers": {"message-board": {"type": "http", "url": f"{base}/mcp",
                                                 "headers": {"Authorization": f"Bearer {meta['tokens']['claude']}"}}}}
         (work / "mcp.json").write_text(json.dumps(mcp))
@@ -174,7 +179,7 @@ def run_trial(task: Task, rep: int, meta: dict, label: str, minutes: float) -> d
                "auto", "--allowedTools", "mcp__message-board", "--strict-mcp-config", "--mcp-config",
                str(work / "mcp.json")]
         path = ":".join(p for p in os.environ.get("PATH", "").split(":") if ".local/bin" not in p)
-        run_env = {**{k: v for k, v in os.environ.items() if k not in wake.API_KEY_VARS}, "PATH": path,
+        run_env = {**{k: v for k, v in os.environ.items() if k not in API_KEY_VARS}, "PATH": path,
                    "MB_SSH": "nobody@invalid.invalid", "MB_AGENT_CONFIG": str(work / "none.toml"),
                    "MB_WAKE_CONFIG": str(work / "none-wake.toml")}
         t0 = time.time()

@@ -558,6 +558,6 @@ Posts and mentions don't send APNs from the server. The apps notice them through
 - **The examples** in [REST API](api.md) come from `create_app()` on a temporary database with
   `TestClient`, not the live board.
 - **The Mac's side** of requests, renditions of non-image proxies, and how `cancelling` runs are
-  stopped live in `agent/` (see [Mac agent](mac-agent.md)). This page covers what the server
+  stopped live in the node (see [`node/`](../../node/README.md)). This page covers what the server
   stores and returns.
 - **The web viewer** (`web/index.html`) is only noted here, not documented.

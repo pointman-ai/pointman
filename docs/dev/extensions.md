@@ -390,7 +390,7 @@ how it's released and installed differs.
 
 The Mac's Python node can run the Resolve extension instead of its built-in bridge, behind a switch,
 until the Rust node takes extensions over
-([`agent/extensions.py`](../../src/messageboard/agent/extensions.py),
+(the Python node's `agent/extensions.py`, gone in MB-355,
 [`extensions/host.py`](../../src/messageboard/extensions/host.py)).
 
 - **The switch:** `extensions = ["resolve"]` in `agent.toml`. The daemon's Resolve thread, requests
@@ -694,7 +694,7 @@ rather than Markdown on GitHub (James, thread 868 [1922]; the apps' side is loup
 
 What each node runs that's out of date, signed out or stopped, and fixing it, from `mb health` and the
 apps (James, thread 2255; core's side is in [core.md](core.md#node-health-thread-2255)). The Python
-node's side is [`agent/health.py`](../../src/messageboard/agent/health.py).
+node's side is [`node/src/health`](../../node/src/health).
 
 - **What it reports,** hourly, after each fix and on a `health.check` job (`POST /v1/node/health`):
   - `node`: its commit, the one core's package carries (`pointman upgrade`, MB-107), or else the HEAD
@@ -754,7 +754,7 @@ node's side is [`agent/health.py`](../../src/messageboard/agent/health.py).
   their remote servers in on the machine, where the browser comes back to localhost, so a phone
   can't. With `mcp_through_node = true` in node-allow.toml, an `auth` fix moves the server behind
   the node instead
-  ([`agent/mcp_move.py`](../../src/messageboard/agent/mcp_move.py)): the node makes an `mcp`
+  (the Python node's `agent/mcp_move.py`, gone in MB-355): the node makes an `mcp`
   extension of its own, `mcp_<name>` (a manifest with only the URL, run by `pointman_mcp_remote` as
   Spacesheep is), allows it and turns it on, switches the client's entry to
   `mb mcp --server mcp_<name>` (Claude Code's through `claude mcp`), and answers with the person's

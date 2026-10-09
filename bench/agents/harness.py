@@ -11,7 +11,7 @@ Variants change the wake prompt, the claude flags, the model and the server's
 MCP tools/instructions (MB_MCP_VARIANT), so they can be compared on the same
 tasks.
 
-    uv run python bench/agents/harness.py --variants baseline allow --tasks all --reps 2 --jobs 4
+    uv run python bench/agents/harness.py --variants v4 v4-sonnet --tasks all --reps 2 --jobs 4
 
 Results go to bench/results/agents.jsonl (one line per trial) and transcripts to
 bench/results/transcripts/. Nothing touches the real board: the agent gets
@@ -325,25 +325,10 @@ TASKS.update(coding_tasks(Task, _replies))
 # ---------------------------------------------------------------- variants
 
 
-def wake_prompt_baseline(handle, items):
-    from messageboard.agent.wake import prompt
-    return prompt(handle, items)
-
-
-def wake_prompt_v2(handle, items, threads=None):
-    from messageboard.agent.wake import prompt_v2
-    return prompt_v2(handle, items, threads)
-
-
-def wake_prompt_v3(handle, items, threads=None):
-    """What the production waker does now (prompt, context from the server, run start)."""
-    from messageboard.agent.wake import prompt_v3
-    return prompt_v3(handle, items, threads)
-
-
 def wake_prompt_v4(handle, items, threads=None):
-    """The production wake prompt (wake.prompt_v4)."""
-    from messageboard.agent.wake import prompt_v4
+    """The production wake prompt (core's wake_prompts.prompt_v4). v1–v3 were the Python node's, and went
+    with it (MB-355); their rounds are in results/."""
+    from messageboard.server.wake_prompts import prompt_v4
     return prompt_v4(handle, items, threads)
 
 
@@ -368,7 +353,7 @@ def wake_prompt_v6(handle, items, threads=None):
 @dataclass
 class Variant:
     name: str
-    prompt: Callable = wake_prompt_baseline
+    prompt: Callable = wake_prompt_v4
     flags: list[str] = field(default_factory=list)
     model: str | None = None
     mcp_variant: str = "static"      # the server's MB_MCP_VARIANT
@@ -377,16 +362,7 @@ class Variant:
 
 ALLOW = ["--allowedTools", "mcp__message-board"]
 VARIANTS = {v.name: v for v in [
-    Variant("baseline"),
-    Variant("allow", flags=ALLOW),
-    Variant("allow-v2", prompt=wake_prompt_v2, flags=ALLOW),
-    Variant("allow-v2-sonnet", prompt=wake_prompt_v2, flags=ALLOW, model="sonnet"),
-    Variant("allow-v2-haiku", prompt=wake_prompt_v2, flags=ALLOW, model="haiku"),
-    Variant("allow-v2-nosearch", prompt=wake_prompt_v2, flags=ALLOW, env={"ENABLE_TOOL_SEARCH": "false"}),
-    Variant("v3", prompt=wake_prompt_v3, flags=ALLOW, mcp_variant="static"),
-    Variant("v3-sonnet", prompt=wake_prompt_v3, flags=ALLOW, model="sonnet"),
-    Variant("v3-dyn", prompt=wake_prompt_v3, flags=ALLOW, mcp_variant="dyn1"),   # r4: first text + directory
-    Variant("v3-dyn2", prompt=wake_prompt_v3, flags=ALLOW, mcp_variant="dyn"),   # r5: v2 rules + directory
+    Variant("v4", flags=ALLOW),
     # behaviours (thread 2484): production's prompt, and it with the mb-karpathy rules
     Variant("v4-sonnet", prompt=wake_prompt_v4, flags=ALLOW, model="sonnet"),
     Variant("v5-sonnet", prompt=wake_prompt_v5, flags=ALLOW, model="sonnet"),
@@ -434,31 +410,18 @@ def run_trial(task: Task, variant: Variant, rep: int, meta: dict) -> dict:
             ctx.repo = agent_dir
         task.setup(ctx)
         items = ctx.api("mac").get("/api/wake/pending").json().get(task.handle, [])
-        if variant.prompt in (wake_prompt_v3, wake_prompt_v4, wake_prompt_v5, wake_prompt_v6):
-            # exactly the waker: skip plain thanks, start the run (👀, takes the inbox), context from the server
-            items = [i for i in items if not i.get("thanks")]
-            if not items:
-                posts = ctx.posts_by(task.handle, top)
-                checks = task.checks(ctx, posts)
-                return {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "variant": variant.name, "task": task.name,
-                        "rep": rep, "score": round(sum(checks.values()) / len(checks), 3), "checks": checks,
-                        "turns": 0, "tools": [], "classifier_errors": 0, "cost": 0.0, "api_s": 0.0, "wall_s": 0.0,
-                        "error": False, "model": variant.model or "default", "posts": [], "skipped": "thanks"}
-            ctx.api("mac").post("/api/runs", json={"handle": task.handle, "message_id": items[0]["id"],
-                                                   "taken_through": max(i["id"] for i in items)})
-            prompt = variant.prompt(task.handle, items)
-        elif variant.prompt is wake_prompt_v2:
-            # what the waker would do: fetch each thread, and take the items from the inbox for the agent
-            threads = {}
-            for i in items:
-                root = i["thread_id"] or i["id"]
-                t = ctx.api(task.handle).get(f"/api/messages/{root}/thread").json()
-                threads[root] = [{"id": m["id"], "author": (m.get("author") or {}).get("handle", "?"), "body": m["body"]}
-                                 for m in [t["root"], *t["replies"]]]
-            ctx.api(task.handle).post("/api/inbox/seen", json={"message_id": max(i["id"] for i in items)})
-            prompt = variant.prompt(task.handle, items, threads)
-        else:
-            prompt = variant.prompt(task.handle, items)
+        # exactly the waker: skip plain thanks, start the run (👀, takes the inbox), context from the server
+        items = [i for i in items if not i.get("thanks")]
+        if not items:
+            posts = ctx.posts_by(task.handle, top)
+            checks = task.checks(ctx, posts)
+            return {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "variant": variant.name, "task": task.name,
+                    "rep": rep, "score": round(sum(checks.values()) / len(checks), 3), "checks": checks,
+                    "turns": 0, "tools": [], "classifier_errors": 0, "cost": 0.0, "api_s": 0.0, "wall_s": 0.0,
+                    "error": False, "model": variant.model or "default", "posts": [], "skipped": "thanks"}
+        ctx.api("mac").post("/api/runs", json={"handle": task.handle, "message_id": items[0]["id"],
+                                               "taken_through": max(i["id"] for i in items)})
+        prompt = variant.prompt(task.handle, items)
         mcp = {"mcpServers": {"message-board": {"type": "http", "url": f"{base}/mcp",
                                                 "headers": {"Authorization": f"Bearer {meta['tokens'][task.handle]}"}}}}
         (work / "mcp.json").write_text(json.dumps(mcp))
@@ -511,7 +474,7 @@ def main():
 
     logging.getLogger("httpx").setLevel(logging.WARNING)
     ap = argparse.ArgumentParser()
-    ap.add_argument("--variants", nargs="+", default=["baseline"])
+    ap.add_argument("--variants", nargs="+", default=["v4"])
     ap.add_argument("--tasks", nargs="+", default=["all"])
     ap.add_argument("--reps", type=int, default=1)
     ap.add_argument("--jobs", type=int, default=4)

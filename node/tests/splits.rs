@@ -2,8 +2,8 @@
 //! mock core, with a stand-in Blender extension (a small Python script speaking the protocol): a job
 //! given a board link gets the file, fetched and checked; a part of a split render renders into its
 //! shared folder and answers with its frames as a short video; `render.join` joins parts as one
-//! video and publishes it as the Python node did (checked against its own `_join` where it can run);
-//! and a resumable job its extension stopped goes back in the queue. What needs ffmpeg says so and
+//! video and publishes it as the Python node did (checked against its own `_join` until it went in
+//! MB-355); and a resumable job its extension stopped goes back in the queue. What needs ffmpeg says so and
 //! passes without it.
 
 mod mock;
@@ -84,52 +84,6 @@ title = "Preview"
 params = { type = "object" }
 "#;
 
-/// The Python node's own `_join` (agent/extensions.py), with a client that reads the parts from disk,
-/// hashes instead of uploading, and gives back the payload it would have POSTed.
-const PYTHON_JOIN: &str = r#"
-import hashlib, json, sys, tempfile
-from pathlib import Path
-from types import SimpleNamespace
-from messageboard.agent.extensions import NodeExtensions
-from messageboard.agent.publisher import Publisher
-
-spec = json.load(sys.stdin)
-
-class Resp:
-    def __init__(self, path):
-        self.path, self.status_code = path, 200
-    def __enter__(self):
-        return self
-    def __exit__(self, *a):
-        return False
-    def iter_bytes(self, n):
-        yield Path(self.path).read_bytes()
-
-class Http:
-    def stream(self, method, url, **kw):
-        return Resp(spec["urls"][url])
-
-class Client:
-    http = Http()
-    def update_request(self, rid, **kw):
-        pass
-    def upload(self, path, mime, progress=None):
-        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-    def publish(self, payload):
-        return payload
-
-cfg = SimpleNamespace(root=Path(spec["root"]), name=spec["node"])
-pub = Publisher.__new__(Publisher)
-pub.cfg, pub.client, pub.state = cfg, Client(), None
-pub.workdir = lambda: Path(tempfile.mkdtemp(dir=spec["work"]))
-nx = NodeExtensions.__new__(NodeExtensions)
-nx.cfg, nx.publisher, nx.client, nx.running = cfg, pub, Client(), {}
-got = []
-nx._finish = lambda req, status, message, result=None: got.append({"status": status, "message": message, "result": result})
-nx._join(spec["req"])
-print(json.dumps(got))
-"#;
-
 fn which(tool: &str) -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(tool)).find(|p| p.is_file())
 }
@@ -147,27 +101,6 @@ fn python() -> &'static str {
         .into_iter()
         .find(|p| Path::new(p).exists())
         .expect("a python3 for the stand-in extension")
-}
-
-/// A Python that runs the Python node's code: POINTMAN_TEST_PYTHON, else the repo's .venv, else the
-/// main checkout's (from a worktree).
-fn node_python() -> Option<PathBuf> {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
-    let mut tries: Vec<PathBuf> = std::env::var_os("POINTMAN_TEST_PYTHON").map(PathBuf::from).into_iter().collect();
-    tries.push(repo.join(".venv/bin/python"));
-    let common = Command::new("git").args(["rev-parse", "--git-common-dir"]).current_dir(&repo).output().ok()?;
-    let common = repo.join(String::from_utf8_lossy(&common.stdout).trim());
-    if let Some(main) = common.parent() {
-        tries.push(main.join(".venv/bin/python"));
-    }
-    tries.into_iter().find(|p| {
-        p.is_file()
-            && Command::new(p)
-                .args(["-c", "import PIL, httpx"])
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success())
-    })
 }
 
 fn ffmpeg(args: &[&str]) {
@@ -492,7 +425,6 @@ async fn a_join_publishes_the_parts_as_one_video() {
     let blobs = opts.blobs.clone();
     // each machine's part, as its node uploaded it (different sizes: they're joined at the first's)
     let mut parts = Vec::new();
-    let mut urls = serde_json::Map::new();
     for (i, (size, machine, frames)) in
         [("320x180", "mac-m4", "1-12"), ("640x360", "nixos", "13-20"), ("320x180", "mac-m4", "21-24")]
             .iter()
@@ -506,7 +438,6 @@ async fn a_join_publishes_the_parts_as_one_video() {
         let sum = sha(&bytes);
         blobs.lock().unwrap().insert(sum.clone(), bytes);
         let url = format!("/media/{sum}/part-{:03}.mp4?e=1&s=sig", i + 1);
-        urls.insert(url.clone(), json!(p));
         parts.push(json!({"frames": frames, "machine": machine, "folder": format!("/renders/{i}"), "url": url}));
     }
     let params = json!({"render": 900, "kind": "blender.render", "file": "pointman://asset/31", "name": "scene.blend",
@@ -514,7 +445,7 @@ async fn a_join_publishes_the_parts_as_one_video() {
     let mut core = Mock::start(opts).await;
     let node = start(&dir, &core);
     let (ctl, _) = running(&mut core, &node).await;
-    let end = job(&mut core, &ctl, &node, 921, "render.join", params.clone()).await;
+    let end = job(&mut core, &ctl, &node, 921, "render.join", params).await;
     assert_eq!(end["body"]["status"], "done", "{end}\n{}", node.log_text());
     let caption = "Rendered 24 frames on 2 machines: mac-m4 16, nixos 8";
     assert_eq!(end["body"]["message"], caption);
@@ -541,48 +472,6 @@ async fn a_join_publishes_the_parts_as_one_video() {
     );
     assert!((video["duration"].as_f64().unwrap() - 1.0).abs() < 0.1, "{video}");
 
-    // and what the Python node's own join would have published
-    let Some(py) = node_python() else {
-        eprintln!("no Python with the Python node's packages: not compared with it");
-        return;
-    };
-    let work = dir.path("py-work");
-    std::fs::create_dir_all(&work).unwrap();
-    let spec = json!({"urls": urls, "root": dir.path("dailies"), "node": "testnode", "work": work,
-                      "req": {"id": 921, "kind": "render.join", "params": params, "created_by": "james"}});
-    let mut child = Command::new(&py)
-        .args(["-c", PYTHON_JOIN])
-        .env("PYTHONPATH", Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("src"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    use std::io::Write as _;
-    child.stdin.take().unwrap().write_all(spec.to_string().as_bytes()).unwrap();
-    let out = child.wait_with_output().unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let python: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(python.len(), 1, "{python:?}");
-    assert_eq!((python[0]["status"].as_str(), python[0]["message"].as_str()), (Some("done"), Some(caption)));
-    let py = &python[0]["result"];
-    for k in ["project", "asset", "caption", "source", "by", "post"] {
-        assert_eq!(p[k], py[k], "{k} differs from the Python node's");
-    }
-    // all of the meta but what the encoder makes differently each time (its bytes)
-    let made = |m: &Value| {
-        let mut m = m.as_object().cloned().unwrap();
-        m.retain(|k, _| k != "bitrate" && k != "bytes");
-        m
-    };
-    assert_eq!(made(&p["meta"]), made(&py["meta"]), "the meta differs from the Python node's");
-    let (r, q) = (p["files"].as_array().unwrap(), py["files"].as_array().unwrap());
-    assert_eq!(r.len(), q.len(), "{r:?}\n{q:?}");
-    for (a, b) in r.iter().zip(q) {
-        for k in ["role", "name", "mime", "width", "height"] {
-            assert_eq!(a[k], b[k], "{k} of {a} differs from the Python node's {b}");
-        }
-    }
 }
 
 /// How many frames a spec names ("13-20" is 8).

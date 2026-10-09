@@ -1,4 +1,4 @@
-# Blender: today's previews (src/messageboard/agent/blender.py) plus background renders.
+# Blender: the Python node's previews (its agent/blender.py, gone in MB-355) plus background renders.
 # Format: docs/dev/extensions.md. Render needs from scene, thread 868 [1821].
 
 [extension]

@@ -2,8 +2,8 @@
 process, speak JSON-RPC to it over stdio, run commands, keep its latest events, and start it again
 if it dies.
 
-The Python node uses this behind a switch (agent.toml `extensions = ["resolve"]`); boardsmith's
-Rust node speaks the same protocol to the same extensions.
+The Rust node (node/src/extensions/) runs extensions on machines; this, the Python node's host before it
+went (MB-355), runs them in the extensions' own tests, over the same protocol.
 """
 
 from __future__ import annotations

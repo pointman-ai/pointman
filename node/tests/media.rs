@@ -1,9 +1,8 @@
 //! Media builds for extensions' outputs on the Rust node (MB-353), end to end against the mock core:
 //! a stand-in extension (a small Python script speaking the protocol) makes a video, an image, a frame
-//! sequence and a page with its still; the node builds each as the Python node does (agent/media.py,
-//! sequences.py, pages.py), uploads it and publishes it. Where the Python node's own code can run
-//! (a Python with Pillow), what's published is checked against what it would have published for the
-//! same outputs. Needs ffmpeg; without it the tests say so and pass.
+//! sequence and a page with its still; the node builds each as the Python node did (its agent/media.py,
+//! sequences.py and pages.py, checked against it until it went in MB-355), uploads it and publishes it.
+//! Needs ffmpeg; without it the tests say so and pass.
 
 mod mock;
 
@@ -37,36 +36,6 @@ for line in sys.stdin:
         break
     elif i is not None:
         send({"jsonrpc": "2.0", "id": i, "error": {"code": -32601, "message": "no " + str(meth)}})
-"#;
-
-/// The Python node's own `publish` (agent/extensions.py), with a client that hashes instead of
-/// uploading and gives back the payload it would have POSTed.
-const PYTHON_PUBLISH: &str = r#"
-import hashlib, json, sys
-from pathlib import Path
-from types import SimpleNamespace
-from messageboard.agent.extensions import NodeExtensions
-from messageboard.agent.publisher import Publisher
-from messageboard.extensions.host import Output
-
-spec = json.load(sys.stdin)
-
-class Client:
-    def upload(self, path, mime, progress=None):
-        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-    def publish(self, payload):
-        return payload
-
-cfg = SimpleNamespace(root=Path(spec["root"]), name=spec["node"])
-pub = Publisher.__new__(Publisher)
-pub.cfg, pub.client, pub.state = cfg, Client(), None
-nx = NodeExtensions.__new__(NodeExtensions)
-nx.cfg, nx.publisher = cfg, pub
-outs = [Output(Path(o["path"]), o["kind"], o.get("role", "main"), o.get("meta") or {}) for o in spec["outputs"]]
-work = Path(spec["work"])
-work.mkdir(parents=True, exist_ok=True)
-got = [nx.publish(o, outs, spec["req"], spec["result"], work) for o in outs if o.role == "main"]
-print(json.dumps([g for g in got if g]))
 "#;
 
 /// The stand-in's manifest, with `folder` its one folder.
@@ -107,27 +76,6 @@ fn python() -> &'static str {
         .into_iter()
         .find(|p| Path::new(p).exists())
         .expect("a python3 for the stand-in extension")
-}
-
-/// A Python that runs the Python node's code (Pillow and the rest): POINTMAN_TEST_PYTHON, else the
-/// repo's .venv, else the main checkout's (from a worktree).
-fn node_python() -> Option<PathBuf> {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
-    let mut tries: Vec<PathBuf> = std::env::var_os("POINTMAN_TEST_PYTHON").map(PathBuf::from).into_iter().collect();
-    tries.push(repo.join(".venv/bin/python"));
-    let common = Command::new("git").args(["rev-parse", "--git-common-dir"]).current_dir(&repo).output().ok()?;
-    let common = repo.join(String::from_utf8_lossy(&common.stdout).trim());
-    if let Some(main) = common.parent() {
-        tries.push(main.join(".venv/bin/python"));
-    }
-    tries.into_iter().find(|p| {
-        p.is_file()
-            && Command::new(p)
-                .args(["-c", "import PIL, httpx"])
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success())
-    })
 }
 
 fn ffmpeg(args: &[&str]) {
@@ -321,7 +269,7 @@ fn size_of(blobs: &Blobs, dir: &Scratch, f: &Value) -> (u64, u64) {
 }
 
 #[tokio::test]
-async fn extensions_outputs_get_the_python_nodes_builds() {
+async fn extensions_outputs_are_built_and_published() {
     if which("ffmpeg").is_none() || which("ffprobe").is_none() {
         eprintln!("no ffmpeg here: skipped");
         return;
@@ -361,14 +309,14 @@ async fn extensions_outputs_get_the_python_nodes_builds() {
             ],
             json!({}),
         ),
-        // a kind the Python node didn't publish (the SDK template's): the file as it is
+        // a kind with no build (the SDK template's): the file as it is
         (606, vec![json!({"path": made.text, "kind": "text"})], json!({"text": "Hello, James!"})),
     ];
     let mut got = Vec::new();
     for (id, outputs, result) in &jobs {
         let end = job(&mut core, &ctl, &node, *id, json!({"outputs": outputs, "result": result})).await;
         assert_eq!(end["body"]["status"], "done", "{end}\n{}", node.log_text());
-        // the job's result is core's answer to the publish, as on the Python node
+        // the job's result is core's answer to the publish
         assert_eq!(end["body"]["result"]["asset_id"], 41, "{end}");
         let mut p = publishes(&core, *id);
         assert_eq!(p.len(), 1, "{p:?}");
@@ -449,60 +397,6 @@ async fn extensions_outputs_get_the_python_nodes_builds() {
     let left: Vec<_> = std::fs::read_dir(dir.path("cache/work")).unwrap().flatten().collect();
     assert!(left.is_empty(), "{left:?}");
 
-    // and what the Python node would have published for the same outputs
-    let Some(py) = node_python() else {
-        eprintln!("no Python with the Python node's packages: not compared with it");
-        return;
-    };
-    for ((id, outputs, result), rust) in jobs.iter().zip(&got) {
-        let spec = json!({
-            "outputs": outputs, "result": result, "root": made.dailies, "node": "testnode",
-            "work": dir.path(&format!("py-{id}")),
-            "req": {"id": id, "kind": "opendesign.make", "created_by": "james"},
-        });
-        let mut child = Command::new(&py)
-            .args(["-c", PYTHON_PUBLISH])
-            .env("PYTHONPATH", Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("src"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        use std::io::Write as _;
-        child.stdin.take().unwrap().write_all(spec.to_string().as_bytes()).unwrap();
-        let out = child.wait_with_output().unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        let python: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
-        if *id == 606 {
-            assert!(python.is_empty(), "the Python node publishes text now: {python:?}");
-            continue;
-        }
-        assert_eq!(python.len(), 1);
-        same_as_python(rust, &python[0]);
-    }
-}
-
-/// Everything but what an encoder makes differently: the bytes of re-encoded files (Pillow's JPEGs
-/// and ffmpeg's aren't the same bytes), and a proxy's duration to a frame.
-fn same_as_python(rust: &Value, python: &Value) {
-    for k in ["project", "asset", "caption", "source", "meta", "by", "post"] {
-        assert_eq!(rust[k], python[k], "{k} differs from the Python node's");
-    }
-    let (r, p) = (rust["files"].as_array().unwrap(), python["files"].as_array().unwrap());
-    assert_eq!(r.len(), p.len(), "{r:?}\n{p:?}");
-    for (a, b) in r.iter().zip(p) {
-        for k in ["role", "name", "path", "mime", "width", "height"] {
-            assert_eq!(a[k], b[k], "{k} of {a} differs from the Python node's {b}");
-        }
-        match (a["duration"].as_f64(), b["duration"].as_f64()) {
-            (Some(x), Some(y)) => assert!((x - y).abs() < 0.05, "{a} {b}"),
-            (x, y) => assert_eq!(x, y),
-        }
-        // what goes as it is (the page, what it uses, an image small enough, a USDZ) is the same bytes
-        if matches!(a["role"].as_str(), Some("page" | "page_file" | "image" | "usdz")) {
-            assert_eq!((&a["sha256"], &a["size"]), (&b["sha256"], &b["size"]), "{a} {b}");
-        }
-    }
 }
 
 #[tokio::test]

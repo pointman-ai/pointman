@@ -12,7 +12,7 @@ from pathlib import Path
 
 import httpx
 
-from messageboard.agent import config
+from messageboard import local as config
 
 
 async def main():

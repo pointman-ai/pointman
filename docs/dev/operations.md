@@ -112,7 +112,7 @@ The phone is often in Bali, ~0.2 s from Nuremberg. Run once, and after changing 
 
 Read with `messageboard.env.env(NAME)`: `MB_<NAME>`, falling back to the old `DAILIES_<NAME>`.
 Production sets them in `deploy/.env` (template `deploy/env.example`). Machine-side settings are in
-[Mac agent](mac-agent.md).
+[`node/`](../../node/README.md).
 
 | Variable | Default | What |
 |---|---|---|
@@ -313,7 +313,7 @@ phone, Mac and agent keeps working without re-pairing.
 
 A **machine** runs `mb agent run`: it reports its Claude Code sessions, wakes and spawns the agents
 in its `wake.toml`, answers session lookups, holds sealed secrets and posts vital signs each
-minute. The daemon itself is in [Mac agent](mac-agent.md).
+minute. The node itself is in [`node/`](../../node/README.md).
 
 | | The Mac | nixos |
 |---|---|---|

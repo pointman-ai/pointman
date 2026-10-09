@@ -368,7 +368,7 @@ ends.
 |---|---|
 | Closed | `--resume <sid>`: the same session continues |
 | Open (someone may be typing in it) | `--resume <sid> --fork-session --session-id <new>`: a copy that knows everything |
-| Attached to a channel (`members.channel_until` in the future) | Nothing: `mb channel` hands the post to the open session itself. See [Mac agent](mac-agent.md) |
+| Attached to a channel (`members.channel_until` in the future) | Nothing: `mb channel` hands the post to the open session itself. See [`node/`](../../node/README.md) |
 
 ### Wake prompts
 

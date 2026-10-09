@@ -283,15 +283,6 @@ def main() -> None:
         # 5. start-up: launch to initialize answered
         results["mcp_startup_ms"] = stats(startup_times([str(binary), "mcp", "--socket", str(sock)], env, a.launches))
         print("    pointman-node mcp start-up:", results["mcp_startup_ms"])
-        py_env = {**env, "MBL_URL": url, "MBL_TOKEN": session_token, "MBL_NODE": tok("node_token_file"),
-                  "PYTHONDONTWRITEBYTECODE": "1"}
-        py_relay = [sys.executable, "-c",
-                    "import os, sys; from messageboard.agent.mcp_local import LocalMCP; "
-                    "LocalMCP((os.environ['MBL_URL'], os.environ['MBL_TOKEN']), os.environ['MBL_NODE'], None, "
-                    "machine='localnode').serve(sys.stdin)"]
-        results["python_localmcp_startup_ms"] = stats(startup_times(py_relay, py_env, max(5, a.launches // 2)))
-        print("    Python LocalMCP (mb mcp's relay, without the CLI and session lookup) start-up:",
-              results["python_localmcp_startup_ms"])
 
         # 6. memory while connected
         time.sleep(1)

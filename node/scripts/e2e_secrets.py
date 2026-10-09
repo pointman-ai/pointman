@@ -174,14 +174,11 @@ def main() -> None:
         assert stat.S_IMODE(saved.stat().st_mode) == 0o600
         print(f"ok  @editor save_secret on studio: {text!r}; the file matches, mode 600")
 
-        # the seal the Rust node made is age, and Python's vault opens it with the same key file
-        from messageboard.agent import vault as pyvault
+        # the seal the Rust node made is age (the Python node's seals still open: pointman-vault's python_vectors)
         db = core.db()       # core is Postgres only (thread 1808)
         sealed = dict(db.execute("SELECT machine, sealed FROM secret_seals WHERE secret_id = 1").fetchall())
         assert base64.b64decode(sealed["studio"]).startswith(b"age-encryption.org/v1\n")
-        opened = json.loads(pyvault.unseal(sealed["studio"], pyvault.load_key(studio.key_file), 1))
-        assert opened["vars"] == {"OPENAI_API_KEY": KEY}
-        print("ok  the seal the Rust node made (age) opens with Python's vault and the same key file")
+        print("ok  the seal the Rust node made is age")
 
         # ---- claims: while studio takes the secret kinds, the Python node's claim gets none
         studio.update("node_ping")

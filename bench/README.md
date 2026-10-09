@@ -6,7 +6,6 @@ in `results/*.jsonl`, and agent transcripts in `results/transcripts/`.
 
 | Script | Measures |
 |---|---|
-| `upload.py` | Upload throughput: the old path through the server vs direct parallel parts to the bucket |
 | `media.py` | A cold screenful of thumbnails and posters, fetched the way the app does |
 | `latency.py` | What the apps wait for: read routes and opening threads, each split into core's time and the network's (MB-197) |
 | `agents/harness.py` | Woken agents: real `claude -p` sessions on a throwaway board, 8 tasks with automatic checks |
@@ -14,6 +13,8 @@ in `results/*.jsonl`, and agent transcripts in `results/transcripts/`.
 | `agents/report.py` | Summarises `results/agents.jsonl` by round and variant (`--tasks` for per task) |
 
 ## Uploads (Mac → bucket, 100–200 MB of random data)
+
+Measured with the Python node's client (`upload.py`, which went with it in MB-355).
 
 One connection from here to Nuremberg tops out at about 0.2 MB/s, however fast
 the line is. Throughput comes from how many parts are in flight.
@@ -180,6 +181,9 @@ and so on.
 | r4 | v3 + directory | 24 | 1.000 | 4.9 | 17.5 s | $0.121 |
 | r5 | v3 + first text + directory | 16 | 1.000 | 5.1 | 21.2 s | $0.125 |
 | r5 | **v3 + v2 rules + directory (live)** | 16 | 1.000 | 5.1 | 26.7 s | $0.123 |
+
+The first prompt, v2 and v3 were the Python node's; they went with it (MB-355), so the harness now runs
+core's v4 (`wake_prompts.prompt_v4`) and the behaviour variants built on it.
 
 For woken agents the directory matters mainly on handoffs (6.7 → 5.0 turns in
 r4), since the wake prompt already says exactly where to reply. The r5 times

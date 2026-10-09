@@ -17,10 +17,8 @@
 # Undo them with `pointman allow --terminals off --questions off`: the node then refuses every terminal and
 # answer, whatever core sends.
 # --with-extensions: it also runs this machine's extensions (MB-191): rota (each run's account, /rota,
-# Sign in) and dailies (publishing ~/Documents/youtube, share_file), which the Python node stops running:
-# agent.toml gets `moved = ["dailies", "rota"]` and the Python node restarts first, so neither runs
-# twice. The dailies come from this checkout (extensions/dailies). Undo: take `--extensions` out of the
-# plist (run this again without it) and `moved` out of agent.toml, then restart the Python node.
+# Sign in) and dailies (publishing ~/Documents/youtube, share_file). The dailies come from this checkout
+# (extensions/dailies). Undo: run this again without it.
 # kinds default to the jobs it has taken over so far. While it runs, the Python node on this machine
 # isn't given those kinds; stop it and they go back to the Python node at once.
 set -eu
@@ -118,37 +116,6 @@ if [ "$EXTENSIONS" = yes ]; then
     rm -rf "$EXT_DIR/dailies.new" && cp -R "$HERE/../extensions/dailies" "$EXT_DIR/dailies.new"
     rm -rf "$EXT_DIR/dailies" && mv "$EXT_DIR/dailies.new" "$EXT_DIR/dailies"
 fi
-if [ "$EXTENSIONS" = yes ] && [ "$ALONE" = no ]; then
-    # agent.toml: dailies on, and dailies and rota moved off the Python node (its own tomlkit keeps the rest)
-    # the Python node must know `moved` (b98fcab), or it would go on running rota beside this one
-    if ! "$PY" -c "from messageboard.agent.config import moved" 2>/dev/null; then
-        echo "the Python node predates agent.toml's moved: run \`pointman upgrade\` first" >&2
-        exit 1
-    fi
-    "$PY" - "$AGENT_TOML" <<'PY'
-import sys, tomlkit
-from pathlib import Path
-p = Path(sys.argv[1])
-doc = tomlkit.parse(p.read_text(encoding="utf-8"))
-ext = doc.get("extensions")
-if ext is None:
-    doc["extensions"] = ["dailies"]
-elif "dailies" not in ext:
-    ext.append("dailies")
-moved = doc.get("moved")
-if moved is None:
-    doc["moved"] = ["dailies", "rota"]
-else:
-    for m in ("dailies", "rota"):
-        if m not in moved:
-            moved.append(m)
-p.write_text(tomlkit.dumps(doc), encoding="utf-8")
-print(f"{p}: extensions {list(doc['extensions'])}, moved {list(doc['moved'])}")
-PY
-    # the Python node lets go of them before this one starts them
-    launchctl kickstart -k "gui/$(id -u)/ai.aurelio.messageboard.agent" 2>/dev/null || true
-fi
-
 cat > "$PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
