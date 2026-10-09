@@ -100,104 +100,131 @@ struct ThemeScene: View {
 
     var body: some View {
         let p = ScenePalette.of(theme, flavour: flavour)
+        let layers = p.layers
         Canvas { ctx, size in
-            let w = size.width, h = size.height
-            ctx.fill(Path(CGRect(origin: .zero, size: size)),
-                     with: .linearGradient(Gradient(colors: p.sky), startPoint: .zero, endPoint: CGPoint(x: 0, y: h)))
-            if let sun = p.sun {
-                let r = w * sun.size
-                let c = CGPoint(x: w * sun.at.x, y: h * sun.at.y)
-                ctx.fill(Path(ellipseIn: CGRect(x: c.x - r * 3, y: c.y - r * 3, width: r * 6, height: r * 6)),
-                         with: .radialGradient(Gradient(colors: [sun.glow, sun.glow.opacity(0)]), center: c,
-                                               startRadius: 0, endRadius: r * 3))
-                ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)), with: .color(sun.disc))
-            }
-            var seed = Seeded(state: 7)
-            for _ in 0..<p.stars {
-                let x = seed.next() * w, y = seed.next() * h * 0.6, d = 0.6 + seed.next() * 1.4
-                ctx.fill(Path(ellipseIn: CGRect(x: x, y: y, width: d, height: d)), with: .color(.white.opacity(0.3 + seed.next() * 0.55)))
-            }
-            for ribbon in p.ribbons {
-                ctx.drawLayer { layer in
-                    layer.addFilter(.blur(radius: w * 0.05))
-                    var band = Path()
-                    let top = { (t: Double) in h * (ribbon.y + 0.05 * sin(t * 7 + ribbon.phase) + 0.03 * sin(t * 13)) }
-                    band.move(to: CGPoint(x: 0, y: top(0)))
-                    for i in 1...60 { let t = Double(i) / 60; band.addLine(to: CGPoint(x: w * t, y: top(t))) }
-                    for i in stride(from: 60, through: 0, by: -1) {
-                        let t = Double(i) / 60
-                        band.addLine(to: CGPoint(x: w * t, y: top(t) + h * ribbon.depth * (0.6 + 0.4 * sin(t * 5 + ribbon.phase))))
-                    }
-                    band.closeSubpath()
-                    layer.fill(band, with: .linearGradient(Gradient(colors: [ribbon.color, ribbon.color.opacity(0)]),
-                                                           startPoint: CGPoint(x: 0, y: h * ribbon.y),
-                                                           endPoint: CGPoint(x: 0, y: h * (ribbon.y + ribbon.depth))))
-                }
-            }
-            for ridge in p.ridges {
-                var path = Path()
-                path.move(to: CGPoint(x: 0, y: h))
-                for i in 0...90 {
-                    let t = Double(i) / 90
-                    let y = h * (ridge.base - ridge.rise * (0.6 * sin(t * ridge.waves + ridge.phase)
-                                                            + 0.3 * sin(t * ridge.waves * 2.3 + ridge.phase * 1.7)
-                                                            + 0.1 * sin(t * ridge.waves * 5.1)))
-                    path.addLine(to: CGPoint(x: w * t, y: y))
-                }
-                path.addLine(to: CGPoint(x: w, y: h))
-                path.closeSubpath()
-                ctx.fill(path, with: .linearGradient(Gradient(colors: [ridge.top, ridge.bottom]),
-                                                     startPoint: CGPoint(x: 0, y: h * (ridge.base - ridge.rise)),
-                                                     endPoint: CGPoint(x: 0, y: h)))
-            }
-            if let rain = p.rain {                     // columns of code, each a trail fading up from a bright head
-                let glyphs = Array("ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾜﾝ0123456789Z:.=*+<>")
-                let size = rain.size, step = size * 1.25
-                var code = Seeded(state: 1999)
-                var x = size * 0.3
-                while x < w {
-                    let length = 6 + Int(code.next() * 18)
-                    let head = h * (0.15 + code.next() * 0.95)
-                    for i in 0..<length {
-                        let y = head - Double(length - 1 - i) * step
-                        let glyph = glyphs[Int(code.next() * Double(glyphs.count)) % glyphs.count]
-                        guard y > -step, y < h + step else { continue }
-                        let last = i == length - 1
-                        var cell = ctx
-                        cell.opacity = last ? 0.95 : 0.12 + 0.6 * pow(Double(i) / Double(length), 1.6)
-                        cell.draw(Text(String(glyph)).font(.system(size: size, weight: last ? .semibold : .regular, design: .monospaced))
-                                    .foregroundColor(last ? Color(white: 0.9).mix(with: rain.color, by: 0.4) : rain.color),
-                                  at: CGPoint(x: x, y: y))
-                    }
-                    x += size * (1.05 + code.next() * 0.5)
-                }
-            }
-            if let city = p.skyline {
-                var x = -w * 0.02
-                var lots = Seeded(state: 21)
-                while x < w {                           // buildings, left to right, with lit windows
-                    let width = w * (0.06 + lots.next() * 0.09)
-                    let top = h * (city.base - city.rise * (0.3 + lots.next() * 0.7))
-                    let block = CGRect(x: x, y: top, width: width, height: h - top)
-                    ctx.fill(Path(block), with: .color(city.color))
-                    let pane = max(2, w * 0.008), step = pane * 2.6
-                    var wy = top + step
-                    while wy < h * city.base {
-                        var wx = x + step * 0.6
-                        while wx + pane < x + width - step * 0.4 {
-                            if lots.next() < 0.22 {         // a few lit, softly, so cards over them stay calm
-                                ctx.fill(Path(CGRect(x: wx, y: wy, width: pane, height: pane * 1.3)),
-                                         with: .color(city.window.opacity(0.25 + lots.next() * 0.35)))
-                            }
-                            wx += step
-                        }
-                        wy += step * 1.3
-                    }
-                    x += width + w * 0.006
-                }
-                ctx.fill(Path(CGRect(x: 0, y: h * city.base, width: w, height: h * (1 - city.base))), with: .color(city.color))
-            }
+            SceneKinds.draw(sky: p.sky, layers: layers, in: ctx, size: size, time: 0)
         }
+    }
+}
+
+// Today's kinds of scene layer (docs/dev/themes.md › Scene layers): their keys are in themes/schema.toml.
+
+extension SceneKinds {
+    static let today = [sun, stars, ribbon, ridge, rain, skyline]
+
+    /// A low sun or moon with its glow.
+    static let sun = SceneKind(name: "sun") { ctx, size, layer, _ in
+        let w = size.width, h = size.height
+        let r = w * layer.number("size")
+        let c = CGPoint(x: w * layer.number("x"), y: h * layer.number("y"))
+        let glow = layer.color("glow")
+        ctx.fill(Path(ellipseIn: CGRect(x: c.x - r * 3, y: c.y - r * 3, width: r * 6, height: r * 6)),
+                 with: .radialGradient(Gradient(colors: [glow, glow.opacity(0)]), center: c, startRadius: 0, endRadius: r * 3))
+        ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)),
+                 with: .color(layer.colors("disc").first ?? .clear))
+    }
+
+    /// Stars in the top 60%.
+    static let stars = SceneKind(name: "stars") { ctx, size, layer, _ in
+        let w = size.width, h = size.height
+        let color = layer.color("color")
+        var seed = Seeded(state: UInt64(truncatingIfNeeded: layer.int("seed")))
+        for _ in 0..<max(0, layer.int("count")) {
+            let x = seed.next() * w, y = seed.next() * h * 0.6, d = 0.6 + seed.next() * 1.4
+            ctx.fill(Path(ellipseIn: CGRect(x: x, y: y, width: d, height: d)), with: .color(color.opacity(0.3 + seed.next() * 0.55)))
+        }
+    }
+
+    /// A band of northern lights.
+    static let ribbon = SceneKind(name: "ribbon") { ctx, size, layer, _ in
+        let w = size.width, h = size.height
+        let y = layer.number("y"), depth = layer.number("depth"), phase = layer.number("phase"), color = layer.color("color")
+        ctx.drawLayer { ctx in
+            ctx.addFilter(.blur(radius: w * 0.05))
+            var band = Path()
+            let top = { (t: Double) in h * (y + 0.05 * sin(t * 7 + phase) + 0.03 * sin(t * 13)) }
+            band.move(to: CGPoint(x: 0, y: top(0)))
+            for i in 1...60 { let t = Double(i) / 60; band.addLine(to: CGPoint(x: w * t, y: top(t))) }
+            for i in stride(from: 60, through: 0, by: -1) {
+                let t = Double(i) / 60
+                band.addLine(to: CGPoint(x: w * t, y: top(t) + h * depth * (0.6 + 0.4 * sin(t * 5 + phase))))
+            }
+            band.closeSubpath()
+            ctx.fill(band, with: .linearGradient(Gradient(colors: [color, color.opacity(0)]), startPoint: CGPoint(x: 0, y: h * y),
+                                                 endPoint: CGPoint(x: 0, y: h * (y + depth))))
+        }
+    }
+
+    /// A range of hills: `base` is where it sits (0 top, 1 bottom), `rise` how high its peaks go.
+    static let ridge = SceneKind(name: "ridge") { ctx, size, layer, _ in
+        let w = size.width, h = size.height
+        let base = layer.number("base"), rise = layer.number("rise"), waves = layer.number("waves"), phase = layer.number("phase")
+        var path = Path()
+        path.move(to: CGPoint(x: 0, y: h))
+        for i in 0...90 {
+            let t = Double(i) / 90
+            let y = h * (base - rise * (0.6 * sin(t * waves + phase) + 0.3 * sin(t * waves * 2.3 + phase * 1.7)
+                                        + 0.1 * sin(t * waves * 5.1)))
+            path.addLine(to: CGPoint(x: w * t, y: y))
+        }
+        path.addLine(to: CGPoint(x: w, y: h))
+        path.closeSubpath()
+        ctx.fill(path, with: .linearGradient(Gradient(colors: [layer.color("top"), layer.color("bottom")]),
+                                             startPoint: CGPoint(x: 0, y: h * (base - rise)), endPoint: CGPoint(x: 0, y: h)))
+    }
+
+    /// Code falling in columns (Hackerman), each a trail fading up from a bright head.
+    static let rain = SceneKind(name: "rain") { ctx, size, layer, _ in
+        let w = size.width, h = size.height
+        let glyphs = Array(layer.string("glyphs")), color = layer.color("color")
+        guard !glyphs.isEmpty else { return }
+        let size = layer.number("size"), step = size * 1.25
+        var code = Seeded(state: 1999)
+        var x = size * 0.3
+        while x < w {
+            let length = 6 + Int(code.next() * 18)
+            let head = h * (0.15 + code.next() * 0.95)
+            for i in 0..<length {
+                let y = head - Double(length - 1 - i) * step
+                let glyph = glyphs[Int(code.next() * Double(glyphs.count)) % glyphs.count]
+                guard y > -step, y < h + step else { continue }
+                let last = i == length - 1
+                var cell = ctx
+                cell.opacity = last ? 0.95 : 0.12 + 0.6 * pow(Double(i) / Double(length), 1.6)
+                cell.draw(Text(String(glyph)).font(.system(size: size, weight: last ? .semibold : .regular, design: .monospaced))
+                            .foregroundColor(last ? Color(white: 0.9).mix(with: color, by: 0.4) : color),
+                          at: CGPoint(x: x, y: y))
+            }
+            x += size * (1.05 + code.next() * 0.5)
+        }
+    }
+
+    /// Buildings along the bottom, left to right, with lit windows: `base` is the street, `rise` the tallest.
+    static let skyline = SceneKind(name: "skyline") { ctx, size, layer, _ in
+        let w = size.width, h = size.height
+        let base = layer.number("base"), rise = layer.number("rise"), color = layer.color("color"), window = layer.color("window")
+        var x = -w * 0.02
+        var lots = Seeded(state: UInt64(truncatingIfNeeded: layer.int("seed")))
+        while x < w {
+            let width = w * (0.06 + lots.next() * 0.09)
+            let top = h * (base - rise * (0.3 + lots.next() * 0.7))
+            ctx.fill(Path(CGRect(x: x, y: top, width: width, height: h - top)), with: .color(color))
+            let pane = max(2, w * 0.008), step = pane * 2.6
+            var wy = top + step
+            while wy < h * base {
+                var wx = x + step * 0.6
+                while wx + pane < x + width - step * 0.4 {
+                    if lots.next() < 0.22 {             // a few lit, softly, so cards over them stay calm
+                        ctx.fill(Path(CGRect(x: wx, y: wy, width: pane, height: pane * 1.3)),
+                                 with: .color(window.opacity(0.25 + lots.next() * 0.35)))
+                    }
+                    wx += step
+                }
+                wy += step * 1.3
+            }
+            x += width + w * 0.006
+        }
+        ctx.fill(Path(CGRect(x: 0, y: h * base, width: w, height: h * (1 - base))), with: .color(color))
     }
 }
 
@@ -219,6 +246,42 @@ struct ScenePalette {
     /// code falling in columns (Hackerman): the glyphs' green, and how big
     struct Rain { let color: Color; let size: Double }
     var rain: Rain? = nil
+
+    /// Its layers in today's draw order: sun, stars, ribbons, ridges, rain, skyline.
+    var layers: [SceneLayer] {
+        func c(_ color: Color) -> ThemeValue {
+            let r = color.resolve(in: EnvironmentValues())
+            func b(_ v: Float) -> UInt8 { UInt8(max(0, min(255, (Double(v) * 255).rounded()))) }
+            return .color(ThemeColor(r: b(r.red), g: b(r.green), b: b(r.blue), a: b(r.opacity)))
+        }
+        var out: [SceneLayer] = []
+        if let sun {
+            out.append(SceneLayer(kind: "sun", values: ["x": .number(sun.at.x), "y": .number(sun.at.y), "size": .number(sun.size),
+                                                        "disc": c(sun.disc), "glow": c(sun.glow), "stripes": .int(0)]))
+        }
+        if stars > 0 {
+            out.append(SceneLayer(kind: "stars", values: ["count": .int(stars), "color": .color(ThemeColor("#FFFFFF")!), "seed": .int(7),
+                                                          "twinkle": .bool(false)]))
+        }
+        for r in ribbons {
+            out.append(SceneLayer(kind: "ribbon", values: ["y": .number(r.y), "depth": .number(r.depth), "phase": .number(r.phase),
+                                                           "color": c(r.color), "drift": .number(0)]))
+        }
+        for r in ridges {
+            out.append(SceneLayer(kind: "ridge", values: ["base": .number(r.base), "rise": .number(r.rise), "waves": .number(r.waves),
+                                                          "phase": .number(r.phase), "top": c(r.top), "bottom": c(r.bottom),
+                                                          "stroke": .none]))
+        }
+        if let rain {
+            out.append(SceneLayer(kind: "rain", values: ["color": c(rain.color), "size": .number(rain.size), "speed": .number(0),
+                                                         "glyphs": .string("ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾜﾝ0123456789Z:.=*+<>")]))
+        }
+        if let skyline {
+            out.append(SceneLayer(kind: "skyline", values: ["base": .number(skyline.base), "rise": .number(skyline.rise),
+                                                            "color": c(skyline.color), "window": c(skyline.window), "seed": .int(21)]))
+        }
+        return out
+    }
 
     static func of(_ theme: Look, flavour: Catppuccin = .mocha) -> ScenePalette {
         let c = Sky.hex

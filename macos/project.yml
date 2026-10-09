@@ -81,6 +81,13 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Backdrops.swift
         group: Shared
+      # theme files (MB-380): the TOML reader and the scene's layer kinds
+      - path: ../ios/MessageBoard/Support/TOML.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Support/SceneLayers.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Support/SceneKindsMore.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/Estimate.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/DecisionCard.swift
