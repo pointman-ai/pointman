@@ -502,7 +502,7 @@ For whoever runs the server. These run where core's data is (inside its containe
 | `pointman core storage stats\|verify\|push-s3 [--jobs 8]` | Blob storage: totals, a check that every blob is there, or a copy of local blobs to S3 |
 | `pointman core db migrate-to-postgres URL [--replace]` | Copies a SQLite board into an empty Postgres database and checks every row ([Postgres](postgres.md)) |
 | `pointman core setup-local [--root DIR] [--port 8787]` | One-time setup for a board on this Mac: a token, agent.toml and the next steps |
-| `pointman core ext add REPO [TAG]`, `list`, `remove ID` | The workspace's catalogue of extensions from their own repos |
+| `pointman core ext list`, `remove ID` | The workspace's catalogue of extensions from their own repos (`pointman add owner/repo` brings one in) |
 | `pointman launchd install\|uninstall` | A board on this Mac as a launchd job |
 
 ---

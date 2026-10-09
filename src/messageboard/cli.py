@@ -2,7 +2,7 @@
 are the Rust `pointman`'s (node/src/cli/), which hands these on to this one.
 
     pointman core serve | token | backup | db | storage | setup-local   core, for its admins
-    pointman core ext add|list|remove   the workspace's catalogue of extensions
+    pointman core ext list|remove   the workspace's catalogue of extensions
     pointman pair                   a QR code to connect the iPhone app (with --data, or a local core)
     pointman launchd install        the server's background job on this Mac
     pointman projects check FILE    check a project file without a server
@@ -108,9 +108,6 @@ class RemoteAdmin:
     def extensions(self):
         return self._do("GET", f"/v1/workspaces/{self._ws()}/extensions")
 
-    def add_extension(self, repo, tag=None):
-        return self._do("POST", f"/v1/workspaces/{self._ws()}/extensions", json={"repo": repo, "tag": tag})
-
     def remove_extension(self, ext):
         return self._do("DELETE", f"/v1/workspaces/{self._ws()}/extensions/{quote(ext)}")
 
@@ -147,15 +144,9 @@ def board_url(args) -> str:
 
 
 def core_ext(admin, args) -> str:
-    """`pointman core ext add <owner/pointman-id> [tag] | list | remove <id>` (MB-37): the workspace's catalogue
-    of extensions. One from its own repo comes in through the GitHub App, and later releases follow by
-    themselves; machines then install it with `pointman add <id>`."""
-    if args.ext_action == "add":
-        e = admin.add_extension(args.repo, args.tag)
-        src = e["source"]
-        return (f"{e['name']} {e['version']} is in the catalogue, from {src['repo']} {src['tag']} "
-                f"({src['commit'][:7]}).\nIts later releases come in by themselves. On a machine: "
-                f"pointman add {e['id']}")
+    """`pointman core ext list | remove <id>` (MB-37): the workspace's catalogue of extensions. One from its
+    own repo comes in with `pointman add <owner/pointman-id>` (the Rust `pointman`), and later releases
+    follow by themselves."""
     if args.ext_action == "remove":
         got = admin.remove_extension(args.id)
         return f"{got['removed']} is out of the catalogue ({got['versions']} version(s)); machines keep what they have"
@@ -169,13 +160,10 @@ def core_ext(admin, args) -> str:
 
 
 def cmd_core(args) -> None:
-    """`pointman core ext`: what's left under `pointman core` once its other verbs went to their old
-    commands (main)."""
+    """`pointman core ext list | remove`, as you."""
     from . import local
 
     cfg = local.load()
-    if args.ext_action == "add" and sys.stderr.isatty():
-        print("(`pointman core ext add` is now `pointman add`; the old name keeps working)", file=sys.stderr)
     print(core_ext(RemoteAdmin(cfg.server, person_token(cfg, "pointman core ext")), args))
 
 
@@ -313,7 +301,7 @@ def cmd_backup(args) -> None:
     data_dir = _data_dir(args)
     remote = storage.from_env(data_dir)
     if remote.kind != "s3":
-        sys.exit("pointman backup copies to the bucket, so it needs MB_STORAGE=s3")
+        sys.exit("pointman core backup copies to the bucket, so it needs MB_STORAGE=s3")
     dumps = sorted(p for p in Path(args.dumps).glob("mb-*.dump") if p.stat().st_size > 0)
     if not dumps:
         sys.exit(f"no dumps in {args.dumps}: is pg-backup running, with its volume mounted here?")
@@ -515,32 +503,20 @@ def person_token(cfg, what: str) -> str:
 
 # MB-113 (James, thread 2255 [2789]): nouns first. `pointman core …` is the server; these verbs are the
 # old commands under their new home, and the old names keep working (and say their new name in a terminal)
-NEW_HOMES = {
-    "core": {"serve": (["serve"], "run the server"),
-             "token": (["token"], "access tokens: create, list, revoke, device"),
-             "backup": (["backup"], "snapshot the database into the bucket"),
-             "db": (["db"], "the database"),
-             "storage": (["storage"], "blob storage: stats, verify, push-s3"),
-             "setup-local": (["setup-local"], "one-time setup with the server on this Mac")},
-}
-OLD_NAMES = {"serve": "pointman core serve", "token": "pointman core token", "backup": "pointman core backup",
-             "db": "pointman core db", "storage": "pointman core storage", "setup-local": "pointman core setup-local"}
-
-
 PROG = "pointman"
 
 
 def main(argv: list[str] | None = None) -> None:
     argv = list(sys.argv[1:] if argv is None else argv)
-    if len(argv) >= 2 and argv[0] in NEW_HOMES and argv[1] in NEW_HOMES[argv[0]]:
-        argv = NEW_HOMES[argv[0]][argv[1]][0] + argv[2:]          # the old command, under its new name
-    elif argv and argv[0] in OLD_NAMES and sys.stderr.isatty():
-        print(f"(`{PROG} {argv[0]}` is now `{OLD_NAMES[argv[0]]}`; the old name keeps working)", file=sys.stderr)
     p = argparse.ArgumentParser(prog="pointman", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="command", required=True)
 
-    s = sub.add_parser("serve", help="run the review server")
+    # core's own, one name each (James, thread 868 [5730]): `pointman core serve`, not `pointman serve`
+    co = sub.add_parser("core", help="the server, for its admins: serve, tokens, backups (pointman core --help)")
+    cosub = co.add_subparsers(dest="verb", required=True)
+
+    s = cosub.add_parser("serve", help="run the server")
     s.add_argument("--host", default="0.0.0.0")
     s.add_argument("--port", type=int, default=int(os.environ.get("PORT", DEFAULT_PORT)))
     s.add_argument("--data", help="data folder (default ~/Library/Application Support/message-board/server or $MB_DATA)")
@@ -549,7 +525,8 @@ def main(argv: list[str] | None = None) -> None:
                    help="the board moved there: answer every request with its new address (the app follows)")
     s.set_defaults(func=cmd_serve)
 
-    t = sub.add_parser("token", help="manage access tokens (run where the server's data is)")
+    t = cosub.add_parser("token", help="access tokens: create, list, revoke, device (where core's data is); keep, "
+                                       "forget (your token in this Mac's Keychain)")
     t.add_argument("action", choices=["create", "list", "revoke", "keep", "forget", "device"],
                    help="keep: your token into this Mac's Keychain, behind a prompt (moves agent.toml's admin_token); "
                         "forget: out of it; device: mark a person's app token (its name, or app_<id> when names "
@@ -577,28 +554,21 @@ def main(argv: list[str] | None = None) -> None:
     pj.add_argument("files", nargs="+", help="files to check (projects.toml is the workspace file)")
     pj.set_defaults(func=cmd_projects)
 
-    co = sub.add_parser("core", help="the server, for its admins: serve, tokens, backups (pointman core --help)")
-    cosub = co.add_subparsers(dest="action", required=True)
-    for verb, (old, what) in NEW_HOMES["core"].items():
-        cosub.add_parser(verb, help=f"{what} (was `{' '.join(old)}`)", add_help=False)
-    ce = cosub.add_parser("ext", help="the workspace's catalogue of extensions: those from their own repos")
+    ce = cosub.add_parser("ext", help="the workspace's catalogue of extensions: list, or remove one from its own "
+                                      "repo (`pointman add owner/repo` brings one in)")
     cesub = ce.add_subparsers(dest="ext_action", required=True)
-    cea = cesub.add_parser("add", help="add a repo's release: core fetches it through the GitHub App, and its "
-                                       "later releases come in by themselves")
-    cea.add_argument("repo", help="owner/pointman-<id>, e.g. pointman-ai/pointman-rota")
-    cea.add_argument("tag", nargs="?", help="a release's tag; left out, its newest")
     cesub.add_parser("list", help="what the workspace's machines can install, where each comes from, who runs it")
     cer = cesub.add_parser("remove", help="take one from its own repo out of the catalogue")
     cer.add_argument("id")
-    co.set_defaults(func=cmd_core)
+    ce.set_defaults(func=cmd_core)
 
-    bk = sub.add_parser("backup", help="copy core's database dumps off the server, into the bucket (cron, every 6 h)")
+    bk = cosub.add_parser("backup", help="copy core's database dumps off the server, into the bucket (cron, every 6 h)")
     bk.add_argument("--data")
     bk.add_argument("--dumps", default="/backups", help="where pg-backup writes them (default /backups)")
     bk.add_argument("--keep", type=int, default=60, help="how many dumps the bucket keeps (60: 15 days)")
     bk.set_defaults(func=cmd_backup)
 
-    dbp = sub.add_parser("db", help="the database: copy a SQLite board into Postgres")
+    dbp = cosub.add_parser("db", help="the database: copy a SQLite board into Postgres")
     dsub = dbp.add_subparsers(dest="action", required=True)
     dm = dsub.add_parser("migrate-to-postgres", help="copy this board (its SQLite file) into an empty Postgres "
                                                      "database, ids and all, and check every row")
@@ -607,13 +577,13 @@ def main(argv: list[str] | None = None) -> None:
     dm.add_argument("--replace", action="store_true", help="empty the Postgres database first")
     dbp.set_defaults(func=cmd_db)
 
-    so = sub.add_parser("storage", help="blob storage: stats, or copy local blobs to S3")
+    so = cosub.add_parser("storage", help="blob storage: stats, or copy local blobs to S3")
     so.add_argument("action", choices=["stats", "push-s3", "verify"])
     so.add_argument("--data")
     so.add_argument("--jobs", type=int, default=8, help="parallel uploads for push-s3")
     so.set_defaults(func=cmd_storage)
 
-    sl = sub.add_parser("setup-local", help="one-time setup with the server on this Mac")
+    sl = cosub.add_parser("setup-local", help="one-time setup with the server on this Mac")
     sl.add_argument("--root", help="the folder whose new work this machine publishes (asked for if left out)")
     sl.add_argument("--port", type=int, default=DEFAULT_PORT)
     sl.add_argument("--data")

@@ -10,7 +10,7 @@ out on its own. No node is involved, since a node never acts as a person.
 - **Every pairing is audited** (`app.paired`, with the app that asked), and a person has at most
   MAX_OPEN codes waiting at once.
 - **A device begets devices:** a code asked for by a device's token (one paired this way from another
-  device, or marked where core runs: `pointman token device`) pairs a device too. Only devices open
+  device, or marked where core runs: `pointman core token device`) pairs a device too. Only devices open
   terminals and answer sessions' questions (terminals.py; security review 2026-10-07, B2), so a token
   made over the API, like the admin token in a Mac's agent.toml, can't pair its way to being one.
 """
@@ -63,13 +63,13 @@ def candidates(conn, which: str) -> list[dict]:
 
 
 def mark_device(conn, which: str) -> dict:
-    """Where core runs (`pointman token device`), never over the API: the app token `which` names (its id,
+    """Where core runs (`pointman core token device`), never over the API: the app token `which` names (its id,
     or a name only it has) is a device's from now on. The first device starts the chain and pairs the
     others, so it's the root of trust: a name two tokens share is refused (anyone with a person's token
     can make one called "James's iPhone"), with each to pick from by id."""
     matches = candidates(conn, which)
     if not matches:
-        raise PairingError(f"no app token is {which!r} (`pointman token list` shows them)")
+        raise PairingError(f"no app token is {which!r} (`pointman core token list` shows them)")
     if len(matches) > 1:
         raise Ambiguous(which, matches)
     conn.execute("UPDATE tokens SET paired_at = COALESCE(paired_at, ?) WHERE id = ?", (db.now(), matches[0]["id"]))

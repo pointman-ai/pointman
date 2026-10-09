@@ -89,13 +89,13 @@ def test_token_keep_moves_agent_tomls_admin_token_into_the_keychain(security, tm
     toml.write_text('server = "https://core.example"\ntoken = "pointman_node"\nroot = "~/x"\n'
                     'admin_token = "mb_secret-1"\nprojects_token = "mbp_apply"\n')
     monkeypatch.setattr(local, "CONFIG_PATH", toml)
-    cli.main(["token", "keep"])
+    cli.main(["core", "token", "keep"])
     assert security.items[("ai.pointman.person", "https://core.example")][0] == "mb_secret-1"
     assert toml.read_text() == 'server = "https://core.example"\ntoken = "pointman_node"\nroot = "~/x"\nprojects_token = "mbp_apply"\n'
     assert "never Always Allow" in capsys.readouterr().out
     # with none in agent.toml it asks; forget takes it out
     monkeypatch.setattr("getpass.getpass", lambda prompt: "mb_secret-2")
-    cli.main(["token", "keep"])
+    cli.main(["core", "token", "keep"])
     assert security.items[("ai.pointman.person", "https://core.example")][0] == "mb_secret-2"
-    cli.main(["token", "forget"])
+    cli.main(["core", "token", "forget"])
     assert not security.items

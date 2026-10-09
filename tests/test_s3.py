@@ -65,11 +65,11 @@ def test_push_s3_copies_local_blobs_once(tmp_path, monkeypatch, capsys):
     with moto.mock_aws():
         s3 = boto3.client("s3", region_name="us-east-1")
         s3.create_bucket(Bucket="dailies-test")
-        cli.main(["storage", "push-s3", "--data", str(tmp_path), "--jobs", "3"])
+        cli.main(["core", "storage", "push-s3", "--data", str(tmp_path), "--jobs", "3"])
         keys = {o["Key"] for o in s3.list_objects_v2(Bucket="dailies-test")["Contents"]}
         assert keys == {f"blobs/{s[:2]}/{s}" for s in shas}
         assert all((tmp_path / "blobs" / s[:2] / s).exists() for s in shas)
-        cli.main(["storage", "push-s3", "--data", str(tmp_path)])
+        cli.main(["core", "storage", "push-s3", "--data", str(tmp_path)])
         assert "5 of 5 blobs already in the bucket; uploading 0" in capsys.readouterr().out
 
 
@@ -334,16 +334,16 @@ def test_backup_copies_cores_dumps_off_the_server(s3_env, tmp_path, capsys):
     dumps.mkdir()
     s3 = boto3.client("s3", region_name="us-east-1")
     with pytest.raises(SystemExit, match="no dumps"):
-        cli.main(["backup", "--data", str(data), "--dumps", str(dumps)])
+        cli.main(["core", "backup", "--data", str(data), "--dumps", str(dumps)])
     for hour in ("03", "09", "15"):
         (dumps / f"mb-2026-10-06T{hour}.dump").write_bytes(b"PGDMP" + hour.encode())
     (dumps / ".mb-2026-10-06T21.dump.part").write_bytes(b"PGDMP half")          # still being written
-    cli.main(["backup", "--data", str(data), "--dumps", str(dumps), "--keep", "2"])
+    cli.main(["core", "backup", "--data", str(data), "--dumps", str(dumps), "--keep", "2"])
     # the newest two: the oldest would only be pruned again
     assert capsys.readouterr().out.startswith("copied 2 dump(s) to the bucket (newest mb-2026-10-06T15.dump")
     keys = sorted(o["Key"] for o in s3.list_objects_v2(Bucket="dailies-test", Prefix="backups/")["Contents"])
     assert [k for k in keys if k.startswith("backups/mb-")] == ["backups/mb-2026-10-06T09.dump",
                                                                "backups/mb-2026-10-06T15.dump"]
     assert s3.get_object(Bucket="dailies-test", Key="backups/mb-2026-10-06T15.dump")["Body"].read() == b"PGDMP15"
-    cli.main(["backup", "--data", str(data), "--dumps", str(dumps), "--keep", "2"])        # nothing new
+    cli.main(["core", "backup", "--data", str(data), "--dumps", str(dumps), "--keep", "2"])        # nothing new
     assert capsys.readouterr().out.startswith("copied 0 dump(s)")

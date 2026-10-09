@@ -48,7 +48,7 @@ def core(tmp_path, monkeypatch):
 
 
 def device(data, name):
-    """Mark app tokens called `name` as a device's, as `pointman token device` does where core runs."""
+    """Mark app tokens called `name` as a device's, as `pointman core token device` does where core runs."""
     cx = db.connect(data / "board.db")
     try:
         assert pairing.mark_device(cx, name)
