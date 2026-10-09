@@ -94,12 +94,15 @@ struct KeyPicker: View {
         (typed?(query) ?? []) + KeyPicks.filtered(rows, query)
     }
 
-    /// the highlighted row: the one moved to, while it's shown, else the first that can be picked
+    /// the highlighted row: the one moved to, while it's shown, else the first thing that can be picked. An
+    /// action (Add, New) is never where Return lands unless moved to or typed for: Return with only that left
+    /// does nothing (James, 5179 [6036]: it made a new project when he meant Linear's)
     private var current: KeyPick? {
         let list = shown
         if let id = highlighted, let r = list.first(where: { $0.id == id }), r.unavailable == nil { return r }
         if query.isEmpty, let id = preferred, let r = list.first(where: { $0.id == id }), r.unavailable == nil { return r }
-        return list.first { $0.unavailable == nil }
+        if let r = list.first(where: { $0.unavailable == nil && !$0.action }) { return r }
+        return query.isEmpty ? nil : list.first { $0.unavailable == nil }
     }
 
     var body: some View {

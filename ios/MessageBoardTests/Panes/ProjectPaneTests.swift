@@ -49,7 +49,7 @@ final class ProjectPaneTests: XCTestCase {
 
     func testATargetsAnswerListsWhatItOpens() {
         let answer = json("""
-        {"targets": [{"target": {"team": "ALA"}, "name": "Alai Studios", "key": "ALA"},
+        {"targets": [{"target": {"team": "ALA"}, "name": "Alai Studios", "key": "ALA", "kind": "team"},
                      {"target": {"team": "OPS"}, "name": "Ops"},
                      {"name": "no target"}],
          "text": "2 teams"}
@@ -57,6 +57,7 @@ final class ProjectPaneTests: XCTestCase {
         let targets = ProjectTarget.list(answer)
         XCTAssertEqual(targets.map(\.name), ["Alai Studios", "Ops"])
         XCTAssertEqual(targets.map(\.key), ["ALA", nil])
+        XCTAssertEqual(targets.map(\.kind), ["team", nil])          // what it is in its tool, when it says
         XCTAssertNotEqual(targets[0].id, targets[1].id)
         XCTAssertEqual(ProjectTarget.list(json("[]")), [])
     }

@@ -141,6 +141,8 @@ struct ProjectTarget: Hashable, Identifiable {
     let name: String
     /// the key it suggests
     let key: String?
+    /// what it is in its tool (a Linear `team` or `project`), when the extension says
+    var kind: String? = nil
 
     var id: String {
         let e = JSONEncoder()
@@ -153,7 +155,7 @@ struct ProjectTarget: Hashable, Identifiable {
         guard case .array(let list)? = answer.object?["targets"] else { return [] }
         return list.compactMap { t in
             guard let o = t.object, let target = o["target"], let name = o["name"]?.string else { return nil }
-            return ProjectTarget(target: target, name: name, key: o["key"]?.string)
+            return ProjectTarget(target: target, name: name, key: o["key"]?.string, kind: o["kind"]?.string)
         }
     }
 }
@@ -373,7 +375,7 @@ struct AddProjectSheet: View {
                 if making {
                     newProject
                 } else {
-                    KeyPicker(title: nil, prompt: "Find a team, or make a project", rows: rows, focusWhen: !making,
+                    KeyPicker(title: nil, prompt: "Find a Linear project or team", rows: rows, focusWhen: !making,
                               pick: { r, _ in choose(r) }, back: { dismiss() })
                 }
                 if let problem {
@@ -383,7 +385,7 @@ struct AddProjectSheet: View {
             }
             .padding(Space.l)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .navigationTitle(making ? "A new project" : "Add a project board")
+            .navigationTitle(making ? "A new Pointman project" : "Add a project board")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -395,9 +397,10 @@ struct AddProjectSheet: View {
         .task { await ask() }
     }
 
-    /// New project, then what each extension offers (its teams), each with its state
+    /// What each extension offers (a Linear project or team), each with its state, then a new project of
+    /// Pointman's own, last: a Linear project is what's usually meant (James, 5179 [6036])
     private var rows: [KeyPick] {
-        var out = [KeyPick(id: Self.new, title: "New project", detail: "of Pointman's own", mark: .symbol("plus"), action: true)]
+        var out: [KeyPick] = []
         for offer in offers ?? [] {
             switch targets[offer.id] ?? .asking {
             case .asking:
@@ -410,14 +413,16 @@ struct AddProjectSheet: View {
                 for t in list {
                     let already = connected.list.first { $0.source == .ext(name: offer.ext, open: offer.pane, target: t.target) }
                     let key = already?.key ?? t.key ?? ProjectKeys.suggested(t.name)
+                    let what = [offer.title, t.kind].compactMap { $0 }.joined(separator: " ")    // "Linear project"
                     out.append(KeyPick(id: "t:\(offer.id):\(t.id)", title: t.name,
-                                       detail: busy == t.id ? "Connecting…" : already != nil ? "Connected" : offer.title,
-                                       mark: .key(key), also: key + " " + offer.title))
+                                       detail: busy == t.id ? "Connecting…" : already != nil ? "Connected" : what,
+                                       mark: .key(key), also: key + " " + what))
                 }
             }
         }
         if offers == nil { out.append(KeyPick(id: "asking", title: "Asking the extensions…", unavailable: "…")) }
-        return out
+        return out + [KeyPick(id: Self.new, title: "New Pointman project", detail: "Pointman's own", mark: .symbol("plus"),
+                              action: true)]
     }
 
     private func choose(_ r: KeyPick) {
