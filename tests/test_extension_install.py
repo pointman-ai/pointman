@@ -302,7 +302,8 @@ def test_node_upgrade_leaves_local_and_development_copies(cli_node, tmp_path, ca
     cli.main(["node", "add", str(package(tmp_path / "mine"))])            # a behaviour core doesn't have
     cli.main(["node", "add", "resolve"])
     dev = tmp_path / "installed" / "resolve"
-    (dev / "extension.toml").write_text((dev / "0.1.0" / "extension.toml").read_text())   # linked in by hand
+    version = next(d for d in dev.iterdir() if d.is_dir())            # whichever core serves (0.2.0, MB-354)
+    (dev / "extension.toml").write_text((version / "extension.toml").read_text())   # linked in by hand
     capsys.readouterr()
 
     cli.main(["node", "list"])
