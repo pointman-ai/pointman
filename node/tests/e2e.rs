@@ -568,7 +568,7 @@ async fn mcp_relay_survives_a_node_restart() {
     assert_eq!(v["id"], 1);
 
     unsafe { libc::kill(node.child.id() as i32, libc::SIGTERM) };
-    node.child.wait().unwrap();
+    node.exited(5.0).await;
     let node = Node::start(&dir, &core.url(), TOKEN, &[]);
     core.hello(5.0).await.expect("the new node connects");
     stdin.write_all(line(2).as_bytes()).await.unwrap();
@@ -634,7 +634,7 @@ async fn mcp_relay_keeps_tools_for_when_core_is_away() {
 
     // 2. no node at all: initialize, tools/list and ping at once, from the cache; a tool call says why it can't
     unsafe { libc::kill(node.child.id() as i32, libc::SIGTERM) };
-    node.child.wait().unwrap();
+    node.exited(5.0).await;
     let mut relay = spawn(&node.socket, &["--wait", "0.2"]);
     let (got, took) = ask(&mut relay, &[init.clone(), list.clone(), rpc(json!(3), "ping", json!({}))], 3).await;
     assert!(took < Duration::from_millis(500), "{took:?}");
@@ -706,7 +706,7 @@ async fn node_stops_cleanly_and_removes_its_socket() {
     unsafe { libc::kill(node.child.id() as i32, libc::SIGTERM) };
     let gone = core.wait(3.0, |e| matches!(e, Event::Gone { .. }).then_some(())).await;
     assert!(gone.is_some(), "core sees the node leave");
-    let status = node.child.wait().unwrap();
+    let status = node.exited(5.0).await;
     assert!(status.success());
     assert!(!mock::exists(&node.socket));
 }
