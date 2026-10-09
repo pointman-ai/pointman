@@ -134,7 +134,8 @@ back, exactly like `term` frames.
   dropped) and not back for it within 60 s, the app gone for 30 s, 24 hours old, or no node took it in
   60 s. A `blocks` pane that closes because its node left keeps its last content (below).
 - **A node that comes back keeps its panes** (James, thread 6216). When a node's stream drops, or core
-  restarts, its panes wait 60 s. Core tells the apps nothing meanwhile and drops their frames for those
+  restarts, its panes wait 60 s: core's `welcome` says so as `pane_resume: 60`, and a node holds its panes
+  only for a core that says it. Core tells the apps nothing meanwhile and drops their frames for those
   panes, except a `close`. A node that reconnects sends `pane_ctl {op: "resume", panes: [...]}` straight
   after its hello, an empty list if it has none. It names each pane it still has open: its `id`,
   `extension`, `open`, `target`, the `person` it's for, and `up`, the last input `seq` it had (core numbers

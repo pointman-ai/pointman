@@ -409,6 +409,9 @@ def test_a_node_back_within_the_minute_claims_its_panes_and_carries_on(core, mon
     shows. They wait for it; it claims them straight after its hello and sends their content afresh."""
     c, james = core["c"], core["james"]
     listed = lambda: {p["id"]: p["state"] for p in c.get("/v1/workspaces/ws_1/panes", headers=james).json()}  # noqa: E731
+    with c.websocket_connect("/v1/stream", headers=core["mac"]) as ws:     # a node holds its panes for this long
+        ws.send_json(NODE)
+        assert ws.receive_json()["pane_resume"] == panes.RESUME_SECONDS == 60
     with stream(c, james, APP) as app:
         with stream(c, core["mac"], NODE) as node:
             pid = opened(core, node, app)
