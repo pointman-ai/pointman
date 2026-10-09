@@ -390,6 +390,7 @@ impl Keeper {
 
 struct Live {
     handle: String,
+    /// The thread of the post that woke it (for the run's record): posts from any thread go into it.
     thread: u64,
     /// The keeper's: its process group is the run's (the session and what it started).
     pid: Option<u32>,
@@ -456,9 +457,9 @@ impl Runs {
         Value::Array(live.iter().map(|(id, l)| json!({"handle": l.handle, "run_id": id, "thread": l.thread})).collect())
     }
 
-    /// Whether this agent has a run going for this thread.
-    pub fn has(&self, handle: &str, thread: u64) -> Option<i64> {
-        self.live.lock().unwrap().iter().find(|(_, l)| l.handle == handle && l.thread == thread).map(|(id, _)| *id)
+    /// The agent's run going on, if it has one: at most one per agent (James, thread 1018 [5655]).
+    pub fn has(&self, handle: &str) -> Option<i64> {
+        self.live.lock().unwrap().iter().find(|(_, l)| l.handle == handle).map(|(id, _)| *id)
     }
 
     /// Picks up the runs a previous node started and didn't see end (their keepers kept them going); one
@@ -810,12 +811,12 @@ impl Runs {
         Some(child)
     }
 
-    /// New posts for a run going on: they reach the session at its next step.
-    pub async fn prompt(&self, handle: &str, thread: u64, text: &str) -> Result<i64, String> {
+    /// New posts for the agent's run going on, from any thread: they reach the session at its next step.
+    pub async fn prompt(&self, handle: &str, text: &str) -> Result<i64, String> {
         let (run_id, open) = {
             let live = self.live.lock().unwrap();
-            let Some((id, l)) = live.iter().find(|(_, l)| l.handle == handle && l.thread == thread) else {
-                return Err(format!("@{handle} has no run going for thread {thread}"));
+            let Some((id, l)) = live.iter().find(|(_, l)| l.handle == handle) else {
+                return Err(format!("@{handle} has no run going"));
             };
             (*id, l.open.load(std::sync::atomic::Ordering::Relaxed))
         };
@@ -829,10 +830,10 @@ impl Runs {
         Ok(run_id)
     }
 
-    /// Ends this agent's run for the thread, if one is going: it's cancelled.
-    pub fn stop(&self, handle: &str, thread: u64) -> Option<i64> {
+    /// Ends the agent's run, if one is going: it's cancelled.
+    pub fn stop(&self, handle: &str) -> Option<i64> {
         let live = self.live.lock().unwrap();
-        let (id, l) = live.iter().find(|(_, l)| l.handle == handle && l.thread == thread)?;
+        let (id, l) = live.iter().find(|(_, l)| l.handle == handle)?;
         l.stopped.store(true, std::sync::atomic::Ordering::Relaxed);
         let _ = std::fs::write(file(&self.logs, *id, "stopped"), ""); // a node started later knows too
         if let Some(pid) = l.pid {

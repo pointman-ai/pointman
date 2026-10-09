@@ -292,7 +292,7 @@ async fn terminals_are_refused_unless_allowed_and_keys_are_one_use() {
     allow(&dir, r#"["shell"]"#);
     let s = App::new(&dir.path("secret.key"), 30, "session");
     ctl.send(Ctl::Send(json!({"t": "command", "id": 611, "kind": "terminal.open", "params": {
-        "terminal": "term_r11", "kind": "session", "handle": "scene", "thread": 1, "sealed_key": s.sealed}})))
+        "terminal": "term_r11", "kind": "session", "handle": "scene", "sealed_key": s.sealed}})))
         .unwrap();
     assert!(report(&mut core, 611).await["message"].as_str().unwrap().contains("doesn't open session terminals"));
     std::fs::write(dir.path("allow.toml"), "terminals = [\"shell\"\n").unwrap();
@@ -329,7 +329,7 @@ async fn terminals_are_refused_unless_allowed_and_keys_are_one_use() {
     // nor a session with no agent here
     let s = App::new(&dir.path("secret.key"), 33, "session");
     ctl.send(Ctl::Send(json!({"t": "command", "id": 609, "kind": "terminal.open", "params": {
-        "terminal": "term_r9", "kind": "session", "handle": "scene", "thread": 1, "sealed_key": s.sealed}})))
+        "terminal": "term_r9", "kind": "session", "handle": "scene", "sealed_key": s.sealed}})))
         .unwrap();
     assert_eq!(report(&mut core, 609).await["status"], "failed");
 
@@ -432,7 +432,7 @@ async fn closing_ends_every_job_the_shell_started() {
 
 // ------------------------------------------------------------------------------- a stand-in herdr
 
-/// One resident session (`@scene · #77`, pane w1:p1) in a herdr that answers as 0.9.0 does.
+/// One resident session (`@scene`, pane w1:p1) in a herdr that answers as 0.9.0 does.
 #[derive(Default)]
 struct Herdr {
     status: String,
@@ -457,7 +457,7 @@ fn herdr_answer(req: &Value, h: &mut Herdr) -> Value {
         "session.snapshot" => json!({"type": "session_snapshot", "snapshot": {"version": "0.9.0", "protocol": 22,
             "workspaces": [{"workspace_id": "w1", "number": 1, "label": "@scene", "focused": true, "pane_count": 1,
                             "tab_count": 1, "active_tab_id": "w1:t1", "agent_status": h.status}],
-            "tabs": [{"tab_id": "w1:t1", "workspace_id": "w1", "number": 1, "label": "@scene · #77", "focused": true,
+            "tabs": [{"tab_id": "w1:t1", "workspace_id": "w1", "number": 1, "label": "@scene", "focused": true,
                       "pane_count": 1, "agent_status": h.status}],
             "panes": [pane(h)], "agents": []}}),
         "pane.get" => json!({"type": "pane_info", "pane": pane(h)}),
@@ -543,7 +543,7 @@ fn node_on_herdr(dir: &Scratch, core: &Mock, xdg: &Path, kinds: &str, allow: &st
 
 fn answer(job: i64, question: &str, key: &str) -> Value {
     json!({"t": "command", "id": job, "kind": "session.answer", "params": {
-        "question": question, "handle": "scene", "thread": 77, "pane": "w1:p1", "key": key}})
+        "question": question, "handle": "scene", "pane": "w1:p1", "key": key}})
 }
 
 #[tokio::test]
@@ -571,10 +571,9 @@ async fn questions_become_cards_and_answers_choose_on_screen() {
     let posted =
         core.call(10.0, |f| f["path"] == "/v1/node/questions").await.unwrap_or_else(|| panic!("{}", node.log_text()));
     let q = &posted["body"];
-    assert_eq!(
-        (q["handle"].clone(), q["thread"].clone(), q["pane"].clone()),
-        (json!("scene"), json!(77), json!("w1:p1"))
-    );
+    // the agent, which has one session: core posts it where the agent is at work
+    assert_eq!((q["handle"].clone(), q["pane"].clone()), (json!("scene"), json!("w1:p1")));
+    assert!(q.get("thread").is_none(), "{q}");
     assert_eq!(q["kind"], "permission");
     assert_eq!(q["text"], "Bash command\n\n  gh auth status\n\nDo you want to proceed?");
     assert_eq!(
@@ -665,9 +664,9 @@ async fn a_session_is_watched_then_typed_into_after_keys_on() {
     let node = node_on_herdr(&dir, &core, &xdg, "terminal.open", &allow);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let mut app = App::new(&dir.path("secret.key"), 9, "session");
-    // no thread: the agent's newest session here
+    // the agent's one session here
     ctl.send(Ctl::Send(json!({"t": "command", "id": 901, "kind": "terminal.open", "params": {
-        "terminal": "term_w1", "kind": "session", "handle": "scene", "thread": null, "cols": 80, "rows": 24,
+        "terminal": "term_w1", "kind": "session", "handle": "scene", "cols": 80, "rows": 24,
         "sealed_key": app.sealed, "keys": true}})))
         .unwrap();
     // the pane's own size, not the app's
@@ -710,7 +709,8 @@ async fn a_session_is_watched_then_typed_into_after_keys_on() {
     assert_eq!(herdr.lock().unwrap().typed.len(), 2, "nothing typed into the shell");
     let done = report(&mut core, 901).await;
     assert_eq!(done["status"], "done", "{done}");
-    assert_eq!((done["result"]["thread"].clone(), done["result"]["pane"].clone()), (json!(77), json!("w1:p1")));
+    assert_eq!((done["result"]["handle"].clone(), done["result"]["pane"].clone()), (json!("scene"), json!("w1:p1")));
+    assert!(done["result"].get("thread").is_none(), "{done}");
     let log = node.log_text();
     assert!(!log.contains("Reading the files") && !log.contains("hi\x1b"), "{log}");
 }

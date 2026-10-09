@@ -200,7 +200,6 @@ pub struct Open {
     pub terminal: String,
     pub kind: Kind,
     pub handle: Option<String>,
-    pub thread: Option<u64>,
     pub folder: Option<String>,
     pub cols: u16,
     pub rows: u16,
@@ -249,23 +248,15 @@ pub fn parse_open(p: &Value) -> Result<Open, String> {
     if sealed_key.is_empty() || sealed_key.len() > 4096 {
         return Err("sealed_key: the terminal's key, sealed to this machine".into());
     }
-    let (mut handle, mut thread, mut folder) = (None, None, None);
+    let (mut handle, mut folder) = (None, None);
     match kind {
         Kind::Session => {
+            // the agent's one session (James, thread 1018 [5655])
             let h = p.get("handle").and_then(Value::as_str).unwrap_or_default();
             if !sessions::valid_handle(h) {
                 return Err(format!("{h:?} isn't a handle this node runs"));
             }
             handle = Some(h.to_string());
-            // its number, or thr_…; none: the agent's newest session
-            thread = match p.get("thread") {
-                None | Some(Value::Null) => None,
-                Some(t) => Some(
-                    t.as_u64()
-                        .or_else(|| t.as_str().and_then(|s| s.strip_prefix("thr_")).and_then(|n| n.parse().ok()))
-                        .ok_or("thread: the session's thread")?,
-                ),
-            };
         }
         Kind::Shell => {
             folder = p.get("folder").and_then(Value::as_str).filter(|f| !f.trim().is_empty()).map(str::to_string);
@@ -281,20 +272,7 @@ pub fn parse_open(p: &Value) -> Result<Open, String> {
         }
         Some(_) => return Err("open_id: 16 to 64 letters, digits, - and _".into()),
     };
-    Ok(Open {
-        terminal,
-        kind,
-        handle,
-        thread,
-        folder,
-        cols,
-        rows,
-        sealed_key,
-        keys,
-        open_id,
-        signer: None,
-        plain_keys: true,
-    })
+    Ok(Open { terminal, kind, handle, folder, cols, rows, sealed_key, keys, open_id, signer: None, plain_keys: true })
 }
 
 /// A shell's folder: `~`, `~/…` or absolute, and there; home when none is given.
@@ -532,7 +510,7 @@ enum Input {
 struct Term {
     id: String,
     kind: Kind,
-    /// What it's open on: `@handle #thread` or the folder (for logs and the job's message).
+    /// What it's open on: `@handle` or the folder (for logs and the job's message).
     target: String,
     sealer: Sealer,
     keys: AtomicBool,
@@ -950,7 +928,6 @@ impl Terminals {
             v.matches(&[
                 ("kind", json!(kind)),
                 ("handle", field("handle")),
-                ("thread", field("thread")),
                 ("folder", field("folder")),
                 ("open_id", field("open_id")),
                 ("sealed_key_sha256", json!(signed::sha256_hex(&raw))),
@@ -1147,41 +1124,26 @@ impl Terminals {
 
     async fn open_session(self: &Arc<Self>, open: Open, key: &[u8; 32]) -> Result<(Arc<Term>, Value), String> {
         let handle = open.handle.clone().unwrap_or_default();
-        let thread = match open.thread {
-            Some(t) => t,
-            None => self.latest_session(&handle).await?,
-        };
         let pane = self
             .sessions
-            .pane_of(&handle, thread)
+            .pane_of(&handle)
             .await
-            .map_err(|e| format!("@{handle}'s session for thread {thread}: {e}"))?
-            .ok_or_else(|| format!("@{handle} has no session open for thread {thread} on this machine"))?;
+            .map_err(|e| format!("@{handle}'s session: {e}"))?
+            .ok_or_else(|| format!("@{handle} has no session open on this machine"))?;
         if matches!(self.sessions.pane_state(&pane).await, State::Exited | State::Missing) {
-            return Err(format!("@{handle}'s session for thread {thread} has ended"));
+            return Err(format!("@{handle}'s session has ended"));
         }
         let (cols, rows) = self.sessions.pane_size(&pane).await.unwrap_or((open.cols, open.rows));
-        let target = format!("@{handle} #{thread}");
+        let target = format!("@{handle}");
         let (term, input) = self.register(&open, target.clone(), key, false);
         info!("terminal {} opened: {target}'s session (pane {pane}), {cols}×{rows}, keys off", open.terminal);
         self.ctl(&open.terminal, "opened", json!({"cols": cols, "rows": rows}));
         tokio::spawn(self.clone().run_session(term.clone(), pane.clone(), input));
         Ok((
             term,
-            json!({"terminal": open.terminal, "kind": "session", "handle": handle, "thread": thread, "pane": pane,
-                   "cols": cols, "rows": rows}),
+            json!({"terminal": open.terminal, "kind": "session", "handle": handle, "pane": pane, "cols": cols,
+                   "rows": rows}),
         ))
-    }
-
-    /// The thread of an agent's newest open session here, when the app didn't say which.
-    async fn latest_session(&self, handle: &str) -> Result<u64, String> {
-        let views = self.sessions.views().await.map_err(|e| format!("@{handle}'s sessions: {e}"))?;
-        views
-            .iter()
-            .filter(|v| v.handle == handle && !matches!(v.state, State::Exited | State::Missing))
-            .max_by(|a, b| a.since.unwrap_or(0.0).total_cmp(&b.since.unwrap_or(0.0)))
-            .map(|v| v.thread)
-            .ok_or_else(|| format!("@{handle} has no session open on this machine"))
     }
 
     async fn run_session(self: Arc<Self>, term: Arc<Term>, pane: String, mut input: mpsc::UnboundedReceiver<Input>) {
@@ -1318,10 +1280,10 @@ mod tests {
                        "sealed_key": "abc", "keys": true});
         let o = parse_open(&p).unwrap();
         assert_eq!((o.kind, o.cols, o.rows, o.keys, o.folder.as_deref()), (Kind::Shell, 100, 30, true, Some("~/x")));
-        let s = parse_open(&json!({"terminal": "term_1", "kind": "session", "handle": "scene", "thread": 9,
-                                   "sealed_key": "k", "keys": true}))
+        let s = parse_open(&json!({"terminal": "term_1", "kind": "session", "handle": "scene", "sealed_key": "k",
+                                   "keys": true}))
         .unwrap();
-        assert_eq!((s.handle.as_deref(), s.thread, s.keys, s.cols, s.rows), (Some("scene"), Some(9), false, 80, 24));
+        assert_eq!((s.handle.as_deref(), s.keys, s.cols, s.rows), (Some("scene"), false, 80, 24));
         let refused = |p: Value| parse_open(&p).unwrap_err();
         assert!(refused(json!({"terminal": "x", "kind": "shell", "sealed_key": "k"})).contains("terminal"));
         assert!(refused(json!({"terminal": "term_../x", "kind": "shell", "sealed_key": "k"})).contains("terminal"));
@@ -1331,22 +1293,12 @@ mod tests {
         assert!(
             refused(json!({"terminal": "term_1", "kind": "shell", "sealed_key": "k", "rows": 9999})).contains("rows")
         );
-        assert!(refused(
-            json!({"terminal": "term_1", "kind": "session", "sealed_key": "k", "handle": "Scene", "thread": 1})
-        )
-        .contains("handle"));
-        assert!(refused(json!({"terminal": "term_1", "kind": "session", "sealed_key": "k", "handle": "scene",
-                               "thread": "x"}))
-        .contains("thread"));
-        // no thread: the agent's newest session; or thr_…
-        let s = |t: Value| {
-            parse_open(
-                &json!({"terminal": "term_1", "kind": "session", "sealed_key": "k", "handle": "scene", "thread": t}),
-            )
-            .unwrap()
-            .thread
-        };
-        assert_eq!((s(Value::Null), s(json!("thr_868")), s(json!(868))), (None, Some(868), Some(868)));
+        assert!(refused(json!({"terminal": "term_1", "kind": "session", "sealed_key": "k", "handle": "Scene"}))
+            .contains("handle"));
+        // a thread names nothing: the agent has one session
+        let o = parse_open(&json!({"terminal": "term_1", "kind": "session", "sealed_key": "k", "handle": "scene",
+                                   "thread": "x"}));
+        assert_eq!(o.unwrap().handle.as_deref(), Some("scene"));
     }
 
     #[test]

@@ -820,7 +820,7 @@ async fn run(a: RunArgs) -> Result<()> {
             allow_file: allow_file.clone(),
             claude: claude_bin.clone(),
             agents_dir: board.agents_dir.clone(),
-            mcp_dir: socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home).join("mcp"),
+            mcp_dir: wakes::mcp_dir(&socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home)),
         },
         stream.clone(),
     );
@@ -833,6 +833,7 @@ async fn run(a: RunArgs) -> Result<()> {
             state_dir: socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home),
             extensions_dir: extensions_dir.clone(),
             poll: Duration::from_millis(a.wake_poll_ms.max(50)),
+            board_url: server.clone(),
         },
         sessions.clone(),
         stream.clone(),

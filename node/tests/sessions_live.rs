@@ -140,23 +140,23 @@ async fn op(socket: &Path, v: Value) -> Value {
     serde_json::from_str(&line).unwrap()
 }
 
-async fn status(socket: &Path, handle: &str, thread: u64) -> Value {
-    op(socket, json!({"id": 1, "op": "session.status", "handle": handle, "thread": thread})).await
+async fn status(socket: &Path, handle: &str) -> Value {
+    op(socket, json!({"id": 1, "op": "session.status", "handle": handle})).await
 }
 
 /// Polls status until it's one of `want`; the states seen on the way, with when.
-async fn wait_state(socket: &Path, handle: &str, thread: u64, want: &[&str], secs: u64) -> Vec<(f64, String)> {
+async fn wait_state(socket: &Path, handle: &str, want: &[&str], secs: u64) -> Vec<(f64, String)> {
     let t = Instant::now();
     let mut seen: Vec<(f64, String)> = Vec::new();
     loop {
-        let s = status(socket, handle, thread).await["state"].as_str().unwrap_or("?").to_string();
+        let s = status(socket, handle).await["state"].as_str().unwrap_or("?").to_string();
         if seen.last().is_none_or(|(_, last)| *last != s) {
             seen.push((t.elapsed().as_secs_f64(), s.clone()));
         }
         if want.contains(&s.as_str()) {
             return seen;
         }
-        assert!(t.elapsed() < Duration::from_secs(secs), "{handle} #{thread} never got to {want:?}: {seen:?}");
+        assert!(t.elapsed() < Duration::from_secs(secs), "{handle} never got to {want:?}: {seen:?}");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
@@ -208,19 +208,19 @@ async fn resident_sessions_with_a_stand_in() {
         a.extend(more.iter().map(|s| s.to_string()));
         a
     };
-    let start = |handle: &str, thread: u64, argv: Vec<String>| {
-        json!({"id": 2, "op": "session.start", "handle": handle, "thread": thread, "folder": work, "argv": argv,
-               "env": {"MB_RUN_ID": "run-77"}, "label": format!("@{handle} · #{thread} (test)")})
+    let start = |handle: &str, argv: Vec<String>| {
+        json!({"id": 2, "op": "session.start", "handle": handle, "folder": work, "argv": argv,
+               "env": {"MB_RUN_ID": "run-77"}, "label": format!("@{handle} (test)")})
     };
 
     // 1. nothing yet; asking doesn't start herdr
     assert_eq!(op(&sock, json!({"id": 1, "op": "session.list"})).await, json!({"id": 1, "ok": true, "sessions": []}));
-    assert_eq!(status(&sock, "scout", 7).await["state"], "missing");
+    assert_eq!(status(&sock, "scout").await["state"], "missing");
     assert!(std::os::unix::net::UnixStream::connect(test_socket()).is_err(), "herdr was started for a question");
 
     // 2. Claude Code's trust dialog at start: nothing is pressed; the session is blocked, and says why
     let t = Instant::now();
-    let asked = op(&sock, start("asker", 1, argv(&["--ask", "x"]))).await;
+    let asked = op(&sock, start("asker", argv(&["--ask", "x"]))).await;
     println!(
         "start (herdr started too), trust dialog: answered {:.2} s as {}",
         t.elapsed().as_secs_f64(),
@@ -236,125 +236,130 @@ async fn resident_sessions_with_a_stand_in() {
     screen_shows(&herdr, &asker_pane, "Yes, I trust this folder").await;
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert!(!screen(&herdr, &asker_pane).await.contains("standin: trusted"), "the node answered the dialog");
-    assert_eq!(op(&sock, json!({"id": 1, "op": "session.stop", "handle": "asker", "thread": 1})).await["ok"], true);
+    assert_eq!(op(&sock, json!({"id": 1, "op": "session.stop", "handle": "asker"})).await["ok"], true);
 
-    // 3. start: folder and env go through
+    // 3. start: folder and env go through; one workspace and one tab for the agent, both @scout
     let t = Instant::now();
-    let started = op(&sock, start("scout", 7, argv(&["first prompt, never in a log"]))).await;
+    let started = op(&sock, start("scout", argv(&["first prompt, never in a log"]))).await;
     let took = t.elapsed();
     assert_eq!(started["ok"], true, "{started}");
     let pane = started["pane"].as_str().unwrap().to_string();
-    let seen = wait_state(&sock, "scout", 7, &["idle"], 10).await;
+    let seen = wait_state(&sock, "scout", &["idle"], 10).await;
     println!("start: answered {:.2} s as {}, then {seen:?}", took.as_secs_f64(), started["state"]);
     let text = screen_shows(&herdr, &pane, "standin: prompt 1: 28 chars, 1 lines").await;
     assert!(!text.contains("standin: trusted"), "{text}");
     assert!(text.contains(&format!("standin: ready in {} run=run-77", work.display())), "{text}");
     let snap = herdr.session_snapshot().await.unwrap();
     let ws = snap.workspaces.iter().find(|w| w.label == "@scout").expect("a workspace for @scout");
-    let tab = snap.tabs.iter().find(|t| t.label == "@scout · #7").expect("a tab for the thread");
+    let tab = snap.tabs.iter().find(|t| t.label == "@scout").expect("a tab for @scout");
     assert_eq!(tab.workspace_id, ws.workspace_id);
+    assert_eq!(snap.tabs.iter().filter(|t| t.workspace_id == ws.workspace_id).count(), 1, "one tab");
     let p = snap.panes.iter().find(|p| p.pane_id == pane).unwrap();
-    assert_eq!(p.label.as_deref(), Some("@scout · #7 (test)"));
+    assert_eq!(p.label.as_deref(), Some("@scout (test)"));
+    // herdr's agent is named for the handle
+    assert_eq!(herdr.agent_get(&pane).await.unwrap().name.as_deref(), Some("scout"));
 
-    // 3. already open: nothing new
-    let again = op(&sock, start("scout", 7, argv(&[]))).await;
+    // 3. already open: nothing new, whichever thread its posts are in
+    let again = op(&sock, start("scout", argv(&[]))).await;
     assert_eq!((again["existing"].clone(), again["pane"].clone()), (json!(true), json!(pane)), "{again}");
 
-    // 4. another thread in the same workspace; another agent in its own
+    // 4. another agent, in its own workspace
     let t = Instant::now();
-    let s8 = op(&sock, start("scout", 8, argv(&[]))).await;
-    println!("start (herdr already up, no first prompt): {:.2} s as {}", t.elapsed().as_secs_f64(), s8["state"]);
-    assert_eq!(s8["state"], "idle", "{s8}");
-    let r7 = op(&sock, start("ranger", 7, argv(&[]))).await;
-    assert_eq!(r7["ok"], true, "{r7}");
+    let r = op(&sock, start("ranger", argv(&[]))).await;
+    println!("start (herdr already up, no first prompt): {:.2} s as {}", t.elapsed().as_secs_f64(), r["state"]);
+    assert_eq!(r["state"], "idle", "{r}");
     let snap = herdr.session_snapshot().await.unwrap();
-    let tab8 = snap.tabs.iter().find(|t| t.label == "@scout · #8").unwrap();
-    assert_eq!(tab8.workspace_id, ws.workspace_id);
-    assert!(snap.workspaces.iter().any(|w| w.label == "@ranger"));
+    assert!(snap.workspaces.iter().any(|w| w.label == "@ranger") && snap.tabs.iter().any(|t| t.label == "@ranger"));
 
     // 5. a prompt: two lines, one message (the stand-in isn't an agent herdr started: typed in)
-    let prompted = op(
-        &sock,
-        json!({"id": 3, "op": "session.prompt", "handle": "scout", "thread": 7,
-                                    "text": "hello there\nsecond line"}),
-    )
-    .await;
+    let prompted =
+        op(&sock, json!({"id": 3, "op": "session.prompt", "handle": "scout", "text": "hello there\nsecond line"}))
+            .await;
     assert_eq!(prompted["ok"], true, "{prompted}");
     println!("prompt answered as {}", prompted["state"]);
-    wait_state(&sock, "scout", 7, &["idle"], 10).await;
+    wait_state(&sock, "scout", &["idle"], 10).await;
     screen_shows(&herdr, &pane, "standin: prompt 2: 23 chars, 2 lines").await;
     // never typed: a slash command, a shell command, a memory
     for bad in ["/exit", "!rm -rf ~", "#remember"] {
-        let refused =
-            op(&sock, json!({"id": 3, "op": "session.prompt", "handle": "scout", "thread": 7, "text": bad})).await;
+        let refused = op(&sock, json!({"id": 3, "op": "session.prompt", "handle": "scout", "text": bad})).await;
         assert!(refused["error"].as_str().unwrap().contains("can't start with"), "{refused}");
     }
     // nor into a pane herdr doesn't take for an agent: nothing is typed there
-    let other = op(&sock, start("plain", 1, vec!["/bin/sleep".into(), "60".into()])).await;
+    let other = op(&sock, start("plain", vec!["/bin/sleep".into(), "60".into()])).await;
     let plain_pane = other["pane"].as_str().unwrap().to_string();
-    let refused =
-        op(&sock, json!({"id": 3, "op": "session.prompt", "handle": "plain", "thread": 1, "text": "hello plain"}))
-            .await;
+    let refused = op(&sock, json!({"id": 3, "op": "session.prompt", "handle": "plain", "text": "hello plain"})).await;
     assert!(refused["error"].as_str().unwrap().contains("herdr won't prompt"), "{refused}");
     assert!(!screen(&herdr, &plain_pane).await.contains("hello plain"));
-    assert_eq!(op(&sock, json!({"id": 3, "op": "session.stop", "handle": "plain", "thread": 1})).await["ok"], true);
+    assert_eq!(op(&sock, json!({"id": 3, "op": "session.stop", "handle": "plain"})).await["ok"], true);
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert!(!screen(&herdr, &pane).await.contains("prompt 3:"), "a refused prompt went in");
 
-    // 6. a restarted node finds them all, in the same panes
+    // a session from before one session per agent (a tab per thread), as a node then left it
+    let old = herdr
+        .workspace_create(&pointman_herdr::WorkspaceCreate {
+            label: Some("@oldie".into()),
+            cwd: Some(work.to_string_lossy().into_owned()),
+            env: Default::default(),
+            focus: false,
+        })
+        .await
+        .unwrap();
+    herdr.call("tab.rename", json!({"tab_id": old.tab.tab_id, "label": "@oldie · #12"})).await.unwrap();
+
+    // 6. a restarted node finds them all, in the same panes, and puts the per-thread one away
     let log_before = node.log_text();
     drop(node);
     let node = Node::start(&dir, &core.url(), TOKEN, &extra);
     core.hello(5.0).await.unwrap();
     node.socket_ready().await;
-    let listed = op(&sock, json!({"id": 4, "op": "session.list"})).await;
-    let sessions = listed["sessions"].as_array().unwrap();
-    let keys: Vec<(String, u64)> =
-        sessions.iter().map(|s| (s["handle"].as_str().unwrap().to_string(), s["thread"].as_u64().unwrap())).collect();
-    assert_eq!(keys, [("ranger".to_string(), 7), ("scout".to_string(), 7), ("scout".to_string(), 8)], "{listed}");
-    let scout7 = sessions.iter().find(|s| s["handle"] == "scout" && s["thread"] == 7).unwrap();
-    assert_eq!((scout7["pane"].as_str(), scout7["state"].as_str()), (Some(pane.as_str()), Some("idle")));
-    assert!(sessions.iter().all(|s| s["since"].as_f64().is_some()), "{listed}");
-    for _ in 0..50 {
-        if node.log_text().contains("found 3 resident session(s)") {
+    for _ in 0..100 {
+        if node.log_text().contains("found 2 resident session(s)") {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert!(node.log_text().contains("found 3 resident session(s)"), "{}", node.log_text());
+    assert!(node.log_text().contains("found 2 resident session(s)"), "{}", node.log_text());
+    assert!(node.log_text().contains("put away @oldie · #12"), "{}", node.log_text());
+    let snap = herdr.session_snapshot().await.unwrap();
+    assert!(!snap.tabs.iter().any(|t| t.label.starts_with("@oldie")), "the per-thread tab is gone");
+    let listed = op(&sock, json!({"id": 4, "op": "session.list"})).await;
+    let sessions = listed["sessions"].as_array().unwrap();
+    let handles: Vec<&str> = sessions.iter().map(|s| s["handle"].as_str().unwrap()).collect();
+    assert_eq!(handles, ["ranger", "scout"], "{listed}");
+    assert!(sessions.iter().all(|s| s.get("thread").is_none()), "{listed}");
+    let scout = sessions.iter().find(|s| s["handle"] == "scout").unwrap();
+    assert_eq!((scout["pane"].as_str(), scout["state"].as_str()), (Some(pane.as_str()), Some("idle")));
+    assert!(sessions.iter().all(|s| s["since"].as_f64().is_some()), "{listed}");
 
-    // 7. stop one; the rest stay
+    // 7. stop one; the other stays
     let t = Instant::now();
-    assert_eq!(op(&sock, json!({"id": 5, "op": "session.stop", "handle": "scout", "thread": 8})).await["ok"], true);
+    assert_eq!(op(&sock, json!({"id": 5, "op": "session.stop", "handle": "scout"})).await["ok"], true);
     println!("stop: {:.2} s", t.elapsed().as_secs_f64());
-    assert_eq!(status(&sock, "scout", 8).await["state"], "missing");
-    assert_eq!(status(&sock, "scout", 7).await["state"], "idle");
+    assert_eq!(status(&sock, "scout").await["state"], "missing");
+    assert_eq!(status(&sock, "ranger").await["state"], "idle");
 
     // 8. a session whose program ended is `exited`, and starts again in its own pane
-    op(&sock, json!({"id": 6, "op": "session.prompt", "handle": "ranger", "thread": 7, "text": "exit"})).await;
-    wait_state(&sock, "ranger", 7, &["exited"], 10).await;
-    let refused =
-        op(&sock, json!({"id": 7, "op": "session.prompt", "handle": "ranger", "thread": 7, "text": "x"})).await;
+    op(&sock, json!({"id": 6, "op": "session.prompt", "handle": "ranger", "text": "exit"})).await;
+    wait_state(&sock, "ranger", &["exited"], 10).await;
+    let refused = op(&sock, json!({"id": 7, "op": "session.prompt", "handle": "ranger", "text": "x"})).await;
     assert!(refused["error"].as_str().unwrap().contains("exited"), "{refused}");
-    let restarted = op(&sock, start("ranger", 7, argv(&[]))).await;
-    assert_eq!((restarted["pane"].clone(), restarted.get("existing")), (r7["pane"].clone(), None), "{restarted}");
+    let restarted = op(&sock, start("ranger", argv(&[]))).await;
+    assert_eq!((restarted["pane"].clone(), restarted.get("existing")), (r["pane"].clone(), None), "{restarted}");
     assert_eq!(restarted["state"], "idle");
 
     // 9. nothing there: a clear answer
-    let none = op(&sock, json!({"id": 8, "op": "session.prompt", "handle": "nobody", "thread": 1, "text": "x"})).await;
-    assert_eq!(none["error"], "no session for @nobody #1");
+    let none = op(&sock, json!({"id": 8, "op": "session.prompt", "handle": "nobody", "text": "x"})).await;
+    assert_eq!(none["error"], "no session for @nobody");
 
     // 10. stop everything: the workspaces go too
-    for (h, th) in [("scout", 7), ("ranger", 7)] {
-        assert_eq!(op(&sock, json!({"id": 9, "op": "session.stop", "handle": h, "thread": th})).await["ok"], true);
-    }
+    assert_eq!(op(&sock, json!({"id": 9, "op": "session.stop", "handle": "ranger"})).await["ok"], true);
     assert_eq!(op(&sock, json!({"id": 10, "op": "session.list"})).await["sessions"], json!([]));
     let snap = herdr.session_snapshot().await.unwrap();
-    assert!(!snap.workspaces.iter().any(|w| w.label == "@scout" || w.label == "@ranger"));
+    assert!(!snap.workspaces.iter().any(|w| w.label == "@scout" || w.label == "@ranger" || w.label == "@oldie"));
 
     // 11. the logs say who and where, never argv, env or a prompt
     let log = log_before + &node.log_text();
-    assert!(log.contains("session @scout #7 started in pane"), "{log}");
+    assert!(log.contains("session @scout started in pane"), "{log}");
     assert!(log.contains("asks \"trust this folder\" at start; the node doesn't answer it"), "{log}");
     for secret in ["first prompt", "never in a log", "run-77", "MB_RUN_ID", "hello there", "second line", "/bin/claude"]
     {
@@ -405,14 +410,14 @@ async fn real_claude_starts_answers_twice_and_stops() {
     let t = Instant::now();
     let started = op(
         &sock,
-        json!({"id": 1, "op": "session.start", "handle": "mbtest", "thread": 1,
-                                   "folder": folder, "argv": argv, "env": {}, "label": "@mbtest · #1"}),
+        json!({"id": 1, "op": "session.start", "handle": "mbtest", "folder": folder, "argv": argv, "env": {},
+               "label": "@mbtest"}),
     )
     .await;
     let answered = t.elapsed();
     assert_eq!(started["ok"], true, "{started}");
     let pane = started["pane"].as_str().unwrap().to_string();
-    let seen = wait_state(&sock, "mbtest", 1, &["idle"], 120).await;
+    let seen = wait_state(&sock, "mbtest", &["idle"], 120).await;
     let to_idle = t.elapsed();
     println!(
         "real claude: session.start answered in {:.2} s as {}; idle {:.2} s after start; states {seen:?}",
@@ -430,14 +435,11 @@ async fn real_claude_starts_answers_twice_and_stops() {
     );
 
     let t = Instant::now();
-    let prompted = op(
-        &sock,
-        json!({"id": 2, "op": "session.prompt", "handle": "mbtest", "thread": 1,
-                                    "text": "now reply with the word two"}),
-    )
-    .await;
+    let prompted =
+        op(&sock, json!({"id": 2, "op": "session.prompt", "handle": "mbtest", "text": "now reply with the word two"}))
+            .await;
     assert_eq!(prompted["ok"], true, "{prompted}");
-    let seen = wait_state(&sock, "mbtest", 1, &["idle"], 120).await;
+    let seen = wait_state(&sock, "mbtest", &["idle"], 120).await;
     println!(
         "real claude: session.prompt answered as {}; idle {:.2} s after it; states {seen:?}",
         prompted["state"],
@@ -447,9 +449,9 @@ async fn real_claude_starts_answers_twice_and_stops() {
     assert!(text.contains("two"), "{text}");
 
     let t = Instant::now();
-    assert_eq!(op(&sock, json!({"id": 3, "op": "session.stop", "handle": "mbtest", "thread": 1})).await["ok"], true);
+    assert_eq!(op(&sock, json!({"id": 3, "op": "session.stop", "handle": "mbtest"})).await["ok"], true);
     println!("real claude: stopped in {:.2} s", t.elapsed().as_secs_f64());
-    assert_eq!(status(&sock, "mbtest", 1).await["state"], "missing");
+    assert_eq!(status(&sock, "mbtest").await["state"], "missing");
     let log = node.log_text();
     assert!(!log.contains("reply with the word"), "a prompt in the log:\n{log}");
     // the node's own session lines only (its debug log also has every herdr call)
@@ -503,6 +505,10 @@ async fn core_wakes_resident_agents_through_the_node() {
     std::fs::write(base.join("tokens/scout.token"), "scout-tok-0123456789\n").unwrap();
     let allow_file = base.join("node-allow.toml"); // not there yet: everything is refused
 
+    // a per-thread MCP config from before one session per agent (with a token): gone once the node starts
+    std::fs::create_dir_all(dir.path("mcp")).unwrap();
+    std::fs::write(dir.path("mcp/scout-42.json"), "{}").unwrap();
+
     let mut core = Mock::start(Opts::default()).await;
     let s = |p: &Path| p.to_string_lossy().to_string();
     let (cfg, binp, sb, cj, ad, af) =
@@ -533,8 +539,10 @@ async fn core_wakes_resident_agents_through_the_node() {
     let (_, hello, _, ctl) = core.hello(5.0).await.unwrap();
     assert_eq!(hello["kinds"], json!(["node_ping", "agent.wake", "agent.prompt", "agent.stop"]));
     node.socket_ready().await;
+    assert!(!dir.path("mcp").exists(), "the per-thread MCP configs are gone");
     let sock = node.socket.clone();
     let sid = "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c";
+    // `thread`: the post that woke it, only for the run's record
     let wake = |run: i64, thread: u64, folder: &Path, how: &str, prompt: &str| {
         json!({"run_id": run, "handle": "scout", "thread": thread, "folder": folder, "client": "claude",
                "model": null, "mcp": "board", "permission_mode": "auto", "allowed_tools": ["mcp__message-board"],
@@ -626,7 +634,8 @@ async fn core_wakes_resident_agents_through_the_node() {
     }
     assert_eq!(op(&sock, json!({"id": 1, "op": "session.list"})).await["sessions"], json!([]), "nothing started");
 
-    // 4. an allowed wake: argv built by the node, the board through its relay as the agent
+    // 4. an allowed wake: argv built by the node, the board through its relay as the agent, and the board's
+    // channel loaded as the agent, whose question at start the node answers
     let prompt = "You are @scout on the Message Board. Reply to [1].";
     let t = Instant::now();
     send(20, "agent.wake", wake(120, 42, &scout, "new", prompt), "studio");
@@ -639,7 +648,10 @@ async fn core_wakes_resident_agents_through_the_node() {
     let launch: Value =
         serde_json::from_str(&std::fs::read_to_string(scout.join(".standin-launch.json")).unwrap()).unwrap();
     let argv: Vec<String> = serde_json::from_value(launch["argv"].clone()).unwrap();
-    let mcp_file = argv[argv.iter().position(|a| a == "--mcp-config").unwrap() + 1].clone();
+    let after = |flag: &str| argv[argv.iter().position(|a| a == flag).unwrap() + 1].clone();
+    let (mcp_file, settings) = (after("--mcp-config"), after("--settings"));
+    // (on main before this, the expectation was still --strict-mcp-config and the board as message-board:
+    // the node has kept a session to its servers with --settings since connectors.rs, and named it pointman)
     assert_eq!(
         argv,
         [
@@ -648,15 +660,24 @@ async fn core_wakes_resident_agents_through_the_node() {
             "--permission-mode".into(),
             "auto".into(),
             "--name".into(),
-            "board @scout thread 42".into(),
-            format!("--allowedTools=mcp__message-board,{}", pointman_node_cli_tools()),
-            "--strict-mcp-config".into(),
+            "board @scout".into(),
+            format!("--allowedTools=mcp__message-board,mcp__pointman,{}", pointman_node_cli_tools()),
             "--mcp-config".into(),
             mcp_file.clone(),
+            "--settings".into(),
+            settings.clone(),
+            "--dangerously-load-development-channels".into(),
+            "server:pointman-agent-channel".into(),
             "--session-id".into(),
             sid.into()
         ]
     );
+    assert_eq!(Path::new(&mcp_file), dir.path("agents-mcp/scout.json"), "one config per agent");
+    let settings: Value = serde_json::from_str(&settings).unwrap();
+    let mut allowed: Vec<&str> =
+        settings["allowedMcpServers"].as_array().unwrap().iter().map(|a| a["serverName"].as_str().unwrap()).collect();
+    allowed.sort();
+    assert_eq!(allowed, ["local-one", "pointman", "pointman-agent-channel", "proj"], "{settings}");
     assert_eq!(launch["run"], "120");
     let path = launch["path"].as_str().unwrap();
     assert!(path.contains("/.local/bin:") && path.contains("/opt/homebrew/bin"), "{path}");
@@ -664,14 +685,26 @@ async fn core_wakes_resident_agents_through_the_node() {
     let mcp: Value = serde_json::from_str(&std::fs::read_to_string(&mcp_file).unwrap()).unwrap();
     let mut names: Vec<String> = mcp["mcpServers"].as_object().unwrap().keys().cloned().collect();
     names.sort();
-    assert_eq!(names, ["local-one", "message-board", "proj"]);
+    assert_eq!(names, ["local-one", "pointman", "pointman-agent-channel", "proj"]);
     assert_eq!(
-        mcp["mcpServers"]["message-board"],
+        mcp["mcpServers"]["pointman"],
         json!({"type": "stdio", "command": env!("CARGO_BIN_EXE_pointman"), "args": ["mcp", "--socket", sock],
                "env": {"MB_TOKEN": "scout-tok-0123456789", "MB_SESSION": sid, "MB_MACHINE": "studio"}})
     );
+    assert_eq!(
+        mcp["mcpServers"]["pointman-agent-channel"],
+        json!({"type": "stdio", "command": env!("CARGO_BIN_EXE_pointman"),
+               "args": ["channel", "--name", "pointman-agent-channel"],
+               "env": {"POINTMAN_BOARD_URL": core.url(), "POINTMAN_BOARD_TOKEN": "scout-tok-0123456789"}})
+    );
+    let herdr = Client::connect(SocketTarget::session(SESSION).unwrap()).await.unwrap();
+    let pane = status(&sock, "scout").await["pane"].as_str().unwrap().to_string();
+    let text = screen_shows(&herdr, &pane, "standin: channels loaded: server:pointman-agent-channel").await;
+    assert!(text.contains("standin: prompt 1:"), "{text}");
+    let snap = herdr.session_snapshot().await.unwrap();
+    assert!(snap.tabs.iter().any(|t| t.label == "@scout"), "the agent's one tab");
 
-    // 5. the sessions go to core (a core without the endpoint answers 404: carried on past)
+    // 5. the sessions go to core, by agent (a core without the endpoint answers 404: carried on past)
     let said = core
         .seen(0, 10.0, |f| {
             f["path"] == "/v1/node/agent/resident"
@@ -684,48 +717,66 @@ async fn core_wakes_resident_agents_through_the_node() {
     assert_eq!(said["method"], "POST");
     assert_eq!(said["body"]["machine"], "studio");
     let one = &said["body"]["sessions"][0];
-    assert_eq!((one["thread"].clone(), one["session_id"].clone()), (json!(42), json!(sid)), "{said}");
+    assert_eq!((one["handle"].clone(), one["session_id"].clone()), (json!("scout"), json!(sid)), "{said}");
+    assert!(one.get("thread").is_none(), "{said}");
     assert!(one["since"].as_f64().is_some() && one["state_since"].as_f64().is_some(), "{said}");
 
-    // 6. agent.prompt into the open session: typed, its run done once it's idle again
-    let herdr = Client::connect(SocketTarget::session(SESSION).unwrap()).await.unwrap();
-    let text = "New on the Message Board for you: [9] reply from @james in thread 42.";
-    send(21, "agent.prompt", json!({"run_id": 121, "handle": "scout", "thread": 42, "text": text}), "studio");
+    // 6. agent.prompt into the agent's open session, for a post in another thread: typed, its run done once
+    // it's idle again
+    let text = "[9] reply from @james in #board-eng › “Bug reports” (thread 43)";
+    send(21, "agent.prompt", json!({"run_id": 121, "handle": "scout", "text": text}), "studio");
     assert_eq!(patched(&mut core, "/v1/node/requests/21").await["status"], "done");
     assert_eq!(patched(&mut core, "/v1/node/runs/121").await, json!({"status": "done"}));
-    let pane = status(&sock, "scout", 42).await["pane"].as_str().unwrap().to_string();
-    screen_shows(&herdr, &pane, &format!("standin: prompt 2: {} chars, 1 lines", text.len())).await;
+    screen_shows(&herdr, &pane, &format!("standin: prompt 2: {} chars, 1 lines", text.chars().count())).await;
 
     // a prompt Claude Code would take as a slash command: refused, its run failed
-    send(29, "agent.prompt", json!({"run_id": 129, "handle": "scout", "thread": 42, "text": "/clear"}), "studio");
+    send(29, "agent.prompt", json!({"run_id": 129, "handle": "scout", "text": "/clear"}), "studio");
     assert!(patched(&mut core, "/v1/node/requests/29").await["message"].as_str().unwrap().contains("can't start with"));
     assert_eq!(patched(&mut core, "/v1/node/runs/129").await["status"], "failed");
 
-    // 7. a wake for an open session, and a prompt for none: refused, their runs failed
-    send(22, "agent.wake", wake(122, 42, &scout, "resume", "x"), "studio");
+    // 7. a wake while its session is open (whatever thread woke it), and a prompt for an agent with none:
+    // refused, their runs failed
+    send(22, "agent.wake", wake(122, 43, &scout, "resume", "x"), "studio");
     assert!(patched(&mut core, "/v1/node/requests/22").await["message"].as_str().unwrap().contains("already open"));
     assert_eq!(patched(&mut core, "/v1/node/runs/122").await["status"], "failed");
-    send(23, "agent.prompt", json!({"run_id": 123, "handle": "scout", "thread": 99, "text": "x"}), "studio");
-    assert_eq!(patched(&mut core, "/v1/node/requests/23").await["message"], "no session for @scout #99");
-    assert_eq!(patched(&mut core, "/v1/node/runs/123").await["error"], "no session for @scout #99");
+    send(23, "agent.prompt", json!({"run_id": 123, "handle": "ranger", "text": "x"}), "studio");
+    assert_eq!(patched(&mut core, "/v1/node/requests/23").await["message"], "no session for @ranger");
+    assert_eq!(patched(&mut core, "/v1/node/runs/123").await["error"], "no session for @ranger");
 
     // 8. agent.stop puts it away; core hears it's gone
     let mark = core.history.lock().unwrap().len();
-    send(24, "agent.stop", json!({"handle": "scout", "thread": 42}), "studio");
+    send(24, "agent.stop", json!({"handle": "scout"}), "studio");
     assert_eq!(patched(&mut core, "/v1/node/requests/24").await["status"], "done");
-    assert_eq!(status(&sock, "scout", 42).await["state"], "missing");
+    assert_eq!(status(&sock, "scout").await["state"], "missing");
     core.seen(mark, 10.0, |f| f["path"] == "/v1/node/agent/resident" && f["body"]["sessions"] == json!([]))
         .await
         .expect("a report without it");
 
-    // 9. resumed: --resume with the same id
-    send(25, "agent.wake", wake(125, 42, &scout, "resume", prompt), "studio");
+    // 9. woken again from another thread: --resume of the same id, the channel loaded again
+    send(25, "agent.wake", wake(125, 44, &scout, "resume", prompt), "studio");
     assert_eq!(patched(&mut core, "/v1/node/requests/25").await["status"], "done");
     let launch: Value =
         serde_json::from_str(&std::fs::read_to_string(scout.join(".standin-launch.json")).unwrap()).unwrap();
     let argv: Vec<String> = serde_json::from_value(launch["argv"].clone()).unwrap();
     assert!(argv.windows(2).any(|w| w[0] == "--resume" && w[1] == sid) && !argv.contains(&"--session-id".to_string()));
+    assert!(argv.contains(&"--dangerously-load-development-channels".to_string()));
     assert_eq!(patched(&mut core, "/v1/node/runs/125").await["status"], "done");
+    send(31, "agent.stop", json!({"handle": "scout"}), "studio");
+    patched(&mut core, "/v1/node/requests/31").await;
+
+    // a resume of a session Claude Code never saved: a new one under the same id, with the wake's prompt
+    std::fs::write(scout.join(".standin-unsaved"), "").unwrap();
+    send(32, "agent.wake", wake(132, 45, &scout, "resume", prompt), "studio");
+    let r = patched(&mut core, "/v1/node/requests/32").await;
+    assert_eq!(r["status"], "done", "{r}");
+    let launch: Value =
+        serde_json::from_str(&std::fs::read_to_string(scout.join(".standin-launch.json")).unwrap()).unwrap();
+    let argv: Vec<String> = serde_json::from_value(launch["argv"].clone()).unwrap();
+    assert!(argv.windows(2).any(|w| w[0] == "--session-id" && w[1] == sid) && argv[1] == prompt, "{argv:?}");
+    assert_eq!(patched(&mut core, "/v1/node/runs/132").await["status"], "done");
+    std::fs::remove_file(scout.join(".standin-unsaved")).unwrap();
+    send(33, "agent.stop", json!({"handle": "scout"}), "studio");
+    patched(&mut core, "/v1/node/requests/33").await;
 
     // a folder where Claude Code asks whether to trust it: the node answers nothing, the wake fails
     // saying why, and the session is put away
@@ -744,7 +795,7 @@ async fn core_wakes_resident_agents_through_the_node() {
     assert_eq!(r["status"], "failed", "{r}");
     assert!(r["message"].as_str().unwrap().contains("asked \"trust this folder\" at start"), "{r}");
     assert_eq!(patched(&mut core, "/v1/node/runs/130").await["status"], "failed");
-    assert_eq!(status(&sock, "scout", 50).await["state"], "missing");
+    assert_eq!(status(&sock, "scout").await["state"], "missing");
 
     // 10. a session that closes before it works: its run fails
     send(26, "agent.wake", wake(126, 43, &scout, "new", "die"), "studio");
@@ -754,19 +805,18 @@ async fn core_wakes_resident_agents_through_the_node() {
     assert_eq!(run["status"], "failed");
     assert!(run["error"].as_str().unwrap().contains("closed"), "{run}");
 
-    send(27, "agent.stop", json!({"handle": "scout", "thread": 42}), "studio");
+    send(27, "agent.stop", json!({"handle": "scout"}), "studio");
     patched(&mut core, "/v1/node/requests/27").await;
-    send(28, "agent.stop", json!({"handle": "scout", "thread": 43}), "studio");
-    patched(&mut core, "/v1/node/requests/28").await;
 
     // 11. the log: who, where and why, never a prompt, a token or argv
     let log = node.log_text();
     assert!(log.contains("core doesn't take resident sessions' states yet (404)"), "{log}");
     assert_eq!(log.matches("(404)").count(), 1, "said once");
+    assert!(log.contains("session @scout: answered \"loading development channels\" at start"), "{log}");
     for secret in [
         "You are @scout",
         "Reply to [1]",
-        "New on the Message Board",
+        "reply from @james",
         "scout-tok-0123456789",
         "project-tok",
         "--permission-mode",

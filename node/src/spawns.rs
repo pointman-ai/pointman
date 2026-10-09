@@ -62,7 +62,7 @@ pub struct Options {
     pub claude: Option<PathBuf>,
     /// Where agents' token files are (the waker's `agents_dir`).
     pub agents_dir: PathBuf,
-    /// Where wakes write each session's MCP config, `<handle>-<thread>.json`.
+    /// Where wakes write each agent's MCP config, `<handle>.json`.
     pub mcp_dir: PathBuf,
 }
 
@@ -194,18 +194,10 @@ impl Spawns {
         self.opts.agents_dir.join(format!("{handle}.token"))
     }
 
-    /// The agent's MCP configs (`<handle>-<thread>.json`), which hold its token. Another agent's whose
-    /// name starts the same (`<handle>-x-1.json`) stay.
+    /// The agent's MCP config (`<handle>.json`), which holds its token. Another agent's whose name starts
+    /// the same (`<handle>-x.json`) stays.
     fn drop_mcp_configs(&self, handle: &str) {
-        let Ok(entries) = std::fs::read_dir(&self.opts.mcp_dir) else { return };
-        for e in entries.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            let thread =
-                name.strip_prefix(handle).and_then(|r| r.strip_prefix('-')).and_then(|r| r.strip_suffix(".json"));
-            if thread.is_some_and(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())) {
-                let _ = std::fs::remove_file(e.path());
-            }
-        }
+        let _ = std::fs::remove_file(self.opts.mcp_dir.join(format!("{handle}.json")));
     }
 
     /// A POST to core with no body: its status and answer.
@@ -336,7 +328,7 @@ mod tests {
         let d = scratch("mcp");
         let mcp = d.join("mcp");
         std::fs::create_dir_all(&mcp).unwrap();
-        for f in ["scout-12.json", "scout-3.json", "scout-x-4.json", "scouts-5.json", "scout-.json", "other-1.json"] {
+        for f in ["scout.json", "scout-x.json", "scouts.json", "other.json"] {
             std::fs::write(mcp.join(f), "{}").unwrap();
         }
         let s = Spawns::new(
@@ -352,7 +344,7 @@ mod tests {
         let mut left: Vec<String> =
             std::fs::read_dir(&mcp).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         left.sort();
-        assert_eq!(left, ["other-1.json", "scout-.json", "scout-x-4.json", "scouts-5.json"]);
+        assert_eq!(left, ["other.json", "scout-x.json", "scouts.json"]);
         std::fs::remove_dir_all(&d).ok();
     }
 

@@ -61,13 +61,12 @@ fn node_lines(nodes: &[Value], when: &dyn Fn(Option<&str>) -> String) -> Vec<Str
                 .collect();
             out.push(format!("{:<24} runs {}", "", runs.join(", ")));
         }
+        // an agent's one session (James, thread 1018 [5655])
         for x in list(&n["sessions"]) {
-            let thread = s(&x["thread"]);
             out.push(format!(
-                "{:<24} @{} #{}: {} since {}",
+                "{:<24} @{}: {} since {}",
                 "",
                 s(&x["handle"]),
-                thread.strip_prefix("thr_").unwrap_or(thread),
                 s(&x["state"]),
                 when(x["state_since"].as_str())
             ));
@@ -192,7 +191,7 @@ mod tests {
         let nodes = json!([
             {"name": "studio-rs", "via": "stream", "version": "0.1.0", "online": true, "machine": "studio",
              "kinds": ["node_ping", "agent.wake"], "extensions": [{"id": "rota", "version": "0.5.1", "state": "on"}],
-             "sessions": [{"handle": "scene", "thread": "thr_1229", "state": "idle", "state_since": "2026-10-05T15:40:12Z"}]},
+             "sessions": [{"handle": "scene", "state": "idle", "state_since": "2026-10-05T15:40:12Z"}]},
             {"name": "nixos", "via": "http", "version": null, "online": false, "machine": "nixos",
              "last_seen_at": "2026-10-05T09:05:00Z", "kinds": []}
         ]);
@@ -201,7 +200,7 @@ mod tests {
             format!("{:<24} {:<6} {:<8} {:<20} on studio", "studio-rs", "stream", "0.1.0", "online since ?"),
             format!("{:<24} takes node_ping, agent.wake", ""),
             format!("{:<24} runs rota 0.5.1 (on)", ""),
-            format!("{:<24} @scene #1229: idle since 15:40", ""),
+            format!("{:<24} @scene: idle since 15:40", ""),
             format!("{:<24} {:<6} {:<8} {:<20} on nixos", "nixos", "https", "?", "last seen 09:05"),
             format!("{:<24} takes everything else", ""),
         ];

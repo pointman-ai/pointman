@@ -9,6 +9,11 @@
 //! - Turns bracketed paste on, as Claude Code does, so a prompt of several lines is one paste.
 //! - With `--ask`, or a `.standin-ask` file in its folder: shows Claude Code 2.1.284's trust dialog
 //!   word for word and waits; any line answers it (the node never should).
+//! - With `--resume` and a `.standin-unsaved` file in its folder: says Claude Code has no such
+//!   conversation and exits, as for a session that was never saved.
+//! - With `--dangerously-load-development-channels`: shows Claude Code 2.1.284's dialog about it as it
+//!   draws it (its cursor on "I am using this for local development") and waits; Enter goes on (the
+//!   node answers it), anything else is "Exit".
 //! - Reports its state to herdr as an integration would (`pane.report_agent`, agent `claude`), and
 //!   takes the first prompt and each one typed in as a turn: working for a moment, a line saying how
 //!   long the prompt was (never its text), then idle. The prompt `exit` ends it.
@@ -68,6 +73,12 @@ fn main() {
     let ask = all.iter().any(|a| a == "--ask") || std::path::Path::new(".standin-ask").exists();
     let args: Vec<&String> = all.iter().skip(1).filter(|a| *a != "--ask").collect();
     let first = args.first().filter(|a| !a.starts_with("--")).map(|a| a.to_string());
+    if all.iter().any(|a| a == "--resume") && std::path::Path::new(".standin-unsaved").exists() {
+        let id = all.iter().skip_while(|a| *a != "--resume").nth(1).cloned().unwrap_or_default();
+        say(&format!("No conversation found with session ID: {id}"));
+        std::thread::sleep(Duration::from_millis(500));
+        std::process::exit(1);
+    }
     if first.as_deref() == Some("die") {
         std::thread::sleep(Duration::from_millis(500));
         std::process::exit(1);
@@ -83,6 +94,21 @@ fn main() {
         match lines.next() {
             Some(Ok(l)) if l.trim().is_empty() => say("standin: trusted"),
             _ => std::process::exit(3),
+        }
+    }
+    if let Some(at) = all.iter().position(|a| a == "--dangerously-load-development-channels") {
+        let channels = all.get(at + 1).cloned().unwrap_or_default();
+        say(&format!(
+            " WARNING: Loading development channels\n\n --dangerously-load-development-channels is for local channel development only. Do not use this option to run\n channels you have downloaded off the internet.\n\n Please use --channels to run a list of approved channels.\n\n Channels: {channels}\n\n ❯ 1. I am using this for local development\n   2. Exit\n\n Enter to confirm · Esc to cancel"
+        ));
+        report("blocked");
+        match lines.next() {
+            Some(Ok(l)) if l.trim().is_empty() => {
+                // the dialog goes, as Claude Code draws its screen again
+                print!("\x1b[2J\x1b[H");
+                say(&format!("standin: channels loaded: {channels}"))
+            }
+            _ => std::process::exit(4),
         }
     }
     say(&format!("standin: ready in {cwd} run={}", run.as_deref().unwrap_or("-")));

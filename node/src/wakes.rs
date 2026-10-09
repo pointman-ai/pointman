@@ -11,11 +11,19 @@
 //!   name), and an owner-only MCP config with the board through this node's relay and the agent's own
 //!   token (its token file, else its project's entry in `~/.claude.json`, else the user's), plus the
 //!   project's own servers for `mcp = "board"`. A field that doesn't pass refuses the whole wake.
+//! - **One session per agent** (James, thread 1018 [5655]): sessions, runs and the commands are keyed by
+//!   handle. A wake's `thread` is only the post that woke it, for the run's record; `agent.prompt`
+//!   (`{run_id, handle, text}`) goes into the agent's session or run whatever the thread, and
+//!   `agent.stop` is `{handle}`.
+//! - **The board's channel:** a resident session gets `pointman channel` as an MCP server, as the agent,
+//!   and starts with it loaded as a channel, so posts arrive in the session itself (James, thread 1018
+//!   [5638]); sessions.rs answers Claude Code's question about it.
 //! - **Runs:** done when the session goes idle after working (or idle 30 s without being seen
 //!   working, as the waker's grace), failed with a reason when refused or when the session closes
 //!   before it worked. Kept on disk, so a restarted node still finishes them.
-//! - **Sessions to core:** `POST /v1/node/agent/resident` with every session, whenever one changes (core
-//!   replaces its last report). A core without that endpoint (404) is carried on past.
+//! - **Sessions to core:** `POST /v1/node/agent/resident` with every session (`{handle, state, session_id,
+//!   since, state_since}`), whenever one changes (core replaces its last report). A core without that
+//!   endpoint (404) is carried on past.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write as _;
@@ -445,6 +453,7 @@ pub enum Mcp {
 pub struct Wake {
     pub run_id: i64,
     pub handle: String,
+    /// The thread of the post that woke it, for the run's record: the session is the agent's, not the thread's.
     pub thread: u64,
     pub folder: String,
     pub client: String,
@@ -771,10 +780,25 @@ pub fn dot_mcp(folder: &Path) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-/// Written owner-only (it holds the agent's token), one per session.
-pub fn write_mcp_config(dir: &Path, handle: &str, thread: u64, config: &Value) -> Result<PathBuf, String> {
+/// The board's channel's MCP server name in a resident session. Not James's `pointman-channel` (his
+/// `claude()` in ~/.zshrc, thread 1018 [5638]): a session keeps to its servers by name, so his user-scope
+/// entry could load under ours and attach as him (patchbay, 1018 [5697]). His sees the flag doesn't name it.
+pub const CHANNEL: &str = "pointman-agent-channel";
+
+/// Claude Code's flag that loads a channel that isn't on its allowlist.
+pub const DEV_CHANNELS: &str = "--dangerously-load-development-channels";
+
+/// The board's channel for a resident session: `pointman channel` as the agent (its own token), so
+/// core attaches it as the agent's member and its posts arrive in the session.
+pub fn channel_server(exe: &Path, board_url: &str, token: &str) -> Value {
+    json!({"type": "stdio", "command": exe, "args": ["channel", "--name", CHANNEL],
+           "env": {"POINTMAN_BOARD_URL": board_url, "POINTMAN_BOARD_TOKEN": token}})
+}
+
+/// Written owner-only (it holds the agent's token), one per agent.
+pub fn write_mcp_config(dir: &Path, handle: &str, config: &Value) -> Result<PathBuf, String> {
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(|e| e.to_string())?;
-    let path = dir.join(format!("{handle}-{thread}.json"));
+    let path = dir.join(format!("{handle}.json"));
     let mut f = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -840,7 +864,8 @@ pub fn cli_tools() -> Vec<String> {
 
 /// `settings`, when a session's servers are kept to its config: Claude Code's settings that do it in place
 /// of `--strict-mcp-config`, which would drop its granted claude.ai connectors too (connectors.rs).
-pub fn argv(claude: &Path, wake: &Wake, mcp_file: &Path, settings: Option<&Value>) -> Vec<String> {
+/// `channel`: a resident session loads the board's channel ([`CHANNEL`], in its MCP config).
+pub fn argv(claude: &Path, wake: &Wake, mcp_file: &Path, settings: Option<&Value>, channel: bool) -> Vec<String> {
     // a prompt is never read as a flag
     let prompt = if wake.prompt.starts_with('-') { format!(" {}", wake.prompt) } else { wake.prompt.clone() };
     let mut a = vec![
@@ -849,7 +874,7 @@ pub fn argv(claude: &Path, wake: &Wake, mcp_file: &Path, settings: Option<&Value
         "--permission-mode".into(),
         wake.permission_mode.clone(),
         "--name".into(),
-        format!("board @{} thread {}", wake.handle, wake.thread),
+        format!("board @{}", wake.handle),
     ];
     // one argument, so Claude Code's variadic option can't take in (or misread) what follows. Pointman's
     // own CLI is always allowed: the node adds it here, never core (James, thread 2318 [3138])
@@ -865,6 +890,10 @@ pub fn argv(claude: &Path, wake: &Wake, mcp_file: &Path, settings: Option<&Value
     if let Some(s) = settings {
         a.push("--settings".into());
         a.push(s.to_string());
+    }
+    if channel {
+        a.push(DEV_CHANNELS.into());
+        a.push(format!("server:{CHANNEL}"));
     }
     for d in &wake.add_dirs {
         // one argument each: --add-dir takes several values and would swallow what follows
@@ -897,12 +926,11 @@ pub fn find_claude() -> Option<PathBuf> {
 
 // ------------------------------------------------------------------------------- runs
 
-/// A run the node finishes: core made it before it sent the command.
+/// A run the node finishes: core made it before it sent the command. Its agent's session is what it watches.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 struct Run {
     run_id: i64,
     handle: String,
-    thread: u64,
     started: f64,
     seen_working: bool,
 }
@@ -923,15 +951,17 @@ pub fn run_end(state: State, seen_working: bool, elapsed: f64) -> Option<(&'stat
     }
 }
 
+/// What `wakes.json` keeps. Per-thread sessions' entries from before one session per agent were under
+/// `sessions` and `launched`: those are left unread, so none of them is resumed or moved.
 #[derive(Serialize, Deserialize, Default)]
 struct Kept {
     runs: Vec<Run>,
-    /// The session id each (handle, thread) was woken with, for reports when herdr hasn't one.
+    /// The session id each agent was woken with, for reports when herdr hasn't one.
     #[serde(default)]
-    sessions: Vec<(String, u64, String)>,
+    session_ids: BTreeMap<String, String>,
     /// How each resident session was started, to start it again on another account.
     #[serde(default)]
-    launched: Vec<Launched>,
+    residents: Vec<Launched>,
 }
 
 /// How a resident session was started (James, thread 1018 [5621]: a `/rota swap` left every resident
@@ -941,7 +971,6 @@ struct Kept {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 struct Launched {
     handle: String,
-    thread: u64,
     argv: Vec<String>,
     folder: String,
     label: String,
@@ -996,6 +1025,11 @@ pub fn run_logs(state_dir: &Path) -> PathBuf {
     }
 }
 
+/// Where each agent's MCP config goes (`<handle>.json`, owner-only: it holds the agent's token).
+pub fn mcp_dir(state_dir: &Path) -> PathBuf {
+    state_dir.join("agents-mcp")
+}
+
 pub struct Options {
     pub allow_file: PathBuf,
     pub claude: Option<PathBuf>,
@@ -1006,6 +1040,8 @@ pub struct Options {
     /// Where extensions are installed: behaviours are read from there (agent.toml's `extensions_dir`).
     pub extensions_dir: PathBuf,
     pub poll: Duration,
+    /// Core's URL (agent.toml's `server`), for the board's channel in resident sessions.
+    pub board_url: String,
 }
 
 pub struct Waker {
@@ -1015,13 +1051,14 @@ pub struct Waker {
     /// Runs of agents that aren't resident, as `claude -p` (runs.rs).
     pub runs: Arc<crate::runs::Runs>,
     live: Mutex<HashMap<i64, Run>>,
-    known: Mutex<HashMap<(String, u64), String>>,
+    /// The session id each agent was woken with.
+    known: Mutex<HashMap<String, String>>,
     /// The MCP servers this node serves sessions itself ([`Waker::set_served`]).
     served: Mutex<Option<Served>>,
     /// By handle: the behaviours its last wake asked for that this node lacks (node health says so).
     pub missing_behaviors: Arc<Mutex<BTreeMap<String, Vec<String>>>>,
-    /// How each resident session was started ([`Launched`]).
-    launched: Mutex<HashMap<(String, u64), Launched>>,
+    /// How each resident session was started ([`Launched`]), by handle.
+    launched: Mutex<HashMap<String, Launched>>,
     /// Held while a resident session moves to another account, so a prompt for it waits.
     moving: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     following: std::sync::atomic::AtomicBool,
@@ -1031,8 +1068,8 @@ pub struct Waker {
 /// socket their sessions connect to.
 pub type Served = Arc<dyn Fn() -> (Vec<String>, PathBuf) + Send + Sync>;
 
-/// A session as a report says it: handle, thread, state, session id.
-type Said = (String, u64, &'static str, Option<String>);
+/// A session as a report says it: handle, state, session id.
+type Said = (String, &'static str, Option<String>);
 
 /// What the last report said, to send only changes.
 #[derive(Default)]
@@ -1060,14 +1097,17 @@ impl Waker {
             moving: Mutex::default(),
             following: std::sync::atomic::AtomicBool::new(false),
         };
+        // the per-thread MCP configs from before one session per agent (`mcp/<handle>-<thread>.json`, each
+        // with an agent's token): nothing starts from them any more
+        let _ = std::fs::remove_dir_all(w.opts.state_dir.join("mcp"));
         // runs and sessions a previous run of the node was keeping
         if let Some(kept) = std::fs::read(w.kept_file()).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok()) {
             if !kept.runs.is_empty() {
                 info!("picking up {} run(s) the node was finishing", kept.runs.len());
             }
             w.live.lock().unwrap().extend(kept.runs.into_iter().map(|r| (r.run_id, r)));
-            w.known.lock().unwrap().extend(kept.sessions.into_iter().map(|(h, t, id)| ((h, t), id)));
-            w.launched.lock().unwrap().extend(kept.launched.into_iter().map(|l| ((l.handle.clone(), l.thread), l)));
+            w.known.lock().unwrap().extend(kept.session_ids);
+            w.launched.lock().unwrap().extend(kept.residents.into_iter().map(|l| (l.handle.clone(), l)));
         }
         Arc::new(w)
     }
@@ -1085,8 +1125,8 @@ impl Waker {
     fn keep(&self) {
         let kept = Kept {
             runs: self.live.lock().unwrap().values().cloned().collect(),
-            sessions: self.known.lock().unwrap().iter().map(|((h, t), id)| (h.clone(), *t, id.clone())).collect(),
-            launched: self.launched.lock().unwrap().values().cloned().collect(),
+            session_ids: self.known.lock().unwrap().iter().map(|(h, id)| (h.clone(), id.clone())).collect(),
+            residents: self.launched.lock().unwrap().values().cloned().collect(),
         };
         let tmp = self.kept_file().with_extension("json.tmp");
         let wrote = std::fs::create_dir_all(&self.opts.state_dir)
@@ -1097,11 +1137,11 @@ impl Waker {
         }
     }
 
-    fn track(&self, run_id: i64, handle: &str, thread: u64, working: bool) {
+    fn track(&self, run_id: i64, handle: &str, working: bool) {
         self.live
             .lock()
             .unwrap()
-            .insert(run_id, Run { run_id, handle: handle.into(), thread, started: now(), seen_working: working });
+            .insert(run_id, Run { run_id, handle: handle.into(), started: now(), seen_working: working });
         self.keep();
     }
 
@@ -1149,6 +1189,10 @@ impl Waker {
 
     async fn wake(&self, params: &Value) -> Result<(String, Value), String> {
         let wake = parse_wake(params)?;
+        // one run at a time per agent: a second would take the same session
+        if let Some(run) = self.runs.has(&wake.handle) {
+            return Err(format!("@{} has run {run} going: posts go into it with agent.prompt", wake.handle));
+        }
         // everything that reads the agent's folder, its files and the CLI's, off the runtime's threads: on
         // 8 Oct macOS's sandboxd hung, a `canonicalize` here waited 5 hours on it, and the node (then one
         // thread) stopped whole (thread 5179 [5323]); now only this wake waits
@@ -1204,7 +1248,13 @@ impl Waker {
                     m.extend(granted_servers(&wake, &token, &self.opts.relay.exe, &user, &served));
                 }
             }
-            let file = write_mcp_config(&self.opts.state_dir.join("mcp"), &wake.handle, wake.thread, &config)?;
+            if wake.resident {
+                // the board's channel, as the agent: in settings' allowedMcpServers with the rest of its own
+                if let Some(m) = config["mcpServers"].as_object_mut() {
+                    m.insert(CHANNEL.into(), channel_server(&self.opts.relay.exe, &self.opts.board_url, &token));
+                }
+            }
+            let file = write_mcp_config(&mcp_dir(&self.opts.state_dir), &wake.handle, &config)?;
             let settings = strict.then(|| {
                 let own: Vec<String> =
                     config["mcpServers"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
@@ -1216,7 +1266,7 @@ impl Waker {
                     .unwrap_or_default();
                 crate::connectors::settings(&own, &wake.mcp_servers, account.as_deref(), &machine, &urls)
             });
-            let argv = argv(&claude, &wake, &file, settings.as_ref());
+            let argv = argv(&claude, &wake, &file, settings.as_ref(), wake.resident);
             Ok((wake, folder, argv))
         })?;
         if !wake.resident {
@@ -1245,26 +1295,22 @@ impl Waker {
                     prompt: &wake.prompt,
                 })
                 .await?;
-            self.known.lock().unwrap().insert((wake.handle.clone(), wake.thread), wake.session_id.clone());
+            self.known.lock().unwrap().insert(wake.handle.clone(), wake.session_id.clone());
             self.keep();
             let how = if wake.resume { "resumed" } else { "new" };
             info!(
-                "agent.wake: @{} #{} ({how}) as claude -p, pid {pid} (run {})",
-                wake.handle, wake.thread, wake.run_id
+                "agent.wake: @{} ({how}) as claude -p, pid {pid} (run {}, for thread {})",
+                wake.handle, wake.run_id, wake.thread
             );
-            return Ok((
-                format!("@{}'s run for thread {} started ({how})", wake.handle, wake.thread),
-                json!({"pid": pid, "state": "working"}),
-            ));
+            return Ok((format!("@{}'s run started ({how})", wake.handle), json!({"pid": pid, "state": "working"})));
         }
         let base =
             BTreeMap::from([("MB_RUN_ID".to_string(), wake.run_id.to_string()), ("PATH".to_string(), session_path())]);
         let mut launched = Launched {
             handle: wake.handle.clone(),
-            thread: wake.thread,
             argv: resume_argv(&argv),
             folder: folder.to_string_lossy().into_owned(),
-            label: sessions::tab_label(&wake.handle, wake.thread),
+            label: sessions::tab_label(&wake.handle),
             env: base.clone(),
             client: wake.client.clone(),
             model: wake.model.clone(),
@@ -1280,27 +1326,35 @@ impl Waker {
             env.extend(prepared.env);
             launched.account = prepared.account;
         }
-        let req = sessions::Request {
+        let start = |argv: Vec<String>| sessions::Request {
             op: "session.start".into(),
             handle: Some(wake.handle.clone()),
-            thread: Some(wake.thread),
             folder: Some(launched.folder.clone()),
             argv: Some(argv),
-            env: Some(env),
+            env: Some(env.clone()),
             label: Some(launched.label.clone()),
             text: None,
         };
-        let answer = self.sessions.handle(req).await?;
-        let pane = answer["pane"].as_str().unwrap_or_default().to_string();
-        let state = answer["state"].as_str().unwrap_or("missing").to_string();
+        let answer = self.sessions.handle(start(argv.clone())).await?;
+        let mut pane = answer["pane"].as_str().unwrap_or_default().to_string();
+        let mut state = answer["state"].as_str().unwrap_or("missing").to_string();
         if answer["existing"] == true {
             return Err(format!(
-                "@{}'s session for thread {} is already open ({state}): an open session gets agent.prompt",
-                wake.handle, wake.thread
+                "@{}'s session is already open ({state}): an open session gets agent.prompt",
+                wake.handle
             ));
         }
+        if wake.resume && state == "exited" && self.never_saved(&pane).await {
+            // a resume of a session Claude Code never saved (its first run ended before it did) fails every
+            // time: a new one under the same id, with this wake's prompt (onecore, thread 1018 [5688])
+            warn!("agent.wake: @{}'s session was never saved, so it starts as a new one", wake.handle);
+            let fresh = argv.iter().map(|a| if a == "--resume" { "--session-id".into() } else { a.clone() }).collect();
+            let answer = self.sessions.handle(start(fresh)).await?;
+            pane = answer["pane"].as_str().unwrap_or_default().to_string();
+            state = answer["state"].as_str().unwrap_or("missing").to_string();
+        }
         if state == "exited" || state == "missing" {
-            return Err(format!("@{}'s session for thread {} closed as it started", wake.handle, wake.thread));
+            return Err(format!("@{}'s session closed as it started", wake.handle));
         }
         if state == "blocked" {
             // a question at start the node doesn't answer (trusting the folder, say): the session is
@@ -1311,7 +1365,6 @@ impl Waker {
                 .handle(sessions::Request {
                     op: "session.stop".into(),
                     handle: Some(wake.handle.clone()),
-                    thread: Some(wake.thread),
                     ..Default::default()
                 })
                 .await;
@@ -1321,51 +1374,59 @@ impl Waker {
                 folder.display()
             ));
         }
-        self.known.lock().unwrap().insert((wake.handle.clone(), wake.thread), wake.session_id.clone());
+        self.known.lock().unwrap().insert(wake.handle.clone(), wake.session_id.clone());
         if launched.client == "claude" {
-            self.launched.lock().unwrap().insert((wake.handle.clone(), wake.thread), launched);
+            self.launched.lock().unwrap().insert(wake.handle.clone(), launched);
         }
-        self.track(wake.run_id, &wake.handle, wake.thread, state == "working" || state == "blocked");
+        self.track(wake.run_id, &wake.handle, state == "working" || state == "blocked");
         let how = if wake.resume { "resumed" } else { "new" };
-        info!("agent.wake: @{} #{} ({how}) in pane {pane}: {state} (run {})", wake.handle, wake.thread, wake.run_id);
+        info!(
+            "agent.wake: @{} ({how}) in pane {pane}: {state} (run {}, for thread {})",
+            wake.handle, wake.run_id, wake.thread
+        );
         Ok((
-            format!("@{}'s session for thread {} started ({how}) in pane {pane}", wake.handle, wake.thread),
+            format!("@{}'s session started ({how}) in pane {pane}", wake.handle),
             json!({"pane": pane, "state": state}),
         ))
     }
 
-    fn key_of(params: &Value) -> Result<(String, u64), String> {
+    /// Whether the session that just exited in this pane said Claude Code has no conversation to resume.
+    async fn never_saved(&self, pane: &str) -> bool {
+        let screen = self.sessions.screen(pane, false).await.unwrap_or_default();
+        screen.contains("No conversation found with session ID")
+    }
+
+    /// The agent a command is for: its handle, whatever thread its posts are in.
+    fn handle_of(params: &Value) -> Result<String, String> {
         let handle = str_field(params, "handle").unwrap_or_default().to_string();
         if !sessions::valid_handle(&handle) {
             return Err(format!("{handle:?} isn't a handle this node runs"));
         }
-        let thread = params.get("thread").and_then(Value::as_u64).ok_or("no thread")?;
-        Ok((handle, thread))
+        Ok(handle)
     }
 
     async fn prompt(&self, params: &Value) -> Result<(String, Value), String> {
-        let (handle, thread) = Self::key_of(params)?;
+        let handle = Self::handle_of(params)?;
         let run_id = params.get("run_id").and_then(Value::as_i64);
         let text = str_field(params, "text").unwrap_or_default();
         if text.chars().count() > 20_000 {
             return Err("the text is over 20,000 characters".into());
         }
-        if self.runs.has(&handle, thread).is_some() {
+        if self.runs.has(&handle).is_some() {
             // a `claude -p` run going on: the posts reach it at its next step
-            let run = self.runs.prompt(&handle, thread, text).await?;
-            info!("agent.prompt: @{handle} #{thread}: into run {run}");
-            return Ok((format!("gave @{handle}'s run for thread {thread} the posts"), json!({"state": "working"})));
+            let run = self.runs.prompt(&handle, text).await?;
+            info!("agent.prompt: @{handle}: into run {run}");
+            return Ok((format!("gave @{handle}'s run the posts"), json!({"state": "working"})));
         }
         // on the account the hooks pick now: one that moved since it started is resumed there first
         let lock = self.move_lock(&handle);
         let _held = lock.lock().await;
-        if let Err(e) = self.follow(&handle, thread).await {
-            warn!("agent.prompt: @{handle} #{thread} stays on its account: {e}");
+        if let Err(e) = self.follow(&handle).await {
+            warn!("agent.prompt: @{handle} stays on its account: {e}");
         }
         let req = sessions::Request {
             op: "session.prompt".into(),
             handle: Some(handle.clone()),
-            thread: Some(thread),
             text: Some(text.to_string()),
             ..Default::default()
         };
@@ -1373,33 +1434,24 @@ impl Waker {
         let state = answer["state"].as_str().unwrap_or("working").to_string();
         if let Some(run) = run_id {
             // a run that's going on gets another turn: it's done when this one is
-            self.track(run, &handle, thread, state == "working" || state == "blocked");
+            self.track(run, &handle, state == "working" || state == "blocked");
         }
-        info!(
-            "agent.prompt: @{handle} #{thread}: {state}{}",
-            run_id.map(|r| format!(" (run {r})")).unwrap_or_default()
-        );
-        Ok((format!("typed into @{handle}'s session for thread {thread}"), json!({"state": state})))
+        info!("agent.prompt: @{handle}: {state}{}", run_id.map(|r| format!(" (run {r})")).unwrap_or_default());
+        Ok((format!("typed into @{handle}'s session"), json!({"state": state})))
     }
 
     async fn stop(&self, params: &Value) -> Result<(String, Value), String> {
-        let (handle, thread) = Self::key_of(params)?;
-        if let Some(run) = self.runs.stop(&handle, thread) {
-            info!("agent.stop: @{handle} #{thread}: run {run} stopped");
-            return Ok((format!("@{handle}'s run for thread {thread} stopped"), json!({})));
+        let handle = Self::handle_of(params)?;
+        if let Some(run) = self.runs.stop(&handle) {
+            info!("agent.stop: @{handle}: run {run} stopped");
+            return Ok((format!("@{handle}'s run stopped"), json!({})));
         }
-        let req = sessions::Request {
-            op: "session.stop".into(),
-            handle: Some(handle.clone()),
-            thread: Some(thread),
-            ..Default::default()
-        };
+        let req = sessions::Request { op: "session.stop".into(), handle: Some(handle.clone()), ..Default::default() };
         self.sessions.handle(req).await?;
-        if self.launched.lock().unwrap().remove(&(handle.clone(), thread)).is_some() {
+        if self.launched.lock().unwrap().remove(&handle).is_some() {
             self.keep();
         }
-        let ending: Vec<Run> =
-            self.live.lock().unwrap().values().filter(|r| r.handle == handle && r.thread == thread).cloned().collect();
+        let ending: Vec<Run> = self.live.lock().unwrap().values().filter(|r| r.handle == handle).cloned().collect();
         for r in ending {
             let (status, error) = if r.seen_working {
                 ("done", None)
@@ -1408,8 +1460,8 @@ impl Waker {
             };
             self.finish_run(r.run_id, status, error);
         }
-        info!("agent.stop: @{handle} #{thread}");
-        Ok((format!("@{handle}'s session for thread {thread} stopped"), json!({})))
+        info!("agent.stop: @{handle}");
+        Ok((format!("@{handle}'s session stopped"), json!({})))
     }
 
     // ------------------------------------------------------------ resident sessions follow the account
@@ -1421,9 +1473,8 @@ impl Waker {
     /// An idle resident session the node started, on the account the hooks (rota) pick now: if that's
     /// another, it's stopped and resumed there, its conversation kept (`--resume`). Ok(None) when it stays.
     /// The caller holds the handle's move lock.
-    async fn follow(&self, handle: &str, thread: u64) -> Result<Option<String>, String> {
-        let key = (handle.to_string(), thread);
-        let Some(mut l) = self.launched.lock().unwrap().get(&key).cloned() else { return Ok(None) };
+    async fn follow(&self, handle: &str) -> Result<Option<String>, String> {
+        let Some(mut l) = self.launched.lock().unwrap().get(handle).cloned() else { return Ok(None) };
         if now() - l.moved_at < MOVED_STAYS {
             return Ok(None);
         }
@@ -1432,7 +1483,6 @@ impl Waker {
             .handle(sessions::Request {
                 op: "session.status".into(),
                 handle: Some(handle.to_string()),
-                thread: Some(thread),
                 ..Default::default()
             })
             .await?;
@@ -1446,7 +1496,6 @@ impl Waker {
             .handle(sessions::Request {
                 op: "session.stop".into(),
                 handle: Some(handle.to_string()),
-                thread: Some(thread),
                 ..Default::default()
             })
             .await?;
@@ -1457,7 +1506,6 @@ impl Waker {
             .handle(sessions::Request {
                 op: "session.start".into(),
                 handle: Some(handle.to_string()),
-                thread: Some(thread),
                 folder: Some(l.folder.clone()),
                 argv: Some(l.argv.clone()),
                 env: Some(env),
@@ -1468,7 +1516,7 @@ impl Waker {
         let state = answer.as_ref().ok().and_then(|a| a["state"].as_str()).unwrap_or("missing").to_string();
         if answer.is_err() || matches!(state.as_str(), "exited" | "missing" | "blocked") {
             // stopped either way: core resumes it at the next post, through a wake (on the new account)
-            self.launched.lock().unwrap().remove(&key);
+            self.launched.lock().unwrap().remove(handle);
             self.keep();
             return Err(format!(
                 "resuming it on {to} didn't take ({}); core resumes it at its next post",
@@ -1477,9 +1525,9 @@ impl Waker {
         }
         l.account = Some(to.clone());
         l.moved_at = now();
-        self.launched.lock().unwrap().insert(key, l);
+        self.launched.lock().unwrap().insert(handle.to_string(), l);
         self.keep();
-        info!("session @{handle} #{thread} moved from {from} to {to} (resumed)");
+        info!("session @{handle} moved from {from} to {to} (resumed)");
         Ok(Some(to))
     }
 
@@ -1487,18 +1535,16 @@ impl Waker {
     /// runs off a full account). One the node didn't start or doesn't remember is put away instead when
     /// it would move: core resumes it at its next post, on the new account.
     async fn follow_all(self: Arc<Self>, views: Vec<sessions::View>) {
-        let busy: Vec<(String, u64)> =
-            self.live.lock().unwrap().values().map(|r| (r.handle.clone(), r.thread)).collect();
+        let busy: Vec<String> = self.live.lock().unwrap().values().map(|r| r.handle.clone()).collect();
         for v in views.into_iter().filter(|v| v.state == State::Idle) {
-            let key = (v.handle.clone(), v.thread);
-            if busy.contains(&key) || self.runs.has(&v.handle, v.thread).is_some() {
+            if busy.contains(&v.handle) || self.runs.has(&v.handle).is_some() {
                 continue;
             }
             let lock = self.move_lock(&v.handle);
             let _held = lock.lock().await;
-            if self.launched.lock().unwrap().contains_key(&key) {
-                if let Err(e) = self.follow(&v.handle, v.thread).await {
-                    warn!("session @{} #{} didn't move: {e}", v.handle, v.thread);
+            if self.launched.lock().unwrap().contains_key(&v.handle) {
+                if let Err(e) = self.follow(&v.handle).await {
+                    warn!("session @{} didn't move: {e}", v.handle);
                 }
                 continue;
             }
@@ -1510,17 +1556,16 @@ impl Waker {
                     .handle(sessions::Request {
                         op: "session.stop".into(),
                         handle: Some(v.handle.clone()),
-                        thread: Some(v.thread),
                         ..Default::default()
                     })
                     .await;
                 match stopped {
                     Ok(_) => info!(
-                        "session @{} #{} put away: started without an account, runs start on {to} now; \
+                        "session @{} put away: started without an account, runs start on {to} now; \
                          core resumes it at its next post",
-                        v.handle, v.thread
+                        v.handle
                     ),
-                    Err(e) => warn!("session @{} #{} couldn't be put away: {e}", v.handle, v.thread),
+                    Err(e) => warn!("session @{} couldn't be put away: {e}", v.handle),
                 }
             }
         }
@@ -1529,7 +1574,7 @@ impl Waker {
     /// Watches the sessions: finishes runs, and tells core what its sessions are doing.
     pub async fn monitor(self: Arc<Self>) {
         let mut reported = Reported::default();
-        let mut state_since: HashMap<(String, u64), (State, f64)> = HashMap::new();
+        let mut state_since: HashMap<String, (State, f64)> = HashMap::new();
         let mut followed = std::time::Instant::now();
         loop {
             tokio::time::sleep(self.opts.poll).await;
@@ -1540,8 +1585,7 @@ impl Waker {
                     continue;
                 }
             };
-            let states: HashMap<(String, u64), State> =
-                views.iter().map(|v| ((v.handle.clone(), v.thread), v.state)).collect();
+            let states: HashMap<String, State> = views.iter().map(|v| (v.handle.clone(), v.state)).collect();
             self.reap(&states);
             if followed.elapsed() >= FOLLOW_EVERY && !self.following.swap(true, std::sync::atomic::Ordering::SeqCst) {
                 followed = std::time::Instant::now();
@@ -1567,11 +1611,11 @@ impl Waker {
         }
     }
 
-    fn reap(&self, states: &HashMap<(String, u64), State>) {
+    fn reap(&self, states: &HashMap<String, State>) {
         let runs: Vec<Run> = self.live.lock().unwrap().values().cloned().collect();
         let mut changed = false;
         for r in runs {
-            let state = states.get(&(r.handle.clone(), r.thread)).copied().unwrap_or(State::Missing);
+            let state = states.get(&r.handle).copied().unwrap_or(State::Missing);
             if matches!(state, State::Working | State::Blocked) && !r.seen_working {
                 if let Some(run) = self.live.lock().unwrap().get_mut(&r.run_id) {
                     run.seen_working = true;
@@ -1588,18 +1632,13 @@ impl Waker {
         }
     }
 
-    async fn report(
-        &self,
-        views: &[sessions::View],
-        since: &HashMap<(String, u64), (State, f64)>,
-        last: &mut Reported,
-    ) {
+    async fn report(&self, views: &[sessions::View], since: &HashMap<String, (State, f64)>, last: &mut Reported) {
         let known = self.known.lock().unwrap().clone();
         let now_said: Vec<Said> = views
             .iter()
             .map(|v| {
-                let id = v.session_id.clone().or_else(|| known.get(&(v.handle.clone(), v.thread)).cloned());
-                (v.handle.clone(), v.thread, v.state.as_str(), id)
+                let id = v.session_id.clone().or_else(|| known.get(&v.handle).cloned());
+                (v.handle.clone(), v.state.as_str(), id)
             })
             .collect();
         let generation = self.stream.generation();
@@ -1612,9 +1651,9 @@ impl Waker {
         let sessions: Vec<Value> = views
             .iter()
             .zip(&now_said)
-            .map(|(v, (_, _, state, id))| {
-                json!({"handle": v.handle, "thread": v.thread, "state": state, "session_id": id, "since": v.since,
-                       "state_since": since.get(&(v.handle.clone(), v.thread)).map(|(_, t)| t.floor())})
+            .map(|(v, (_, state, id))| {
+                json!({"handle": v.handle, "state": state, "session_id": id, "since": v.since,
+                       "state_since": since.get(&v.handle).map(|(_, t)| t.floor())})
             })
             .collect();
         let body = serde_json::value::to_raw_value(&json!({"machine": self.opts.relay.machine, "sessions": sessions}))
@@ -1772,7 +1811,8 @@ mod tests {
     fn argv_has_the_prompt_first_and_only_built_flags() {
         let mut w = parse_wake(&with("model", json!("opus"))).unwrap();
         let kept = json!({"allowedMcpServers": [{"serverName": "pointman"}]});
-        let a = argv(Path::new("/opt/homebrew/bin/claude"), &w, Path::new("/s/mcp/scene-1229.json"), Some(&kept));
+        let a =
+            argv(Path::new("/opt/homebrew/bin/claude"), &w, Path::new("/s/agents-mcp/scene.json"), Some(&kept), false);
         assert_eq!(
             a,
             [
@@ -1781,10 +1821,10 @@ mod tests {
                 "--permission-mode",
                 "auto",
                 "--name",
-                "board @scene thread 1229",
+                "board @scene",
                 format!("--allowedTools=mcp__message-board,mcp__pointman,{}", cli_tools().join(",")).as_str(),
                 "--mcp-config",
-                "/s/mcp/scene-1229.json",
+                "/s/agents-mcp/scene.json",
                 "--settings",
                 r#"{"allowedMcpServers":[{"serverName":"pointman"}]}"#,
                 "--session-id",
@@ -1793,17 +1833,23 @@ mod tests {
                 "opus"
             ]
         );
+        // a resident session loads the board's channel, after its settings
+        let r =
+            argv(Path::new("/opt/homebrew/bin/claude"), &w, Path::new("/s/agents-mcp/scene.json"), Some(&kept), true);
+        let at = r.iter().position(|x| x == "--dangerously-load-development-channels").unwrap();
+        assert_eq!((r[at - 2].as_str(), r[at + 1].as_str()), ("--settings", "server:pointman-agent-channel"));
+        assert_eq!(r.len(), a.len() + 2);
         w.resume = true;
         w.prompt = "--dangerously-skip-permissions".into();
         w.allowed_tools.clear();
-        let a = argv(Path::new("claude"), &w, Path::new("/m.json"), None);
+        let a = argv(Path::new("claude"), &w, Path::new("/m.json"), None, false);
         assert_eq!(a[1], " --dangerously-skip-permissions", "a prompt never reads as a flag");
         // with none configured, the board (under either name, MB-115) and Pointman's CLI are still allowed;
         // and only once when they're configured too
         assert!(a.contains(&format!("--allowedTools=mcp__pointman,mcp__message-board,{}", cli_tools().join(","))));
         assert!(!a.contains(&"--strict-mcp-config".to_string()) && !a.contains(&"--settings".to_string()));
         w.allowed_tools = vec!["mcp__message-board".into(), "Read".into(), "Bash(mb post:*)".into()];
-        let a = argv(Path::new("claude"), &w, Path::new("/m.json"), None);
+        let a = argv(Path::new("claude"), &w, Path::new("/m.json"), None, false);
         let tools = a.iter().find_map(|x| x.strip_prefix("--allowedTools=")).unwrap();
         assert!(tools.starts_with("mcp__message-board,Read,Bash(mb post:*),mcp__pointman,Bash(pointman post:*),"));
         assert_eq!(tools.matches("mcp__message-board,").count(), 1);
@@ -1811,7 +1857,7 @@ mod tests {
         assert!(a.windows(2).any(|p| p[0] == "--resume" && p[1] == w.session_id));
         // a behaviour's files: one argument each, so --add-dir can't take in the flags after it
         w.add_dirs = vec![PathBuf::from("/x/ext/youtube/0.1.0")];
-        let a = argv(Path::new("claude"), &w, Path::new("/m.json"), None);
+        let a = argv(Path::new("claude"), &w, Path::new("/m.json"), None, false);
         let at = a.iter().position(|x| x == "--add-dir=/x/ext/youtube/0.1.0").unwrap();
         assert_eq!(a[at + 1], "--resume");
     }
@@ -1820,13 +1866,17 @@ mod tests {
     fn a_resident_session_resumes_on_another_account() {
         // its command line to resume it: the first prompt out, --resume in place of --session-id
         let w = parse_wake(&with("model", json!("opus"))).unwrap();
-        let a = argv(Path::new("/opt/homebrew/bin/claude"), &w, Path::new("/s/mcp/scene-1229.json"), None);
+        let a = argv(Path::new("/opt/homebrew/bin/claude"), &w, Path::new("/s/agents-mcp/scene.json"), None, true);
         let r = resume_argv(&a);
         assert_eq!(r.len(), a.len() - 1);
         assert_eq!(r[0], "/opt/homebrew/bin/claude");
         assert!(!r.contains(&"You are @scene on the Message Board".to_string()));
         assert!(r.windows(2).any(|p| p[0] == "--resume" && p[1] == w.session_id));
         assert!(!r.contains(&"--session-id".to_string()));
+        assert!(
+            r.windows(2).any(|p| p[0] == DEV_CHANNELS && p[1] == "server:pointman-agent-channel"),
+            "still the channel"
+        );
         // it moves when the hooks pick another account; one they never placed is on the machine's own login
         assert_eq!(move_to(Some("aurelio-team"), Some("hotmail-max")).as_deref(), Some("hotmail-max"));
         assert_eq!(move_to(Some("hotmail-max"), Some("hotmail-max")), None);
@@ -1837,10 +1887,9 @@ mod tests {
         // what the hooks are asked: a run's fields, its connectors kept on the machine's own login by rota
         let l = Launched {
             handle: "scene".into(),
-            thread: 1229,
             argv: r,
             folder: "/Users/x/scene".into(),
-            label: "scene #1229".into(),
+            label: "@scene".into(),
             env: BTreeMap::from([("PATH".to_string(), "/usr/bin".to_string())]),
             client: "claude".into(),
             model: Some("opus".into()),
@@ -1854,10 +1903,21 @@ mod tests {
                    "connectors": ["claude.ai Google Drive"]})
         );
         // kept across node restarts, with no token in it
-        let kept: Kept = serde_json::from_value(json!({"runs": [], "launched": [l.clone()]})).unwrap();
-        assert_eq!(kept.launched, vec![l]);
+        let kept: Kept = serde_json::from_value(json!({"runs": [], "residents": [l.clone()]})).unwrap();
+        assert_eq!(kept.residents, vec![l.clone()]);
         let old: Kept = serde_json::from_value(json!({"runs": []})).unwrap();
-        assert!(old.launched.is_empty());
+        assert!(old.residents.is_empty());
+        // what a node from before one session per agent kept: its runs still finish (their thread is no key
+        // now), and its per-thread sessions are neither resumed nor moved
+        let mut per_thread = serde_json::to_value(&l).unwrap();
+        per_thread["thread"] = json!(1229);
+        let before: Kept = serde_json::from_value(json!({
+            "runs": [{"run_id": 7, "handle": "scene", "thread": 1229, "started": 1.0, "seen_working": true}],
+            "sessions": [["scene", 1229, "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c"]],
+            "launched": [per_thread]}))
+        .unwrap();
+        assert_eq!(before.runs.len(), 1);
+        assert!(before.session_ids.is_empty() && before.residents.is_empty());
     }
 
     #[test]
@@ -2104,9 +2164,24 @@ mod tests {
         all.mcp = Mcp::All;
         let (cfg, strict) = mcp_config(&all, "t", &relay, Map::new(), Map::new());
         assert!(!strict && cfg["mcpServers"].as_object().unwrap().len() == 1);
-        let file = write_mcp_config(&d.join("mcp"), "scene", 1229, &cfg).unwrap();
+        let file = write_mcp_config(&mcp_dir(&d), "scene", &cfg).unwrap();
+        assert_eq!(file, d.join("agents-mcp/scene.json"), "one per agent");
         assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
-        assert_eq!(std::fs::metadata(d.join("mcp")).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(std::fs::metadata(mcp_dir(&d)).unwrap().permissions().mode() & 0o777, 0o700);
+        // a resident session's channel: `pointman channel` as the agent, with core's URL
+        let ch = channel_server(Path::new("/bin/pointman"), "https://board.example", "file-token");
+        assert_eq!(
+            ch,
+            json!({"type": "stdio", "command": "/bin/pointman", "args": ["channel", "--name", "pointman-agent-channel"],
+                   "env": {"POINTMAN_BOARD_URL": "https://board.example", "POINTMAN_BOARD_TOKEN": "file-token"}})
+        );
+        // in the settings' allowedMcpServers with the session's other own servers
+        let own = vec!["pointman".to_string(), CHANNEL.to_string()];
+        let settings = crate::connectors::settings(&own, &[], Some(&[]), &[], &[]);
+        assert_eq!(
+            settings["allowedMcpServers"],
+            json!([{"serverName": "pointman"}, {"serverName": "pointman-agent-channel"}])
+        );
         assert_eq!(token_of(&json!({"env": {"MB_TOKEN": "relay"}})).as_deref(), Some("relay"));
         assert_eq!(token_of(&json!({"headers": {"Authorization": "Basic x"}})), None);
         std::fs::remove_dir_all(d).ok();

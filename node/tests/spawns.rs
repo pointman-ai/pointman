@@ -189,10 +189,10 @@ async fn a_rename_moves_the_token_file_and_a_despawn_removes_it() {
     std::fs::write(agents.join("old.token"), "tok-old").unwrap();
     std::fs::write(agents.join("one.token"), "tok-one").unwrap();
     std::fs::write(agents.join("two.token"), "tok-two").unwrap();
-    // the node's state folder is its socket's: the scratch folder, so its MCP configs are in mcp/
-    let mcp = dir.path("mcp");
+    // the node's state folder is its socket's: the scratch folder, so its MCP configs are in agents-mcp/
+    let mcp = dir.path("agents-mcp");
     std::fs::create_dir_all(&mcp).unwrap();
-    for f in ["old-12.json", "old-x-1.json", "fresh-3.json"] {
+    for f in ["old.json", "old-x.json", "fresh.json"] {
         std::fs::write(mcp.join(f), "{}").unwrap();
     }
     std::fs::create_dir_all(dir.path("agents/fresh")).unwrap();
@@ -203,8 +203,8 @@ async fn a_rename_moves_the_token_file_and_a_despawn_removes_it() {
     assert_eq!(ended(&core, 51, &node).await, ("done".to_string(), "@old is @fresh on this node".to_string()));
     assert_eq!(std::fs::read_to_string(agents.join("fresh.token")).unwrap(), "tok-old");
     assert!(!agents.join("old.token").exists());
-    assert!(!mcp.join("old-12.json").exists());
-    assert!(mcp.join("old-x-1.json").exists() && mcp.join("fresh-3.json").exists());
+    assert!(!mcp.join("old.json").exists());
+    assert!(mcp.join("old-x.json").exists() && mcp.join("fresh.json").exists());
 
     // never over a token file the new name has
     send(&ctl, 52, "rename_agent", json!({"old": "one", "new": "two"}));
@@ -224,7 +224,7 @@ async fn a_rename_moves_the_token_file_and_a_despawn_removes_it() {
 
     send(&ctl, 55, "despawn", json!({"handle": "fresh"}));
     assert_eq!(ended(&core, 55, &node).await, ("done".to_string(), "@fresh despawned; its folder stays".to_string()));
-    assert!(!agents.join("fresh.token").exists() && !mcp.join("fresh-3.json").exists());
+    assert!(!agents.join("fresh.token").exists() && !mcp.join("fresh.json").exists());
     assert_eq!(std::fs::read_to_string(dir.path("agents/fresh/notes.md")).unwrap(), "kept");
 
     send(&ctl, 56, "despawn", json!({"handle": "ghost"}));
