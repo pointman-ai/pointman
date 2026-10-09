@@ -315,7 +315,7 @@ def test_a_layout_is_one_per_person_with_a_version_and_an_event_for_their_apps(c
         {"pane": {"kind": "thread", "thread": "thr_4815"}},
         {"split": "v", "children": [{"pane": {"extension": "github", "open": "view", "target": {"item": "MB-339"}}},
                                     {"pane": {"kind": "terminal", "terminal": {"kind": "session", "handle": "scene"}}}]}]}
-    layout = windows(root, {"pane": {"kind": "board"}}, front=1)
+    layout = windows(root, {"pane": {"kind": "project", "project": "MB"}}, front=1)
     assert c.get("/v1/workspaces/ws_1/layout", headers=james).json() == {"version": 0, "windows": None,
                                                                           "updated_at": None, "updated_by": None}
     with stream(c, james, APP) as app, stream(c, core["editor"], APP) as stranger:
@@ -344,7 +344,7 @@ def test_a_layout_is_one_per_person_with_a_version_and_an_event_for_their_apps(c
                 {"pane": {"kind": "browser"}},
                 {"split": "x", "children": [{"pane": {"kind": "thread"}}]},
                 {"split": "h", "ratio": 2, "children": [{"pane": {"kind": "thread"}}]},
-                {"split": "h", "children": [{"pane": {"kind": "board"}}] * 9},
+                {"split": "h", "children": [{"pane": {"kind": "project", "project": "MB"}}] * 9},
                 {"other": 1}):
         r = c.put("/v1/workspaces/ws_1/layout", headers=james, json={"version": 2, "windows": windows(bad)})
         assert r.status_code == 400, bad
@@ -440,8 +440,8 @@ def test_a_manifest_declares_its_panes():
     # the apps see them in the extensions list, to know which pane a link opens (loupe, 5179 [5301])
     from messageboard.server.v1.extensions import extension_out
     assert [p.model_dump() for p in extension_out(m).panes] == [
-        {"id": "view", "title": "GitHub", "format": "blocks", "opens": ["link", "item"]},
-        {"id": "board", "title": "GitHub", "format": "board", "opens": ["link", "item"]}]
+        {"id": "view", "title": "GitHub", "format": "blocks", "opens": ["link", "item"], "targets": None},
+        {"id": "board", "title": "GitHub", "format": "board", "opens": ["link", "item"], "targets": None}]
     for bad, why in ((MINIMAL + pane + pane, "panes id"), (SERVICE + pane, "need a process"),
                      (MINIMAL + pane.replace('"blocks"', '"video"'), "format"),
                      (MINIMAL + pane.replace('"view"', '"View Pane"'), "id")):

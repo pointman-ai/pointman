@@ -1811,6 +1811,18 @@ CREATE OR REPLACE TRIGGER events_layout AFTER INSERT OR UPDATE ON layouts
     FOR EACH ROW EXECUTE FUNCTION events_layout();
 -- a person's app settings (person_config.py, MB-365): dotted keys, the same on every device of theirs;
 -- a change is a `config.updated` for them, in each of their workspaces
+-- a project an extension serves (project_sources.py, MB-376): its extension, the pane that shows its board and
+-- that pane's target; a project with no row is core's own
+CREATE TABLE IF NOT EXISTS project_sources (
+    item_id bigint PRIMARY KEY REFERENCES items(id),
+    extension text NOT NULL,
+    open text NOT NULL,
+    target text NOT NULL,
+    created_at double precision NOT NULL
+);
+-- the Project pane replaced the board pane (James, thread 5179 [5880]): layouts move over once
+UPDATE layouts SET layout = replace(layout, '"kind":"board"', '"kind":"project"')
+    WHERE layout LIKE '%"kind":"board"%';
 CREATE TABLE IF NOT EXISTS person_config (
     member_id bigint PRIMARY KEY REFERENCES members(id),
     version bigint NOT NULL,

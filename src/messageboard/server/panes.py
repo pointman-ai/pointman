@@ -64,7 +64,7 @@ IDS = ("thread", "item", "agent", "post", "file")         # what context names, 
 INPUTS = ("tap", "submit", "select", "scroll_end", "resize", "move", "rank", "open", "edit")
 # a layout's own kinds: core's data, drawn by the apps themselves (loupe, 5179 [5264]); a page by its
 # address stays until the spacesheep extension serves pages as panes
-NATIVE = ("thread", "board", "terminal", "inbox", "asset", "page")
+NATIVE = ("thread", "project", "terminal", "inbox", "asset", "page")   # project: the Project pane (MB-376)
 
 
 class Refused(Exception):
@@ -731,6 +731,10 @@ def check_tree(root, count: list[int]) -> None:
                         and isinstance(pane.get("open"), str) and NAME.fullmatch(pane["open"]))):
                 raise Refused(400, "invalid_request", "layout: a pane is one of core's (" + ", ".join(NATIVE)
                               + ") or an extension's (extension, open, target)")
+            if pane.get("kind") == "project" and pane.get("project") is not None and not (
+                    isinstance(pane["project"], str) and re.fullmatch(r"[A-Z][A-Z0-9]{1,9}", pane["project"])):
+                raise Refused(400, "invalid_request", "layout: a project pane names its project's key (like MB), "
+                                                      "or none while it's picking one")
             if pane.get("kind") == "page" and not (isinstance(pane.get("url"), str)
                                                    and pane["url"].startswith("https://") and len(pane["url"]) <= 2048):
                 raise Refused(400, "invalid_request", "layout: a page pane has its https:// url")

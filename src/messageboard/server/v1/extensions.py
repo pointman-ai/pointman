@@ -47,7 +47,7 @@ def extension_out(m, source: dict | None = None) -> ExtensionOut:
                         commands=[ExtensionCommandOut(kind=c.kind, title=c.title, outputs=[str(o) for o in c.outputs],
                                                       cancellable=c.cancellable) for c in m.commands],
                         tools=[t.name for t in m.tools], settings=m.settings, source=source,
-                        panes=[ExtensionPaneOut(id=p.id, title=p.title, format=p.format, opens=list(p.opens))
+                        panes=[ExtensionPaneOut(id=p.id, title=p.title, format=p.format, opens=list(p.opens), targets=p.targets)
                                for p in m.panes])
 
 

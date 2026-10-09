@@ -229,7 +229,7 @@ GET/PUT /v1/workspaces/{ws}/layout
 - A layout names how to open each pane, never a pane's id. Opening one opens fresh panes, so a layout
   is safe to share, and an agent can arrange one for a task ("this thread, its PR, its agent's
   terminal"; [Agents drive panes](#agents-drive-panes)).
-- Native kinds, core's own data drawn by the apps: `thread`, `board`, `terminal`, `inbox`, `asset` (a file or artifact on the board) and `page` (a docs or Spacesheep page by its https:// url, until the spacesheep extension serves pages as panes; loupe, 5179 [5264]).
+- Native kinds, core's own data drawn by the apps: `thread`, `project` (the Project pane: `{project: key}`, a native project or one an extension serves, MB-376; none while it's picking), `terminal`, `inbox`, `asset` (a file or artifact on the board) and `page` (a docs or Spacesheep page by its https:// url, until the spacesheep extension serves pages as panes; loupe, 5179 [5264]).
 - `version` guards against two devices saving over each other: a 409 carries the newer layout.
 - Limits: 8 windows, 20 tabs each, 64 panes in all, 8 splits deep, 64 KiB.
 - On the iPhone and iPad, the windows' tabs show as one tab strip, and a tab as a stack: one pane at a
@@ -249,7 +249,7 @@ can't: a person's panes are theirs alone.
 
   | Tool | Does |
   |---|---|
-  | `open_pane(extension, pane, target \| thread_id \| terminal_of \| board_view, at?, split?, new_tab?)` | Opens one: an extension's pane, a thread, a terminal on an agent's session, or the board. Beside `at` (a pane, or into a tab), else beside the thread the agent is working in, else in the front tab; `new_tab` puts it in a new tab. Answers its address |
+  | `open_pane(extension, pane, target \| thread_id \| terminal_of \| project, at?, split?, new_tab?)` | Opens one: an extension's pane, a thread, a terminal on an agent's session, or a project's board (its key). Beside `at` (a pane, or into a tab), else beside the thread the agent is working in, else in the front tab; `new_tab` puts it in a new tab. Answers its address |
   | `move_pane(pane, to, split?)` | Moves one beside another, or into a tab |
   | `close_pane(pane)` | Closes one |
   | `read_layout()` | Each pane's address, tab and what it is, never what's in it |

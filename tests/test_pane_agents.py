@@ -32,12 +32,12 @@ def test_addresses_name_window_tab_and_pane_in_reading_order():
 
 def test_panes_go_beside_one_another_and_splits_tidy_themselves():
     root = {"split": "h", "children": [T("thr_1"), T("thr_2")]}
-    beside = pane_agents.insert(root, {"kind": "board"}, "0", split="h")       # same way: joins the split
-    assert [p.get("thread") or p["kind"] for _, p in pane_agents.tree_panes(beside)] == ["thr_1", "board", "thr_2"]
-    under = pane_agents.insert(root, {"kind": "board"}, "1", split="v")        # across: a new split there
-    assert under["children"][1] == {"split": "v", "children": [T("thr_2"), {"pane": {"kind": "board"}}]}
+    beside = pane_agents.insert(root, {"kind": "project", "project": "MB"}, "0", split="h")       # same way: joins the split
+    assert [p.get("thread") or p["kind"] for _, p in pane_agents.tree_panes(beside)] == ["thr_1", "project", "thr_2"]
+    under = pane_agents.insert(root, {"kind": "project", "project": "MB"}, "1", split="v")        # across: a new split there
+    assert under["children"][1] == {"split": "v", "children": [T("thr_2"), {"pane": {"kind": "project", "project": "MB"}}]}
     left, taken = pane_agents.remove(under, "1.1")
-    assert taken == {"kind": "board"} and left == root                         # the one-pane split went
+    assert taken == {"kind": "project", "project": "MB"} and left == root                         # the one-pane split went
     only, taken = pane_agents.remove(T("thr_1"), "")
     assert only is None and taken["thread"] == "thr_1"
 
@@ -73,16 +73,16 @@ def test_an_agent_arranges_the_panes_of_the_person_it_works_for(woken):
                                    "target": {"url": "https://github.com/pointman-ai/pointman/pull/42"}}
     text, err = call(c, scene, "open_pane", terminal_of="@scene", at="w1:t1:p2", split="v")
     assert not err and "w1:t1:p3" in text, text
-    text, err = call(c, scene, "open_pane", board_view=True, new_tab="Board")
+    text, err = call(c, scene, "open_pane", project="MB", new_tab="Board")
     assert not err and "w1:t2:p1" in text, text
     text, err = call(c, scene, "read_layout")
     assert not err and "w1:t1:p1" in text and "github:view" in text and "terminal on @scene" in text, text
-    assert "w1:t2:p1 (Board, in front): board · opened by @scene" in text and "PR 42" not in text.split("github")[0]
+    assert "w1:t2:p1 (Board, in front): project MB · opened by @scene" in text and "PR 42" not in text.split("github")[0]
     text, err = call(c, scene, "move_pane", pane="w1:t1:p3", to="t2")      # the terminal into the board's tab
     assert not err, text
     _, windows = saved(woken)
     assert [x["address"] + " " + (x.get("kind") or x.get("extension")) for x in pane_agents.places({"windows": windows})] \
-        == ["w1:t1:p1 thread", "w1:t1:p2 github", "w1:t2:p1 board", "w1:t2:p2 terminal"]
+        == ["w1:t1:p1 thread", "w1:t1:p2 github", "w1:t2:p1 project", "w1:t2:p2 terminal"]
     text, err = call(c, scene, "close_pane", pane="w1:t1:p2")
     assert not err, text
     _, windows = saved(woken)
@@ -108,7 +108,7 @@ def test_a_shell_is_a_request_and_nobody_elses_panes_move(woken):
     assert err and "turned off" in text
     c.put("/v1/me/config", headers=james, json={"version": 1, "values": {"app.panes.agents": False,
                                                                            "app.panes.blocked": None}})
-    text, err = call(c, scene, "open_pane", board_view=True)
+    text, err = call(c, scene, "open_pane", project="MB")
     assert err and "turned off" in text
     c.put("/v1/me/config", headers=james, json={"version": 2, "values": {"app.panes.agents": None}})
     # a shell isn't opened by an agent: it's put there as a request James approves on his device
@@ -133,7 +133,7 @@ def test_an_agent_spawned_by_a_person_works_for_them_between_runs(woken):
     conn.execute("UPDATE members SET spawned_by = ? WHERE id = ?", (woken["ids"]["james"], ids["gantt"]))
     conn.execute("UPDATE members SET spawned_by = ? WHERE id = ?", (ids["gantt"], ids["helper"]))   # gantt's helper
     for who in (gantt, helper):
-        text, err = call(c, who, "open_pane", board_view=True)
+        text, err = call(c, who, "open_pane", project="MB")
         assert not err and "@james" in text, text
     assert pane_agents.person_for(conn, woken["ids"]["scene"]) == woken["ids"]["james"]     # the workspace's owner
 
