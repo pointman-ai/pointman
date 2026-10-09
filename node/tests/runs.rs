@@ -855,3 +855,142 @@ async fn a_wake_for_an_agent_whose_run_is_going_goes_into_it_or_waits_for_its_en
     let input = std::fs::read_to_string(dir.path("bin/input")).unwrap();
     assert!(input.contains("Second."), "{input}");
 }
+
+/// A stand-in extension preparing runs slowly (1.5 s each, as rota and github can while they fetch their
+/// vault items from core): it notes when it started and finished each, and gives the run `KEY`.
+const SLOW_PREPARE_SCRIPT: &str = r#"
+import json, os, sys, time
+here = os.path.dirname(os.path.abspath(__file__))
+for line in sys.stdin:
+    m = json.loads(line)
+    meth, p, i = m.get("method"), m.get("params") or {}, m.get("id")
+    out = lambda r: (sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": i, "result": r}) + "\n"), sys.stdout.flush())
+    if meth == "initialize":
+        out({"protocol": 1, "version": "0.1.0"})
+    elif meth == "session.prepare":
+        started = time.time()
+        time.sleep(1.5)
+        open(os.path.join(here, "prepared"), "a").write(json.dumps([started, time.time()]) + "\n")
+        out({"env": {"KEY": "from-" + os.path.basename(os.path.dirname(here))}})
+    elif meth == "shutdown":
+        out({})
+        break
+    elif i is not None:
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": i, "error": {"code": -32601, "message": "no " + str(meth)}}) + "\n")
+        sys.stdout.flush()
+"#;
+
+/// Notes its environment and answers its prompt, then ends as its input closes.
+const ENV_ONCE: &str = r#"#!/bin/sh
+env > "$(dirname "$0")/env"
+while IFS= read -r line; do
+  echo '{"type":"result","is_error":false,"result":"Done.","total_cost_usd":0.01}'
+done
+"#;
+
+/// Two extensions that prepare runs are asked at once, so a run's start waits on the slower of them rather
+/// than on both in turn (wakes took up to 16 s on the Mac, 9 Oct), and the run has what each gave it.
+#[tokio::test]
+async fn the_extensions_preparing_a_run_are_asked_at_once() {
+    let dir = Scratch::new("runs-prepare");
+    let folder = dir.path("scene");
+    std::fs::create_dir_all(&folder).unwrap();
+    let claude = dir.path("bin/claude");
+    std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    std::fs::write(&claude, ENV_ONCE).unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for (id, key) in [("slowa", "A_TOKEN"), ("slowb", "B_TOKEN")] {
+        let root = dir.path(&format!("ext/{id}/0.1.0"));
+        std::fs::create_dir_all(&root).unwrap();
+        let manifest =
+            ROTA_MANIFEST.replace("fakerota", id).replace("rota.py", "prepare.py").replace("FAKE_ACCOUNT", key);
+        std::fs::write(root.join("extension.toml"), manifest).unwrap();
+        std::fs::write(root.join("prepare.py"), SLOW_PREPARE_SCRIPT.replace("KEY", key)).unwrap();
+    }
+    let config = dir.path("agent.toml");
+    std::fs::write(
+        &config,
+        format!("extensions = [\"slowa\", \"slowb\"]\nextensions_dir = \"{}\"\n", dir.path("ext").display()),
+    )
+    .unwrap();
+    let allow = dir.path("node-allow.toml");
+    std::fs::write(
+        &allow,
+        format!(
+            "folders = [{:?}]\nclients = [\"claude\"]\nextensions = []\n",
+            folder.canonicalize().unwrap().to_string_lossy()
+        ),
+    )
+    .unwrap();
+    let agents = dir.path("agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
+    let claude_json = dir.path("claude.json");
+    std::fs::write(&claude_json, "{}").unwrap();
+    let (state, sdk) = (dir.path("state"), dir.path("sdk"));
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::create_dir_all(&sdk).unwrap();
+    let python = ["/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
+        .into_iter()
+        .map(std::path::Path::new)
+        .find(|p| p.exists())
+        .expect("a python3 for the stand-in extensions");
+
+    let mut core = Mock::start(Opts::default()).await;
+    let node = Node::start_with_env(
+        &dir,
+        &core.url(),
+        TOKEN,
+        &[
+            "--kinds",
+            "agent.wake,agent.prompt,agent.stop,agent.run",
+            "--allow-file",
+            allow.to_str().unwrap(),
+            "--claude-bin",
+            claude.to_str().unwrap(),
+            "--claude-json",
+            claude_json.to_str().unwrap(),
+            "--agents-dir",
+            agents.to_str().unwrap(),
+            "--extensions",
+            "--config",
+            config.to_str().unwrap(),
+        ],
+        &[("POINTMAN_AGENT_STATE", &state), ("POINTMAN_EXTENSIONS_PYTHON", python), ("POINTMAN_EXTENSIONS_SDK", &sdk)],
+    );
+    let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
+    core.wait(15.0, |e| match e {
+        mock::Event::Frame { frame, .. }
+            if frame["t"] == "update"
+                && frame["extensions"]
+                    .as_array()
+                    .is_some_and(|x| x.len() == 2 && x.iter().all(|e| e["state"] == "running")) =>
+        {
+            Some(())
+        }
+        _ => None,
+    })
+    .await
+    .unwrap_or_else(|| panic!("the stand-in extensions never ran:\n{}", node.log_text()));
+
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 91, "kind": "agent.wake",
+                              "params": wake_of(12, &folder.to_string_lossy(), "You are @scene. Relight the loft.")})))
+        .unwrap();
+    let end = core
+        .call(20.0, |f| f["path"] == "/v1/node/runs/12" && body_of(f)["status"].is_string())
+        .await
+        .unwrap_or_else(|| panic!("run 12 never ended:\n{}", node.log_text()));
+    assert_eq!(body_of(&end)["status"], "done", "{end}");
+
+    let times = |id: &str| -> (f64, f64) {
+        let got = std::fs::read_to_string(dir.path(&format!("ext/{id}/0.1.0/prepared"))).unwrap();
+        let [a, b]: [f64; 2] = serde_json::from_str(got.lines().next().unwrap()).unwrap();
+        (a, b)
+    };
+    let (a, b) = (times("slowa"), times("slowb"));
+    assert!(a.0 < b.1 && b.0 < a.1, "each was asked while the other prepared: {a:?} {b:?}");
+    let env = std::fs::read_to_string(claude.parent().unwrap().join("env")).unwrap();
+    assert!(env.lines().any(|l| l == "A_TOKEN=from-slowa") && env.lines().any(|l| l == "B_TOKEN=from-slowb"), "{env}");
+    let log = node.log_text();
+    assert!(log.contains("slowa took 1.") && log.contains("s to prepare run 12"), "{log}");
+}

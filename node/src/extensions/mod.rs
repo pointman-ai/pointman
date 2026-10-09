@@ -67,6 +67,8 @@ const CREDENTIALS_EVERY: Duration = Duration::from_secs(60);
 const START_WAIT: Duration = Duration::from_secs(30);
 /// What each extension with `[sessions]` gets to prepare a run: a run never waits longer on one.
 const PREPARE_WAIT: Duration = Duration::from_secs(10);
+/// A run's preparing by one extension this slow is logged.
+const SLOW_PREPARE: Duration = Duration::from_millis(500);
 
 /// Signing an extension's account in from the apps (MB-216; agent/sign_in.py).
 const SIGN_IN_KINDS: &[&str] = &["credential.sign_in", "credential.code"];
@@ -1166,8 +1168,28 @@ impl Extensions {
         let client = info.get("client").and_then(Value::as_str).unwrap_or("").to_string();
         let mut out_env: BTreeMap<String, String> = BTreeMap::new();
         let mut account = None;
-        for host in self.session_hosts(&client) {
-            let got = match host.call("session.prepare", info.clone(), PREPARE_WAIT, Duration::from_secs(1)).await {
+        // all asked at once, each run's start waiting on the slowest rather than on them all in turn (rota
+        // and github each may ask core for their vault items first), and taken in order as before
+        let hosts = self.session_hosts(&client);
+        let asks = hosts.iter().map(|host| {
+            let info = info.clone();
+            async move {
+                let started = Instant::now();
+                let got = host.call("session.prepare", info, PREPARE_WAIT, Duration::from_secs(1)).await;
+                (got, started.elapsed())
+            }
+        });
+        let answers = futures_util::future::join_all(asks).await;
+        for (host, (got, took)) in hosts.iter().zip(answers) {
+            if took >= SLOW_PREPARE {
+                info!(
+                    "{} took {:.1} s to prepare run {}",
+                    host.id,
+                    took.as_secs_f64(),
+                    info.get("run").unwrap_or(&serde_json::Value::Null)
+                );
+            }
+            let got = match got {
                 Ok(v) => v,
                 Err(e) => {
                     warn!(
