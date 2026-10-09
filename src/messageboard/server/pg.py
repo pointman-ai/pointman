@@ -1885,6 +1885,40 @@ CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE ON person_config
     FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
 CREATE OR REPLACE TRIGGER events_config AFTER INSERT OR UPDATE ON person_config
     FOR EACH ROW EXECUTE FUNCTION events_config();
+-- a person's own theme files (themes.py, MB-382), the same on every device of theirs: one version for all of
+-- them here, and a row for each file; a change is a `themes.updated` for them, in each of their workspaces
+CREATE TABLE IF NOT EXISTS person_themes (
+    member_id bigint PRIMARY KEY REFERENCES members(id),
+    version bigint NOT NULL,
+    updated_at double precision NOT NULL,
+    updated_by bigint REFERENCES members(id)
+);
+-- (9653467e kept them all in one JSON column here, never on main)
+ALTER TABLE person_themes DROP COLUMN IF EXISTS themes;
+CREATE TABLE IF NOT EXISTS person_theme_files (
+    member_id bigint NOT NULL REFERENCES members(id),
+    id text NOT NULL,
+    toml text NOT NULL,
+    updated_at double precision NOT NULL,
+    PRIMARY KEY (member_id, id)
+);
+-- the node token whose key a person approved (vault.approve, MB-382's review): only it speaks for the machine
+-- (its person's settings and themes), and a key sent with another token, even the same key, is a change to
+-- approve again. Keys approved before this were sent with the token they have now
+ALTER TABLE machine_keys ADD COLUMN IF NOT EXISTS approved_token_name text;
+UPDATE machine_keys SET approved_token_name = token_name
+    WHERE approved_key IS NOT NULL AND approved_token_name IS NULL AND approved_key = public_key;
+CREATE OR REPLACE FUNCTION events_themes() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO events (at, workspace_id, member_id, kind, subject)
+    SELECT mb_now(), wm.workspace_id, new.member_id, 'themes.updated', new.version
+    FROM workspace_members wm WHERE wm.member_id = new.member_id;
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE ON person_themes
+    FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
+CREATE OR REPLACE TRIGGER events_themes AFTER INSERT OR UPDATE ON person_themes
+    FOR EACH ROW EXECUTE FUNCTION events_themes();
 -- the panes switch moved into the settings (James, thread 4841 [5634]): its rows once, then its table goes
 DO $$ BEGIN
     IF to_regclass('pane_settings') IS NOT NULL THEN

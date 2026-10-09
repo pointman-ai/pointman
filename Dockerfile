@@ -2,11 +2,13 @@
 # (.github/workflows/core-image.yml), never on the server: its own build ran it out of memory (9 Oct).
 
 # `pointman` for Linux, which core serves to nodes (GET /v1/node/binary/{platform}; MB-191): static
-# (musl), so it runs on any Linux, NixOS too. Rebuilt only when node/ or crates/ change.
+# (musl), so it runs on any Linux, NixOS too. Rebuilt only when node/, crates/ or themes/ change.
 FROM rust:1.89-alpine AS pointman
 RUN apk add --no-cache musl-dev
 WORKDIR /build
 COPY crates ./crates
+# the built-in themes and their schema, which the binary builds in (node/build.rs, node/src/themes.rs)
+COPY themes ./themes
 COPY node ./node
 RUN cd node && cargo build --release --locked \
     && mkdir -p /out && cp target/release/pointman "/out/pointman-$(uname -m)-linux"
@@ -20,6 +22,8 @@ RUN uv sync --frozen --no-dev --extra s3 --extra postgres --no-install-project
 COPY src ./src
 # the extensions core knows (registry.py): their manifests, from extensions/*/extension.toml
 COPY extensions ./extensions
+# the built-in themes and their schema (themes.py checks a person's own against them)
+COPY themes ./themes
 RUN uv sync --frozen --no-dev --extra s3 --extra postgres --no-editable
 COPY --from=pointman /out/ /app/node-dist/
 ENV PATH="/app/.venv/bin:$PATH"

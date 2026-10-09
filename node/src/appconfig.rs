@@ -399,12 +399,12 @@ pub fn sync(store: &dyn Store, file: &Path, synced: &Path, send: bool) -> Result
 
 /// Core as the node reaches it, over its stream: `/v1/node/config` is the config of the person who
 /// approved this machine (404 until someone has). Async all through, so nothing of it outlives the node.
-struct Node {
-    stream: Arc<Stream>,
+pub(crate) struct Node {
+    pub(crate) stream: Arc<Stream>,
 }
 
 impl Node {
-    async fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Value), String> {
+    pub(crate) async fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Value), String> {
         let raw = body.map(serde_json::value::to_raw_value).transpose().map_err(|e| e.to_string())?;
         let reply = self
             .stream
@@ -457,7 +457,7 @@ impl Node {
 }
 
 /// /v1's error message, whichever way it came.
-fn message(v: &Value) -> String {
+pub(crate) fn message(v: &Value) -> String {
     v.pointer("/error/message").or_else(|| v.get("message")).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
@@ -479,29 +479,39 @@ pub fn follow(stream: Arc<Stream>, file: PathBuf, synced: PathBuf, mut stop: wat
     stream.take_config_frames(tx);
     tokio::spawn(async move {
         let node = Node { stream: stream.clone() };
+        // seen as a change, so a stream that's up already (connected before this started) syncs at once
         let mut up = stream.watch_up();
+        up.mark_changed();
         let mut tick = tokio::time::interval(LOOK_EVERY);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut seen = stamp(&file);
         let mut said: Option<String> = None;
         let mut wait = Duration::ZERO;
+        // after a sync that failed and its wait: try again at once, not only on the next frame, connection or
+        // save (a 403 just after a new token sent its key would wait for one) (MB-382's review, [6400])
+        let mut again = false;
         loop {
-            let why = tokio::select! {
-                _ = stop.wait_for(|s| *s) => break,
-                Some(_) = frames.recv() => "core changed it",
-                Ok(()) = up.changed() => {
-                    if !*up.borrow() {
-                        continue;
+            let why = if again {
+                again = false;
+                "trying again"
+            } else {
+                tokio::select! {
+                    _ = stop.wait_for(|s| *s) => break,
+                    Some(_) = frames.recv() => "core changed it",
+                    Ok(()) = up.changed() => {
+                        if !*up.borrow() {
+                            continue;
+                        }
+                        "connected"
                     }
-                    "connected"
-                }
-                _ = tick.tick() => {
-                    let now = stamp(&file);
-                    if now == seen || now.is_none() {
-                        continue;
+                    _ = tick.tick() => {
+                        let now = stamp(&file);
+                        if now == seen || now.is_none() {
+                            continue;
+                        }
+                        seen = now;
+                        "saved"
                     }
-                    seen = now;
-                    "saved"
                 }
             };
             if !stream.is_up() {
@@ -539,6 +549,7 @@ pub fn follow(stream: Arc<Stream>, file: PathBuf, synced: PathBuf, mut stop: wat
                         _ = stop.wait_for(|s| *s) => break,
                         _ = tokio::time::sleep(wait) => {}
                     }
+                    again = true;
                 }
             }
         }
@@ -728,5 +739,49 @@ pub mod tests {
         assert!(sync(&core, &file, &synced, true).unwrap_err().contains("no setting app.panes.terminal.bogus"));
         std::fs::write(&file, "on_exit = ").unwrap();
         assert!(sync(&core, &file, &synced, true).unwrap_err().contains("isn't valid TOML"));
+    }
+
+    /// MB-382's review, 10: a stream that's up before the follower starts still gets a sync at once (it
+    /// subscribed after the connection was made, so never saw it come up).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stream_up_before_the_follower_starts_syncs_at_once() {
+        let d = tmp("up-first");
+        let stream = Stream::new(crate::proto::Offer::default());
+        let mut frames = stream.connect_for_test();
+        let (_tx, stop) = watch::channel(false);
+        follow(stream.clone(), d.join("app.toml"), d.join("app.toml.synced"), stop);
+        let call = tokio::time::timeout(Duration::from_millis(1500), async {
+            loop {
+                let f: Value = serde_json::from_str(&frames.recv().await.unwrap()).unwrap();
+                if f["t"] == "call" {
+                    return f;
+                }
+            }
+        })
+        .await
+        .expect("no sync within 1.5 s of starting on a stream that was up");
+        assert_eq!((call["method"].as_str(), call["path"].as_str()), (Some("GET"), Some("/v1/node/config")));
+    }
+
+    /// MB-382's review, [6400] 4: after a sync that failed, the follower waits (2 s, doubling) and tries again
+    /// by itself, rather than only on the next frame, connection or save.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_sync_is_tried_again() {
+        let d = tmp("again");
+        let stream = Stream::new(crate::proto::Offer::default());
+        let mut frames = stream.connect_for_test();
+        let (_tx, stop) = watch::channel(false);
+        follow(stream.clone(), d.join("app.toml"), d.join("app.toml.synced"), stop);
+        let mut gets = 0;
+        let until = tokio::time::Instant::now() + Duration::from_secs(5);
+        while gets < 2 {
+            let frame =
+                tokio::time::timeout_at(until, frames.recv()).await.expect("not tried again within 5 s").unwrap();
+            let f: Value = serde_json::from_str(&frame).unwrap();
+            if f["t"] == "call" && f["path"] == "/v1/node/config" {
+                gets += 1;
+                stream.answer_for_test(f["id"].as_u64().unwrap(), 500, &json!({"error": {"message": "down"}}));
+            }
+        }
     }
 }

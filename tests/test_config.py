@@ -82,10 +82,10 @@ def test_a_node_keeps_the_settings_of_who_approved_its_machine(env):  # noqa: F8
                     VALUES ('studio', 'k', 'mac', ?)""", (time.time(),))
     owner = conn.execute("""SELECT m.handle FROM workspace_members w JOIN members m ON m.id = w.member_id
                             WHERE w.role = 'owner' AND m.kind = 'human' ORDER BY w.joined_at""").fetchone()
-    conn.execute("UPDATE machine_keys SET approved_key = public_key, approved_by = 'mac' WHERE machine = 'studio'")
+    conn.execute("UPDATE machine_keys SET approved_key = public_key, approved_token_name = token_name, approved_by = 'mac' WHERE machine = 'studio'")
     got = c.get("/v1/node/config", headers=mac)                       # an agent approved it: the workspace's owner's
     assert got.status_code == 200 and (owner is None or got.json()["version"] == 0), got.text
-    conn.execute("UPDATE machine_keys SET approved_key = public_key, approved_by = 'james' WHERE machine = 'studio'")
+    conn.execute("UPDATE machine_keys SET approved_key = public_key, approved_token_name = token_name, approved_by = 'james' WHERE machine = 'studio'")
     assert c.get("/v1/node/config", headers=mac).json()["values"][ON_EXIT] == "close"
     r = c.put("/v1/node/config", headers=mac, json={"version": 0, "values": {ON_EXIT: "retry"}})   # app.toml edited
     assert r.status_code == 200 and r.json()["updated_by"] == "james"

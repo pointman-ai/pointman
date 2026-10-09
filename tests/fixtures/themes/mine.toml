@@ -1,0 +1,71 @@
+# A theme of someone's own (MB-382's tests): every section, for core's and the CLI's checks to agree on
+format = 1
+
+[theme]
+id = "mine"
+name = "Mine"
+summary = "A neon sun over a chrome grid"
+scheme = "dark"
+order = 120
+
+[sky]
+stops = [{ color = "#13223F", at = 0.0 }, { color = "#080F1F", at = 0.45 }, { color = "#030408", at = 1.0 }]
+surface = "#FFFFFF0E"
+edge = "#FFFFFF17"
+track = "#FFFFFF1A"
+glows = [{ color = "#00FF4114", x = 0.5, y = 0.0 }]
+
+[hues]
+accent = "#FF2E97"
+highlight = "#00E5FF"
+alert = "system.red"
+series = ["#FF2E97", "#00E5FF", "#FFB000", "#9D7BFF", "#2EE6D6", "#FF6B6B"]
+
+[syntax]
+plain = "#E8E9EC"
+keyword = "#FF2E97"
+string = "#2EE6D6"
+number = "#FFB000"
+comment = "#7F7A9E"
+type = "#F4D58A"
+function = "#9D7BFF"
+key = "#00E5FF"
+added = "#2EE6D6"
+removed = "#FF6B6B"
+
+[terminal]
+background = "#0E1015"
+foreground = "#E8E9EC"
+cursor = "#FF2E97"
+selection = "#FF2E9740"
+palette = ["#000000", "#FF3B3B", "#2EE6D6", "#FFB000", "#00E5FF", "#FF2E97", "#9D7BFF", "#E8E9EC",
+           "#4B4B5B", "#FF6B6B", "#5FF0E0", "#FFC94D", "#5CEFFF", "#FF66B3", "#B9A3FF", "#FFFFFF"]
+
+[scene]
+caption = "Neon sun over the grid"
+sky = ["#1A0533", "#3B0A57", "#FF2E97"]
+motion = true
+
+[[scene.layer]]
+kind = "sun"
+x = 0.5
+y = 0.62
+size = 0.16
+disc = ["#FFE66D", "#FF2E97"]
+glow = "#FF2E9766"
+stripes = 6
+
+[[scene.layer]]
+kind = "stars"
+count = 80
+twinkle = true
+
+[[scene.layer]]
+kind = "ridge"
+base = 1
+rise = 0.2
+waves = 3
+phase = 0.4
+top = "#2B0F4A"
+bottom = "#0A0414"
+stroke = "#FF2E97"

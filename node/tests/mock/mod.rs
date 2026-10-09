@@ -68,6 +68,12 @@ pub struct Opts {
     /// The machine's person's app settings (MB-366): `{"schema", "config"}` for `GET /v1/config/schema` and
     /// `GET`/`PUT /v1/node/config`; null answers 404, as for a machine nobody approved.
     pub config: Arc<Mutex<Value>>,
+    /// The machine's person's own themes (MB-382): `{person, version, themes: [{id, toml, updated_at}]}` for
+    /// `GET /v1/node/themes` and `PUT`/`DELETE /v1/node/themes/{id}`; null answers 404, as for a machine
+    /// nobody approved.
+    pub themes: Arc<Mutex<Value>>,
+    /// How long a `PUT`/`DELETE /v1/node/themes/{id}` waits before it answers (the change is made at once).
+    pub themes_delay: Duration,
 }
 
 /// Core's OAuth sign-ins for extensions (server/oauth.py), as far as the node uses them.
@@ -107,6 +113,8 @@ impl Default for Opts {
             assets: Arc::default(),
             media_delay: Duration::ZERO,
             config: Arc::new(Mutex::new(Value::Null)),
+            themes: Arc::new(Mutex::new(Value::Null)),
+            themes_delay: Duration::ZERO,
         }
     }
 }
@@ -264,11 +272,15 @@ async fn connection(
                         let oauth = opts.oauth.clone();
                         let assets = opts.assets.clone();
                         let config = opts.config.clone();
+                        let themes = opts.themes.clone();
+                        let themes_delay = opts.themes_delay;
                         tokio::spawn(async move {
                             if hang {
                                 return;
                             }
-                            let got = config_answer(&f, &config).or_else(|| answer(&f, &vault, &questions, &notes, &oauth, &assets));
+                            let got = config_answer(&f, &config)
+                                .or_else(|| themes_answer(&f, &themes, themes_delay))
+                                .or_else(|| answer(&f, &vault, &questions, &notes, &oauth, &assets));
                             if let Some((delay, status, body)) = got {
                                 tokio::time::sleep(delay).await;
                                 let _ = out_tx.send(json!({"t": "reply", "id": f["id"], "status": status, "body": body}).to_string());
@@ -583,6 +595,56 @@ fn config_answer(call: &Value, config: &Mutex<Value>) -> Option<(Duration, u16, 
     let n = c["config"]["version"].as_i64().unwrap_or(0) + 1;
     c["config"]["version"] = json!(n);
     Some((Duration::ZERO, 200, c["config"].clone()))
+}
+
+/// A person's own themes as core keeps them (MB-382, docs/dev/themes.md § Sync): one version for all of
+/// them; a PUT or DELETE at another is a 409, and a PUT whose file says `not a theme` is a 400.
+fn themes_answer(call: &Value, themes: &Mutex<Value>, delay: Duration) -> Option<(Duration, u16, Value)> {
+    let (method, path) = (call["method"].as_str()?, call["path"].as_str()?);
+    let id = match (method, path.strip_prefix("/v1/node/themes")?) {
+        ("GET", "") => None,
+        ("PUT" | "DELETE", rest) => Some(rest.strip_prefix('/')?.to_string()),
+        _ => return None,
+    };
+    let mut c = themes.lock().unwrap();
+    if c.is_null() {
+        return Some((
+            Duration::ZERO,
+            404,
+            json!({"error": {"code": "not_found", "message": "no person for this machine"}}),
+        ));
+    }
+    let Some(id) = id else { return Some((Duration::ZERO, 200, c.clone())) };
+    let body = &call["body"];
+    if body["version"] != c["version"] {
+        let current = c.clone();
+        return Some((
+            Duration::ZERO,
+            409,
+            json!({"error": {"code": "conflict", "message": "stale", "current": current}}),
+        ));
+    }
+    let mut list: Vec<Value> = c["themes"].as_array().cloned().unwrap_or_default();
+    let had = list.iter().any(|t| t["id"] == json!(id));
+    if method == "DELETE" {
+        if !had {
+            return Some((Duration::ZERO, 404, json!({"error": {"code": "not_found", "message": "no such theme"}})));
+        }
+        list.retain(|t| t["id"] != json!(id));
+    } else {
+        let text = body["toml"].as_str().unwrap_or_default();
+        if text.contains("not a theme") {
+            let message = format!("{id}.toml: line 1: not a theme");
+            return Some((Duration::ZERO, 400, json!({"error": {"code": "invalid_request", "message": message}})));
+        }
+        list.retain(|t| t["id"] != json!(id));
+        list.push(json!({"id": id, "toml": text, "updated_at": "2026-10-09T00:00:00Z"}));
+        list.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+    }
+    let n = c["version"].as_i64().unwrap_or(0) + 1;
+    c["version"] = json!(n);
+    c["themes"] = json!(list);
+    Some((delay, 200, c.clone()))
 }
 
 /// Core's OAuth endpoints for a node's MCP servers (app.py's /api/agent/oauth/…). A new version of a

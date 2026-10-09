@@ -149,17 +149,63 @@ on screen. A still frame (time 0) is what shows otherwise, and what screenshots 
 
 ## Sync (core and node)
 
+MB-382: core's `server/themes.py` and `v1/themes.py`, the node's `node/src/themes.rs`, the CLI's
+`node/src/cli/themes.rs`.
+
 | Route | Who | What |
 |---|---|---|
-| `GET /v1/me/themes` | you | `{version, themes: [{id, toml, updated_at}]}` |
-| `PUT /v1/me/themes/{id}` | you | `{version, toml}`: checked as above (400 naming the problem), 409 with `current` when stale. A built-in's id is a 400 |
-| `DELETE /v1/me/themes/{id}` | you | `{version}` |
-| `GET`/`PUT`/`DELETE /v1/node/themes…` | a node | the same, as the person who approved the node's machine (as `/v1/node/config`) |
+| `GET /v1/me/themes` | you | `{person, version, themes: [{id, toml, updated_at}], updated_at, updated_by}`, by id. One version for all of them: any change moves it on |
+| `PUT /v1/me/themes/{id}` | you | `{version, toml}` → the list. 409 with `current` (the list) when stale. 400 when it isn't a theme: `message` names the first problem, `problems` has each as `{path, line, message}`. Also a 400: a file whose `[theme] id` isn't `{id}`, a built-in's id, over 64 KB, or a 51st theme. A `toml` over 64 K characters, or with a lone surrogate, is a 422. The same file again changes nothing |
+| `DELETE /v1/me/themes/{id}` | you | `{version}` → the list. 404 for one you don't have |
+| `GET`, `PUT`/`DELETE …/{id}` `/v1/node/themes` | a node | the same, as the person who approved the node's machine (as `/v1/node/config`) |
 
-A change is a `themes.updated` event for your apps (`{version}`; they read the list again), an audit
-row (`themes.set`), and a `{"t": "themes", "version": n}` frame to the nodes of the machines you
-approved. The node keeps `~/.config/pointman/themes/` in step: a file added, edited or removed there
-goes to core, and core's go to the folder.
+`/v1/node/themes` and `/v1/node/config` answer only the node token whose key for the machine a person
+approved (`machine_keys.approved_token_name`, set when the key is approved); another token saying the same
+machine name gets a 403, and a key it sends, even the approved one again, is a change to approve
+(MB-382's review: a token binds to the first name it says). Their person is whoever approved the key,
+else the workspace's owner. The `themes` and `config` frames go to that token's node only.
 
-`pointman themes list` (built-in and yours), `pointman themes new <id> [--from <theme>]` (a copy in
-your folder, to edit), `pointman themes check <file>`.
+Core keeps a person's version in `person_themes` and each file in a `person_theme_files` row (Postgres),
+so a save writes only its file. 50 themes of 64 KB at most, 2 MiB in all (a 400 past it): the list,
+which the stream writes with `\u` escapes (up to 3 × its size), fits in one answer to a node (8 MiB). A change is a `themes.updated` event for your apps
+(`themes: {version}`; they read the list again), an audit row (`themes.set`, with the theme and whether
+it was deleted), and a `{"t": "themes", "version": n}` frame to those same nodes.
+
+The node keeps `~/.config/pointman/themes/` (`$XDG_CONFIG_HOME/pointman/themes/` when that's set) in step,
+when it connects, on the frame, and when a file there is saved (it looks every 2 s):
+
+- Each theme is a three-way merge: the folder now, the folder as it last agreed with core (its base,
+  kept in `themes.synced/<key>/` beside the node's socket, one for each person and folder, so another
+  person or folder starts afresh), and core. A file added or saved there goes to core; one taken out is
+  deleted in core. One that didn't change follows core: written, rewritten or taken out.
+- Changed here and in core (or different in both on a first sync): the folder's goes to core, and core's
+  is kept beside it as `<id>.conflict-<UTC time>.toml`, which is never synced; the log says so. Taken out
+  here but changed elsewhere: core's is written back instead of deleted.
+- The first sync on a machine (or for a new person or folder) sends the files and deletes nothing.
+- A file that isn't a theme (the node checks it as core does, against the schema built into it) stays as
+  saved and isn't sent; the node's log says why, once. So does one core refuses, until it changes.
+- A file the node can't read (not UTF-8, no permission, a folder, a symlink) is left be, never sent or
+  deleted; a folder it can't list stops the sync. It never writes through a symlink, and an id from core
+  that isn't one is never a path.
+- Only `<id>.toml` files are themes: `My Theme.toml` is left be (the log says so).
+- A file saved again while a sync runs is the next sync's, never overwritten; its base follows core all
+  the same, so a revert or a file put back is then a change of its own.
+- Another change reaching core first (a 409) starts the sync again from core's list.
+- A sync that fails is tried again after 2 s, doubling to 60 s (app.toml's too), and the follower ends with
+  the node. It syncs as soon as it starts if the stream is up already.
+- Core's copy in a conflict is written only once core took the folder's, so a 409 or a failure leaves none.
+
+The CLI works on the folder, offline; the node sends what it changes:
+
+- `pointman themes list [--json]`: the built-in ones (built into the binary from `themes/`), then yours,
+  each with what's wrong with it, if anything.
+- `pointman themes new <id> [--from <theme>]`: a copy of a built-in or one of yours (the first built-in by
+  `order` without `--from`), its id and name changed, the rest as it was; `--force` replaces one of yours.
+- `pointman themes check <file>…`: every problem as `file:line: key: what`. A file beside a `schema.toml`
+  (the repo's `themes/`) is checked against that schema, as a built-in.
+
+The checks are the same in core and the CLI: tests/fixtures/themes/checks.json lists cases both test
+against (tests/test_themes.py, node/src/themes.rs), each problem by key and line. Both take from
+schema.toml: `min`/`max` on an `int` or `number` (a range; `inf` and `nan` are never numbers), on a
+`string` (characters), on `colors` and a `color_or_colors` list (colours, 2 at least) and on `layers`
+(layers: the first over the cap is named); and `reserved` on an `id` (ids the apps use, like `automatic`).

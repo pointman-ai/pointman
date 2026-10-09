@@ -361,7 +361,8 @@ fingerprint. Off a Mac, or with dailies off, the agent forces `resolve = false` 
 ### Approving a machine for secrets
 
 1. On start, `setup_secrets` sends the machine's X25519 public key (`PUT
-   /api/agent/machine-key`). A new machine, or a new key, DMs the owner.
+   /api/agent/machine-key`). A new machine, a new key, or its key sent with another node token than the one
+   approved (MB-382), DMs the owner, and needs approving again.
 2. Compare fingerprints: the agent's log, or `mb machine fingerprint` on that machine.
 3. Approve in Settings → Machines, or `mb machine approve NAME --fingerprint <fp>`. Only people
    and admins can (agents get 403).

@@ -18,6 +18,7 @@ pub mod post;
 pub mod secrets; // P4
 pub mod settings; // MB-366: `pointman config`
 pub mod setup; // P2
+pub mod themes; // MB-382: `pointman themes`
 pub mod vault;
 
 use anyhow::{bail, Context, Result};

@@ -107,12 +107,21 @@ def save(conn, member_id: int, version: int, changes: dict, by: int) -> dict:
     return get(conn, member_id)
 
 
-def machines_of(conn, member_id: int) -> list[str]:
-    """The machines whose key this person approved: their nodes keep app.toml in step."""
-    m = conn.execute("SELECT handle FROM members WHERE id = ?", (member_id,)).fetchone()
-    if m is None:
-        return []
-    return [r[0] for r in conn.execute("SELECT machine FROM machine_keys WHERE approved_by = ?", (m["handle"],))]
+def speaker(conn, machine: str | None) -> str | None:
+    """The node token that speaks for a machine: the one whose key a person approved (vault.approve). Any
+    other token saying the same machine name speaks for nobody (MB-382's review, thread 5827 [6370], [6400]):
+    a token binds to the first name it says, and sending the approved key again from another token is a
+    change to approve, not a takeover."""
+    row = conn.execute("SELECT approved_token_name FROM machine_keys WHERE machine = ?", (machine,)).fetchone() \
+        if machine else None
+    return row["approved_token_name"] if row else None
+
+
+def nodes_of(conn, member_id: int, nodes: set[tuple[str, str]]) -> set[tuple[str, str]]:
+    """Of these (machine, token name) pairs (the nodes on the stream now), the ones that keep this person's
+    app.toml and themes, as `/v1/node/config` and `/v1/node/themes` answer them: the machine's approved token,
+    whose person is this one (owner_of)."""
+    return {(m, t) for m, t in nodes if speaker(conn, m) == t and owner_of(conn, m) == member_id}
 
 
 def owner_of(conn, machine: str) -> int | None:
