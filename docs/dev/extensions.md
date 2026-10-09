@@ -537,7 +537,7 @@ shipwright's part; what it needs from the manifest:
   `…/uninstall` stops it and turns it off. (The old `…/integrations/{id}/install` and `/remove`
   still answer.) What's on is kept in the node's state
   (`extensions/enabled.json`), on top of `agent.toml`'s `extensions`, so it survives a restart.
-  Both are audited. Resolve's takes over from the built-in bridge when the node next starts.
+  Both are audited. The node starts one within 10 seconds, Resolve's and MCP servers too.
 - **The node has the last word** (shipwright, thread 1832 [1880]): core and an owner's token can
   only ask. The node installs only extensions named in its own allowlist,
   `~/.config/message-board/node-allow.toml` (the file the Rust node reads for wakes), read for

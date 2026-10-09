@@ -459,8 +459,8 @@ writes them ([3342]).
   `X-MB-SHA256`, and unpacks it into `<extensions_dir>/<id>/<version>/`, the same fetch, check and unpack
   as an install from the apps (`from_core` in agent/extensions.py). Then it adds the id to `extensions` in
   `~/.config/message-board/node-allow.toml` (keeping the rest of the file) and turns it on: a behaviour
-  applies from the next wake, an extension with a process starts on the running node within 10 seconds,
-  and an MCP server or Resolve's when the node next starts. It says what the extension needs from you
+  applies from the next wake, and an extension with a process (Resolve's and MCP servers too) starts on the
+  running node within 10 seconds. It says what the extension needs from you
   ([credentials](extensions.md)).
 - **On another node** (`--node studio`) it's a job through core (`POST …/extensions/{id}/install`), as
   an install from the apps is: that machine's node fetches the package, and its own allowlist decides.

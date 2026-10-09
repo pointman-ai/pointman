@@ -1063,14 +1063,13 @@ fn added(here: &Here, got: &Manifest, dest: &Path) -> Result<String> {
     Ok(lines.join("\n"))
 }
 
-/// When what was just installed takes effect, by its kind (as the apps' install says it).
+/// When what was just installed takes effect, by its kind (as the apps' install says it). The node starts
+/// every kind with a process the same way, Resolve's and MCP servers too (there's no built-in bridge since
+/// the Python node went, MB-283).
 pub(crate) fn when_it_runs(got: &Manifest, upgrade: bool) -> &'static str {
-    if got.id() == "resolve" {
-        "it takes over from the built-in bridge when the node next starts (`pointman node restart`)"
-    } else if got.mcp.is_some() {
-        "it starts when the node next starts (`pointman node restart`)"
-    } else if got.behavior.is_some() {
-        "wakes add it for the agents it's switched on for: behaviors in wake.toml, or the apps"
+    if got.behavior.is_some() {
+        "wakes add it for the agents it's switched on for: pointman agent <name> add <extension>, or /agent in a \
+         thread"
     } else if upgrade {
         "the node starts it within 10 s, and stops the old version once it's running"
     } else {
@@ -2422,7 +2421,7 @@ mod tests {
             said,
             format!(
                 "MINE 0.3.0 added on studio, in {}\nmine is now in extensions in {}\nwakes add it for the agents it's \
-                 switched on for: behaviors in wake.toml, or the apps",
+                 switched on for: pointman agent <name> add <extension>, or /agent in a thread",
                 dest.display(),
                 h.allow_file.display()
             )
