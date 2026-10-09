@@ -2,10 +2,13 @@
 //! one): which run here, their processes, the jobs core sends them, what they add to agents' runs,
 //! and what the node reports of them.
 //!
-//! - **The Python node's files, as they are:** agent.toml's `extensions` and `[extension_settings]`,
-//!   node-allow.toml's `extensions`, and in the node's state folder `extensions/enabled.json`,
-//!   `requirements.json` and `failed.json`, and each extension's own folder (its state, log and
-//!   checkpoints). So the switch from one node to the other changes nothing an extension keeps.
+//! - **The Python node's files, as they are:** agent.toml's `extensions`, node-allow.toml's
+//!   `extensions`, and in the node's state folder `extensions/enabled.json`, `requirements.json` and
+//!   `failed.json`, and each extension's own folder (its state, log and checkpoints). So the switch from
+//!   one node to the other changes nothing an extension keeps.
+//! - **Settings, a folder each** ([`settings`], MB-383): `~/.config/pointman/extensions/<id>/config.toml`,
+//!   written and checked as it starts (one that's wrong is kept stopped, and node health says why), and
+//!   looked at every 2 s: an edit starts it again. agent.toml's `[extension_settings]` moved there once.
 //! - **Which version:** the newest in `<extensions_dir>/<id>/<version>` within its range that hasn't
 //!   failed to start here (a development copy, `<extensions_dir>/<id>/extension.toml`, wins).
 //! - **Kept up with:** every 10 s, as the Python node's `follow()`: one added starts, one turned off
@@ -32,6 +35,7 @@ pub mod manifest;
 pub mod mcp;
 pub mod outputs; // MB-353
 pub mod panes;
+pub mod settings; // MB-383
 pub mod splits; // MB-356
 pub mod version;
 
@@ -147,6 +151,8 @@ pub struct Options {
     pub state_dir: PathBuf,
     pub agent_config: PathBuf,
     pub allow_file: PathBuf,
+    /// every extension's settings folder is in this (`~/.config/pointman/extensions`, settings.rs)
+    pub config_dir: PathBuf,
     pub node: String,
     pub machine: String,
     /// what the node takes besides its extensions' kinds (`--kinds`)
@@ -183,6 +189,16 @@ pub struct Extensions {
     changed: Arc<tokio::sync::Notify>,
     /// the extensions whose folders are being looked at ([`Extensions::looked_up`])
     looking: Arc<Mutex<BTreeSet<String>>>,
+    /// each one's settings as it was last started: an edit since starts it again (MB-383)
+    seen: Mutex<HashMap<String, Seen>>,
+}
+
+/// What an extension's settings were when it was started: its config.toml (None when there was none) and
+/// whether agent.toml still had a table for it.
+#[derive(Clone, PartialEq, Debug)]
+struct Seen {
+    file: Option<String>,
+    left_behind: bool,
 }
 
 /// One job going in an extension, counted until it's dropped.
@@ -317,6 +333,7 @@ impl Extensions {
             jobs: Arc::default(),
             changed: Arc::default(),
             looking: Arc::default(),
+            seen: Mutex::default(),
         })
     }
 
@@ -396,12 +413,48 @@ impl Extensions {
         out
     }
 
-    fn settings(&self, id: &str) -> Value {
-        self.agent_toml()
-            .get("extension_settings")
-            .and_then(|s| s.get(id))
-            .and_then(|s| serde_json::to_value(s).ok())
-            .unwrap_or_else(|| json!({}))
+    /// Its settings as they are now, to tell an edit from the last start.
+    fn seen_now(&self, id: &str) -> Seen {
+        Seen {
+            file: std::fs::read_to_string(settings::file(&self.opts.config_dir, id)).ok(),
+            left_behind: settings::left_in_agent_toml(&self.agent_toml(), id),
+        }
+    }
+
+    /// Its settings as it starts: config.toml, written when it isn't there and checked against the
+    /// manifest; what's wrong when it can't start with them, a table left in agent.toml included.
+    fn settings(&self, manifest: &Manifest) -> Result<Map<String, Value>, String> {
+        let id = manifest.id();
+        let got = if settings::left_in_agent_toml(&self.agent_toml(), id) {
+            Err(settings::left_behind(id, &self.opts.config_dir))
+        } else {
+            settings::prepare(&self.opts.config_dir, manifest)
+        };
+        self.seen.lock().unwrap().insert(id.to_string(), self.seen_now(id));
+        got
+    }
+
+    /// agent.toml's `[extension_settings]` moved to each extension's config.toml, once (MB-383). Each file
+    /// gets just its values, and every key when the extension first starts: no extension's folder is read
+    /// here, on the runtime (thread 868 [5911]).
+    pub fn move_settings(&self) {
+        let moved = settings::move_from_agent_toml(
+            &self.opts.agent_config,
+            &self.opts.config_dir,
+            &self.ext_state().join(settings::MOVED),
+            &settings::today(),
+            &|_| None,
+        );
+        match moved {
+            Ok(ids) if ids.is_empty() => {}
+            Ok(ids) => info!(
+                "extensions: agent.toml's settings for {} moved to {} (agent.toml kept as {}.bak-extconf-…)",
+                ids.join(", "),
+                settings::tilde(&self.opts.config_dir),
+                self.opts.agent_config.display()
+            ),
+            Err(e) => warn!("extensions: agent.toml's [extension_settings] weren't moved: {e}"),
+        }
     }
 
     fn failed(&self) -> Map<String, Value> {
@@ -481,10 +534,12 @@ impl Extensions {
         if let Some(dailies) = self.agent_toml().get("root").and_then(|r| r.as_str()) {
             roots.push(expand(dailies));
         }
+        let settings = self.settings(&manifest);
         let launch = Launch {
             node: self.opts.node.clone(),
             machine: self.opts.machine.clone(),
-            settings: self.settings(id),
+            settings: Value::Object(settings.clone().unwrap_or_default()),
+            config_dir: self.opts.config_dir.join(id),
             roots,
             env: vec![],
             python: self.opts.python.clone(),
@@ -492,11 +547,16 @@ impl Extensions {
         };
         let methods: Arc<dyn NodeMethods> = self.clone();
         let events = self.events.lock().unwrap().clone();
-        Some(Host::new(root.to_path_buf(), manifest, &self.ext_state(), launch, methods, events))
+        let host = Host::new(root.to_path_buf(), manifest, &self.ext_state(), launch, methods, events);
+        if let Err(why) = settings {
+            host.hold(why);
+        }
+        Some(host)
     }
 
     /// Starts what's wanted, and keeps up with it every 10 s; counts credentials every minute.
     pub fn start(self: &Arc<Self>) {
+        self.move_settings();
         self.panes.start();
         let (tx, mut rx) = mpsc::unbounded_channel::<(String, String)>();
         *self.events.lock().unwrap() = Some(tx);
@@ -514,6 +574,17 @@ impl Extensions {
                     me.refresh_credentials().await;
                 }
                 tokio::time::sleep(FOLLOW_EVERY).await;
+            }
+        });
+        let me = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(settings::LOOK_EVERY).await;
+                let again = me.settings_changed().await;
+                if !again.is_empty() {
+                    info!("extensions: settings changed, so started again: {}", again.join(", "));
+                    me.changed.notify_one();
+                }
             }
         });
         let me = self.clone();
@@ -559,6 +630,15 @@ impl Extensions {
             }
             self.tried.lock().unwrap().insert(id.clone(), root.clone());
             let Some(new) = self.make_from(id, &root, manifest) else { continue };
+            if let Some(why) = new.held() {
+                // its settings are wrong: it stays stopped (the old version too) until they're fixed
+                warn!("extension {id} can't start: {why}");
+                if let Some(old) = self.hosts.lock().unwrap().insert(id.clone(), new.clone()) {
+                    old.stop();
+                }
+                done.push(format!("{id} kept stopped ({why})"));
+                continue;
+            }
             let old = self.hosts.lock().unwrap().get(id).cloned();
             new.start();
             match old {
@@ -604,17 +684,44 @@ impl Extensions {
             "auth" if mcp && !own.is_empty() => self.fix_sign_in(&id, own, None, None).await,
             "auth" if mcp => Err(format!("sign-ins are per person: pick one under {id}")),
             "restart" => {
-                if let Some(old) = self.hosts.lock().unwrap().remove(&id) {
-                    old.stop();
-                }
-                self.tried.lock().unwrap().remove(&id);
-                self.follow().await;
+                self.restart(&id).await;
                 Ok(json!({"ok": true, "message": format!("{id} is starting again on {}", self.opts.machine)}))
             }
             "update" => Err(format!("update {id} with `pointman upgrade {id}` on {}", self.opts.machine)),
             "auth" => Err(format!("add {id}'s account from the apps: /{id} add in any thread")),
             other => Err(format!("nothing to {other} for {part}")),
         }
+    }
+
+    /// Stops it, and starts its newest version again (with its settings read again).
+    async fn restart(self: &Arc<Self>, id: &str) {
+        let old = self.hosts.lock().unwrap().remove(id);
+        if let Some(old) = old {
+            old.stop();
+            // the old process gone before the new one starts: two never share its state
+            let until = Instant::now() + Duration::from_secs(10);
+            while old.held().is_none() && old.state() != "off" && Instant::now() < until {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+        self.tried.lock().unwrap().remove(id);
+        self.follow().await;
+    }
+
+    /// Each one whose config.toml changed since it started (or whose table came back to agent.toml) is
+    /// started again with it; one with a job going waits for that to finish. Those started again.
+    pub async fn settings_changed(self: &Arc<Self>) -> Vec<String> {
+        let ids: Vec<String> = self.hosts.lock().unwrap().keys().cloned().collect();
+        let mut again = vec![];
+        for id in ids {
+            let now = self.seen_now(&id);
+            if self.seen.lock().unwrap().get(&id) == Some(&now) || self.jobs_going(Some(&id)) > 0 {
+                continue;
+            }
+            self.restart(&id).await;
+            again.push(id);
+        }
+        again
     }
 
     /// Stops every extension (the node is stopping).
@@ -803,13 +910,20 @@ impl Extensions {
                 ));
                 continue;
             };
+            let version = host.manifest.version();
+            let name =
+                if host.manifest.extension.name.is_empty() { id.clone() } else { host.manifest.extension.name.clone() };
+            if let Some(why) = host.held() {
+                // its settings are wrong: fixing the file starts it, a restart wouldn't
+                out.push(part(&pid, "extension", &name, Some(version), "failing", &[], Some(why)));
+                continue;
+            }
             let state = match host.state() {
                 "running" | "starting" => "ok",
                 "failed" => "failing",
                 "off" => "stopped",
                 _ => "unknown",
             };
-            let version = host.manifest.version();
             let held: Vec<String> = failed
                 .get(&id)
                 .and_then(Value::as_object)
@@ -829,8 +943,6 @@ impl Extensions {
             } else {
                 Some(held.join("; "))
             };
-            let name =
-                if host.manifest.extension.name.is_empty() { id.clone() } else { host.manifest.extension.name.clone() };
             let mut p = part(
                 &pid,
                 "extension",
@@ -1680,6 +1792,7 @@ for line in sys.stdin:
                 state_dir: dir.join("state"),
                 agent_config: dir.join("agent.toml"),
                 allow_file: dir.join("allow.toml"),
+                config_dir: dir.join("config"),
                 node: "studio".into(),
                 machine: "studio".into(),
                 base_kinds: vec![],
@@ -1762,6 +1875,7 @@ for line in sys.stdin:
                 state_dir: dir.join("state"),
                 agent_config: dir.join("agent.toml"),
                 allow_file: dir.join("allow.toml"),
+                config_dir: dir.join("config"),
                 node: "studio".into(),
                 machine: "studio".into(),
                 base_kinds: vec![],

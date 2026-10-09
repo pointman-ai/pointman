@@ -726,6 +726,8 @@ impl Node {
             .arg(&token_file)
             .args(extra)
             .env("MB_NODE_LOG", "debug")
+            // app.toml and extensions' settings (MB-383) in the scratch folder, never anyone's real ones
+            .env("XDG_CONFIG_HOME", dir.path("xdg"))
             .envs(env.iter().map(|(k, v)| (*k, *v)))
             .env_remove("MB_AGENT_CONFIG")
             .env_remove("MB_AGENT_STATE")

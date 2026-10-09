@@ -2,6 +2,10 @@
 //! app settings, which core keeps and every app follows, and `~/.config/pointman/app.toml`, the copy kept
 //! in step (appconfig.rs). Like Ghostty's: `show --defaults` lists every key with its default and what it
 //! does, `set` checks the key and value, and an unknown key is an error.
+//!
+//! `node.extensions.<id>.<key>` are this machine's: each extension's settings, in
+//! `~/.config/pointman/extensions/<id>/config.toml` (MB-383, extensions/settings.rs). They're read and
+//! written here, without core, and the node starts the extension again when its file changes.
 
 use std::process::Command;
 
@@ -12,10 +16,13 @@ use serde_json::{json, Map, Value};
 use super::api::Core;
 use crate::appconfig::{self, Key, Put, Store, SCOPE};
 use crate::config;
+use crate::extensions::manifest::Manifest;
+use crate::extensions::settings as ext;
 
 #[derive(Args)]
 #[command(after_help = "Settings are dotted keys: app.panes.terminal.on_exit. Your app settings follow you to every \
-                        device; ~/.config/pointman/app.toml is a copy you can edit.")]
+                        device; ~/.config/pointman/app.toml is a copy you can edit. node.extensions.<id>.<key> are \
+                        this machine's, in ~/.config/pointman/extensions/<id>/config.toml.")]
 pub struct ConfigArgs {
     #[command(subcommand)]
     pub cmd: Option<ConfigCmd>,
@@ -28,6 +35,8 @@ pub struct ConfigArgs {
 pub enum ConfigCmd {
     /// Every setting and its value (the default); --defaults: what each does and its default
     Show {
+        /// Only these: a key or the start of one (node.extensions.dailies)
+        key: Option<String>,
         /// Every key with what it does, the values it takes and its default
         #[arg(long)]
         defaults: bool,
@@ -41,8 +50,9 @@ pub enum ConfigCmd {
     Set { key: String, value: String },
     /// Put one back to its default
     Unset { key: String },
-    /// Open app.toml in $VISUAL or $EDITOR, and send what you change when you close it
-    Edit,
+    /// Open app.toml in $VISUAL or $EDITOR, and send what you change when you close it; or an extension's
+    /// file here (node.extensions.<id>), checked when you close it
+    Edit { key: Option<String> },
 }
 
 /// Core's settings for you: `/v1/me/config` with an app token of yours, else `/v1/node/config` with this
@@ -112,19 +122,33 @@ fn sync(me: &Me, send: bool) -> Result<(Value, Value)> {
 }
 
 pub fn run(a: ConfigArgs) -> Result<()> {
+    let cmd = a.cmd.unwrap_or(ConfigCmd::Show { key: None, defaults: false, json: false });
+    // this machine's extensions' keys: their files, not core
+    let typed = match &cmd {
+        ConfigCmd::Show { key, .. } | ConfigCmd::Edit { key } => key.as_deref(),
+        ConfigCmd::Get { key } | ConfigCmd::Set { key, .. } | ConfigCmd::Unset { key } => Some(key.as_str()),
+    };
+    if let Some((id, key)) = typed.and_then(ext::split) {
+        return local(&cmd, id, key);
+    }
     let me = connect(a.token.as_deref())?;
-    match a.cmd.unwrap_or(ConfigCmd::Show { defaults: false, json: false }) {
-        ConfigCmd::Show { defaults: true, .. } => {
+    match cmd {
+        ConfigCmd::Show { defaults: true, key, .. } => {
             let schema = me.schema().map_err(anyhow::Error::msg)?;
-            print!("{}", describe(&appconfig::keys(&schema, None)));
+            let mut all = appconfig::keys(&schema, None);
+            all.extend(installed().iter().flat_map(ext::keys));
+            print!("{}", describe(&only(all, key.as_deref())));
         }
         ConfigCmd::Show { json: true, .. } => {
             let (_, cfg) = sync(&me, false)?;
             println!("{}", serde_json::to_string_pretty(&cfg)?);
         }
-        ConfigCmd::Show { .. } => {
+        ConfigCmd::Show { key, .. } => {
             let (schema, cfg) = sync(&me, false)?;
-            print!("{}", values(&appconfig::keys(&schema, Some(SCOPE)), &cfg));
+            print!("{}", values(&only(appconfig::keys(&schema, Some(SCOPE)), key.as_deref()), &cfg));
+            if key.is_none() {
+                every_local_value();
+            }
         }
         ConfigCmd::Get { key } => {
             let (schema, cfg) = sync(&me, false)?;
@@ -134,9 +158,155 @@ pub fn run(a: ConfigArgs) -> Result<()> {
         }
         ConfigCmd::Set { key, value } => change(&me, &key, Some(&value))?,
         ConfigCmd::Unset { key } => change(&me, &key, None)?,
-        ConfigCmd::Edit => edit(&me)?,
+        ConfigCmd::Edit { key: None } => edit(&me)?,
+        ConfigCmd::Edit { key: Some(k) } => {
+            bail!("edit takes node.extensions.<id> (this machine's), or nothing for your app settings, not {k}")
+        }
     }
     Ok(())
+}
+
+/// The keys that are `key` or start with it (`app.panes`), or all of them.
+fn only(keys: Vec<Key>, key: Option<&str>) -> Vec<Key> {
+    let Some(k) = key.map(str::trim).filter(|k| !k.is_empty()) else { return keys };
+    let with_scope = if k.starts_with(SCOPE) { k.to_string() } else { format!("{SCOPE}{k}") };
+    keys.into_iter()
+        .filter(|x| [k, with_scope.as_str()].iter().any(|p| x.key == *p || x.key.starts_with(&format!("{p}."))))
+        .collect()
+}
+
+/// Every extension installed here that has settings.
+fn installed() -> Vec<Manifest> {
+    super::extensions::installed_ids()
+        .into_iter()
+        .filter_map(|id| super::extensions::installed_manifest(&id).ok())
+        .filter(|m| !ext::properties(m).is_empty())
+        .collect()
+}
+
+/// `node.extensions.<id>[.<key>]`: this machine's file for the extension, read and written here.
+fn local(cmd: &ConfigCmd, id: &str, key: Option<&str>) -> Result<()> {
+    let root = ext::default_root();
+    // `show node.extensions`: every one installed here
+    if id.is_empty() {
+        return match cmd {
+            ConfigCmd::Show { defaults: true, .. } => {
+                print!("{}", describe(&installed().iter().flat_map(ext::keys).collect::<Vec<_>>()));
+                Ok(())
+            }
+            ConfigCmd::Show { .. } => {
+                every_local_value();
+                Ok(())
+            }
+            _ => bail!("which extension: node.extensions.<id>.<key>"),
+        };
+    }
+    let m = super::extensions::installed_manifest(id)
+        .map_err(|e| anyhow!("{e:#}: node.extensions.{id}.* are the settings of an extension installed here"))?;
+    let props = ext::properties(&m);
+    // the key's schema, when one is named
+    let prop = match key {
+        Some(k) => Some(props.iter().find(|(p, _)| p == k).map(|(_, s)| s).ok_or_else(|| {
+            let all: Vec<&str> = props.iter().map(|(p, _)| p.as_str()).collect();
+            match all.as_slice() {
+                [] => anyhow!("{} has no settings", m.id()),
+                _ => anyhow!("no setting {}{id}.{k}: {id}'s are {}", ext::SCOPE, all.join(", ")),
+            }
+        })?),
+        None => None,
+    };
+    let full = |k: &str| format!("{}{id}.{k}", ext::SCOPE);
+    match (cmd, key, prop) {
+        (ConfigCmd::Show { defaults: true, .. }, _, _) => {
+            print!("{}", describe(&only(ext::keys(&m), key.map(full).as_deref())));
+        }
+        (ConfigCmd::Show { json: true, .. }, _, _) => {
+            let now = ext::values(&root, id).map_err(anyhow::Error::msg)?;
+            println!("{}", serde_json::to_string_pretty(&Value::Object(now))?);
+        }
+        (ConfigCmd::Show { .. }, Some(k), _) => {
+            let line = local_values(&m)?;
+            print!(
+                "{}",
+                line.lines()
+                    .filter(|l| l.starts_with(&format!("{} ", full(k))))
+                    .map(|l| format!(
+                        "{l}
+"
+                    ))
+                    .collect::<String>()
+            );
+        }
+        (ConfigCmd::Show { .. }, None, _) => print!("{}", local_values(&m)?),
+        (ConfigCmd::Get { .. }, Some(k), Some(s)) => {
+            let now = ext::values(&root, id).map_err(anyhow::Error::msg)?;
+            match now.get(k).or_else(|| s.get("default")) {
+                Some(v) => println!("{}", plain(v)),
+                None => bail!("{} isn't set, and has no default", full(k)),
+            }
+        }
+        (ConfigCmd::Set { value, .. }, Some(k), Some(s)) => {
+            let v = ext::coerce(s, value).map_err(|e| anyhow!("{}: {e}", full(k)))?;
+            ext::set(&root, &m, k, Some(v.clone())).map_err(anyhow::Error::msg)?;
+            println!("{} = {}", full(k), appconfig::toml_value(&v));
+        }
+        (ConfigCmd::Unset { .. }, Some(k), Some(s)) => {
+            ext::set(&root, &m, k, None).map_err(anyhow::Error::msg)?;
+            match s.get("default") {
+                Some(d) => println!("{} = {} (the default)", full(k), appconfig::toml_value(d)),
+                None => println!("{} isn't set (it has no default)", full(k)),
+            }
+        }
+        (ConfigCmd::Edit { .. }, None, _) => {
+            let file = ext::ensure(&root, &m).map_err(anyhow::Error::msg)?;
+            open_in_editor(&file)?;
+            let wrong = match ext::values(&root, id) {
+                Ok(now) => ext::check(&m, &now),
+                Err(e) => vec![e],
+            };
+            if !wrong.is_empty() {
+                bail!(
+                    "{}
+{id} won't start until that's fixed; {} is as you saved it. `pointman config edit {}{id}` \
+                     again to fix it.",
+                    wrong.join("\n"),
+                    ext::tilde(&file),
+                    ext::SCOPE
+                );
+            }
+        }
+        (ConfigCmd::Edit { .. }, Some(_), _) => {
+            bail!("edit takes the extension: pointman config edit {}{id}", ext::SCOPE)
+        }
+        _ => bail!("which setting: {}{id}.<key> (`pointman config show {}{id}` lists them)", ext::SCOPE, ext::SCOPE),
+    }
+    Ok(())
+}
+
+/// `show` for every extension here; one whose file can't be read says so and the rest go on.
+fn every_local_value() {
+    for m in installed() {
+        match local_values(&m) {
+            Ok(lines) => print!("{lines}"),
+            Err(e) => eprintln!("{}{}: {e:#}", ext::SCOPE, m.id()),
+        }
+    }
+}
+
+/// `show` for one extension here: each key and its value, those left at their default saying so.
+fn local_values(m: &Manifest) -> Result<String> {
+    let now = ext::values(&ext::default_root(), m.id()).map_err(anyhow::Error::msg)?;
+    Ok(ext::properties(m)
+        .iter()
+        .map(|(k, s)| {
+            let key = format!("{}{}.{k}", ext::SCOPE, m.id());
+            match (now.get(k), s.get("default")) {
+                (Some(v), _) => format!("{key} = {}\n", appconfig::toml_value(v)),
+                (None, Some(d)) => format!("{key} = {}  (default)\n", appconfig::toml_value(d)),
+                (None, None) => format!("{key}  (not set)\n"),
+            }
+        })
+        .collect())
 }
 
 /// `set` or `unset`: anything waiting in app.toml goes first, then this key; app.toml follows.
@@ -162,6 +332,18 @@ fn change(me: &Me, key: &str, value: Option<&str>) -> Result<()> {
 fn edit(me: &Me) -> Result<()> {
     sync(me, true)?;
     let file = appconfig::app_file();
+    open_in_editor(&file)?;
+    match sync(me, true) {
+        Ok(_) => Ok(()),
+        Err(e) => bail!(
+            "{e:#}\nNothing was sent; {} is as you saved it. `pointman config edit` again to fix it.",
+            file.display()
+        ),
+    }
+}
+
+/// `file` in $VISUAL or $EDITOR (else vi), until it's closed.
+fn open_in_editor(file: &std::path::Path) -> Result<()> {
     let editor = ["VISUAL", "EDITOR"]
         .iter()
         .find_map(|k| std::env::var(k).ok().filter(|v| !v.trim().is_empty()))
@@ -171,19 +353,13 @@ fn edit(me: &Me) -> Result<()> {
         .arg("-c")
         .arg(format!("{editor} \"$1\""))
         .arg("sh")
-        .arg(&file)
+        .arg(file)
         .status()
         .map_err(|e| anyhow!("running {editor}: {e}"))?;
     if !status.success() {
-        bail!("{editor} exited with {status}: nothing sent (your changes, if any, stay in {})", file.display());
+        bail!("{editor} exited with {status}: nothing done (your changes, if any, stay in {})", file.display());
     }
-    match sync(me, true) {
-        Ok(_) => Ok(()),
-        Err(e) => bail!(
-            "{e:#}\nNothing was sent; {} is as you saved it. `pointman config edit` again to fix it.",
-            file.display()
-        ),
-    }
+    Ok(())
 }
 
 /// `show`: each key and its value, those left at their default saying so.

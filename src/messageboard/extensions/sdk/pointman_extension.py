@@ -445,14 +445,22 @@ class Extension:
 
     def allowed(self, path: str | Path) -> Path:
         """A path a command was given, resolved, if it's inside a folder the node allows (its roots,
-        or this extension's work and state folders); otherwise PermissionError. The node decides
-        the roots: the machine's dailies and its agents' project folders."""
+        or this extension's work, state and settings folders); otherwise PermissionError. The node
+        decides the roots: the machine's dailies and its agents' project folders."""
         p = Path(path).expanduser().resolve()
-        roots = [*(self.node.get("roots") or []), self.node.get("work_dir"), self.node.get("state_dir")]
+        roots = [*(self.node.get("roots") or []), self.node.get("work_dir"), self.node.get("state_dir"),
+                 self.node.get("config_dir")]
         for r in roots:
             if r and (p == Path(r).resolve() or Path(r).resolve() in p.parents):
                 return p
         raise PermissionError(f"{path} is outside the folders this node lets extensions use")
+
+    @property
+    def config_dir(self) -> Path | None:
+        """This extension's settings folder on the machine (`~/.config/pointman/extensions/<id>`): the
+        node keeps its config.toml there, and the extension may keep its own files beside it."""
+        d = self.node.get("config_dir")
+        return Path(d) if d else None
 
     def log(self, *args) -> None:
         print(*args, file=sys.stderr, flush=True)
@@ -503,7 +511,8 @@ class Extension:
     # ------------------------------------------------------------ requests from the node
 
     def _initialize(self, p: dict) -> dict:
-        self.node = {k: p.get(k) for k in ("protocol", "node", "machine", "work_dir", "state_dir", "roots")}
+        self.node = {k: p.get(k) for k in ("protocol", "node", "machine", "work_dir", "state_dir", "config_dir",
+                                           "roots")}
         self.settings = self._with_defaults(p.get("settings") or {})
         for lane in {*self._periodic}:
             self._lane(lane)

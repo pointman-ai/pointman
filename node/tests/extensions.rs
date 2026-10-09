@@ -64,7 +64,8 @@ for line in sys.stdin:
     meth, p, i = m.get("method"), m.get("params") or {}, m.get("id")
     if meth == "initialize":
         send({"jsonrpc": "2.0", "id": i, "result": {"protocol": 1, "version": "0.2.0"}})
-        send_event("demo.status", {"ok": True, "token_in_env": "MB_TOKEN" in os.environ or "POINTMAN_TOKEN" in os.environ})
+        send_event("demo.status", {"ok": True, "token_in_env": "MB_TOKEN" in os.environ or "POINTMAN_TOKEN" in os.environ,
+                                   "settings": p.get("settings"), "config_dir": p.get("config_dir")})
     elif meth == "command.start":
         send({"jsonrpc": "2.0", "id": i, "result": {}})
         cid = p["id"]
@@ -251,6 +252,95 @@ async fn a_dying_extension_is_started_again() {
         .await
         .unwrap_or_else(|| panic!("not started again:\n{}", node.log_text()));
     tokio::time::sleep(Duration::from_millis(50)).await;
+}
+
+/// Its settings (MB-383): agent.toml's table moves to `<xdg>/pointman/extensions/demo/config.toml` at the
+/// node's first start, the file has every key, and `initialize` gives the settings and the folder. An edit
+/// starts it again with the new ones; a bad value or a table back in agent.toml keeps it stopped, and node
+/// health says which key and why.
+#[tokio::test]
+async fn its_settings_are_a_file_of_its_own() {
+    let dir = Scratch::new("extconf");
+    setup(&dir);
+    let manifest = format!(
+        "{MANIFEST}\n[settings]\ntype = \"object\"\n\
+         [settings.properties.greeting]\ntype = \"string\"\ntitle = \"Greeting\"\ndefault = \"hi\"\n\
+         [settings.properties.count]\ntype = \"integer\"\nminimum = 1\ndefault = 3\n"
+    );
+    std::fs::write(dir.path("ext/demo/0.2.0/extension.toml"), manifest).unwrap();
+    let agent = dir.path("agent.toml");
+    let before = std::fs::read_to_string(&agent).unwrap();
+    std::fs::write(&agent, format!("{before}\n[extension_settings.demo]\ngreeting = \"hello\"\n")).unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let node = start(&dir, &core);
+    let _ = core.hello(5.0).await.expect("hello");
+    frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running")
+        .await
+        .unwrap_or_else(|| panic!("not running:\n{}", node.log_text()));
+
+    // moved once: the table is in its file, out of agent.toml, and agent.toml was kept as it was
+    let file = dir.path("xdg/pointman/extensions/demo/config.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("\ngreeting = \"hello\"\n") && text.contains("\n# count = 3\n"), "{text}");
+    assert!(!std::fs::read_to_string(&agent).unwrap().contains("extension_settings"));
+    let backup = std::fs::read_dir(dir.0.clone())
+        .unwrap()
+        .filter_map(Result::ok)
+        .find(|e| e.file_name().to_string_lossy().starts_with("agent.toml.bak-extconf-"))
+        .expect("agent.toml kept");
+    assert!(std::fs::read_to_string(backup.path()).unwrap().contains("[extension_settings.demo]"));
+    assert!(dir.path("state/extensions/settings-moved.json").exists());
+
+    // what initialize gave it
+    let status = |node: &Node| {
+        let socket = node.socket.clone();
+        async move {
+            let got = socket_op(&socket, json!({"id": 1, "op": "node.extensions"})).await;
+            got["extensions"][0].clone()
+        }
+    };
+    let demo = status(&node).await;
+    assert_eq!(demo["events"]["demo.status"]["settings"], json!({"greeting": "hello"}), "{demo}");
+    assert_eq!(demo["events"]["demo.status"]["config_dir"], json!(dir.path("xdg/pointman/extensions/demo")));
+
+    // an edit starts it again with the new settings
+    std::fs::write(&file, text.replace("# count = 3", "count = 5")).unwrap();
+    let mut seen = Value::Null;
+    for _ in 0..100 {
+        seen = status(&node).await;
+        if seen["events"]["demo.status"]["settings"] == json!({"greeting": "hello", "count": 5}) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(seen["events"]["demo.status"]["settings"], json!({"count": 5, "greeting": "hello"}), "{seen}");
+    assert_eq!(seen["state"], "running");
+
+    // a value its schema refuses keeps it stopped, and node health says which and why
+    std::fs::write(&file, text.replace("# count = 3", "count = 0")).unwrap();
+    let held = frame(&mut core, 10.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "failed").await;
+    held.unwrap_or_else(|| panic!("not kept stopped:\n{}", node.log_text()));
+    let health = socket_op(&node.socket, json!({"id": 2, "op": "node.health"})).await;
+    let part = health["parts"].as_array().unwrap().iter().find(|p| p["id"] == "extension/demo").cloned().unwrap();
+    assert_eq!((part["state"].as_str(), part["needs"].clone()), (Some("failing"), json!([])), "{part}");
+    let why = part["why"].as_str().unwrap();
+    assert!(why.contains("demo/config.toml: count must be at least 1 (it's 0)"), "{why}");
+    assert!(status(&node).await["error"].as_str().unwrap().contains("count must be at least 1"));
+
+    // fixed: it runs again
+    std::fs::write(&file, text.replace("# count = 3", "count = 2")).unwrap();
+    frame(&mut core, 10.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running")
+        .await
+        .unwrap_or_else(|| panic!("not started again:\n{}", node.log_text()));
+
+    // a table back in agent.toml isn't read: it's an error until it's gone
+    let now = std::fs::read_to_string(&agent).unwrap();
+    std::fs::write(&agent, format!("{now}\n[extension_settings.demo]\ncount = 4\n")).unwrap();
+    frame(&mut core, 10.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "failed")
+        .await
+        .unwrap_or_else(|| panic!("a table in agent.toml didn't stop it:\n{}", node.log_text()));
+    let error = status(&node).await["error"].as_str().unwrap_or_default().to_string();
+    assert!(error.contains("agent.toml's [extension_settings.demo] isn't read any more"), "{error}");
 }
 
 /// The real rota (a compiled extension), when this machine has it installed: runs on the Rust node,

@@ -122,3 +122,117 @@ async fn the_node_stops_while_a_sync_waits_on_a_silent_core() {
     assert!(status.success(), "{status}");
     assert!(started.elapsed() < Duration::from_secs(5), "stopped, but took {:?}", started.elapsed());
 }
+
+/// `pointman config … node.extensions.<id>[.<key>]` (MB-383): this machine's file for an extension
+/// installed here, read and written without core. HOME and XDG_CONFIG_HOME are the scratch folder.
+#[test]
+fn extension_settings_from_the_command_line() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Scratch::new("extcli");
+    let root = dir.path("ext/demo/0.2.0");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(dir.path("home")).unwrap();
+    std::fs::write(
+        root.join("extension.toml"),
+        "[extension]\nid = \"demo\"\nname = \"Demo\"\nversion = \"0.2.0\"\n\n[run]\ncommand = [\"python\", \"demo.py\"]\n\
+         runtime = \"python3.12\"\n\n[settings]\ntype = \"object\"\n\n[settings.properties.count]\ntype = \"integer\"\n\
+         title = \"How many\"\nminimum = 1\ndefault = 3\n\n[settings.properties.mode]\ntype = \"string\"\n\
+         enum = [\"fast\", \"slow\"]\ndefault = \"fast\"\n\n[settings.properties.path]\ntype = \"string\"\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path("agent.toml"), format!("extensions_dir = \"{}\"\n", dir.path("ext").display())).unwrap();
+    let pointman = |args: &[&str], editor: Option<&str>| {
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"));
+        c.args(["config"])
+            .args(args)
+            .env_clear()
+            .env("HOME", dir.path("home"))
+            .env("XDG_CONFIG_HOME", dir.path("xdg"))
+            .env("PATH", "/usr/bin:/bin")
+            .env("POINTMAN_AGENT_CONFIG", dir.path("agent.toml"))
+            .env("POINTMAN_AGENT_STATE", dir.path("state"));
+        if let Some(e) = editor {
+            c.env("EDITOR", e);
+        }
+        let out = c.output().unwrap();
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        (out.status.code().unwrap_or(-1), text(&out.stdout), text(&out.stderr))
+    };
+    let ok = |args: &[&str]| {
+        let (code, out, err) = pointman(args, None);
+        assert_eq!(code, 0, "pointman config {args:?}: {out}{err}");
+        out
+    };
+    let file = dir.path("xdg/pointman/extensions/demo/config.toml");
+
+    assert_eq!(ok(&["get", "node.extensions.demo.count"]), "3\n", "the default, with no file");
+    assert_eq!(ok(&["set", "node.extensions.demo.count", "5"]), "node.extensions.demo.count = 5\n");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("# How many\n# (a whole number, at least 1 · default 3)\ncount = 5\n"), "{text}");
+    assert!(text.contains("# (\"fast\" | \"slow\" · default \"fast\")\n# mode = \"fast\"\n"), "{text}");
+    assert_eq!(ok(&["get", "node.extensions.demo.count"]), "5\n");
+    assert_eq!(
+        ok(&["show", "node.extensions.demo"]),
+        "node.extensions.demo.count = 5\nnode.extensions.demo.mode = \"fast\"  (default)\nnode.extensions.demo.path  (not set)\n"
+    );
+    assert_eq!(ok(&["show", "node.extensions.demo.mode"]), "node.extensions.demo.mode = \"fast\"  (default)\n");
+    assert_eq!(ok(&["show", "node.extensions"]), ok(&["show", "node.extensions.demo"]), "every one installed");
+    let every = ok(&["show", "--defaults", "node.extensions.demo"]);
+    assert!(every.contains("# How many\n# a whole number, at least 1\nnode.extensions.demo.count = 3\n"), "{every}");
+    assert!(every.contains("# fast | slow\nnode.extensions.demo.mode = \"fast\"\n"), "{every}");
+
+    // checked: a value it doesn't take, a key it hasn't got, an extension that isn't here
+    let (code, _, err) = pointman(&["set", "node.extensions.demo.count", "0"], None);
+    assert!(code != 0 && err.contains("node.extensions.demo.count: must be at least 1 (it's 0)"), "{err}");
+    let (code, _, err) = pointman(&["set", "node.extensions.demo.mode", "medium"], None);
+    assert!(code != 0 && err.contains("must be one of \"fast\", \"slow\""), "{err}");
+    let (code, _, err) = pointman(&["set", "node.extensions.demo.colour", "red"], None);
+    assert!(code != 0 && err.contains("no setting node.extensions.demo.colour: demo's are count, mode, path"), "{err}");
+    let (code, _, err) = pointman(&["get", "node.extensions.nope.x"], None);
+    assert!(code != 0 && err.contains("extension nope isn't installed"), "{err}");
+    let (code, _, err) = pointman(&["get", "node.extensions.demo.path"], None);
+    assert!(code != 0 && err.contains("isn't set, and has no default"), "{err}");
+
+    assert_eq!(ok(&["unset", "node.extensions.demo.count"]), "node.extensions.demo.count = 3 (the default)\n");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("\n# count = 3\n"));
+
+    // edit: the file in $EDITOR, checked when it's closed
+    let editor = dir.path("editor.sh");
+    std::fs::write(&editor, "#!/bin/sh\nprintf 'count = 0\\nspeed = 2\\n' > \"$1\"\n").unwrap();
+    std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (code, _, err) = pointman(&["edit", "node.extensions.demo"], Some(editor.to_str().unwrap()));
+    assert!(code != 0, "{err}");
+    assert!(
+        err.contains("count must be at least 1 (it's 0)") && err.contains("speed isn't one of demo's settings"),
+        "{err}"
+    );
+    assert!(err.contains("demo won't start until that's fixed"), "{err}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "count = 0\nspeed = 2\n", "as it was saved");
+    std::fs::write(&editor, "#!/bin/sh\nprintf 'count = 7\\n' > \"$1\"\n").unwrap();
+    let (code, out, err) = pointman(&["edit", "node.extensions.demo"], Some(editor.to_str().unwrap()));
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(ok(&["get", "node.extensions.demo.count"]), "7\n");
+
+    // `show --defaults`: core's keys, then those of the extensions installed here
+    let core = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", core.local_addr().unwrap());
+    std::thread::spawn(move || {
+        use std::io::{BufRead, Write};
+        for tcp in core.incoming().flatten() {
+            let mut r = std::io::BufReader::new(tcp);
+            let mut line = String::new();
+            while r.read_line(&mut line).is_ok_and(|n| n > 2) {
+                line.clear();
+            }
+            let body = r#"{"keys": [{"key": "app.panes.agents", "type": "bool", "default": true, "doc": "Whether agents may arrange your panes."}]}"#;
+            let reply = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            let _ = r.get_mut().write_all(reply.as_bytes());
+        }
+    });
+    let agent = std::fs::read_to_string(dir.path("agent.toml")).unwrap();
+    std::fs::write(dir.path("agent.toml"), format!("server = \"{url}\"\ntoken = \"t\"\n{agent}")).unwrap();
+    let every = ok(&["show", "--defaults"]);
+    let (app, demo) =
+        (every.find("app.panes.agents = true").unwrap(), every.find("node.extensions.demo.count = 3").unwrap());
+    assert!(app < demo, "{every}");
+}

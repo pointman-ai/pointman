@@ -29,13 +29,18 @@ use crate::stream::Stream;
 /// Every app key starts with this; the file leaves it off.
 pub const SCOPE: &str = "app.";
 
-/// `$XDG_CONFIG_HOME/pointman/app.toml`, else `~/.config/pointman/app.toml`.
-pub fn app_file() -> PathBuf {
+/// `$XDG_CONFIG_HOME/pointman`, else `~/.config/pointman`: app.toml, and each extension's folder (MB-383).
+pub fn config_home() -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| config::home().join(".config"));
-    base.join("pointman/app.toml")
+    base.join("pointman")
+}
+
+/// `$XDG_CONFIG_HOME/pointman/app.toml`, else `~/.config/pointman/app.toml`.
+pub fn app_file() -> PathBuf {
+    config_home().join("app.toml")
 }
 
 /// What was last written to `file`, kept with the node's state: the merge's base.
@@ -86,6 +91,7 @@ pub fn find<'a>(keys: &'a [Key], typed: &str) -> Result<&'a Key, String> {
         return Ok(k);
     }
     if typed.starts_with("node.") {
+        // node.extensions.<id>.* are this machine's files (cli/settings.rs routes them before this)
         return Err(format!("{typed} is a node setting: those go in each machine's node.toml (MB-368), not here yet"));
     }
     let last = typed.rsplit('.').next().unwrap_or(typed);
@@ -181,23 +187,28 @@ pub fn render(keys: &[Key], config: &Value) -> String {
             out.push_str(&format!("[{table}]\n"));
         }
         for k in ks {
-            for line in k.doc.lines().filter(|l| !l.trim().is_empty()) {
-                out.push_str(&format!("# {}\n", line.trim()));
-            }
             let mut about = format!("default {}", toml_value(&k.default));
             if !k.values.is_empty() {
                 about = format!("{} · {about}", k.values.join(" | "));
             }
-            out.push_str(&format!("# ({about})\n"));
-            let leaf = place(&k.key).1;
-            if set.contains(&k.key.as_str()) {
-                out.push_str(&format!("{leaf} = {}\n", toml_value(&config["values"][&k.key])));
-            } else {
-                out.push_str(&format!("# {leaf} = {}\n", toml_value(&k.default)));
-            }
+            let value = set.contains(&k.key.as_str()).then(|| &config["values"][&k.key]);
+            render_key(&mut out, &k.doc, &about, place(&k.key).1, value, &k.default);
         }
     }
     out
+}
+
+/// One key in a settings file (app.toml, an extension's config.toml): its doc, `# (about)`, then the
+/// line itself, as `value` when it's set, else commented out with `shown` (its default).
+pub fn render_key(out: &mut String, doc: &str, about: &str, leaf: &str, value: Option<&Value>, shown: &Value) {
+    for line in doc.lines().filter(|l| !l.trim().is_empty()) {
+        out.push_str(&format!("# {}\n", line.trim()));
+    }
+    out.push_str(&format!("# ({about})\n"));
+    match value {
+        Some(v) => out.push_str(&format!("{leaf} = {}\n", toml_value(v))),
+        None => out.push_str(&format!("# {leaf} = {}\n", toml_value(shown))),
+    }
 }
 
 /// The keys a file sets (dotted, with `app.`), and their values. A value that is itself a table is taken

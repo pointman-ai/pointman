@@ -1060,8 +1060,34 @@ fn added(here: &Here, got: &Manifest, dest: &Path) -> Result<String> {
     if base.join("extension.toml").exists() {
         lines.push(format!("a development copy at {} is used instead", base.display()));
     }
+    if got.runs_here() && !crate::extensions::settings::properties(got).is_empty() {
+        // every key in it, commented out at its default (MB-383)
+        let root = crate::extensions::settings::default_root();
+        let file = crate::extensions::settings::ensure(&root, got).map_err(anyhow::Error::msg)?;
+        lines.push(format!("its settings: {}", crate::extensions::settings::tilde(&file)));
+    }
     lines.push(when_it_runs(got, false).into());
     Ok(lines.join("\n"))
+}
+
+/// The manifest this machine's node runs `id` from (a development copy, else the newest version it may
+/// run): `pointman config`'s node.extensions.<id> keys (MB-383).
+pub(crate) fn installed_manifest(id: &str) -> Result<Manifest> {
+    let (dir, state) = (config::extensions_dir(None), crate::extensions::default_state_dir());
+    if !crate::behaviors::valid_id(id) {
+        bail!("{id:?} isn't an extension's id");
+    }
+    Manifest::load(&find(&dir, id, &outside(&dir, &state, id))?)
+}
+
+/// The extensions installed on this machine that run here, by id.
+pub(crate) fn installed_ids() -> Vec<String> {
+    let mut ids: Vec<String> = std::fs::read_dir(config::extensions_dir(None))
+        .map(|d| d.filter_map(Result::ok).filter_map(|e| e.file_name().into_string().ok()).collect())
+        .unwrap_or_default();
+    ids.retain(|id| installed_manifest(id).is_ok_and(|m| m.runs_here()));
+    ids.sort();
+    ids
 }
 
 /// When what was just installed takes effect, by its kind (as the apps' install says it). The node starts

@@ -5,8 +5,9 @@ James, thread 4841 ([5609], [5610], picked [5626]); epic MB-364.
 One hierarchy of dotted keys, in a file per scope under `~/.config/pointman/`:
 
 ```
-node.toml      each machine's: node.extensions.<id>.…, node.terminal.default, the allowlist (MB-368)
-app.toml       yours: app.panes.terminal.on_exit, app.panes.agents, app.panes.blocked, … (kept in core, MB-365)
+node.toml                     each machine's: node.terminal.default, the allowlist (MB-368)
+extensions/<id>/config.toml   each machine's, one per extension: node.extensions.<id>.… (MB-383)
+app.toml                      yours: app.panes.terminal.on_exit, app.panes.agents, app.panes.blocked, … (kept in core, MB-365)
 ```
 
 Like Ghostty's, every key is documented with its default (`pointman config show --defaults`), set one with
@@ -65,6 +66,41 @@ James, thread 5827 ([6198]). Each extension's settings are a file of their own, 
 - **agent.toml's `[extension_settings.<id>]` moves once.** On the node's first start after the change, each
   table goes to its extension's config.toml and leaves agent.toml (backup `agent.toml.bak-extconf-<date>`).
   A table found there afterwards is an error, not read.
+
+How it's built (MB-383, [`node/src/extensions/settings.rs`](../../node/src/extensions/settings.rs)):
+
+- **The file** looks like app.toml: a few lines on what it is, then each key with its title and description,
+  `# (what it takes · default …)`, and the line itself, commented out unless it's set. Keys are sorted.
+  A line `# extension <id> <version>` says which version it was written for: a new version writes it again
+  (its new keys added, what was set kept), so every key stays in it. A value the manifest has no key for
+  stays too, under a line saying the extension won't start until it's gone.
+- **Written** by `pointman add`, and by the node when it first starts the extension here (or when the file
+  was deleted: that's every key back to its default).
+- **Checked** for each key's `type`, `enum`, `const`, `minimum`/`maximum` (and the exclusive ones),
+  `minLength`/`maxLength`/`pattern`, `minItems`/`maxItems`, a list's `items`, and a table's own
+  properties. An extension kept stopped reports `failed` with the reason (the apps show it under the
+  machine), and its node health part is failing with nothing to fix from there: fixing the file starts it.
+- **Started again** when its config.toml changes, or a table for it comes back to agent.toml, within 2 s.
+  One with a job going waits for the job to finish; the old process has stopped before the new one starts.
+- **The move** runs when the node starts its extensions, once: `settings-moved.json` in the node's
+  extensions state says it's done. A table's values go over what that extension's file already set; an
+  extension not installed yet gets a file of just its values, written whole when it first starts. A table
+  that isn't one, or a config.toml that isn't TOML, stops the move with nothing changed (the node's log says
+  why), and the extension stays stopped until it's sorted out.
+- **The command line**, with no core:
+
+  | Command | What it does |
+  |---|---|
+  | `pointman config show node.extensions.<id>` | each key and its value, `(default)` or `(not set)` for the rest; `node.extensions` for every extension installed here |
+  | `pointman config get node.extensions.<id>.<key>` | its value, or its default |
+  | `pointman config set node.extensions.<id>.<key> <value>` | checked against the schema (`30`, `true`, `["a", "b"]`), then the file written again with every key |
+  | `pointman config unset node.extensions.<id>.<key>` | back to its default |
+  | `pointman config edit node.extensions.<id>` | the file in `$VISUAL`/`$EDITOR`, checked when it's closed |
+
+  `pointman config show` lists them after your app settings, and `show --defaults` lists every installed
+  extension's keys after core's. The rest of `node.*` waits for node.toml (MB-368).
+- **The extension** gets `config_dir` in `initialize` (the Python SDK's `ext.config_dir`), and may keep
+  files of its own there.
 
 ## Settings docs come from the code
 

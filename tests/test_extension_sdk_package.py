@@ -63,6 +63,10 @@ def render(job):
 def later(job):
     raise Retry("Demo isn't open")
 
+@ext.method("demo.where")
+def where(params):
+    return {"config_dir": str(ext.config_dir), "own_file": str(ext.allowed(ext.config_dir / "own.json"))}
+
 @ext.method("demo.ask")
 def ask(params):
     if params.get("what") == "list":
@@ -92,6 +96,15 @@ def test_a_command_runs_and_reports_as_on_a_node(demo, tmp_path):
     assert done.checkpoints == [{"at": 5}]
     assert [(Path(o["path"]).name, o["kind"], o["role"]) for o in done.outputs] == [("out.txt", "text", "main")]
     assert node.events == {"demo.status": {"rendered": True}}
+
+
+def test_it_has_a_settings_folder_of_its_own(demo, tmp_path):
+    # initialize's config_dir (MB-383): where the node keeps its config.toml, and files of its own may go
+    with StandInNode(demo, state_dir=tmp_path / "state", config_dir=tmp_path / "cfg" / "demo") as node:
+        got = node.call("demo.where", {})
+    assert got == {"config_dir": str(tmp_path / "cfg" / "demo"), "own_file": str((tmp_path / "cfg" / "demo" / "own.json").resolve())}
+    with StandInNode(demo, state_dir=tmp_path / "state") as node:
+        assert node.call("demo.where", {})["config_dir"] == str(tmp_path / "state" / "config" / "demo")
 
 
 def test_a_failure_says_whether_to_try_again(demo):
