@@ -359,7 +359,8 @@ pub fn keep(logs: &Path, run_id: i64, argv: &[String]) -> i32 {
             for line in std::io::BufReader::new(input).lines() {
                 let Ok(line) = line else { break };
                 let mut s = stdin.lock().unwrap();
-                if line == END_INPUT {
+                // also after half a line a writer was cut off in (the node stopping mid-write)
+                if line == END_INPUT || line.ends_with(END_INPUT) {
                     s.take();
                 } else if let Some(s) = s.as_mut() {
                     let _ = s.write_all(format!("{line}\n").as_bytes());
@@ -437,14 +438,14 @@ enum Said {
 
 /// One line into a run's input pipe, written whole. Its keeper may not be reading yet (a part just started),
 /// or the pipe may be full: waits up to `wait` for the first byte to go in, then for the rest as the keeper
-/// reads, up to `wait` for each byte that goes in. NotIn only when none went in, so a line refused never went
-/// in; Lost when its keeper stopped reading partway. `still` says whether it's still wanted (the end of a
-/// part's turn isn't, once that part has ended).
+/// reads, however long (half a line given up on would run into the next one). NotIn only when none went
+/// in, so a line refused never went in; Lost when its keeper went partway. `still` says whether it's still
+/// wanted (the end of a part's turn isn't, once that part has ended).
 fn say_whole(fifo: &Path, line: &str, wait: std::time::Duration, still: impl Fn() -> bool) -> Said {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     use std::os::unix::io::AsRawFd;
-    let mut until = std::time::Instant::now() + wait;
+    let until = std::time::Instant::now() + wait;
     let mut f = loop {
         if !still() {
             return Said::NotIn;
@@ -459,17 +460,11 @@ fn say_whole(fifo: &Path, line: &str, wait: std::time::Duration, still: impl Fn(
     let mut done = 0;
     while done < bytes.len() {
         match f.write(&bytes[done..]) {
-            Ok(n) => {
-                done += n;
-                until = std::time::Instant::now() + wait; // going in: as long again for the next of it
-            }
+            Ok(n) => done += n,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 if done == 0 && (std::time::Instant::now() >= until || !still()) {
                     return Said::NotIn;
-                }
-                if std::time::Instant::now() >= until {
-                    return Said::Lost; // its keeper stopped reading partway
                 }
                 let mut ready = libc::pollfd { fd: f.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
                 unsafe { libc::poll(&mut ready, 1, 100) };
@@ -507,6 +502,8 @@ pub struct Runs {
     ended: Mutex<std::collections::VecDeque<(i64, std::time::Instant)>>,
     /// Each session's running cost when its last run here ended (`session-costs.json` in the logs).
     costs: Mutex<Option<HashMap<String, f64>>>,
+    /// When each agent's run was last stopped.
+    stops: Mutex<HashMap<String, std::time::Instant>>,
 }
 
 pub struct Start<'a> {
@@ -533,6 +530,7 @@ impl Runs {
             hooks: Mutex::default(),
             ended: Mutex::default(),
             costs: Mutex::default(),
+            stops: Mutex::default(),
         })
     }
 
@@ -560,17 +558,10 @@ impl Runs {
         self.live.lock().unwrap().iter().find(|(_, l)| l.handle == handle).map(|(id, _)| *id)
     }
 
-    /// Waits up to `wait` for the agent's run to end (one that's finished its turn ends soon after its input
-    /// closes). Whether it has.
-    pub async fn ended(&self, handle: &str, wait: std::time::Duration) -> bool {
-        let until = tokio::time::Instant::now() + wait;
-        while self.has(handle).is_some() {
-            if tokio::time::Instant::now() >= until {
-                return false;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-        true
+    /// Whether the agent's run was stopped since `since` (a wake waiting for that run's end doesn't start
+    /// another).
+    pub fn stopped_since(&self, handle: &str, since: std::time::Instant) -> bool {
+        self.stops.lock().unwrap().get(handle).is_some_and(|at| *at >= since)
     }
 
     /// Picks up the runs a previous node started and didn't see end (their keepers kept them going); one
@@ -755,11 +746,18 @@ impl Runs {
                 break (status, summary, error, total);
             };
             let (status, summary, error, total) = ending;
-            {
-                me.live.lock().unwrap().remove(&run_id);
-                me.ended_now(run_id);
-            }
+            // its cost kept by session and the hooks told how it ended, before it's gone from the runs going
+            // on: a wake waiting for its end starts from its session's total as it left it, on the account the
+            // hooks pick knowing this one's limits
             let cost = me.run_cost(session.as_deref(), total, meta.cost_before);
+            let hooks = me.hooks.lock().unwrap().clone();
+            if let Some(h) = hooks {
+                h.ended(json!({"run": run_id, "handle": meta.handle, "client": "claude", "account": meta.account,
+                               "status": status, "error": error, "limits": last_limits(&p("json"))}))
+                    .await;
+            }
+            me.ended_now(run_id);
+            me.live.lock().unwrap().remove(&run_id);
             match &error {
                 Some(e) => info!("run {run_id} {status}: {e}"),
                 None => info!("run {run_id} {status}"),
@@ -767,12 +765,6 @@ impl Runs {
             let body = json!({"status": status, "summary": summary, "error": error, "cost_usd": cost});
             let reported =
                 jobs::patch(&me.stream, &format!("/v1/node/runs/{run_id}"), &body, &format!("run {run_id}")).await;
-            let hooks = me.hooks.lock().unwrap().clone();
-            if let Some(h) = hooks {
-                h.ended(json!({"run": run_id, "handle": meta.handle, "client": "claude", "account": meta.account,
-                               "status": status, "error": error, "limits": last_limits(&p("json"))}))
-                    .await;
-            }
             if reported {
                 // kept otherwise: the node started next reports it again
                 for ext in ["meta.json", "in", "prompt", "exit", "stopped", "stuck"] {
@@ -960,15 +952,13 @@ impl Runs {
 
     /// A run's next part's keeper: its pid kept, and its process group ended at once if the run was stopped
     /// while it started (a stop meanwhile ended the part before's, which had gone).
-    fn new_keeper(&self, run_id: i64, pid: Option<u32>) -> bool {
+    fn new_keeper(&self, run_id: i64, pid: Option<u32>) {
         let mut live = self.live.lock().unwrap();
-        let Some(l) = live.get_mut(&run_id) else { return false };
+        let Some(l) = live.get_mut(&run_id) else { return };
         l.pid = pid;
-        let stopped = l.stopped.load(std::sync::atomic::Ordering::Relaxed);
-        if let (true, Some(pid)) = (stopped, pid) {
+        if let (true, Some(pid)) = (l.stopped.load(std::sync::atomic::Ordering::Relaxed), pid) {
             end_group(pid);
         }
-        stopped
     }
 
     fn ended_now(&self, run_id: i64) {
@@ -1034,6 +1024,11 @@ impl Runs {
         open: Arc<std::sync::atomic::AtomicBool>,
         input: Input,
     ) -> Result<i64, String> {
+        // refused at once when its turn is over, not after whatever is being written (its turn's end, which
+        // can wait on a keeper that's slow to read)
+        if !open.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(format!("run {run_id} has finished its turn"));
+        }
         let (fifo, line) = (file(&self.logs, run_id, "in"), user_line(text).trim_end().to_string());
         let said = tokio::task::spawn_blocking(move || {
             let _one = input.writing.lock().unwrap();
@@ -1066,6 +1061,7 @@ impl Runs {
 
     /// Ends the agent's run, if one is going: it's cancelled.
     pub fn stop(&self, handle: &str) -> Option<i64> {
+        self.stops.lock().unwrap().insert(handle.to_string(), std::time::Instant::now());
         let live = self.live.lock().unwrap();
         let (id, l) = live.iter().find(|(_, l)| l.handle == handle)?;
         l.stopped.store(true, std::sync::atomic::Ordering::Relaxed);

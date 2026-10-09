@@ -997,6 +997,49 @@ async fn a_long_post_reaches_a_run_whole() {
     assert_eq!(second["message"]["content"].as_str().map(str::len), Some(200_000));
 }
 
+/// A wake waiting for the agent's run to end doesn't start another if that run is stopped meanwhile: a
+/// stop means no more of it. And one wake sent twice starts one run.
+#[tokio::test]
+async fn a_stop_while_a_wake_waits_stands_and_a_wake_sent_twice_starts_once() {
+    let dir = Scratch::new("waitstop");
+    let (mut core, node, ctl, folder) = run_node(&dir, LINGERS).await;
+    ctl.send(Ctl::Send(
+        json!({"t": "command", "id": 91, "kind": "agent.wake", "params": wake_of(41, &folder, "One.")}),
+    ))
+    .unwrap();
+    core.call(10.0, |f| f["path"] == "/v1/node/runs/41" && body_of(f)["activity"].is_string())
+        .await
+        .unwrap_or_else(|| panic!("run 41 isn't working:\n{}", node.log_text()));
+    tokio::time::sleep(Duration::from_millis(300)).await; // its turn's over; it lingers 2 s
+    ctl.send(Ctl::Send(
+        json!({"t": "command", "id": 92, "kind": "agent.wake", "params": wake_of(42, &folder, "Two.")}),
+    ))
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 93, "kind": "agent.stop", "params": {"handle": "scene"}})))
+        .unwrap();
+    let report = core.call(25.0, |f| f["path"] == "/v1/node/requests/92").await.expect("the second wake's report");
+    assert_eq!(report["body"]["status"], "failed", "it didn't start: {report}\n{}", node.log_text());
+    let input = std::fs::read_to_string(dir.path("bin/input")).unwrap();
+    assert!(!input.contains("Two."), "{input}");
+
+    let dir = Scratch::new("waketwice");
+    let (mut core, node, ctl, folder) = run_node(&dir, LINGERS).await;
+    let wake = json!({"t": "command", "id": 95, "kind": "agent.wake", "params": wake_of(45, &folder, "Once.")});
+    ctl.send(Ctl::Send(wake.clone())).unwrap();
+    ctl.send(Ctl::Send(
+        json!({"t": "command", "id": 96, "kind": "agent.wake", "params": wake_of(45, &folder, "Once.")}),
+    ))
+    .unwrap();
+    let second = core.call(10.0, |f| f["path"] == "/v1/node/requests/96").await.expect("the second's report");
+    assert_eq!(second["body"]["status"], "done", "{second}\n{}", node.log_text());
+    assert!(second["body"]["result"]["into_run"].is_null(), "not into its own run: {second}");
+    let end = core.call(15.0, |f| f["path"] == "/v1/node/runs/45" && body_of(f)["status"].is_string()).await;
+    assert_eq!(end.expect("run 45's end")["body"]["status"], "done");
+    let input = std::fs::read_to_string(dir.path("bin/input")).unwrap();
+    assert_eq!(input.lines().count(), 1, "one run, one prompt: {input}");
+}
+
 /// A stand-in extension preparing runs slowly (1.5 s each, as rota and github can while they fetch their
 /// vault items from core): it notes when it started and finished each, and gives the run `KEY`.
 const SLOW_PREPARE_SCRIPT: &str = r#"

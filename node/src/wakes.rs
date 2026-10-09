@@ -1148,6 +1148,8 @@ pub struct Waker {
     following: std::sync::atomic::AtomicBool,
     /// Runs being started: core sends their posts as prompts before the node has them going.
     starting: Arc<Mutex<HashMap<i64, usize>>>,
+    /// Held by a wake through to its run's start, by handle.
+    waking: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 /// The MCP servers running in this node's extensions (extensions/mcp.rs: Spacesheep), by name, and the
@@ -1180,6 +1182,7 @@ impl Waker {
             served: Mutex::default(),
             missing_behaviors: Arc::default(),
             starting: Arc::default(),
+            waking: Mutex::default(),
             launched: Mutex::default(),
             moving: Mutex::default(),
             following: std::sync::atomic::AtomicBool::new(false),
@@ -1288,22 +1291,40 @@ impl Waker {
         let wake = parse_wake(params)?;
         // while it starts, a prompt core sends for it (its posts came meanwhile) is refused without failing it
         let _starting = Starting::new(&self.starting, wake.run_id);
+        // one wake at a time per agent, through to its run's start: two waiting on one run's end would both
+        // start, on one session
+        let lock = self.wake_lock(&wake.handle);
+        let _one = lock.lock().await;
         // one run at a time per agent: a second would take the same session. A wake for an agent whose run
         // is still going (core sends one when it takes that run for over) is that run's: while its turn is
         // open the posts go into it, and the wake's own run is done; one that's finished its turn is waited
-        // for as it ends, then the wake starts. Refused, the posts went nowhere (thread 6216 [6333]:
-        // @patchbay's run 1964 refused every wake for two hours)
+        // for as it ends, then the wake starts, unless the agent was stopped meanwhile. Refused, the posts
+        // went nowhere (thread 6216 [6333]: @patchbay's run 1964 refused every wake for two hours)
         if let Some(run) = self.runs.has(&wake.handle) {
-            if let Ok(into) = self.runs.prompt(&wake.handle, &wake.prompt).await {
-                info!("agent.wake: @{}: into run {into}, which was going", wake.handle);
-                self.finish_run(wake.run_id, "done", None);
-                return Ok((
-                    format!("gave @{}'s run {into} the posts", wake.handle),
-                    json!({"state": "working", "into_run": into}),
-                ));
+            if run == wake.run_id {
+                // the same wake again (core sent it twice): its run is going
+                return Ok((format!("@{}'s run {run} is going", wake.handle), json!({"state": "working"})));
             }
-            if !self.runs.ended(&wake.handle, RUN_ENDING_WAIT).await {
-                return Err(format!("@{} has run {run} going: posts go into it with agent.prompt", wake.handle));
+            let until = tokio::time::Instant::now() + RUN_ENDING_WAIT;
+            loop {
+                if let Ok(into) = self.runs.prompt(&wake.handle, &wake.prompt).await {
+                    info!("agent.wake: @{}: into run {into}, which was going", wake.handle);
+                    self.finish_run(wake.run_id, "done", None);
+                    return Ok((
+                        format!("gave @{}'s run {into} the posts", wake.handle),
+                        json!({"state": "working", "into_run": into}),
+                    ));
+                }
+                if self.runs.has(&wake.handle).is_none() {
+                    break;
+                }
+                if tokio::time::Instant::now() >= until {
+                    return Err(format!("@{} has run {run} going: posts go into it with agent.prompt", wake.handle));
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            if self.runs.stopped_since(&wake.handle, begun) {
+                return Err(format!("@{}'s run {run} was stopped while this wake waited for it", wake.handle));
             }
         }
         // everything that reads the agent's folder, its files and the CLI's, off the runtime's threads: on
@@ -1596,6 +1617,10 @@ impl Waker {
     }
 
     // ------------------------------------------------------------ resident sessions follow the account
+
+    fn wake_lock(&self, handle: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.waking.lock().unwrap().entry(handle.to_string()).or_default().clone()
+    }
 
     fn move_lock(&self, handle: &str) -> Arc<tokio::sync::Mutex<()>> {
         self.moving.lock().unwrap().entry(handle.to_string()).or_default().clone()
