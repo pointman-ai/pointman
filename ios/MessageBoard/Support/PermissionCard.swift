@@ -106,6 +106,11 @@ struct PermissionCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("permission-card")
         .task(id: p.state) { if p.isAdding { await follow() } }
+        // by keyboard: the thread's selected post, A approves, N says not now (FolderCard's keys)
+        .onReceive(NotificationCenter.default.publisher(for: .permissionCardKey)) { note in
+            guard let key = note.object as? FolderCardKey, key.message == message.id, canDecide, !sending else { return }
+            Task { if key.allow { await approve() } else { await decline() } }
+        }
     }
 
     private var tone: Color { p.isOpen || p.isAdding ? Tone.warm : p.isAdded ? Tone.done : Color.primary }

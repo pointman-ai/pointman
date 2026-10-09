@@ -42,6 +42,7 @@ enum V1Models {
         if p.blocksVersion == PostBlock.version, let raw = p.blocks { m.blocks = raw.compactMap { json($0).flatMap(PostBlock.init) } }
         m.question = p.question.map(question)
         m.permission = p.permission.map(permission)
+        m.folder = p.folder.map(folder)
         if first { m.title = title }
         return m
     }
@@ -57,6 +58,13 @@ enum V1Models {
     static func permission(_ p: BoardV1.Permission) -> PermissionRequest {
         PermissionRequest(id: p.id, rule: p.rule, list: p.list, machine: p.machine, file: p.file, why: p.why,
                           askedBy: p.askedBy, state: p.state, decidedBy: p.decidedBy, device: p.device, result: p.result)
+    }
+
+    /// A spawn into a folder its node doesn't allow yet, on its post (James, 1018 [6064]).
+    static func folder(_ f: Components.Schemas.SpawnFolder) -> SpawnFolderCard {
+        SpawnFolderCard(id: f.id, machine: f.machine, folder: f.folder, agent: f.agent, askedBy: f.askedBy, state: f.state,
+                        deadline: BoardV1.seconds(f.deadline), instead: f.instead, decidedBy: f.decidedBy, device: f.device,
+                        result: f.result)
     }
 
     /// An agent's request for a secret on its post (core sends it as a plain object).

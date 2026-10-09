@@ -633,6 +633,12 @@ struct ThreadView: View {
         case "e":
             if m.author?.id == model.me?.id && !m.deleted && !m.isDailies { editing = m }
             else { model.notice = "You can only edit your own posts" }
+        case "a" where m.folder?.isOpen == true || m.permission?.isOpen == true,
+             "n" where m.folder?.isOpen == true || m.permission?.isOpen == true:
+            // a card's answer by keyboard (James, 5179 [5994]): A allows or approves, N says not now
+            let allow = press.characters.lowercased() == "a"
+            if m.folder?.isOpen == true { NotificationCenter.default.post(name: .folderCardKey, object: FolderCardKey(message: m.id, allow: allow)) }
+            if m.permission?.isOpen == true { NotificationCenter.default.post(name: .permissionCardKey, object: FolderCardKey(message: m.id, allow: allow)) }
         case "l":
             Pasteboard.copy(PostActions.link(m))
             model.notice = "Copied the post's link"

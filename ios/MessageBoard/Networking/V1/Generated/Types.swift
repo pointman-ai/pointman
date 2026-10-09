@@ -474,6 +474,30 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/folders`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/get(browse)`.
     func browse(_ input: Operations.Browse.Input) async throws -> Operations.Browse.Output
+    /// Get Folder
+    ///
+    /// A spawn's folder card as it is now (the same as its post's `folder`).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/folders/{fold}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/{fold}/get(getFolder)`.
+    func getFolder(_ input: Operations.GetFolder.Input) async throws -> Operations.GetFolder.Output
+    /// Allow Folder
+    ///
+    /// Allow it, signed by your device: its machine's node is sent `folder.allow` with the signature, checks it
+    /// against the devices pinned there, makes the folder and adds it, and the agent starts there. Owners only,
+    /// through a device's app; audited. 409 once it isn't open, or while the node isn't on the stream taking it.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/folders/{fold}/allow`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/{fold}/allow/post(allowFolder)`.
+    func allowFolder(_ input: Operations.AllowFolder.Input) async throws -> Operations.AllowFolder.Output
+    /// Decline Folder
+    ///
+    /// Not now: the agent starts in ~/agents/<name> on that machine instead. Owners only, unsigned; audited.
+    /// 409 once it isn't open.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/folders/{fold}/decline`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/{fold}/decline/post(declineFolder)`.
+    func declineFolder(_ input: Operations.DeclineFolder.Input) async throws -> Operations.DeclineFolder.Output
     /// Offer App
     ///
     /// Ask for the board's GitHub App to be made: core DMs the owner a one-time link (whoever makes
@@ -998,6 +1022,22 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/posts/{post}/settle`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/settle/post(settleDecision)`.
     func settleDecision(_ input: Operations.SettleDecision.Input) async throws -> Operations.SettleDecision.Output
+    /// List Projects
+    ///
+    /// Every project here, with where its board comes from: core's own (`native`), or an extension's pane
+    /// (`{extension, open, target}`). The Project pane offers these.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/projects`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/get(listProjects)`.
+    func listProjects(_ input: Operations.ListProjects.Input) async throws -> Operations.ListProjects.Output
+    /// Connect Project
+    ///
+    /// A new project for the Project pane: a native one (its key and name), or one an extension serves (the
+    /// `{extension, open, target}` its board pane's `targets` command offered). Owners and admins.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/projects`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/post(connectProject)`.
+    func connectProject(_ input: Operations.ConnectProject.Input) async throws -> Operations.ConnectProject.Output
     /// Get Workspace File
     ///
     /// The workspace file (TOML): teams and their sprint cadences, initiatives, and kinds.
@@ -1013,6 +1053,13 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `PUT /workspaces/{ws}/projects.toml`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/projects.toml/put(putWorkspaceFile)`.
     func putWorkspaceFile(_ input: Operations.PutWorkspaceFile.Input) async throws -> Operations.PutWorkspaceFile.Output
+    /// Disconnect Project
+    ///
+    /// Take a project an extension serves off the panes (its items stay in the tracker). Owners and admins.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/projects/{key}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/delete(disconnectProject)`.
+    func disconnectProject(_ input: Operations.DisconnectProject.Input) async throws -> Operations.DisconnectProject.Output
     /// Get Project File
     ///
     /// The project's file (TOML) as it is now, keeping the comments and order of the last one applied.
@@ -1026,7 +1073,8 @@ internal protocol APIProtocol: Sendable {
     /// Apply a project file (making the project, if its key is new), in one transaction. With If-Match
     /// (the revision you read), what you changed is merged with what changed on the board since, and an
     /// item you took out is dropped; without it, the file wins and nothing is dropped. Answers with the
-    /// file as applied: new items' refs and states filled in, your comments kept.
+    /// file as applied: new items' refs and states filled in, your comments kept. With `dry_run`, the file is
+    /// checked the same way and nothing is saved (`pointman projects check`, MB-379).
     ///
     /// - Remark: HTTP `PUT /workspaces/{ws}/projects/{key}/toml`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/toml/put(putProjectFile)`.
@@ -2234,6 +2282,56 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Get Folder
+    ///
+    /// A spawn's folder card as it is now (the same as its post's `folder`).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/folders/{fold}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/{fold}/get(getFolder)`.
+    internal func getFolder(
+        path: Operations.GetFolder.Input.Path,
+        headers: Operations.GetFolder.Input.Headers = .init()
+    ) async throws -> Operations.GetFolder.Output {
+        try await getFolder(Operations.GetFolder.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Allow Folder
+    ///
+    /// Allow it, signed by your device: its machine's node is sent `folder.allow` with the signature, checks it
+    /// against the devices pinned there, makes the folder and adds it, and the agent starts there. Owners only,
+    /// through a device's app; audited. 409 once it isn't open, or while the node isn't on the stream taking it.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/folders/{fold}/allow`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/{fold}/allow/post(allowFolder)`.
+    internal func allowFolder(
+        path: Operations.AllowFolder.Input.Path,
+        headers: Operations.AllowFolder.Input.Headers = .init(),
+        body: Operations.AllowFolder.Input.Body
+    ) async throws -> Operations.AllowFolder.Output {
+        try await allowFolder(Operations.AllowFolder.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Decline Folder
+    ///
+    /// Not now: the agent starts in ~/agents/<name> on that machine instead. Owners only, unsigned; audited.
+    /// 409 once it isn't open.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/folders/{fold}/decline`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/{fold}/decline/post(declineFolder)`.
+    internal func declineFolder(
+        path: Operations.DeclineFolder.Input.Path,
+        headers: Operations.DeclineFolder.Input.Headers = .init()
+    ) async throws -> Operations.DeclineFolder.Output {
+        try await declineFolder(Operations.DeclineFolder.Input(
+            path: path,
+            headers: headers
+        ))
+    }
     /// Offer App
     ///
     /// Ask for the board's GitHub App to be made: core DMs the owner a one-time link (whoever makes
@@ -3372,6 +3470,40 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// List Projects
+    ///
+    /// Every project here, with where its board comes from: core's own (`native`), or an extension's pane
+    /// (`{extension, open, target}`). The Project pane offers these.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/projects`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/get(listProjects)`.
+    internal func listProjects(
+        path: Operations.ListProjects.Input.Path,
+        headers: Operations.ListProjects.Input.Headers = .init()
+    ) async throws -> Operations.ListProjects.Output {
+        try await listProjects(Operations.ListProjects.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Connect Project
+    ///
+    /// A new project for the Project pane: a native one (its key and name), or one an extension serves (the
+    /// `{extension, open, target}` its board pane's `targets` command offered). Owners and admins.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/projects`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/post(connectProject)`.
+    internal func connectProject(
+        path: Operations.ConnectProject.Input.Path,
+        headers: Operations.ConnectProject.Input.Headers = .init(),
+        body: Operations.ConnectProject.Input.Body
+    ) async throws -> Operations.ConnectProject.Output {
+        try await connectProject(Operations.ConnectProject.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Get Workspace File
     ///
     /// The workspace file (TOML): teams and their sprint cadences, initiatives, and kinds.
@@ -3396,13 +3528,30 @@ extension APIProtocol {
     /// - Remark: Generated from `#/paths//workspaces/{ws}/projects.toml/put(putWorkspaceFile)`.
     internal func putWorkspaceFile(
         path: Operations.PutWorkspaceFile.Input.Path,
+        query: Operations.PutWorkspaceFile.Input.Query = .init(),
         headers: Operations.PutWorkspaceFile.Input.Headers = .init(),
         body: Operations.PutWorkspaceFile.Input.Body
     ) async throws -> Operations.PutWorkspaceFile.Output {
         try await putWorkspaceFile(Operations.PutWorkspaceFile.Input(
             path: path,
+            query: query,
             headers: headers,
             body: body
+        ))
+    }
+    /// Disconnect Project
+    ///
+    /// Take a project an extension serves off the panes (its items stay in the tracker). Owners and admins.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/projects/{key}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/delete(disconnectProject)`.
+    internal func disconnectProject(
+        path: Operations.DisconnectProject.Input.Path,
+        headers: Operations.DisconnectProject.Input.Headers = .init()
+    ) async throws -> Operations.DisconnectProject.Output {
+        try await disconnectProject(Operations.DisconnectProject.Input(
+            path: path,
+            headers: headers
         ))
     }
     /// Get Project File
@@ -3426,17 +3575,20 @@ extension APIProtocol {
     /// Apply a project file (making the project, if its key is new), in one transaction. With If-Match
     /// (the revision you read), what you changed is merged with what changed on the board since, and an
     /// item you took out is dropped; without it, the file wins and nothing is dropped. Answers with the
-    /// file as applied: new items' refs and states filled in, your comments kept.
+    /// file as applied: new items' refs and states filled in, your comments kept. With `dry_run`, the file is
+    /// checked the same way and nothing is saved (`pointman projects check`, MB-379).
     ///
     /// - Remark: HTTP `PUT /workspaces/{ws}/projects/{key}/toml`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/toml/put(putProjectFile)`.
     internal func putProjectFile(
         path: Operations.PutProjectFile.Input.Path,
+        query: Operations.PutProjectFile.Input.Query = .init(),
         headers: Operations.PutProjectFile.Input.Headers = .init(),
         body: Operations.PutProjectFile.Input.Body
     ) async throws -> Operations.PutProjectFile.Output {
         try await putProjectFile(Operations.PutProjectFile.Input(
             path: path,
+            query: query,
             headers: headers,
             body: body
         ))
