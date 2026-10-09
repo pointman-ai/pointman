@@ -792,8 +792,6 @@ final class Wire: @unchecked Sendable {
     private let configure: @Sendable (URLSessionConfiguration) -> Void
     private let lock = NSLock()
     private var current: URLSession!
-    /// reads under way, by method, address and token: the same one asked again meanwhile waits for it
-    private var sharing: [String: Task<(Data, URLResponse), Error>] = [:]
 
     init(timeout: TimeInterval = 20, reads: TimeInterval? = Wire.readTimeout,
          configure: @escaping @Sendable (URLSessionConfiguration) -> Void = { _ in }) {
@@ -838,31 +836,7 @@ final class Wire: @unchecked Sendable {
 
     /// The request's answer; if its connection died, asked again once on a new connection over HTTP/2.
     /// `wait`: how long this one may wait for a word instead of the Wire's (a long poll's).
-    ///
-    /// A read asked again while the same one is under way (the same address, as the same person) waits
-    /// for that one's answer rather than going out again: at launch the Mac asked for the inbox 7 times,
-    /// Needs you 4 and the channels 3, many at once, from the screens that show them (sprint, thread
-    /// 6216). It runs to its answer even if the one who asked first stops waiting, since others may be.
     func data(for request: URLRequest, wait: TimeInterval? = nil) async throws -> (Data, URLResponse) {
-        guard wait == nil, reads != nil, ["GET", "HEAD"].contains(request.httpMethod ?? "GET"), request.httpBody == nil,
-              let url = request.url else { return try await fetch(request, wait: wait) }
-        let key = "\(request.httpMethod ?? "GET") \(url.absoluteString) \(request.value(forHTTPHeaderField: "Authorization") ?? "")"
-        let task: Task<(Data, URLResponse), Error> = lock.withLock {
-            if let going = sharing[key] { return going }
-            let made = Task { [self] in
-                defer { lock.withLock { sharing[key] = nil } }
-                return try await fetch(request, wait: nil)
-            }
-            sharing[key] = made
-            return made
-        }
-        return try await task.value
-    }
-
-    /// shared reads under way (tests)
-    var sharedReads: Int { lock.withLock { sharing.count } }
-
-    private func fetch(_ request: URLRequest, wait: TimeInterval?) async throws -> (Data, URLResponse) {
         let began = DispatchTime.now().uptimeNanoseconds
         var status = 0
         var core: CoreTiming?                     // what core says it spent (its Server-Timing, MB-198)
