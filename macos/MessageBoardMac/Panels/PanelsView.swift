@@ -362,7 +362,11 @@ private struct PanelBody: View {
                         isGone: { [panels = nav.panels, id = panel.id, now = panel.content] in panels.tree.panel(id)?.content != now },
                         pick: { [panels = nav.panels, id = panel.id] key in
                             withAnimation(.snappy(duration: 0.2)) { panels.set(id, content: PanelContent(kind: .project, project: key)) }
-                        })
+                        },
+                        back: { [panels = nav.panels, id = panel.id] in
+                            withAnimation(.snappy(duration: 0.2)) { panels.set(id, content: nil) }
+                        },
+                        focusWhen: focused)
                 .id(panel.content?.project)
         case .github?:
             if let url = panel.content?.url.flatMap(URL.init(string:)) {
@@ -374,73 +378,30 @@ private struct PanelBody: View {
     }
 }
 
-/// A new panel: what goes in it (1 a thread, 2 a project … 7 Inbox), by click or by its number.
+/// A new panel: what goes in it, by keyboard (KeyPicker; James, 5179 [5994]): type to find it, ↑/↓ and
+/// Return, or its number (1 a thread, 2 a project … 7 Inbox, then the extensions' menu panes); Esc closes
+/// the panel. A click works too.
 private struct PanelChooser: View {
     @Environment(Navigator.self) private var nav
     let panel: Panel
-    @FocusState private var focused: Bool
 
     private static let kinds: [PanelKind] = [.thread, .project, .accounts, .terminal, .file, .artifact, .inbox]
 
     var body: some View {
-        VStack(spacing: Space.m) {
-            Text("What goes here?").font(.headline)
-            VStack(spacing: Space.xs) {
-                ForEach(Array(Self.kinds.enumerated()), id: \.element) { i, kind in
-                    Button { pick(kind) } label: {
-                        HStack(spacing: Space.s) {
-                            Text("\(i + 1)").font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(.secondary)
-                                .frame(width: 18, height: 18)
-                                .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.08)))
-                            Image(systemName: kind.symbol).frame(width: 18)
-                            Text(kind.title)
-                            Spacer()
-                            if let why = unavailable(kind) { Text(why).font(.caption).foregroundStyle(.tertiary) }
-                        }
-                        .padding(.horizontal, Space.s).frame(height: 30)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).hoverTarget()
-                    .disabled(unavailable(kind) != nil)
-                }
-                // extensions' panes that open by hand (opens "menu"), where a node runs them; their keys follow
-                ForEach(Array(menu.enumerated()), id: \.element) { i, pick in
-                    Button { choose(pick) } label: {
-                        HStack(spacing: Space.s) {
-                            Text("\(Self.kinds.count + i + 1)").font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(.secondary)
-                                .frame(width: 18, height: 18)
-                                .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.08)))
-                            Image(systemName: PanelKind.pane.symbol).frame(width: 18)
-                            Text(pick.title)
-                            Spacer()
-                            Text(pick.ext).font(.caption).foregroundStyle(.tertiary)
-                        }
-                        .padding(.horizontal, Space.s).frame(height: 30)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).hoverTarget()
-                    .accessibilityIdentifier("panel-choose-\(pick.id)")
-                }
-            }
-            .frame(maxWidth: 280)
-        }
-        .padding(Space.xl)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .focusable()
-        .focusEffectDisabled()
-        .focused($focused)
-        .onAppear { if nav.panels.focused == panel.id { focused = true } }
-        .onKeyPress(characters: .decimalDigits, phases: .down) { press in
-            guard let n = Int(press.characters), n >= 1 else { return .ignored }
-            if n > Self.kinds.count {
-                guard n - Self.kinds.count <= menu.count else { return .ignored }
-                choose(menu[n - Self.kinds.count - 1])
-                return .handled
-            }
-            guard unavailable(Self.kinds[n - 1]) == nil else { return .ignored }
-            pick(Self.kinds[n - 1])
-            return .handled
-        }
+        KeyPicker(title: "What goes here?", prompt: "Find what goes here", rows: rows, numbered: true,
+                  focusWhen: nav.panels.focused == panel.id,
+                  pick: { r, _ in choose(r) },
+                  back: { [panels = nav.panels, id = panel.id] in
+                      withAnimation(.snappy(duration: 0.2)) { panels.close(id) }
+                  })
+            .padding(Space.xl)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// the app's own kinds, then extensions' panes that open by hand (opens "menu") where a node runs them
+    private var rows: [KeyPick] {
+        Self.kinds.map { KeyPick(id: "kind:\($0.rawValue)", title: $0.title, mark: .symbol($0.symbol), unavailable: unavailable($0)) }
+            + ExtensionPanes.menu.map { KeyPick(id: "menu:\($0.id)", title: $0.title, detail: $0.ext, mark: .symbol(PanelKind.pane.symbol)) }
     }
 
     /// files and artifacts come from their cards (Open as Panel), or dragged; the app has one terminal
@@ -452,15 +413,12 @@ private struct PanelChooser: View {
         }
     }
 
-    /// as many of the extensions' menu panes as there are digit keys left
-    private var menu: [ExtensionPanes.MenuPane] { Array(ExtensionPanes.menu.prefix(9 - Self.kinds.count)) }
-
-    private func choose(_ pick: ExtensionPanes.MenuPane) {
-        nav.panels.set(panel.id, content: PanelContent(kind: .pane, pane: pick.spec))
-    }
-
-    private func pick(_ kind: PanelKind) {
-        nav.panels.set(panel.id, content: Self.content(kind, nav: nav))
+    private func choose(_ r: KeyPick) {
+        if let kind = Self.kinds.first(where: { "kind:\($0.rawValue)" == r.id }) {
+            nav.panels.set(panel.id, content: Self.content(kind, nav: nav))
+        } else if let pick = ExtensionPanes.menu.first(where: { "menu:\($0.id)" == r.id }) {
+            nav.panels.set(panel.id, content: PanelContent(kind: .pane, pane: pick.spec))
+        }
     }
 
     static func content(_ kind: PanelKind, nav: Navigator) -> PanelContent {

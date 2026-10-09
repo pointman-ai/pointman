@@ -74,7 +74,7 @@ final class PanesUITests: XCTestCase {
         app.buttons["Split Down"].tap()
         sleep(1)
         shot(app, "ipad-2-split")
-        app.descendants(matching: .any)["tile-choose-inbox"].firstMatch.tap()
+        app.descendants(matching: .any)["key-pick-kind:inbox"].firstMatch.tap()
         sleep(2)
         shot(app, "ipad-3-inbox")
 

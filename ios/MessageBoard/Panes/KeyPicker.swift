@@ -1,0 +1,209 @@
+import SwiftUI
+
+// Pickers driven by the keyboard (James, 5179 [5994]: "always allow everything to be driven by the
+// keyboard"): type to narrow the list, ↑/↓ to move, Return to pick, Esc to clear what's typed and then
+// to back out, and the first nine rows' numbers while nothing's typed. A click or a tap works as before.
+// Every panel picker uses it: "What goes here?", which project, Add a project board, open a terminal.
+// Shared with the Mac.
+
+/// One row of a KeyPicker.
+struct KeyPick: Identifiable, Hashable {
+    enum Mark: Hashable {
+        case symbol(String)
+        /// a project's key, in its colour (ProjectKey)
+        case key(String)
+    }
+
+    let id: String
+    let title: String
+    var detail: String? = nil
+    var mark: Mark? = nil
+    /// what typing also matches besides the title (a key, a machine)
+    var also: String = ""
+    /// why it can't be picked now (shown greyed, with this beside it, and skipped by ↑/↓)
+    var unavailable: String? = nil
+    /// an action rather than a thing (Add a project board): in the accent colour
+    var action = false
+}
+
+enum KeyPicks {
+    /// How well a row matches what's typed: its title's start, a word's start, anywhere; nil when not at all.
+    static func score(_ pick: KeyPick, _ query: String) -> Int? {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        if q.isEmpty { return 0 }
+        func s(_ text: String) -> Int? {
+            let t = text.lowercased()
+            if t.hasPrefix(q) { return 3 }
+            if t.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains(where: { $0.hasPrefix(q) }) { return 2 }
+            return t.contains(q) ? 1 : nil
+        }
+        return [s(pick.title), s(pick.also), pick.detail.flatMap(s)].compactMap { $0 }.max()
+    }
+
+    /// The rows for what's typed, best first (the list's own order among equals); actions stay last.
+    static func filtered(_ rows: [KeyPick], _ query: String) -> [KeyPick] {
+        if query.trimmingCharacters(in: .whitespaces).isEmpty { return rows }
+        let scored = rows.enumerated().compactMap { i, r in score(r, query).map { (r, $0, i) } }
+        return scored.sorted { a, b in
+            if a.0.action != b.0.action { return !a.0.action }
+            return (a.1, -a.2) > (b.1, -b.2)
+        }.map(\.0)
+    }
+
+    /// The next row ↑/↓ lands on from `from`, skipping ones that can't be picked; nil when there's none.
+    static func step(_ rows: [KeyPick], from: Int, by: Int) -> Int? {
+        var i = from
+        for _ in rows.indices {
+            i += by
+            guard rows.indices.contains(i) else { return nil }
+            if rows[i].unavailable == nil { return i }
+        }
+        return nil
+    }
+}
+
+struct KeyPicker: View {
+    let title: String?
+    /// the field's words while it's empty
+    let prompt: String
+    let rows: [KeyPick]
+    /// the first nine rows show their numbers, which pick them while nothing's typed
+    var numbered = false
+    /// it takes the keys when this turns true (its panel got the focus), and when it shows with it true
+    var focusWhen = true
+    /// rows made from what's typed, before the ones it matches (a folder to open a terminal in)
+    var typed: ((String) -> [KeyPick])? = nil
+    /// the row Return picks while nothing's typed or moved to (else the first that can be picked)
+    var preferred: String? = nil
+    let pick: (KeyPick, String) -> Void
+    /// Esc with nothing typed
+    var back: (() -> Void)? = nil
+
+    @State private var query = ""
+    @State private var highlighted: String?
+    @FocusState private var focused: Bool
+
+    #if os(macOS)
+    private static let rowHeight: CGFloat = 30
+    #else
+    private static let rowHeight: CGFloat = 44
+    #endif
+
+    /// the rows made from what's typed, then the rows it matches
+    private var shown: [KeyPick] {
+        (typed?(query) ?? []) + KeyPicks.filtered(rows, query)
+    }
+
+    /// the highlighted row: the one moved to, while it's shown, else the first that can be picked
+    private var current: KeyPick? {
+        let list = shown
+        if let id = highlighted, let r = list.first(where: { $0.id == id }), r.unavailable == nil { return r }
+        if query.isEmpty, let id = preferred, let r = list.first(where: { $0.id == id }), r.unavailable == nil { return r }
+        return list.first { $0.unavailable == nil }
+    }
+
+    var body: some View {
+        VStack(spacing: Space.m) {
+            if let title { Text(title).font(.headline) }
+            VStack(spacing: Space.xs) {
+                field
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: Space.xs) {
+                            ForEach(Array(shown.enumerated()), id: \.element.id) { i, r in
+                                row(r, number: numbered && query.isEmpty && i < 9 ? i + 1 : nil).id(r.id)
+                            }
+                        }
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .onChange(of: current?.id) { _, id in
+                        if let id { withAnimation(.snappy(duration: 0.15)) { proxy.scrollTo(id, anchor: nil) } }
+                    }
+                }
+            }
+            .frame(maxWidth: 320, maxHeight: 460)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .onAppear { if focusWhen { focused = true } }
+        .onChange(of: focusWhen) { _, now in if now { focused = true } }
+        .onChange(of: query) { _, _ in highlighted = nil }
+    }
+
+    private var field: some View {
+        HStack(spacing: Space.s) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.tertiary)
+            TextField(prompt, text: $query)
+                .textFieldStyle(.plain)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+                .focused($focused)
+                .onSubmit { if let r = current { pick(r, query) } }
+                .onKeyPress(.downArrow) { move(1) }
+                .onKeyPress(.upArrow) { move(-1) }
+                .onKeyPress(.escape) {
+                    if !query.isEmpty { query = ""; return .handled }
+                    guard let back else { return .ignored }
+                    back()
+                    return .handled
+                }
+                .onKeyPress(characters: .decimalDigits, phases: .down) { press in
+                    // the rows' numbers, while nothing's typed (a number typed after a letter is typed)
+                    guard numbered, query.isEmpty, press.modifiers.isEmpty, let n = Int(press.characters), n >= 1,
+                          n <= min(9, shown.count), shown[n - 1].unavailable == nil else { return .ignored }
+                    pick(shown[n - 1], "")
+                    return .handled
+                }
+                .accessibilityIdentifier("key-picker-field")
+        }
+        .padding(.horizontal, Space.s).frame(height: Self.rowHeight)
+        .background(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous).fill(Color.primary.opacity(0.05)))
+    }
+
+    private func move(_ by: Int) -> KeyPress.Result {
+        let list = shown
+        let from = current.flatMap { c in list.firstIndex { $0.id == c.id } } ?? (by > 0 ? -1 : list.count)
+        guard let next = KeyPicks.step(list, from: from, by: by) else { return .handled }
+        highlighted = list[next].id
+        return .handled
+    }
+
+    private func row(_ r: KeyPick, number: Int?) -> some View {
+        let on = r.id == current?.id
+        return Button { if r.unavailable == nil { pick(r, query) } } label: {
+            HStack(spacing: Space.s) {
+                if let number {
+                    Text("\(number)").font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.08)))
+                }
+                switch r.mark {
+                case .symbol(let s)?: Image(systemName: s).frame(width: 18)
+                case .key(let k)?: ProjectKey(key: k, size: 22)
+                case nil: EmptyView()
+                }
+                Text(r.title).lineLimit(1)
+                Spacer(minLength: Space.s)
+                if let why = r.unavailable ?? r.detail {
+                    Text(why).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                }
+            }
+            .foregroundStyle(r.action ? AnyShapeStyle(Tone.working) : AnyShapeStyle(.primary))
+            .opacity(r.unavailable == nil ? 1 : 0.5)
+            .padding(.horizontal, Space.s).frame(minHeight: Self.rowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous)
+            .fill(on ? AnyShapeStyle(Tone.working.opacity(0.22)) : AnyShapeStyle(Color.primary.opacity(r.action ? 0 : 0.05))))
+        // the row Return picks: the theme's accent, which (unlike the system's) stays when the window isn't key
+        .overlay(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous)
+            .strokeBorder(on ? AnyShapeStyle(Tone.working.opacity(0.6)) : AnyShapeStyle(Color.clear), lineWidth: 1))
+        #if os(macOS)
+        .onHover { inside in if inside, r.unavailable == nil { highlighted = r.id } }
+        #endif
+        .disabled(r.unavailable != nil)
+        .accessibilityIdentifier("key-pick-\(r.id)")
+    }
+}

@@ -10,8 +10,6 @@ struct TerminalPanel: View {
     @Environment(Navigator.self) private var nav
     @Environment(\.panelFocused) private var panelFocused
     let panel: Panel
-    /// the list has the keys (not a folder field): a digit opens that machine's terminal (MB-302)
-    @FocusState private var listFocused: Bool
 
     private var session: TerminalSession? {
         guard let id = panel.content?.session else { return nil }
@@ -62,61 +60,64 @@ struct TerminalPanel: View {
         return .shell(on: machine, in: t["folder"]?.string)
     }
 
+    /// Open a terminal, by keyboard (KeyPicker; James, 5179 [5994]): each machine's shell in the folder it
+    /// last opened in, its number opening it (⌘D, 3, 1 as before); type a folder (~/… or /…) to open the
+    /// shell there instead; Return opens again what this panel had, while nothing's typed. Esc puts the
+    /// panel back to "What goes here?".
     private var opener: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Space.m) {
+        VStack(spacing: Space.m) {
+            if !model.canOpenTerminals {
                 Label("Open a terminal", systemImage: "apple.terminal").font(.headline)
-                if let again = saved, model.canOpenTerminals {
-                    // the layout had one here (from core, or before a relaunch): one click opens it again
-                    Button {
-                        Task { await model.openTerminal(again) { take($0) } }
-                    } label: {
-                        Label("Open \(again.title)", systemImage: "arrow.clockwise")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                    .accessibilityIdentifier("terminal-reopen")
-                }
-                if !model.canOpenTerminals {
-                    Text("Only the workspace's owners open terminals.").foregroundStyle(.secondary)
-                } else if model.machines.isEmpty {
-                    ProgressView().controlSize(.small)
-                } else {
-                    ForEach(Array(model.machines.prefix(9).enumerated()), id: \.element.id) { i, m in
-                        VStack(alignment: .leading, spacing: Space.xs) {
-                            HStack(spacing: Space.s) {
-                                Text("\(i + 1)").font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(.secondary)
-                                    .frame(width: 18, height: 18)
-                                    .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.08)))
-                                    .opacity(m.takesTerminals ? 1 : 0.4)
-                                    .help(m.takesTerminals ? "Press \(i + 1) to open a terminal on \(m.machine)" : "")
-                                Text(m.machine).font(.callout.weight(.semibold))
-                            }
-                            OpenTerminalRow(machine: m) { take($0) }
-                        }
-                    }
-                }
-                Text("An agent's session, opened from its thread, shows here too.")
-                    .font(.caption).foregroundStyle(.tertiary)
+                Text("Only the workspace's owners open terminals.").foregroundStyle(.secondary)
+            } else if model.machines.isEmpty {
+                Label("Open a terminal", systemImage: "apple.terminal").font(.headline)
+                ProgressView().controlSize(.small)
+            } else {
+                KeyPicker(title: "Open a terminal", prompt: "Find a machine, or type a folder (~/…)", rows: rows,
+                          numbered: true, focusWhen: panelFocused, typed: folderRows, preferred: saved == nil ? nil : "again",
+                          pick: { r, typed in open(r, typed: typed) },
+                          back: { [panels = nav.panels, id = panel.id] in panels.set(id, content: nil) })
+                Text("A shell is sealed between this Mac and its machine. An agent's session, opened from its thread, shows here too.")
+                    .font(.caption).foregroundStyle(.tertiary).multilineTextAlignment(.center).frame(maxWidth: 320)
             }
-            .frame(maxWidth: 520, alignment: .leading)
-            .padding(Space.xl)
-            .frame(maxWidth: .infinity)
         }
-        // ⌘D, 3, 1: a shell on the first machine, in the folder it last opened in. Plain digits only
-        // while the list has the keys: in a folder field they're typed, and ⌘1–9 stay the channels'
-        .focusable()
-        .focusEffectDisabled()
-        .focused($listFocused)
-        .onAppear { if panelFocused { listFocused = true } }
-        .onKeyPress(characters: .decimalDigits, phases: .down) { press in
-            guard press.modifiers.isEmpty, let n = Int(press.characters), n >= 1, n <= min(9, model.machines.count) else { return .ignored }
-            let m = model.machines[n - 1]
-            guard m.takesTerminals, model.canOpenTerminals, TerminalTyping.allowed else { return .ignored }
-            Task { await model.openTerminal(.shell(on: m.machine, in: OpenTerminalRow.savedFolder(m.machine))) { take($0) } }
-            return .handled
-        }
+        .padding(Space.xl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task { await model.refreshStatus() }               // which machines take terminals now
+    }
+
+    /// each machine's shell (the first nine numbered), then this panel's last one again
+    private var rows: [KeyPick] {
+        let shells = model.machines.prefix(9).map { m in
+            let folder = OpenTerminalRow.savedFolder(m.machine)
+            return KeyPick(id: "shell:\(m.machine)", title: "Shell on \(m.machine)", detail: folder.isEmpty ? "home" : folder,
+                           mark: .symbol("apple.terminal"),
+                           unavailable: !m.takesTerminals ? "no terminals yet" : TerminalTyping.allowed ? nil : "typing is off")
+        }
+        guard let again = saved else { return shells }
+        return shells + [KeyPick(id: "again", title: "Open \(again.title) again", mark: .symbol("arrow.clockwise"), action: true)]
+    }
+
+    /// a folder typed: a shell there on each machine that takes terminals
+    private func folderRows(_ typed: String) -> [KeyPick] {
+        let folder = typed.trimmingCharacters(in: .whitespaces)
+        guard folder.hasPrefix("~") || folder.hasPrefix("/") else { return [] }
+        return model.machines.filter(\.takesTerminals).map { m in
+            KeyPick(id: "folder:\(m.machine)", title: "Shell on \(m.machine) in \(folder)", mark: .symbol("folder"))
+        }
+    }
+
+    private func open(_ r: KeyPick, typed: String) {
+        guard model.canOpenTerminals, TerminalTyping.allowed else { return }
+        if r.id == "again", let again = saved {
+            Task { await model.openTerminal(again) { take($0) } }
+        } else if r.id.hasPrefix("shell:") {
+            let machine = String(r.id.dropFirst("shell:".count))
+            Task { await model.openTerminal(.shell(on: machine, in: OpenTerminalRow.savedFolder(machine))) { take($0) } }
+        } else if r.id.hasPrefix("folder:") {
+            let machine = String(r.id.dropFirst("folder:".count)), folder = typed.trimmingCharacters(in: .whitespaces)
+            OpenTerminalRow.saveFolder(folder, for: machine)
+            Task { await model.openTerminal(.shell(on: machine, in: folder)) { take($0) } }
+        }
     }
 }

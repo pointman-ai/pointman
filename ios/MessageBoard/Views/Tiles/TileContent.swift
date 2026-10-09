@@ -64,7 +64,11 @@ struct TileContent: View {
                         isGone: { [tiles, id = panel.id, now = panel.content] in tiles.tree.panel(id)?.content != now },
                         pick: { [tiles, id = panel.id] key in
                             withAnimation(.snappy(duration: 0.2)) { tiles.set(id, content: PanelContent(kind: .project, project: key)) }
-                        })
+                        },
+                        back: { [tiles, id = panel.id] in
+                            withAnimation(.snappy(duration: 0.2)) { tiles.set(id, content: nil) }
+                        },
+                        focusWhen: false)                // a tap, or ⌘F-less hardware keys: the field isn't forced open
                 .id(panel.content?.project)
                 .background { SkyBackground() }
         }
@@ -111,7 +115,8 @@ extension TileTitles {
     }
 }
 
-/// A new panel: what goes in it. Files and artifacts come from their posts, so they aren't here.
+/// A new panel: what goes in it, by tap or by a keyboard's keys (KeyPicker: type, ↑/↓, Return, a number).
+/// Files and artifacts come from their posts, so they aren't here.
 struct TileChooser: View {
     @Environment(TouchTiles.self) private var tiles
     let panel: Panel
@@ -120,39 +125,8 @@ struct TileChooser: View {
 
     var body: some View {
         VStack(spacing: Space.m) {
-            Text("What goes here?").font(.headline)
-            VStack(spacing: Space.xs) {
-                ForEach(Self.kinds) { kind in
-                    Button {
-                        withAnimation(.snappy(duration: 0.2)) { tiles.set(panel.id, content: PanelContent(kind: kind)) }
-                    } label: {
-                        Label(kind.title, systemImage: kind.symbol)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, Space.m).frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .background(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous).fill(Color.primary.opacity(0.05)))
-                    .accessibilityIdentifier("tile-choose-\(kind.rawValue)")
-                }
-                // extensions' panes that open by hand (opens "menu"), where a node runs them
-                ForEach(ExtensionPanes.menu) { pick in
-                    Button {
-                        withAnimation(.snappy(duration: 0.2)) {
-                            tiles.set(panel.id, content: PanelContent(kind: .pane, pane: pick.spec))
-                        }
-                    } label: {
-                        Label(pick.title, systemImage: PanelKind.pane.symbol)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, Space.m).frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .background(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous).fill(Color.primary.opacity(0.05)))
-                    .accessibilityIdentifier("tile-choose-\(pick.id)")
-                }
-            }
-            .frame(maxWidth: 300)
+            KeyPicker(title: "What goes here?", prompt: "Find what goes here", rows: rows, numbered: true, focusWhen: false,
+                      pick: { r, _ in choose(r) })
             Text("Or pick a thread in the list: it opens in the panel with the focus.")
                 .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 .frame(maxWidth: 300)
@@ -160,6 +134,22 @@ struct TileChooser: View {
         .padding(Space.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { SkyBackground() }
+    }
+
+    /// the app's own kinds, then extensions' panes that open by hand (opens "menu") where a node runs them
+    private var rows: [KeyPick] {
+        Self.kinds.map { KeyPick(id: "kind:\($0.rawValue)", title: $0.title, mark: .symbol($0.symbol)) }
+            + ExtensionPanes.menu.map { KeyPick(id: "menu:\($0.id)", title: $0.title, detail: $0.ext, mark: .symbol(PanelKind.pane.symbol)) }
+    }
+
+    private func choose(_ r: KeyPick) {
+        withAnimation(.snappy(duration: 0.2)) {
+            if let kind = Self.kinds.first(where: { "kind:\($0.rawValue)" == r.id }) {
+                tiles.set(panel.id, content: PanelContent(kind: kind))
+            } else if let pick = ExtensionPanes.menu.first(where: { "menu:\($0.id)" == r.id }) {
+                tiles.set(panel.id, content: PanelContent(kind: .pane, pane: pick.spec))
+            }
+        }
     }
 }
 

@@ -1179,6 +1179,14 @@ struct OpenTerminalRow: View {
         return ((try? JSONDecoder().decode([String: String].self, from: Data(json.utf8))) ?? [:])[machine] ?? ""
     }
 
+    /// Keeps the folder a machine's terminal opened in, as the row does (the Mac's panel, typed there).
+    static func saveFolder(_ folder: String, for machine: String) {
+        let json = UserDefaults.standard.string(forKey: "terminalFolders") ?? "{}"
+        var all = (try? JSONDecoder().decode([String: String].self, from: Data(json.utf8))) ?? [:]
+        all[machine] = folder
+        if let data = try? JSONEncoder().encode(all) { UserDefaults.standard.set(String(decoding: data, as: UTF8.self), forKey: "terminalFolders") }
+    }
+
     private var saved: [String: String] {
         (try? JSONDecoder().decode([String: String].self, from: Data(folders.utf8))) ?? [:]
     }

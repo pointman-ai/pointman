@@ -187,6 +187,10 @@ struct ProjectPane: View {
     var isGone: () -> Bool = { false }
     /// puts a project in the panel (nil: back to asking which)
     let pick: (String?) -> Void
+    /// Esc in the list of projects: back to "What goes here?"
+    var back: (() -> Void)? = nil
+    /// its panel has the focus: the list of projects takes the keys
+    var focusWhen = true
 
     private var connected: ConnectedProjects { model.connectedProjects }
 
@@ -211,7 +215,7 @@ struct ProjectPane: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else {
-                ProjectChooser(pick: { pick($0) })
+                ProjectChooser(pick: { pick($0) }, back: back, focusWhen: focusWhen)
             }
         }
         .task(id: connected.loaded) { if !connected.loaded { await connected.load(model.api) } }
@@ -289,59 +293,39 @@ private struct NativeProjectPane: View {
     }
 }
 
-/// A Project panel with no project yet: the connected ones, then Add a project board.
+/// A Project panel with no project yet: the connected ones, then Add a project board, all by keyboard
+/// (KeyPicker; James, 5179 [5994]).
 struct ProjectChooser: View {
     @Environment(AppModel.self) private var model
     let pick: (String) -> Void
+    /// Esc with nothing typed: back to "What goes here?"
+    var back: (() -> Void)? = nil
+    /// its panel has the focus: the list takes the keys
+    var focusWhen = true
     @State private var adding = false
 
     private var connected: ConnectedProjects { model.connectedProjects }
 
-    #if os(macOS)
-    private static let rowHeight: CGFloat = 34
-    #else
-    private static let rowHeight: CGFloat = 44
-    #endif
+    static let add = "+add"
+
+    /// the connected projects, then Add
+    static func rows(_ list: [ConnectedProject]) -> [KeyPick] {
+        list.map { KeyPick(id: $0.key, title: $0.name, detail: $0.ext, mark: .key($0.key), also: $0.key) }
+            + [KeyPick(id: add, title: "Add a project board", mark: .symbol("plus"), action: true)]
+    }
 
     var body: some View {
         VStack(spacing: Space.m) {
-            Text("Which project?").font(.headline)
-            ScrollView {
-                VStack(spacing: Space.xs) {
-                    if !connected.loaded {
-                        ProgressView().padding(Space.m)
-                    } else if let failure = connected.failure, connected.list.isEmpty {
-                        Text(failure).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    }
-                    ForEach(connected.list) { p in
-                        Button { pick(p.key) } label: {
-                            HStack(spacing: Space.s) {
-                                ProjectKey(key: p.key, size: 26)
-                                Text(p.name).lineLimit(1)
-                                Spacer(minLength: 0)
-                                if let ext = p.ext { Text(ext).font(.caption).foregroundStyle(.tertiary) }
-                            }
-                            .padding(.horizontal, Space.s).frame(minHeight: Self.rowHeight)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .background(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous).fill(Color.primary.opacity(0.05)))
-                        .accessibilityIdentifier("project-choose-\(p.key)")
-                    }
-                    Button { adding = true } label: {
-                        Label("Add a project board", systemImage: "plus")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, Space.s).frame(minHeight: Self.rowHeight)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Color.accentColor)
-                    .accessibilityIdentifier("project-add")
+            if !connected.loaded {
+                ProgressView()
+            } else {
+                if let failure = connected.failure, connected.list.isEmpty {
+                    Text(failure).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
+                KeyPicker(title: "Which project?", prompt: "Find a project", rows: Self.rows(connected.list),
+                          focusWhen: focusWhen && !adding,
+                          pick: { r, _ in if r.id == Self.add { adding = true } else { pick(r.id) } }, back: back)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(maxWidth: 320, maxHeight: 420)
-            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(Space.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -354,12 +338,14 @@ struct ProjectChooser: View {
     }
 }
 
-/// Add a project board: a new project of core's own, or one an extension offers (a Linear team).
+/// Add a project board: a new project of core's own, or one an extension offers (a Linear team). By
+/// keyboard as well: the list (KeyPicker), then a new project's name and key, Return to make it, Esc back.
 struct AddProjectSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     /// the project to show, once it's connected
     let added: (String) -> Void
+    @State private var making = false
     @State private var name = ""
     @State private var key = ""
     @State private var keyTyped = false
@@ -367,6 +353,7 @@ struct AddProjectSheet: View {
     @State private var problem: String?
     @State private var offers: [ProjectOffer]?
     @State private var targets: [String: Listed] = [:]
+    @FocusState private var field: Field?
 
     enum Listed: Equatable {
         case asking
@@ -374,51 +361,29 @@ struct AddProjectSheet: View {
         case failed(String)
     }
 
+    enum Field: Hashable { case name, key }
+
     private var connected: ConnectedProjects { model.connectedProjects }
+
+    static let new = "+new"
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    TextField("Name", text: $name)
-                        .onChange(of: name) { _, now in if !keyTyped { key = ProjectKeys.suggested(now) } }
-                        .accessibilityIdentifier("project-new-name")
-                    TextField("Key", text: Binding(get: { key }, set: { key = $0.uppercased(); keyTyped = true }))
-                        .accessibilityIdentifier("project-new-key")
-                    Button {
-                        Task { await connect(key: key, name: name.trimmingCharacters(in: .whitespaces), source: .native) }
-                    } label: {
-                        HStack {
-                            Text("Make the project")
-                            if busy == "native" { Spacer(); ProgressView().controlSize(.small) }
-                        }
-                    }
-                    .disabled(busy != nil || name.trimmingCharacters(in: .whitespaces).isEmpty || !ProjectKeys.valid(key)
-                              || connected.project(key) != nil)
-                    .accessibilityIdentifier("project-new-make")
-                } header: {
-                    Text("A new project")
-                } footer: {
-                    Text(connected.project(key) != nil ? "\(key) is taken." : "Its key is 2 to 10 capitals and digits, like MB.")
-                }
-                if let offers {
-                    ForEach(offers) { offer in
-                        Section(offer.title) { offerRows(offer) }
-                    }
-                    if offers.isEmpty {
-                        Section {} footer: {
-                            Text("A board an extension serves, like a Linear team, shows here once a node runs that extension.")
-                        }
-                    }
+            VStack(spacing: Space.m) {
+                if making {
+                    newProject
                 } else {
-                    Section { HStack { Text("Asking the extensions…").foregroundStyle(.secondary); Spacer(); ProgressView().controlSize(.small) } }
+                    KeyPicker(title: nil, prompt: "Find a team, or make a project", rows: rows, focusWhen: !making,
+                              pick: { r, _ in choose(r) }, back: { dismiss() })
                 }
                 if let problem {
-                    Section { Text(problem).foregroundStyle(Tone.needsYou).font(.callout) }
+                    Text(problem).foregroundStyle(Tone.needsYou).font(.callout).multilineTextAlignment(.center)
                 }
+                Spacer(minLength: 0)
             }
-            .formStyle(.grouped)
-            .navigationTitle("Add a project board")
+            .padding(Space.l)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .navigationTitle(making ? "A new project" : "Add a project board")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -430,36 +395,91 @@ struct AddProjectSheet: View {
         .task { await ask() }
     }
 
-    @ViewBuilder private func offerRows(_ offer: ProjectOffer) -> some View {
-        switch targets[offer.id] ?? .asking {
-        case .asking:
-            HStack { Text("Asking \(offer.title)…").foregroundStyle(.secondary); Spacer(); ProgressView().controlSize(.small) }
-        case .failed(let why):
-            Text(why).font(.callout).foregroundStyle(.secondary)
-        case .got(let list) where list.isEmpty:
-            Text("\(offer.title) has nothing to open yet.").font(.callout).foregroundStyle(.secondary)
-        case .got(let list):
-            ForEach(list) { t in
-                let key = t.key ?? ProjectKeys.suggested(t.name)
-                let already = connected.list.first { $0.source == .ext(name: offer.ext, open: offer.pane, target: t.target) }
-                Button {
-                    if let already { added(already.key); return }
-                    Task { await connect(key: key, name: t.name, source: .ext(name: offer.ext, open: offer.pane, target: t.target)) }
-                } label: {
-                    HStack(spacing: Space.s) {
-                        ProjectKey(key: already?.key ?? key, size: 26)
-                        Text(t.name).foregroundStyle(.primary)
-                        Spacer(minLength: 0)
-                        if busy == t.id { ProgressView().controlSize(.small) }
-                        else if already != nil { Text("Connected").font(.caption).foregroundStyle(.secondary) }
-                    }
-                    .contentShape(Rectangle())
+    /// New project, then what each extension offers (its teams), each with its state
+    private var rows: [KeyPick] {
+        var out = [KeyPick(id: Self.new, title: "New project", detail: "of Pointman's own", mark: .symbol("plus"), action: true)]
+        for offer in offers ?? [] {
+            switch targets[offer.id] ?? .asking {
+            case .asking:
+                out.append(KeyPick(id: "asking:\(offer.id)", title: "Asking \(offer.title)…", unavailable: "…"))
+            case .failed(let why):
+                out.append(KeyPick(id: "failed:\(offer.id)", title: offer.title, unavailable: why))
+            case .got(let list) where list.isEmpty:
+                out.append(KeyPick(id: "none:\(offer.id)", title: offer.title, unavailable: "nothing to open yet"))
+            case .got(let list):
+                for t in list {
+                    let already = connected.list.first { $0.source == .ext(name: offer.ext, open: offer.pane, target: t.target) }
+                    let key = already?.key ?? t.key ?? ProjectKeys.suggested(t.name)
+                    out.append(KeyPick(id: "t:\(offer.id):\(t.id)", title: t.name,
+                                       detail: busy == t.id ? "Connecting…" : already != nil ? "Connected" : offer.title,
+                                       mark: .key(key), also: key + " " + offer.title))
                 }
-                .buttonStyle(.plain)
-                .disabled(busy != nil)
-                .accessibilityIdentifier("project-target-\(key)")
             }
         }
+        if offers == nil { out.append(KeyPick(id: "asking", title: "Asking the extensions…", unavailable: "…")) }
+        return out
+    }
+
+    private func choose(_ r: KeyPick) {
+        guard busy == nil else { return }
+        if r.id == Self.new {
+            problem = nil
+            making = true
+            field = .name
+            return
+        }
+        for offer in offers ?? [] {
+            guard case .got(let list)? = targets[offer.id], let t = list.first(where: { "t:\(offer.id):\($0.id)" == r.id }) else { continue }
+            let source = ConnectedProject.Source.ext(name: offer.ext, open: offer.pane, target: t.target)
+            if let already = connected.list.first(where: { $0.source == source }) {
+                added(already.key)
+                return
+            }
+            Task { await connect(key: t.key ?? ProjectKeys.suggested(t.name), name: t.name, source: source, busy: t.id) }
+            return
+        }
+    }
+
+    /// A new project's name and key: Return makes it, Esc goes back to the list.
+    private var newProject: some View {
+        VStack(alignment: .leading, spacing: Space.s) {
+            TextField("Name", text: $name)
+                .focused($field, equals: .name)
+                .onChange(of: name) { _, now in if !keyTyped { key = ProjectKeys.suggested(now) } }
+                .onSubmit { field = .key }
+                .accessibilityIdentifier("project-new-name")
+            TextField("Key", text: Binding(get: { key }, set: { key = $0.uppercased(); keyTyped = true }))
+                .focused($field, equals: .key)
+                .onSubmit(make)
+                .accessibilityIdentifier("project-new-key")
+            Text(connected.project(key) != nil ? "\(key) is taken." : "Its key is 2 to 10 capitals and digits, like MB. Return makes it, Esc goes back.")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Button("Back") { making = false }
+                Spacer()
+                if busy == "native" { ProgressView().controlSize(.small) }
+                Button("Make the project", action: make)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canMake)
+                    .accessibilityIdentifier("project-new-make")
+            }
+        }
+        .textFieldStyle(.roundedBorder)
+        .frame(maxWidth: 360)
+        .onKeyPress(.escape) {
+            making = false
+            return .handled
+        }
+        .onAppear { field = .name }
+    }
+
+    private var canMake: Bool {
+        busy == nil && !name.trimmingCharacters(in: .whitespaces).isEmpty && ProjectKeys.valid(key) && connected.project(key) == nil
+    }
+
+    private func make() {
+        guard canMake else { return }
+        Task { await connect(key: key, name: name.trimmingCharacters(in: .whitespaces), source: .native, busy: "native") }
     }
 
     /// The extensions' boards that open projects, and what each opens.
@@ -483,9 +503,9 @@ struct AddProjectSheet: View {
         }
     }
 
-    private func connect(key: String, name: String, source: ConnectedProject.Source) async {
+    private func connect(key: String, name: String, source: ConnectedProject.Source, busy what: String) async {
         guard let api = model.api else { return }
-        if case .ext = source, let t = targetID(source) { busy = t } else { busy = "native" }
+        busy = what
         defer { busy = nil }
         do {
             let made = try await api.connectProject(key: key, name: name, source: source)
@@ -497,10 +517,5 @@ struct AddProjectSheet: View {
         } catch {
             problem = error.localizedDescription
         }
-    }
-
-    private func targetID(_ source: ConnectedProject.Source) -> String? {
-        guard case .ext(_, _, let target) = source else { return nil }
-        return ProjectTarget(target: target, name: "", key: nil).id
     }
 }
