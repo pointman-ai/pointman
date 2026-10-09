@@ -12,7 +12,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import agent_registry, db
+from messageboard.server import agent_registry, board, db, waking
 from messageboard.server.app import create_app
 from tests.test_server import make_token
 
@@ -122,20 +122,46 @@ class FakeNode:
         return f"requests {jobs}; core_wakes {wakes}; held {[c['kind'] for c in self.held]}"
 
 
-def on_node(data, handle: str, machine: str = "studio", folder: str | None = None, **settings) -> None:
+def on_node(data, handle: str, machine: str = "studio", folder: str | None = None, client: str = "claude",
+            model: str | None = None, **settings) -> None:
     """An agent woken on `machine`, as core keeps it once the Rust node has set it up (spawning.ready): on
-    the wake list, with its folder in core's registry; `settings` (behaviors, limits, resident, …) as a
-    person sets them in the apps."""
+    the wake list, with its folder, client and model in core's registry; `settings` (behaviors, limits,
+    resident, …) as a person sets them in the apps."""
     conn = db.connect(data / "board.db")
     try:
         with db.transaction(conn):
             mid = conn.execute("SELECT id FROM members WHERE handle = ?", (handle,)).fetchone()[0]
             conn.execute("UPDATE members SET wake = 1, wake_machine = ? WHERE id = ?", (machine, mid))
-            agent_registry.from_spawn(conn, mid, machine, folder or f"~/{handle}", "claude", None)
+            agent_registry.from_spawn(conn, mid, machine, folder or f"~/{handle}", client, model)
             if settings:
                 row = agent_registry.check(settings)
                 conn.execute(f"UPDATE agent_settings SET {', '.join(f'{k} = ?' for k in row)} WHERE member_id = ?",
                              (*row.values(), mid))
+    finally:
+        conn.close()
+
+
+def pending(data) -> dict[str, list[dict]]:
+    """What's waiting to wake each agent on the wake list, as core's wakes read it (board.pending_wakes),
+    without the posts they only move past."""
+    conn = db.connect(data / "board.db")
+    try:
+        return {h: [i for i in items if not i.get("skip")] for h, items in board.pending_wakes(conn).items()}
+    finally:
+        conn.close()
+
+
+def open_run(data, handle: str, message_id: int, session_id: str | None = None,
+             taken_through: int | None = None) -> int:
+    """A run of `handle`'s for a post, as core's wake opens one (waking.create_run), for tests about what a
+    running agent does rather than how it woke."""
+    conn = db.connect(data / "board.db")
+    try:
+        with db.transaction(conn):
+            m = conn.execute("SELECT id FROM members WHERE handle = ?", (handle,)).fetchone()
+            trigger = conn.execute("SELECT id, channel_id, thread_id FROM messages WHERE id = ?",
+                                   (message_id,)).fetchone()
+            return waking.create_run(conn, m[0], dict(trigger), session_id, taken_through)
     finally:
         conn.close()
 

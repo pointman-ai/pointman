@@ -10,9 +10,8 @@ One agent is one session (James, thread 1018 [5655]): one Claude session id per 
 whatever thread a post is in, so what it knows never depends on where it was asked. It has at most one
 run going; posts from any thread go into that run, and each post it's given says its channel and thread.
 
-Only for agents whose machine has a node on the stream taking `agent.wake`: the Python waker there
-stops being given them (`pending_wakes(skip=...)`), so the two never both wake one. Everything else is woken
-by the Python waker as before. Off unless core runs with MB_CORE_WAKES=1.
+Only for agents whose machine has a node on the stream taking `agent.wake`. Off unless core runs with
+MB_CORE_WAKES=1.
 """
 
 from __future__ import annotations
@@ -22,7 +21,7 @@ import logging
 import time
 import uuid
 
-from . import board, db
+from . import board, db, otel
 
 log = logging.getLogger("messageboard.waking")
 
@@ -107,8 +106,7 @@ def core_woken(agents: list[dict], kinds_on) -> dict[str, dict]:
 
 
 def create_run(conn, member_id: int, trigger: dict, session_id: str, taken_through: int | None) -> int:
-    """A run, as POST /api/runs makes one: 👀 from the agent on the post that woke it, and what it was
-    given taken from its inbox."""
+    """A run: 👀 from the agent on the post that woke it, and what it was given taken from its inbox."""
     rid = conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, trigger_message_id, status,
                           session_id, started_at) VALUES (?, ?, ?, ?, 'running', ?, ?) RETURNING id""",
                        (member_id, trigger["channel_id"], trigger.get("root") or trigger["thread_id"] or trigger["id"],
@@ -228,6 +226,9 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
             rid = _queue(conn, kind, params, a.get("machine"), m["id"])
             conn.execute("UPDATE core_wakes SET last_id = ?, starts = ? WHERE handle = ?",
                          (through, json.dumps(starts + [now]), handle))
+        posted = conn.execute("SELECT created_at FROM messages WHERE id = ?", (trigger["id"],)).fetchone()
+        if posted:
+            otel.woke(handle, db.now() - posted[0])
         log.info("waking: @%s %s from thread %s (run %s, request %s)", handle, kind, root, run, rid)
         done.append((handle, kind, rid))
     return done

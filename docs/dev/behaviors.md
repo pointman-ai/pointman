@@ -49,7 +49,7 @@ Gemini (Codex's `workspace-write` sandbox reads anywhere already).
 | Step | Where | What |
 |---|---|---|
 | Switched on | core's agent registry (`agent_registry.py`) | `behaviors = ["karpathy"]` per agent. Owners and admins set the whole list with `PATCH /v1/workspaces/{ws}/agents/{handle}`, and each change is audited and sent as `agent.updated`. A node can seed it from `wake.toml` (`behaviors = [...]` on an agent), the same as the other settings |
-| Sent | core | `POST /v1/node/runs` returns the agent's `behaviors`, and so does core's `agent.wake` command |
+| Sent | core | core's `agent.wake` command carries the agent's `behaviors` |
 | Applied | the node | The node adds each `SKILL.md` body, without its frontmatter, after the wake prompt, for every id it has installed and allowed. An id it lacks shows in node health as wanted but missing |
 
 **Why the wake prompt.** It's the only text every run gets, on every client. Claude Code's

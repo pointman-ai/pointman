@@ -39,7 +39,7 @@ SERVICE = "pointman-core"
 QUIET = "api/health,v1/health,v1/node/otlp"
 SIGNALS = ("traces", "metrics", "logs")
 # requests that wait on purpose (long polls up to 50 s) or come every few seconds (heartbeats): no traces
-LONG_POLLS = re.compile(r"^/(?:v1/node|api)/(?:channel|wake|agent)/next(?:[/?]|$)"
+LONG_POLLS = re.compile(r"^/(?:v1/node|api)/(?:channel|agent)/next(?:[/?]|$)"
                         r"|^/(?:v1/node|api)/agent/(?:lookups|heartbeat)(?:[/?]|$)"
                         r"|^/v1/workspaces/[^/]+/events(?:[/?]|$)")
 

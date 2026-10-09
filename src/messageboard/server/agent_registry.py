@@ -2,9 +2,8 @@
 them. Which machine runs it, in which folder, with which client and model, its MCP mode, whether
 it's resident, and its limits.
 
-- **Seeded from the machines.** A node reports its `wake.toml` (PUT /api/wake/agents with `agents`),
-  and each agent's row is filled from it (source `node`), but never over settings someone edited in
-  core (source `core`). Until waking moves into core, the node still wakes from its own file.
+- **Seeded by spawning.** A /spawn its node has set up fills the agent's row (`from_spawn`, source
+  `node`), but never over settings someone edited in core (source `core`).
 - **Edited by owners and admins** (PATCH /v1/workspaces/{ws}/agents/{handle}), every change
   audited with what it was before.
 - **The node has the last word.** The registry says what's wanted; the node checks a wake against
@@ -151,45 +150,6 @@ def mcp_servers_of(conn, member_id: int) -> list[str]:
 def permissions_of(conn, member_id: int) -> list[str]:
     row = conn.execute("SELECT permissions FROM agent_settings WHERE member_id = ?", (member_id,)).fetchone()
     return behaviors(row["permissions"]) if row else []
-
-
-def import_from_node(conn, machine: str | None, agents: list[dict]) -> int:
-    """A machine's wake.toml, as its node reports it: each agent's row, unless edited in core.
-    Returns how many rows changed."""
-    changed = 0
-    for a in agents:
-        handle = str(a.get("handle") or "").lstrip("@").lower()
-        m = conn.execute("SELECT id FROM members WHERE handle = ? AND kind = 'agent'", (handle,)).fetchone()
-        if m is None:
-            continue
-        try:
-            row = check({"machine": machine, "folder": a.get("dir") or a.get("folder"),
-                         "client": a.get("type") or a.get("client") or "claude", "model": a.get("model"),
-                         "mcp": a.get("mcp") or "board", "resident": bool(a.get("resident")),
-                         "behaviors": a.get("behaviors") or None, "mcp_servers": a.get("mcp_servers") or None})
-        except Invalid:
-            continue
-        ws = conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ? ORDER BY workspace_id "
-                          "LIMIT 1", (m["id"],)).fetchone()
-        changed += conn.execute(
-            """INSERT INTO agent_settings (member_id, workspace_id, machine, folder, client, model, mcp, resident,
-                                           behaviors, mcp_servers, source, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'node', ?)
-               ON CONFLICT(member_id) DO UPDATE SET machine = excluded.machine, folder = excluded.folder,
-                   client = excluded.client, model = excluded.model, mcp = excluded.mcp, resident = excluded.resident,
-                   behaviors = excluded.behaviors, mcp_servers = excluded.mcp_servers,
-                   updated_at = excluded.updated_at
-               WHERE agent_settings.source = 'node' AND (agent_settings.machine IS DISTINCT FROM excluded.machine
-                   OR agent_settings.folder IS DISTINCT FROM excluded.folder
-                   OR agent_settings.client IS DISTINCT FROM excluded.client
-                   OR agent_settings.model IS DISTINCT FROM excluded.model
-                   OR agent_settings.mcp IS DISTINCT FROM excluded.mcp
-                   OR agent_settings.resident IS DISTINCT FROM excluded.resident
-                   OR agent_settings.behaviors IS DISTINCT FROM excluded.behaviors
-                   OR agent_settings.mcp_servers IS DISTINCT FROM excluded.mcp_servers)""",
-            (m["id"], ws[0] if ws else 1, row["machine"], row["folder"], row["client"], row["model"], row["mcp"],
-             row["resident"], row["behaviors"], row["mcp_servers"], db.now())).rowcount
-    return changed
 
 
 def from_spawn(conn, member_id: int, machine: str, folder: str, client: str, model: str | None) -> None:

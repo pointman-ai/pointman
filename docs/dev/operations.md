@@ -521,7 +521,7 @@ trailer.
 4. `df -h /`: the caches are capped (8 + 4 GB) and Docker logs rotate; old images from many
    deploys are the usual growth (`docker image prune`).
 5. Many long-lived connections are normal: `/api/changes` holds up to 55 s, and machines
-   long-poll `wake/next`, `agent/next` and `agent/lookups`.
+   long-poll `agent/next` and `agent/lookups`, and nodes hold the stream open.
 
 ### 10.2 The agent hangs on stop or takeover
 

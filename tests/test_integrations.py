@@ -1,6 +1,7 @@
 """A workspace's extensions in one list (v1/extensions.py, MB-237), as Settings › Extensions shows them,
 and the old integrations list (v1/integrations.py), which answers as it did until the apps move."""
 
+from tests.fake_waker import on_node
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 from tests.test_v1 import app_token
@@ -62,7 +63,7 @@ def test_the_list(env, monkeypatch):  # noqa: F811
 def test_behaviours_run_on_nodes_for_the_agents_they_are_on_for(env, tmp_path):  # noqa: F811
     from messageboard.server.registry import Registry
 
-    c, mac = env["client"], env["mac"]
+    c = env["client"]
     james = app_token(env["data"], "james", "iPhone")
     folder = tmp_path / "extensions" / "terse"
     folder.mkdir(parents=True)
@@ -78,8 +79,7 @@ def test_behaviours_run_on_nodes_for_the_agents_they_are_on_for(env, tmp_path): 
 
     assert terse()["runs_in"] == "node" and terse()["state"] == "available" and terse()["agents"] == []
     assert terse()["adds"] == ["guidance"]
-    c.put("/api/wake/agents", json={"handles": ["scene"], "machine": "studio", "agents": [
-        {"handle": "scene", "dir": "/Users/j/scene", "type": "claude", "behaviors": ["terse"]}]}, headers=mac)
+    on_node(env["data"], "scene", "studio", "/Users/j/scene", behaviors=["terse"])
     assert terse()["state"] == "ready" and terse()["agents"] == ["scene"]
     # the old list had no word for it: an extension nothing runs
     old = next(i for i in c.get("/v1/workspaces/ws_1/integrations", headers=james).json() if i["id"] == "terse")

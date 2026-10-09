@@ -16,8 +16,8 @@ def poll(http, token, after=None, **params):
     return http.get("/api/channel/next", params=params, headers=token)
 
 
-def test_a_sessions_channel_gets_its_messages_live_and_the_mac_leaves_it_alone(world):
-    http, james, mac, tmp = world["http"], world["james"], world["mac"], world["tmp"]
+def test_a_sessions_channel_gets_its_messages_live(world):
+    http, james, tmp = world["http"], world["james"], world["tmp"]
     folder = tmp / "message-board"
     folder.mkdir()
     claude = make_token(tmp / "server", "claude", "member", "agent")    # agents are MCP-only, but not here
@@ -36,12 +36,9 @@ def test_a_sessions_channel_gets_its_messages_live_and_the_mac_leaves_it_alone(w
                         (msg["id"], me["id"])).fetchone()[0] == "👀"
     # a retried poll gets the same messages again
     assert [i["id"] for i in poll(http, claude, first["cursor"]).json()["items"]] == [msg["id"]]
-    # its machine isn't asked to fork the session for a mention: the channel brings it into the session itself
+    # the next mention comes in on the channel too
     more = http.post(f"/api/channels/{ch}/messages", json={"body": "@message-board-56 and the doors?"},
                      headers=james).json()
-    woken = http.get("/v1/node/wake/next", params={"wait": 0}, headers=mac).json()
-    assert [i["id"] for i in woken["pending"]["message-board-56"]] == [more["id"]]
-    assert "message-board-56" not in woken["sessions"]
     got = poll(http, claude, got["cursor"]).json()
     assert [i["id"] for i in got["items"]] == [more["id"]]
     # thanks, and another agent's post in its thread, don't reach it (as they don't wake agents)
@@ -61,11 +58,9 @@ def test_a_sessions_channel_gets_its_messages_live_and_the_mac_leaves_it_alone(w
     assert "On it." in [m["body"] for m in items[0]["context"]]
     # someone else's token can't take this session's messages
     assert poll(http, james).status_code == 403
-    # once the channel closes, its machine wakes the session again
+    # once the channel closes, it's woken for its posts again (waking.tick skips it only while it's attached)
     assert http.delete("/api/channel/S1", headers=claude).status_code == 200
-    http.post(f"/api/channels/{ch}/messages", json={"body": "@message-board-56 still there?"}, headers=james)
-    woken = http.get("/v1/node/wake/next", params={"wait": 0}, headers=mac).json()
-    assert woken["sessions"]["message-board-56"]["session_id"] == "S1"
+    assert conn.execute("SELECT channel_until FROM members WHERE id = ?", (me["id"],)).fetchone()[0] is None
 
 
 def test_the_channel_long_polls(world):

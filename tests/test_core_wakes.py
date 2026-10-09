@@ -1,7 +1,6 @@
 """Core wakes resident agents (waking.py, docs/dev/sessions.md): a post for a resident agent whose
-node is on the stream becomes agent.wake for that node; a post for one that's open, agent.prompt; an
-idle one is put away; and the Python waker isn't given those agents. One agent is one session (James,
-thread 1018 [5655]): whatever thread a post is in, it goes to the agent's one session, into the run
+node is on the stream becomes agent.wake for that node; a post for one that's open, agent.prompt; and
+an idle one is put away. One agent is one session (James, thread 1018 [5655]): whatever thread a post is in, it goes to the agent's one session, into the run
 that's going if there is one."""
 
 import time
@@ -12,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from messageboard.server import waking
 from messageboard.server.app import create_app
+from tests.fake_waker import on_node, pending
 from tests.test_server import make_token
 
 AGENT = {"handle": "scene", "machine": "studio", "folder": "~/scene", "client": "claude", "model": None,
@@ -31,7 +31,7 @@ def core(tmp_path, monkeypatch):
         mac = make_token(tmp_path, "mac", "agent")
         james = make_token(tmp_path, "james", "admin")
         scene = make_token(tmp_path, "scene", "member", "agent")
-        c.put("/api/wake/agents", headers=mac, json={"handles": ["scene"], "machine": "studio"})
+        on_node(tmp_path, "scene", "studio")
         yield {"c": c, "mac": mac, "james": james, "scene": scene, "agents": agents, "data": tmp_path}
 
 
@@ -78,7 +78,6 @@ def test_core_wakes_a_resident_agent_through_its_node(core):
     with node(c, mac) as ws:
         c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "warming up"})   # first sight: baseline
         time.sleep(0.3)
-        assert c.get("/api/wake/pending", headers=mac).json().get("scene") is None   # not the Python waker's now
         post = c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene relight the loft"}).json()
         cmd = command(ws)
         assert cmd["kind"] == "agent.wake" and cmd["machine"] == "studio", queue(core, cmd)
@@ -317,12 +316,12 @@ def test_posts_that_dont_wake_an_agent_never_hold_back_one_that_does(core, tmp_p
         assert "the next task" in cmd["params"]["prompt"] and "note 5" not in cmd["params"]["prompt"]
 
 
-def test_without_a_node_taking_wakes_the_python_waker_keeps_them(core):
-    c, mac, james = core["c"], core["mac"], core["james"]
+def test_without_a_node_taking_wakes_the_post_waits_in_its_inbox(core):
+    c, james = core["c"], core["james"]
     ch = general(c, james)
     c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene hello"})
     time.sleep(0.3)
-    assert [i["body"] for i in c.get("/api/wake/pending", headers=mac).json()["scene"]] == ["@scene hello"]
+    assert [i["body"] for i in pending(core["data"])["scene"]] == ["@scene hello"]
     assert not c.get("/api/requests", headers=james, params={"status": "queued"}).json()
 
 

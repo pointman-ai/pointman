@@ -91,6 +91,25 @@ class Core:
         uri = pgserver.get_server(str(self.data / "postgres"), cleanup_mode=None).get_uri()
         return psycopg.connect(psycopg.conninfo.make_conninfo(uri, dbname="mb"), autocommit=True)
 
+    def open_run(self, handle: str, message_id: int, session_id: str | None = None) -> int:
+        """A run of the agent's for a post, as core's wake opens one (waking.create_run), so its session's
+        board calls (X-MB-Session) are that agent's."""
+        import pgserver
+        import psycopg
+
+        from messageboard.server import db, pg, waking
+
+        uri = pgserver.get_server(str(self.data / "postgres"), cleanup_mode=None).get_uri()
+        conn = pg.connect(psycopg.conninfo.make_conninfo(uri, dbname="mb"))
+        try:
+            with db.transaction(conn):
+                member = conn.execute("SELECT id FROM members WHERE handle = ?", (handle,)).fetchone()[0]
+                trigger = conn.execute("SELECT id, channel_id, thread_id FROM messages WHERE id = ?",
+                                       (message_id,)).fetchone()
+                return waking.create_run(conn, member, dict(trigger), session_id, None)
+        finally:
+            conn.close()
+
     def stop(self) -> None:
         if self.proc and self.proc.poll() is None:
             self.proc.send_signal(signal.SIGTERM)

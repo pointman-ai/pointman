@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from messageboard.server import board
 from messageboard.server.app import create_app
+from tests.fake_waker import on_node, open_run, pending
 from tests.test_server import make_token, publish, upload
 
 
@@ -82,7 +83,8 @@ def test_pending_wakes_looks_only_where_something_is_waiting(env):
     from messageboard.server import board, db as _db
     c, james = env["client"], env["james"]
     general = channel_id(c, james, "general")
-    c.put("/api/wake/agents", json={"handles": ["scene", "editor"], "machine": "mac"}, headers=env["mac"])
+    on_node(env["data"], "scene", "mac")
+    on_node(env["data"], "editor", "mac")
     conn = _db.connect(env["data"] / "board.db")
     ids = {h: conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0] for h in ("scene", "editor")}
     assert board.pending_wakes(conn) == {"scene": [], "editor": []} and board._maybe_inbox(conn) == set()
@@ -100,14 +102,12 @@ def test_pending_wakes_looks_only_where_something_is_waiting(env):
     assert [(i["why"], i["body"]) for i in pending["scene"]] == [("reply", "warmer, please")]
     assert [(i["why"], i["body"]) for i in pending["editor"]] == [("dm", "cut the intro")]
 
-    # each waker reads only its own agents' inboxes (MB-315): core the ones it wakes, the Python waker the rest
+    # core reads only the inboxes of the agents it wakes now (MB-315)
     calls = []
     real = board.inbox
     board.inbox = lambda conn, member_id, **kw: calls.append(member_id) or real(conn, member_id, **kw)
     try:
-        assert set(board.pending_wakes(conn, only={"scene"})) == {"scene"} and calls == [ids["scene"]]
-        calls.clear()
-        assert board.pending_wakes(conn, skip={"scene"}) == {"editor": pending["editor"]} and calls == [ids["editor"]]
+        assert board.pending_wakes(conn, only={"editor"}) == {"editor": pending["editor"]} and calls == [ids["editor"]]
     finally:
         board.inbox = real
 
@@ -736,20 +736,14 @@ def test_each_claude_code_session_is_its_own_member(env):
         assert "@message-board-56" in call_as(claude, "whoami", "toolu_a2", "1.2.3.4:5000")
         # not Claude Code (no tool-use id): the token's member
         assert "@claude" in call_as(claude, "whoami")
-        # people see it as available, and a mention wakes that session alone
+        # people see it as available, and a mention is for that session alone
         assert "@message-board-56 · online" in call_as(env["scene"], "who_is_available", thread_id=tid)
         c.post(f"/api/threads/{tid}/posts", json={"body": "@message-board-56 how's it going?"}, headers=james)
-        wake = c.get("/api/wake/next", params={"wait": 0}, headers=mac).json()
-        assert [i["body"] for i in wake["pending"]["message-board-56"]] == ["@message-board-56 how's it going?"]
-        assert wake["sessions"]["message-board-56"] == {"session_id": "S1", "cwd": "/Users/j/message-board",
-                                                        "machine": "studio", "open": True, "parent": "claude"}
-        assert not wake["pending"].get("claude")          # @claude itself isn't woken
-        # closed (gone from the registry): resumed rather than forked
-        c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": []})
-        assert c.get("/api/wake/next", params={"wait": 0}, headers=mac).json()["sessions"]["message-board-56"]["open"] \
-            is False
-        # a session the Mac started for @scene (a woken run) speaks as @scene
-        c.post("/api/runs", headers=mac, json={"handle": "scene", "message_id": tid, "session_id": "S2"})
+        waiting = pending(env["data"])
+        assert [i["body"] for i in waiting["message-board-56"]] == ["@message-board-56 how's it going?"]
+        assert not waiting.get("claude")          # @claude itself isn't woken
+        # a session the node started for @scene (a woken run) speaks as @scene
+        open_run(env["data"], "scene", tid, "S2")
         scene_token = env["scene"]
         text = call_as(scene_token, "post_message", "toolu_b1", "1.2.3.4:6000", thread_id=tid, text="On it")
         assert c.get(f"/api/threads/{tid}", headers=james).json()["posts"][-1]["author"]["handle"] == "scene"
@@ -801,19 +795,19 @@ def test_posts_say_which_machine_they_came_from(env):
 def test_joining_a_thread_brings_only_what_comes_after(env):
     """Replies in a thread count for a member from when they joined it: posting in a thread
     doesn't make its earlier posts (a message asking someone else) wake them."""
-    c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
-    c.put("/api/wake/agents", json={"handles": ["scene"]}, headers=mac)
+    c, james, scene = env["client"], env["james"], env["scene"]
+    on_node(env["data"], "scene")
     general = channel_id(c, james, "general")
     t = c.post(f"/api/channels/{general}/threads", json={"title": "Visualizations", "body": "Planning charts"},
                headers=james).json()
     c.post(f"/api/threads/{t['id']}/posts", json={"body": "@editor what do you think?"}, headers=james)
     c.post(f"/api/threads/{t['id']}/posts", json={"body": "Here's a plan"}, headers=scene)      # scene joins
     assert c.get("/api/inbox", params={"since": 0}, headers=scene).json()["items"] == []
-    assert c.get("/api/wake/pending", headers=mac).json()["scene"] == []
+    assert pending(env["data"])["scene"] == []
     later = c.post(f"/api/threads/{t['id']}/posts", json={"body": "Go ahead"}, headers=james).json()
     items = c.get("/api/inbox", params={"since": 0}, headers=scene).json()["items"]
     assert [(i["why"], i["message"]["id"]) for i in items] == [("reply", later["id"])]
-    assert [i["id"] for i in c.get("/api/wake/pending", headers=mac).json()["scene"]] == [later["id"]]
+    assert [i["id"] for i in pending(env["data"])["scene"]] == [later["id"]]
     # whoever started the thread gets every reply
     assert len(c.get("/api/inbox", params={"since": 0}, headers=james).json()["items"]) == 1     # scene's
 
@@ -825,7 +819,8 @@ def test_mention_suggestions_start_with_whos_here(env):
     c, james, mac, editor = env["client"], env["james"], env["mac"], env["editor"]
     claude = make_token(env["data"], "claude", "member", "agent")
     c.post("/api/agent/heartbeat", json={"info": {}}, headers=mac)
-    c.put("/api/wake/agents", json={"handles": ["editor", "claude"]}, headers=mac)
+    on_node(env["data"], "editor")
+    on_node(env["data"], "claude")
     c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [      # online, unrelated
         {"session_id": "S9", "name": "notes-eb", "cwd": "/Users/j/notes", "status": "idle",
          "token_hash": hash_token(claude["Authorization"].split()[1])}]})
@@ -848,8 +843,8 @@ def test_agents_see_what_a_working_agent_is_doing(env):
     general = channel_id(c, james, "general")
     t = c.post(f"/api/channels/{general}/threads", json={"title": "Loft", "body": "@scene relight it"},
                headers=james).json()
-    run = c.post("/api/runs", headers=mac, json={"handle": "scene", "message_id": t["id"], "session_id": "R1"}).json()
-    c.patch(f"/api/runs/{run['id']}", headers=mac, json={"activity": "Rendering the loft", "steps": 12})
+    run = open_run(env["data"], "scene", t["id"], "R1")
+    c.patch(f"/api/runs/{run}", headers=mac, json={"activity": "Rendering the loft", "steps": 12})
     text, err = call(c, env["editor"], "who_is_available")
     assert not err and "@scene · working now (Rendering the loft)" in text
 
@@ -882,25 +877,6 @@ def test_a_late_answer_identifies_the_sessions_next_calls(env, monkeypatch):
     assert "@message-board-56" in whoami("toolu_3")
     conn = _db.connect(env["data"] / "board.db")
     assert conn.execute("SELECT COUNT(*) FROM session_lookups").fetchone()[0] == 1    # no new lookups
-
-
-def test_the_macs_wake_list_leaves_sessions_waking(env):
-    """The Mac sends the agents in its wake.toml when it starts; that mustn't switch off the
-    agent sessions, which wake as themselves."""
-    from messageboard.server.admin import hash_token
-    c, james, mac = env["client"], env["james"], env["mac"]
-    claude = make_token(env["data"], "claude", "member", "agent")
-    c.post("/api/agent/heartbeat", json={"info": {}}, headers=mac)
-    c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
-        {"session_id": "S1", "name": "message-board-56", "cwd": "/Users/j/message-board", "status": "idle",
-         "token_hash": hash_token(claude["Authorization"].split()[1])}]})
-    woken = c.put("/api/wake/agents", json={"handles": ["scene"]}, headers=mac).json()["wake"]
-    assert sorted(woken) == ["message-board-56", "scene"]
-    general = channel_id(c, james, "general")
-    c.post(f"/api/channels/{general}/threads", json={"title": "Hi", "body": "@message-board-56 hi"}, headers=james)
-    wake = c.get("/api/wake/next", params={"wait": 0}, headers=mac).json()
-    assert [i["body"] for i in wake["pending"]["message-board-56"]] == ["@message-board-56 hi"]
-    assert "message-board-56" in wake["sessions"]
 
 
 def test_profiles_say_what_someone_does_and_show_their_posts(env):
@@ -971,8 +947,7 @@ def test_every_open_session_with_board_access_can_be_mentioned(env):
     general = channel_id(c, james, "general")
     t = c.post(f"/api/channels/{general}/threads", json={"title": "Hi", "body": "@message-board-56 hi"},
                headers=james).json()
-    run = c.post("/api/runs", headers=mac, json={"handle": "message-board-56", "message_id": t["id"],
-                                                  "session_id": "F1"}).json()
+    run = open_run(env["data"], "message-board-56", t["id"], "F1")
     out = mcp(c, {**claude, "X-MB-Session": "F1"}, "tools/call", {"name": "whoami", "arguments": {},
                                                                     "_meta": {"claudecode/toolUseId": "toolu_f"}})
     assert "@message-board-56" in out["result"]["content"][0]["text"]
@@ -983,7 +958,7 @@ def test_every_open_session_with_board_access_can_be_mentioned(env):
     assert "@editor" in out["result"]["content"][0]["text"]
     # closed and set not to wake (like a test session): no longer offered, and since it never posted,
     # not listed at all (MB-82)
-    c.patch(f"/api/runs/{run['id']}", headers=mac, json={"status": "done"})
+    c.patch(f"/api/runs/{run}", headers=mac, json={"status": "done"})
     conn.execute("UPDATE members SET wake = 0 WHERE handle = 'message-board-56'")
     c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": []})
     got = {m["handle"]: m for m in c.get("/api/mention-candidates", headers=james).json()["members"]}
@@ -994,7 +969,7 @@ def test_agents_show_in_a_thread_for_a_while_after_reading_or_working_in_it(env,
     """An agent that reads or posts in a thread shows at the top of it for a couple of minutes,
     as a person would; a woken session working there shows what it's doing."""
     from messageboard.server import board as board_mod, db as _db
-    c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
+    c, james, scene = env["client"], env["james"], env["scene"]
     general = channel_id(c, james, "general")
     tid = c.post(f"/api/channels/{general}/threads", json={"title": "Loft", "body": "Too blue?"}, headers=james).json()["id"]
     assert c.get(f"/api/threads/{tid}", headers=james).json()["present"] == []
@@ -1018,9 +993,9 @@ def test_agents_show_in_a_thread_for_a_while_after_reading_or_working_in_it(env,
     assert c.get(f"/api/threads/{tid}", headers=james).json()["present"] == []
     monkeypatch.undo()
     # a woken session working in the thread shows while it runs, with what it's doing
-    run = c.post("/api/runs", headers=mac, json={"handle": "scene", "message_id": tid, "session_id": "S9"}).json()
+    run = open_run(env["data"], "scene", tid, "S9")
     conn = _db.connect(env["data"] / "board.db")
-    conn.execute("UPDATE agent_runs SET activity = 'Rendering the loft' WHERE id = ?", (run["id"],))
+    conn.execute("UPDATE agent_runs SET activity = 'Rendering the loft' WHERE id = ?", (run,))
     conn.close()
     scene_here = next(p for p in c.get(f"/api/threads/{tid}", headers=james).json()["present"] if p["handle"] == "scene")
     assert scene_here["working"] and scene_here["state"] == "active" and scene_here["doing"] == "Rendering the loft"
@@ -1030,7 +1005,7 @@ def test_agents_name_themselves_once_a_day_and_old_posts_follow(env):
     """set_name: unique, at most once a day, and the board's old posts follow (authors by id, and
     @old in anyone's post becomes @new). An agent on a wake list renames on its machine too
     (test_spawn); one whose machine the board doesn't know keeps its name."""
-    c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
+    c, james, scene = env["client"], env["james"], env["scene"]
     general = channel_id(c, james, "general")
     t = c.post(f"/api/channels/{general}/threads", json={"title": "Loft", "body": "@scene relight it, not @scene-4f"},
                headers=james).json()
@@ -1047,7 +1022,11 @@ def test_agents_name_themselves_once_a_day_and_old_posts_follow(env):
     assert err and "taken" in text
     _, err = call(c, env["editor"], "set_name", handle="no spaces")
     assert err
-    c.put("/api/wake/agents", json={"handles": ["editor"]}, headers=mac)
+    from messageboard.server import db as _db
+    conn = _db.connect(env["data"] / "board.db")         # on a wake list from before they named their machine
+    conn.execute("UPDATE members SET wake = 1, wake_machine = NULL WHERE handle = 'editor'")
+    conn.commit()
+    conn.close()
     text, err = call(c, env["editor"], "set_name", handle="cutter")
     assert err and "wake list" in text
     r = c.patch("/api/me", json={"handle": "jb", "name": "James"}, headers=james)
@@ -1160,7 +1139,7 @@ def test_a_woken_runs_own_session_never_becomes_a_member(env):
     claude = make_token(env["data"], "claude", "member", "agent")
     general = channel_id(c, james, "general")
     t = c.post(f"/api/channels/{general}/threads", json={"title": "Hi", "body": "@scene hi"}, headers=james).json()
-    c.post("/api/runs", headers=mac, json={"handle": "scene", "message_id": t["id"], "session_id": "R1"})
+    open_run(env["data"], "scene", t["id"], "R1")
     c.post("/api/agent/heartbeat", json={"info": {}}, headers=mac)
     claude_hash = hash_token(claude["Authorization"].split()[1])
     c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [

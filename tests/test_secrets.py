@@ -14,6 +14,7 @@ from messageboard.server import db, vault
 from messageboard.server.app import create_app
 from tests import sealing
 from tests.fake_vault_node import Node, Pump
+from tests.fake_waker import open_run
 from tests.test_board import call, channel_id
 from tests.test_server import make_token
 
@@ -48,7 +49,7 @@ def board(tmp_path, monkeypatch):
                  headers=james).json()["id"]
     as_session = {}
     for n, h in enumerate(("scene", "editor", "thumbs")):
-        c.post("/api/runs", headers=mac, json={"handle": h, "message_id": tid, "session_id": f"S{n}"})
+        open_run(data, h, tid, f"S{n}")
         # as `pointman mcp` sends them: the session, and the node vouching for it (whose machine is studio)
         as_session[h] = {**t[h], "X-MB-Session": f"S{n}", "X-MB-Machine": "studio",
                          "X-MB-Node": mac["Authorization"].split()[1]}
@@ -263,18 +264,6 @@ def test_secrets_last_until_revoked_unless_stored_with_an_expiry(board):
     conn.commit()
     assert "expired" in call(c, s["editor"], "save_secret", secret_id=2, path="~/b")[0]
     assert "Still saving" in call(c, s["editor"], "save_secret", secret_id=1, path="~/b", wait_seconds=0)[0]
-
-
-def test_each_machine_has_its_own_wake_list(board):
-    c, mac = board["c"], board["mac"]
-    c.put("/api/wake/agents", headers=mac, json={"handles": ["scene", "editor"], "machine": "studio"})
-    c.put("/api/wake/agents", headers=mac, json={"handles": ["thumbs"], "machine": "linux"})
-    conn = db.connect(board["data"] / "board.db")
-    woken = dict(conn.execute("SELECT handle, wake_machine FROM members WHERE wake = 1").fetchall())
-    assert woken == {"scene": "studio", "editor": "studio", "thumbs": "linux"}
-    c.put("/api/wake/agents", headers=mac, json={"handles": ["scene"], "machine": "studio"})
-    woken = dict(conn.execute("SELECT handle, wake_machine FROM members WHERE wake = 1").fetchall())
-    assert woken == {"scene": "studio", "thumbs": "linux"}
 
 
 # ---------------------------------------------------------------- the vault (phase 2)

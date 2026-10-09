@@ -1061,17 +1061,16 @@ def wake_item(conn, row, why: str, handle: str | None = None) -> dict | None:
             "traceparent": row["traceparent"]}
 
 
-def pending_wakes(conn, only: set[str] | None = None, skip: set[str] | None = None,
+def pending_wakes(conn, only: set[str] | None = None,
                   after: dict[str, int] | None = None) -> dict[str, list[dict]]:
-    """For each agent the Mac can wake: what's waiting in its inbox (not yet taken). Every commit
-    wakes the long polls that call this, and most of the hundreds of agents (every session ever
-    named) have nothing new, so one query finds those that might, and only they get a full look.
-    `only` and `skip` narrow it to the agents a caller wakes: core wakes some itself and the Python
-    waker the rest, and each full look is a whole inbox read (MB-315: this was a quarter of core's CPU)."""
+    """For each agent on the wake list: what's waiting in its inbox (not yet taken). Core's wakes look on
+    every commit, and most of the hundreds of agents (every session ever named) have nothing new, so one
+    query finds those that might, and only they get a full look. `only` narrows it to the agents core
+    wakes now, as each full look is a whole inbox read (MB-315: this was a quarter of core's CPU)."""
     maybe = _maybe_inbox(conn)
     out: dict[str, list[dict]] = {}
     for m in conn.execute("SELECT id, handle, inbox_cursor FROM members WHERE wake = 1 AND kind = 'agent'").fetchall():
-        if (only is not None and m["handle"] not in only) or (skip and m["handle"] in skip):
+        if only is not None and m["handle"] not in only:
             continue
         # from where its waker has got to (`after`, core's core_wakes), else what it has read: an agent
         # away with more than 50 unread was shown the same 50 old posts every time and never woke (loupe,

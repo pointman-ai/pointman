@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, node_binding, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, terminals, thread_status, usage, v1, vault, waking
+from . import admin, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, node_binding, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, terminals, thread_status, usage, v1, vault, waking
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -348,19 +348,6 @@ class AttachmentIn(BaseModel):
     files: list[FileIn]
     caption: str | None = None
     meta: dict[str, Any] | None = None
-
-
-class WakeAgentsIn(BaseModel):
-    handles: list[str]
-    machine: str | None = None     # whose list it is: another machine's agents stay as they are
-    agents: list[dict[str, Any]] | None = None   # each one's settings from wake.toml, for the registry
-
-
-class RunIn(BaseModel):
-    handle: str
-    message_id: int
-    session_id: str | None = None
-    taken_through: int | None = None   # the waker hands these messages over, so they leave the agent's inbox
 
 
 class RunPatch(BaseModel):
@@ -2991,38 +2978,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         return assets_out(conn, [a])[0] | {"version_id": version_id}
 
 
-    # ------------------------------------------------------------ agents woken by the Mac
-
-    @app.put("/api/wake/agents")
-    def set_wake_agents(body: WakeAgentsIn, p: Principal = Depends(agent), conn=Depends(get_db)):
-        """A machine says which agents it can start a session for (from its wake.toml). Only its
-        own list changes: an agent another machine wakes stays on. Agent sessions aren't in it:
-        each one wakes as itself (sessions.py), so theirs stays on."""
-        machine = sessions.clean_machine(body.machine)
-        speaks_for(conn, p, machine)
-        with db.transaction(conn):
-            conn.execute("UPDATE members SET wake = 0, wake_machine = NULL WHERE session_id IS NULL "
-                         "AND wake_machine IS NOT DISTINCT FROM ?", (machine,))
-            for h in body.handles:
-                conn.execute("UPDATE members SET wake = 1, wake_machine = ? WHERE handle = ? AND kind = 'agent'",
-                             (machine, h.lower()))
-            if body.agents:
-                agent_registry.import_from_node(conn, machine, body.agents[:500])
-        return {"wake": [m["handle"] for m in conn.execute("SELECT handle FROM members WHERE wake = 1")]}
-
-    def python_pending(conn) -> dict:
-        """Pending wakes for the Python waker: all but the agents core wakes (waking.py), whose inboxes
-        aren't read here at all."""
-        if not env("CORE_WAKES"):
-            got = board.pending_wakes(conn)
-        else:
-            woken = waking.core_woken(waking.resident_agents(conn, every=True), streams.kinds_on)
-            got = board.pending_wakes(conn, skip=set(woken))
-        return {h: [i for i in items if not i.get("skip")] for h, items in got.items()}   # core's markers
-
-    @app.get("/api/wake/pending")
-    def wake_pending(p: Principal = Depends(agent), conn=Depends(get_db)):
-        return python_pending(conn)
+    # ------------------------------------------------------------ the node's long poll
 
     @app.get("/api/agent/next")
     async def agent_next(after: str | None = None, wait: float = Query(20, ge=0, le=55),
@@ -3045,23 +3001,6 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
             left = deadline - time.monotonic()
             if etag != after or left <= 0 or changes.closing:
                 return {"etag": etag, **state}
-            await changes.wait(seen, min(left, 10))
-
-    @app.get("/api/wake/next")
-    async def wake_next(after: str | None = None, wait: float = Query(25, ge=0, le=55),
-                        p: Principal = Depends(agent), conn=Depends(get_db)):
-        """Long poll for the Mac's waker: pending wakes as soon as they differ from `after`,
-        so a mention starts its agent in well under a second instead of on the next poll."""
-        deadline = time.monotonic() + wait
-        while True:
-            seen = changes.version
-            pending = await asyncio.to_thread(python_pending, conn)
-            etag = hashlib.sha1(json.dumps({h: [i["id"] for i in items] for h, items in pending.items()},
-                                           sort_keys=True).encode()).hexdigest()[:16]
-            left = deadline - time.monotonic()
-            if etag != after or left <= 0 or changes.closing:
-                return {"etag": etag, "pending": pending,
-                        "sessions": await asyncio.to_thread(sessions.waking, conn)}
             await changes.wait(seen, min(left, 10))
 
     # ------------------------------------------------------------ agent sessions (sessions.py)
@@ -3126,8 +3065,6 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                 sessions.answer(conn, body.machine, r["tool_use_id"], r.get("session_id") or None)
         return {"ok": True}
 
-    ctx.sessions_waking = sessions.waking
-
     # ------------------------------------------------------------ Claude Code channels (agent/channel.py)
 
     @app.get("/api/channel/next")
@@ -3161,32 +3098,6 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         """The session's channel stopped: the Mac wakes it for mentions again."""
         sessions.detach(conn, session_id, p.member_id)
         return {"ok": True}
-
-    @app.post("/api/runs")
-    def start_run(body: RunIn, p: Principal = Depends(agent), conn=Depends(get_db)):
-        m = board.member_by_handle(conn, body.handle)
-        if m is None:
-            raise HTTPException(404, f"no member @{body.handle}")
-        trigger = board.message(conn, body.message_id)
-        thread_id = trigger["thread_id"] or trigger["id"]
-        with db.transaction(conn):
-            rid = conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, trigger_message_id, status,
-                                  session_id, started_at) VALUES (?, ?, ?, ?, 'running', ?, ?) RETURNING id""",
-                               (m["id"], trigger["channel_id"], thread_id, trigger["id"], body.session_id,
-                                db.now())).fetchone()[0]
-            # 👀 from the agent: it's on it
-            conn.execute("INSERT INTO reactions (message_id, member_id, emoji, created_at) VALUES (?, ?, ?, ?) "
-                         "ON CONFLICT DO NOTHING",
-                         (trigger["id"], m["id"], "👀", db.now()))
-            if body.taken_through:
-                board.advance_inbox(conn, m["id"], body.taken_through)
-        # the behaviours switched on for it: the node adds those it has installed to the prompt
-        # and the MCP servers it's been granted: the node adds them to the run's MCP config (mcp_access.py)
-        otel.woke(m["handle"], db.now() - trigger["created_at"])
-        return {**one_run(conn, rid), "behaviors": agent_registry.behaviors_of(conn, m["id"]),
-                "mcp_servers": agent_registry.mcp_servers_of(conn, m["id"]),
-                # permission rules a person granted it: the node adds them to the run's allowed tools
-                "permissions": agent_registry.permissions_of(conn, m["id"])}
 
     def one_run(conn, rid: int) -> dict:
         r = conn.execute("""SELECT r.*, m.handle, m.name FROM agent_runs r JOIN members m ON m.id = r.member_id

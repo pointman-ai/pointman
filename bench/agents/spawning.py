@@ -166,10 +166,8 @@ def run_trial(task: Task, rep: int, meta: dict, label: str, minutes: float) -> d
         general = meta["channels"]["general"]
         ctx.api("james").post(f"/api/channels/{general}/threads",
                               json={"title": f"{task.name.replace('-', ' ').title()}", "body": task.text})
-        items = mac.get("/api/wake/pending").json().get("claude", [])
+        items = ctx.wake("claude", f"bench-{rep}")
         assert items, "the task didn't wake @claude"
-        mac.post("/api/runs", json={"handle": "claude", "message_id": items[0]["id"], "session_id": f"bench-{rep}",
-                                    "taken_through": max(i["id"] for i in items)})
         prompt = prompt_v4("claude", items)
         mcp = {"mcpServers": {"message-board": {"type": "http", "url": f"{base}/mcp",
                                                 "headers": {"Authorization": f"Bearer {meta['tokens']['claude']}"}}}}

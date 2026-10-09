@@ -283,33 +283,19 @@ duplicates.
 |---|---|---|---|---|
 | POST | `/api/agent/heartbeat` | daemon | `{info}` (e.g. `{hostname}`) | `{ok, time}` |
 | GET | `/api/agent/next` | daemon | `after`, `wait` ≤55 (20) | `{etag, requests: [queued ids], notes: [count, max updated_at], syncs: [[id, path, paused, include_existing, backfilled_at]]}`. A long poll. |
-| PUT | `/api/wake/agents` | daemon | `{handles, machine?}` | `{wake: [handles that wake]}` |
-| GET | `/api/wake/pending` | daemon | | `{handle: [WakeItem]}` |
-| GET | `/api/wake/next` | daemon | `after`, `wait` ≤55 (25) | `{etag, pending: {handle: [WakeItem]}, sessions: {handle: {session_id, cwd, machine, open, parent}}}`. A long poll. |
 | POST | `/api/agent/sessions` | daemon | `{machine, sessions[{session_id, name, cwd, pid, status, kind, version, started_at, token_hash?}]}` | `{ok}` |
 | GET | `/api/agent/lookups` | daemon | `after`, `wait` ≤55 (20) | `{etag, lookups: [tool_use_id]}`. A long poll. |
 | POST | `/api/agent/lookups` | daemon | `{machine, results[{tool_use_id, session_id \| null}]}` | `{ok}` |
 | POST | `/api/agent/usage` | daemon | `{machine, rows[≤20000]{session_id, hour, model, tool, cwd, input, output, cache_read, cache_write, turns, active_seconds}}` | `{recorded}` |
 | POST | `/api/agent/metrics` | daemon | `{machine, samples[≤2000]{t, cpu, mem_used, mem_total, gpu, temp, thermal, load}}` | `{recorded}` |
 
-`WakeItem` = `{id, channel_id, thread_id, why, author, author_kind, channel, body (≤4000),
-length, root, thanks, title, context[{id, author, body}]}`.
-
-```http
-GET /api/wake/next?wait=0
-→ 200 {"etag": "02c64e3f8e630882",
-       "pending": {"scene": [{"id": 1, "channel_id": 2, "thread_id": null, "why": "mention",
-                              "author": "james", "author_kind": "human", "channel": "#scene",
-                              "body": "First look at the key light @scene", "length": 34, "root": 1,
-                              "thanks": false, "title": "Lighting pass", "context": []}]},
-       "sessions": {}}
-```
+Core wakes agents itself (`waking.py`): it opens each run and sends the node on the agent's machine
+`agent.wake` or `agent.prompt` over the stream, so no route hands a node pending wakes.
 
 ## 11. Runs
 
 | Method | Path | Role | Params / body | Returns |
 |---|---|---|---|---|
-| POST | `/api/runs` | daemon | `{handle, message_id, session_id?, taken_through?}`. Reacts 👀 on the message and takes the inbox up to `taken_through`. | Run |
 | PATCH | `/api/runs/{id}` | daemon | `{status?: running \| done \| failed \| cancelled, session_id?, cost_usd?, error?, summary?, activity? (≤300 chars), steps?}` | Run |
 | GET | `/api/runs` | member | `active` (running or cancelling), `channel_id` (with `active`), `limit` ≤200 (30) | `[Run]` |
 | POST | `/api/runs/{id}/cancel` | person | Sets `cancelling` if it's running | Run |
