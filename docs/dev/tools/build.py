@@ -7,7 +7,8 @@ them all DIR/index/index.html. urls.json maps a page's name to its published URL
 to each other; --prefix gives the rest theirs (prefix + name: where they'll be published); without
 either they link by relative path (../<name>/), which works for a local preview. DIR/pages.json
 lists every page built, with what Spacesheep shows for it: the node publishes from it on each push
-to main (agent/docs_publish.py).
+to main (agent/docs_publish.py). DIR/settings/index.html is the Settings page, built from the code by
+settings.py (MB-384).
 """
 
 from __future__ import annotations
@@ -21,6 +22,8 @@ import subprocess
 from pathlib import Path
 
 import markdown
+
+import settings
 
 DEV = Path(__file__).resolve().parent.parent
 REPO = DEV.parent.parent
@@ -319,6 +322,11 @@ def index_page(urls: dict[str, str], files: list[str], present: dict[str, str]) 
     def u(n: str) -> str:
         return html.escape(urls.get(n, f"../{n}/"))
 
+    s = settings.ENTRY
+    cards.append(f'<a class="card" data-ss-id="card-settings" href="{u("settings")}"><span class="e">{s["emoji"]}</span>'
+                 f'<h3>Settings</h3><p>{html.escape(s["description"])}</p>'
+                 f'<div class="for">Built from the code on every push</div></a>')
+
     tasks = [
         ("Understand what this is and how it fits together", ["overview", "architecture"]),
         ("Add or change a REST endpoint", ["server", "api"]),
@@ -395,6 +403,9 @@ def main() -> None:
     listing = [{"name": INDEX[0], "title": INDEX[1], "emoji": INDEX[2], "description": INDEX[3], "source": None}]
     listing += [{"name": n, "title": f"Pointman · {t}", "emoji": e, "description": line,
                  "source": f"docs/dev/{n}.md"} for n, t, e, line, _ in PAGES if n in present]
+    # the Settings page, from the code (settings.py, MB-384)
+    listing.append(settings.build(args.out, urls.get("index", "../index/")))
+    print(f"{'settings':13} {'':6}       → {args.out / 'settings' / 'index.html'}")
     (args.out / "pages.json").write_text(json.dumps(listing, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
