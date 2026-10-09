@@ -370,6 +370,7 @@ final class FreezeTests: XCTestCase {
 final class PageLoadProbeTests: XCTestCase {
     func testAPageLoads() async throws {
         guard let url = ProcessInfo.processInfo.environment["MB_PAGE_URL"].flatMap(URL.init(string:)) else { throw XCTSkip("set MB_PAGE_URL") }
+        PageLoads.clear()                               // a probe that froze before left its mark: this one loads
         let page = WebPageModel()
         let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 800, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = NSHostingView(rootView: DocWebView(page: page, url: url).frame(width: 800, height: 600))
