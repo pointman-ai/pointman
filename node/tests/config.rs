@@ -79,3 +79,46 @@ async fn app_toml_follows_core_and_sends_what_is_saved() {
     assert_eq!(puts[0]["body"], json!({"version": 2, "values": {"app.panes.agents": false}}));
     until("app.toml written again", 10.0, || read(&file).contains("\nagents = false\n"));
 }
+
+/// shipwright's find in the release ([5791]): with a sync waiting on a core that no longer answers, the
+/// node still stops on SIGTERM, at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_node_stops_while_a_sync_waits_on_a_silent_core() {
+    let dir = Scratch::new("config-stop");
+    let home = dir.path("home");
+    let xdg = home.join(".config");
+    std::fs::create_dir_all(&xdg).unwrap();
+    let opts = Opts::default();
+    *opts.config.lock().unwrap() = json!({
+        "schema": {"keys": [{"key": "app.panes.agents", "type": "bool", "default": true, "doc": "Agents arrange panes."}]},
+        "config": {"version": 1, "values": {"app.panes.agents": true}, "set": []}});
+    let mut core = Mock::start(opts).await;
+    let mut node = Node::start_with_env(
+        &dir,
+        &core.url(),
+        TOKEN,
+        &["--kinds", "node_ping", "--machine", "testbox"],
+        &[("HOME", home.as_path()), ("XDG_CONFIG_HOME", xdg.as_path())],
+    );
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let file = xdg.join("pointman/app.toml");
+    until("app.toml", 10.0, || std::fs::read_to_string(&file).unwrap_or_default().contains("# agents = true"));
+
+    // core stops answering; a save starts a sync that waits on it
+    ctl.send(mock::Ctl::Silence).unwrap();
+    std::fs::write(&file, std::fs::read_to_string(&file).unwrap().replace("# agents = true", "agents = false"))
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(4)).await;
+
+    unsafe { libc::kill(node.child.id() as i32, libc::SIGTERM) };
+    let started = Instant::now();
+    let status = loop {
+        if let Some(s) = node.child.try_wait().unwrap() {
+            break s;
+        }
+        assert!(started.elapsed() < Duration::from_secs(10), "the node didn't stop within 10 s of SIGTERM");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert!(status.success(), "{status}");
+    assert!(started.elapsed() < Duration::from_secs(5), "stopped, but took {:?}", started.elapsed());
+}
