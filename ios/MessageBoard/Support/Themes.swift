@@ -14,6 +14,8 @@ struct ThemeSchema {
         let required: Bool
         let fallback: TOMLValue?
         let values: [TOMLValue]?
+        /// values it can't take (an id's "automatic")
+        let reserved: [String]
         let min: Double?
         let max: Double?
     }
@@ -57,8 +59,10 @@ struct ThemeSchema {
                 }
                 var values: [TOMLValue]?
                 if case .array(let list)? = k["values"] { values = list }
-                out[name] = Key(type: type, required: required, fallback: k["default"], values: values, min: number(k["min"]),
-                                max: number(k["max"]))
+                var reserved: [String] = []
+                if case .array(let list)? = k["reserved"] { reserved = list.compactMap { if case .string(let s) = $0 { s } else { nil } } }
+                out[name] = Key(type: type, required: required, fallback: k["default"], values: values, reserved: reserved,
+                                min: number(k["min"]), max: number(k["max"]))
             }
             return out
         }
@@ -215,6 +219,7 @@ struct ThemeSchema {
             case .float(let f): n = f
             default: return fail("should be a number, not \(value.typeName)")
             }
+            guard n.isFinite else { return fail("is \(n); it has to be a finite number") }
             return inRange(n) ? .number(n) : nil
         case "bool":
             guard case .bool(let b) = value else { return fail("should be true or false, not \(value.typeName)") }
@@ -226,6 +231,9 @@ struct ThemeSchema {
             }
             if spec.type == "id", !Self.isID(s) {
                 return fail("\"\(s)\" isn't an id: 2 to 32 lowercase letters, digits and dashes, starting with a letter")
+            }
+            if spec.reserved.contains(s) {
+                return fail("can't be \"\(s)\": the apps use that id themselves")
             }
             if spec.type == "enum", let values = spec.values, !values.contains(value) {
                 return fail("is \"\(s)\"; it can be \(values.map(Self.shown).joined(separator: " or "))")
@@ -250,6 +258,15 @@ struct ThemeSchema {
             return points(value, ["x", "y"]).map { list in .glows(list.map { ThemeGlow(color: $0.0, x: $0.1[0], y: $0.1[1]) }) }
         case "layers":
             guard case .array(let list) = value else { return fail("should be [[\(path)]] tables, not \(value.typeName)") }
+            if let max = spec.max, Double(list.count) > max {           // named at the first one too many
+                let extra: Int
+                if case .table(let t) = list[Int(max)] { extra = t.line } else { extra = line }
+                problems.append(TOMLError(line: extra, message: "\(path)[\(Int(max) + 1)] is one too many: a scene has at most \(Self.shown(max)) layers"))
+                return nil
+            }
+            if let min = spec.min, Double(list.count) < min {
+                return fail("has \(list.count) layers; it takes at least \(Self.shown(min))")
+            }
             var out: [SceneLayer] = []
             for (n, item) in list.enumerated() {
                 guard case .table(let t) = item else { return fail("should be [[\(path)]] tables") }
@@ -511,9 +528,14 @@ extension API: ThemesSource {}
 /// Every theme there is: the built-ins the app comes with, and yours from core, kept between launches.
 /// Views that read it update when yours change (it's observed).
 @Observable final class ThemeRegistry {
-    /// yours kept in the app's files, but not by tests (the Mac's run in the app's own)
-    static let shared = ThemeRegistry(cache: NSClassFromString("XCTestCase") == nil
-                                      ? URL.applicationSupportDirectory.appending(path: "MessageBoard/themes.json") : nil)
+    /// yours kept in the app's files, but not by tests (the Mac's run in the app's own). Yours changing
+    /// redraws what reads ActiveLook; the hook is set once `shared` exists, as init must never reach it.
+    static let shared: ThemeRegistry = {
+        let registry = ThemeRegistry(cache: NSClassFromString("XCTestCase") == nil
+                                     ? URL.applicationSupportDirectory.appending(path: "MessageBoard/themes.json") : nil)
+        registry.changed = { ActiveLook.shared.reload(force: true) }
+        return registry
+    }()
 
     /// The themes/ folder the app comes with.
     static let folder: URL? = Bundle.main.url(forResource: "themes", withExtension: nil)
@@ -530,7 +552,12 @@ extension API: ThemesSource {}
     /// every theme by id (observed: a view that drew one of yours redraws when it changes)
     private var byID: [String: Theme] = [:]
     @ObservationIgnored private let cache: URL?
-    @ObservationIgnored private var askedAt: Date?
+    /// called after yours change (not while loading the kept ones in init)
+    @ObservationIgnored var changed: (() -> Void)?
+    /// when core was last asked, whether it's being asked now, and whether to ask once more after
+    @MainActor @ObservationIgnored private var askedAt: Date?
+    @MainActor @ObservationIgnored private var asking = false
+    @MainActor @ObservationIgnored private var askAgain = false
 
     /// `cache`: where yours are kept between launches (nil: nowhere, as in tests).
     init(cache: URL?, folder: URL? = ThemeRegistry.folder) {
@@ -545,11 +572,12 @@ extension API: ThemesSource {}
             if case .success(let theme) = Theme.load(text, id: id, builtIn: true) { themes.append(theme) }
         }
         builtIns = Self.sorted(themes)
+        // yours as kept at the last launch: taken as they are, nothing written or told (`shared` may be
+        // what's being made: reaching it from here traps)
         if let cache, let data = try? Data(contentsOf: cache), let kept = try? JSONDecoder().decode(YourThemes.self, from: data) {
-            adopt(kept, keep: false)
-        } else {
-            reindex()
+            take(kept)
         }
+        reindex()
     }
 
     /// Every theme you can pick from: the built-ins, then yours.
@@ -557,17 +585,40 @@ extension API: ThemesSource {}
 
     func theme(_ id: String) -> Theme? { byID[id] }
 
-    /// Yours from core, at most every 10 minutes unless `force`d (`themes.updated`, a gap in events).
-    func refresh(_ source: ThemesSource, force: Bool = false) async {
+    /// Yours from core, at most every 10 minutes unless `force`d (`themes.updated`, a gap in events). One
+    /// ask at a time: a forced one while another's out asks once more after it (a burst of `themes.updated`
+    /// is two asks), and an answer older than what's here is left (404 aside: core has none).
+    @MainActor func refresh(_ source: ThemesSource, force: Bool = false) async {
+        if asking {
+            if force { askAgain = true }
+            return
+        }
         if !force, let asked = askedAt, Date().timeIntervalSince(asked) < 600 { return }
-        askedAt = Date()
-        let got: YourThemes?
-        do { got = try await source.myThemes() } catch { return }
-        await MainActor.run { adopt(got ?? YourThemes()) }        // a 404: none (core without the routes yet)
+        asking = true
+        defer { asking = false }
+        repeat {
+            askAgain = false
+            askedAt = Date()
+            let got: YourThemes?
+            do { got = try await source.myThemes() } catch { continue }
+            if let got, got.version < version { continue }        // overtaken by a newer one
+            adopt(got ?? YourThemes())                             // a 404: none (core without the routes yet)
+        } while askAgain
     }
 
     /// Yours as core has them now: each checked (a built-in's id can't be taken), kept for the next launch.
-    func adopt(_ got: YourThemes, keep: Bool = true) {
+    func adopt(_ got: YourThemes) {
+        guard take(got) else { return }
+        reindex()
+        if let cache, let data = try? JSONEncoder().encode(got) {
+            try? FileManager.default.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: cache, options: .atomic)
+        }
+        changed?()
+    }
+
+    /// Yours checked and in place; false if they're what's here already.
+    @discardableResult private func take(_ got: YourThemes) -> Bool {
         let builtInIDs = Set(builtIns.map(\.id))
         var themes: [Theme] = [], troubles: [ThemeTrouble] = []
         for entry in got.themes {
@@ -581,16 +632,12 @@ extension API: ThemesSource {}
             }
         }
         let sorted = Self.sorted(themes)
-        guard sorted != yours || troubles != self.troubles || got.version != version else { return }
+        let troubled = troubles.sorted { $0.id < $1.id }
+        guard sorted != yours || troubled != self.troubles || got.version != version else { return false }
         yours = sorted
-        self.troubles = troubles.sorted { $0.id < $1.id }
+        self.troubles = troubled
         version = got.version
-        reindex()
-        if keep, let cache, let data = try? JSONEncoder().encode(got) {
-            try? FileManager.default.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? data.write(to: cache, options: .atomic)
-        }
-        if self === ThemeRegistry.shared { ActiveLook.shared.reload(force: true) }
+        return true
     }
 
     private func reindex() {
@@ -605,7 +652,7 @@ extension API: ThemesSource {}
 extension AppModel {
     /// Your themes from core: with the status (at most every 10 minutes), and at once on `themes.updated`
     /// or after a gap in events.
-    func refreshThemes(force: Bool = false) async {
+    @MainActor func refreshThemes(force: Bool = false) async {
         guard let api else { return }
         await ThemeRegistry.shared.refresh(api, force: force)
     }

@@ -25,7 +25,7 @@ naming the key and line; nothing is ignored.
 format = 1                         # required: this page's format
 
 [theme]
-id = "outrun"                      # required: ^[a-z][a-z0-9-]{1,31}$, the file's name
+id = "outrun"                      # required: ^[a-z][a-z0-9-]{1,31}$, the file's name; not "automatic"
 name = "Outrun"                    # required: ≤ 24 characters, as Settings › Theme shows it
 summary = "A neon sun over a chrome grid"   # required: one line, ≤ 80
 scheme = "dark"                    # required: light | dark. Light themes are offered by day, dark ones by night

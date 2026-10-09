@@ -324,6 +324,185 @@ final class ThemeTests: XCTestCase {
         XCTAssertFalse(defaults.bool(forKey: "backgroundOn.catppuccin-mocha"))
     }
 
+    // MARK: the review (configurate, 5827 [6372])
+
+    /// 1: yours kept from the last launch load in init with nothing told or written: `shared` is made by that
+    /// init, and reaching it from there trapped at every launch once a theme was ever saved.
+    func testKeptThemesLoadQuietly() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "themes-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let mine = file().replacingOccurrences(of: "\"neon\"", with: "\"mine\"")
+        for kept in [YourThemes(version: 2, themes: []), YourThemes(version: 5, themes: [.init(id: "mine", toml: mine)])] {
+            let cache = dir.appending(path: "themes-\(kept.version).json")
+            let data = try JSONEncoder().encode(kept)
+            try data.write(to: cache)
+            let registry = ThemeRegistry(cache: cache)
+            var told = 0
+            registry.changed = { told += 1 }
+            XCTAssertEqual(registry.version, kept.version)
+            XCTAssertEqual(registry.yours.map(\.id), kept.themes.map(\.id))
+            XCTAssertEqual(try Data(contentsOf: cache), data, "nothing written back")
+            registry.adopt(kept)
+            XCTAssertEqual(told, 0, "the same again: nothing to tell")
+            registry.adopt(YourThemes(version: kept.version + 1, themes: []))
+            XCTAssertEqual(told, 1)
+        }
+    }
+
+    /// 2: one of yours in a built-in's family is in its picker, after the built-ins, under its own name; a
+    /// family of one is a plain row.
+    func testYoursInAFamily() throws {
+        let registry = ThemeRegistry(cache: nil)
+        let latte = file().replacingOccurrences(of: "\"neon\"", with: "\"my-latte\"").replacingOccurrences(of: "\"Neon\"", with: "\"My Latte\"")
+            .replacingOccurrences(of: "scheme = \"dark\"", with: "scheme = \"light\"\nfamily = \"catppuccin\"")
+        let alone = file().replacingOccurrences(of: "\"neon\"", with: "\"alone\"").replacingOccurrences(of: "scheme = \"dark\"", with: "scheme = \"dark\"\nfamily = \"solo\"")
+        registry.adopt(YourThemes(version: 1, themes: [.init(id: "my-latte", toml: latte), .init(id: "alone", toml: alone)]))
+        XCTAssertEqual(registry.troubles, [])
+        let list = ThemeEntry.list(registry)
+        guard case .family(let family)? = list.first(where: { $0.id == "family:catppuccin" }) else { return XCTFail("Catppuccin") }
+        XCTAssertEqual(family.members.map(\.id).last, "my-latte")
+        XCTAssertEqual(family.name, "Catppuccin")
+        XCTAssertEqual(family.members.map { family.short($0) }, ["Latte", "Frappé", "Macchiato", "Mocha", "My Latte"])
+        XCTAssertTrue(list.contains { $0.id == "alone" }, "a family of one: its own row")
+        XCTAssertEqual(list.filter { $0.id.hasPrefix("family:") }.count, 1)
+    }
+
+    /// 3: a look that names a theme there isn't is Automatic: no colour scheme of its own, ticked and named so.
+    func testAGoneThemeIsAutomatic() {
+        let gone = Look("deleted-elsewhere")
+        XCTAssertEqual(gone.known, .automatic)
+        XCTAssertNil(gone.preferredScheme, "it follows the system")
+        XCTAssertEqual(gone.name, "Automatic")
+        XCTAssertTrue(ThemeEntry.automatic.holds(gone.known))
+        XCTAssertEqual(Look("pulse").preferredScheme, .dark)
+        XCTAssertEqual(Look("dawn").known, Look("dawn"))
+        XCTAssertNil(Look.automatic.preferredScheme)
+    }
+
+    /// Core, slowly: each answer after a moment, counted.
+    actor SlowThemes: ThemesSource {
+        var answers: [YourThemes?]
+        private(set) var asked = 0
+
+        init(_ answers: [YourThemes?]) { self.answers = answers }
+
+        func myThemes() async throws -> YourThemes? {
+            asked += 1
+            let answer = answers[min(asked, answers.count) - 1]
+            try await Task.sleep(for: .milliseconds(80))
+            return answer
+        }
+    }
+
+    /// 4: a burst of `themes.updated` is two asks, not one each; an answer older than what's here is left.
+    func testRefreshesInOrder() async throws {
+        let registry = ThemeRegistry(cache: nil)
+        let source = SlowThemes([YourThemes(version: 4), YourThemes(version: 5)])
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<6 { group.addTask { await registry.refresh(source, force: true) } }
+        }
+        let asked = await source.asked
+        XCTAssertEqual(asked, 2, "one ask, then one more for the rest of the burst")
+        XCTAssertEqual(registry.version, 5)
+        await registry.refresh(FakeThemes(got: .success(YourThemes(version: 3))), force: true)
+        XCTAssertEqual(registry.version, 5, "an older answer is left")
+        await registry.refresh(FakeThemes(got: .success(nil)), force: true)
+        XCTAssertEqual(registry.version, 0, "a 404: core has none")
+    }
+
+    /// 5: "automatic" is Settings' own.
+    func testAutomaticIsReserved() {
+        XCTAssertEqual(problems(file { $0 = $0.replacingOccurrences(of: "id = \"neon\"", with: "id = \"automatic\"") }, id: "automatic"),
+                       ["line 4: theme.id can't be \"automatic\": the apps use that id themselves"])
+    }
+
+    /// 6: the Mac's keys through Settings › Theme: each theme you can pick (never a locked or broken one), the
+    /// pickers under the picked one, then Background and Motion.
+    func testTheKeysOrder() throws {
+        let registry = ThemeRegistry(cache: nil)
+        let entries = ThemeEntry.list(registry)
+        let open = { (e: ThemeEntry) in e.open(nil, earned: []) }
+        XCTAssertEqual(ThemeKeyStop.order(entries, look: .automatic, open: open, background: true),
+                       [.row("automatic"), .day, .night, .row("dawn"), .row("pulse"), .row("hackerman"), .row("family:catppuccin"),
+                        .background, .motion])
+        let catppuccin = ThemeKeyStop.order(entries, look: Look("catppuccin-mocha"), open: open, background: false)
+        XCTAssertEqual(Array(catppuccin.suffix(3)), [.row("family:catppuccin"), .family, .motion])
+        XCTAssertFalse(catppuccin.contains(.row("dusk")), "locked: not a stop")
+        XCTAssertEqual(ThemeKeyStop.row("automatic").step(-1, in: catppuccin), nil)
+        XCTAssertEqual(ThemeKeyStop.motion.step(1, in: catppuccin), nil)
+        XCTAssertEqual(ThemeKeyStop.family.step(-1, in: catppuccin), .row("family:catppuccin"))
+        XCTAssertEqual(cycled("b", in: ["a", "b", "c"], by: 1), "c")
+        XCTAssertEqual(cycled("c", in: ["a", "b", "c"], by: 1), "a")
+        XCTAssertEqual(cycled("a", in: ["a", "b", "c"], by: -1), "c")
+        XCTAssertEqual(cycled("gone", in: ["a", "b"], by: 1), "a")
+    }
+
+    /// 7: the reader takes what tomllib does that's in the format, says so for dates, and stops at 32 deep.
+    func testTOMLTakesTheRest() throws {
+        let t = try TOML.parse("""
+        hex = 0xFF_FF
+        oct = 0o17
+        bin = 0b101
+        up = +inf
+        down = -inf
+        none = nan
+        long = \"\"\"
+        one
+        two \\
+            three\"\"\"
+        raw = '''C:\\no\\escapes
+        here'''
+        quotes = \"\"\"say ""hi""\"\"\"
+        """)
+        XCTAssertEqual(t["hex"], .int(0xFFFF))
+        XCTAssertEqual(t["oct"], .int(15))
+        XCTAssertEqual(t["bin"], .int(5))
+        XCTAssertEqual(t["up"], .float(.infinity))
+        XCTAssertEqual(t["down"], .float(-.infinity))
+        guard case .float(let n)? = t["none"] else { return XCTFail("nan") }
+        XCTAssertTrue(n.isNaN)
+        XCTAssertEqual(t["long"], .string("one\ntwo three"))
+        XCTAssertEqual(t["raw"], .string("C:\\no\\escapes\nhere"))
+        XCTAssertEqual(t["quotes"], .string("say \"\"hi\"\""))
+        XCTAssertEqual(t.line("raw"), 11)
+
+        func problem(_ text: String) -> String? {
+            do { _ = try TOML.parse(text); return nil } catch { return (error as? TOMLError)?.description }
+        }
+        XCTAssertEqual(problem("when = 1979-05-27"), "line 1: 1979-05-27… looks like a date or a time, which theme files don't have")
+        XCTAssertEqual(problem("at = 07:32:00"), "line 1: 07… looks like a date or a time, which theme files don't have")
+        XCTAssertEqual(problem("deep = " + String(repeating: "[", count: 40) + String(repeating: "]", count: 40)),
+                       "line 1: lists and tables nested more than 32 deep")
+        XCTAssertEqual(problem("deep = " + String(repeating: "{a = ", count: 40) + "1" + String(repeating: "}", count: 40)),
+                       "line 1: lists and tables nested more than 32 deep")
+        XCTAssertEqual(problem((0..<40).map { "k\($0)" }.joined(separator: ".") + " = 1"), "line 1: a key more than 32 parts deep")
+        XCTAssertNil(problem("ok = " + String(repeating: "[", count: 32) + "1" + String(repeating: "]", count: 32)), "32 deep is fine")
+
+        // a table with many keys reads them all, in order
+        let many = "[t]\n" + (0..<3000).map { "k\($0) = \($0)" }.joined(separator: "\n")
+        guard case .table(let big)? = try TOML.parse(many)["t"] else { return XCTFail("t") }
+        XCTAssertEqual(big.order.count, 3000)
+        XCTAssertEqual(big["k2999"], .int(2999))
+        XCTAssertEqual(big.line("k2999"), 3001)
+    }
+
+    /// The checks: a number has to be finite, and a schema's `max` on the layers counts them.
+    func testNumbersAndLayersAreBounded() throws {
+        XCTAssertEqual(problems(file { $0 = $0.replacingOccurrences(of: "kind = \"stars\"", with: "kind = \"sun\"\nx = inf\ny = 0.5\nsize = 0.1\ndisc = \"#FFFFFF\"\nglow = \"#FFFFFF\"") })
+                        .filter { $0.contains("x is") }, ["line 26: scene.layer[1].x is inf; it has to be a finite number"])
+        let url = try XCTUnwrap(ThemeRegistry.folder?.appending(path: "schema.toml"))
+        let lines = try String(contentsOf: url, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: false)
+        XCTAssertEqual(lines.filter { $0.hasPrefix("keys.layer = ") }.count, 1)
+        let text = lines.map { $0.hasPrefix("keys.layer = ") ? "keys.layer = { type = \"layers\", max = 1, default = [] }" : String($0) }
+            .joined(separator: "\n")
+        let schema = Result { try ThemeSchema(text) }.mapError { $0 as! TOMLError }
+        let two = file { $0 += "\n\n[[scene.layer]]\nkind = \"stars\"\ncount = 3\n" }
+        guard case .failure(let p) = Theme.load(two, id: "neon", builtIn: false, schema: schema) else { return XCTFail("two layers") }
+        XCTAssertEqual(p.all.map(\.description), ["line 28: scene.layer[2] is one too many: a scene has at most 1 layers"])
+        XCTAssertNoThrow(try Theme.load(file(), id: "neon", builtIn: false, schema: schema).get())
+    }
+
     func testOnlyMovingScenesMove() {
         XCTAssertTrue(Backdrop.moves(true, reduceMotion: false, lowPower: false))
         XCTAssertFalse(Backdrop.moves(false, reduceMotion: false, lowPower: false), "Motion off")

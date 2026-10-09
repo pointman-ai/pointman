@@ -24,15 +24,23 @@ struct Look: Hashable, Identifiable, RawRepresentable {
     static let automatic = Look("automatic")
     var id: String { rawValue }
 
+    /// What it comes to: itself, or Automatic when it names a theme there isn't (one of yours deleted on
+    /// another device), which then follows the system, is ticked in Settings and says so.
+    var known: Look { self == .automatic || ThemeRegistry.shared.theme(rawValue) != nil ? self : .automatic }
+
     /// The theme showing in a colour scheme: Automatic's day theme in light and night theme in dark, or the
-    /// one picked (Automatic's, if it's gone: one of yours deleted on another device).
+    /// one picked.
     func resolved(_ scheme: ColorScheme) -> Theme {
         if self != .automatic, let theme = ThemeRegistry.shared.theme(rawValue) { return theme }
         return ActiveLook.shared.shown(scheme)
     }
 
+    /// The colour scheme it asks the window for: its theme's, or none (Automatic, or a theme that's gone,
+    /// follows the system's).
+    var preferredScheme: ColorScheme? { known == .automatic ? nil : ThemeRegistry.shared.theme(rawValue)?.scheme }
+
     /// Settings' line for it.
-    var name: String { self == .automatic ? "Automatic" : ThemeRegistry.shared.theme(rawValue)?.name ?? rawValue }
+    var name: String { known == .automatic ? "Automatic" : ThemeRegistry.shared.theme(rawValue)?.name ?? rawValue }
 
     /// The settings that kept a theme before theme files (MB-380), moved once: Catppuccin was a theme with
     /// a flavour of its own (`look` "catppuccin", `catppuccin` "latte"), "catppuccin.latte" by day or
@@ -211,8 +219,8 @@ private struct LookScheme: ViewModifier {
 
     /// Automatic asks for no colour scheme, so `scheme` is the system's, and picks its day or night theme by it.
     func body(content: Content) -> some View {
-        let shown = look.resolved(scheme)
-        content.lookPalette(shown).preferredColorScheme(look == .automatic ? nil : shown.scheme)
+        let shown = look.known.resolved(scheme)
+        content.lookPalette(shown).preferredColorScheme(look.preferredScheme)
     }
 }
 
@@ -304,7 +312,7 @@ struct Hues {
     func reload(force: Bool = false) {
         let defaults = UserDefaults.standard
         let themes = ThemeRegistry.shared
-        let look = defaults.string(forKey: Look.key).map { Look($0) } ?? .automatic
+        let look = (defaults.string(forKey: Look.key).map { Look($0) } ?? .automatic).known
         let dayID = defaults.string(forKey: LookDefaults.dayKey) ?? LookDefaults.day
         let nightID = defaults.string(forKey: LookDefaults.nightKey) ?? LookDefaults.night
         let ids = [look.rawValue, dayID, nightID]
@@ -367,12 +375,14 @@ enum ThemeEntry: Identifiable {
     static func list(_ registry: ThemeRegistry) -> [ThemeEntry] {
         var out: [ThemeEntry] = [.automatic]
         var families: Set<String> = []
-        for group in [registry.builtIns, registry.yours] {
-            for theme in group {
-                guard !theme.family.isEmpty else { out.append(.theme(theme)); continue }
-                guard families.insert(theme.family).inserted else { continue }
-                out.append(.family(ThemeFamily(id: theme.family, members: group.filter { $0.family == theme.family })))
-            }
+        let all = registry.all
+        for theme in all {
+            let members = theme.family.isEmpty ? [theme] : all.filter { $0.family == theme.family }
+            guard members.count > 1 else { out.append(.theme(theme)); continue }
+            // a family of yours, or one of yours in a built-in family (`themes new --from catppuccin-latte`), is
+            // one row where its first one is, the built-ins first in its picker
+            guard families.insert(theme.family).inserted else { continue }
+            out.append(.family(ThemeFamily(id: theme.family, members: members)))
         }
         return out + registry.troubles.map { .trouble($0) }
     }
@@ -419,14 +429,17 @@ struct ThemeFamily: Equatable {
     /// family's id.
     var name: String { prefix.isEmpty ? id.prefix(1).uppercased() + id.dropFirst() : prefix.joined(separator: " ") }
 
-    /// A member's own name, in the picker: "Latte".
+    /// A member's own name, in the picker: "Latte" (one of yours named otherwise keeps its whole name).
     func short(_ theme: Theme) -> String {
-        prefix.isEmpty ? theme.name : theme.name.split(separator: " ").dropFirst(prefix.count).joined(separator: " ")
+        let words = theme.name.split(separator: " ")
+        guard !prefix.isEmpty, words.count > prefix.count, Array(words.prefix(prefix.count)) == prefix else { return theme.name }
+        return words.dropFirst(prefix.count).joined(separator: " ")
     }
 
-    /// the words every member's name starts with, as long as each has more
+    /// the words the built-ins' names start with (yours' if it has none), as long as each has more
     private var prefix: [Substring] {
-        let names = members.map { $0.name.split(separator: " ") }
+        let named = members.contains(where: \.builtIn) ? members.filter(\.builtIn) : members
+        let names = named.map { $0.name.split(separator: " ") }
         guard let first = names.first else { return [] }
         var n = 0
         while names.allSatisfy({ $0.count > n + 1 && $0[n] == first[n] }) { n += 1 }
@@ -434,17 +447,109 @@ struct ThemeFamily: Equatable {
     }
 }
 
+/// A stop of Settings › Theme's keys: a theme's row, a picker under one, or a switch.
+enum ThemeKeyStop: Hashable {
+    case row(String)
+    case day, night, family, background, motion
+
+    /// The order ↑ and ↓ go through: each theme you can pick (a locked or broken one is never a stop), the
+    /// pickers under the one picked (Automatic's day and night, a family's flavour), then Background (when
+    /// the theme has a scene) and Motion.
+    static func order(_ entries: [ThemeEntry], look: Look, open: (ThemeEntry) -> Bool, background: Bool) -> [ThemeKeyStop] {
+        var out: [ThemeKeyStop] = []
+        for entry in entries where open(entry) {
+            out.append(.row(entry.id))
+            if case .automatic = entry, look == .automatic { out += [.day, .night] }
+            if case .family = entry, entry.holds(look) { out.append(.family) }
+        }
+        if background { out.append(.background) }
+        out.append(.motion)
+        return out
+    }
+
+    /// The stop `by` away in `order` (nil past either end).
+    func step(_ by: Int, in order: [ThemeKeyStop]) -> ThemeKeyStop? {
+        guard let i = order.firstIndex(of: self), order.indices.contains(i + by) else { return nil }
+        return order[i + by]
+    }
+}
+
+/// Where the keys are in Settings › Theme, and the order they move in.
+struct ThemeKeys {
+    var focus: FocusState<ThemeKeyStop?>.Binding
+    let order: [ThemeKeyStop]
+}
+
+extension View {
+    /// A stop of Settings › Theme's keys on the Mac (James, 5179 [5994]: everything by keyboard): ↑ and ↓
+    /// move to the next stop, Return and Space `activate` it (pick a theme, flip a switch, the next choice of
+    /// a picker), ← and → `change` a picker's choice. Nothing on iOS.
+    func themeStop(_ stop: ThemeKeyStop, _ keys: ThemeKeys, activate: @escaping () -> Void,
+                   change: ((Int) -> Void)? = nil) -> some View {
+        modifier(ThemeStopKeys(stop: stop, keys: keys, activate: activate, change: change))
+    }
+}
+
+private struct ThemeStopKeys: ViewModifier {
+    let stop: ThemeKeyStop
+    let keys: ThemeKeys
+    let activate: () -> Void
+    let change: ((Int) -> Void)?
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content
+            .focusable(keys.order.contains(stop))
+            .focused(keys.focus, equals: stop)
+            .onKeyPress(.downArrow) { move(1) }
+            .onKeyPress(.upArrow) { move(-1) }
+            .onKeyPress(.return) { activate(); return .handled }
+            .onKeyPress(.space) { activate(); return .handled }
+            .onKeyPress(.leftArrow) { turn(-1) }
+            .onKeyPress(.rightArrow) { turn(1) }
+        #else
+        content
+        #endif
+    }
+
+    private func move(_ by: Int) -> KeyPress.Result {
+        guard let next = stop.step(by, in: keys.order) else { return .ignored }
+        keys.focus.wrappedValue = next
+        return .handled
+    }
+
+    private func turn(_ by: Int) -> KeyPress.Result {
+        guard let change else { return .ignored }
+        change(by)
+        return .handled
+    }
+}
+
+/// The choice `by` along from `current` in `choices`, round at the ends.
+func cycled<T: Equatable>(_ current: T, in choices: [T], by: Int) -> T? {
+    guard !choices.isEmpty else { return nil }
+    let i = choices.firstIndex(of: current) ?? (by > 0 ? -1 : 0)
+    return choices[((i + by) % choices.count + choices.count) % choices.count]
+}
+
 /// Settings › Theme, under a family when it's picked: which of it (Catppuccin's flavour).
 struct FamilyPicker: View {
     let family: ThemeFamily
     let open: (Theme) -> Bool
+    let keys: ThemeKeys
     @AppStorage(Look.key) private var look = Look.automatic
 
     var body: some View {
+        let choices = family.members.filter { open($0) || Look($0.id) == look }.map { Look($0.id) }
         Picker("Flavour", selection: $look) {
-            ForEach(family.members.filter { open($0) || Look($0.id) == look }) { Text(family.short($0)).tag(Look($0.id)) }
+            ForEach(family.members.filter { choices.contains(Look($0.id)) }) { Text(family.short($0)).tag(Look($0.id)) }
         }
         .accessibilityIdentifier("family-picker")
+        .themeStop(.family, keys, activate: { turn(choices, 1) }, change: { turn(choices, $0) })
+    }
+
+    private func turn(_ choices: [Look], _ by: Int) {
+        if let next = cycled(look, in: choices, by: by) { look = next }
     }
 }
 
@@ -452,90 +557,109 @@ struct FamilyPicker: View {
 /// night (a dark one), of the ones you've opened.
 struct DayNightPicker: View {
     let open: (Theme) -> Bool
+    let keys: ThemeKeys
     @AppStorage(LookDefaults.dayKey) private var day = LookDefaults.day
     @AppStorage(LookDefaults.nightKey) private var night = LookDefaults.night
 
     var body: some View {
         let all = ThemeRegistry.shared.all
+        let days = all.filter { $0.scheme == .light && (open($0) || $0.id == day) }.map(\.id)
+        let nights = all.filter { $0.scheme == .dark && (open($0) || $0.id == night) }.map(\.id)
         Picker("By day", selection: $day) {
-            ForEach(all.filter { $0.scheme == .light && (open($0) || $0.id == day) }) { Text($0.name).tag($0.id) }
+            ForEach(all.filter { days.contains($0.id) }) { Text($0.name).tag($0.id) }
         }
         .accessibilityIdentifier("day-picker")
+        .themeStop(.day, keys, activate: { day = cycled(day, in: days, by: 1) ?? day },
+                   change: { day = cycled(day, in: days, by: $0) ?? day })
         Picker("By night", selection: $night) {
-            ForEach(all.filter { $0.scheme == .dark && (open($0) || $0.id == night) }) { Text($0.name).tag($0.id) }
+            ForEach(all.filter { nights.contains($0.id) }) { Text($0.name).tag($0.id) }
         }
         .accessibilityIdentifier("night-picker")
+        .themeStop(.night, keys, activate: { night = cycled(night, in: nights, by: 1) ?? night },
+                   change: { night = cycled(night, in: nights, by: $0) ?? night })
     }
 }
 
-/// Settings › Theme: each theme with a swatch of its sky; the ones you unlock show what earns them
-/// and how far you are, and open once you're there; yours that don't load say why.
-struct LookPicker: View {
+/// Settings › Theme: the themes, each with a swatch of its sky (the ones you unlock show what earns them
+/// and how far you are, and open once you're there; yours that don't load say why), then Background and
+/// Motion. On the Mac it's all one run for the keys, starting on the theme in use.
+struct ThemeSettings: View {
+    /// the Mac's section title
+    var title: String? = nil
+    /// the iPhone's line under the themes about the ones you unlock
+    var unlockFooter = false
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
     @AppStorage(Look.key) private var look = Look.automatic
     @AppStorage(ThemeProgress.earnedKey) private var earnedList = ""
     @State private var progress: ThemeProgress?
-    @FocusState private var focused: String?
+    @FocusState private var focus: ThemeKeyStop?
 
     var body: some View {
         let earned = ThemeProgress.earned(earnedList)
         let entries = ThemeEntry.list(ThemeRegistry.shared)
-        let openIDs = entries.filter { $0.open(progress, earned: earned) }.map(\.id)
-        ForEach(entries) { entry in
-            let open = entry.open(progress, earned: earned)
-            let pick = { if open, let pick = entry.pick(look, progress, earned: earned) { look = pick } }
-            Button(action: pick) {
-                ThemeRow(entry: entry, picked: entry.holds(look), open: open, progress: progress)
-            }
-            .buttonStyle(.plain)
-            .disabled(!open)
-            .modifier(ThemeRowKeys(id: entry.id, ids: openIDs, focused: $focused, pick: pick))
-            .accessibilityAddTraits(entry.holds(look) ? .isSelected : [])
-            if case .automatic = entry, look == .automatic {
-                DayNightPicker { $0.open(progress, earned: earned) }
-            }
-            if case .family(let family) = entry, entry.holds(look) {
-                FamilyPicker(family: family) { $0.open(progress, earned: earned) }
-            }
+        let picked = look.known
+        let open = { (entry: ThemeEntry) in entry.open(self.progress, earned: earned) }
+        let keys = ThemeKeys(focus: $focus, order: ThemeKeyStop.order(entries, look: picked, open: open,
+                                                                     background: picked.resolved(scheme).scene != nil))
+        Section {
+            LookPicker(entries: entries, progress: progress, earned: earned, keys: keys)
+        } header: {
+            if let title { Text(title) }
+        } footer: {
+            if unlockFooter { Text("Dusk, Aurora and Loft open as you use the board: days in a row, days on it, and decisions you answer.") }
         }
-        .task {
-            guard let api = model.api, let got = try? await BoardV1(api).progress() else { return }
-            progress = got
-            var earned = ThemeProgress.earned(earnedList)
-            for theme in ThemeRegistry.shared.all where theme.reached(got) { earned.insert(theme.id) }
-            let list = earned.sorted().joined(separator: ",")
-            if list != earnedList { earnedList = list }
+        .task { await loadProgress() }
+        .onAppear {
+            #if os(macOS)
+            if let current = entries.first(where: { $0.holds(picked) }) { focus = .row(current.id) }   // the keys start on the theme in use
+            #endif
         }
+        Section {
+            BackdropPicker(keys: keys)
+        } footer: {
+            Text("Each theme has a scene of its own, behind Today's rings.")
+        }
+    }
+
+    private func loadProgress() async {
+        guard let api = model.api, let got = try? await BoardV1(api).progress() else { return }
+        progress = got
+        var earned = ThemeProgress.earned(earnedList)
+        for theme in ThemeRegistry.shared.all where theme.reached(got) { earned.insert(theme.id) }
+        let list = earned.sorted().joined(separator: ",")
+        if list != earnedList { earnedList = list }
     }
 }
 
-/// The Mac's keys for Settings › Theme's rows (James, 5179 [5994]: everything by keyboard): ↑ and ↓ move
-/// between the themes you can pick, Return or Space picks one.
-private struct ThemeRowKeys: ViewModifier {
-    let id: String
-    /// the rows that can take the keys, in order
-    let ids: [String]
-    var focused: FocusState<String?>.Binding
-    let pick: () -> Void
+/// Settings › Theme's rows: each theme (a family as one, with its picker under it while it's picked), and
+/// Automatic's day and night pickers under it.
+struct LookPicker: View {
+    let entries: [ThemeEntry]
+    let progress: ThemeProgress?
+    let earned: Set<String>
+    let keys: ThemeKeys
+    @AppStorage(Look.key) private var look = Look.automatic
 
-    func body(content: Content) -> some View {
-        #if os(macOS)
-        content
-            .focusable()
-            .focused(focused, equals: id)
-            .onKeyPress(.downArrow) { step(1) }
-            .onKeyPress(.upArrow) { step(-1) }
-            .onKeyPress(.return) { pick(); return .handled }
-            .onKeyPress(.space) { pick(); return .handled }
-        #else
-        content
-        #endif
-    }
-
-    private func step(_ by: Int) -> KeyPress.Result {
-        guard let i = ids.firstIndex(of: id), ids.indices.contains(i + by) else { return .ignored }
-        focused.wrappedValue = ids[i + by]
-        return .handled
+    var body: some View {
+        let picked = look.known
+        ForEach(entries) { entry in
+            let open = entry.open(progress, earned: earned)
+            let pick = { if open, let next = entry.pick(picked, progress, earned: earned) { look = next } }
+            Button(action: pick) {
+                ThemeRow(entry: entry, picked: entry.holds(picked), open: open, progress: progress)
+            }
+            .buttonStyle(.plain)
+            .disabled(!open)
+            .themeStop(.row(entry.id), keys, activate: pick)
+            .accessibilityAddTraits(entry.holds(picked) ? .isSelected : [])
+            if case .automatic = entry, picked == .automatic {
+                DayNightPicker(open: { $0.open(progress, earned: earned) }, keys: keys)
+            }
+            if case .family(let family) = entry, entry.holds(picked) {
+                FamilyPicker(family: family, open: { $0.open(progress, earned: earned) }, keys: keys)
+            }
+        }
     }
 }
 
@@ -545,19 +669,8 @@ struct ThemeLink: View {
 
     var body: some View {
         NavigationLink {
-            Form {
-                Section {
-                    LookPicker()
-                } footer: {
-                    Text("Dusk, Aurora and Loft open as you use the board: days in a row, days on it, and decisions you answer.")
-                }
-                Section {
-                    BackdropPicker()
-                } footer: {
-                    Text("Each theme has a scene of its own, behind Today's rings.")
-                }
-            }
-            .navigationTitle("Theme")
+            Form { ThemeSettings(unlockFooter: true) }
+                .navigationTitle("Theme")
         } label: {
             LabeledContent("Theme", value: look.name)
         }

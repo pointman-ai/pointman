@@ -10,12 +10,7 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section("Theme") { LookPicker() }
-            Section {
-                BackdropPicker()
-            } footer: {
-                Text("Each theme has a scene of its own, behind Today's rings.")
-            }
+            ThemeSettings(title: "Theme")      // the themes, then Background and Motion: one run of keys (MB-380)
             Section("Board") {
                 if let api = model.api {
                     LabeledContent("Server", value: api.baseURL.absoluteString)

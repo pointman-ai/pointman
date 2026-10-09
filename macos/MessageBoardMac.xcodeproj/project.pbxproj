@@ -159,6 +159,7 @@
 		CF558C73AFB5712F6DB3243C /* AssetDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 803E2D339061264FD96E817B /* AssetDetailView.swift */; };
 		D188882827CF7BB38928CD2D /* Format.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9D4F865F324E00A7CE12EBD /* Format.swift */; };
 		D2269ED63659BE3EA6E8D31F /* ChartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01DFF3A2CC7B87318250C6A /* ChartView.swift */; };
+		D3AEADE78B6A8706947D798B /* ThemeKeysTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5F644F598C556C14784CA4B /* ThemeKeysTests.swift */; };
 		D3E0E1FA98CA07FBBE9FB2D9 /* PermissionCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1447200E9CD20C34238AD082 /* PermissionCard.swift */; };
 		D3E9F9D44110067AFD406BBF /* GitHubViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A15B46DFD26E149455C59BFA /* GitHubViewer.swift */; };
 		D43E4284F062828C8E50728B /* AttachRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6177B4A9924AFD07537A79E3 /* AttachRelay.swift */; };
@@ -391,6 +392,7 @@
 		E1F99995F233A6696D74FA0A /* PaneMemoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneMemoryTests.swift; sourceTree = "<group>"; };
 		E213E406427BFCA2A1169C9F /* ProjectPaneTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectPaneTests.swift; sourceTree = "<group>"; };
 		E44118B289CF8E22F29EE954 /* PagePanelCornerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PagePanelCornerTests.swift; sourceTree = "<group>"; };
+		E5F644F598C556C14784CA4B /* ThemeKeysTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeKeysTests.swift; sourceTree = "<group>"; };
 		E67C20857FD817C042F1419D /* BoardV1.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardV1.swift; sourceTree = "<group>"; };
 		E87DDDE737325E38C90019CA /* PaneHub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneHub.swift; sourceTree = "<group>"; };
 		EBCDBABE66D63B88AF3443AE /* PanelLayoutBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelLayoutBridge.swift; sourceTree = "<group>"; };
@@ -712,6 +714,7 @@
 				0AEC99B85FF7570941A4A293 /* SpeedTests.swift */,
 				77D09BD484A41A694DE409EB /* TerminalLiveTests.swift */,
 				6E7F9650C1523238D14A63A4 /* TerminalPanelsTests.swift */,
+				E5F644F598C556C14784CA4B /* ThemeKeysTests.swift */,
 			);
 			path = MessageBoardMacTests;
 			sourceTree = "<group>";
@@ -921,6 +924,7 @@
 				266D7DAE50F45D29D658E0D1 /* TerminalLiveTests.swift in Sources */,
 				AE1006FB3432E54C8466596A /* TerminalPanelsTests.swift in Sources */,
 				F31510A6C6ECFAC155D02E66 /* TerminalTests.swift in Sources */,
+				D3AEADE78B6A8706947D798B /* ThemeKeysTests.swift in Sources */,
 				727450DF0ACBA370FF23E92B /* ThemeTests.swift in Sources */,
 				ABD1341384450A406F23B5C7 /* TouchTilesTests.swift in Sources */,
 				05A5487436A22A4C5952BAF1 /* TrustedDevicesTests.swift in Sources */,

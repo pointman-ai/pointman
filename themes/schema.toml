@@ -1,7 +1,7 @@
 # Every key a theme file takes (docs/dev/themes.md). The apps, core, the CLI and the docs check theme files
 # against this one list, so a key added here is a key everywhere.
 #
-# A key: { type, required (default false), default, values (an enum's), min, max, doc }.
+# A key: { type, required (default false), default, values (an enum's), reserved (values it can't take), min, max, doc }.
 # Types: int, number, bool, string, id (^[a-z][a-z0-9-]{1,31}$), enum, color ("#RRGGBB", "#RRGGBBAA" or
 # "system.<name>"), colors (a list of colours), color_or_colors, stops (a list of {color, at}), glows (a list of
 # {color, x, y}), unlock ("days_in_a_row:N", "days_on_board:N" or "decisions_answered:N").
@@ -15,7 +15,7 @@ format = { type = "int", required = true, values = [1], doc = "This format's ver
 
 [theme]
 required = true
-keys.id = { type = "id", required = true, doc = "The theme's id: its file's name" }
+keys.id = { type = "id", required = true, reserved = ["automatic"], doc = "The theme's id: its file's name. Not \"automatic\": that's Settings › Theme's own" }
 keys.name = { type = "string", required = true, max = 24, doc = "Its name in Settings › Theme" }
 keys.summary = { type = "string", required = true, max = 80, doc = "One line under its name" }
 keys.scheme = { type = "enum", required = true, values = ["light", "dark"], doc = "Light themes are offered by day, dark ones by night" }

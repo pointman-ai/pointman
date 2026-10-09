@@ -244,41 +244,46 @@ struct Seeded {
 /// day theme's and the night theme's switch together, so it doesn't change with the time of day. Then
 /// Motion, for every theme on this device.
 struct BackdropPicker: View {
+    let keys: ThemeKeys
     @AppStorage(Look.key) private var look = Look.automatic
     @AppStorage(LookDefaults.dayKey) private var day = LookDefaults.day
     @AppStorage(LookDefaults.nightKey) private var night = LookDefaults.night
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let theme = look.resolved(scheme)
+        let picked = look.known
+        let theme = picked.resolved(scheme)
         let active = ActiveLook.shared
-        BackdropSwitch(theme: theme, together: look == .automatic ? [active.day.id, active.night.id] : [theme.id]).id(theme.id)
-        MotionSwitch()
+        BackdropSwitch(theme: theme, together: picked == .automatic ? [active.day.id, active.night.id] : [theme.id], keys: keys)
+            .id(theme.id)
+        MotionSwitch(keys: keys)
     }
 }
 
 private struct BackdropSwitch: View {
     let theme: Theme
     let together: [String]
+    let keys: ThemeKeys
     @AppStorage private var on: Bool
 
-    init(theme: Theme, together: [String]) {
+    init(theme: Theme, together: [String], keys: ThemeKeys) {
         self.theme = theme
         self.together = together
+        self.keys = keys
         _on = AppStorage(wrappedValue: false, Backdrop.key(theme.id))
     }
 
     var body: some View {
         if let scene = theme.scene {
-            Toggle(isOn: Binding(get: { on }, set: { value in
-                for t in together { UserDefaults.standard.set(value, forKey: Backdrop.key(t)) }
-            })) {
+            let set = { (value: Bool) in for t in together { UserDefaults.standard.set(value, forKey: Backdrop.key(t)) } }
+            Toggle(isOn: Binding(get: { on }, set: set)) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Background")
                     Text(scene.caption).font(.caption).foregroundStyle(.secondary)
                 }
             }
             .accessibilityIdentifier("background-switch")
+            .themeStop(.background, keys, activate: { set(!on) })
             if on {
                 BackdropScene(theme: theme)
                     .frame(height: 120)
@@ -291,6 +296,7 @@ private struct BackdropSwitch: View {
 
 /// Motion: scenes that move do, while they're on screen. Off with Reduce Motion or Low Power Mode, whatever it's set to.
 private struct MotionSwitch: View {
+    let keys: ThemeKeys
     @AppStorage(Backdrop.motionKey) private var motion = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -304,6 +310,7 @@ private struct MotionSwitch: View {
             }
         }
         .accessibilityIdentifier("motion-switch")
+        .themeStop(.motion, keys, activate: { motion.toggle() })
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in
             lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
