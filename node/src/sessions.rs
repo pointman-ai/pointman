@@ -1132,7 +1132,7 @@ mod tests {
         let dialog = |cursor_on_yes: bool| {
             let (yes, exit) = if cursor_on_yes { ("❯", " ") } else { (" ", "❯") };
             format!(
-                " WARNING: Loading development channels\n\n --dangerously-load-development-channels is for local channel development only. Do not use this option to run channels you have downloaded off the internet.\n\n Please use --channels to run a list of approved channels.\n\n Channels: server:pointman-channel\n\n {yes} 1. I am using this for local development\n {exit} 2. Exit\n\n Enter to confirm · Esc to cancel"
+                " WARNING: Loading development channels\n\n --dangerously-load-development-channels is for local channel development only. Do not use this option to run channels you have downloaded off the internet.\n\n Please use --channels to run a list of approved channels.\n\n Channels: server:pointman-agent-channel\n\n {yes} 1. I am using this for local development\n {exit} 2. Exit\n\n Enter to confirm · Esc to cancel"
             )
         };
         let q = startup_question(&dialog(true)).expect("the dialog");

@@ -667,7 +667,7 @@ async fn core_wakes_resident_agents_through_the_node() {
             "--settings".into(),
             settings.clone(),
             "--dangerously-load-development-channels".into(),
-            "server:pointman-channel".into(),
+            "server:pointman-agent-channel".into(),
             "--session-id".into(),
             sid.into()
         ]
@@ -677,7 +677,7 @@ async fn core_wakes_resident_agents_through_the_node() {
     let mut allowed: Vec<&str> =
         settings["allowedMcpServers"].as_array().unwrap().iter().map(|a| a["serverName"].as_str().unwrap()).collect();
     allowed.sort();
-    assert_eq!(allowed, ["local-one", "pointman", "pointman-channel", "proj"], "{settings}");
+    assert_eq!(allowed, ["local-one", "pointman", "pointman-agent-channel", "proj"], "{settings}");
     assert_eq!(launch["run"], "120");
     let path = launch["path"].as_str().unwrap();
     assert!(path.contains("/.local/bin:") && path.contains("/opt/homebrew/bin"), "{path}");
@@ -685,21 +685,21 @@ async fn core_wakes_resident_agents_through_the_node() {
     let mcp: Value = serde_json::from_str(&std::fs::read_to_string(&mcp_file).unwrap()).unwrap();
     let mut names: Vec<String> = mcp["mcpServers"].as_object().unwrap().keys().cloned().collect();
     names.sort();
-    assert_eq!(names, ["local-one", "pointman", "pointman-channel", "proj"]);
+    assert_eq!(names, ["local-one", "pointman", "pointman-agent-channel", "proj"]);
     assert_eq!(
         mcp["mcpServers"]["pointman"],
         json!({"type": "stdio", "command": env!("CARGO_BIN_EXE_pointman"), "args": ["mcp", "--socket", sock],
                "env": {"MB_TOKEN": "scout-tok-0123456789", "MB_SESSION": sid, "MB_MACHINE": "studio"}})
     );
     assert_eq!(
-        mcp["mcpServers"]["pointman-channel"],
+        mcp["mcpServers"]["pointman-agent-channel"],
         json!({"type": "stdio", "command": env!("CARGO_BIN_EXE_pointman"),
-               "args": ["channel", "--name", "pointman-channel"],
+               "args": ["channel", "--name", "pointman-agent-channel"],
                "env": {"POINTMAN_BOARD_URL": core.url(), "POINTMAN_BOARD_TOKEN": "scout-tok-0123456789"}})
     );
     let herdr = Client::connect(SocketTarget::session(SESSION).unwrap()).await.unwrap();
     let pane = status(&sock, "scout").await["pane"].as_str().unwrap().to_string();
-    let text = screen_shows(&herdr, &pane, "standin: channels loaded: server:pointman-channel").await;
+    let text = screen_shows(&herdr, &pane, "standin: channels loaded: server:pointman-agent-channel").await;
     assert!(text.contains("standin: prompt 1:"), "{text}");
     let snap = herdr.session_snapshot().await.unwrap();
     assert!(snap.tabs.iter().any(|t| t.label == "@scout"), "the agent's one tab");

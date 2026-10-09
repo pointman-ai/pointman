@@ -780,8 +780,10 @@ pub fn dot_mcp(folder: &Path) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-/// The board's channel's MCP server name (James's `claude()` in ~/.zshrc, thread 1018 [5638]).
-pub const CHANNEL: &str = "pointman-channel";
+/// The board's channel's MCP server name in a resident session. Not James's `pointman-channel` (his
+/// `claude()` in ~/.zshrc, thread 1018 [5638]): a session keeps to its servers by name, so his user-scope
+/// entry could load under ours and attach as him (patchbay, 1018 [5697]). His sees the flag doesn't name it.
+pub const CHANNEL: &str = "pointman-agent-channel";
 
 /// Claude Code's flag that loads a channel that isn't on its allowlist.
 pub const DEV_CHANNELS: &str = "--dangerously-load-development-channels";
@@ -1835,7 +1837,7 @@ mod tests {
         let r =
             argv(Path::new("/opt/homebrew/bin/claude"), &w, Path::new("/s/agents-mcp/scene.json"), Some(&kept), true);
         let at = r.iter().position(|x| x == "--dangerously-load-development-channels").unwrap();
-        assert_eq!((r[at - 2].as_str(), r[at + 1].as_str()), ("--settings", "server:pointman-channel"));
+        assert_eq!((r[at - 2].as_str(), r[at + 1].as_str()), ("--settings", "server:pointman-agent-channel"));
         assert_eq!(r.len(), a.len() + 2);
         w.resume = true;
         w.prompt = "--dangerously-skip-permissions".into();
@@ -1871,7 +1873,10 @@ mod tests {
         assert!(!r.contains(&"You are @scene on the Message Board".to_string()));
         assert!(r.windows(2).any(|p| p[0] == "--resume" && p[1] == w.session_id));
         assert!(!r.contains(&"--session-id".to_string()));
-        assert!(r.windows(2).any(|p| p[0] == DEV_CHANNELS && p[1] == "server:pointman-channel"), "still the channel");
+        assert!(
+            r.windows(2).any(|p| p[0] == DEV_CHANNELS && p[1] == "server:pointman-agent-channel"),
+            "still the channel"
+        );
         // it moves when the hooks pick another account; one they never placed is on the machine's own login
         assert_eq!(move_to(Some("aurelio-team"), Some("hotmail-max")).as_deref(), Some("hotmail-max"));
         assert_eq!(move_to(Some("hotmail-max"), Some("hotmail-max")), None);
@@ -2167,7 +2172,7 @@ mod tests {
         let ch = channel_server(Path::new("/bin/pointman"), "https://board.example", "file-token");
         assert_eq!(
             ch,
-            json!({"type": "stdio", "command": "/bin/pointman", "args": ["channel", "--name", "pointman-channel"],
+            json!({"type": "stdio", "command": "/bin/pointman", "args": ["channel", "--name", "pointman-agent-channel"],
                    "env": {"POINTMAN_BOARD_URL": "https://board.example", "POINTMAN_BOARD_TOKEN": "file-token"}})
         );
         // in the settings' allowedMcpServers with the session's other own servers
@@ -2175,7 +2180,7 @@ mod tests {
         let settings = crate::connectors::settings(&own, &[], Some(&[]), &[], &[]);
         assert_eq!(
             settings["allowedMcpServers"],
-            json!([{"serverName": "pointman"}, {"serverName": "pointman-channel"}])
+            json!([{"serverName": "pointman"}, {"serverName": "pointman-agent-channel"}])
         );
         assert_eq!(token_of(&json!({"env": {"MB_TOKEN": "relay"}})).as_deref(), Some("relay"));
         assert_eq!(token_of(&json!({"headers": {"Authorization": "Basic x"}})), None);
