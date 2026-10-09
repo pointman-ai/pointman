@@ -9,6 +9,7 @@ import json
 import logging
 import re
 import sqlite3
+import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -112,6 +113,7 @@ READ_ONLY = {"read_thread", "read_channel", "get_message", "search", "list_chann
              "who_is_available", "get_asset", "get_profile", "list_syncs", "usage", "read_project", "find_items"}
 
 MAIN_ROLES = ("video", "image", "audio", "usdz", "document", "preview", "poster", "thumb")
+REFRESH_EVERY = 10.0     # seconds: the MCP instructions' directory is rebuilt at most this often
 
 
 def directory(conn, budget: int = INSTRUCTIONS_LIMIT) -> str:
@@ -125,7 +127,16 @@ def directory(conn, budget: int = INSTRUCTIONS_LIMIT) -> str:
                                          (db.now() - 3 * 86400,))}
     named, open_sessions = [], []
     hidden = board.unlisted(conn)
-    for m in board.members(conn):
+    # only who it can list: members without a session, and open sessions that posted lately. Every session
+    # a machine had is a member (4,653 on mac-m4 by 9 Oct); reading them all on each rebuild was most of it
+    # (optimisation sprint, thread 6216)
+    open_ = tuple(sessions.OPEN)
+    listable = conn.execute(f"""SELECT m.*, p.handle AS parent_handle FROM members m
+                                LEFT JOIN members p ON p.id = m.parent_id
+                                WHERE m.despawned_at IS NULL AND (m.session_id IS NULL OR (
+                                    m.session_status IN ({','.join('?' * len(open_))}) AND m.id = ANY(?)))
+                                ORDER BY m.kind DESC, m.handle""", (*open_, list(posted))).fetchall()
+    for m in listable:
         if m["id"] in hidden:
             continue
         if m["session_id"]:
@@ -182,7 +193,34 @@ def build(ctx) -> MCPServer:
         finally:
             conn.close()
 
-    ctx.refresh_instructions = refresh_instructions
+    # at most once every REFRESH_EVERY seconds, the last change always followed by one: the change watcher
+    # calls it after every write anywhere (a run's progress is ~2 a second), and a session only reads the
+    # instructions when it connects (optimisation sprint, thread 6216)
+    last, pending, lock = [0.0], [None], threading.Lock()
+
+    def refresh_soon() -> None:
+        with lock:
+            wait = last[0] + REFRESH_EVERY - time.monotonic()
+            if wait > 0:
+                if pending[0] is None:
+                    pending[0] = threading.Timer(wait, run_refresh)
+                    pending[0].daemon = True
+                    pending[0].start()
+                return
+            last[0] = time.monotonic()
+        refresh_instructions()
+
+    def run_refresh() -> None:
+        with lock:
+            pending[0] = None
+            last[0] = time.monotonic()
+        try:
+            refresh_instructions()
+        except Exception:  # noqa: BLE001 - a later change tries again
+            log.exception("refreshing the MCP instructions failed")
+
+    ctx.refresh_instructions = refresh_instructions       # now (at start, and in tests)
+    ctx.refresh_instructions_soon = refresh_soon          # the change watcher's
 
     @asynccontextmanager
     async def session(context: Context):

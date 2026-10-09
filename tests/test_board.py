@@ -1160,3 +1160,25 @@ def test_a_woken_runs_own_session_never_becomes_a_member(env):
     _db.migrate(conn)
     row = conn.execute("SELECT wake, despawned_at FROM members WHERE handle = 'board-scene-thread-5'").fetchone()
     assert row[0] == 0 and row[1] is not None
+
+
+def test_the_directory_is_rebuilt_at_most_every_few_seconds_and_after_the_last_change(env, monkeypatch):
+    """The change watcher calls it after every write anywhere; it rebuilds at most every REFRESH_EVERY
+    seconds, and once more after the last change in a burst (optimisation sprint, thread 6216)."""
+    import time
+    import types
+
+    from messageboard.server import mcp_tools
+    monkeypatch.setenv("MB_MCP_VARIANT", "dyn")
+    monkeypatch.setattr(mcp_tools, "REFRESH_EVERY", 1.0)
+    ctx = types.SimpleNamespace(db_path=env["data"] / "board.db")
+    server = mcp_tools.build(ctx)
+    ctx.refresh_instructions_soon()                  # the first: at once
+    assert "Who's here" in server.instructions and "@latecomer" not in server.instructions
+    make_token(env["data"], "latecomer", "member", "agent")
+    ctx.refresh_instructions_soon()                  # inside the window: not yet
+    assert "@latecomer" not in server.instructions
+    deadline = time.time() + 5                       # but once it's over, after the last change
+    while "@latecomer" not in server.instructions and time.time() < deadline:
+        time.sleep(0.05)
+    assert "@latecomer" in server.instructions

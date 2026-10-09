@@ -3181,7 +3181,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     mcp_server = mcp_tools.build(ctx)
     app.state.mcp = mcp_server
     ctx.refresh_instructions()
-    changes.on_change.append(ctx.refresh_instructions)
+    changes.on_change.append(ctx.refresh_instructions_soon)
     # ------------------------------------------------------------ web viewer
 
     web_index = Path(__file__).parent / "web" / "index.html"
