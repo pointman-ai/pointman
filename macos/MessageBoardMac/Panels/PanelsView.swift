@@ -225,6 +225,17 @@ private struct PanelFrame: View {
         .environment(\.panelFocused, focused)
         .environment(\.inPanel, chrome)
         .environment(\.panelBar, bar)
+        // with the strip turned off, the band where it would be picks the panel up as the strip does (James,
+        // 5966 [6043]); beside the content's own clicks and drags, so nothing under it stops working
+        .simultaneousGesture(moveDrag(fromBand: true), including: bar == .hidden && chrome ? .all : .subviews)
+        .overlay(alignment: .top) {
+            // a terminal takes the pointer itself (AppKit), so its band is a thin grip above its lines
+            if bar == .hidden && chrome && panel.content?.kind == .terminal {
+                Color.clear.frame(height: Self.grip).contentShape(Rectangle())
+                    .gesture(moveDrag(fromBand: false))
+                    .pointerStyle(.grabIdle)
+            }
+        }
         // the panel's sky is rounded, not what's in it: a clipShape around selectable text (its AppKit
         // selection overlay) loops SwiftUI's layout and froze the Mac (7 Oct, 42ad238; again 8 Oct 14:35,
         // under every thread, since Tiles clipped even a lone panel to a rectangle)
@@ -292,18 +303,39 @@ private struct PanelFrame: View {
         .contentShape(Rectangle())
         .onTapGesture { panels.focus(panel.id) }
         // picked up by its strip, it goes to the half of another panel it's let go on (James, 5179 [5647])
-        .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("panels"))
-            .onChanged { panels.moving.drag(panel.id, from: $0.startLocation, to: $0.location) }
+        .gesture(moveDrag(fromBand: false))
+    }
+
+    /// how far down a panel's top a drag picks it up with the strip turned off: the strip's own height
+    static let pickUp: CGFloat = 30
+    /// a terminal's grip, above its lines
+    static let grip: CGFloat = 10
+
+    /// The drag that moves the panel to the half of another it's let go on. `fromBand`: only one that
+    /// starts in the panel's top band (the strip turned off), alongside whatever the content does.
+    private func moveDrag(fromBand: Bool) -> some Gesture {
+        let panels = nav.panels, id = panel.id
+        return DragGesture(minimumDistance: 4, coordinateSpace: .named("panels"))
+            .onChanged { v in
+                guard panels.zoomed == nil else { return }
+                if fromBand, panels.moving.panel != id {
+                    guard let f = panels.moving.frames[id], v.startLocation.x >= f.minX, v.startLocation.x <= f.maxX,
+                          v.startLocation.y >= f.minY, v.startLocation.y < f.minY + Self.pickUp else { return }
+                }
+                panels.moving.drag(id, from: v.startLocation, to: v.location)
+            }
             .onEnded { _ in
+                // a drag that picked nothing up (it started below the band) ends nothing; one Esc stopped still ends
+                guard panels.moving.panel == id || panels.moving.stopped else { return }
                 guard let landing = panels.moving.landing else {
                     withAnimation(.snappy(duration: 0.2)) { panels.moving.end() }
                     return
                 }
                 withAnimation(.spring(duration: 0.32, bounce: 0.12)) {
-                    panels.move(panel.id, onto: landing.panel, landing.side)
+                    panels.move(id, onto: landing.panel, landing.side)
                     panels.moving.end()
                 }
-            }, isEnabled: panels.zoomed == nil)
+            }
     }
 }
 
@@ -585,6 +617,8 @@ final class PanelMove {
     @ObservationIgnored var frames: [UUID: CGRect] = [:]
     /// esc: the rest of this drag does nothing
     @ObservationIgnored private var cancelled = false
+    /// Esc stopped the drag under way: its end still has to come (end())
+    var stopped: Bool { cancelled }
     @ObservationIgnored private var grabbing = false
 
     func drag(_ id: UUID, from start: CGPoint, to point: CGPoint) {
