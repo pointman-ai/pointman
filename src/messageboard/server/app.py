@@ -636,7 +636,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                         return
                     daemons = {r[0] for r in conn.execute(
                         "SELECT m.handle FROM members m JOIN tokens t ON t.member_id = m.id WHERE t.role = 'daemon'")}
-                    waking.tick(conn, agents, board.pending_wakes(conn, only=set(agents)), daemons)
+                    after = dict(conn.execute("SELECT handle, last_id FROM core_wakes").fetchall())
+                    waking.tick(conn, agents, board.pending_wakes(conn, only=set(agents), after=after), daemons)
                     waking.put_away(conn, agents)
                 finally:
                     conn.close()

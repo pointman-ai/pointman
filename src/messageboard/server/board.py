@@ -1060,7 +1060,8 @@ def wake_item(conn, row, why: str, handle: str | None = None) -> dict | None:
             "traceparent": row["traceparent"]}
 
 
-def pending_wakes(conn, only: set[str] | None = None, skip: set[str] | None = None) -> dict[str, list[dict]]:
+def pending_wakes(conn, only: set[str] | None = None, skip: set[str] | None = None,
+                  after: dict[str, int] | None = None) -> dict[str, list[dict]]:
     """For each agent the Mac can wake: what's waiting in its inbox (not yet taken). Every commit
     wakes the long polls that call this, and most of the hundreds of agents (every session ever
     named) have nothing new, so one query finds those that might, and only they get a full look.
@@ -1068,10 +1069,14 @@ def pending_wakes(conn, only: set[str] | None = None, skip: set[str] | None = No
     waker the rest, and each full look is a whole inbox read (MB-315: this was a quarter of core's CPU)."""
     maybe = _maybe_inbox(conn)
     out: dict[str, list[dict]] = {}
-    for m in conn.execute("SELECT id, handle FROM members WHERE wake = 1 AND kind = 'agent'").fetchall():
+    for m in conn.execute("SELECT id, handle, inbox_cursor FROM members WHERE wake = 1 AND kind = 'agent'").fetchall():
         if (only is not None and m["handle"] not in only) or (skip and m["handle"] in skip):
             continue
-        out[m["handle"]] = ([i for row, why in inbox(conn, m["id"], limit=50)
+        # from where its waker has got to (`after`, core's core_wakes), else what it has read: an agent
+        # away with more than 50 unread was shown the same 50 old posts every time and never woke (loupe,
+        # 10 Oct)
+        since = max(m["inbox_cursor"] or 0, (after or {}).get(m["handle"]) or 0)
+        out[m["handle"]] = ([i for row, why in inbox(conn, m["id"], since=since, limit=50)
                              if (i := wake_item(conn, row, why, m["handle"]))] if m["id"] in maybe else [])
     return out
 

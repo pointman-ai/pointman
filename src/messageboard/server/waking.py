@@ -146,10 +146,8 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
             # Rust node's spawns never woke). Posts older than FRESH count as backlog, so an agent brought
             # back doesn't wake for everything since it was first made
             born = max(m["created_at"], now - FRESH)
-            ids = [i["id"] for i in waiting]
-            at = dict(conn.execute(f"SELECT id, created_at FROM messages WHERE id IN ({','.join('?' * len(ids))})",
-                                   ids).fetchall()) if ids else {}
-            seen = max((i for i in ids if at.get(i, 0) < born), default=0)
+            # the whole backlog, not only what's in view (the oldest 50): the newest post from before then
+            seen = conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages WHERE created_at < ?", (born,)).fetchone()[0]
             conn.execute("INSERT INTO core_wakes (handle, last_id) VALUES (?, ?)", (handle, seen))
             row = {"last_id": seen, "starts": None}
         new = [i for i in waiting if i["id"] > row["last_id"] and i["author"] not in daemons]

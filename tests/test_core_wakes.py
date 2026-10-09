@@ -149,6 +149,25 @@ def test_a_post_for_a_new_agent_before_core_first_sees_it_still_wakes_it(core):
         assert "your first task" in cmd["params"]["prompt"] and "an old ask" not in cmd["params"]["prompt"]
 
 
+def test_an_agent_away_with_a_long_inbox_still_wakes_for_a_new_post(core):
+    """loupe, 10 Oct: away with more than 50 unread, core's look at it saw the oldest 50 every time (its
+    inbox from what it had read), took them as seen, and never saw a new mention past them."""
+    from messageboard.server import db
+
+    c, mac, james = core["c"], core["mac"], core["james"]
+    ch = general(c, james)
+    old = [c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": f"@scene old {n}"}).json()["id"]
+           for n in range(60)]
+    conn = db.connect(core["data"] / "board.db")
+    conn.execute(f"UPDATE messages SET created_at = created_at - 3600 WHERE id IN ({','.join('?' * len(old))})", old)
+    with node(c, mac) as ws:
+        time.sleep(0.5)                                     # core's first look: all of that is a backlog
+        task = c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene the real task"}).json()
+        cmd = command(ws)
+        assert cmd["kind"] == "agent.wake" and cmd["params"]["thread"] == task["id"], queue(core, cmd)
+        assert "the real task" in cmd["params"]["prompt"] and "old 5" not in cmd["params"]["prompt"]
+
+
 def test_without_a_node_taking_wakes_the_python_waker_keeps_them(core):
     c, mac, james = core["c"], core["mac"], core["james"]
     ch = general(c, james)
