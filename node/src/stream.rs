@@ -34,6 +34,16 @@ pub const WAIT_FOR_STREAM: Duration = Duration::from_secs(30);
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(600);
 /// Ping every this often, unless `welcome` says otherwise.
 pub const DEFAULT_PING: Duration = Duration::from_secs(20);
+/// A call to core logged on its own (else counted into the next summary): one this slow, a long poll aside.
+const SLOW_CALL: Duration = Duration::from_secs(2);
+/// Calls that wait on purpose, never slow: core's session lookups and a session's MCP calls (tools that
+/// wait for the inbox).
+const LONG_POLLS: [&str; 2] = ["/v1/node/agent/lookups", "/mcp"];
+/// How often the routine calls' counts are logged, one line for them all.
+const SUMMARY_EVERY: Duration = Duration::from_secs(600);
+
+/// Routine calls by route: how many, their total and longest ms.
+type CallCounts = BTreeMap<String, (u64, f64, f64)>;
 /// A peer silent for this many ping intervals is gone (60 s at 20 s).
 pub const DEAD_AFTER_PINGS: u32 = 3;
 /// Connecting, and waiting for `welcome`.
@@ -161,6 +171,9 @@ pub struct Stream {
     pane_resume: AtomicU64,
     /// Bytes handed to the connection and not yet written: a terminal waits while it's high.
     queued: AtomicUsize,
+    /// The routine calls since the last summary, by route (`POST /v1/node/runs/N`): how many, their total
+    /// and longest ms ([`Stream::count`]).
+    calls: Mutex<(Instant, CallCounts)>,
 }
 
 enum Ended {
@@ -182,6 +195,7 @@ impl Stream {
             wait,
             generation: AtomicU64::new(0),
             pane_resume: AtomicU64::new(0),
+            calls: Mutex::new((Instant::now(), BTreeMap::new())),
             queued: AtomicUsize::new(0),
         })
     }
@@ -309,10 +323,50 @@ impl Stream {
         };
         let ms = started.elapsed().as_secs_f64() * 1000.0;
         match &out {
-            Ok(r) => info!("{method} {path} {} {ms:.1} ms", r.status),
+            Ok(r) if r.status >= 400 => info!("{method} {path} {} {ms:.1} ms", r.status),
+            Ok(r) if started.elapsed() >= SLOW_CALL && !LONG_POLLS.iter().any(|p| path.starts_with(p)) => {
+                info!("{method} {path} {} {ms:.1} ms (slow)", r.status)
+            }
+            Ok(r) => {
+                debug!("{method} {path} {} {ms:.1} ms", r.status);
+                self.count(method, path, ms);
+            }
             Err(e) => warn!("{method} {path} failed: {e} ({ms:.1} ms)"),
         }
         out
+    }
+
+    /// A routine call, counted rather than logged (thread 6216: 93% of the Mac's node log, ~40,000 lines a
+    /// day, was one line a call, and its log export logged itself into the next export); every
+    /// [`SUMMARY_EVERY`] one line says the busiest routes' counts and times.
+    fn count(&self, method: &str, path: &str, ms: f64) {
+        let route = format!(
+            "{method} {}",
+            path.split('?')
+                .next()
+                .unwrap_or_default()
+                .split('/')
+                .map(|s| if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) { "N" } else { s })
+                .collect::<Vec<_>>()
+                .join("/")
+        );
+        let mut calls = self.calls.lock().unwrap();
+        let c = calls.1.entry(route).or_insert((0, 0.0, 0.0));
+        *c = (c.0 + 1, c.1 + ms, c.2.max(ms));
+        if calls.0.elapsed() < SUMMARY_EVERY {
+            return;
+        }
+        let mut busiest: Vec<(String, (u64, f64, f64))> = std::mem::take(&mut calls.1).into_iter().collect();
+        calls.0 = Instant::now();
+        drop(calls);
+        busiest.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
+        let total: u64 = busiest.iter().map(|(_, c)| c.0).sum();
+        let top: Vec<String> = busiest
+            .iter()
+            .take(8)
+            .map(|(r, (n, sum, max))| format!("{r} {n}× {:.0} ms avg, {max:.0} max", sum / *n as f64))
+            .collect();
+        info!("calls to core in the last {} min: {total}; {}", SUMMARY_EVERY.as_secs() / 60, top.join("; "));
     }
 
     /// Queues a call on the open connection, or gives the frame back when there's none.
@@ -685,6 +739,25 @@ mod tests {
 
     fn raw(s: &str) -> Box<RawValue> {
         RawValue::from_string(s.to_string()).unwrap()
+    }
+
+    /// Routine calls are counted by route, ids folded (`/runs/1928` is `/runs/N`), until the summary
+    /// line, which starts the count again.
+    #[tokio::test]
+    async fn routine_calls_are_counted_by_route_and_summed_up_every_ten_minutes() {
+        let s = Stream::with_wait(Duration::from_millis(10), Offer::default());
+        s.count("PATCH", "/v1/node/runs/1928", 240.0);
+        s.count("PATCH", "/v1/node/runs/1929?x=1", 260.0);
+        s.count("GET", "/v1/node/vault/linear.work", 300.0);
+        {
+            let calls = s.calls.lock().unwrap();
+            assert_eq!(calls.1.get("PATCH /v1/node/runs/N"), Some(&(2, 500.0, 260.0)));
+            assert_eq!(calls.1.get("GET /v1/node/vault/linear.work"), Some(&(1, 300.0, 300.0)));
+        }
+        s.calls.lock().unwrap().0 = Instant::now() - SUMMARY_EVERY;
+        s.count("POST", "/v1/node/agent/heartbeat", 250.0); // the summary: counting starts again
+        let calls = s.calls.lock().unwrap();
+        assert!(calls.1.is_empty() && calls.0.elapsed() < Duration::from_secs(1), "{:?}", calls.1);
     }
 
     #[test]
