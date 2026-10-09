@@ -42,3 +42,42 @@ There are no other routes for these: the panes switch that was `/v1/me/panes` is
 rows moved here once (James, [5634]: a full switch, no old routes).
 
 A new key is a line in `person_config.KEYS` (server/person_config.py), with its doc.
+
+## Extension settings: a folder each
+
+James, thread 5827 ([6198]). Each extension's settings are a file of their own, in a folder of their own:
+
+```
+~/.config/pointman/extensions/<id>/config.toml     ($XDG_CONFIG_HOME/pointman/… when that's set)
+```
+
+- **The keys** are the properties of the extension's manifest `[settings]` (its JSON Schema), with no prefix
+  in the file. On the command line they're `node.extensions.<id>.<key>`: `pointman config set
+  node.extensions.dailies.stable_seconds 30` edits this machine's file, as `app.*` keys edit core's.
+- **Every key is in the file.** The node writes it when the extension is added or first starts here: each
+  setting commented out with its default and description (as app.toml), the ones you set as values.
+- **Checked when the extension starts**, against the manifest's schema (type, enum, minimum, maximum). A bad
+  file keeps the extension from starting, and node health names the key and what's wrong. An unknown key is
+  an error, not ignored.
+- **An edit restarts the extension**: the node looks every 2 s.
+- **The folder is the extension's.** `initialize` passes `config_dir`, so an extension can keep its own files
+  there next to config.toml.
+- **agent.toml's `[extension_settings.<id>]` moves once.** On the node's first start after the change, each
+  table goes to its extension's config.toml and leaves agent.toml (backup `agent.toml.bak-extconf-<date>`).
+  A table found there afterwards is an error, not read.
+
+## Settings docs come from the code
+
+Every option has one source in the code, with its type, default and doc, and the Settings page
+(https://spacesheep.dev/@james/pointman-settings) is built from those on every push to main with the rest of
+these docs. A test fails when the code reads an option its source doesn't list.
+
+| Scope | Its source |
+|---|---|
+| `app.*` (yours, in core) | `person_config.KEYS` |
+| `node.extensions.<id>.*` | each extension's manifest `[settings]` |
+| Themes | [themes.md](themes.md)'s format and `themes/*.toml` |
+| Core's environment | `SETTINGS` in `src/messageboard/server/settings.py` |
+| A node's files, environment and flags | `node/settings.toml` (the node embeds it) |
+| The apps' own settings (each device) | `ios/settings.toml` |
+| Workspace and project files | the projects module's models |
