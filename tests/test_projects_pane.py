@@ -40,6 +40,22 @@ def test_projects_are_listed_connected_and_disconnected(env):  # noqa: F811
                                        " ORDER BY id")] == ["project.connected", "project.connected", "item.delete"]
 
 
+def test_each_project_made_or_gone_tells_the_apps(env):  # noqa: F811
+    """A project.updated carries the workspace's list as it is now (shipwright to loupe, 5179 [5888])."""
+    c, james = env["client"], env["james"]
+    def changes(after):
+        page = c.get(f"{BASE}/events?after={after}", headers=james).json()
+        return [e for e in page["items"] if e["type"] == "project.updated"], page["next"]
+
+    cursor = c.get(f"{BASE}/events", headers=james).json()["next"]
+    c.post(f"{BASE}/projects", headers=james, json={"key": "ALA", "name": "Alai Studios", "source": LINEAR})
+    [made], cursor = changes(cursor)
+    assert made["projects"] == [{"key": "ALA", "name": "Alai Studios", "source": LINEAR}] and made["post_id"] is None
+    c.delete(f"{BASE}/projects/ALA", headers=james)
+    [gone], _ = changes(cursor)
+    assert gone["projects"] == []
+
+
 def test_only_owners_and_admins_connect_projects(env):  # noqa: F811
     c = env["client"]
     olive = make_token(env["data"], "olive", "member", "human")

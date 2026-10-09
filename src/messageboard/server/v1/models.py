@@ -620,7 +620,8 @@ class EventOut(BaseModel):
                                   "gone) | permission.updated (a permission card approved, added, failed or "
                                   "declined) | layout.updated (yours: your panes' layout, saved from another device "
                                   "or by an agent of yours) | config.updated (yours: your settings, changed on "
-                                  "another device, by the CLI or in app.toml)")
+                                  "another device, by the CLI or in app.toml) | project.updated (a project made, "
+                                  "connected or gone: `projects` is the workspace's list now)")
     at: str
     workspace: str
     channel: str | None = None
@@ -645,6 +646,8 @@ class EventOut(BaseModel):
                                                            "your badges after it, so the apps needn't ask")
     layout: "LayoutOut | None" = Field(None, description="layout.updated (yours): your layout as it is now")
     config: "ConfigOut | None" = Field(None, description="config.updated (yours): your settings as they are now")
+    projects: "list[ConnectedProject] | None" = Field(None, description="project.updated: the workspace's projects "
+                                                       "as GET /v1/workspaces/{ws}/projects lists them now")
 
 
 class EventCounts(BaseModel):
