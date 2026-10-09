@@ -143,8 +143,6 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/ExtensionForms.swift
         group: Shared
-      - path: ../ios/MessageBoard/Support/RotaAccounts.swift
-        group: Shared
       - path: ../ios/MessageBoard/Support/Secrets.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Terminals.swift

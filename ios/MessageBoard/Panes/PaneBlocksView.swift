@@ -286,7 +286,7 @@ private struct PaneStat: View {
     }
 }
 
-/// A bar, as an account's 5 hours are drawn (RotaWindowBar): its label, how full, and a note.
+/// A bar, as rota draws an account's 5 hours: its label, how full, and a note.
 private struct PaneMeter: View {
     let label: String
     let value: Double

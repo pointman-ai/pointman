@@ -184,8 +184,9 @@ enum PanelTitles {
 
 /// One panel: with several, a strip on top (its number, what it is, split and close: its bar) and a
 /// ring while it has the focus; alone, just what it shows. The bar follows `app.panes.bar` (James, 4841
-/// [5719]): on top, over the panel's top while the pointer's in it (so what's under keeps its size: a
-/// terminal isn't resized by a passing pointer), or not at all.
+/// [5719]): on top; over the panel's top while the pointer's near it, in a band the bar's height and a
+/// little more (so what's under keeps its size, and a terminal you type in keeps its top rows; loupe,
+/// 5179 [5771]); or not at all.
 private struct PanelFrame: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
@@ -193,7 +194,9 @@ private struct PanelFrame: View {
     let number: Int
     let chrome: Bool
     let focused: Bool
-    @State private var hovering = false
+    /// the pointer's in the band at the panel's top, where a hover bar shows
+    @State private var nearTop = false
+    static let band: CGFloat = 42
 
     private var bar: AppConfig.Bar { chrome ? (model.config ?? AppConfig()).panesBar : .hidden }
 
@@ -206,9 +209,17 @@ private struct PanelFrame: View {
         }
         .overlay(alignment: .top) {
             // kept while it's held, as the pointer leaves the panel mid-drag (panedrag's PanelMove)
-            if bar == .hover && (hovering || nav.panels.moving.panel == panel.id) { strip.transition(.opacity) }
+            if bar == .hover && (nearTop || nav.panels.moving.panel == panel.id) { strip.transition(.opacity) }
         }
-        .onHover { inside in withAnimation(.easeOut(duration: 0.12)) { hovering = inside } }
+        .onContinuousHover { phase in
+            guard bar == .hover else { return }
+            let near: Bool
+            switch phase {
+            case .active(let at): near = at.y < Self.band
+            case .ended: near = false
+            }
+            if near != nearTop { withAnimation(.easeOut(duration: 0.12)) { nearTop = near } }
+        }
         .environment(\.panelFocused, focused)
         .environment(\.inPanel, chrome)
         .environment(\.panelBar, bar)

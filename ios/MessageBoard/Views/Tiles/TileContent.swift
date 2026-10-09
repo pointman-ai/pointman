@@ -294,18 +294,7 @@ struct TerminalTile: View {
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("terminal-reopen")
                 }
-                if !model.canOpenTerminals {
-                    Text("Only the workspace's owners open terminals.").foregroundStyle(.secondary)
-                } else if model.machines.isEmpty {
-                    ProgressView()
-                } else {
-                    ForEach(model.machines) { m in
-                        VStack(alignment: .leading, spacing: Space.xs) {
-                            Text(m.machine).font(.callout.weight(.semibold))
-                            OpenTerminalRow(machine: m) { take($0) }
-                        }
-                    }
-                }
+                TerminalMachines { take($0) }
                 Text("An agent's session, opened from its thread, shows in the terminal sheet.")
                     .font(.caption).foregroundStyle(.tertiary)
             }
@@ -318,3 +307,24 @@ struct TerminalTile: View {
     }
 }
 
+/// Open a terminal's machines: each one's Open terminal, owners only, where a node takes terminals. The
+/// iPad's terminal tile has it, and the phone's sheet once its shell ends with `on_exit` = retry.
+struct TerminalMachines: View {
+    @Environment(AppModel.self) private var model
+    let opened: (TerminalSession) -> Void
+
+    var body: some View {
+        if !model.canOpenTerminals {
+            Text("Only the workspace's owners open terminals.").foregroundStyle(.secondary)
+        } else if model.machines.isEmpty {
+            ProgressView()
+        } else {
+            ForEach(model.machines) { m in
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    Text(m.machine).font(.callout.weight(.semibold))
+                    OpenTerminalRow(machine: m, opened: opened)
+                }
+            }
+        }
+    }
+}

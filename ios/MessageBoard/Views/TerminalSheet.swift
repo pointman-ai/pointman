@@ -2,33 +2,29 @@ import SwiftTerm
 import SwiftUI
 import UIKit
 
-// The terminal on the iPhone and iPad (MB-265): a sheet with the live banner on top, SwiftTerm in the
-// middle and, while you have the keys, a key bar for what the on-screen keyboard lacks (Esc, Ctrl,
+// The terminal on the iPhone and iPad (MB-265): a sheet with SwiftTerm filling it (no live box: James,
+// 4841 [5719]) and, while you have the keys, a key bar for what the on-screen keyboard lacks (Esc, Ctrl,
 // Tab, the arrows; Blink's and Termius's pattern). A session opens read-only: you watch the agent's
 // pane at its own size, scaled to fit, until "Take the keys". Hide puts the sheet away and leaves it
-// open under the banner over the tabs. The terminal's logic is Support/Terminals.swift (shared).
+// open under the banner over the tabs. When its shell exits or its agent's session ends, the sheet
+// closes or becomes Open a terminal, as `app.panes.terminal.on_exit` says (shipwright, 5179 [5755]).
+// The terminal's logic is Support/Terminals.swift (shared).
 
 struct TerminalSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let session: TerminalSession
     @State private var screen = TerminalScreenBox()
+    /// its shell ended with `on_exit` = retry: the sheet is Open a terminal
+    @State private var choosing = false
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                TerminalLiveBanner(session: session)
-                    .padding(.horizontal, Space.m).padding(.vertical, Space.s)
-                ZStack(alignment: .top) {
-                    TerminalCanvas(session: session, box: screen)
-                    phaseOverlay
-                }
-                .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-                .padding(.horizontal, Space.s)
-                bottomBar
+            Group {
+                if choosing { opener } else { terminal }
             }
             .lookSky()
-            .navigationTitle(session.target.kind == .shell ? "Shell" : "Session")
+            .navigationTitle(choosing ? "Open a terminal" : session.target.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -36,7 +32,7 @@ struct TerminalSheet: View {
                         .accessibilityHint("Keeps it open under a banner")
                         .accessibilityIdentifier("terminal-hide")
                 }
-                if session.isOpen {
+                if session.isOpen && !choosing {
                     ToolbarItem(placement: .primaryAction) {
                         Menu {
                             if session.target.kind == .session && session.keysOn {
@@ -52,6 +48,38 @@ struct TerminalSheet: View {
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
+        .onChange(of: session.ended, initial: true) { _, ended in
+            guard ended else { return }
+            switch (model.config ?? AppConfig()).terminalOnExit {
+            case .close: model.dismissTerminal(session)              // the sheet goes with it
+            case .retry: withAnimation(.snappy(duration: 0.2)) { choosing = true }
+            }
+        }
+        .onDisappear { if choosing { model.dismissTerminal(session) } }   // put away, or another opened
+    }
+
+    private var terminal: some View {
+        VStack(spacing: 0) {
+            ZStack(alignment: .top) {
+                TerminalCanvas(session: session, box: screen)
+                phaseOverlay
+            }
+            .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+            .padding(.horizontal, Space.s)
+            bottomBar
+        }
+    }
+
+    /// Each machine's Open terminal; what opens takes this sheet's place (one terminal at a time here).
+    private var opener: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Space.m) {
+                TerminalMachines { _ in }
+            }
+            .padding(Space.xl)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .task { await model.refreshStatus() }               // which machines take terminals now
     }
 
     // MARK: - over the terminal: connecting, closed
@@ -94,7 +122,7 @@ struct TerminalSheet: View {
             KeyBar(box: screen)
         } else if session.isLive && session.target.kind == .session {
             HStack(spacing: Space.m) {
-                Label("Watching", systemImage: "eye")              // the banner says read-only (loupe, [4096])
+                Label("Watching", systemImage: "eye")
                     .font(.subheadline).foregroundStyle(.secondary)
                 Spacer(minLength: Space.s)
                 if TerminalTyping.allowed { takeKeys }
@@ -434,7 +462,7 @@ extension View {
     func terminalPresentation(_ model: AppModel) -> some View {
         sheet(isPresented: Binding(get: { model.terminalShown && model.terminal != nil },
                                    set: { model.terminalShown = $0 })) {
-            if let session = model.terminal { TerminalSheet(session: session) }
+            if let session = model.terminal { TerminalSheet(session: session).id(session.id) }   // a new one starts afresh
         }
     }
 }

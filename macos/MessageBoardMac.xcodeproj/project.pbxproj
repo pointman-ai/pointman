@@ -21,6 +21,7 @@
 		23FC678511431DDCCDACC988 /* PermissionCardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68F4D85A606BFF0C7DB2F71E /* PermissionCardTests.swift */; };
 		24A477EF2537862F08A73E77 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 0D09E8237E661F1C04BC4292 /* Assets.xcassets */; };
 		2626F806E2039364629B1108 /* MainWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 712EEBDF6BE95AA5FF427530 /* MainWindow.swift */; };
+		266D7DAE50F45D29D658E0D1 /* TerminalLiveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77D09BD484A41A694DE409EB /* TerminalLiveTests.swift */; };
 		2828D26F4092F7DBE2E6580C /* PanePatchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF9C76FC3BA7DBB7ED2BCEB9 /* PanePatchTests.swift */; };
 		2891575A74F05E4FDB24BC75 /* TelemetryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86CE799A50496E206C1F0039 /* TelemetryView.swift */; };
 		28CB2B55C3D5239B361F0E1F /* LivePosts.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBEEB3605ED55C528DB78097 /* LivePosts.swift */; };
@@ -163,7 +164,6 @@
 		E8819BF7404355F4AC10AA6A /* MachineHealth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75957F8D1B253E7FB6744337 /* MachineHealth.swift */; };
 		E97181A46D6C84537CA2481F /* BoardV1.swift in Sources */ = {isa = PBXBuildFile; fileRef = E67C20857FD817C042F1419D /* BoardV1.swift */; };
 		EE71056F360570F563BD4104 /* PaneLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61A764D677D1A3F221022573 /* PaneLayout.swift */; };
-		F18EAC79A3F5793C66289709 /* RotaAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6851E6409A8A69949FBAE8FA /* RotaAccounts.swift */; };
 		F229FA674CD915AD5047C8CE /* GitHubViewerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10329C55411C0384E93FD4E5 /* GitHubViewerTests.swift */; };
 		F2C24B495F4A7A0E91C3200B /* PanePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F742BF599592D67584FC08E /* PanePanel.swift */; };
 		F2DD8F1D93B30CD8FA4C1A74 /* InlineVideo.swift in Sources */ = {isa = PBXBuildFile; fileRef = D42657C60B4B1CFE37AC00C7 /* InlineVideo.swift */; };
@@ -254,7 +254,6 @@
 		61A764D677D1A3F221022573 /* PaneLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneLayout.swift; sourceTree = "<group>"; };
 		61F6BB20086F68CA150667F3 /* Secrets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Secrets.swift; path = ../ios/MessageBoard/Support/Secrets.swift; sourceTree = "<group>"; };
 		6843BD3CDD7A18110BB7AEE2 /* PostTables.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PostTables.swift; path = ../ios/MessageBoard/Support/PostTables.swift; sourceTree = "<group>"; };
-		6851E6409A8A69949FBAE8FA /* RotaAccounts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RotaAccounts.swift; path = ../ios/MessageBoard/Support/RotaAccounts.swift; sourceTree = "<group>"; };
 		68F4D85A606BFF0C7DB2F71E /* PermissionCardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionCardTests.swift; sourceTree = "<group>"; };
 		6948F922580A8233BF53D60F /* DecisionCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DecisionCard.swift; path = ../ios/MessageBoard/Support/DecisionCard.swift; sourceTree = "<group>"; };
 		69F50EFE76B968577D1635DA /* Throttled.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Throttled.swift; sourceTree = "<group>"; };
@@ -268,6 +267,7 @@
 		73D9AEE9B629BF3AA83DD8C0 /* PostKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostKeys.swift; sourceTree = "<group>"; };
 		74177D024BF849E2C3EEB322 /* ChartGalleryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChartGalleryTests.swift; sourceTree = "<group>"; };
 		75957F8D1B253E7FB6744337 /* MachineHealth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MachineHealth.swift; path = ../ios/MessageBoard/Support/MachineHealth.swift; sourceTree = "<group>"; };
+		77D09BD484A41A694DE409EB /* TerminalLiveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalLiveTests.swift; sourceTree = "<group>"; };
 		78A8E1546FAF4294FB3202DE /* GitHub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = GitHub.swift; path = ../ios/MessageBoard/Support/GitHub.swift; sourceTree = "<group>"; };
 		7AAAC57660239C49F2054917 /* PaneSpeedTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneSpeedTests.swift; sourceTree = "<group>"; };
 		7B312FDE124EFA1C941243E8 /* AgentSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSettings.swift; sourceTree = "<group>"; };
@@ -489,7 +489,6 @@
 				338377E10D8BC0FFF0D44A71 /* Projects.swift */,
 				DD7AC50C372D44DE5759A093 /* QuestionCard.swift */,
 				38DBC6733F036726B55284F6 /* ReadPlace.swift */,
-				6851E6409A8A69949FBAE8FA /* RotaAccounts.swift */,
 				0C296BD7F11495389ED1D100 /* ScreenCache.swift */,
 				2A9CC6FFF039A6FA93520510 /* Search.swift */,
 				61F6BB20086F68CA150667F3 /* Secrets.swift */,
@@ -640,6 +639,7 @@
 				A691582577E1DA132BC34144 /* PanelTreeTests.swift */,
 				7AAAC57660239C49F2054917 /* PaneSpeedTests.swift */,
 				0AEC99B85FF7570941A4A293 /* SpeedTests.swift */,
+				77D09BD484A41A694DE409EB /* TerminalLiveTests.swift */,
 				6E7F9650C1523238D14A63A4 /* TerminalPanelsTests.swift */,
 			);
 			path = MessageBoardMacTests;
@@ -834,6 +834,7 @@
 				86012DFA8010C417D1E68ABA /* PanelTreeTests.swift in Sources */,
 				23FC678511431DDCCDACC988 /* PermissionCardTests.swift in Sources */,
 				2F2CB61BFF7DB8494B518F6C /* SpeedTests.swift in Sources */,
+				266D7DAE50F45D29D658E0D1 /* TerminalLiveTests.swift in Sources */,
 				AE1006FB3432E54C8466596A /* TerminalPanelsTests.swift in Sources */,
 				F31510A6C6ECFAC155D02E66 /* TerminalTests.swift in Sources */,
 				ABD1341384450A406F23B5C7 /* TouchTilesTests.swift in Sources */,
@@ -942,7 +943,6 @@
 				AA945A56C1AA4E9850750891 /* Projects.swift in Sources */,
 				73A2223EE1255423645A6958 /* QuestionCard.swift in Sources */,
 				80FFE89EDD692414A7B25B60 /* ReadPlace.swift in Sources */,
-				F18EAC79A3F5793C66289709 /* RotaAccounts.swift in Sources */,
 				5E47D5F5745FC7C12A567961 /* ScreenCache.swift in Sources */,
 				E53E6BF7264F5AE6B94C86BF /* Search.swift in Sources */,
 				836230D68CB27653D9246E7D /* Secrets.swift in Sources */,
