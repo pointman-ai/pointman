@@ -99,8 +99,10 @@ struct BoardSplitView: View {
         // panes after the Mac sleeps: core has closed them by then, so they open again (shipwright, 5179 [5451])
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in
             model.paneHubFor?.hub.wentAway()
+            Wire.shared.wentAway()
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
+            Wire.shared.cameBack()                  // a new connection to core after a sleep it outlasted
             Task { await model.paneHubFor?.hub.cameBack() }
         }
         // what you're looking at goes to every pane, and with each open

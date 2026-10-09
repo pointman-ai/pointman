@@ -154,6 +154,30 @@ final class WireTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(started), 2.5, "stopped with the session, not after its 5 s")
     }
 
+    /// Back after longer than core keeps an idle connection: a new session, and the long poll on the old one
+    /// stops (to ask again on the new); back sooner, the same connection (sprint, thread 6216).
+    func testBackFromAwayTakesANewConnection() async throws {
+        let wire = wire()
+        let first = wire.session
+        wire.wentAway()
+        wire.cameBack()
+        XCTAssertTrue(wire.session === first, "away a moment: the same connection")
+        Wire.awayLimit = 0
+        defer { Wire.awayLimit = 30 }
+        async let poll: (Data, URLResponse) = wire.data(for: URLRequest(url: URL(string: "https://wire.test/away-events")!), wait: 5)
+        try await Task.sleep(for: .milliseconds(150))
+        wire.wentAway()
+        try await Task.sleep(for: .milliseconds(20))
+        wire.cameBack()
+        XCTAssertFalse(wire.session === first, "away longer than core keeps it: a new connection")
+        do {
+            _ = try await poll
+            XCTFail("the poll on the old connection stops")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .cancelled)
+        }
+    }
+
     /// Long polls share the app's Wire (and so its connection, which they keep busy) with a wait of
     /// their own: a read's half second of silence doesn't cut them off or retire the session.
     func testALongPollOnTheSharedWireWaitsItsOwnTime() async throws {

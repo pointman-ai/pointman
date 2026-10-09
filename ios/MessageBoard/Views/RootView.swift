@@ -125,6 +125,7 @@ struct MainTabs: View {
         .task { await model.openTerminalFromLaunch() }
         .task { await model.registerDevice() }                // MB-271: this device's key, for signed terminals
         .onChange(of: phase) { _, new in
+            if new == .background { Wire.shared.wentAway() } else if new == .active { Wire.shared.cameBack() }   // first: a new connection
             if new == .active { Task { await model.refreshBoard() } }
             if new == .background { model.terminal?.wentAway() } else if new == .active { model.terminal?.cameBack() }
             // panes too: after a while away core has closed them, so they open again (shipwright, 5179 [5451])

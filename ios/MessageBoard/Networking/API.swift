@@ -829,6 +829,26 @@ final class Wire: @unchecked Sendable {
         }
     }
 
+    /// when the device went away (asleep, or the app in the background)
+    private var awayAt: Date?
+    /// longer away than core keeps an idle connection (its HTTP/3 closes one after 30 s)
+    static var awayLimit: TimeInterval = 30
+
+    func wentAway() { lock.withLock { awayAt = Date() } }
+
+    /// Back after longer than core keeps an idle connection: requests go on a new session (a new
+    /// connection) at once, and the long poll on the old one stops and asks again, rather than each
+    /// waiting out its timeout on a connection core has dropped, a read 5 s and the events 55 s
+    /// (sprint, thread 6216). A shorter time away keeps the connection.
+    func cameBack() {
+        let away: TimeInterval? = lock.withLock {
+            defer { awayAt = nil }
+            return awayAt.map { Date().timeIntervalSince($0) }
+        }
+        guard let away, away > Self.awayLimit else { return }
+        _ = retire(session)
+    }
+
     static func deadConnection(_ error: Error) -> Bool {
         guard let e = error as? URLError else { return false }
         return [.timedOut, .networkConnectionLost, .secureConnectionFailed].contains(e.code)
