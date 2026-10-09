@@ -58,6 +58,15 @@ struct TileContent: View {
             }
         case .pane?:
             PaneTile(panel: panel)
+        case .project?:
+            // a connected project's board: core's own, or an extension's board pane (MB-377)
+            ProjectPane(slot: panel.id, key: panel.content?.project,
+                        isGone: { [tiles, id = panel.id, now = panel.content] in tiles.tree.panel(id)?.content != now },
+                        pick: { [tiles, id = panel.id] key in
+                            withAnimation(.snappy(duration: 0.2)) { tiles.set(id, content: PanelContent(kind: .project, project: key)) }
+                        })
+                .id(panel.content?.project)
+                .background { SkyBackground() }
         }
     }
 }
@@ -75,6 +84,7 @@ enum TileTitles {
             if let h = t["handle"]?.string { return "@\(h)'s session" }
             return t["machine"]?.string.map { "Shell on \($0)" } ?? content.kind.title
         case .github: return content.url.flatMap(URL.init(string:)).map(GitHubViewer.label) ?? content.kind.title
+        case .project: return content.project.map { model.connectedProjects.project($0)?.name ?? $0 } ?? content.kind.title
         case .pane:
             let open = model.paneHub?.panes.values.first { $0.request == content.pane?.request() }
             return open?.title ?? content.pane?.raw["extension"]?.string?.capitalized ?? content.kind.title
@@ -95,6 +105,7 @@ extension TileTitles {
         case .pane, .terminal:
             if let by = content.pane?.raw["opened_by"]?.string, by != model.me?.handle { return "opened by @\(by)" }
             return model.paneHub?.panes.values.first { $0.request == content.pane?.request() }?.machine
+        case .project: return content.project.flatMap { model.connectedProjects.project($0)?.ext }
         default: return nil
         }
     }
@@ -105,7 +116,7 @@ struct TileChooser: View {
     @Environment(TouchTiles.self) private var tiles
     let panel: Panel
 
-    static let kinds: [PanelKind] = [.thread, .inbox, .terminal, .accounts]
+    static let kinds: [PanelKind] = [.thread, .project, .inbox, .terminal, .accounts]
 
     var body: some View {
         VStack(spacing: Space.m) {

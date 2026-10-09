@@ -197,7 +197,7 @@ struct RouteView: View {
         case .thread(let id, let focus): ThreadView(threadId: id, focus: focus)
         case .message(let id): MessageAttachmentsView(messageId: id)
         case .doc(let url): SafariView(url: url).ignoresSafeArea()
-        case .project(let key): ProjectBoardView(key: key, open: { model.open(.item($0)) })
+        case .project(let key): ProjectScreen(key: key, open: { model.open(.item($0)) })
         case .item(let id): ProjectItemView(id: id)
         case .myWork: MyWorkView()
         case .roadmap: ProjectBoardView(roadmap: { model.open(.item($0)) })

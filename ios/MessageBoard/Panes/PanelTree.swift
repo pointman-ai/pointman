@@ -3,14 +3,14 @@ import Foundation
 
 // Tiles (James, thread 649 [4106], design asset 1392): the thread pane is one tree of splits, tmux's
 // way. A panel shows one thing (a thread, the Claude accounts, a file, an artifact, a web page, Inbox,
-// a GitHub link's diff); a split puts two side by side (h) or one over the other (v), the first taking
+// a GitHub link's diff, a project's board); a split puts two side by side (h) or one over the other (v), the first taking
 // `ratio` of the room. With one panel it's the app as it always was. Everything here is plain values,
 // so it's tested on its own (PanelTreeTests); the Mac's Panels.swift keeps the window's tree, and
 // PanelsView.swift draws it. Shared with the iPad (MB-290).
 
 /// What a panel shows.
 enum PanelKind: String, Codable, CaseIterable, Identifiable {
-    case thread, accounts, terminal, file, artifact, page, inbox, github, pane
+    case thread, accounts, terminal, file, artifact, page, inbox, github, pane, project
 
     var id: String { rawValue }
 
@@ -25,6 +25,7 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
         case .inbox: "Inbox"
         case .github: "GitHub"
         case .pane: "Pane"
+        case .project: "Project"
         }
     }
 
@@ -39,6 +40,7 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
         case .inbox: "tray"
         case .github: "arrow.triangle.pull"
         case .pane: "square.on.square"
+        case .project: "rectangle.split.3x1"
         }
     }
 }
@@ -61,6 +63,8 @@ struct PanelContent: Codable, Hashable {
     var url: String? = nil
     /// an extension's pane, or a terminal, as core's layout says to open it (Panes/PaneLayout.swift)
     var pane: PaneLayout.Spec? = nil
+    /// a Project panel's project, by key (MB, ALA); nil while it asks which (Panes/ProjectPane.swift)
+    var project: String? = nil
 
     static func thread(_ id: Int) -> PanelContent { .init(kind: .thread, thread: id) }
 }

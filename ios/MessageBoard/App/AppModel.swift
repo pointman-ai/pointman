@@ -147,6 +147,8 @@ final class AppModel {
     let gitHubLinks = GitHubLinkStates()
     /// projects and their boards (Support/Projects.swift)
     let projects = ProjectsModel()
+    /// every project in the workspace, core's own and those an extension serves (Panes/ProjectPane.swift)
+    let connectedProjects = ConnectedProjects()
     /// what each machine runs and what needs updating or signing in (Support/MachineParts.swift)
     let upkeep = UpkeepModel()
     /// others' new posts as they arrive on API v1's events, by thread (Support/LivePosts.swift)
@@ -501,6 +503,10 @@ final class AppModel {
             }
             if e._type == "layout.updated" {
                 if let l = e.layout.flatMap(PaneLayout.init(core:)), l.version > (paneLayout?.version ?? -1) { paneLayout = l }
+                continue
+            }
+            if e._type == "project.updated" {               // a project connected, made or taken away (MB-376)
+                Task { await connectedProjects.load(api) }
                 continue
             }
             if e._type == "config.updated" {                // your settings, changed on another device or in app.toml

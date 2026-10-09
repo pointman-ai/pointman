@@ -141,6 +141,7 @@ enum PanelTitles {
         case .page: return content.url.flatMap { URL(string: $0)?.host() } ?? content.kind.title
         case .github: return content.url.flatMap(URL.init(string:)).map(GitHubViewer.label) ?? content.kind.title
         case .pane: return paneTitle(content, model: model)
+        case .project: return content.project.map { model.connectedProjects.project($0)?.name ?? $0 } ?? content.kind.title
         default: return content.kind.title
         }
     }
@@ -161,6 +162,7 @@ enum PanelTitles {
             return model.channels.first { $0.id == channel }.map { $0.isDM ? $0.title : "#\($0.name ?? $0.title)" }
         case .accounts: return "rota"
         case .artifact: return "artifact"
+        case .project: return content.project.flatMap { model.connectedProjects.project($0)?.ext }
         case .terminal:
             // what the live box said, now the box is gone (James, 4841 [5719]): a session's keys, the connection
             guard let s = content.session.flatMap({ id in model.terminals.first { $0.id.uuidString == id } }) else { return nil }
@@ -354,6 +356,14 @@ private struct PanelBody: View {
             }
         case .pane?:
             PanePanel(panel: panel)
+        case .project?:
+            // a connected project's board: core's own, or an extension's board pane (MB-377)
+            ProjectPane(slot: panel.id, key: panel.content?.project,
+                        isGone: { [panels = nav.panels, id = panel.id, now = panel.content] in panels.tree.panel(id)?.content != now },
+                        pick: { [panels = nav.panels, id = panel.id] key in
+                            withAnimation(.snappy(duration: 0.2)) { panels.set(id, content: PanelContent(kind: .project, project: key)) }
+                        })
+                .id(panel.content?.project)
         case .github?:
             if let url = panel.content?.url.flatMap(URL.init(string:)) {
                 // the github extension's view pane (P5), and only that (James, 5179 [5635])
@@ -364,13 +374,13 @@ private struct PanelBody: View {
     }
 }
 
-/// A new panel: what goes in it (1 a thread … 6 Inbox), by click or by its number.
+/// A new panel: what goes in it (1 a thread, 2 a project … 7 Inbox), by click or by its number.
 private struct PanelChooser: View {
     @Environment(Navigator.self) private var nav
     let panel: Panel
     @FocusState private var focused: Bool
 
-    private static let kinds: [PanelKind] = [.thread, .accounts, .terminal, .file, .artifact, .inbox]
+    private static let kinds: [PanelKind] = [.thread, .project, .accounts, .terminal, .file, .artifact, .inbox]
 
     var body: some View {
         VStack(spacing: Space.m) {

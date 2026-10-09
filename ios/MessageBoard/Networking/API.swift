@@ -2,6 +2,12 @@ import CryptoKit
 import Foundation
 import os
 
+/// An extension's command that didn't answer: its own words, or how long it was given.
+struct CommandFailed: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
 enum APIError: LocalizedError {
     case http(Int, String)
     case notPaired
@@ -620,6 +626,58 @@ struct API {
             return .newer(newer)
         }
         return .saved(try JSONDecoder().decode(PaneLayout.self, from: try checked(data, response)))
+    }
+
+    // MARK: connected projects (MB-376/377; Panes/ProjectPane.swift)
+    // Plain requests too: a project's source is core's own or an extension's target, which is the
+    // extension's shape.
+
+    /// Every project in the workspace: core's own, and each an extension serves once it's connected.
+    func connectedProjects() async throws -> [ConnectedProject] {
+        let got = try JSONDecoder().decode(JSONValue.self, from: try await fetch(request("GET", "/v1/workspaces/\(try await ws())/projects")))
+        let list: [JSONValue]
+        switch got {
+        case .array(let a): list = a
+        case .object(let o): if case .array(let a)? = o["items"] { list = a } else { list = [] }
+        default: list = []
+        }
+        return list.compactMap(ConnectedProject.init)
+    }
+
+    /// Connects a project (owners and admins): a new one of core's own (`source` nil), or what an
+    /// extension's board opens by its target. A key that's taken is a 409.
+    func connectProject(key: String, name: String, source: ConnectedProject.Source) async throws -> ConnectedProject {
+        let body = try JSONSerialization.data(withJSONObject: ["key": key, "name": name, "source": PaneJSON.any(source.json) ?? "native"])
+        let got = try JSONDecoder().decode(JSONValue.self, from: try await fetch(request("POST", "/v1/workspaces/\(try await ws())/projects", body: body)))
+        return ConnectedProject(got) ?? ConnectedProject(key: key, name: name, source: source)
+    }
+
+    /// The workspace's extensions as core lists them, read as they come (a pane's `targets` is newer
+    /// than this app's generated client).
+    func extensionsListed() async throws -> JSONValue {
+        try JSONDecoder().decode(JSONValue.self, from: try await fetch(request("GET", "/v1/workspaces/\(try await ws())/extensions")))
+    }
+
+    /// Runs one of an extension's commands as a job on a machine, and waits (up to `wait`) for what it
+    /// answers: the job's `result`.
+    func runCommand(_ kind: String, machine: String?, wait: Duration = .seconds(30)) async throws -> JSONValue {
+        let ws = try await ws()
+        var b: [String: Any] = ["kind": kind, "params": [String: Any]()]
+        if let machine { b["machine"] = machine }
+        var job = try JSONDecoder().decode(JSONValue.self, from: try await fetch(
+            request("POST", "/v1/workspaces/\(ws)/jobs", body: try JSONSerialization.data(withJSONObject: b))))
+        guard let id = job.object?["id"]?.string else { throw CommandFailed(message: "Core didn't take \(kind).") }
+        let until = ContinuousClock.now + wait
+        while true {
+            let status = job.object?["status"]?.string ?? ""
+            if status == "done" { return job.object?["result"] ?? .null }
+            if ["failed", "cancelled"].contains(status) {
+                throw CommandFailed(message: job.object?["message"]?.string ?? "\(kind) \(status).")
+            }
+            guard ContinuousClock.now < until else { throw CommandFailed(message: "\(kind) didn't answer in time.") }
+            try await Task.sleep(for: .milliseconds(500))
+            job = try JSONDecoder().decode(JSONValue.self, from: try await fetch(request("GET", "/v1/workspaces/\(ws)/jobs/\(id)")))
+        }
     }
 
     /// Your settings, every key with its default filled in where you set none (Support/AppConfig.swift).

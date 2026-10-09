@@ -347,6 +347,7 @@ enum JSONValue: Codable, Hashable {
     var double: Double? { if case .number(let n) = self { return n }; return nil }
     var int: Int? { double.map { Int($0) } }
     var bool: Bool? { if case .bool(let b) = self { return b }; return nil }
+    var object: [String: JSONValue]? { if case .object(let o) = self { return o }; return nil }
 
     var display: String {
         switch self {

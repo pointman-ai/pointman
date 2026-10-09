@@ -209,7 +209,6 @@ enum PanePatch {
 }
 
 private extension JSONValue {
-    var object: [String: JSONValue]? { if case .object(let o) = self { return o }; return nil }
     /// an item's or a block's id
     var id: String? { object?["id"]?.string }
     var kindName: String {

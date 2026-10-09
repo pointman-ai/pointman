@@ -108,7 +108,7 @@ struct PaneLayout: Codable, Hashable {
         }
     }
 
-    /// How to open one pane. Threads and boards are core's own (native); the rest are an extension's
+    /// How to open one pane. Threads and projects are core's own (native); the rest are an extension's
     /// pane or a terminal. Kept as core sends it, so a kind this app doesn't know survives a save.
     struct Spec: Codable, Hashable {
         var raw: [String: JSONValue]
@@ -126,11 +126,18 @@ struct PaneLayout: Codable, Hashable {
             return Spec(r)
         }
 
+        /// A Project panel (MB-377): a connected project's board, by key; with none, it asks which.
+        static func project(_ key: String?) -> Spec {
+            var r: [String: JSONValue] = ["kind": .string("project")]
+            if let key { r["project"] = .string(key) }
+            return Spec(r)
+        }
+
         static func ext(_ name: String, open: String, target: JSONValue) -> Spec {
             Spec(["extension": .string(name), "open": .string(open), "target": target])
         }
 
-        /// `thread`, `board`, `terminal`, or `extension` for an extension's pane
+        /// `thread`, `project`, `terminal`, or `extension` for an extension's pane
         var kind: String { raw["kind"]?.string ?? (raw["extension"] != nil ? "extension" : "unknown") }
 
         /// What to ask core for, for an extension's pane.

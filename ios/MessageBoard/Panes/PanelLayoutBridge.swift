@@ -36,6 +36,8 @@ enum PanelLayoutBridge {
             return .ext("rota", open: "accounts", target: .object(c.source.map { ["source": .string($0)] } ?? [:]))
         case .inbox:
             return PaneLayout.Spec(["kind": .string("inbox")])
+        case .project:
+            return .project(c.project)
         case .file, .artifact:
             var r: [String: JSONValue] = ["kind": .string("asset"), "as": .string(c.kind.rawValue)]
             if let a = c.asset { r["asset"] = .string("asset_\(a)") }
@@ -80,6 +82,8 @@ enum PanelLayoutBridge {
             return PanelContent(kind: .terminal, pane: s)
         case "inbox":
             return PanelContent(kind: .inbox)
+        case "project":
+            return PanelContent(kind: .project, project: raw["project"]?.string)
         case "asset":
             return PanelContent(kind: raw["as"]?.string == "artifact" ? .artifact : .file, asset: number("asset", "asset_"),
                                 version: raw["version"]?.int, title: raw["title"]?.string)

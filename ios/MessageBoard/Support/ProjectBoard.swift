@@ -24,6 +24,8 @@ struct ProjectBoardView: View {
     let home: String?
     /// opens a card (its item's id)
     var open: (String) -> Void
+    /// in a Project panel (Panes/ProjectPane.swift): its pickers sit on top of it, not in the window's toolbar
+    var inPane = false
     @State private var page: ProjectColumn? = .todo
     @State private var failed: String?
     @AppStorage("projectView") private var view = ProjectView.board
@@ -32,9 +34,10 @@ struct ProjectBoardView: View {
     /// what the Gantt view shows: this project, or (zoomed out) the Roadmap
     @State private var scope: GanttScope
 
-    init(key: String, open: @escaping (String) -> Void) {
+    init(key: String, open: @escaping (String) -> Void, inPane: Bool = false) {
         home = key
         self.open = open
+        self.inPane = inPane
         _scope = State(initialValue: .project(key))
     }
 
@@ -97,7 +100,13 @@ struct ProjectBoardView: View {
         .safeAreaInset(edge: .top, spacing: 0) { pickers.padding(.horizontal, Space.l).padding(.vertical, Space.xs) }
         .toolbar(phone && !upright && view == .timeline ? .hidden : .automatic, for: .tabBar)   // sideways, the rows need the height
         #else
-        .toolbar { ToolbarItemGroup(placement: .primaryAction) { pickers } }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if inPane {
+                pickers.labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Space.l).padding(.vertical, Space.xs)
+            }
+        }
+        .toolbar { if !inPane { ToolbarItemGroup(placement: .primaryAction) { pickers } } }
         #endif
         .navigationTitle(title)
         .task { await load() }

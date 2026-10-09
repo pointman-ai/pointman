@@ -154,7 +154,7 @@ struct BoardSplitView: View {
             NavigationStack(path: $nav.detailPath) {
                 Group {
                     if case .project(let key)? = nav.sidebar {
-                        ProjectBoardView(key: key, open: { id in withAnimation(.snappy(duration: 0.25)) { nav.item = id } }).id(key)
+                        ProjectScreen(key: key, open: { id in withAnimation(.snappy(duration: 0.25)) { nav.item = id } }).id(key)
                     } else if nav.sidebar == .roadmap {
                         ProjectBoardView(roadmap: { id in withAnimation(.snappy(duration: 0.25)) { nav.item = id } })
                     }
@@ -279,7 +279,7 @@ struct RouteView: View {
         case .thread(let id, let focus): ThreadView(threadId: id, focus: focus)
         case .profile(let handle): ProfileView(handle: handle)
         case .doc(let url): DocPageView(url: url)
-        case .project(let key): ProjectBoardView(key: key, open: { nav.detailPath.append(.item($0)) })
+        case .project(let key): ProjectScreen(key: key, open: { nav.detailPath.append(.item($0)) })
         case .roadmap: ProjectBoardView(roadmap: { nav.detailPath.append(.item($0)) })
         case .item(let id): ProjectItemView(id: id)
         case .channel, .folder, .requests, .myWork: Color.clear      // not pushed here: the sky alone
