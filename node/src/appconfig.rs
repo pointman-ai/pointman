@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use serde_json::{json, Map, Value};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tracing::{debug, info, warn};
 
 use crate::config;
@@ -267,9 +267,9 @@ pub enum Put {
 
 /// Sends `values` at core's version, again once at the current one when another change got there first.
 pub fn put(store: &dyn Store, config: &Value, values: &Map<String, Value>) -> Result<Value, String> {
-    match store.put(config["version"].as_i64().unwrap_or(0), values)? {
+    match store.put(version(config), values)? {
         Put::Done(c) => Ok(c),
-        Put::Stale(current) => match store.put(current["version"].as_i64().unwrap_or(0), values)? {
+        Put::Stale(current) => match store.put(version(&current), values)? {
             Put::Done(c) => Ok(c),
             Put::Stale(_) => Err("core's config kept changing while this was sent: try again".into()),
         },
@@ -287,74 +287,142 @@ pub struct Synced {
     pub kept: bool,
 }
 
-/// Keeps `file` in step with core: what changed in it since it was last written goes to core first,
-/// then it's written again from core's config. Returns core's config and what happened. With `send`
-/// false, the file's changes stay in it and it's rewritten only if it has none.
-pub fn sync(store: &dyn Store, file: &Path, synced: &Path, send: bool) -> Result<(Value, Value, Synced), String> {
-    // the config first: a machine nobody approved stops at one call
-    let mut config = store.get()?;
-    let schema = store.schema()?;
-    let all = keys(&schema, Some(SCOPE));
-    let mut did = Synced::default();
+/// What the file says against core's config: the changes to send, and the file and its record as they are.
+pub struct Plan {
+    all: Vec<Key>,
+    pub edits: Map<String, Value>,
+    text: Option<String>,
+    base_text: Option<String>,
+}
+
+/// Reads the file and what was last written to it, and works out what changed in it (no calls).
+pub fn plan(schema: &Value, config: &Value, file: &Path, synced: &Path) -> Result<Plan, String> {
+    let all = keys(schema, Some(SCOPE));
     let text = std::fs::read_to_string(file).ok();
     let base_text = std::fs::read_to_string(synced).ok();
-    let mut keep_file = false;
+    let mut edits = Map::new();
     if let Some(text) = &text {
         let now = parse(text, &all)?;
         let base = match &base_text {
             Some(b) => Some(parse(b, &all)?),
             None => None,
         };
-        let edits = changes(&now, base.as_ref(), &config);
-        if !edits.is_empty() {
-            if send {
-                for k in edits.keys() {
-                    find(&all, k).map_err(|e| format!("{}: {e}", file.display()))?;
-                }
-                config = put(store, &config, &edits)?;
-                did.sent = edits;
-            } else {
-                keep_file = true;
-                did.kept = true;
-            }
+        edits = changes(&now, base.as_ref(), config);
+    }
+    Ok(Plan { all, edits, text, base_text })
+}
+
+impl Plan {
+    /// Every key the file changed is one core has, checked before anything is sent.
+    pub fn check(&self, file: &Path) -> Result<(), String> {
+        for k in self.edits.keys() {
+            find(&self.all, k).map_err(|e| format!("{}: {e}", file.display()))?;
+        }
+        Ok(())
+    }
+
+    /// The file and its record written from core's config, unless `keep` (changes not sent stay in
+    /// it). Whether the file was written.
+    pub fn finish(&self, config: &Value, file: &Path, synced: &Path, keep: bool) -> Result<bool, String> {
+        if keep {
+            return Ok(false);
+        }
+        let fresh = render(&self.all, config);
+        let wrote = self.text.as_deref() != Some(fresh.as_str());
+        if wrote {
+            write(file, &fresh)?;
+        }
+        if self.base_text.as_deref() != Some(fresh.as_str()) {
+            write(synced, &fresh)?;
+        }
+        Ok(wrote)
+    }
+}
+
+fn version(config: &Value) -> i64 {
+    config["version"].as_i64().unwrap_or(0)
+}
+
+/// Keeps `file` in step with core: what changed in it since it was last written goes to core first,
+/// then it's written again from core's config. Returns core's schema and config, and what happened. With
+/// `send` false, the file's changes stay in it and it's rewritten only if it has none.
+pub fn sync(store: &dyn Store, file: &Path, synced: &Path, send: bool) -> Result<(Value, Value, Synced), String> {
+    // the config first: a machine nobody approved stops at one call
+    let mut config = store.get()?;
+    let schema = store.schema()?;
+    let p = plan(&schema, &config, file, synced)?;
+    let mut did = Synced::default();
+    if !p.edits.is_empty() {
+        if send {
+            p.check(file)?;
+            config = put(store, &config, &p.edits)?;
+            did.sent = p.edits.clone();
+        } else {
+            did.kept = true;
         }
     }
-    let fresh = render(&all, &config);
-    if !keep_file && text.as_deref() != Some(fresh.as_str()) {
-        write(file, &fresh)?;
-        did.wrote = true;
-    }
-    if !keep_file && base_text.as_deref() != Some(fresh.as_str()) {
-        write(synced, &fresh)?;
-    }
+    did.wrote = p.finish(&config, file, synced, did.kept)?;
     Ok((schema, config, did))
 }
 
 // ------------------------------------------------------------------------------- the node's half
 
 /// Core as the node reaches it, over its stream: `/v1/node/config` is the config of the person who
-/// approved this machine (404 until someone has). Used from a blocking thread.
-struct NodeStore {
+/// approved this machine (404 until someone has). Async all through, so nothing of it outlives the node.
+struct Node {
     stream: Arc<Stream>,
-    rt: tokio::runtime::Handle,
 }
 
-impl NodeStore {
-    fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Value), String> {
+impl Node {
+    async fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Value), String> {
         let raw = body.map(serde_json::value::to_raw_value).transpose().map_err(|e| e.to_string())?;
         let reply = self
-            .rt
-            .block_on(self.stream.call(method, path, &Map::new(), &BTreeMap::new(), raw.as_deref()))
+            .stream
+            .call(method, path, &Map::new(), &BTreeMap::new(), raw.as_deref())
+            .await
             .map_err(|e| format!("{method} {path}: {e}"))?;
         let v: Value = reply.body.as_deref().and_then(|b| serde_json::from_str(b.get()).ok()).unwrap_or(Value::Null);
         Ok((reply.status, v))
     }
 
-    fn ok(&self, path: &str) -> Result<Value, String> {
-        match self.call("GET", path, None)? {
+    async fn get(&self, path: &str) -> Result<Value, String> {
+        match self.call("GET", path, None).await? {
             (200..=299, v) => Ok(v),
             (status, v) => Err(format!("GET {path}: {status} {}", message(&v))),
         }
+    }
+
+    async fn put(&self, version: i64, values: &Map<String, Value>) -> Result<Put, String> {
+        match self.call("PUT", "/v1/node/config", Some(&json!({"version": version, "values": values}))).await? {
+            (200..=299, v) if v.is_object() => Ok(Put::Done(v)),
+            (200..=299, _) => Ok(Put::Done(self.get("/v1/node/config").await?)),
+            (409, v) => match v.pointer("/error/current").or_else(|| v.get("current")).filter(|c| c.is_object()) {
+                Some(c) => Ok(Put::Stale(c.clone())),
+                None => Ok(Put::Stale(self.get("/v1/node/config").await?)),
+            },
+            (status, v) => Err(format!("PUT /v1/node/config: {status} {}", message(&v))),
+        }
+    }
+
+    /// [`sync`], as the node does it: what was saved in the file goes to core, then the file follows core.
+    async fn sync(&self, file: &Path, synced: &Path) -> Result<(Value, Synced), String> {
+        let mut config = self.get("/v1/node/config").await?;
+        let schema = self.get("/v1/config/schema").await?;
+        let p = plan(&schema, &config, file, synced)?;
+        let mut did = Synced::default();
+        if !p.edits.is_empty() {
+            p.check(file)?;
+            config = match self.put(version(&config), &p.edits).await? {
+                Put::Done(c) => c,
+                Put::Stale(current) => match self.put(version(&current), &p.edits).await? {
+                    Put::Done(c) => c,
+                    Put::Stale(_) => return Err("core's config kept changing while app.toml was sent".into()),
+                },
+            };
+            did.sent = p.edits.clone();
+        }
+        did.wrote = p.finish(&config, file, synced, false)?;
+        Ok((config, did))
     }
 }
 
@@ -363,51 +431,33 @@ fn message(v: &Value) -> String {
     v.pointer("/error/message").or_else(|| v.get("message")).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
-impl Store for NodeStore {
-    fn schema(&self) -> Result<Value, String> {
-        self.ok("/v1/config/schema")
-    }
-
-    fn get(&self) -> Result<Value, String> {
-        self.ok("/v1/node/config")
-    }
-
-    fn put(&self, version: i64, values: &Map<String, Value>) -> Result<Put, String> {
-        match self.call("PUT", "/v1/node/config", Some(&json!({"version": version, "values": values})))? {
-            (200..=299, v) if v.is_object() => Ok(Put::Done(v)),
-            (200..=299, _) => Ok(Put::Done(self.get()?)),
-            (409, v) => {
-                let current = v.pointer("/error/current").or_else(|| v.get("current")).filter(|c| c.is_object());
-                Ok(Put::Stale(match current {
-                    Some(c) => c.clone(),
-                    None => self.get()?,
-                }))
-            }
-            (status, v) => Err(format!("PUT /v1/node/config: {status} {}", message(&v))),
-        }
-    }
-}
-
-/// How often the node looks at app.toml for an edit.
+/// How often the node looks at app.toml for an edit, and the first wait after a sync that failed.
 pub const LOOK_EVERY: Duration = Duration::from_secs(2);
+/// The longest wait between syncs that fail (doubling from [`LOOK_EVERY`]), and the wait while core has
+/// no person for this machine (404).
+pub const BACK_OFF_MAX: Duration = Duration::from_secs(60);
 
 fn stamp(file: &Path) -> Option<(SystemTime, u64)> {
     std::fs::metadata(file).ok().map(|m| (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len()))
 }
 
 /// The node keeps `file` in step (MB-366): when core says the person's settings changed (a `config`
-/// frame), when the stream comes up, and when the file is saved, whose changes then go to core.
-pub fn follow(stream: Arc<Stream>, file: PathBuf, synced: PathBuf) {
+/// frame), when the stream comes up, and when the file is saved, whose changes then go to core. It ends
+/// when `stop` turns true (the node's shutdown), and waits longer after each sync that fails.
+pub fn follow(stream: Arc<Stream>, file: PathBuf, synced: PathBuf, mut stop: watch::Receiver<bool>) {
     let (tx, mut frames) = mpsc::unbounded_channel();
     stream.take_config_frames(tx);
     tokio::spawn(async move {
+        let node = Node { stream: stream.clone() };
         let mut up = stream.watch_up();
         let mut tick = tokio::time::interval(LOOK_EVERY);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut seen = stamp(&file);
         let mut said: Option<String> = None;
+        let mut wait = Duration::ZERO;
         loop {
             let why = tokio::select! {
+                _ = stop.wait_for(|s| *s) => break,
                 Some(_) = frames.recv() => "core changed it",
                 Ok(()) = up.changed() => {
                     if !*up.borrow() {
@@ -427,13 +477,15 @@ pub fn follow(stream: Arc<Stream>, file: PathBuf, synced: PathBuf) {
             if !stream.is_up() {
                 continue;
             }
-            let store = NodeStore { stream: stream.clone(), rt: tokio::runtime::Handle::current() };
-            let (f, s) = (file.clone(), synced.clone());
-            let done = tokio::task::spawn_blocking(move || sync(&store, &f, &s, true)).await;
+            let done = tokio::select! {
+                _ = stop.wait_for(|s| *s) => break,
+                done = node.sync(&file, &synced) => done,
+            };
             seen = stamp(&file);
             match done {
-                Ok(Ok((_, config, did))) => {
+                Ok((config, did)) => {
                     said = None;
+                    wait = Duration::ZERO;
                     if !did.sent.is_empty() {
                         info!("app.toml: sent {} change(s) to core ({why})", did.sent.len());
                     }
@@ -441,20 +493,26 @@ pub fn follow(stream: Arc<Stream>, file: PathBuf, synced: PathBuf) {
                         info!("app.toml: written for version {} ({why})", config["version"]);
                     }
                 }
-                Ok(Err(e)) => {
-                    // said once, not every 2 s: a file with a mistake in it stays until it's fixed
+                Err(e) => {
+                    let nobody = e.contains(" 404 ");
+                    wait = if nobody { BACK_OFF_MAX } else { (wait * 2).clamp(LOOK_EVERY, BACK_OFF_MAX) };
+                    // said once, not on every try: a file with a mistake in it stays until it's fixed
                     if said.as_deref() != Some(e.as_str()) {
-                        if e.contains(" 404 ") {
+                        if nobody {
                             debug!("app.toml: core has no settings for this machine's person yet ({e})");
                         } else {
-                            warn!("app.toml: {e}");
+                            warn!("app.toml: {e} (trying again in {} s)", wait.as_secs());
                         }
                         said = Some(e);
                     }
+                    tokio::select! {
+                        _ = stop.wait_for(|s| *s) => break,
+                        _ = tokio::time::sleep(wait) => {}
+                    }
                 }
-                Err(e) => warn!("app.toml: {e}"),
             }
         }
+        debug!("app.toml: stopped following");
     });
 }
 

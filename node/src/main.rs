@@ -765,6 +765,7 @@ async fn run(a: RunArgs) -> Result<()> {
 
     let stream = stream::Stream::new(offer);
     let (shutdown_tx, shutdown) = watch::channel(false);
+    let config_stop = shutdown.clone(); // app.toml's follower ends with the node too (MB-366)
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let machine = link.machine.clone();
     let machine_name = link.machine.clone();
@@ -915,6 +916,7 @@ async fn run(a: RunArgs) -> Result<()> {
         stream.clone(),
         appconfig::app_file(),
         appconfig::synced_file(&socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home)),
+        config_stop,
     );
     let questions = questions::Questions::new(
         stream.clone(),
