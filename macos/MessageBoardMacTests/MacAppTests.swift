@@ -1095,12 +1095,11 @@ final class SidebarFoldTests: XCTestCase {
     /// for James to pick from (base64 in the log). The theme comes in through the environment only,
     /// so the test app's settings (which may be James's) are left alone.
     @MainActor func testRenderPanes() throws {
-        let themes: [(String, Look, Catppuccin, ColorScheme)] = [
-            ("dawn", .dawn, .mocha, .light), ("pulse", .pulse, .mocha, .dark), ("dusk", .dusk, .mocha, .dark),
-            ("aurora", .aurora, .mocha, .dark), ("loft", .loft, .mocha, .dark), ("hackerman", .hackerman, .mocha, .dark),
-            ("latte", .catppuccin, .latte, .light), ("mocha", .catppuccin, .mocha, .dark)]
-        for (name, look, flavour, scheme) in themes {
-            let accent = LookPick(look, flavour).hues.accent
+        let themes = [("dawn", "dawn"), ("pulse", "pulse"), ("dusk", "dusk"), ("aurora", "aurora"), ("loft", "loft"),
+                      ("hackerman", "hackerman"), ("latte", "catppuccin-latte"), ("mocha", "catppuccin-mocha")]
+        for (name, id) in themes {
+            let theme = try XCTUnwrap(ThemeRegistry.shared.theme(id), id)
+            let accent = theme.hues.accent
             for style in PaneStyle.allCases {
                 let rows = VStack(alignment: .leading, spacing: 0) {
                     Text(name == "hackerman" ? "board-eng" : "UI/UX").font(.title3.weight(.bold)).padding(.horizontal, 14).padding(.vertical, 10)
@@ -1121,8 +1120,8 @@ final class SidebarFoldTests: XCTestCase {
                     .frame(width: 360, height: 520, alignment: .top)
                     .background(style == .flat ? Color(nsColor: .controlBackgroundColor) : .clear)
                     .background { PaneBackdrop(style: style) }
-                    .environment(\.look, look).environment(\.flavour, flavour).environment(\.colorScheme, scheme)
-                    .fontDesign(look == .hackerman ? .monospaced : nil)
+                    .environment(\.look, Look(id)).environment(\.colorScheme, theme.scheme)
+                    .fontDesign(theme.font)
                 let renderer = ImageRenderer(content: view)
                 renderer.scale = 2
                 let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
@@ -1145,16 +1144,19 @@ final class SidebarFoldTests: XCTestCase {
 /// Themes you unlock (Looks.swift): earned by core's counts, kept once earned, or all open when an
 /// owner unlocks them for you (unlock_all), which isn't kept.
 final class ThemeUnlockTests: XCTestCase {
-    func testEarnedKeptOrUnlockedForYou() {
+    func testEarnedKeptOrUnlockedForYou() throws {
+        let themes = ThemeRegistry.shared
+        let pulse = try XCTUnwrap(themes.theme("pulse")), dusk = try XCTUnwrap(themes.theme("dusk"))
+        let loft = try XCTUnwrap(themes.theme("loft")), aurora = try XCTUnwrap(themes.theme("aurora"))
         let early = ThemeProgress(daysOnBoard: 3, daysInARow: 2, decisionsAnswered: 10)
-        XCTAssertTrue(Look.pulse.open(early, earned: []))                     // free
-        XCTAssertFalse(Look.dusk.open(early, earned: []))
-        XCTAssertTrue(Look.dusk.open(early, earned: ["dusk"]))                // earned before: stays
-        XCTAssertTrue(Look.loft.open(ThemeProgress(decisionsAnswered: 50), earned: []))
+        XCTAssertTrue(pulse.open(early, earned: []))                          // free
+        XCTAssertFalse(dusk.open(early, earned: []))
+        XCTAssertTrue(dusk.open(early, earned: ["dusk"]))                     // earned before: stays
+        XCTAssertTrue(loft.open(ThemeProgress(decisionsAnswered: 50), earned: []))
         var unlocked = early
         unlocked.unlockAll = true
-        for theme in Look.allCases { XCTAssertTrue(theme.open(unlocked, earned: []), theme.rawValue) }
-        XCTAssertFalse(Look.aurora.reached(unlocked), "unlocked for you isn't earned, so it isn't kept")
+        for theme in themes.builtIns { XCTAssertTrue(theme.open(unlocked, earned: []), theme.id) }
+        XCTAssertFalse(aurora.reached(unlocked), "unlocked for you isn't earned, so it isn't kept")
     }
 }
 

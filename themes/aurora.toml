@@ -1,0 +1,94 @@
+# Aurora: northern lights over a dark sky, with a teal accent. Earned with 30 days on the board.
+format = 1
+
+[theme]
+id = "aurora"
+name = "Aurora"
+summary = "Northern lights over a dark sky"
+scheme = "dark"
+unlock = "days_on_board:30"
+order = 40
+
+[sky]
+stops = [{ color = "#0C3433", at = 0.0 }, { color = "#08232A", at = 0.2 }, { color = "#05121A", at = 0.42 }, { color = "#030608", at = 1.0 }]
+surface = "#E3FFF60E"
+edge = "#D2FFF11A"
+track = "#FFFFFF1A"
+glows = [{ color = "#4FE0A829", x = 0.15, y = 0.02 }, { color = "#3CC8D01F", x = 0.9, y = 0.08 }]
+
+[hues]
+accent = "#38C8E0"
+highlight = "#A69CFF"
+alert = "#FF6B6B"
+warm = "#FFB46B"
+done = "#6EE07A"
+ink = "#030608"
+series = ["#38C8E0", "#6EE07A", "#A69CFF", "#FF9FC5", "#F4D58A", "#4FE0A8"]
+
+[syntax]
+plain = "#E4EEF2"
+keyword = "#38C8E0"
+string = "#6EE07A"
+number = "#FFB46B"
+comment = "#7F909E"
+type = "#F4D58A"
+function = "#A69CFF"
+key = "#FF9FC5"
+added = "#6EE07A"
+removed = "#FF6B6B"
+
+[scene]
+caption = "Northern lights"
+sky = ["#041014", "#08232A", "#0C3433"]
+
+[[scene.layer]]
+kind = "stars"
+count = 80
+
+[[scene.layer]]
+kind = "ribbon"
+y = 0.08
+depth = 0.36
+phase = 0.6
+color = "#4FE0A8D9"
+
+[[scene.layer]]
+kind = "ribbon"
+y = 0.2
+depth = 0.26
+phase = 2.4
+color = "#3CC8D0A6"
+
+[[scene.layer]]
+kind = "ribbon"
+y = 0.02
+depth = 0.18
+phase = 4.2
+color = "#9B8CFF59"
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.64
+rise = 0.13
+waves = 7.0
+phase = 2.0
+top = "#143A3B"
+bottom = "#0E2B2E"
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.77
+rise = 0.1
+waves = 5.0
+phase = 4.1
+top = "#0A2125"
+bottom = "#061518"
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.9
+rise = 0.07
+waves = 3.0
+phase = 0.3
+top = "#040C0F"
+bottom = "#020607"

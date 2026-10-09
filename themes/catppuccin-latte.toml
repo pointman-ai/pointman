@@ -1,0 +1,78 @@
+# Catppuccin Latte (catppuccin.com/palette): the light flavour. Mauve accent, lavender highlight,
+# red, peach and green; cards on the mantle; its scene is pastel hills in the flavour's colours,
+# each its lavender, mauve or pink mixed into its base.
+format = 1
+
+[theme]
+id = "catppuccin-latte"
+name = "Catppuccin Latte"
+summary = "Soothing pastels, in four flavours"
+scheme = "light"
+family = "catppuccin"
+order = 70
+
+[sky]
+stops = [{ color = "#DCE0E8", at = 0.0 }, { color = "#EFF1F5", at = 0.25 }, { color = "#EFF1F5", at = 1.0 }]
+surface = "#E6E9EF"
+edge = "#CCD0DA"
+track = "#CCD0DA"
+
+[hues]
+accent = "#8839EF"
+highlight = "#7287FD"
+alert = "#D20F39"
+warm = "#FE640B"
+done = "#40A02B"
+ink = "#EFF1F5"
+series = ["#8839EF", "#1E66F5", "#179299", "#FE640B", "#EA76CB", "#DF8E1D", "#40A02B", "#04A5E5"]
+
+[syntax]
+plain = "#4C4F69"
+keyword = "#8839EF"
+string = "#40A02B"
+number = "#FE640B"
+comment = "#7C7F93"
+type = "#DF8E1D"
+function = "#1E66F5"
+key = "#7287FD"
+added = "#40A02B"
+removed = "#D20F39"
+
+[scene]
+caption = "Pastel hills"
+sky = ["#DCE0E8", "#EFF1F5", "#E6E9EF"]
+
+[[scene.layer]]
+kind = "sun"
+x = 0.8
+y = 0.72
+size = 0.055
+disc = "#FFB797"
+glow = "#FE640B73"
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.62
+rise = 0.1
+waves = 5.0
+phase = 1.4
+top = "#BAC8FB"
+bottom = "#CED8FA"
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.75
+rise = 0.1
+waves = 4.0
+phase = 3.0
+top = "#BDA7F8"
+bottom = "#CDC0F8"
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.88
+rise = 0.08
+waves = 3.0
+phase = 4.9
+top = "#F1B6E0"
+bottom = "#F1C8E7"

@@ -472,6 +472,7 @@ final class AppModel {
                     for id in channels.map(\.id) { channelRevs[id] = eventCursor }
                     gaps += 1
                     Task { await refreshConfig(force: true) }   // a config.updated may be in the gap
+                    Task { await refreshThemes(force: true) }   // and a themes.updated
                     boardRev += 1
                     reloadBoardSoon()
                     continue
@@ -516,6 +517,10 @@ final class AppModel {
             }
             if e._type == "config.updated" {                // your settings, changed on another device or in app.toml
                 if let c = e.config.flatMap(AppConfig.init(core:)) { adoptConfig(c) }
+                continue
+            }
+            if e._type == "themes.updated" {                // your themes, changed on another device or in ~/.config/pointman/themes
+                Task { await refreshThemes(force: true) }
                 continue
             }
             guard let thread = BoardV1.number(e.thread) else { continue }
@@ -682,6 +687,7 @@ final class AppModel {
         await refreshExtensionLinks()
         await refreshProjectKeys()
         await refreshConfig()
+        await refreshThemes()
         do {
             async let runs = try? api.recentRuns(limit: 30)
             async let keys = try? api.machineKeys()

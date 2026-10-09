@@ -1,0 +1,65 @@
+# Pulse: a calm night sky, ink blue to near black, with glass on it. Its accent is Ink, no colour (James,
+# thread 649 [2305]). Code in GitHub's dark colours.
+format = 1
+
+[theme]
+id = "pulse"
+name = "Pulse"
+summary = "A calm night sky"
+scheme = "dark"
+order = 20
+
+[sky]
+stops = [{ color = "#13223F", at = 0.0 }, { color = "#080F1F", at = 0.45 }, { color = "#030408", at = 1.0 }]
+surface = "#FFFFFF0E"
+edge = "#FFFFFF17"
+track = "#FFFFFF1A"
+
+[hues]
+accent = "#F2F2F7"
+highlight = "#F2F2F7"
+ink = "#1C1C1E"
+series = ["#F2F2F7", "system.teal", "system.orange", "system.pink", "system.blue", "system.yellow", "system.mint", "system.brown"]
+
+[scene]
+caption = "Night over the ridges"
+sky = ["#0B1530", "#13223F", "#0A1224"]
+
+[[scene.layer]]
+kind = "sun"
+x = 0.64
+y = 0.17
+size = 0.022
+disc = "#F2F4FF"
+glow = "#9FB4FF66"
+
+[[scene.layer]]
+kind = "stars"
+count = 130
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.6
+rise = 0.12
+waves = 6.0
+phase = 1.2
+top = "#26385E"
+bottom = "#1B2A49"
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.73
+rise = 0.11
+waves = 4.0
+phase = 3.3
+top = "#172542"
+bottom = "#101B33"
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.87
+rise = 0.09
+waves = 3.0
+phase = 5.2
+top = "#0C1427"
+bottom = "#070C18"

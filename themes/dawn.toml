@@ -1,0 +1,61 @@
+# Dawn: Oura in daylight. Sand and cream under a soft sunrise (lilac, peach, gold). Its accent is Ink, no
+# colour (James, thread 649 [2305]), so only red, orange and green stand out. Code in GitHub's light colours.
+format = 1
+
+[theme]
+id = "dawn"
+name = "Dawn"
+summary = "Sand and cream under a soft sunrise"
+scheme = "light"
+order = 10
+
+[sky]
+stops = [{ color = "#E4DDF3", at = 0.0 }, { color = "#FFDDCA", at = 0.16 }, { color = "#FDECD1", at = 0.3 }, { color = "#FAF5EC", at = 0.48 }]
+surface = "#FEFDF9D9"
+edge = "#593D261F"
+track = "#593D261A"
+
+[hues]
+accent = "#1C1C1E"
+highlight = "#1C1C1E"
+ink = "#FFFFFF"
+series = ["#1C1C1E", "system.teal", "system.orange", "system.pink", "system.blue", "system.yellow", "system.mint", "system.brown"]
+
+[scene]
+caption = "Hills at sunrise"
+sky = ["#E4DDF3", "#FFD9C4", "#FDECD1"]
+
+[[scene.layer]]
+kind = "sun"
+x = 0.8
+y = 0.68
+size = 0.065
+disc = "#FFF4E0"
+glow = "#FFC796"
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.6
+rise = 0.09
+waves = 5.0
+phase = 0.4
+top = "#E8C4BA"
+bottom = "#F1D6CB"
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.72
+rise = 0.1
+waves = 4.0
+phase = 2.1
+top = "#D9AC97"
+bottom = "#E6C1AD"
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.86
+rise = 0.09
+waves = 3.0
+phase = 4.0
+top = "#C4937A"
+bottom = "#D7AB92"

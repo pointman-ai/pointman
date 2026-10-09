@@ -1,0 +1,82 @@
+# Catppuccin Mocha (catppuccin.com/palette): a dark flavour. Mauve accent, lavender highlight,
+# red, peach and green; cards on surface0; its scene is pastel hills in the flavour's colours,
+# each its lavender, mauve or pink mixed into its base.
+format = 1
+
+[theme]
+id = "catppuccin-mocha"
+name = "Catppuccin Mocha"
+summary = "Soothing pastels, in four flavours"
+scheme = "dark"
+family = "catppuccin"
+order = 73
+
+[sky]
+stops = [{ color = "#11111B", at = 0.0 }, { color = "#1E1E2E", at = 0.25 }, { color = "#1E1E2E", at = 1.0 }]
+surface = "#313244"
+edge = "#45475A"
+track = "#45475A"
+
+[hues]
+accent = "#CBA6F7"
+highlight = "#B4BEFE"
+alert = "#F38BA8"
+warm = "#FAB387"
+done = "#A6E3A1"
+ink = "#1E1E2E"
+series = ["#CBA6F7", "#89B4FA", "#94E2D5", "#FAB387", "#F5C2E7", "#F9E2AF", "#A6E3A1", "#89DCEB"]
+
+[syntax]
+plain = "#CDD6F4"
+keyword = "#CBA6F7"
+string = "#A6E3A1"
+number = "#FAB387"
+comment = "#9399B2"
+type = "#F9E2AF"
+function = "#89B4FA"
+key = "#B4BEFE"
+added = "#A6E3A1"
+removed = "#F38BA8"
+
+[scene]
+caption = "Pastel hills"
+sky = ["#11111B", "#1E1E2E", "#181825"]
+
+[[scene.layer]]
+kind = "sun"
+x = 0.64
+y = 0.17
+size = 0.022
+disc = "#F5E0DC"
+glow = "#B4BEFE4D"
+
+[[scene.layer]]
+kind = "stars"
+count = 60
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.62
+rise = 0.1
+waves = 5.0
+phase = 1.4
+top = "#5C6084"
+bottom = "#464966"
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.75
+rise = 0.1
+waves = 4.0
+phase = 3.0
+top = "#6E5E8C"
+bottom = "#55496E"
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.88
+rise = 0.08
+waves = 3.0
+phase = 4.9
+top = "#8C738E"
+bottom = "#6C5A72"

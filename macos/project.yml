@@ -81,6 +81,19 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Backdrops.swift
         group: Shared
+      # theme files (MB-380): the TOML reader, themes and their registry, the scene's layer kinds, and the
+      # built-in themes with their schema (a folder in the app, as in the repo)
+      - path: ../ios/MessageBoard/Support/TOML.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Support/Themes.swift
+        group: Shared
+      - path: ../themes
+        type: folder
+        buildPhase: resources
+      - path: ../ios/MessageBoard/Support/SceneLayers.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Support/SceneKindsMore.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/Estimate.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/DecisionCard.swift
@@ -239,6 +252,8 @@ targets:
       - path: ../ios/MessageBoardTests/GitHubViewerTests.swift
       # panes' frames, patches and blocks (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/Panes
+      # theme files: the TOML reader, the schema's checks, the built-ins, yours (shared with the iOS tests)
+      - path: ../ios/MessageBoardTests/ThemeTests.swift
       # a permission request's signed payload and card (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/PermissionCardTests.swift
       - path: ../ios/MessageBoardTests/FolderCardTests.swift

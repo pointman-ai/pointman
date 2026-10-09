@@ -25,7 +25,7 @@ naming the key and line; nothing is ignored.
 format = 1                         # required: this page's format
 
 [theme]
-id = "outrun"                      # required: ^[a-z][a-z0-9-]{1,31}$, the file's name
+id = "outrun"                      # required: ^[a-z][a-z0-9-]{1,31}$, the file's name; not "automatic"
 name = "Outrun"                    # required: ≤ 24 characters, as Settings › Theme shows it
 summary = "A neon sun over a chrome grid"   # required: one line, ≤ 80
 scheme = "dark"                    # required: light | dark. Light themes are offered by day, dark ones by night
@@ -33,6 +33,7 @@ family = ""                        # optional: themes with the same family show 
                                    #   (Catppuccin's four flavours)
 unlock = ""                        # optional: "days_in_a_row:7", "days_on_board:30" or "decisions_answered:50"
 order = 100                        # optional: where it sits in the picker, lowest first
+font = "default"                   # optional: default | monospaced | rounded | serif, the type everything's set in
 
 [sky]                              # required: what everything sits on
 stops = [{ color = "#13223F", at = 0.0 }, { color = "#080F1F", at = 0.45 }, { color = "#030408", at = 1.0 }]

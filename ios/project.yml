@@ -32,6 +32,10 @@ targets:
     platform: iOS
     sources:
       - path: MessageBoard
+      # the built-in themes and their schema (MB-380, docs/dev/themes.md): a folder in the app, as in the repo
+      - path: ../themes
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: OpenAPIRuntime
       - package: OpenAPIURLSession

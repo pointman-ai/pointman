@@ -128,6 +128,7 @@ struct TerminalPane: View {
 /// with the text inset from it.
 struct MacTerminalCanvas: View {
     let session: TerminalSession
+    @Environment(\.colorScheme) private var scheme
     /// where its dark ends: a card's rounded corners, or a panel's (square under its bar)
     var shape = Self.card
     static let card = UnevenRoundedRectangle(cornerRadii: .init(topLeading: Radius.card, bottomLeading: Radius.card,
@@ -148,14 +149,14 @@ struct MacTerminalCanvas: View {
                     MacTerminalScreen(session: session, fontSize: size)
                         .frame(width: (CGFloat(pane.cols) + 0.5) * cell.width + scroller, height: (CGFloat(pane.rows) + 0.5) * cell.height)
                         .padding(Self.inset)
-                        .background(Color(nsColor: MacTerminalScreen.background), in: shape)
+                        .background(Color(nsColor: MacTerminalScreen.background(scheme)), in: shape)
                         .frame(minWidth: geo.size.width, minHeight: geo.size.height, alignment: .top)   // at the top, not mid-pane
                 }
                 .scrollBounceBehavior(.basedOnSize)
             } else {
                 MacTerminalScreen(session: session, fontSize: Self.font)
                     .padding(Self.inset)
-                    .background(Color(nsColor: MacTerminalScreen.background), in: shape)
+                    .background(Color(nsColor: MacTerminalScreen.background(scheme)), in: shape)
             }
         }
         .accessibilityIdentifier("terminal-screen")
@@ -189,9 +190,44 @@ enum MacTerminalViewCache {
     static func forget(_ session: UUID) { kept[session] = nil }
 }
 
+/// SwiftTerm's view, with the theme's colours it has.
+final class ThemedTerminalView: TerminalView {
+    /// ActiveLook's revision and the colour scheme it was painted for, and whether a theme's 16 colours are installed
+    var painted = -1
+    var themePalette = false
+}
+
 struct MacTerminalScreen: NSViewRepresentable {
-    static let background = NSColor(red: 0.055, green: 0.063, blue: 0.082, alpha: 1)
-    static let foreground = NSColor(white: 0.9, alpha: 1)
+    /// today's dark terminal, for a theme with no [terminal] of its own (MB-380)
+    static let standardBackground = NSColor(red: 0.055, green: 0.063, blue: 0.082, alpha: 1)
+    static let standardForeground = NSColor(white: 0.9, alpha: 1)
+
+    /// The theme's terminal background in a colour scheme (Automatic: its day or night theme's), or today's.
+    static func background(_ scheme: ColorScheme) -> NSColor {
+        ActiveLook.shared.terminal(scheme).map { NSColor($0.background.color) } ?? standardBackground
+    }
+
+    /// The theme's terminal colours on SwiftTerm's view, as it's made and when the theme or the colour
+    /// scheme changes. Its 16 only once a theme has given some (Terminal.app's put back after), so a view
+    /// no theme coloured draws as it always has.
+    static func paint(_ tv: ThemedTerminalView, _ scheme: ColorScheme) {
+        let look = ActiveLook.shared
+        let key = look.revision * 2 + (scheme == .dark ? 1 : 0)
+        guard tv.painted != key else { return }
+        tv.painted = key
+        let t = look.terminal(scheme)
+        tv.nativeBackgroundColor = background(scheme)
+        tv.nativeForegroundColor = t.map { NSColor($0.foreground.color) } ?? standardForeground
+        tv.caretColor = t.map { NSColor($0.cursor.color) } ?? NSColor(Tone.working)
+        tv.selectedTextBackgroundColor = t.map { NSColor($0.selection.color) } ?? .selectedTextBackgroundColor
+        if let palette = t?.palette {
+            tv.installColors(palette.map(\.terminalColor))
+            tv.themePalette = true
+        } else if tv.themePalette {
+            tv.installColors(TerminalPalette.terminalApp.map(\.terminalColor))
+            tv.themePalette = false
+        }
+    }
 
     let session: TerminalSession
     let fontSize: CGFloat
@@ -215,10 +251,8 @@ struct MacTerminalScreen: NSViewRepresentable {
     /// dropped it, taking the view with it, and the panel's terminal was blank (MB-334; KeptViewHost).
     func makeNSView(context: Context) -> KeptViewHost {
         let (tv, _) = MacTerminalViewCache.view(for: session.id) {
-            let tv = TerminalView(frame: .zero, font: .monospacedSystemFont(ofSize: fontSize, weight: .regular))
-            tv.nativeBackgroundColor = Self.background
-            tv.nativeForegroundColor = Self.foreground
-            tv.caretColor = NSColor(Tone.working)
+            let tv = ThemedTerminalView(frame: .zero, font: .monospacedSystemFont(ofSize: fontSize, weight: .regular))
+            Self.paint(tv, context.environment.colorScheme)
             tv.optionAsMetaKey = true
             return tv
         }
@@ -235,6 +269,7 @@ struct MacTerminalScreen: NSViewRepresentable {
     func updateNSView(_ host: KeptViewHost, context: Context) {
         guard let tv = context.coordinator.view else { return }
         host.keep(tv, force: false)
+        if let themed = tv as? ThemedTerminalView { Self.paint(themed, context.environment.colorScheme) }
         if context.coordinator.fontSize != fontSize {
             context.coordinator.fontSize = fontSize
             tv.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
@@ -338,5 +373,17 @@ private struct OutsideTerminalPlaceholder: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black.opacity(0.9))
         .animation(.smooth(duration: 0.25), value: session.outsideLinked)
+    }
+}
+
+extension ThemeColor {
+    /// As SwiftTerm takes a colour: 16 bits a channel.
+    var terminalColor: SwiftTerm.Color {
+        guard case .rgba(let r, let g, let b, _) = spec else {
+            let c = NSColor(color).usingColorSpace(.sRGB) ?? .black
+            func v(_ x: CGFloat) -> UInt16 { UInt16(max(0, min(1, x)) * 65535) }
+            return SwiftTerm.Color(red: v(c.redComponent), green: v(c.greenComponent), blue: v(c.blueComponent))
+        }
+        return SwiftTerm.Color(red: UInt16(r) * 257, green: UInt16(g) * 257, blue: UInt16(b) * 257)
     }
 }

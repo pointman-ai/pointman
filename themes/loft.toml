@@ -1,0 +1,62 @@
+# Loft: a lamp-lit studio, walnut and amber, with a brass accent. Earned with 50 decisions answered. Its
+# design puts cards on paper (#F3EADB); here they're warm glass of that paper on the walnut sky.
+# Its scene is the city from the studio's window, the lamp's glow top left.
+format = 1
+
+[theme]
+id = "loft"
+name = "Loft"
+summary = "A lamp-lit studio at night"
+scheme = "dark"
+unlock = "decisions_answered:50"
+order = 50
+
+[sky]
+stops = [{ color = "#6A4220", at = 0.0 }, { color = "#432A1A", at = 0.22 }, { color = "#2A1B12", at = 0.5 }, { color = "#140E0A", at = 1.0 }]
+surface = "#F3EADB17"
+edge = "#FFE9CC24"
+track = "#FFE9CC1F"
+
+[hues]
+accent = "#E3B86A"
+highlight = "#C3AAFF"
+alert = "#FF4F4F"
+warm = "#FF7A45"
+done = "#9CD48A"
+ink = "#140E0A"
+series = ["#E3B86A", "#C3AAFF", "#E07A5F", "#8FC1A9", "#7FA6D9", "#F3EADB"]
+
+[syntax]
+plain = "#F3EADB"
+keyword = "#E3B86A"
+string = "#9CD48A"
+number = "#FF9A6B"
+comment = "#958676"
+type = "#C3AAFF"
+function = "#8FC1A9"
+key = "#7FA6D9"
+added = "#9CD48A"
+removed = "#FF6F5E"
+
+[scene]
+caption = "The city at night"
+sky = ["#140E0A", "#2A1B12", "#6A4220"]
+
+[[scene.layer]]
+kind = "sun"
+x = 0.1
+y = 0.1
+size = 0.12
+disc = "#00000000"
+glow = "#FFB8664D"
+
+[[scene.layer]]
+kind = "stars"
+count = 12
+
+[[scene.layer]]
+kind = "skyline"
+base = 1.0
+rise = 0.34
+color = "#120B07"
+window = "#FFC877"

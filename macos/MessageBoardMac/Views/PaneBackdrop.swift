@@ -22,7 +22,7 @@ struct PaneBackdrop: View {
             drawn(style)
         } else {
             let theme = look.resolved(scheme)
-            FollowsBackground(theme: theme) { on in drawn(on ? .scene : .sky) }.id(theme)
+            FollowsBackground(theme: theme) { on in drawn(on && theme.scene != nil ? .scene : .sky) }.id(theme.id)
         }
     }
 
@@ -58,8 +58,8 @@ private struct FollowsBackground<Content: View>: View {
     @AppStorage private var on: Bool
     let content: (Bool) -> Content
 
-    init(theme: Look, @ViewBuilder content: @escaping (Bool) -> Content) {
-        _on = AppStorage(wrappedValue: false, Backdrop.key(theme))
+    init(theme: Theme, @ViewBuilder content: @escaping (Bool) -> Content) {
+        _on = AppStorage(wrappedValue: false, Backdrop.key(theme.id))
         self.content = content
     }
 
