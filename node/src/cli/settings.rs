@@ -19,7 +19,7 @@ use crate::config;
 pub struct ConfigArgs {
     #[command(subcommand)]
     pub cmd: Option<ConfigCmd>,
-    /// A person's token (default $POINTMAN_TOKEN, else agent.toml's projects_token)
+    /// An app token of yours (default $POINTMAN_TOKEN; else this machine's own, as the person who approved it)
     #[arg(long, global = true)]
     pub token: Option<String>,
 }
@@ -45,21 +45,25 @@ pub enum ConfigCmd {
     Edit,
 }
 
-/// Core's /v1/me/config, as the person whose token this is.
-struct Me(Core);
+/// Core's settings for you: `/v1/me/config` with an app token of yours, else `/v1/node/config` with this
+/// machine's own token, as the person who approved its key (the same person the node keeps app.toml for).
+struct Me {
+    core: Core,
+    path: &'static str,
+}
 
 impl Store for Me {
     fn schema(&self) -> Result<Value, String> {
-        self.0.get("/v1/config/schema").map_err(|e| format!("{e:#}"))
+        self.core.get("/v1/config/schema").map_err(|e| format!("{e:#}"))
     }
 
     fn get(&self) -> Result<Value, String> {
-        self.0.get("/v1/me/config").map_err(|e| format!("{e:#}"))
+        self.core.get(self.path).map_err(|e| format!("{e:#}"))
     }
 
     fn put(&self, version: i64, values: &Map<String, Value>) -> Result<Put, String> {
         let body = json!({"version": version, "values": values});
-        let (status, v) = self.0.request("PUT", "/v1/me/config", Some(&body), &[]).map_err(|e| format!("{e:#}"))?;
+        let (status, v) = self.core.request("PUT", self.path, Some(&body), &[]).map_err(|e| format!("{e:#}"))?;
         match status {
             200..=299 => Ok(Put::Done(if v.is_null() { self.get()? } else { v })),
             409 => {
@@ -74,17 +78,18 @@ impl Store for Me {
     }
 }
 
+/// An app token given (`--token`, `$POINTMAN_TOKEN`) is yours; with none, this machine's own (agent.toml's
+/// `token`). agent.toml's projects_token reaches only the project files, so it isn't used.
 fn connect(token: Option<&str>) -> Result<Me> {
     let board = super::board()?;
-    let token = token
+    let given = token
         .map(str::to_string)
         .filter(|t| !t.is_empty())
-        .or_else(|| config::env("TOKEN").map(|v| v.to_string_lossy().into_owned()).filter(|t| !t.is_empty()))
-        .or_else(super::board::projects_token);
-    let Some(token) = token else {
-        bail!("pointman config needs your token: --token, $POINTMAN_TOKEN or agent.toml's projects_token")
-    };
-    Ok(Me(Core::new(&board.server, &token)?))
+        .or_else(|| config::env("TOKEN").map(|v| v.to_string_lossy().into_owned()).filter(|t| !t.is_empty()));
+    Ok(match given {
+        Some(t) => Me { core: Core::new(&board.server, &t)?, path: "/v1/me/config" },
+        None => Me { core: board.core(None)?, path: "/v1/node/config" },
+    })
 }
 
 fn state_dir() -> std::path::PathBuf {
@@ -226,9 +231,13 @@ mod tests {
     #[test]
     fn shows_values_and_defaults() {
         let all = appconfig::keys(&appconfig::tests::schema(), Some(SCOPE));
-        let cfg = json!({"version": 2, "values": {"app.panes.terminal.on_exit": "close", "app.panes.agents": true},
-                         "set": ["app.panes.terminal.on_exit"]});
-        assert_eq!(values(&all, &cfg), "app.panes.agents = true  (default)\napp.panes.terminal.on_exit = \"close\"\n");
+        let cfg = json!({"version": 2, "values": {"app.panes.terminal.on_exit": "close", "app.panes.agents": true,
+                                                  "app.panes.blocked": ["scene"]},
+                         "set": ["app.panes.terminal.on_exit", "app.panes.blocked"]});
+        assert_eq!(
+            values(&all, &cfg),
+            "app.panes.agents = true  (default)\napp.panes.blocked = [\"scene\"]\napp.panes.terminal.on_exit = \"close\"\n"
+        );
         let every = describe(&appconfig::keys(&appconfig::tests::schema(), None));
         assert!(every.contains("# close | retry\napp.panes.terminal.on_exit = \"retry\"\n"), "{every}");
         assert!(every.contains("# a bool\napp.panes.agents = true\n"), "{every}");

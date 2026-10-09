@@ -109,6 +109,27 @@ pub fn coerce(key: &Key, typed: &str) -> Result<Value, String> {
             }
         }
         "string" | "str" => Ok(json!(typed)),
+        // agents' handles: "loupe,cairn", "@loupe @cairn", a JSON list, or "" / "none" for none
+        "handles" => {
+            if t.starts_with('[') {
+                return serde_json::from_str::<Vec<String>>(t)
+                    .map(|v| json!(v.iter().map(|h| h.trim_start_matches('@')).collect::<Vec<_>>()))
+                    .map_err(|_| format!("{}: handles, like loupe,cairn", key.key));
+            }
+            if t.is_empty() || t == "none" {
+                return Ok(json!([]));
+            }
+            let handles: Vec<&str> = t
+                .split(|c: char| c == ',' || c.is_whitespace())
+                .map(|h| h.trim_start_matches('@'))
+                .filter(|h| !h.is_empty())
+                .collect();
+            if handles.iter().all(|h| h.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')) {
+                Ok(json!(handles))
+            } else {
+                Err(format!("{}: handles, like loupe,cairn", key.key))
+            }
+        }
         "bool" | "boolean" => match t.to_ascii_lowercase().as_str() {
             "true" | "yes" | "on" | "1" => Ok(json!(true)),
             "false" | "no" | "off" | "0" => Ok(json!(false)),
@@ -459,6 +480,7 @@ pub mod tests {
             {"key": "app.panes.terminal.on_exit", "type": "enum", "values": ["close", "retry"], "default": "retry",
              "doc": "What a terminal pane does when its shell ends: close the pane, or go back to Open a terminal."},
             {"key": "app.panes.agents", "type": "bool", "default": true, "doc": "Whether agents may arrange your panes."},
+            {"key": "app.panes.blocked", "type": "handles", "default": [], "doc": "Agents that may not, even so."},
             {"key": "node.terminal.default", "type": "string", "default": "ghostty", "doc": "a node's"},
         ]})
     }
@@ -530,7 +552,7 @@ pub mod tests {
     #[test]
     fn renders_every_key_and_reads_back_only_the_set_ones() {
         let all = keys(&schema(), Some(SCOPE));
-        assert_eq!(all.len(), 2, "app keys only");
+        assert_eq!(all.len(), 3, "app keys only");
         let config = json!({"version": 3, "values": {"app.panes.terminal.on_exit": "close", "app.panes.agents": true},
                             "set": ["app.panes.terminal.on_exit"]});
         let text = render(&all, &config);
@@ -555,6 +577,11 @@ pub mod tests {
         let agents = find(&all, "app.panes.agents").unwrap();
         assert_eq!(coerce(agents, "off").unwrap(), json!(false));
         assert!(coerce(agents, "maybe").is_err());
+        let blocked = find(&all, "app.panes.blocked").unwrap();
+        assert_eq!(coerce(blocked, "loupe, @cairn").unwrap(), json!(["loupe", "cairn"]));
+        assert_eq!(coerce(blocked, r#"["@scene"]"#).unwrap(), json!(["scene"]));
+        assert_eq!(coerce(blocked, "none").unwrap(), json!([]));
+        assert!(coerce(blocked, "lou pe!").is_err());
     }
 
     #[test]
