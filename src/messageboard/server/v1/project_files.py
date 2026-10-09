@@ -7,6 +7,7 @@ is a 409 listing each conflict.
 from __future__ import annotations
 
 import sqlite3
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Query, Response
 
@@ -46,7 +47,7 @@ def get_project_file(key: str, response: Response, w: Workspace = Depends(worksp
 
 @router.put("/workspaces/{ws}/projects/{key}/toml", response_model=ProjectFileApplied, tags=["projects"])
 def put_project_file(key: str, body: ProjectFileIn, response: Response, if_match: str | None = Header(None),
-                     dry_run: bool = Query(False, description="check it: the same answer, nothing saved"),
+                     dry_run: Annotated[bool, Query(description="check it: the same answer, nothing saved")] = False,
                      w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Apply a project file (making the project, if its key is new), in one transaction. With If-Match
     (the revision you read), what you changed is merged with what changed on the board since, and an
@@ -106,7 +107,7 @@ def get_workspace_file(response: Response, w: Workspace = Depends(workspace), p=
 
 @router.put("/workspaces/{ws}/projects.toml", response_model=ProjectFileApplied, tags=["projects"])
 def put_workspace_file(body: ProjectFileIn, response: Response, if_match: str | None = Header(None),
-                       dry_run: bool = Query(False, description="check it: the same answer, nothing saved"),
+                       dry_run: Annotated[bool, Query(description="check it: the same answer, nothing saved")] = False,
                        w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Apply the workspace file, as a project file is: one transaction, three ways with If-Match. A
     kind is refused while items would be left in a state it no longer has. Owners and admins."""
