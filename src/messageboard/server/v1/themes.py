@@ -19,7 +19,7 @@ router = APIRouter()
 
 
 def themes_out(t: dict) -> ThemesOut:
-    return ThemesOut(version=t["version"], updated_by=t["updated_by"],
+    return ThemesOut(person=t["person"], version=t["version"], updated_by=t["updated_by"],
                      updated_at=iso(t["updated_at"]) if t["updated_at"] else None,
                      themes=[ThemeOut(id=x["id"], toml=x["toml"], updated_at=iso(x["updated_at"])) for x in t["themes"]])
 
@@ -39,10 +39,11 @@ async def save(request: Request, c, member_id: int, theme_id: str, version: int,
                        more={"problems": [p.out() for p in e.problems]} if e.problems else None) from None
     if got["version"] != version:       # the same file again changes nothing
         nodes = [n for n in list(request.app.state.ctx.streams.nodes.values()) if n.send is not None]
-        theirs = await asyncio.to_thread(themes.nodes_of, c, member_id, {n.machine for n in nodes if n.machine})
+        theirs = await asyncio.to_thread(themes.nodes_of, c, member_id,
+                                         {(n.machine, n.token_name) for n in nodes if n.machine})
         frame = {"t": "themes", "version": got["version"]}
         for n in nodes:
-            if n.machine in theirs:
+            if (n.machine, n.token_name) in theirs:
                 try:
                     await n.send(frame)
                 except Exception:  # noqa: BLE001 - a node that's gone reads them when it's back

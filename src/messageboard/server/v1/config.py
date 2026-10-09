@@ -63,8 +63,15 @@ async def put_config(body: ConfigIn, request: Request, p=Depends(person), c: sql
 
 
 def owner(c, p) -> int:
+    """Whose settings and themes this node keeps: its machine's person (person_config.owner_of), and only for
+    the node token that sent that machine's key. A token binds to whichever machine name it says first, so
+    another one saying the same name speaks for nobody (MB-382's review, thread 5827 [6370])."""
     machine = node_binding.machine_of(c, p.token_id)
-    who = person_config.owner_of(c, machine) if machine else None
+    key = c.execute("SELECT token_name FROM machine_keys WHERE machine = ?", (machine,)).fetchone() if machine else None
+    if key is not None and key["token_name"] != p.name:
+        raise ApiError(403, "forbidden", f"{machine}'s key came with another node's token, so only that node "
+                                         "keeps its person's settings")
+    who = person_config.owner_of(c, machine) if key is not None else None
     if who is None:
         raise ApiError(404, "not_found", "nobody has approved this machine's key yet, so it keeps no one's settings")
     return who

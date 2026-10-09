@@ -1582,6 +1582,7 @@ class ThemeOut(BaseModel):
 class ThemesOut(BaseModel):
     """A person's own themes (MB-382): the same on every device of theirs, and in ~/.config/pointman/themes/
     on the machines they approved. The built-in ones aren't here: the apps bundle themes/."""
+    person: str = Field(description="whose they are (a handle): a node keeps each person's apart")
     version: int = Field(description="0: none yet. One version for all of them: any change moves it on")
     themes: list[ThemeOut] = Field(description="by id")
     updated_at: str | None = None
@@ -1590,7 +1591,8 @@ class ThemesOut(BaseModel):
 
 class ThemeIn(BaseModel):
     version: int = Field(description="the version you read (0 for none yet): 409 with `current` if it moved on")
-    toml: str = Field(description="the whole file. 400 names each problem (`problems`: path, line, message)")
+    toml: str = Field(max_length=64 * 1024, description="the whole file, at most 64 KB. 400 names each problem "
+                                                         "(`problems`: path, line, message)")
 
 
 class ThemeDeleteIn(BaseModel):

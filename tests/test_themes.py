@@ -52,8 +52,8 @@ def builtins(tmp_path, monkeypatch):
 
 def test_themes_are_put_checked_versioned_and_reach_only_their_own_apps(env, builtins):  # noqa: F811
     c, james = env["client"], env["james"]
-    assert c.get("/v1/me/themes", headers=james).json() == {"version": 0, "themes": [], "updated_at": None,
-                                                           "updated_by": None}
+    assert c.get("/v1/me/themes", headers=james).json() == {"person": "james", "version": 0, "themes": [],
+                                                           "updated_at": None, "updated_by": None}
     cursor = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]
     r = c.put("/v1/me/themes/mine", headers=james, json={"version": 0, "toml": MINE})
     assert r.status_code == 200, r.text
@@ -122,7 +122,9 @@ def test_a_file_that_isnt_a_theme_is_a_400_naming_the_problem(env, builtins):  #
     assert "pointman themes new my-dusk --from dusk" in r.json()["error"]["message"]
     # an id that isn't one, and a file too big
     assert put("Mine", MINE.replace('"mine"', '"Mine"')).status_code == 400
-    r = put("mine", MINE + "\n# " + "x" * themes.MAX_BYTES)
+    r = put("mine", MINE + "\n# " + "x" * themes.MAX_BYTES)          # ThemeIn's max_length: a 422, as core's are
+    assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_request"
+    r = put("mine", MINE + "\n# " + "é" * (themes.MAX_BYTES // 2))     # under 64 K characters, over 64 KB
     assert r.status_code == 400 and "at most 64 KB" in r.json()["error"]["message"]
     assert c.get("/v1/me/themes", headers=james).json()["version"] == 0
 
@@ -161,25 +163,129 @@ def test_a_change_is_a_frame_to_the_nodes_of_their_machines_only(env, builtins):
     c, james = env["client"], env["james"]
     make_token(env["data"], "olive", "member", "human")
     make_token(env["data"], "box", "daemon", "agent")
+    make_token(env["data"], "intruder", "daemon", "agent")
     conn = db.connect(env["data"] / "board.db")
     bind(conn, "mac", "studio", "james")
     bind(conn, "box", "olivebox", "olive")
-    frames: dict[str, list] = {"studio": [], "olivebox": []}
+    frames: dict[str, list] = {"mac": [], "box": [], "intruder": []}
 
-    def sender(machine):
+    def sender(token):
         async def send(frame):
-            frames[machine].append(frame)
+            frames[token].append(frame)
         return send
 
     streams = env["app"].state.streams
-    for i, (machine, token) in enumerate((("studio", "mac"), ("olivebox", "box"))):
+    # the intruder says it's on studio too, but studio's key came with mac's token
+    for i, (machine, token) in enumerate((("studio", "mac"), ("olivebox", "box"), ("studio", "intruder"))):
         streams.nodes[f"conn-{i}"] = stream.Node(conn_id=f"conn-{i}", name=f"{machine}-rs", machine=machine,
                                                  version="0.2.0", protocol=1, kinds=[], token_name=token,
-                                                 send=sender(machine))
+                                                 send=sender(token))
     try:
         assert c.put("/v1/me/themes/mine", headers=james, json={"version": 0, "toml": MINE}).status_code == 200
         assert c.put("/v1/me/themes/mine", headers=james, json={"version": 1, "toml": MINE}).status_code == 200
         assert c.request("DELETE", "/v1/me/themes/mine", headers=james, json={"version": 1}).status_code == 200
     finally:
         streams.nodes.clear()
-    assert frames == {"studio": [{"t": "themes", "version": 1}, {"t": "themes", "version": 2}], "olivebox": []}
+    assert frames == {"mac": [{"t": "themes", "version": 1}, {"t": "themes", "version": 2}], "box": [], "intruder": []}
+
+
+def test_only_the_token_that_sent_a_machines_key_speaks_for_its_person(env, builtins):  # noqa: F811
+    """MB-382's review (5827 [6370]): a token binds to whichever machine name it says first, so a second node
+    token saying "studio" could read and delete james's themes and settings, the audit naming james."""
+    c, james, mac = env["client"], env["james"], env["mac"]
+    intruder = make_token(env["data"], "intruder", "daemon", "agent")
+    conn = db.connect(env["data"] / "board.db")
+    bind(conn, "mac", "studio", "james")
+    token_id = conn.execute("SELECT id FROM tokens WHERE name = 'intruder'").fetchone()[0]
+    conn.execute("INSERT INTO node_machines (token_id, machine, bound_at) VALUES (?, 'studio', ?)", (token_id, time.time()))
+    assert c.put("/v1/me/themes/mine", headers=james, json={"version": 0, "toml": MINE}).status_code == 200
+    for method, path, body in (("GET", "/v1/node/themes", None),
+                               ("PUT", "/v1/node/themes/ours", {"version": 1, "toml": MINE.replace('"mine"', '"ours"')}),
+                               ("DELETE", "/v1/node/themes/mine", {"version": 1}),
+                               ("GET", "/v1/node/config", None),
+                               ("PUT", "/v1/node/config", {"version": 0, "values": {"app.panes.agents": False}})):
+        r = c.request(method, path, headers=intruder, json=body)
+        assert r.status_code == 403 and "came with another node's token" in r.json()["error"]["message"], (path, r.text)
+    assert [t["id"] for t in c.get("/v1/me/themes", headers=james).json()["themes"]] == ["mine"]
+    assert c.get("/v1/me/config", headers=james).json()["version"] == 0
+    assert conn.execute("SELECT count(*) FROM audit WHERE action IN ('themes.set', 'config.set')").fetchone()[0] == 1
+    # the node that sent the key still does
+    assert c.get("/v1/node/themes", headers=mac).json()["version"] == 1
+    assert c.get("/v1/node/config", headers=mac).status_code == 200
+
+
+ODD = ['["x"]', "{ a = 1 }", "[[1, 2]]", "[{ a = 1 }]", "1979-05-27T07:32:00Z", "inf", "nan", "-1", "1.5", "true",
+       '""', '"x"', "[]", "{}", '"#FF2E97\\n"']
+
+
+def test_odd_values_anywhere_are_problems_never_errors():
+    """MB-382's review: `kind = ["x"]` or `{a=1}` raised TypeError (a 500). Every key of mine.toml, each odd value."""
+    lines = MINE.splitlines()
+    for i, line in enumerate(lines):
+        if " = " not in line or line.startswith(("#", " ")):
+            continue
+        key = line.split(" = ")[0]
+        for value in ODD:
+            text = "\n".join([*lines[:i], f"{key} = {value}", *lines[i + 1:]]) + "\n"
+            _, problems = themes.check(text)        # never raises
+            assert all(isinstance(p, themes.Problem) and p.message for p in problems), (key, value)
+
+
+def test_deep_nesting_and_lone_surrogates_are_400s(env, builtins):  # noqa: F811
+    c, james = env["client"], env["james"]
+    deep = MINE.replace("x = 0.5", "x = " + "[" * 5000 + "]" * 5000)
+    r = c.put("/v1/me/themes/mine", headers=james, json={"version": 0, "toml": deep})
+    assert r.status_code == 400 and "nested too deep" in r.json()["error"]["message"], r.text
+    # JSON's \ud800 is a lone surrogate: no UTF-8 for it, nor Postgres. ThemeIn turns it away (a 422), and
+    # the check would too
+    lone = MINE.replace('name = "Mine"', 'name = "Mine \ud800"')
+    r = c.put("/v1/me/themes/mine", headers={**james, "content-type": "application/json"},
+              content=json.dumps({"version": 0, "toml": lone}))
+    assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_request", r.text
+    assert "lone surrogate" in themes.check_theme("mine", lone)[0].message
+    assert c.get("/v1/me/themes", headers=james).json()["version"] == 0
+
+
+def test_a_persons_themes_fit_in_one_answer_to_a_node(env, builtins):  # noqa: F811
+    """MB-382's review: 100 × 64 KB could pass the stream's 8 MiB answer once escaped. 50 at most, each at most
+    64 KB (and ThemeIn says so), so even all quotes, escaped to twice their size, fit."""
+    from messageboard.server import stream as core_stream
+
+    c, james = env["client"], env["james"]
+    conn = db.connect(env["data"] / "board.db")
+    me = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    for n in range(themes.MAX_THEMES):
+        theme_id = f"t{n:02d}"
+        text = MINE.replace('id = "mine"', f'id = "{theme_id}"')
+        text += "# " + '"' * (themes.MAX_BYTES - len(text.encode()) - 3) + "\n"
+        assert len(text.encode()) <= themes.MAX_BYTES
+        themes.save(conn, me, n, theme_id, text, me)
+    r = c.put("/v1/me/themes/one-more", headers=james,
+              json={"version": themes.MAX_THEMES, "toml": MINE.replace('"mine"', '"one-more"')})
+    assert r.status_code == 400 and f"you have {themes.MAX_THEMES} themes" in r.json()["error"]["message"]
+    body = c.get("/v1/me/themes", headers=james).content
+    assert len(body) < core_stream.MAX_REPLY * 0.85, len(body)
+    r = c.put("/v1/me/themes/t00", headers=james,
+              json={"version": themes.MAX_THEMES, "toml": "#" * (themes.MAX_BYTES + 1)})
+    assert r.status_code == 422 and "toml" in r.json()["error"]["message"], r.text
+
+
+def test_the_schemas_bounds_and_reserved_ids_hold():
+    """configurate, 5827 [6372]: every number's min/max, a cap on scene.layer (themescenes adds them) and the
+    id `automatic` reserved for the apps' own look (themefiles adds it), each held wherever schema.toml says."""
+    import copy
+
+    sch = copy.deepcopy(themes.schema())
+    sch["scene"]["keys"]["layer"]["max"] = 2
+    sch["layer"]["sun"]["keys"]["size"].update(min=0.01, max=0.5)
+    sch["theme"]["keys"]["id"]["reserved"] = ["automatic"]
+    sch["theme"]["keys"]["name"]["min"] = 2
+    _, problems = themes.check(MINE, sch)
+    assert [(p.path, p.line) for p in problems] == [("scene.layer", 63)] and "at most 2 layers, not 3" in str(problems[0])
+    one = MINE[:MINE.index("[[scene.layer]]\nkind = \"stars\"")]
+    for edit, path, said in (("size = 0.16", "size = 0.9", "scene.layer[0].size"),
+                             ('id = "mine"', 'id = "automatic"', "theme.id"),
+                             ('name = "Mine"', 'name = "M"', "theme.name")):
+        _, problems = themes.check(one.replace(edit, path, 1), sch)
+        assert [p.path for p in problems] == [said], problems
+    assert "the apps use that id themselves" in str(themes.check(one.replace('"mine"', '"automatic"'), sch)[1][0])

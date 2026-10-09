@@ -7,6 +7,7 @@ they approved, which keep ~/.config/pointman/themes/ in step (node/src/themes.rs
 from __future__ import annotations
 
 import functools
+import json
 import math
 import re
 import tomllib
@@ -15,11 +16,13 @@ from pathlib import Path
 
 from . import audit, db
 
-ID = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
-COLOR = re.compile(r"^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$")
-UNLOCK = re.compile(r"^(days_in_a_row|days_on_board|decisions_answered):[0-9]+$")
+# matched whole (fullmatch): `$` would also take a trailing newline, which the node's Rust doesn't
+ID = re.compile(r"[a-z][a-z0-9-]{1,31}")
+COLOR = re.compile(r"#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?")
+UNLOCK = re.compile(r"(days_in_a_row|days_on_board|decisions_answered):[0-9]+")
 MAX_BYTES = 64 * 1024       # one file
-MAX_THEMES = 100            # a person's
+MAX_THEMES = 50             # a person's: all of them, escaped as JSON (at most twice their size), stay well
+                            # under the stream's 8 MiB answer to a node (stream.MAX_REPLY)
 
 
 def folder() -> Path | None:
@@ -94,18 +97,24 @@ def check(text: str, sch: dict | None = None) -> tuple[dict | None, list[Problem
     """The file as TOML and every problem with it (none: it's a theme). Each names its key and line."""
     try:
         doc = tomllib.loads(text)
+        return doc, Checker(sch or schema(), Lines(text)).file(doc)
     except tomllib.TOMLDecodeError as e:
         m = re.search(r"at line (\d+)", str(e))
         return None, [Problem("", f"isn't TOML: {re.sub(r' [(]at line.*', '', str(e))}",
                               int(m.group(1)) if m else None)]
-    return doc, Checker(sch or schema(), Lines(text)).file(doc)
+    except RecursionError:
+        return None, [Problem("", "isn't a theme: its arrays or tables are nested too deep")]
 
 
 def check_theme(theme_id: str, text: str) -> list[Problem]:
     """Every problem with `text` as the theme of yours called `theme_id` (its file's name)."""
-    if not ID.match(theme_id or ""):
+    if not ID.fullmatch(theme_id or ""):
         return [Problem("theme.id", f"{theme_id!r} isn't an id: a-z, 0-9 and -, 2 to 32, starting with a letter")]
-    if len(text.encode()) > MAX_BYTES:
+    try:
+        size = len(text.encode())
+    except UnicodeEncodeError:
+        return [Problem("", "isn't text: it has a lone surrogate (\\ud800 to \\udfff), which UTF-8 can't hold")]
+    if size > MAX_BYTES:
         return [Problem("", f"a theme is at most {MAX_BYTES // 1024} KB")]
     doc, problems = check(text)
     if doc is None or problems:
@@ -190,16 +199,18 @@ class Checker:
         if t == "string":
             if not isinstance(v, str):
                 return f"is text, not {shown(v)}"
-            if hi is not None and len(v) > hi:
-                return f"is at most {hi} characters, not {len(v)}"
+            if (lo is not None and len(v) < lo) or (hi is not None and len(v) > hi):
+                return f"is {count(lo, hi)} characters, not {len(v)}"
             return None
         if t == "id":
-            return None if isinstance(v, str) and ID.match(v) else \
-                f"is an id (a-z, 0-9 and -, 2 to 32, starting with a letter), not {shown(v)}"
+            if not isinstance(v, str) or not ID.fullmatch(v):
+                return f"is an id (a-z, 0-9 and -, 2 to 32, starting with a letter), not {shown(v)}"
+            # `reserved`: ids the apps use themselves (the look `automatic`)
+            return f"can't be {v}: the apps use that id themselves" if v in spec.get("reserved", []) else None
         if t == "enum":
             return None if v in spec.get("values", []) else f"is one of {', '.join(spec['values'])}, not {shown(v)}"
         if t == "unlock":
-            return None if isinstance(v, str) and (v == "" or UNLOCK.match(v)) else \
+            return None if isinstance(v, str) and (v == "" or UNLOCK.fullmatch(v)) else \
                 f"is days_in_a_row:N, days_on_board:N or decisions_answered:N, not {shown(v)}"
         if t == "color":
             return None if self.color(v) or (v == "" and spec.get("default") == "") else self.not_color(v)
@@ -210,9 +221,10 @@ class Checker:
                 return f"is {count(lo, hi)} colours, not {len(v)}"
             return next((f"item {i + 1} {self.not_color(c)}" for i, c in enumerate(v) if not self.color(c)), None)
         if t == "color_or_colors":
-            if isinstance(v, list):
-                if len(v) < 2:
-                    return f"is a colour, or a list of 2 or more, not a list of {len(v)}"
+            if isinstance(v, list):     # min/max count a list's colours (2 at least); a single one isn't counted
+                least = max(2, lo or 2)
+                if len(v) < least or (hi is not None and len(v) > hi):
+                    return f"is a colour, or a list of {count(least, hi)}, not a list of {len(v)}"
                 return next((f"item {i + 1} {self.not_color(c)}" for i, c in enumerate(v) if not self.color(c)), None)
             return None if self.color(v) else self.not_color(v)
         if t in ("stops", "glows"):
@@ -234,13 +246,17 @@ class Checker:
         if t == "layers":
             if not isinstance(v, list) or not all(isinstance(x, dict) for x in v):
                 return f"is [[{path}]] tables, not {shown(v)}"
+            if (lo is not None and len(v) < lo) or (hi is not None and len(v) > hi):
+                over = self.lines.table(path, int(hi)) if hi is not None and len(v) > hi else None
+                self.say(path, f"is {count(lo, hi)} layers, not {len(v)}", over)    # the first one over
+                return None
             table = path    # scene.layer: each is a [[scene.layer]]
             for i, layer in enumerate(v):
                 name = f"{path}[{i}]"
                 kind = layer.get("kind")
                 if kind is None:
                     self.say(f"{name}.kind", f"is missing: one of {', '.join(self.kinds)}", self.lines.table(table, i))
-                elif kind not in self.kinds:
+                elif not isinstance(kind, str) or kind not in self.kinds:
                     self.say(f"{name}.kind", f"is one of {', '.join(self.kinds)}, not {shown(kind)}",
                              self.lines.key(table, i, "kind"))
                 else:
@@ -254,7 +270,7 @@ class Checker:
             return False
         if v.startswith("system."):
             return v[7:] in self.system
-        return bool(COLOR.match(v))
+        return bool(COLOR.fullmatch(v))
 
     def not_color(self, v) -> str:
         return f"is a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"system.<name>\"), not {shown(v)}"
@@ -264,7 +280,7 @@ def shown(v) -> str:
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, str):
-        return f'"{v}"'
+        return json.dumps(v, ensure_ascii=False)     # quoted, a newline as \n
     if isinstance(v, dict):
         return "a table"
     if isinstance(v, list):
@@ -293,21 +309,24 @@ class Refused(Exception):
 
 
 def get(conn, member_id: int) -> dict:
-    """{version, themes: [{id, toml, updated_at}] by id, updated_at, updated_by}."""
+    """{person, version, themes: [{id, toml, updated_at}] by id, updated_at, updated_by}."""
+    person = conn.execute("SELECT handle FROM members WHERE id = ?", (member_id,)).fetchone()
     row = conn.execute("SELECT * FROM person_themes WHERE member_id = ?", (member_id,)).fetchone()
-    own = (db.loads(row["themes"], {}) or {}) if row else {}
     by = None
     if row and row["updated_by"]:
         m = conn.execute("SELECT handle FROM members WHERE id = ?", (row["updated_by"],)).fetchone()
         by = m["handle"] if m else None
-    return {"version": row["version"] if row else 0,
-            "themes": [{"id": k, **own[k]} for k in sorted(own)],
+    files = conn.execute("SELECT id, toml, updated_at FROM person_theme_files WHERE member_id = ? ORDER BY id",
+                         (member_id,)).fetchall()
+    return {"person": person["handle"] if person else None, "version": row["version"] if row else 0,
+            "themes": [{"id": f["id"], "toml": f["toml"], "updated_at": f["updated_at"]} for f in files],
             "updated_at": row["updated_at"] if row else None, "updated_by": by}
 
 
 def save(conn, member_id: int, version: int, theme_id: str, text: str | None, by: int) -> dict:
     """Set the theme `theme_id` to `text` (None: delete it), if `version` is the one they read (0 for none
-    yet). A `themes.updated` goes to their apps (pg.SCHEMA's trigger); an audit row says which."""
+    yet). Each file is a row of its own, so a save writes only that one (with the version, in person_themes).
+    A `themes.updated` goes to their apps (pg.SCHEMA's trigger); an audit row says which."""
     if text is not None:
         problems = check_theme(theme_id, text)
         if problems:
@@ -315,35 +334,41 @@ def save(conn, member_id: int, version: int, theme_id: str, text: str | None, by
             raise Refused(400, f"{theme_id}.toml: {problems[0]}{more}", problems)
     t = db.now()
     with db.transaction(conn):
-        row = conn.execute("SELECT version, themes FROM person_themes WHERE member_id = ? FOR UPDATE",
+        row = conn.execute("SELECT version FROM person_themes WHERE member_id = ? FOR UPDATE",
                            (member_id,)).fetchone()
         if (row["version"] if row else 0) != version:
             raise Refused(409, f"your themes are at version {row['version'] if row else 0} now: read them again")
-        own = (db.loads(row["themes"], {}) or {}) if row else {}
+        was = conn.execute("SELECT toml FROM person_theme_files WHERE member_id = ? AND id = ?",
+                           (member_id, theme_id)).fetchone()
         if text is None:
-            if theme_id not in own:
+            if was is None:
                 raise Refused(404, f"you have no theme called {theme_id}")
-            del own[theme_id]
+            conn.execute("DELETE FROM person_theme_files WHERE member_id = ? AND id = ?", (member_id, theme_id))
         else:
-            if theme_id not in own and len(own) >= MAX_THEMES:
-                raise Refused(400, f"you have {MAX_THEMES} themes, the most there can be: delete one first")
-            if own.get(theme_id, {}).get("toml") == text:
+            if was is not None and was["toml"] == text:
                 return get(conn, member_id)
-            own[theme_id] = {"toml": text, "updated_at": t}
+            if was is None and conn.execute("SELECT count(*) FROM person_theme_files WHERE member_id = ?",
+                                            (member_id,)).fetchone()[0] >= MAX_THEMES:
+                raise Refused(400, f"you have {MAX_THEMES} themes, the most there can be: delete one first")
+            conn.execute("""INSERT INTO person_theme_files (member_id, id, toml, updated_at) VALUES (?, ?, ?, ?)
+                            ON CONFLICT (member_id, id) DO UPDATE SET toml = excluded.toml,
+                            updated_at = excluded.updated_at""", (member_id, theme_id, text, t))
         if row is None:
-            conn.execute("""INSERT INTO person_themes (member_id, version, themes, updated_at, updated_by)
-                            VALUES (?, 1, ?, ?, ?)""", (member_id, db.dumps(own), t, by))
+            conn.execute("""INSERT INTO person_themes (member_id, version, updated_at, updated_by)
+                            VALUES (?, 1, ?, ?)""", (member_id, t, by))
         else:
-            conn.execute("""UPDATE person_themes SET version = version + 1, themes = ?, updated_at = ?,
-                            updated_by = ? WHERE member_id = ?""", (db.dumps(own), t, by, member_id))
+            conn.execute("""UPDATE person_themes SET version = version + 1, updated_at = ?, updated_by = ?
+                            WHERE member_id = ?""", (t, by, member_id))
         audit.record(conn, by, "themes.set", f"member:{member_id}",
                      {"theme": theme_id, "deleted": text is None})
     return get(conn, member_id)
 
 
-def nodes_of(conn, member_id: int, machines: set[str]) -> set[str]:
-    """Of these machines (the nodes on the stream now), the ones whose themes are this person's: the person
-    who approved its key, else its workspace's owner (person_config.owner_of, as `/v1/node/themes` answers)."""
+def nodes_of(conn, member_id: int, nodes: set[tuple[str, str]]) -> set[tuple[str, str]]:
+    """Of these (machine, token name) pairs (the nodes on the stream now), the ones that keep this person's
+    themes, as `/v1/node/themes` answers them (v1/config.owner): the token that sent its machine's key, whose
+    person is this one (the approver, else the workspace's owner, person_config.owner_of)."""
     from .person_config import owner_of
 
-    return {m for m in machines if owner_of(conn, m) == member_id}
+    sent = {r[0]: r[1] for r in conn.execute("SELECT machine, token_name FROM machine_keys")}
+    return {(m, t) for m, t in nodes if sent.get(m) == t and owner_of(conn, m) == member_id}

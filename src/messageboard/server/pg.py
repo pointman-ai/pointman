@@ -1885,14 +1885,20 @@ CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE ON person_config
     FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
 CREATE OR REPLACE TRIGGER events_config AFTER INSERT OR UPDATE ON person_config
     FOR EACH ROW EXECUTE FUNCTION events_config();
--- a person's own theme files (themes.py, MB-382): {id: {toml, updated_at}}, the same on every device of
--- theirs; a change is a `themes.updated` for them, in each of their workspaces
+-- a person's own theme files (themes.py, MB-382), the same on every device of theirs: one version for all of
+-- them here, and a row for each file; a change is a `themes.updated` for them, in each of their workspaces
 CREATE TABLE IF NOT EXISTS person_themes (
     member_id bigint PRIMARY KEY REFERENCES members(id),
     version bigint NOT NULL,
-    themes text NOT NULL,
     updated_at double precision NOT NULL,
     updated_by bigint REFERENCES members(id)
+);
+CREATE TABLE IF NOT EXISTS person_theme_files (
+    member_id bigint NOT NULL REFERENCES members(id),
+    id text NOT NULL,
+    toml text NOT NULL,
+    updated_at double precision NOT NULL,
+    PRIMARY KEY (member_id, id)
 );
 CREATE OR REPLACE FUNCTION events_themes() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

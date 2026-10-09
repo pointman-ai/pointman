@@ -6,7 +6,6 @@
     {"name": "a colour with alpha", "from": "\"#FF2E97\"\nhighlight", "to": "\"#FF2E9780\"\nhighlight", "problems": []},
     {"name": "a light theme with a family and an unlock", "from": "scheme = \"dark\"", "to": "scheme = \"light\"\nfamily = \"mine\"\nunlock = \"days_in_a_row:7\"", "problems": []},
     {"name": "a single colour for a sun's disc", "from": "disc = [\"#FFE66D\", \"#FF2E97\"]", "to": "disc = \"#FFE66D\"", "problems": []},
-
     {"name": "not TOML", "from": "accent = \"#FF2E97\"", "to": "accent = ", "problems": [{"path": "", "line": 19}]},
     {"name": "a format this isn't", "from": "format = 1", "to": "format = 2", "problems": [{"path": "format", "line": 2}]},
     {"name": "no format", "from": "format = 1\n", "to": "", "problems": [{"path": "format", "line": null}]},
@@ -37,6 +36,13 @@
     {"name": "too many stripes", "from": "stripes = 6", "to": "stripes = 13", "problems": [{"path": "scene.layer[0].stripes", "line": 56}]},
     {"name": "a disc of one colour in a list", "from": "disc = [\"#FFE66D\", \"#FF2E97\"]", "to": "disc = [\"#FFE66D\"]", "problems": [{"path": "scene.layer[0].disc", "line": 54}]},
     {"name": "a scene with no caption", "from": "caption = \"Neon sun over the grid\"\n", "to": "", "problems": [{"path": "scene.caption", "line": 44}]},
-    {"name": "two problems at once", "from": "scheme = \"dark\"\norder = 120", "to": "scheme = \"dim\"\norder = \"first\"", "problems": [{"path": "theme.scheme", "line": 8}, {"path": "theme.order", "line": 9}]}
+    {"name": "two problems at once", "from": "scheme = \"dark\"\norder = 120", "to": "scheme = \"dim\"\norder = \"first\"", "problems": [{"path": "theme.scheme", "line": 8}, {"path": "theme.order", "line": 9}]},
+    {"name": "a colour with a newline after it", "from": "accent = \"#FF2E97\"", "to": "accent = \"#FF2E97\\n\"", "problems": [{"path": "hues.accent", "line": 19}]},
+    {"name": "an id with a newline after it", "from": "id = \"mine\"", "to": "id = \"mine\\n\"", "problems": [{"path": "theme.id", "line": 5}]},
+    {"name": "an unlock with a newline after it", "from": "order = 120", "to": "order = 120\nunlock = \"days_in_a_row:7\\n\"", "problems": [{"path": "theme.unlock", "line": 10}]},
+    {"name": "a layer kind that's a list", "from": "kind = \"stars\"", "to": "kind = [\"stars\"]", "problems": [{"path": "scene.layer[1].kind", "line": 59}]},
+    {"name": "a layer kind that's a table", "from": "kind = \"stars\"", "to": "kind = { a = 1 }", "problems": [{"path": "scene.layer[1].kind", "line": 59}]},
+    {"name": "a number that's infinite", "from": "\nx = 0.5", "to": "\nx = inf", "problems": [{"path": "scene.layer[0].x", "line": 51}]},
+    {"name": "a number that isn't one", "from": "\nx = 0.5", "to": "\nx = nan", "problems": [{"path": "scene.layer[0].x", "line": 51}]}
   ]
 }
