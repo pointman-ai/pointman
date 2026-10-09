@@ -1,6 +1,7 @@
 //! Agents' questions as cards (MB-259): when herdr says a resident session is `blocked`, the node
-//! reads the question on its screen and sends it to core (`POST /v1/node/questions`), which posts
-//! it in the session's thread with a button per option. A tap comes back as `session.answer`, and
+//! reads the question on its screen and sends it to core (`POST /v1/node/questions`, naming the
+//! agent: it has one session), which posts it in the thread the agent is at work in, with a button
+//! per option. A tap comes back as `session.answer`, and
 //! the node chooses that option on screen. When the session stops asking, the node tells core the
 //! question's gone (`PATCH /v1/node/questions/{id}`).
 //!
@@ -310,7 +311,8 @@ pub struct Questions {
     machine: String,
     nonces: Arc<Nonces>,
     poll: Duration,
-    sent: Mutex<HashMap<(String, u64), Sent>>,
+    /// By handle: an agent has one session.
+    sent: Mutex<HashMap<String, Sent>>,
     serial: AtomicU64,
 }
 
@@ -343,7 +345,7 @@ impl Questions {
     /// Looks at the resident sessions while the node takes `session.answer`.
     pub async fn watch(self: Arc<Self>) {
         // a question read once, waiting to read the same again
-        let mut seen: HashMap<(String, u64), (String, Asked)> = HashMap::new();
+        let mut seen: HashMap<String, (String, Asked)> = HashMap::new();
         loop {
             tokio::time::sleep(self.poll).await;
             if !self.stream.takes("session.answer") {
@@ -351,7 +353,7 @@ impl Questions {
             }
             if !self.allowed() {
                 // switched off: what was sent is gone, and nothing more goes
-                let keys: Vec<(String, u64)> = self.sent.lock().unwrap().keys().cloned().collect();
+                let keys: Vec<String> = self.sent.lock().unwrap().keys().cloned().collect();
                 for k in keys {
                     self.end(&k);
                 }
@@ -365,7 +367,7 @@ impl Questions {
                     continue;
                 }
             };
-            let mut blocked: HashMap<(String, u64), (String, Asked)> = HashMap::new();
+            let mut blocked: HashMap<String, (String, Asked)> = HashMap::new();
             for v in views.iter().filter(|v| v.state == State::Blocked) {
                 let Ok(screen) = self.sessions.screen(&v.pane, false).await else { continue };
                 if sessions::startup_question(&screen).is_some() {
@@ -373,13 +375,13 @@ impl Questions {
                 }
                 let asked = read_question(&screen);
                 if asked.card_options().is_empty() {
-                    debug!("@{} #{} is blocked with nothing on screen to tap: not sent", v.handle, v.thread);
+                    debug!("@{} is blocked with nothing on screen to tap: not sent", v.handle);
                     continue;
                 }
-                blocked.insert((v.handle.clone(), v.thread), (v.pane.clone(), asked));
+                blocked.insert(v.handle.clone(), (v.pane.clone(), asked));
             }
             // what's no longer asked is gone
-            let ended: Vec<(String, u64)> = {
+            let ended: Vec<String> = {
                 let sent = self.sent.lock().unwrap();
                 sent.iter()
                     .filter(|(k, s)| blocked.get(*k).is_none_or(|(pane, a)| *pane != s.pane || !a.same(&s.asked)))
@@ -413,18 +415,18 @@ impl Questions {
     }
 
     /// Sends a question to core; its id comes back into `sent`.
-    fn send(self: &Arc<Self>, key: &(String, u64), pane: &str, asked: Asked, retry: bool) {
+    fn send(self: &Arc<Self>, handle: &str, pane: &str, asked: Asked, retry: bool) {
         let serial = self.serial.fetch_add(1, Ordering::Relaxed);
         {
             let mut sent = self.sent.lock().unwrap();
             if retry {
-                if let Some(s) = sent.get_mut(key) {
+                if let Some(s) = sent.get_mut(handle) {
                     s.sending = true;
                     s.serial = serial;
                 }
             } else {
                 sent.insert(
-                    key.clone(),
+                    handle.to_string(),
                     Sent {
                         serial,
                         pane: pane.to_string(),
@@ -439,13 +441,11 @@ impl Questions {
                 );
             }
         }
-        let (handle, thread) = key.clone();
         let options: Vec<Value> =
             asked.card_options().iter().map(|c| json!({"key": c.key, "label": c.label})).collect();
-        let body = json!({"handle": handle, "thread": thread, "pane": pane, "kind": asked.kind, "text": asked.text,
-                          "options": options});
+        let body = json!({"handle": handle, "pane": pane, "kind": asked.kind, "text": asked.text, "options": options});
         let me = self.clone();
-        let key = key.clone();
+        let handle = handle.to_string();
         tokio::spawn(async move {
             let raw = to_raw_value(&body).expect("always encodes");
             let reply = me.stream.call("POST", "/v1/node/questions", &Map::new(), &BTreeMap::new(), Some(&raw)).await;
@@ -459,14 +459,14 @@ impl Questions {
             };
             let stale = {
                 let mut sent = me.sent.lock().unwrap();
-                match sent.get_mut(&key) {
+                match sent.get_mut(&handle) {
                     Some(s) if s.serial == serial => {
                         s.sending = false;
                         match &id {
                             Some(id) => {
                                 s.id = Some(id.clone());
                                 s.failed_at = None;
-                                info!("@{} #{} is asking ({}): card {id}", key.0, key.1, s.asked.kind);
+                                info!("@{handle} is asking ({}): card {id}", s.asked.kind);
                             }
                             None => {
                                 s.failed_at = Some(Instant::now());
@@ -479,7 +479,7 @@ impl Questions {
                                 if status == 404 {
                                     debug!("core doesn't take questions yet (404)");
                                 } else {
-                                    warn!("sending @{}'s question in #{} to core: {status}", key.0, key.1);
+                                    warn!("sending @{handle}'s question to core: {status}");
                                 }
                             }
                         }
@@ -496,14 +496,14 @@ impl Questions {
     }
 
     /// A question that's no longer on screen: core hears it's gone, unless it was answered here.
-    fn end(&self, key: &(String, u64)) {
-        let Some(s) = self.sent.lock().unwrap().remove(key) else { return };
+    fn end(&self, handle: &str) {
+        let Some(s) = self.sent.lock().unwrap().remove(handle) else { return };
         match (&s.id, s.answered) {
             (Some(id), false) => {
-                info!("@{} #{} isn't asking any more: card {id} gone", key.0, key.1);
+                info!("@{handle} isn't asking any more: card {id} gone");
                 self.gone(id);
             }
-            _ => debug!("@{} #{}: question over", key.0, key.1),
+            _ => debug!("@{handle}: question over"),
         }
     }
 
@@ -530,9 +530,8 @@ impl Questions {
         })?;
         let id = p.get("question").and_then(Value::as_str).ok_or("no question")?;
         let handle = p.get("handle").and_then(Value::as_str).unwrap_or_default().to_string();
-        let thread = p.get("thread").and_then(Value::as_u64).ok_or("no thread")?;
         let key = p.get("key").and_then(Value::as_str).ok_or("no key")?;
-        let k = (handle.clone(), thread);
+        let k = handle.clone();
         // signed by a device pinned here (MB-269), for this question, pane and option
         let signer = match p.get("signed").filter(|v| !v.is_null()) {
             Some(signed) => {
@@ -554,7 +553,7 @@ impl Questions {
             let s = sent
                 .get_mut(&k)
                 .filter(|s| s.id.as_deref() == Some(id))
-                .ok_or_else(|| format!("question {id} isn't open on this node (@{handle} #{thread})"))?;
+                .ok_or_else(|| format!("question {id} isn't open on this node (@{handle})"))?;
             if s.answered || s.answering {
                 return Err(format!("question {id} was answered already"));
             }
@@ -581,7 +580,7 @@ impl Questions {
         typed?;
         let label = asked.options.iter().find(|c| c.key == key).map(|c| c.label.clone()).unwrap_or_default();
         let by = signer.map(|f| format!(", signed by {f}")).unwrap_or_default();
-        info!("question {id}: option {key} chosen for @{handle} #{thread} (pane {pane}){by}");
+        info!("question {id}: option {key} chosen for @{handle} (pane {pane}){by}");
         Ok((
             format!("chose \"{}\" for @{handle}", cut(&label, 80)),
             json!({"question": id, "key": key, "label": label}),

@@ -3,21 +3,21 @@
 //! `session.status`, `session.prompt`, `session.stop` and `session.list`.
 //!
 //! - **Where:** a herdr session of the node's own (`board`, never the default one people use),
-//!   started headless when the first session starts. One workspace per agent (`@scene`), one tab
-//!   per thread (`@scene · #1229`): the tab's label is how the node finds a session again, so a
-//!   restarted node rebuilds its map from `session.snapshot`.
+//!   started headless when the first session starts. One session per agent (James, thread 1018
+//!   [5655]): its own workspace and one tab, both `@scene`. The tab's label is how the node finds a
+//!   session again, so a restarted node rebuilds its map from `session.snapshot`.
 //! - **Starting:** the node writes `{argv, env, folder}` to an owner-only launch file and types
 //!   `pointman-node session-exec <file>` into the tab's shell; that reads and deletes the file and execs
 //!   `argv` in `folder` with `env` added. So the prompt and any token never sit on a command line,
 //!   in the shell's history or in a log, and the pane's process is the agent itself (herdr
-//!   recognises `claude` by it). Anything Claude Code asks once at start that the node knows (a new
-//!   folder's trust question) it answers itself.
+//!   recognises `claude` by it). Of what Claude Code asks once at start, the node answers only what
+//!   it asked for itself (loading the board's channel); a new folder's trust question it never does.
 //! - **State:** `exited` when the pane's shell is back in the foreground; otherwise herdr's
 //!   (its Claude integration and screen detection): working, idle (idle or done), blocked. Before
 //!   herdr has classified a running agent (a first turn can end before it does), `working`.
 //! - **Prompting:** herdr's `agent.prompt` (one submission, bracketed paste, queued by Claude Code
 //!   while it works); for a pane herdr doesn't treat as an agent, the text typed and Enter.
-//! - **Logs** say the handle, thread, pane and state; never argv, env or a prompt's text.
+//! - **Logs** say the handle, pane and state; never argv, env or a prompt's text.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write as _;
@@ -42,7 +42,6 @@ pub const DEFAULT_SESSION: &str = "board";
 #[derive(Debug, Clone, PartialEq)]
 pub struct View {
     pub handle: String,
-    pub thread: u64,
     pub pane: String,
     pub state: State,
     pub since: Option<f64>,
@@ -111,23 +110,23 @@ pub fn workspace_label(handle: &str) -> String {
     format!("@{handle}")
 }
 
-pub fn tab_label(handle: &str, thread: u64) -> String {
-    format!("@{handle} · #{thread}")
+/// An agent's one session's tab: `@handle`, as its workspace.
+pub fn tab_label(handle: &str) -> String {
+    format!("@{handle}")
 }
 
-/// A tab label the node made: `@handle · #thread`.
-pub fn parse_tab_label(label: &str) -> Option<(String, u64)> {
-    let rest = label.strip_prefix('@')?;
-    let (handle, thread) = rest.split_once(" · #")?;
-    let thread: u64 = thread.parse().ok()?;
-    valid_handle(handle).then(|| (handle.to_string(), thread))
+/// A tab label the node made: `@handle`.
+pub fn parse_tab_label(label: &str) -> Option<String> {
+    let handle = label.strip_prefix('@')?;
+    valid_handle(handle).then(|| handle.to_string())
 }
 
-/// The herdr agent name for a session, unique per handle and thread and at most 32 characters.
-pub fn agent_name(handle: &str, thread: u64) -> String {
-    let suffix = format!("-{thread}");
-    let keep = 32usize.saturating_sub(suffix.len()).min(handle.len());
-    format!("{}{suffix}", &handle[..keep])
+/// A tab from before one session per agent (`@handle · #thread`): put away when the node starts.
+pub fn per_thread_tab(label: &str) -> bool {
+    label
+        .strip_prefix('@')
+        .and_then(|r| r.split_once(" · #"))
+        .is_some_and(|(h, t)| valid_handle(h) && !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// `'...'` for the shell.
@@ -162,8 +161,8 @@ fn started_at(pid: u32) -> Option<f64> {
     Some((now() - age as f64).floor())
 }
 
-/// A question Claude Code asks at start, known by its exact words. The node answers none of them:
-/// a session that asks is `blocked`, and says which question it is.
+/// A question Claude Code asks at start, known by its exact words. A session that asks one the node
+/// doesn't answer is `blocked`, and says which question it is.
 pub struct Question {
     pub name: &'static str,
     /// Its title and question, word for word.
@@ -171,18 +170,46 @@ pub struct Question {
     /// Its options: the first, and one of the rest.
     pub yes: &'static str,
     pub no: &'static [&'static str],
+    /// The node chooses `yes` itself: only for what it asked for on the command line.
+    pub answered: bool,
 }
 
-/// Claude Code 2.1.284's trust dialog, in its own words (from its binary): "Accessing workspace:",
-/// the question, and "Yes, I trust this folder" / "No, exit" (or "No, continue without these
-/// permissions"). Its focus starts on "No", and it can say the folder pre-approves tools: never
-/// answered by the node.
-pub const QUESTIONS: &[Question] = &[Question {
-    name: "trust this folder",
-    lines: &["Accessing workspace:", "Quick safety check: Is this a project you created or one you trust?"],
-    yes: "Yes, I trust this folder",
-    no: &["No, exit", "No, continue without these permissions"],
-}];
+/// Claude Code 2.1.284's questions at start, in its own words (from its binary):
+/// - **Trust:** "Accessing workspace:", the question, and "Yes, I trust this folder" / "No, exit" (or
+///   "No, continue without these permissions"). Its focus starts on "No", and it can say the folder
+///   pre-approves tools: never answered by the node.
+/// - **The board's channel:** "WARNING: Loading development channels", for the
+///   `--dangerously-load-development-channels` the node starts a resident session with, and "I am
+///   using this for local development" / "Exit". The node answers it (James, thread 1018 [5638]).
+pub const QUESTIONS: &[Question] = &[
+    Question {
+        name: "trust this folder",
+        lines: &["Accessing workspace:", "Quick safety check: Is this a project you created or one you trust?"],
+        yes: "Yes, I trust this folder",
+        no: &["No, exit", "No, continue without these permissions"],
+        answered: false,
+    },
+    Question {
+        name: "loading development channels",
+        lines: &["WARNING: Loading development channels"],
+        yes: "I am using this for local development",
+        no: &["Exit"],
+        answered: true,
+    },
+];
+
+/// The key that chooses `yes` in a dialog on screen: `enter` when its cursor (`❯`) is on that line,
+/// else `up` or `down` toward it. None when the screen shows no cursor or no such line.
+pub fn key_toward(screen: &str, yes: &str) -> Option<&'static str> {
+    let lines: Vec<&str> = screen.lines().collect();
+    let at = lines.iter().position(|l| l.trim_start().starts_with('❯'))?;
+    let want = lines.iter().position(|l| l.contains(yes))?;
+    Some(match want.cmp(&at) {
+        std::cmp::Ordering::Equal => "enter",
+        std::cmp::Ordering::Less => "up",
+        std::cmp::Ordering::Greater => "down",
+    })
+}
 
 /// The question on screen, if it's one of Claude Code's known ones, matched word for word (lines
 /// joined, so wrapping doesn't matter).
@@ -199,8 +226,6 @@ pub struct Request {
     pub op: String,
     #[serde(default)]
     pub handle: Option<String>,
-    #[serde(default)]
-    pub thread: Option<u64>,
     #[serde(default)]
     pub folder: Option<String>,
     #[serde(default)]
@@ -276,7 +301,7 @@ struct Found {
 pub struct Sessions {
     opts: Options,
     herdr: tokio::sync::Mutex<Option<Client>>,
-    map: Mutex<HashMap<(String, u64), Entry>>,
+    map: Mutex<HashMap<String, Entry>>,
     locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     launches: AtomicU64,
 }
@@ -318,9 +343,14 @@ impl Sessions {
             Ok(c) => c,
             Err(e) if e.is_disconnect() && start => {
                 self.start_server()?;
-                Client::connect_when_ready(target, Default::default(), Duration::from_secs(15))
+                let c = Client::connect_when_ready(target, Default::default(), Duration::from_secs(15))
                     .await
-                    .map_err(|e| format!("herdr session {} didn't come up: {e}", self.opts.session))?
+                    .map_err(|e| format!("herdr session {} didn't come up: {e}", self.opts.session))?;
+                // what herdr restored of before one session per agent
+                if let Ok(snap) = c.session_snapshot().await {
+                    self.put_away_per_thread(&c, &snap).await;
+                }
+                c
             }
             Err(e) if e.is_disconnect() => return Err(format!("herdr session {} isn't running", self.opts.session)),
             Err(e) => return Err(e.to_string()),
@@ -372,7 +402,9 @@ impl Sessions {
         self.locks.lock().unwrap().entry(handle.to_string()).or_default().clone()
     }
 
-    /// The node starts: if its herdr session is running, find the sessions in it.
+    /// The node starts: if its herdr session is running, find the sessions in it. Tabs from before one
+    /// session per agent (`@handle · #thread`) are put away, here and when the node starts herdr: each
+    /// agent starts one session afresh, and core resumes none of those (James, thread 1018 [5655]).
     pub async fn rebuild(&self) {
         let Ok(herdr) = self.herdr(false).await else {
             debug!("herdr session {} isn't running: no resident sessions yet", self.opts.session);
@@ -380,11 +412,12 @@ impl Sessions {
         };
         match herdr.session_snapshot().await {
             Ok(snap) => {
+                self.put_away_per_thread(&herdr, &snap).await;
                 let found = self.list_found(&snap);
                 let mut map = self.map.lock().unwrap();
-                for ((handle, thread), pane) in &found {
+                for (handle, pane) in &found {
                     // merged: an op answered meanwhile may have put a session in already
-                    map.entry((handle.clone(), *thread)).or_insert(Entry { pane: pane.pane_id.clone(), since: None });
+                    map.entry(handle.clone()).or_insert(Entry { pane: pane.pane_id.clone(), since: None });
                 }
                 info!("found {} resident session(s) in herdr session {}", found.len(), self.opts.session);
             }
@@ -392,13 +425,25 @@ impl Sessions {
         }
     }
 
-    /// Every session the node made, in the snapshot: tabs labelled `@handle · #thread`.
-    fn list_found(&self, snap: &SessionSnapshot) -> Vec<((String, u64), PaneInfo)> {
+    /// Tabs from before one session per agent (`@handle · #thread`), closed with whatever runs in them.
+    async fn put_away_per_thread(&self, herdr: &Client, snap: &SessionSnapshot) {
+        for tab in snap.tabs.iter().filter(|t| per_thread_tab(&t.label)) {
+            let Some(pane) = snap.panes.iter().find(|p| p.tab_id == tab.tab_id) else { continue };
+            let found = Found { pane: pane.clone(), tab_id: tab.tab_id.clone() };
+            match self.put_away(herdr, &found).await {
+                Ok(_) => info!("put away {}, a session from before one session per agent", tab.label),
+                Err(e) => warn!("putting away {}: {e}", tab.label),
+            }
+        }
+    }
+
+    /// Every session the node made, in the snapshot: tabs labelled `@handle`.
+    fn list_found(&self, snap: &SessionSnapshot) -> Vec<(String, PaneInfo)> {
         let mut out = Vec::new();
         for tab in &snap.tabs {
-            let Some(key) = parse_tab_label(&tab.label) else { continue };
-            if let Some(p) = self.pane_in(snap, &key, &tab.tab_id) {
-                out.push((key, p.clone()));
+            let Some(handle) = parse_tab_label(&tab.label) else { continue };
+            if let Some(p) = self.pane_in(snap, &handle, &tab.tab_id) {
+                out.push((handle, p.clone()));
             }
         }
         out.sort_by(|a, b| a.0.cmp(&b.0));
@@ -406,8 +451,8 @@ impl Sessions {
     }
 
     /// The pane a session runs in: the one the node knows, else the tab's agent pane, else its first.
-    fn pane_in<'a>(&self, snap: &'a SessionSnapshot, key: &(String, u64), tab_id: &str) -> Option<&'a PaneInfo> {
-        let known = self.map.lock().unwrap().get(key).map(|e| e.pane.clone());
+    fn pane_in<'a>(&self, snap: &'a SessionSnapshot, handle: &str, tab_id: &str) -> Option<&'a PaneInfo> {
+        let known = self.map.lock().unwrap().get(handle).map(|e| e.pane.clone());
         let panes: Vec<&PaneInfo> = snap.panes.iter().filter(|p| p.tab_id == tab_id).collect();
         panes
             .iter()
@@ -417,11 +462,10 @@ impl Sessions {
             .copied()
     }
 
-    fn find(&self, snap: &SessionSnapshot, handle: &str, thread: u64) -> Option<Found> {
-        let label = tab_label(handle, thread);
-        let key = (handle.to_string(), thread);
+    fn find(&self, snap: &SessionSnapshot, handle: &str) -> Option<Found> {
+        let label = tab_label(handle);
         snap.tabs.iter().filter(|t| t.label == label).find_map(|t| {
-            self.pane_in(snap, &key, &t.tab_id).map(|p| Found { pane: p.clone(), tab_id: t.tab_id.clone() })
+            self.pane_in(snap, handle, &t.tab_id).map(|p| Found { pane: p.clone(), tab_id: t.tab_id.clone() })
         })
     }
 
@@ -457,25 +501,24 @@ impl Sessions {
                         "handle: lowercase letters, digits, '-' and '_', starting with a letter (at most 32)".into()
                     );
                 }
-                let Some(thread) = req.thread else { return Err("thread: a thread id".into()) };
                 match req.op.as_str() {
                     "session.start" => {
                         let launch = check_launch(req)?;
-                        self.start(&handle, thread, launch).await
+                        self.start(&handle, launch).await
                     }
-                    "session.status" => self.status(&handle, thread).await,
+                    "session.status" => self.status(&handle).await,
                     "session.prompt" => {
                         let text = req.text.filter(|t| !t.is_empty()).ok_or("text: what to type")?;
-                        self.prompt(&handle, thread, &text).await
+                        self.prompt(&handle, &text).await
                     }
-                    _ => self.stop(&handle, thread).await,
+                    _ => self.stop(&handle).await,
                 }
             }
             other => Err(format!("no op {other:?}")),
         }
     }
 
-    async fn status(&self, handle: &str, thread: u64) -> Answer {
+    async fn status(&self, handle: &str) -> Answer {
         let Ok(herdr) = self.herdr(false).await else {
             return Ok(json!({"ok": true, "pane": null, "state": "missing"}));
         };
@@ -486,13 +529,13 @@ impl Sessions {
                 return Err(herr(&e));
             }
         };
-        match self.find(&snap, handle, thread) {
+        match self.find(&snap, handle) {
             Some(f) => {
                 let state = self.state_of(&herdr, &f.pane).await;
                 Ok(json!({"ok": true, "pane": f.pane.pane_id, "state": state.as_str()}))
             }
             None => {
-                self.map.lock().unwrap().remove(&(handle.to_string(), thread));
+                self.map.lock().unwrap().remove(handle);
                 Ok(json!({"ok": true, "pane": null, "state": "missing"}))
             }
         }
@@ -503,10 +546,7 @@ impl Sessions {
             .views()
             .await?
             .into_iter()
-            .map(|v| {
-                json!({"handle": v.handle, "thread": v.thread, "pane": v.pane, "state": v.state.as_str(),
-                       "since": v.since})
-            })
+            .map(|v| json!({"handle": v.handle, "pane": v.pane, "state": v.state.as_str(), "since": v.since}))
             .collect();
         Ok(json!({"ok": true, "sessions": sessions}))
     }
@@ -523,20 +563,20 @@ impl Sessions {
             }
         };
         let mut out = Vec::new();
-        for ((handle, thread), pane) in self.list_found(&snap) {
+        for (handle, pane) in self.list_found(&snap) {
             let state = self.state_of(&herdr, &pane).await;
-            let since = self.since(&herdr, &(handle.clone(), thread), &pane).await;
+            let since = self.since(&herdr, &handle, &pane).await;
             // the conversation's id as Claude Code reported it (herdr's Claude integration)
             let session_id =
                 pane.agent_session.as_ref().filter(|s| s.source == "herdr:claude").map(|s| s.value.clone());
-            out.push(View { handle, thread, pane: pane.pane_id, state, since, session_id });
+            out.push(View { handle, pane: pane.pane_id, state, since, session_id });
         }
         Ok(out)
     }
 
     /// When a session started: known if this node started it, else its program's age.
-    async fn since(&self, herdr: &Client, key: &(String, u64), pane: &PaneInfo) -> Option<f64> {
-        if let Some(s) = self.map.lock().unwrap().get(key).and_then(|e| e.since) {
+    async fn since(&self, herdr: &Client, handle: &str, pane: &PaneInfo) -> Option<f64> {
+        if let Some(s) = self.map.lock().unwrap().get(handle).and_then(|e| e.since) {
             return Some(s);
         }
         let pi = herdr.pane_process_info(&pane.pane_id).await.ok()?;
@@ -545,13 +585,13 @@ impl Sessions {
         self.map
             .lock()
             .unwrap()
-            .entry(key.clone())
+            .entry(handle.to_string())
             .or_insert(Entry { pane: pane.pane_id.clone(), since: None })
             .since = Some(since);
         Some(since)
     }
 
-    async fn start(&self, handle: &str, thread: u64, launch: Launch) -> Answer {
+    async fn start(&self, handle: &str, launch: Launch) -> Answer {
         let lock = self.lock_for(handle);
         let _guard = lock.lock().await;
         let started = Instant::now();
@@ -563,33 +603,28 @@ impl Sessions {
                 return Err(herr(&e));
             }
         };
-        let key = (handle.to_string(), thread);
         // already open: nothing new starts; exited: started again in its pane
-        let pane = match self.find(&snap, handle, thread) {
+        let pane = match self.find(&snap, handle) {
             Some(f) => {
                 let state = self.state_of(&herdr, &f.pane).await;
                 if state != State::Exited {
-                    info!(
-                        "session @{handle} #{thread} is already open in pane {} ({})",
-                        f.pane.pane_id,
-                        state.as_str()
-                    );
+                    info!("session @{handle} is already open in pane {} ({})", f.pane.pane_id, state.as_str());
                     return Ok(json!({"ok": true, "pane": f.pane.pane_id, "state": state.as_str(), "existing": true}));
                 }
-                debug!("session @{handle} #{thread} had exited in tab {}: starting it again there", f.tab_id);
+                debug!("session @{handle} had exited in tab {}: starting it again there", f.tab_id);
                 f.pane.pane_id
             }
-            None => self.make_tab(&herdr, &snap, handle, thread, &launch.folder).await?,
+            None => self.make_tab(&herdr, &snap, handle, &launch.folder).await?,
         };
-        let label = launch.label.clone().unwrap_or_else(|| tab_label(handle, thread));
+        let label = launch.label.clone().unwrap_or_else(|| tab_label(handle));
         if let Err(e) = herdr.pane_rename(&pane, Some(&label)).await {
             debug!("labelling pane {pane}: {}", herr(&e));
         }
         self.launch(&herdr, &pane, &launch).await?;
-        self.map.lock().unwrap().insert(key, Entry { pane: pane.clone(), since: Some(now()) });
-        let (state, question) = self.settle(&herdr, handle, thread, &pane).await;
+        self.map.lock().unwrap().insert(handle.to_string(), Entry { pane: pane.clone(), since: Some(now()) });
+        let (state, question) = self.settle(&herdr, handle, &pane).await;
         info!(
-            "session @{handle} #{thread} started in pane {pane}: {} ({:.1} s)",
+            "session @{handle} started in pane {pane}: {} ({:.1} s)",
             state.as_str(),
             started.elapsed().as_secs_f64()
         );
@@ -600,17 +635,16 @@ impl Sessions {
         Ok(answer)
     }
 
-    /// A tab for the thread in the agent's workspace (made if needed); its pane.
+    /// The agent's tab in its workspace (made if needed); its pane.
     async fn make_tab(
         &self,
         herdr: &Client,
         snap: &SessionSnapshot,
         handle: &str,
-        thread: u64,
         folder: &Path,
     ) -> Result<String, String> {
         let cwd = folder.to_string_lossy().into_owned();
-        let label = tab_label(handle, thread);
+        let label = tab_label(handle);
         let ws = snap.workspaces.iter().find(|w| w.label == workspace_label(handle));
         let pane = match ws {
             Some(ws) => {
@@ -643,7 +677,7 @@ impl Sessions {
                 made.root_pane.pane_id
             }
         };
-        debug!("session @{handle} #{thread}: new tab, pane {pane}");
+        debug!("session @{handle}: new tab, pane {pane}");
         Ok(pane)
     }
 
@@ -710,12 +744,14 @@ impl Sessions {
         Ok(path.to_string_lossy().into_owned())
     }
 
-    /// Past starting up: answers the questions the node knows, names the agent in herdr, and
+    /// Past starting up: answers the questions the node answers, names the agent in herdr, and
     /// stops once herdr says working, idle or done; or has seen the agent with no question for
-    /// two seconds (a first turn under way); or it's blocked on a question the node doesn't know.
-    async fn settle(&self, herdr: &Client, handle: &str, thread: u64, pane: &str) -> (State, Option<&'static str>) {
+    /// two seconds (a first turn under way); or it's blocked on a question the node doesn't answer.
+    async fn settle(&self, herdr: &Client, handle: &str, pane: &str) -> (State, Option<&'static str>) {
         let deadline = Instant::now() + self.opts.settle;
         let mut named = false;
+        let mut pressed = 0;
+        let mut entered: Option<Instant> = None;
         let mut quiet_since: Option<Instant> = None;
         let mut blocked_since: Option<Instant> = None;
         loop {
@@ -727,16 +763,39 @@ impl Sessions {
             let screen =
                 herdr.pane_read(&PaneRead::new(pane, ReadSource::Visible)).await.map(|r| r.text).unwrap_or_default();
             if let Some(q) = startup_question(&screen) {
-                // nothing is pressed: a person answers it, or the session is put away
-                warn!(
-                    "session @{handle} #{thread}: Claude Code asks \"{}\" at start; the node doesn't answer it",
-                    q.name
-                );
-                return (State::Blocked, Some(q.name));
+                // one the node asked for (the board's channel): its cursor to "yes", then Enter, a few keys
+                // at most, and not again while Claude Code takes the Enter; any other, nothing is pressed: a
+                // person answers it, or the session is put away
+                let key = key_toward(&screen, q.yes).filter(|_| q.answered && pressed < 6);
+                match key {
+                    _ if entered.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) => {}
+                    Some(key) => {
+                        pressed += 1;
+                        if key == "enter" {
+                            entered = Some(Instant::now());
+                            info!("session @{handle}: answered \"{}\" at start", q.name);
+                        }
+                        if let Err(e) = herdr.pane_send_keys(pane, &[key]).await {
+                            warn!("session @{handle}: answering \"{}\": {}", q.name, herr(&e));
+                        }
+                    }
+                    None => {
+                        warn!(
+                            "session @{handle}: Claude Code asks \"{}\" at start; the node doesn't answer it",
+                            q.name
+                        );
+                        return (State::Blocked, Some(q.name));
+                    }
+                }
+                if Instant::now() > deadline {
+                    return (State::Blocked, Some(q.name));
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                continue;
             }
             if info.agent.is_some() && !named {
                 named = true;
-                if let Err(e) = herdr.agent_rename(pane, Some(&agent_name(handle, thread))).await {
+                if let Err(e) = herdr.agent_rename(pane, Some(handle)).await {
                     debug!("naming the agent in pane {pane}: {}", herr(&e));
                 }
             }
@@ -746,7 +805,7 @@ impl Sessions {
                 }
                 AgentStatus::Blocked => {
                     if blocked_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(2) {
-                        warn!("session @{handle} #{thread}: blocked at start on a question the node doesn't answer");
+                        warn!("session @{handle}: blocked at start on a question the node doesn't answer");
                         return (State::Blocked, None);
                     }
                 }
@@ -764,7 +823,7 @@ impl Sessions {
         }
     }
 
-    async fn prompt(&self, handle: &str, thread: u64, text: &str) -> Answer {
+    async fn prompt(&self, handle: &str, text: &str) -> Answer {
         let text = &typed_text(text);
         if text.trim().is_empty() {
             return Err("text: what to type".into());
@@ -777,21 +836,19 @@ impl Sessions {
         let _guard = lock.lock().await;
         let herdr = self.herdr(false).await?;
         let snap = herdr.session_snapshot().await.map_err(|e| herr(&e))?;
-        let Some(found) = self.find(&snap, handle, thread) else {
-            return Err(format!("no session for @{handle} #{thread}"));
+        let Some(found) = self.find(&snap, handle) else {
+            return Err(format!("no session for @{handle}"));
         };
         let pane = found.pane.pane_id.clone();
         match self.state_of(&herdr, &found.pane).await {
-            State::Exited => return Err(format!("the session for @{handle} #{thread} has exited")),
-            State::Blocked => {
-                return Err(format!("the session for @{handle} #{thread} is asking a question (blocked)"))
-            }
+            State::Exited => return Err(format!("@{handle}'s session has exited")),
+            State::Blocked => return Err(format!("@{handle}'s session is asking a question (blocked)")),
             _ => {}
         }
         // right before it goes in: the pane's foreground is still the agent, not its shell
         match herdr.pane_process_info(&pane).await {
             Ok(pi) if pi.shell_pid.is_some() && pi.foreground_process_group_id != pi.shell_pid => {}
-            Ok(_) => return Err(format!("the session for @{handle} #{thread} has exited")),
+            Ok(_) => return Err(format!("@{handle}'s session has exited")),
             Err(e) => return Err(herr(&e)),
         }
         // herdr's agent.prompt only: it knows the agent, refuses one that's asking something, and
@@ -799,12 +856,12 @@ impl Sessions {
         match herdr.agent_prompt(&AgentPrompt { target: pane.clone(), text: text.to_string(), wait: None }).await {
             Ok(_) => {}
             Err(e) if e.code() == Some("agent_blocked") => {
-                return Err(format!("the session for @{handle} #{thread} is asking a question (blocked)"))
+                return Err(format!("@{handle}'s session is asking a question (blocked)"))
             }
             Err(e) => {
                 self.lost(&e).await;
                 return Err(format!(
-                    "herdr won't prompt the agent in @{handle} #{thread}'s pane ({}); nothing was typed",
+                    "herdr won't prompt the agent in @{handle}'s pane ({}); nothing was typed",
                     herr(&e)
                 ));
             }
@@ -818,18 +875,14 @@ impl Sessions {
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         };
-        info!(
-            "prompt for @{handle} #{thread} ({} characters) into pane {pane}: {}",
-            text.chars().count(),
-            state.as_str()
-        );
+        info!("prompt for @{handle} ({} characters) into pane {pane}: {}", text.chars().count(), state.as_str());
         Ok(json!({"ok": true, "state": state.as_str()}))
     }
 
     // ------------------------------------------------------------ for terminals and questions (MB-259)
 
-    /// The pane an open session of the node's runs in, if there is one.
-    pub async fn pane_of(&self, handle: &str, thread: u64) -> Result<Option<String>, String> {
+    /// The pane the agent's open session runs in, if there is one.
+    pub async fn pane_of(&self, handle: &str) -> Result<Option<String>, String> {
         let herdr = self.herdr(false).await?;
         let snap = match herdr.session_snapshot().await {
             Ok(s) => s,
@@ -838,7 +891,7 @@ impl Sessions {
                 return Err(herr(&e));
             }
         };
-        Ok(self.find(&snap, handle, thread).map(|f| f.pane.pane_id))
+        Ok(self.find(&snap, handle).map(|f| f.pane.pane_id))
     }
 
     /// What a pane shows now, row by row from the top: plain text, or with its colours (`ansi`).
@@ -887,33 +940,44 @@ impl Sessions {
         Some((u16::try_from(w).ok()?, u16::try_from(h).ok()?))
     }
 
-    async fn stop(&self, handle: &str, thread: u64) -> Answer {
+    async fn stop(&self, handle: &str) -> Answer {
         let lock = self.lock_for(handle);
         let _guard = lock.lock().await;
-        let key = (handle.to_string(), thread);
         let Ok(herdr) = self.herdr(false).await else {
-            self.map.lock().unwrap().remove(&key);
+            self.map.lock().unwrap().remove(handle);
             return Ok(json!({"ok": true}));
         };
         let snap = herdr.session_snapshot().await.map_err(|e| herr(&e))?;
-        let Some(found) = self.find(&snap, handle, thread) else {
-            self.map.lock().unwrap().remove(&key);
+        let Some(found) = self.find(&snap, handle) else {
+            self.map.lock().unwrap().remove(handle);
             return Ok(json!({"ok": true}));
         };
-        let pane = found.pane.pane_id.clone();
-        // Ctrl-C ends a turn, then Claude Code itself ("Press Ctrl-C again to exit"); the
-        // conversation is saved as it goes, so it stays resumable
+        let exited = self.put_away(&herdr, &found).await?;
+        self.map.lock().unwrap().remove(handle);
+        info!(
+            "session @{handle} stopped (pane {}{})",
+            found.pane.pane_id,
+            if exited { "" } else { "; closed with its tab" }
+        );
+        Ok(json!({"ok": true}))
+    }
+
+    /// Ends a session and closes its tab. Ctrl-C ends a turn, then Claude Code itself ("Press Ctrl-C
+    /// again to exit"); the conversation is saved as it goes, so it stays resumable. True when the
+    /// program exited before its tab closed.
+    async fn put_away(&self, herdr: &Client, found: &Found) -> Result<bool, String> {
+        let pane = &found.pane.pane_id;
         let mut exited = false;
         for _ in 0..3 {
-            if self.state_of(&herdr, &found.pane).await == State::Exited {
+            if self.state_of(herdr, &found.pane).await == State::Exited {
                 exited = true;
                 break;
             }
-            let _ = herdr.pane_send_keys(&pane, &["ctrl+c"]).await;
+            let _ = herdr.pane_send_keys(pane, &["ctrl+c"]).await;
             let until = Instant::now() + Duration::from_millis(700);
             while Instant::now() < until {
                 tokio::time::sleep(Duration::from_millis(100)).await;
-                if self.state_of(&herdr, &found.pane).await == State::Exited {
+                if self.state_of(herdr, &found.pane).await == State::Exited {
                     exited = true;
                     break;
                 }
@@ -927,9 +991,7 @@ impl Sessions {
                 return Err(herr(&e));
             }
         }
-        self.map.lock().unwrap().remove(&key);
-        info!("session @{handle} #{thread} stopped (pane {pane}{})", if exited { "" } else { "; closed with its tab" });
-        Ok(json!({"ok": true}))
+        Ok(exited)
     }
 }
 
@@ -993,15 +1055,17 @@ mod tests {
         assert!(valid_handle("scene") && valid_handle("a") && valid_handle("ab_c-9"));
         assert!(!valid_handle("Scene") && !valid_handle("9a") && !valid_handle("") && !valid_handle("a b"));
         assert!(!valid_handle(&"a".repeat(33)) && valid_handle(&"a".repeat(32)));
-        assert_eq!(tab_label("scene", 1229), "@scene · #1229");
-        assert_eq!(parse_tab_label("@scene · #1229"), Some(("scene".to_string(), 1229)));
-        assert_eq!(parse_tab_label("@Scene · #1"), None);
-        assert_eq!(parse_tab_label("scene · #1"), None);
-        assert_eq!(parse_tab_label("@scene · #x"), None);
-        assert_eq!(agent_name("scene", 1229), "scene-1229");
-        let long = agent_name(&"a".repeat(32), 123456);
-        assert_eq!(long.len(), 32);
-        assert!(valid_handle(&long) && long.ends_with("-123456"));
+        // one tab per agent, named for it
+        assert_eq!(tab_label("scene"), "@scene");
+        assert_eq!(parse_tab_label("@scene"), Some("scene".to_string()));
+        assert_eq!(parse_tab_label("@Scene"), None);
+        assert_eq!(parse_tab_label("scene"), None);
+        assert_eq!(parse_tab_label("@scene · #1229"), None, "a tab from before is no agent's session");
+        // those are put away when the node starts; nothing else is
+        assert!(per_thread_tab("@scene · #1229"));
+        for not in ["@scene", "@scene · #", "@scene · #x", "@Scene · #1", "scene · #1", "notes"] {
+            assert!(!per_thread_tab(not), "{not}");
+        }
     }
 
     #[test]
@@ -1058,6 +1122,31 @@ mod tests {
         assert!(startup_question("trust this folder? enter to confirm").is_none());
         assert!(startup_question(&trust.replace("Yes, I trust this folder", "Yes")).is_none());
         assert!(startup_question("❯ reply with the word ok\n⏺ ok\n  -- INSERT -- ⏵⏵ auto mode on").is_none());
+        // the node never answers it: nothing to press
+        assert!(!startup_question(trust).unwrap().answered);
+    }
+
+    #[test]
+    fn the_dev_channels_question_is_answered() {
+        // Claude Code 2.1.284's dialog for --dangerously-load-development-channels, in its own words
+        let dialog = |cursor_on_yes: bool| {
+            let (yes, exit) = if cursor_on_yes { ("❯", " ") } else { (" ", "❯") };
+            format!(
+                " WARNING: Loading development channels\n\n --dangerously-load-development-channels is for local channel development only. Do not use this option to run channels you have downloaded off the internet.\n\n Please use --channels to run a list of approved channels.\n\n Channels: server:pointman-channel\n\n {yes} 1. I am using this for local development\n {exit} 2. Exit\n\n Enter to confirm · Esc to cancel"
+            )
+        };
+        let q = startup_question(&dialog(true)).expect("the dialog");
+        assert_eq!((q.name, q.answered), ("loading development channels", true));
+        // Enter only with the cursor on "I am using this for local development"; else toward it
+        assert_eq!(key_toward(&dialog(true), q.yes), Some("enter"));
+        assert_eq!(key_toward(&dialog(false), q.yes), Some("up"));
+        let below = "❯ 1. Exit\n  2. I am using this for local development";
+        assert_eq!(key_toward(below, q.yes), Some("down"));
+        // no cursor, or no such line: nothing is pressed
+        assert_eq!(key_toward(&dialog(true).replace('❯', " "), q.yes), None);
+        assert_eq!(key_toward("❯ 1. Exit", q.yes), None);
+        // the words without the warning aren't it
+        assert!(startup_question("I am using this for local development\nExit").is_none());
     }
 
     #[test]
