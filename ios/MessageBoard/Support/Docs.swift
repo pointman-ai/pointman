@@ -305,8 +305,11 @@ struct DocPageView: View {
     }
 }
 
-/// A page held this launch (PageLoads): where it is, why it waits, and Load.
+/// A page held this launch (PageLoads): where it is, why it waits, and Load, which takes the keys when its
+/// panel is the focused one (Return), as everything on the Mac does (James, 5179 [5994]).
 struct HeldPage: View {
+    @Environment(\.panelFocused) private var panelFocused
+    @FocusState private var focused: Bool
     /// what the page is: its host, or a pane's title
     let name: String
     let load: () -> Void
@@ -318,7 +321,10 @@ struct HeldPage: View {
             Text("Not loaded yet: last time the app stopped responding while pages loaded.")
                 .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
             Button("Load Page", action: load)
+                .focused($focused)
+                .onKeyPress(.return) { load(); return .handled }
         }
+        .onChange(of: panelFocused, initial: true) { _, now in focused = now }
         .padding(Space.l)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
