@@ -1811,9 +1811,13 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/status`.
             internal var status: [Components.Schemas.StatusLineOut]?
+            /// themes.updated (yours): your themes' version now; GET /v1/me/themes has them
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/themes`.
+            internal var themes: Components.Schemas.ThemesVersion?
             /// - Remark: Generated from `#/components/schemas/EventOut/thread`.
             internal var thread: Swift.String?
-            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (yours: your panes' layout, saved from another device or by an agent of yours) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now)
+            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (yours: your panes' layout, saved from another device or by an agent of yours) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/type`.
             internal var _type: Swift.String
@@ -1846,8 +1850,9 @@ extension Components {
             ///   - readThrough: thread.read: read up to this post
             ///   - run: run.updated: the run as it is now
             ///   - status: thread.status: what's going on in the thread now
+            ///   - themes: themes.updated (yours): your themes' version now; GET /v1/me/themes has them
             ///   - thread:
-            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (yours: your panes' layout, saved from another device or by an agent of yours) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now)
+            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (yours: your panes' layout, saved from another device or by an agent of yours) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now)
             ///   - work: work.updated: that agent at work now, as GET …/at-work shows it (empty: it's stopped)
             ///   - workspace:
             internal init(
@@ -1871,6 +1876,7 @@ extension Components {
                 readThrough: Swift.String? = nil,
                 run: Components.Schemas.RunOut? = nil,
                 status: [Components.Schemas.StatusLineOut]? = nil,
+                themes: Components.Schemas.ThemesVersion? = nil,
                 thread: Swift.String? = nil,
                 _type: Swift.String,
                 work: [Components.Schemas.AtWorkOut]? = nil,
@@ -1896,6 +1902,7 @@ extension Components {
                 self.readThrough = readThrough
                 self.run = run
                 self.status = status
+                self.themes = themes
                 self.thread = thread
                 self._type = _type
                 self.work = work
@@ -1922,6 +1929,7 @@ extension Components {
                 case readThrough = "read_through"
                 case run
                 case status
+                case themes
                 case thread
                 case _type = "type"
                 case work
@@ -9852,6 +9860,152 @@ extension Components {
                 case kind
                 case machine
                 case openedAt = "opened_at"
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ThemeDeleteIn`.
+        internal struct ThemeDeleteIn: Codable, Hashable, Sendable {
+            /// the version you read: 409 with `current` if it moved on
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThemeDeleteIn/version`.
+            internal var version: Swift.Int
+            /// Creates a new `ThemeDeleteIn`.
+            ///
+            /// - Parameters:
+            ///   - version: the version you read: 409 with `current` if it moved on
+            internal init(version: Swift.Int) {
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case version
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ThemeIn`.
+        internal struct ThemeIn: Codable, Hashable, Sendable {
+            /// the whole file, at most 64 KB. 400 names each problem (`problems`: path, line, message)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThemeIn/toml`.
+            internal var toml: Swift.String
+            /// the version you read (0 for none yet): 409 with `current` if it moved on
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThemeIn/version`.
+            internal var version: Swift.Int
+            /// Creates a new `ThemeIn`.
+            ///
+            /// - Parameters:
+            ///   - toml: the whole file, at most 64 KB. 400 names each problem (`problems`: path, line, message)
+            ///   - version: the version you read (0 for none yet): 409 with `current` if it moved on
+            internal init(
+                toml: Swift.String,
+                version: Swift.Int
+            ) {
+                self.toml = toml
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case toml
+                case version
+            }
+        }
+        /// One of a person's own theme files (MB-382, docs/dev/themes.md).
+        ///
+        /// - Remark: Generated from `#/components/schemas/ThemeOut`.
+        internal struct ThemeOut: Codable, Hashable, Sendable {
+            /// its file's name, and [theme] id in it
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThemeOut/id`.
+            internal var id: Swift.String
+            /// the file, as written: checked against themes/schema.toml
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThemeOut/toml`.
+            internal var toml: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ThemeOut/updated_at`.
+            internal var updatedAt: Swift.String
+            /// Creates a new `ThemeOut`.
+            ///
+            /// - Parameters:
+            ///   - id: its file's name, and [theme] id in it
+            ///   - toml: the file, as written: checked against themes/schema.toml
+            ///   - updatedAt:
+            internal init(
+                id: Swift.String,
+                toml: Swift.String,
+                updatedAt: Swift.String
+            ) {
+                self.id = id
+                self.toml = toml
+                self.updatedAt = updatedAt
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case toml
+                case updatedAt = "updated_at"
+            }
+        }
+        /// A person's own themes (MB-382): the same on every device of theirs, and in ~/.config/pointman/themes/
+        /// on the machines they approved. The built-in ones aren't here: the apps bundle themes/.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ThemesOut`.
+        internal struct ThemesOut: Codable, Hashable, Sendable {
+            /// whose they are (a handle): a node keeps each person's apart
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThemesOut/person`.
+            internal var person: Swift.String
+            /// by id
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThemesOut/themes`.
+            internal var themes: [Components.Schemas.ThemeOut]
+            /// - Remark: Generated from `#/components/schemas/ThemesOut/updated_at`.
+            internal var updatedAt: Swift.String?
+            /// who changed them last (a handle)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThemesOut/updated_by`.
+            internal var updatedBy: Swift.String?
+            /// 0: none yet. One version for all of them: any change moves it on
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThemesOut/version`.
+            internal var version: Swift.Int
+            /// Creates a new `ThemesOut`.
+            ///
+            /// - Parameters:
+            ///   - person: whose they are (a handle): a node keeps each person's apart
+            ///   - themes: by id
+            ///   - updatedAt:
+            ///   - updatedBy: who changed them last (a handle)
+            ///   - version: 0: none yet. One version for all of them: any change moves it on
+            internal init(
+                person: Swift.String,
+                themes: [Components.Schemas.ThemeOut],
+                updatedAt: Swift.String? = nil,
+                updatedBy: Swift.String? = nil,
+                version: Swift.Int
+            ) {
+                self.person = person
+                self.themes = themes
+                self.updatedAt = updatedAt
+                self.updatedBy = updatedBy
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case person
+                case themes
+                case updatedAt = "updated_at"
+                case updatedBy = "updated_by"
+                case version
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ThemesVersion`.
+        internal struct ThemesVersion: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ThemesVersion/version`.
+            internal var version: Swift.Int
+            /// Creates a new `ThemesVersion`.
+            ///
+            /// - Parameters:
+            ///   - version:
+            internal init(version: Swift.Int) {
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case version
             }
         }
         /// - Remark: Generated from `#/components/schemas/ThreadChanges`.

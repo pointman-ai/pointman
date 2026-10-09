@@ -179,6 +179,29 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /me/push`.
     /// - Remark: Generated from `#/paths//me/push/post(registerPush)`.
     func registerPush(_ input: Operations.RegisterPush.Input) async throws -> Operations.RegisterPush.Output
+    /// Get Themes
+    ///
+    /// Your own themes, each its whole file. The built-in ones are in the apps (the repo's themes/).
+    ///
+    /// - Remark: HTTP `GET /me/themes`.
+    /// - Remark: Generated from `#/paths//me/themes/get(getThemes)`.
+    func getThemes(_ input: Operations.GetThemes.Input) async throws -> Operations.GetThemes.Output
+    /// Put Theme
+    ///
+    /// Add or change one of your themes, with the version you read: 409 with `current` if it moved on; 400 for
+    /// a file that isn't a theme (each problem with its key and line), one whose [theme] id isn't `theme_id`, or a
+    /// built-in's id. Your apps get `themes.updated`.
+    ///
+    /// - Remark: HTTP `PUT /me/themes/{theme_id}`.
+    /// - Remark: Generated from `#/paths//me/themes/{theme_id}/put(putTheme)`.
+    func putTheme(_ input: Operations.PutTheme.Input) async throws -> Operations.PutTheme.Output
+    /// Delete Theme
+    ///
+    /// Delete one of your themes, with the version you read: 409 with `current` if it moved on.
+    ///
+    /// - Remark: HTTP `DELETE /me/themes/{theme_id}`.
+    /// - Remark: Generated from `#/paths//me/themes/{theme_id}/delete(deleteTheme)`.
+    func deleteTheme(_ input: Operations.DeleteTheme.Input) async throws -> Operations.DeleteTheme.Output
     /// Pair
     ///
     /// A new device trades a pairing code (from `POST /v1/me/pairings`) for its own app token. No
@@ -1653,6 +1676,51 @@ extension APIProtocol {
         body: Operations.RegisterPush.Input.Body
     ) async throws -> Operations.RegisterPush.Output {
         try await registerPush(Operations.RegisterPush.Input(
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Get Themes
+    ///
+    /// Your own themes, each its whole file. The built-in ones are in the apps (the repo's themes/).
+    ///
+    /// - Remark: HTTP `GET /me/themes`.
+    /// - Remark: Generated from `#/paths//me/themes/get(getThemes)`.
+    internal func getThemes(headers: Operations.GetThemes.Input.Headers = .init()) async throws -> Operations.GetThemes.Output {
+        try await getThemes(Operations.GetThemes.Input(headers: headers))
+    }
+    /// Put Theme
+    ///
+    /// Add or change one of your themes, with the version you read: 409 with `current` if it moved on; 400 for
+    /// a file that isn't a theme (each problem with its key and line), one whose [theme] id isn't `theme_id`, or a
+    /// built-in's id. Your apps get `themes.updated`.
+    ///
+    /// - Remark: HTTP `PUT /me/themes/{theme_id}`.
+    /// - Remark: Generated from `#/paths//me/themes/{theme_id}/put(putTheme)`.
+    internal func putTheme(
+        path: Operations.PutTheme.Input.Path,
+        headers: Operations.PutTheme.Input.Headers = .init(),
+        body: Operations.PutTheme.Input.Body
+    ) async throws -> Operations.PutTheme.Output {
+        try await putTheme(Operations.PutTheme.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Delete Theme
+    ///
+    /// Delete one of your themes, with the version you read: 409 with `current` if it moved on.
+    ///
+    /// - Remark: HTTP `DELETE /me/themes/{theme_id}`.
+    /// - Remark: Generated from `#/paths//me/themes/{theme_id}/delete(deleteTheme)`.
+    internal func deleteTheme(
+        path: Operations.DeleteTheme.Input.Path,
+        headers: Operations.DeleteTheme.Input.Headers = .init(),
+        body: Operations.DeleteTheme.Input.Body
+    ) async throws -> Operations.DeleteTheme.Output {
+        try await deleteTheme(Operations.DeleteTheme.Input(
+            path: path,
             headers: headers,
             body: body
         ))

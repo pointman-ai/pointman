@@ -1368,12 +1368,16 @@
       "title": "Status",
       "type": "array"
      },
+     "themes": {
+      "$ref": "#/components/schemas/ThemesVersion",
+      "description": "themes.updated (yours): your themes' version now; GET /v1/me/themes has them"
+     },
      "thread": {
       "title": "Thread",
       "type": "string"
      },
      "type": {
-      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (yours: your panes' layout, saved from another device or by an agent of yours) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now)",
+      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (yours: your panes' layout, saved from another device or by an agent of yours) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now)",
       "examples": [
        "post.created"
       ],
@@ -7329,6 +7333,122 @@
     "title": "TerminalOut",
     "type": "object"
    },
+   "ThemeDeleteIn": {
+    "properties": {
+     "version": {
+      "description": "the version you read: 409 with `current` if it moved on",
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "version"
+    ],
+    "title": "ThemeDeleteIn",
+    "type": "object"
+   },
+   "ThemeIn": {
+    "properties": {
+     "toml": {
+      "description": "the whole file, at most 64 KB. 400 names each problem (`problems`: path, line, message)",
+      "maxLength": 65536,
+      "title": "Toml",
+      "type": "string"
+     },
+     "version": {
+      "description": "the version you read (0 for none yet): 409 with `current` if it moved on",
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "version",
+     "toml"
+    ],
+    "title": "ThemeIn",
+    "type": "object"
+   },
+   "ThemeOut": {
+    "description": "One of a person's own theme files (MB-382, docs/dev/themes.md).",
+    "properties": {
+     "id": {
+      "description": "its file's name, and [theme] id in it",
+      "examples": [
+       "my-outrun"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "toml": {
+      "description": "the file, as written: checked against themes/schema.toml",
+      "title": "Toml",
+      "type": "string"
+     },
+     "updated_at": {
+      "title": "Updated At",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "toml",
+     "updated_at"
+    ],
+    "title": "ThemeOut",
+    "type": "object"
+   },
+   "ThemesOut": {
+    "description": "A person's own themes (MB-382): the same on every device of theirs, and in ~/.config/pointman/themes/\non the machines they approved. The built-in ones aren't here: the apps bundle themes/.",
+    "properties": {
+     "person": {
+      "description": "whose they are (a handle): a node keeps each person's apart",
+      "title": "Person",
+      "type": "string"
+     },
+     "themes": {
+      "description": "by id",
+      "items": {
+       "$ref": "#/components/schemas/ThemeOut"
+      },
+      "title": "Themes",
+      "type": "array"
+     },
+     "updated_at": {
+      "title": "Updated At",
+      "type": "string"
+     },
+     "updated_by": {
+      "description": "who changed them last (a handle)",
+      "title": "Updated By",
+      "type": "string"
+     },
+     "version": {
+      "description": "0: none yet. One version for all of them: any change moves it on",
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "person",
+     "version",
+     "themes"
+    ],
+    "title": "ThemesOut",
+    "type": "object"
+   },
+   "ThemesVersion": {
+    "properties": {
+     "version": {
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "version"
+    ],
+    "title": "ThemesVersion",
+    "type": "object"
+   },
    "ThreadChanges": {
     "properties": {
      "title": {
@@ -8823,6 +8943,147 @@
     "summary": "Register Push",
     "tags": [
      "you"
+    ]
+   }
+  },
+  "/me/themes": {
+   "get": {
+    "description": "Your own themes, each its whole file. The built-in ones are in the apps (the repo's themes/).",
+    "operationId": "getThemes",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ThemesOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Themes",
+    "tags": [
+     "themes"
+    ]
+   }
+  },
+  "/me/themes/{theme_id}": {
+   "delete": {
+    "description": "Delete one of your themes, with the version you read: 409 with `current` if it moved on.",
+    "operationId": "deleteTheme",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "theme_id",
+      "required": true,
+      "schema": {
+       "title": "Theme Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ThemeDeleteIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ThemesOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Delete Theme",
+    "tags": [
+     "themes"
+    ]
+   },
+   "put": {
+    "description": "Add or change one of your themes, with the version you read: 409 with `current` if it moved on; 400 for\na file that isn't a theme (each problem with its key and line), one whose [theme] id isn't `theme_id`, or a\nbuilt-in's id. Your apps get `themes.updated`.",
+    "operationId": "putTheme",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "theme_id",
+      "required": true,
+      "schema": {
+       "title": "Theme Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ThemeIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ThemesOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Put Theme",
+    "tags": [
+     "themes"
     ]
    }
   },
