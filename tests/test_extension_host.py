@@ -7,9 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from messageboard.agent.config import AgentConfig
-from messageboard.agent.extensions import ResolveViaExtension
-from messageboard.agent.resolve import ResolveUnavailable
 from messageboard.extensions.host import ExtensionError, ExtensionHost, find
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -104,37 +101,6 @@ def test_resolve_not_installed(tmp_path):
         assert e.value.retry      # worth asking again once Resolve is there
     finally:
         host.stop()
-
-
-def test_the_node_through_the_switch(tmp_path):
-    """The daemon's ResolveBridge calls, answered by the extension."""
-    cfg = AgentConfig(server="http://x", token="t", root=tmp_path, name="studio", auto_render_idle_minutes=5,
-                      extensions=["resolve"], extensions_dir=str(ROOT / "extensions"))
-    bridge = ResolveViaExtension(cfg, tmp_path, env=fake_env(tmp_path))
-    try:
-        assert wait_for(lambda: bridge.status().get("connected")), bridge.status()
-        assert wait_for(lambda: bridge.signature() is not None)
-        project, timeline, digest = bridge.signature()
-        assert (project, timeline) == ("Loft Video", "Edit v3")
-        path, snap = bridge.render(tmp_path / "r", height=480)
-        assert path.exists() and snap["height"] == 2160
-        path, info = bridge.still(tmp_path / "s")
-        assert info["project"] == "Loft Video"
-        note = {"id": 9, "body": "Fix the audio", "timecode": 4.0, "resolved": True}
-        assert bridge.apply_note(note, "Loft Video", "Edit v3")["marker"] == "added"
-    finally:
-        bridge.close()
-
-
-def test_the_switch_without_resolve(tmp_path):
-    cfg = AgentConfig(server="http://x", token="t", root=tmp_path, extensions=["resolve"],
-                      extensions_dir=str(ROOT / "extensions"))
-    bridge = ResolveViaExtension(cfg, tmp_path, env={"RESOLVE_APP": str(tmp_path / "nope")})
-    try:
-        with pytest.raises(ResolveUnavailable):
-            bridge.still(tmp_path / "s")
-    finally:
-        bridge.close()
 
 
 # ---------------------------------------------------------------- the runtime, with a tiny extension

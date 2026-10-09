@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 moto = pytest.importorskip("moto")
 
 from messageboard.server.app import create_app  # noqa: E402
+from tests.fake_ext_node import upload as node_upload  # noqa: E402
 from tests.test_server import make_token, publish, upload  # noqa: E402
 
 
@@ -107,15 +108,6 @@ def s3_http(tmp_path, monkeypatch):
     server.stop()
 
 
-def _agent(web, token, parallel=4, part_mb=5):
-    from messageboard.agent.client import Client
-
-    c = Client("http://testserver", "unused", parallel=parallel, part_size=part_mb << 20)
-    web.headers.update(token)
-    c.http = web
-    return c
-
-
 def test_direct_upload_goes_to_the_bucket_in_parallel_parts(s3_http, tmp_path):
     import hashlib
     import os
@@ -125,14 +117,15 @@ def test_direct_upload_goes_to_the_bucket_in_parallel_parts(s3_http, tmp_path):
     f = tmp_path / "big.mov"
     f.write_bytes(data)
     seen = []
-    sha = _agent(web, token).upload(f, "video/quicktime", progress=seen.append)
+    sha = node_upload(web, token, f, "video/quicktime", part_size=5 << 20, progress=seen.append)    # as a node does
     assert sha == hashlib.sha256(data).hexdigest()
     body = s3.get_object(Bucket="direct-test", Key=f"blobs/{sha[:2]}/{sha}")
     assert body["ContentType"] == "video/quicktime" and body["Body"].read() == data
     assert not list((tmp_path / "uploads").glob("*.part"))       # nothing went through the server's disk
     assert seen[-1] == 1.0
     # uploading it again is free
-    assert web.post("/api/uploads", json={"sha256": sha, "size": len(data), "direct": True}).json() == {"exists": True}
+    again = web.post("/v1/node/uploads", json={"sha256": sha, "size": len(data), "direct": True}, headers=token)
+    assert again.json() == {"exists": True}
 
 
 def test_direct_upload_resumes_with_only_the_missing_parts(s3_http, tmp_path):
@@ -159,35 +152,9 @@ def test_direct_upload_resumes_with_only_the_missing_parts(s3_http, tmp_path):
     early = web.post(f"/api/uploads/{start['id']}/complete")
     assert early.status_code == 409 and early.json()["missing"] == [1, 3]
     seen = []
-    assert _agent(web, token).upload(f, "video/mp4", progress=seen.append) == sha
+    assert node_upload(web, token, f, "video/mp4", part_size=5 << 20, progress=seen.append) == sha
     assert seen[0] == pytest.approx(5 / 12)
     assert s3.get_object(Bucket="direct-test", Key=f"blobs/{sha[:2]}/{sha}")["Body"].read() == data
-
-
-def test_a_stopping_agent_drops_its_upload_and_the_next_one_resumes_it(s3_http, tmp_path):
-    """Stopping the agent mid-upload gives up the queued parts at once (it used to send them all
-    before exiting, holding up a takeover for as long as a big file took) and the next upload
-    of that file sends only what's missing."""
-    import hashlib
-    import os
-
-    from messageboard.agent.client import ServerError
-
-    web, token, s3, app = s3_http
-    data = os.urandom(23 * 1024 * 1024)
-    f = tmp_path / "big.mov"
-    f.write_bytes(data)
-    agent = _agent(web, token, parallel=1)
-
-    def stop_after_the_first_part(frac):
-        if frac > 0:
-            agent.stopping.set()
-
-    with pytest.raises(ServerError, match="resumes next time"):
-        agent.upload(f, "video/quicktime", progress=stop_after_the_first_part)
-    seen = []
-    assert _agent(web, token).upload(f, "video/quicktime", progress=seen.append) == hashlib.sha256(data).hexdigest()
-    assert 0 < seen[0] < 1                                   # picked up where it stopped
 
 
 def test_direct_upload_with_the_wrong_bytes_is_rejected(s3_http, tmp_path):

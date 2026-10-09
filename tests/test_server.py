@@ -323,19 +323,21 @@ def test_small_files_upload_in_one_request(tmp_path):
     assert client.put(f"/api/blobs/{sha}", content=data).status_code == 401
 
 
-def test_agent_client_uses_one_shot_for_small_files(tmp_path):
-    from messageboard.agent.client import Client
+def test_a_nodes_small_file_goes_in_one_put(tmp_path):
+    """The Rust node's way (node/src/files.rs): a small file in one PUT to /v1/node/blobs/{sha}, no upload
+    asked for first."""
+    from tests.fake_ext_node import upload as node_upload
 
     client = TestClient(create_app(tmp_path))
-    client.headers.update(make_token(tmp_path, "mac", "agent"))
-    c = Client("http://testserver", "unused")
-    c.http = client
+    agent = make_token(tmp_path, "mac", "agent")
     small = tmp_path / "thumb.jpg"
     small.write_bytes(b"jpeg" * 500)
     seen = []
-    sha = c.upload(small, "image/jpeg", progress=seen.append)
-    assert seen == [1.0] and client.get(f"/api/blobs/{sha}").status_code == 200
-    assert c._one_shot is None      # (never needed the fallback)
+    sha = node_upload(client, agent, small, "image/jpeg", progress=seen.append)
+    assert seen == [1.0] and client.get(f"/api/blobs/{sha}", headers=agent).json()["mime"] == "image/jpeg"
+    conn = db.connect(tmp_path / "board.db")
+    assert conn.execute("SELECT COUNT(*) FROM uploads").fetchone()[0] == 0
+    conn.close()
 
 
 def test_images_come_resized_for_the_screen(tmp_path):

@@ -1,21 +1,11 @@
-"""One render split across machines (server/splits.py, agent/extensions.py): core cuts the frames into
-parts that any machine running Blender takes when it's free, follows them as one render, and has a
-node join the parts' previews into one video at the end."""
+"""One render split across machines (server/splits.py): core cuts the frames into parts that any machine
+running Blender takes when it's free, follows them as one render, and has a node join the parts'
+previews into one video at the end. The node's side is the Rust node's (node/src/extensions/splits.rs)."""
 
-import io
-import json
-import zipfile
-from pathlib import Path
-from types import SimpleNamespace
-
-import httpx
 import pytest
-from PIL import Image
 
-from messageboard.agent import extensions as node_ext
-from messageboard.agent import media, sequences
-from messageboard.extensions.host import Output, Result
 from messageboard.server import splits
+from tests.fake_ext_node import publish
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 from tests.test_v1 import app_token
@@ -71,7 +61,7 @@ def request(farm, rid):
     return next(r for r in farm["client"].get("/api/requests", headers=farm["mac"]).json() if r["id"] == rid)
 
 
-def test_a_render_shared_by_two_machines_and_joined(farm):
+def test_a_render_shared_by_two_machines_and_joined(farm, tmp_path):
     c = farm["client"]
     rid, text = ask(farm)
     assert "split into 10 parts" in text and "nixos, studio" in text
@@ -118,13 +108,26 @@ def test_a_render_shared_by_two_machines_and_joined(farm):
     assert p["render"] == rid and p["name"] == "loft.blend" and p["thread_id"] == farm["thread"]
     assert len(p["parts"]) == 10 and p["parts"][0]["machine"] == "studio" and p["parts"][0]["frames"] == "1-5"
     assert all(x["url"].startswith(f"/media/{SHA}/part-") for x in p["parts"])
-    report(farm, "studio", join["id"], status="done", progress=100, message="Rendered 50 frames on 2 machines",
-           result={"asset_id": 7})
+    # the joined video is published where the render was asked for, as its asker (splits.rs's join)
+    video = tmp_path / "loft.mp4"
+    video.write_bytes(b"the parts, joined" * 100)
+    caption = "Rendered 50 frames on 2 machines: nixos 45, studio 5"
+    published = publish(c, farm["mac"], {
+        "project": {"slug": "blender", "name": "Blender"},
+        "asset": {"path": "blender/loft/loft.mp4", "title": "loft", "kind": "video"},
+        "caption": caption, "source": {"host": "studio", "request": join["id"]},
+        "meta": {"sequence": True, "frames": 50, "first_frame": 1, "last_frame": 50},
+        "files": [{"file": str(video), "role": "video", "name": "loft.mp4", "mime": "video/mp4"}],
+        "by": "scene", "post": {"request_id": join["id"]}})
+    posted = c.get(f"/api/messages/{published['message_id']}", headers=farm["james"]).json()
+    assert posted["thread_id"] == farm["thread"] and posted["author"]["handle"] == "scene"
+    report(farm, "studio", join["id"], status="done", progress=100, message=caption, result=published)
 
     render = request(farm, rid)
-    assert (render["status"], render["progress"], render["result"]) == ("done", 100, {"asset_id": 7})
+    assert (render["status"], render["progress"]) == ("done", 100)
+    assert render["result"]["asset_id"] == published["asset_id"]
     text, _ = call(c, farm["scene"], "request_status", request_id=rid)
-    assert "published: pointman://asset/7" in text
+    assert f"published: pointman://asset/{published['asset_id']}" in text
 
 
 def test_a_pointman_link_reaches_nodes_in_the_form_they_read(farm):
@@ -171,140 +174,3 @@ def test_what_a_split_needs(farm):
     assert err and "leave out machine" in text
     text, err = call(c, scene, "run_on_machine", command="resolve.render", split=True, params={})
     assert err and "can be split" in text
-
-
-# ---------------------------------------------------------------- the node's side
-
-
-def frames(folder: Path, numbers, colour=(200, 40, 40)) -> None:
-    folder.mkdir(parents=True, exist_ok=True)
-    for n in numbers:
-        Image.new("RGB", (64, 36), colour).save(folder / f"loft_{n:04d}.png")
-
-
-def duration(path: Path) -> float:
-    return float(media.probe(path)["format"]["duration"])
-
-
-class FakeClient:
-    def __init__(self, files: dict[str, bytes], asset: dict | None = None):
-        self.files, self.asset = files, asset
-        self.uploaded: list[Path] = []
-        self.updates: list[dict] = []
-        self.http = httpx.Client(base_url="http://core", transport=httpx.MockTransport(self.serve))
-
-    def serve(self, request):
-        body = self.files.get(request.url.path)
-        return httpx.Response(200, content=body) if body is not None else httpx.Response(404)
-
-    def _call(self, method, url, **kw):
-        assert (method, url) == ("GET", "/v1/node/assets/5")
-        return self.asset
-
-    def upload(self, path, mime, *a, **kw):
-        self.uploaded.append(path)
-        return "f" * 64
-
-    def update_request(self, rid, **fields):
-        self.updates.append(fields)
-
-
-def node(client, tmp_path, **kw) -> node_ext.NodeExtensions:
-    n = node_ext.NodeExtensions.__new__(node_ext.NodeExtensions)
-    n.client, n.cfg, n.running = client, SimpleNamespace(name="studio"), {}
-    for k, v in kw.items():
-        setattr(n, k, v)
-    return n
-
-
-def test_a_board_file_is_fetched_once_and_a_zip_gives_its_blend(tmp_path):
-    import hashlib
-
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as z:
-        z.writestr("loft/loft.blend", b"BLENDER")
-        z.writestr("loft/textures/wood.png", b"PNG")
-    data = buf.getvalue()
-    sha = hashlib.sha256(data).hexdigest()
-    asset = {"versions": [{"id": 34, "number": 2, "files": [{"role": "file", "name": "loft.zip", "sha256": sha,
-                                                             "url": f"/media/{sha}/loft.zip"}]},
-                          {"id": 30, "number": 1, "files": [{"role": "usdz", "name": "x.usdz", "sha256": SHA,
-                                                             "url": "/x"}]}]}
-    client = FakeClient({f"/media/{sha}/loft.zip": data}, asset)
-    host = SimpleNamespace(state_dir=tmp_path / "blender")
-    n = node(client, tmp_path)
-    got = n.fetch("messageboard://asset/5?v=34&t=0", host)
-    assert got.name == "loft.blend" and got.read_bytes() == b"BLENDER"
-    assert (got.parent / "textures" / "wood.png").exists()
-    client.files.clear()                                     # fetched once: the second needs nothing
-    assert n.fetch("messageboard://asset/5", host) == got
-    with pytest.raises(RuntimeError, match="as_is=True"):
-        n.fetch("messageboard://asset/5?v=1", host)
-
-
-def test_a_bad_download_is_never_used(tmp_path):
-    asset = {"versions": [{"id": 1, "number": 1, "files": [{"role": "file", "name": "loft.blend", "sha256": SHA,
-                                                            "url": "/media/x/loft.blend"}]}]}
-    n = node(FakeClient({"/media/x/loft.blend": b"not what the hash says"}, asset), tmp_path)
-    with pytest.raises(RuntimeError, match="hash"):
-        n.fetch("messageboard://asset/5", SimpleNamespace(state_dir=tmp_path / "blender"))
-    assert not list((tmp_path / "blender" / "files" / SHA).iterdir())
-
-
-def test_a_part_uploads_only_its_frames_and_the_join_publishes_one_video(tmp_path):
-    out = tmp_path / "renders" / "k"
-    frames(out, range(1, 11))
-    client = FakeClient({})
-    n = node(client, tmp_path)
-    res = Result([Output(out, "sequence", meta={"first_file": "loft_0001.png"})],
-                 {"rendered": 4, "kept": 0, "folder": str(out)})
-    work = tmp_path / "work"
-    work.mkdir()
-    got = n.part_result(res, {"file": "/x/loft.blend", "frames": "3-6"}, {"index": 2, "of": 9, "count": 3}, work)
-    assert got["segment"] == {"sha256": "f" * 64, "name": "part-002.mp4"} and got["folder"] == str(out)
-    assert got["file"] == "loft.blend" and got["machine"] == "studio"
-    assert abs(duration(client.uploaded[0]) - 4 / 24) < 0.05
-
-    # the join: two machines' parts, one video, published where the render was asked for
-    a, b = tmp_path / "a", tmp_path / "b"
-    frames(a, range(1, 6))
-    frames(b, range(6, 9), colour=(40, 40, 200))
-    seg_a = sequences.encode_frames(sequences.frames(a, "loft_####.png"), tmp_path / "a.mp4", lambda *x: None)
-    seg_b = sequences.encode_frames(sequences.frames(b, "loft_####.png"), tmp_path / "b.mp4", lambda *x: None)
-    client = FakeClient({"/media/a": seg_a.read_bytes(), "/media/b": seg_b.read_bytes()})
-    published, finished = {}, []
-
-    class Publisher:
-        def workdir(self):
-            d = tmp_path / "join-work"
-            d.mkdir(exist_ok=True)
-            return d
-
-        def upload_and_publish(self, build, **kw):
-            published.update(kw, build=build, duration=duration(build.files[0].path))
-            return {"asset_id": 7}
-
-    n = node(client, tmp_path, publisher=Publisher(), _finish=lambda req, status, msg, result=None:
-             finished.append((status, msg, result)))
-    req = {"id": 99, "kind": "render.join", "created_by": "scene", "params": {
-        "render": 98, "name": "loft.blend", "thread_id": 5,
-        "parts": [{"frames": "1-5", "machine": "studio", "folder": "/r/s", "url": "/media/a"},
-                  {"frames": "6-8", "machine": "nixos", "folder": "/r/n", "url": "/media/b"}]}}
-    n._join(req)
-    assert finished == [("done", "Rendered 8 frames on 2 machines: studio 5, nixos 3", {"asset_id": 7})]
-    assert abs(published["duration"] - 8 / 24) < 0.1
-    assert published["asset_path"] == "blender/loft/loft.mp4" and published["post"] == {"request_id": 99}
-    meta = published["build"].meta
-    assert (meta["frames"], meta["first_frame"], meta["last_frame"]) == (8, 1, 8)
-    assert meta["frames_on"][1] == {"machine": "nixos", "frames": "6-8", "folder": "/r/n"}
-    assert json.dumps(meta)                       # all of it goes to core as JSON
-
-
-def test_a_node_with_blender_also_joins():
-    n = node_ext.NodeExtensions.__new__(node_ext.NodeExtensions)
-    blender = SimpleNamespace(state="running", manifest=SimpleNamespace(commands=[
-        SimpleNamespace(kind="blender.preview"), SimpleNamespace(kind="blender.render")]))
-    n.hosts = {"blender": blender}
-    assert n.kinds() == ["blender.preview", "blender.render", "render.join"]
-    blender.state = "failed"
-    assert n.kinds() == []

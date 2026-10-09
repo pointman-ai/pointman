@@ -15,13 +15,11 @@ from typing import get_args
 import httpx
 import pytest
 
-from messageboard.agent.config import AgentConfig
-from messageboard.agent.extensions import BUILD, NodeExtensions, added, from_core
 from messageboard.extensions import manifest
-from messageboard.extensions.host import ExtensionError
+from messageboard.extensions.host import ExtensionHost
 from messageboard.server import github_app
+from tests.fake_ext_node import BUILD, CoreError, fetch_package
 from tests.test_board import env  # noqa: F401  (env is a fixture)
-from tests.test_extension_install import NodeClient, allow, wait
 from tests.test_extension_releases import FakeReleases
 from tests.test_github_app import CONVERSION, connect
 from tests.test_v1 import app_token
@@ -284,28 +282,6 @@ def test_a_binary_runs_from_its_package():
     assert BUILD in get_args(manifest.Platform)             # this machine's, as a manifest names it
 
 
-def test_a_development_copy_needs_its_build(tmp_path, monkeypatch):
-    """`pointman add <folder>` of a compiled one: its bin/<id> must be built there first."""
-    from messageboard.agent.config import AgentConfig
-    from messageboard.agent.extensions import add_local
-    from tests.test_extension_install import allow
-
-    allow(tmp_path, monkeypatch, None)
-    cfg = AgentConfig(server="http://x", token="t", root=tmp_path, name="studio",
-                      extensions_dir=str(tmp_path / "installed"))
-    repo = tmp_path / "pointman-tick"
-    (repo / "bin").mkdir(parents=True)
-    (repo / "extension.toml").write_text(toml())
-    with pytest.raises(ExtensionError, match="has no bin/tick to run: build it"):
-        add_local(repo, cfg, tmp_path / "state")
-    (repo / "bin" / "tick").write_bytes(b"\x7fELF")
-    with pytest.raises(ExtensionError, match="has no bin/tick to run"):          # there, but not executable
-        add_local(repo, cfg, tmp_path / "state")
-    (repo / "bin" / "tick").chmod(0o755)
-    assert "Tick 0.1.0 added on studio" in add_local(repo, cfg, tmp_path / "state")
-    assert os.access(tmp_path / "installed" / "tick" / "0.1.0" / "bin" / "tick", os.X_OK)
-
-
 @pytest.fixture
 def tick_binary(tmp_path) -> bytes:
     cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
@@ -316,13 +292,11 @@ def tick_binary(tmp_path) -> bytes:
     return (tmp_path / "tick").read_bytes()
 
 
-def test_a_compiled_extension_end_to_end(gh, tick_binary, tmp_path, monkeypatch):
-    """A release with two platforms' builds → the workspace's catalogue → installed on this machine as
-    `pointman add tick` does, which gets its own platform's build, still executable → the node starts it
-    from its package folder and it answers initialize."""
-    allow(tmp_path, monkeypatch, None)
-    cfg = AgentConfig(server="http://x", token="t", root=tmp_path, name="studio",
-                      extensions_dir=str(tmp_path / "installed"))
+def test_a_compiled_extension_end_to_end(gh, tick_binary, tmp_path):
+    """A release with two platforms' builds → the workspace's catalogue → fetched as a node installs it
+    (`pointman add tick`, the apps' install), which gets its own platform's build, still executable → it
+    starts from its package folder and answers initialize."""
+    c, mac = gh["client"], gh["env"]["mac"]
     other = "linux-arm64" if BUILD != "linux-arm64" else "macos-arm64"
     platforms = (other, BUILD)
     assets = builds(platforms=platforms, binary=b"\x7fELF not for this machine")
@@ -332,29 +306,23 @@ def test_a_compiled_extension_end_to_end(gh, tick_binary, tmp_path, monkeypatch)
 
     r = add(gh, repo="tick")                    # an owner's add brings it into the catalogue by its name
     assert r.status_code == 201 and r.json()["source"]["repo"] == REPO
-    got, dest = from_core(NodeClient(gh["client"], gh["env"]["mac"]).http, "tick", cfg.extensions_dir,
-                          tmp_path / "state")
-    assert dest == tmp_path / "installed" / "tick" / "0.1.0"
-    assert f"Tick 0.1.0 added on studio, in {dest}" in added(got, dest, cfg, tmp_path / "state")
+    got, dest = fetch_package(c, mac, "tick", tmp_path / "installed")
+    assert dest == tmp_path / "installed" / "tick" / "0.1.0" and got.binary
     assert (dest / "bin" / "tick").read_bytes() == tick_binary and os.access(dest / "bin" / "tick", os.X_OK)
     assert not os.access(dest / "README.md", os.X_OK)
 
-    finished = []
-    jobs = NodeExtensions(cfg, tmp_path / "state", NodeClient(gh["client"], gh["env"]["mac"]), publisher=None,
-                          finish=lambda req, status, message, result=None: finished.append((status, message)),
-                          cancelled=lambda rid: False)
-    jobs.start()
+    host = ExtensionHost(dest, node="studio", machine="studio", state_dir=tmp_path / "state")
+    host.start()
     try:
-        assert wait(lambda: jobs.hosts["tick"].state == "running", 20), jobs.hosts["tick"].error
-        assert jobs.hosts["tick"]._proc.args[0] == str((dest / "bin" / "tick").resolve())   # its own, by path
-        assert "tick.now" in jobs.kinds()
+        assert host.wait_ready(20), host.error
+        assert host._proc.args[0] == str((dest / "bin" / "tick").resolve())        # its own, by path
     finally:
-        jobs.stop()
-    assert jobs.hosts["tick"]._proc.returncode == 0             # it said shutdown, and it went
+        host.stop()
+    assert host._proc.returncode == 0             # it said shutdown, and it went
 
     # a release with no build for this machine: core says so, and nothing is installed
     gh["fake"].add(REPO, "v0.2.0", source("0.2.0", [other]), builds("0.2.0", [other]))
     assert add(gh, tag="v0.2.0").status_code == 201
-    with pytest.raises(ExtensionError, match=f"^tick 0.2.0 has no build for {BUILD}: it has {other}$"):
-        from_core(NodeClient(gh["client"], gh["env"]["mac"]).http, "tick", cfg.extensions_dir, tmp_path / "state")
+    with pytest.raises(CoreError, match=f"^tick 0.2.0 has no build for {BUILD}: it has {other}$"):
+        fetch_package(c, mac, "tick", tmp_path / "installed")
     assert sorted(p.name for p in (tmp_path / "installed" / "tick").iterdir()) == ["0.1.0"]

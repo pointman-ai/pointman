@@ -257,10 +257,11 @@ def test_a_restart_doesnt_republish(tmp_path):
         assert core.published[1]["asset"]["path"] == "proj/a.png"
 
 
-def test_takes_over_the_python_nodes_state(tmp_path):
+def test_takes_over_the_python_nodes_state(tmp_path, monkeypatch):
     """What the Python node published isn't published again, nor what was there before its baseline;
-    what's new since is."""
-    from messageboard.agent.state import State as PythonNodeState
+    what's new since is. Its state.db has the dailies' own tables (pointman_dailies/state.py)."""
+    monkeypatch.syspath_prepend(str(EXT))
+    from pointman_dailies.state import State as PythonNodeState
 
     root = tmp_path / "youtube"
     before = png(root / "proj" / "before.png")
