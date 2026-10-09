@@ -63,6 +63,23 @@ final class GitHubTests: XCTestCase {
         XCTAssertFalse(GitHub.settled(live("commit", nil, checks: "pending")), "its checks still may")
     }
 
+    /// What links are now is kept between launches, so pills show it at once (sprint, thread 6216).
+    @MainActor
+    func testLinksAreKeptBetweenLaunches() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "gh-\(UUID().uuidString)/github-links.json")
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let url = URL(string: "https://github.com/pointman-ai/message-board/pull/42")!
+        let first = GitHubLinkStates()
+        first.readKept(from: file)                                       // nothing yet
+        XCTAssertNil(first.state(url))
+        first.record(live("pull", "merged"), key: GitHub.linkKey(url.absoluteString)!.key)
+        try await Task.sleep(for: .seconds(3.5))
+        let next = GitHubLinkStates()                                    // the next launch
+        next.readKept(from: file)
+        XCTAssertEqual(next.state(url)?.state, "merged")
+        withExtendedLifetime(first) {}
+    }
+
     func testPillsShowWhatTheTomlSays() {
         var pr = live("pull", "open", checks: "pending")
         XCTAssertNil(GitHub.show(pr))                                           // a core that doesn't say: today's pill

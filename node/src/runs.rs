@@ -208,6 +208,8 @@ const END_INPUT: &str = r#"{"type":"pointman.end_input"}"#;
 
 /// How often a run moves to another account after hitting its account's limit (wake.py's MAX_MOVES, MB-42).
 const MAX_MOVES: u32 = 2;
+/// How long posts for a run whose turn is over wait for it to end, its session then resumed with them.
+const HELD_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// How long a `claude -p` may say nothing at all before its keeper takes it as stuck at start. It prints its
 /// `system` line within seconds of starting; on 8 Oct two runs hung in macOS's getcwd before main (thread
 /// 5179 [5299]) and held their agents' wakes for 15 minutes. `POINTMAN_RUN_START_GRACE` (seconds) for tests.
@@ -397,6 +399,10 @@ struct Live {
     /// Until its `result`: posts can still go in.
     open: Arc<std::sync::atomic::AtomicBool>,
     stopped: Arc<std::sync::atomic::AtomicBool>,
+    /// Posts that came after its turn was over, by number: its session is resumed with them once it ends.
+    held: Arc<Mutex<Vec<(u64, String)>>>,
+    /// Whether it can be resumed: the node that started it kept its command line.
+    resumable: bool,
 }
 
 /// What a run's `run-<id>.meta.json` keeps, so a node started later picks it up.
@@ -585,6 +591,7 @@ impl Runs {
     fn follow(self: &Arc<Self>, mut meta: Meta, mut keeper: Keeper, stopped: bool, launch: Option<Launch>) {
         let open = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(stopped));
+        let held: Arc<Mutex<Vec<(u64, String)>>> = Arc::default();
         let run_id = meta.run_id;
         self.live.lock().unwrap().insert(
             run_id,
@@ -594,12 +601,15 @@ impl Runs {
                 pid: meta.keeper,
                 open: open.clone(),
                 stopped: stop.clone(),
+                held: held.clone(),
+                resumable: launch.as_ref().is_some_and(|l| resume_argv(&l.argv).is_some()),
             },
         );
         let me = self.clone();
         tokio::spawn(async move {
             let p = |ext: &str| file(&me.logs, run_id, ext);
             let mut moves = 0u32;
+            let mut later = 0u32;
             let mut retried = false;
             let mut fresh = false;
             let mut told: Option<(String, u64)> = None;
@@ -642,6 +652,27 @@ impl Runs {
                         open.store(true, std::sync::atomic::Ordering::Relaxed);
                         continue;
                     }
+                }
+                // posts that came after its turn: its session resumed with them, as another part of this run.
+                // Taken under the runs' lock with the run's end, so a post comes before (and goes in) or
+                // finds no run going (and core gives it back)
+                let posts = {
+                    let mut live = me.live.lock().unwrap();
+                    let posts: Vec<String> =
+                        std::mem::take(&mut *held.lock().unwrap()).into_iter().map(|p| p.1).collect();
+                    if posts.is_empty() || stopped {
+                        live.remove(&run_id);
+                    }
+                    posts
+                };
+                if !posts.is_empty() && !stopped {
+                    later += 1;
+                    if let Some(next) = me.carry_on_with(&mut meta, launch.as_ref(), &posts.join("\n\n"), later).await {
+                        keeper = Keeper::Child(next);
+                        open.store(true, std::sync::atomic::Ordering::Relaxed);
+                        continue;
+                    }
+                    warn!("run {run_id}: couldn't resume it with the {} post(s) that came after its turn", posts.len());
                 }
                 break (status, summary, error, cost);
             };
@@ -824,15 +855,93 @@ impl Runs {
         Some(child)
     }
 
-    /// New posts for the agent's run going on, from any thread: they reach the session at its next step.
+    /// A run whose turn ended with posts held for it: the same session resumed (`--resume`) with them, on the
+    /// account the hooks pick now, the part before keeping its own log. None: it can't (no launch kept).
+    async fn carry_on_with(
+        &self,
+        meta: &mut Meta,
+        launch: Option<&Launch>,
+        posts: &str,
+        n: u32,
+    ) -> Option<tokio::process::Child> {
+        let launch = launch?;
+        let argv = resume_argv(&launch.argv)?;
+        let run_id = meta.run_id;
+        let hooks = self.hooks.lock().unwrap().clone();
+        let got = match hooks {
+            Some(h) => {
+                h.prepare(json!({"run": run_id, "handle": meta.handle, "client": "claude",
+                                 "folder": launch.folder.to_string_lossy(), "model": launch.model,
+                                 "connectors": launch.connectors}))
+                    .await
+            }
+            None => Prepared::default(),
+        };
+        let p = |ext: &str| file(&self.logs, run_id, ext);
+        let _ = std::fs::rename(p("json"), self.logs.join(format!("run-{run_id}-posts-{n}.json")));
+        let _ = std::fs::remove_file(p("exit"));
+        std::fs::write(p("prompt"), user_line(posts)).ok()?;
+        let child = match off_runtime(|| self.spawn_keeper(run_id, &argv, &launch.env, &got.env, &launch.folder)) {
+            Ok(c) => c,
+            Err(e) => {
+                warn!("run {run_id}: couldn't resume it with the posts held for it: {e}");
+                return None;
+            }
+        };
+        info!("run {run_id}: resumed with the posts that came after its turn");
+        if got.account.is_some() {
+            meta.account = got.account;
+        }
+        meta.keeper = child.id();
+        let _ = std::fs::write(p("meta.json"), serde_json::to_vec(&*meta).unwrap_or_default());
+        if let Some(l) = self.live.lock().unwrap().get_mut(&run_id) {
+            l.pid = child.id();
+        }
+        Some(child)
+    }
+
+    /// New posts for the agent's run going on, from any thread: they reach the session at its next step. Once
+    /// its turn is over they're held for up to HELD_WAIT, and if it ends meanwhile (as `claude -p` does, a
+    /// second or two after its turn) its session is resumed with them (thread 6216 [6324]: refused, they
+    /// waited for the agent's next wake, since core doesn't wake it for them again). One that lives on is
+    /// refused them, so core gives them back, and a session its own tasks keep going reads them in its inbox.
     pub async fn prompt(&self, handle: &str, text: &str) -> Result<i64, String> {
-        let (run_id, open) = {
+        let (run_id, open, waiting) = {
             let live = self.live.lock().unwrap();
             let Some((id, l)) = live.iter().find(|(_, l)| l.handle == handle) else {
                 return Err(format!("@{handle} has no run going"));
             };
-            (*id, l.open.load(std::sync::atomic::Ordering::Relaxed))
+            let open = l.open.load(std::sync::atomic::Ordering::Relaxed);
+            let mut waiting = None;
+            if !open && l.resumable && !l.stopped.load(std::sync::atomic::Ordering::Relaxed) {
+                static HELD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let n = HELD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                l.held.lock().unwrap().push((n, text.to_string()));
+                waiting = Some((n, l.held.clone()));
+            }
+            (*id, open, waiting)
         };
+        if let Some((n, held)) = waiting {
+            let until = tokio::time::Instant::now() + HELD_WAIT;
+            loop {
+                if !held.lock().unwrap().iter().any(|p| p.0 == n) {
+                    info!("run {run_id}: resumed with posts for @{handle} that came after its turn");
+                    return Ok(run_id);
+                }
+                if tokio::time::Instant::now() >= until {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            let mut held = held.lock().unwrap();
+            match held.iter().position(|p| p.0 == n) {
+                Some(i) => {
+                    held.remove(i);
+                    return Err(format!("@{handle}'s run {run_id} has finished its turn and is still going"));
+                }
+                None => return Ok(run_id),
+            }
+        }
         if !open {
             return Err(format!("@{handle}'s run {run_id} has finished its turn"));
         }

@@ -137,6 +137,52 @@ final class WireTests: XCTestCase {
         override func stopLoading() {}
     }
 
+    /// Counts what reaches the network, answering each after a moment.
+    final class Counted: URLProtocol, @unchecked Sendable {
+        nonisolated(unsafe) static var paths: [String] = []
+        static let lock = NSLock()
+        override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "counted.test" }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func startLoading() {
+            Self.lock.withLock { Self.paths.append((request.httpMethod ?? "GET") + " " + (request.url?.path ?? "")) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { [self] in
+                let answer = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/2", headerFields: nil)!
+                client?.urlProtocol(self, didReceive: answer, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: Data(request.url!.path.utf8))
+                client?.urlProtocolDidFinishLoading(self)
+            }
+        }
+        override func stopLoading() {}
+    }
+
+    /// The same read asked twice at once goes out once, and both get its answer (sprint, thread 6216:
+    /// the inbox 7 times at launch); other reads and every write go out as asked.
+    func testTheSameReadAtOnceGoesOutOnce() async throws {
+        Counted.lock.withLock { Counted.paths = [] }
+        let wire = Wire(timeout: 2, reads: 2) { $0.protocolClasses = [Counted.self] }
+        let inbox = URLRequest(url: URL(string: "https://counted.test/inbox")!)
+        async let a = wire.data(for: inbox)
+        async let b = wire.data(for: inbox)
+        async let c = wire.data(for: URLRequest(url: URL(string: "https://counted.test/needs-you")!))
+        let (one, two, three) = try await (a, b, c)
+        XCTAssertEqual(String(data: one.0, encoding: .utf8), "/inbox")
+        XCTAssertEqual(String(data: two.0, encoding: .utf8), "/inbox")
+        XCTAssertEqual(String(data: three.0, encoding: .utf8), "/needs-you")
+        var write = URLRequest(url: URL(string: "https://counted.test/posts")!)
+        write.httpMethod = "POST"
+        write.httpBody = Data("{}".utf8)
+        async let w1 = wire.data(for: write)
+        async let w2 = wire.data(for: write)
+        _ = try await (w1, w2)
+        let paths = Counted.lock.withLock { Counted.paths }
+        XCTAssertEqual(paths.filter { $0 == "GET /inbox" }.count, 1, "asked twice at once, sent once")
+        XCTAssertEqual(paths.filter { $0 == "GET /needs-you" }.count, 1)
+        XCTAssertEqual(paths.filter { $0 == "POST /posts" }.count, 2, "writes are never shared")
+        XCTAssertEqual(wire.sharedReads, 0, "nothing left waiting")
+        _ = try await wire.data(for: inbox)
+        XCTAssertEqual(Counted.lock.withLock { Counted.paths }.filter { $0 == "GET /inbox" }.count, 2, "asked again later, sent again")
+    }
+
     /// Long polls share the app's Wire (and so its connection, which they keep busy) with a wait of
     /// their own: a read's half second of silence doesn't cut them off or retire the session.
     func testALongPollOnTheSharedWireWaitsItsOwnTime() async throws {
