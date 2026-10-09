@@ -216,13 +216,19 @@ fn installed(dir: &Scratch, version: &str) {
 }
 
 fn start(dir: &Scratch, front: &Front) -> Node {
+    start_with(dir, front, &[])
+}
+
+fn start_with(dir: &Scratch, front: &Front, extra: &[&str]) -> Node {
     let (config, allow) = (dir.path("agent.toml"), dir.path("allow.toml"));
     let (state, sdk, home) = (dir.path("state"), dir.path("sdk"), dir.path("home"));
+    let mut args = vec!["--extensions", "--config", config.to_str().unwrap(), "--allow-file", allow.to_str().unwrap()];
+    args.extend(extra);
     Node::start_with_env(
         dir,
         &front.url,
         TOKEN,
-        &["--extensions", "--config", config.to_str().unwrap(), "--allow-file", allow.to_str().unwrap()],
+        &args,
         &[
             ("HOME", &home),
             ("POINTMAN_AGENT_STATE", &state),
@@ -445,6 +451,37 @@ async fn a_new_version_takes_over_once_it_runs_and_one_that_doesnt_start_leaves_
     );
     assert!(!node.log_text().contains("moved demo to 0.2.0"), "{}", node.log_text());
     assert_eq!(job(&mut core, &ctl, &node, 1103, "demo.echo", json!({})).await.0, "done");
+}
+
+/// Node health's `update` for an extension (`--reports`, MB-350): the newest from core, as an install from
+/// the apps is, once this machine's `upkeep` allows updates.
+#[tokio::test]
+async fn node_health_updates_an_extension_from_core() {
+    let dir = Scratch::new("hupd");
+    setup(&dir, "extensions = [\"demo\"]\n", Some("extensions = [\"demo\"]\n"));
+    installed(&dir, "0.1.0");
+    let tools = dir.path("tools"); // no claude, codex or gemini: nothing real runs
+    std::fs::create_dir_all(&tools).unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let front = Front::start(core.addr).await;
+    let node = start_with(&dir, &front, &["--reports", "--health-tools", tools.to_str().unwrap()]);
+    let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
+    frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running")
+        .await
+        .expect("0.1.0 running");
+
+    front.set("GET /v1/extensions/demo/package", served("0.2.0", SCRIPT));
+    let fix = json!({"part": "extension/demo", "action": "update"});
+    let (status, message) = job(&mut core, &ctl, &node, 1201, "health.fix", fix.clone()).await;
+    assert_eq!(status, "failed");
+    assert!(message.contains("add \"update\" to upkeep"), "{message}");
+    std::fs::write(dir.path("allow.toml"), "extensions = [\"demo\"]\nupkeep = [\"update\"]\n").unwrap();
+    let got = job(&mut core, &ctl, &node, 1202, "health.fix", fix).await;
+    assert_eq!(got, ("done".into(), "Demo 0.2.0 is running on studio".into()));
+    let f = frame(&mut core, 10.0, |f| f["t"] == "update" && f["extensions"][0]["version"] == "0.2.0")
+        .await
+        .expect("moved");
+    assert_eq!(f["extensions"], json!([{"id": "demo", "version": "0.2.0", "state": "running"}]));
 }
 
 #[tokio::test]

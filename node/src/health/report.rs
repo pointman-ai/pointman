@@ -211,8 +211,12 @@ impl Health {
         }
     }
 
-    fn upkeep(&self) -> Vec<String> {
-        Allow::load(&self.o.allow_file).map(|a| a.upkeep).unwrap_or_default()
+    /// node-allow.toml's `upkeep`, read off the runtime's threads.
+    async fn upkeep(&self) -> Vec<String> {
+        let file = self.o.allow_file.clone();
+        tokio::task::spawn_blocking(move || Allow::load(&file).map(|a| a.upkeep).unwrap_or_default())
+            .await
+            .unwrap_or_default()
     }
 
     // ------------------------------------------------------------ checking
@@ -395,7 +399,7 @@ impl Health {
         if !ACTIONS.contains(&action) {
             return Err(format!("no action {action:?}: update, auth or restart"));
         }
-        if matches!(action, "update" | "restart") && !self.upkeep().iter().any(|a| a == action) {
+        if matches!(action, "update" | "restart") && !self.upkeep().await.iter().any(|a| a == action) {
             return Err(format!("not allowed on {m}: add \"{action}\" to upkeep in {}", self.o.allow_file.display()));
         }
         if pid == "node" {
@@ -533,6 +537,16 @@ impl Health {
                     Some(json!({"form": format!("{id}/{own}")})),
                 ));
             }
+            if action == "auth" && host.manifest.mcp.is_some() {
+                // an MCP server's sign-in is a link for its person (core asks for it as them; the node
+                // checks again, since the link signs in whoever opens it as them)
+                let got = x.fix_sign_in(id, own, person, person).await?;
+                let result = match got["url"].as_str() {
+                    Some(url) => json!({"url": url}),
+                    None => json!({"signed_in": true}),
+                };
+                return Ok((short(&got["message"], 300).unwrap_or_default(), Some(result)));
+            }
             let ask = json!({"part": own, "action": action, "force": force, "person": person});
             let got = host
                 .call("health.fix", ask, Duration::from_secs(900), Duration::from_secs(1))
@@ -562,6 +576,10 @@ impl Health {
             };
             self.wait_idle(job, force, busy).await?;
         }
+        if action == "update" {
+            // the newest from core, if this machine's allowlist names it (MB-351), started over the old
+            return Ok((x.install(id, None).await?, None));
+        }
         let got = x.fix(&pid, action).await?;
         Ok((short(&got["message"], 300).unwrap_or_else(|| format!("{action} done for {id}")), None))
     }
@@ -571,10 +589,8 @@ impl Health {
     /// "Keep up to date" (MB-52): what's behind, updated while nothing is going on, the node last. A part
     /// whose update fails is left for a day. What it did.
     async fn keep_current(&self, parts: &[Value]) -> Vec<String> {
-        if !self.core.lock().unwrap().keep_up_to_date
-            || !self.upkeep().iter().any(|a| a == "update")
-            || !self.busy().is_empty()
-        {
+        let keep = self.core.lock().unwrap().keep_up_to_date;
+        if !keep || !self.upkeep().await.iter().any(|a| a == "update") || !self.busy().is_empty() {
             return vec![];
         }
         let mut due: Vec<&str> = parts

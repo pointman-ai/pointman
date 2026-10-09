@@ -12,7 +12,8 @@
 //!   config.toml and Gemini's settings.json edited in place, the rest of each kept). A connector is
 //!   connected again on claude.ai.
 //! - **Not here yet:** a sign-in from the apps, by moving a server behind the node or pointing it at an
-//!   extension that serves it (mcp_move, MB-49): that needs MCP extensions in the Rust host (MB-352).
+//!   extension that serves it (mcp_move, MB-49), a follow-up now the Rust host runs MCP extensions
+//!   (MB-352); until then auth says how to sign in on the machine.
 
 use std::collections::HashSet;
 use std::io::Write;

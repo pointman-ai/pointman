@@ -157,10 +157,10 @@ fn setup(dir: &Scratch, extra: &str) -> String {
 }
 
 fn start(dir: &Scratch, core: &Mock, path: Option<&str>) -> Node {
-    start_with(dir, core, path, &[])
+    start_with(dir, core, path, &[], &[])
 }
 
-fn start_with(dir: &Scratch, core: &Mock, path: Option<&str>, extra: &[&str]) -> Node {
+fn start_with(dir: &Scratch, core: &Mock, path: Option<&str>, extra: &[&str], env: &[(&str, &Path)]) -> Node {
     let (config, allow, key) = (dir.path("agent.toml"), dir.path("allow.toml"), dir.path("secret.key"));
     let (state, sdk) = (dir.path("state"), dir.path("sdk"));
     let py = Path::new(python());
@@ -177,18 +177,14 @@ fn start_with(dir: &Scratch, core: &Mock, path: Option<&str>, extra: &[&str]) ->
         key.to_str().unwrap(),
     ];
     args.extend(extra);
-    Node::start_with_env(
-        dir,
-        &core.url(),
-        TOKEN,
-        &args,
-        &[
-            ("POINTMAN_AGENT_STATE", &state),
-            ("POINTMAN_EXTENSIONS_PYTHON", py),
-            ("POINTMAN_EXTENSIONS_SDK", &sdk),
-            ("PATH", &path_var),
-        ],
-    )
+    let mut vars: Vec<(&str, &Path)> = vec![
+        ("POINTMAN_AGENT_STATE", &state),
+        ("POINTMAN_EXTENSIONS_PYTHON", py),
+        ("POINTMAN_EXTENSIONS_SDK", &sdk),
+        ("PATH", &path_var),
+    ];
+    vars.extend(env);
+    Node::start_with_env(dir, &core.url(), TOKEN, &args, &vars)
 }
 
 /// The next frame the node sends matching `want`.
@@ -514,6 +510,49 @@ async fn signing_in_tokens_and_sessions_go_through_the_node() {
     assert!(status.success());
 }
 
+/// Node health on this node (`--reports`, MB-350): `auth` on a person's part of a server the node serves
+/// is a sign-in link for them, as health.py's _fix_extension had it, and only they can ask for it (core
+/// sends who asked as `person`).
+#[tokio::test]
+async fn node_health_signs_a_person_in_to_a_server_the_node_serves() {
+    let dir = Scratch::new("mcp-health");
+    setup(&dir, "");
+    let opts = Opts::default();
+    let oauth = opts.oauth.clone();
+    let mut core = Mock::start(opts).await;
+    let (home, tools) = (dir.path("home"), dir.path("tools")); // no claude, codex or gemini: nothing real runs
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&tools).unwrap();
+    let tools_arg = tools.to_string_lossy().into_owned();
+    let node = start_with(&dir, &core, None, &["--reports", "--health-tools", &tools_arg], &[("HOME", &home)]);
+    let (ctl, kinds) = running(&mut core, &node).await;
+    assert!(kinds.iter().any(|k| k == "health.fix"), "{kinds:?}");
+
+    let fix = |part: &str, person: &str| json!({"part": part, "action": "auth", "person": person});
+    let done = job(&mut core, &ctl, &node, 701, "health.fix", fix("extension/spacesheep/ana", "ana")).await;
+    assert_eq!(
+        (done["status"].as_str(), done["message"].as_str()),
+        (Some("done"), Some("Open the link to sign in to Sheep as @ana")),
+        "{done}"
+    );
+    assert!(
+        done["result"]["url"].as_str().unwrap().starts_with("https://auth.example/authorize?state=st-ana"),
+        "{done}"
+    );
+    assert_eq!(
+        oauth.lock().unwrap().states.last().cloned().unwrap(),
+        json!({"state": "st-ana", "extension": "spacesheep", "person": "ana", "machine": "studio", "started_by": "ana"})
+    );
+    let done = job(&mut core, &ctl, &node, 702, "health.fix", fix("extension/spacesheep/ana", "mia")).await;
+    assert_eq!(
+        (done["status"].as_str(), done["message"].as_str()),
+        (Some("failed"), Some("only @ana can sign in as @ana")),
+        "{done}"
+    );
+    let done = job(&mut core, &ctl, &node, 703, "health.fix", fix("extension/spacesheep", "ana")).await;
+    assert_eq!(done["message"], "sign-ins are per person: pick one under spacesheep", "{done}");
+}
+
 /// A stand-in `claude` for a woken run: it keeps its MCP config and settings, and answers each line.
 const CLAUDE: &str = r#"#!/bin/sh
 here="$(dirname "$0")"
@@ -576,6 +615,7 @@ async fn a_woken_run_granted_a_server_the_node_serves_gets_it_through_the_node()
             "--agents-dir",
             &agents_s,
         ],
+        &[],
     );
     let (ctl, _) = running(&mut core, &node).await;
 
