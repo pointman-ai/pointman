@@ -126,7 +126,7 @@ enum BackgroundRefresh {
             return API(baseURL: url, token: token)          // a test board, from the launch arguments
         }
         #endif
-        guard let url = UserDefaults.standard.url(forKey: "serverURL"), let token = Keychain.get("token") else { return nil }
+        guard PairedBoard.usable, let url = UserDefaults.standard.url(forKey: "serverURL"), let token = Keychain.get("token") else { return nil }
         return API(baseURL: url, token: token)
     }
 

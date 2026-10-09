@@ -244,7 +244,7 @@ final class AppModel {
             guard let url = note.userInfo?["url"] as? URL else { return }
             Task { @MainActor in await self?.follow(to: url) }
         }
-        if let url = UserDefaults.standard.url(forKey: "serverURL"), let token = Keychain.get("token") {
+        if PairedBoard.usable, let url = UserDefaults.standard.url(forKey: "serverURL"), let token = Keychain.get("token") {
             api = API(baseURL: url, token: token)
         }
         #if DEBUG
@@ -268,7 +268,7 @@ final class AppModel {
         restoreFromDisk()
     }
 
-    /// A model on one board, without pairing (tests and benchmarks).
+    /// A model on one board, without pairing (tests and benchmarks): the only way tests reach a board.
     convenience init(api: API) {
         self.init()
         self.api = api
@@ -809,5 +809,16 @@ final class AppModel {
         if let time, time > 0.5 { q.append("t=\(String(format: "%.1f", time))") }
         if !q.isEmpty { s += "?" + q.joined(separator: "&") }
         return s
+    }
+}
+
+/// The board this device paired with, as you. Never from tests unless they ask: the Mac's tests run inside
+/// the real app, with its defaults and Keychain, so the test host and every `AppModel()` a test made acted
+/// as James on his board, opening his panes (9 Oct: about 45 rota and GitHub panes left open on core, shipwright
+/// in thread 5179 [6157]) and able to save his layout. A test that wants the paired board sets
+/// MB_TESTS_USE_PAIRED_BOARD=1 (TEST_RUNNER_MB_TESTS_USE_PAIRED_BOARD for xcodebuild).
+enum PairedBoard {
+    static var usable: Bool {
+        NSClassFromString("XCTestCase") == nil || ProcessInfo.processInfo.environment["MB_TESTS_USE_PAIRED_BOARD"] == "1"
     }
 }
