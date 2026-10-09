@@ -8,8 +8,11 @@ WORKDIR /build
 COPY crates ./crates
 COPY node ./node
 # on one CPU at the lowest priority: the server has two, and core keeps serving from the other while
-# this builds (a full build on both starved it, and push.sh's SSH timed out waiting on 6 Oct)
-RUN cd node && nice -n 19 cargo build --release --locked -j 1 \
+# this builds (a full build on both starved it, and push.sh's SSH timed out waiting on 6 Oct). Without
+# the release profile's LTO and single codegen unit, too: their final link outgrew the server's 3.8 GB
+# beside core and Postgres, and it swapped until it rebooted (9 Oct, 07:44–08:02 UTC)
+RUN cd node && CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+    nice -n 19 cargo build --release --locked -j 1 \
     && mkdir -p /out && cp target/release/pointman "/out/pointman-$(uname -m)-linux"
 
 FROM python:3.12-slim
