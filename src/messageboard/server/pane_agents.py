@@ -22,6 +22,9 @@ import re
 from . import audit, db, panes
 
 MAX_SPAWN_HOPS = 8
+# a session that isn't a run (a resident one, a post pushed to it over the channel) works for the person
+# who mentioned it last, this recently (James's test, thread 4815 [5539])
+RECENT_MENTION = 6 * 3600
 ADDRESS = re.compile(r"^(?:w(\d{1,2}))?:?(?:t(\d{1,2}))?:?(?:p(\d{1,3}))?$")
 
 
@@ -35,14 +38,22 @@ class Refused(Exception):
 
 
 def person_for(conn, agent_id: int) -> int | None:
-    """The person an agent is working for now: whoever's post woke its newest run going, else whoever
-    spawned it (through agents that spawned it)."""
+    """The person an agent is working for now: whoever's post woke its newest run going, else the person
+    who mentioned it last in the past 6 hours (a session that isn't a run: the channel pushed the post to
+    it), else whoever spawned it (through agents that spawned it)."""
     run = conn.execute("""SELECT m.author_id FROM agent_runs r JOIN messages m ON m.id = r.trigger_message_id
                           JOIN members a ON a.id = m.author_id
                           WHERE r.member_id = ? AND r.status IN ('running', 'cancelling') AND a.kind = 'human'
                           ORDER BY r.id DESC LIMIT 1""", (agent_id,)).fetchone()
     if run is not None:
         return run[0]
+    mention = conn.execute("""SELECT m.author_id FROM mentions x JOIN messages m ON m.id = x.message_id
+                              JOIN members a ON a.id = m.author_id
+                              WHERE x.member_id = ? AND a.kind = 'human' AND m.created_at > ?
+                              ORDER BY x.message_id DESC LIMIT 1""",
+                           (agent_id, db.now() - RECENT_MENTION)).fetchone()
+    if mention is not None:
+        return mention[0]
     who = agent_id
     for _ in range(MAX_SPAWN_HOPS):
         row = conn.execute("SELECT spawned_by FROM members WHERE id = ?", (who,)).fetchone()

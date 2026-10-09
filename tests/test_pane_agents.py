@@ -115,13 +115,15 @@ def test_a_shell_is_a_request_and_nobody_elses_panes_move(woken):
     text, err = call(c, scene, "open_pane", terminal_of="scene", at="p1")
     assert not err
     woken["conn"].execute("UPDATE agent_runs SET status = 'done'")
+    woken["conn"].execute("UPDATE messages SET created_at = created_at - 7 * 3600")   # James's mention: hours ago
     text, err = call(c, scene, "read_layout")
-    assert err and "aren't working for anyone" in text                       # no run, and nobody spawned it
+    assert err and "aren't working for anyone" in text                       # no run, no recent mention, no spawner
 
 
 def test_an_agent_spawned_by_a_person_works_for_them_between_runs(woken):
     conn, c = woken["conn"], woken["client"]
     conn.execute("UPDATE agent_runs SET status = 'done'")
+    conn.execute("UPDATE messages SET created_at = created_at - 7 * 3600")       # James's mention of scene: hours ago
     gantt = make_token(woken["data"], "gantt", "member", "agent")
     helper = make_token(woken["data"], "helper", "member", "agent")
     ids = {h: conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0] for h in ("gantt", "helper")}
@@ -144,3 +146,26 @@ def test_a_layout_an_agent_changed_reaches_the_persons_apps(woken):
     olive = make_token(woken["data"], "olive", "member", "human")
     theirs = c.get(f"/v1/workspaces/ws_1/events?after={cursor}", headers=olive).json()["items"]
     assert not [e for e in theirs if e["type"] == "layout.updated"]          # never someone else's
+
+
+def test_a_session_that_isnt_a_run_works_for_whoever_mentioned_it_last(woken):
+    """James, thread 4815 [5539]: a resident session (the channel pushed his mention to it, no run) was
+    refused as working for nobody. The person who mentioned it last, in the past 6 hours, counts."""
+    conn, c, scene = woken["conn"], woken["client"], woken["scene"]
+    conn.execute("UPDATE agent_runs SET status = 'done'")                       # no run: only the mention
+    assert pane_agents.person_for(conn, woken["ids"]["scene"]) == woken["ids"]["james"]
+    text, err = call(c, scene, "read_layout")
+    assert not err, text
+    olive = make_token(woken["data"], "olive", "member", "human")
+    olive_id = conn.execute("SELECT id FROM members WHERE handle = 'olive'").fetchone()[0]
+    general = int(channel_id(c, woken["james"], "general"))
+    board.post(conn, general, olive_id, "@scene put my board up")             # the newer mention wins
+    assert pane_agents.person_for(conn, woken["ids"]["scene"]) == olive_id
+    assert c.get("/v1/workspaces/ws_1/layout", headers=olive).json()["version"] == 0
+    bot = make_token(woken["data"], "helper", "member", "agent")                # an agent's mention doesn't count
+    helper_id = conn.execute("SELECT id FROM members WHERE handle = 'helper'").fetchone()[0]
+    board.post(conn, general, helper_id, "@scene over to you")
+    assert pane_agents.person_for(conn, woken["ids"]["scene"]) == olive_id and bot
+    conn.execute("UPDATE messages SET created_at = created_at - 7 * 3600")       # all of it hours ago: nobody
+    assert pane_agents.person_for(conn, woken["ids"]["scene"]) is None
+

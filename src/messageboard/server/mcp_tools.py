@@ -1517,7 +1517,7 @@ def build(ctx) -> MCPServer:
         person = pane_agents.person_for(conn, p.member_id)
         if person is None:
             raise ToolError("you aren't working for anyone right now: panes are opened for the person whose post "
-                            "woke you, or who spawned you")
+                            "woke you, who mentioned you in the past 6 hours, or who spawned you")
         handle = board.member(conn, person)["handle"]
         if not pane_agents.allowed(conn, person, p.handle):
             raise ToolError(f"@{handle} has turned off agents arranging their panes")
