@@ -462,6 +462,19 @@ impl Runs {
         self.live.lock().unwrap().iter().find(|(_, l)| l.handle == handle).map(|(id, _)| *id)
     }
 
+    /// Waits up to `wait` for the agent's run to end (one that's finished its turn ends soon after its input
+    /// closes). Whether it has.
+    pub async fn ended(&self, handle: &str, wait: std::time::Duration) -> bool {
+        let until = tokio::time::Instant::now() + wait;
+        while self.has(handle).is_some() {
+            if tokio::time::Instant::now() >= until {
+                return false;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        true
+    }
+
     /// Picks up the runs a previous node started and didn't see end (their keepers kept them going); one
     /// that ended meanwhile is reported now.
     pub fn adopt(self: &Arc<Self>) {

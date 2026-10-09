@@ -1065,6 +1065,8 @@ fn move_to(on: Option<&str>, pick: Option<&str>) -> Option<String> {
 }
 
 /// How often idle resident sessions are checked against the hooks' pick, and how long one that moved stays.
+/// How long a wake waits for the agent's run that's finished its turn to end, before it's refused.
+const RUN_ENDING_WAIT: Duration = Duration::from_secs(20);
 const FOLLOW_EVERY: Duration = Duration::from_secs(30);
 const MOVED_STAYS: f64 = 120.0;
 
@@ -1244,9 +1246,23 @@ impl Waker {
 
     async fn wake(&self, params: &Value) -> Result<(String, Value), String> {
         let wake = parse_wake(params)?;
-        // one run at a time per agent: a second would take the same session
+        // one run at a time per agent: a second would take the same session. A wake for an agent whose run
+        // is still going (core sends one when it takes that run for over) is that run's: while its turn is
+        // open the posts go into it, and the wake's own run is done; one that's finished its turn is waited
+        // for as it ends, then the wake starts. Refused, the posts went nowhere (thread 6216 [6333]:
+        // @patchbay's run 1964 refused every wake for two hours)
         if let Some(run) = self.runs.has(&wake.handle) {
-            return Err(format!("@{} has run {run} going: posts go into it with agent.prompt", wake.handle));
+            if let Ok(into) = self.runs.prompt(&wake.handle, &wake.prompt).await {
+                info!("agent.wake: @{}: into run {into}, which was going", wake.handle);
+                self.finish_run(wake.run_id, "done", None);
+                return Ok((
+                    format!("gave @{}'s run {into} the posts", wake.handle),
+                    json!({"state": "working", "into_run": into}),
+                ));
+            }
+            if !self.runs.ended(&wake.handle, RUN_ENDING_WAIT).await {
+                return Err(format!("@{} has run {run} going: posts go into it with agent.prompt", wake.handle));
+            }
         }
         // everything that reads the agent's folder, its files and the CLI's, off the runtime's threads: on
         // 8 Oct macOS's sandboxd hung, a `canonicalize` here waited 5 hours on it, and the node (then one
