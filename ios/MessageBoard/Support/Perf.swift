@@ -1,5 +1,8 @@
 import Foundation
 import os
+#if os(macOS)
+import AppKit
+#endif
 
 // Tap-to-content timings (ui-rules.md, rule 1), in the unified log: from a click (or a screen
 // appearing) to its content on screen. Read them with
@@ -24,8 +27,24 @@ enum Perf {
 
     /// Something started (a click, a screen appeared, Send was tapped, the app launched).
     static func start(_ name: String) {
-        starts[name] = DispatchTime.now().uptimeNanoseconds
+        let now = DispatchTime.now().uptimeNanoseconds
+        starts[name] = now
+        lastStarted = (name, now)
     }
+
+    /// the click or screen that started last, for a stall's line
+    private static var lastStarted: (name: String, at: UInt64)?
+
+    /// The main thread was held up `ms` (MainStalls): "STALL <ms> ms [after <what started just before>]".
+    static func stalled(_ ms: Double) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        let after = lastStarted.flatMap { now - $0.at < 3_000_000_000 + UInt64(ms * 1_000_000) ? " after \($0.name)" : nil } ?? ""
+        log.notice("STALL \(Int(ms)) ms\(after, privacy: .public)")
+        onStall?(ms)
+    }
+
+    /// each stall as it's logged (tests)
+    static var onStall: ((Double) -> Void)?
 
     /// Started unless it already was: a view's own start, when the click that opened it has one.
     static func startIfNeeded(_ name: String) {
@@ -49,7 +68,7 @@ enum Perf {
         log.notice("PERF \(name, privacy: .public) \(Int(ms)) ms \(source, privacy: .public)\(detail, privacy: .public)\(slow, privacy: .public)")
         Timings.record(name, ms: ms, from: from, detail: detail)
         onEnd?(name, ms, detail)
-        if !launched, name != "send", name != "launch" {
+        if !launched, name != "send", name != "launch", name != "page" {     // a web page isn't the app's first screen
             launched = true
             end("launch", name)
         }
@@ -75,3 +94,39 @@ enum PerfDrawn {
         return "thread \(id): \(count)" + (heavy.isEmpty ? "" : " (\(heavy))")
     }
 }
+
+#if os(macOS)
+/// The main thread held up long enough to feel stuck: logged once it's free as "STALL <ms> ms", with
+/// the click or screen that started just before, so jank in daily use is in the log beside the PERF
+/// lines, to match with the hang catcher's samples (optimisation sprint, thread 6216: opens that took
+/// 40 ms in tests took 100-250 ms in James's app). A timer off the main thread asks it for a moment
+/// every 50 ms; how long that waited is how long it was held. Only while the app is in front: one in
+/// the background is slowed on purpose (App Nap). The Mac's only: a phone shouldn't wake 20 times a second.
+enum MainStalls {
+    static let stallMs = 250.0
+    private static let queue = DispatchQueue(label: "ai.aurelio.messageboard.stalls", qos: .utility)
+    nonisolated(unsafe) private static var timer: DispatchSourceTimer?
+    /// a moment asked of the main thread and not given yet (only touched on `queue`)
+    nonisolated(unsafe) private static var asked = false
+
+    /// `inFront`: only while the app is in front (tests: always)
+    @MainActor static func start(inFront: Bool = true) {
+        guard timer == nil else { return }
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + 2, repeating: .milliseconds(50), leeway: .milliseconds(10))
+        t.setEventHandler {
+            guard !asked else { return }
+            asked = true
+            let sent = DispatchTime.now().uptimeNanoseconds
+            DispatchQueue.main.async {
+                let ms = Double(DispatchTime.now().uptimeNanoseconds - sent) / 1_000_000
+                queue.async { asked = false }
+                guard ms > stallMs else { return }
+                MainActor.assumeIsolated { if !inFront || NSApplication.shared.isActive { Perf.stalled(ms) } }
+            }
+        }
+        timer = t
+        t.resume()
+    }
+}
+#endif

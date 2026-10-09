@@ -974,6 +974,9 @@ final class Requests: @unchecked Sendable {
         if ms > 1000, !longPoll {
             Self.log.notice("SLOWREQ \(route, privacy: .public) \(Int(ms)) ms\(coreSays, privacy: .public) \(status)")
         }
+        if status >= 400 {                        // core refused it: an app asking wrongly shows here (sprint, 6216)
+            Self.log.notice("FAILREQ \(route, privacy: .public) \(status) \(Int(ms)) ms")
+        }
         if let (total, polls, top, elapsed) = flush {
             let perMinute = Int((Double(total) * 60 / elapsed).rounded())
             let list = top.joined(separator: "; ")

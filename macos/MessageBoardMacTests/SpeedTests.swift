@@ -88,6 +88,23 @@ final class RealThreadDrawTests: XCTestCase {
     }
 }
 
+/// The main thread held up is logged as a stall once it's free (MainStalls).
+@MainActor
+final class MainStallTests: XCTestCase {
+    func testAHeldMainThreadIsLogged() async throws {
+        var stalls: [Double] = []
+        Perf.onStall = { stalls.append($0) }
+        defer { Perf.onStall = nil }
+        MainStalls.start(inFront: false)
+        try await Task.sleep(for: .milliseconds(2300))          // its timer starts 2 s in
+        XCTAssertTrue(stalls.isEmpty, "nothing held it yet")
+        Thread.sleep(forTimeInterval: 0.4)                       // a stuck main thread
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(stalls.count, 1)
+        XCTAssertGreaterThan(stalls.first ?? 0, 250)
+    }
+}
+
 /// Draws a real thread's posts over and over for `MB_DRAW_LOOP` seconds, for a profiler to watch
 /// (`sample <pid>`): which parts of a post's row cost the most. Off unless asked for.
 @MainActor

@@ -221,6 +221,8 @@ struct DocPageView: View {
     var canGoBack = false
     /// made once and kept here, not by SwiftUI, so the page keeps its place when its view is rebuilt
     @ObservationIgnored private(set) var web: PageWebView?
+    /// its first load is timed, from the web view made to the page loaded ("PERF page")
+    @ObservationIgnored private var timing: (key: String, host: String)?
 
     /// The page's web view, made the first time with the default (persistent) website data, so a
     /// sign-in lasts.
@@ -232,9 +234,18 @@ struct DocPageView: View {
         let web = PageWebView(frame: .zero, configuration: config)
         picker.web = web
         web.allowsBackForwardNavigationGestures = true
+        timing = ("page-\(ObjectIdentifier(self).hashValue)", url.host() ?? "")
+        Perf.start(timing!.key)
         web.load(URLRequest(url: url))
         self.web = web
         return web
+    }
+
+    /// Its first load ended (loaded or not).
+    func loaded(_ ok: Bool) {
+        guard let t = timing else { return }
+        timing = nil
+        Perf.end(t.key, t.host + (ok ? "" : " (failed)"), as: "page")
     }
 }
 
@@ -329,10 +340,14 @@ struct DocWebView: NSViewRepresentable {
         var made = false
         init(_ page: WebPageModel) { self.page = page }
         func webView(_ web: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { update(web, loading: true) }
-        func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) { update(web, loading: false) }
-        func webView(_ web: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { update(web, loading: false) }
+        func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) { update(web, loading: false); page.loaded(true) }
+        func webView(_ web: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            update(web, loading: false)
+            page.loaded(false)
+        }
         func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             update(web, loading: false)
+            page.loaded(false)
         }
         /// a link meant for a new tab or window opens here
         func webView(_ web: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
