@@ -15,13 +15,14 @@ from typing import get_args
 import httpx
 import pytest
 
-from messageboard.agent.extensions import BUILD, NodeExtensions, from_core
+from messageboard.agent.config import AgentConfig
+from messageboard.agent.extensions import BUILD, NodeExtensions, added, from_core
 from messageboard.extensions import manifest
 from messageboard.extensions.host import ExtensionError
 from messageboard.server import github_app
 from tests.test_board import env  # noqa: F401  (env is a fixture)
-from tests.test_extension_install import NodeClient, wait
-from tests.test_extension_releases import FakeReleases, cli_add  # noqa: F401  (cli_add is a fixture)
+from tests.test_extension_install import NodeClient, allow, wait
+from tests.test_extension_releases import FakeReleases
 from tests.test_github_app import CONVERSION, connect
 from tests.test_v1 import app_token
 
@@ -315,11 +316,13 @@ def tick_binary(tmp_path) -> bytes:
     return (tmp_path / "tick").read_bytes()
 
 
-def test_a_compiled_extension_end_to_end(gh, cli_add, tick_binary, tmp_path, capsys):  # noqa: F811
-    """A release with two platforms' builds → the workspace's catalogue → `pointman add tick` on this
-    machine, which gets its own platform's build, still executable → the node starts it from its
-    package folder and it answers initialize."""
-    cli, cfg = cli_add
+def test_a_compiled_extension_end_to_end(gh, tick_binary, tmp_path, monkeypatch):
+    """A release with two platforms' builds → the workspace's catalogue → installed on this machine as
+    `pointman add tick` does, which gets its own platform's build, still executable → the node starts it
+    from its package folder and it answers initialize."""
+    allow(tmp_path, monkeypatch, None)
+    cfg = AgentConfig(server="http://x", token="t", root=tmp_path, name="studio",
+                      extensions_dir=str(tmp_path / "installed"))
     other = "linux-arm64" if BUILD != "linux-arm64" else "macos-arm64"
     platforms = (other, BUILD)
     assets = builds(platforms=platforms, binary=b"\x7fELF not for this machine")
@@ -327,12 +330,12 @@ def test_a_compiled_extension_end_to_end(gh, cli_add, tick_binary, tmp_path, cap
                                                   "README.md": "# Tick\n"}, {"bin/tick": 0o755})
     gh["fake"].add(REPO, "v0.1.0", source(platforms=platforms), assets)
 
-    cfg.admin_token = "james"
-    cli.main(["add", "tick"])
-    out = capsys.readouterr().out
-    assert out.startswith("Tick 0.1.0 is in the workspace's catalogue, from pointman-ai/pointman-tick\n")
-    dest = tmp_path / "installed" / "tick" / "0.1.0"
-    assert f"Tick 0.1.0 added on studio, in {dest}" in out
+    r = add(gh, repo="tick")                    # an owner's add brings it into the catalogue by its name
+    assert r.status_code == 201 and r.json()["source"]["repo"] == REPO
+    got, dest = from_core(NodeClient(gh["client"], gh["env"]["mac"]).http, "tick", cfg.extensions_dir,
+                          tmp_path / "state")
+    assert dest == tmp_path / "installed" / "tick" / "0.1.0"
+    assert f"Tick 0.1.0 added on studio, in {dest}" in added(got, dest, cfg, tmp_path / "state")
     assert (dest / "bin" / "tick").read_bytes() == tick_binary and os.access(dest / "bin" / "tick", os.X_OK)
     assert not os.access(dest / "README.md", os.X_OK)
 
@@ -354,6 +357,4 @@ def test_a_compiled_extension_end_to_end(gh, cli_add, tick_binary, tmp_path, cap
     assert add(gh, tag="v0.2.0").status_code == 201
     with pytest.raises(ExtensionError, match=f"^tick 0.2.0 has no build for {BUILD}: it has {other}$"):
         from_core(NodeClient(gh["client"], gh["env"]["mac"]).http, "tick", cfg.extensions_dir, tmp_path / "state")
-    with pytest.raises(SystemExit, match=f"pointman add: tick 0.2.0 has no build for {BUILD}"):
-        cli.main(["add", "tick@latest"])
     assert sorted(p.name for p in (tmp_path / "installed" / "tick").iterdir()) == ["0.1.0"]

@@ -106,16 +106,3 @@ def test_health_asks_until_there_is_one(node):  # noqa: F811
     assert result == {"form": "swap/account"} and "/swap add" in msg
     node.ext_jobs.have = {"swap": {"account": 1}}
     assert "extension/swap/account" not in {p["id"] for p in node.check()}
-
-
-def test_pointman_node_add_says_what_it_needs(tmp_path, monkeypatch, capsys):
-    from messageboard import cli
-    pkg = tmp_path / "accounts"
-    pkg.mkdir()
-    (pkg / "extension.toml").write_text(MINIMAL.replace("demo", "accounts") + FORM)
-    monkeypatch.setattr("messageboard.agent.extensions.add_local", lambda folder, cfg, state: "Demo 0.1.0 added")
-    monkeypatch.setattr("messageboard.agent.config.load", lambda: None)
-    cli.cmd_node_add(types.SimpleNamespace(source=str(pkg)))
-    out = capsys.readouterr().out
-    assert "It needs a Claude account: in the apps, /accounts add in any thread" in out
-    assert "claude setup-token" in out

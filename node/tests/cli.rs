@@ -369,7 +369,7 @@ fn old_names_are_refused_and_only_cores_commands_reach_python() {
     }
     let (ok, said) = run(&["core", "token", "keep"]);
     assert!(ok && said.trim() == "PYTHON core token keep", "{said}");
-    let (ok, said) = run(&["launchd", "install", "--server"]);
-    assert!(ok && said.trim() == "PYTHON launchd install --server", "{said}");
+    let (ok, said) = run(&["launchd", "install"]);
+    assert!(ok && said.trim() == "PYTHON launchd install", "{said}");
     std::fs::remove_dir_all(&dir).ok();
 }

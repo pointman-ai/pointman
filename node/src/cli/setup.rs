@@ -161,7 +161,7 @@ struct AgentToml {
 
 fn agent_toml(path: &Path) -> Result<AgentToml> {
     let text = std::fs::read_to_string(path).map_err(|_| {
-        anyhow!("No agent config at {}. Run `pointman node setup` (or `pointman core setup-local`).", path.display())
+        anyhow!("No agent config at {}. Run `pointman init` (or `pointman core setup-local`).", path.display())
     })?;
     toml::from_str(&text).with_context(|| format!("reading {}", path.display()))
 }
@@ -1037,7 +1037,7 @@ impl WakeConfig {
         let q = |s: &str| py_json(&json!(s));
         let mut lines = vec![
             "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,".to_string(),
-            "# or replied to on Pointman. Managed with `pointman node agents add|remove|list`.".to_string(),
+            "# or replied to on Pointman. Managed with `pointman agents add|remove|list`.".to_string(),
             format!("claude = {}", q(&self.claude)),
             format!("permission_mode = {}   # auto: Claude Code's safety checks, no prompts", q(&self.permission_mode)),
             format!(
@@ -1139,7 +1139,7 @@ impl WakeConfig {
             out.push(format!("  @{:<12} {}{model}", a.handle, a.dir.display()));
         }
         if self.agents.is_empty() {
-            out.push("  no agents wake yet: pointman node agents add <handle> --dir <folder>".into());
+            out.push("  no agents wake yet: pointman agents add <handle> --dir <folder>".into());
         }
         out.push(format!("config: {}", path.display()));
         out
@@ -1306,7 +1306,7 @@ pub fn agents(a: &Agents, path: &Path, home: &Path, out: &mut dyn Write) -> Resu
         return Ok(());
     }
     let Some(handle) = a.handle.filter(|h| !h.is_empty()) else {
-        bail!("which agent? e.g. pointman node agents add scene --dir ~/Documents/youtube/scene")
+        bail!("which agent? e.g. pointman agents add scene --dir ~/Documents/youtube/scene")
     };
     let handle = handle.trim_start_matches('@').to_lowercase();
     let old = cfg.agent(&handle).cloned();
@@ -1314,10 +1314,10 @@ pub fn agents(a: &Agents, path: &Path, home: &Path, out: &mut dyn Write) -> Resu
         // an MCP server from this machine's Claude Code config for its runs too (thread 2255 [2780]); this
         // file seeds core's registry, unless someone has edited it in the apps since (then change it there)
         if old.is_none() {
-            bail!("@{handle} isn't in the wake list: pointman node agents add {handle} --dir <folder> first");
+            bail!("@{handle} isn't in the wake list: pointman agents add {handle} --dir <folder> first");
         }
         let Some(server) = a.server.filter(|s| !s.is_empty()) else {
-            bail!("which server? e.g. pointman node agents {} {handle} spacesheep", a.action)
+            bail!("which server? e.g. pointman agents {} {handle} spacesheep", a.action)
         };
         let grant = a.action == "grant";
         if let Some(agent) = cfg.agents.iter_mut().find(|x| x.handle == handle) {
@@ -1821,7 +1821,7 @@ fn open_here(handle: &str, p: &Places, board: &super::Board, machine: &str) -> R
         allowed: &allowed,
     };
     let opened = open_command(handle, machine, wanted.as_deref(), &cfg, &p.wake_toml, &files, &Relays::here())
-        .map_err(|e| anyhow!("pointman node open: {e}"))?;
+        .map_err(|e| anyhow!("pointman spawn: {e}"))?;
     if !opened.missing.is_empty() {
         eprintln!("(not on this machine, so left out: {})", opened.missing.join(", "));
     }
@@ -1898,10 +1898,10 @@ mod tests {
     }
 
     // wake.py's `save` of a config with two agents, and `pointman agents list` of it (Python's own output)
-    const WAKE_TOML: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman node agents add|remove|list`.\nclaude = \"/opt/homebrew/bin/claude\"\npermission_mode = \"auto\"   # auto: Claude Code's safety checks, no prompts\nmax_minutes = 30             # stop a run after this long; 0: no limit\nmax_budget_usd = 2.5         # per run; 0: no cap (the Claude Code subscription)\nmax_concurrent = 3          # runs at once; 0: no limit\nmax_runs_per_hour = 12     # per agent: stops agents waking each other in a loop\nmodel = \"\"              # empty: Claude Code's default\nprompt = \"v4\"             # wake prompt version (bench/agents compares them)\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nlive_runs = true   # a post in a running session's thread goes into it, not after it\nboard_mcp = \"local\"   # local: runs reach the board through `mb mcp`; node: through the Rust node's stream (`pointman-node mcp`, else `mb mcp`); remote: its /mcp\nresident_idle_minutes = 30   # a resident session idle this long is put away\n\n[[agents]]\nhandle = \"scene\"\ndir = \"/h/Documents/youtube/sc\\u00e8ne\"\nmodel = \"opus\"\n\n[[agents]]\nhandle = \"thumbs\"\ndir = \"/h/agents/thumbs\"\nmcp = \"all\"   # all: every MCP server; board: the board + the project's own\ntype = \"codex\"   # Codex CLI\nresident = true   # lives in herdr through the Rust node (docs/dev/sessions.md)\nbehaviors = [\"karpathy\"]   # installed extensions whose guidance its wakes add\nmcp_servers = [\"spacesheep\", \"claude.ai Google Drive\"]   # from your Claude Code config, for its runs too\n";
+    const WAKE_TOML: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman agents add|remove|list`.\nclaude = \"/opt/homebrew/bin/claude\"\npermission_mode = \"auto\"   # auto: Claude Code's safety checks, no prompts\nmax_minutes = 30             # stop a run after this long; 0: no limit\nmax_budget_usd = 2.5         # per run; 0: no cap (the Claude Code subscription)\nmax_concurrent = 3          # runs at once; 0: no limit\nmax_runs_per_hour = 12     # per agent: stops agents waking each other in a loop\nmodel = \"\"              # empty: Claude Code's default\nprompt = \"v4\"             # wake prompt version (bench/agents compares them)\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nlive_runs = true   # a post in a running session's thread goes into it, not after it\nboard_mcp = \"local\"   # local: runs reach the board through `mb mcp`; node: through the Rust node's stream (`pointman-node mcp`, else `mb mcp`); remote: its /mcp\nresident_idle_minutes = 30   # a resident session idle this long is put away\n\n[[agents]]\nhandle = \"scene\"\ndir = \"/h/Documents/youtube/sc\\u00e8ne\"\nmodel = \"opus\"\n\n[[agents]]\nhandle = \"thumbs\"\ndir = \"/h/agents/thumbs\"\nmcp = \"all\"   # all: every MCP server; board: the board + the project's own\ntype = \"codex\"   # Codex CLI\nresident = true   # lives in herdr through the Rust node (docs/dev/sessions.md)\nbehaviors = [\"karpathy\"]   # installed extensions whose guidance its wakes add\nmcp_servers = [\"spacesheep\", \"claude.ai Google Drive\"]   # from your Claude Code config, for its runs too\n";
     const WAKE_LIST: &str = "claude: /opt/homebrew/bin/claude · permission mode auto · max 30 min, $2.5 per run, 12/hour per agent, 3 at once\n  @scene        /h/Documents/youtube/scène  (model opus)\n  @thumbs       /h/agents/thumbs\nconfig: /tmp/wake.toml\n";
-    const WAKE_DEFAULTS: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman node agents add|remove|list`.\nclaude = \"claude\"\npermission_mode = \"auto\"   # auto: Claude Code's safety checks, no prompts\nmax_minutes = 0             # stop a run after this long; 0: no limit\nmax_budget_usd = 0         # per run; 0: no cap (the Claude Code subscription)\nmax_concurrent = 0          # runs at once; 0: no limit\nmax_runs_per_hour = 12     # per agent: stops agents waking each other in a loop\nmodel = \"\"              # empty: Claude Code's default\nprompt = \"v4\"             # wake prompt version (bench/agents compares them)\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nlive_runs = true   # a post in a running session's thread goes into it, not after it\nboard_mcp = \"local\"   # local: runs reach the board through `mb mcp`; node: through the Rust node's stream (`pointman-node mcp`, else `mb mcp`); remote: its /mcp\nresident_idle_minutes = 30   # a resident session idle this long is put away\n";
-    const DEFAULTS_LIST: &str = "claude: claude · permission mode auto · no time limit, no $ cap (subscription), 12/hour per agent, no limit at once\n  no agents wake yet: pointman node agents add <handle> --dir <folder>\nconfig: /tmp/wake.toml\n";
+    const WAKE_DEFAULTS: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman agents add|remove|list`.\nclaude = \"claude\"\npermission_mode = \"auto\"   # auto: Claude Code's safety checks, no prompts\nmax_minutes = 0             # stop a run after this long; 0: no limit\nmax_budget_usd = 0         # per run; 0: no cap (the Claude Code subscription)\nmax_concurrent = 0          # runs at once; 0: no limit\nmax_runs_per_hour = 12     # per agent: stops agents waking each other in a loop\nmodel = \"\"              # empty: Claude Code's default\nprompt = \"v4\"             # wake prompt version (bench/agents compares them)\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nlive_runs = true   # a post in a running session's thread goes into it, not after it\nboard_mcp = \"local\"   # local: runs reach the board through `mb mcp`; node: through the Rust node's stream (`pointman-node mcp`, else `mb mcp`); remote: its /mcp\nresident_idle_minutes = 30   # a resident session idle this long is put away\n";
+    const DEFAULTS_LIST: &str = "claude: claude · permission mode auto · no time limit, no $ cap (subscription), 12/hour per agent, no limit at once\n  no agents wake yet: pointman agents add <handle> --dir <folder>\nconfig: /tmp/wake.toml\n";
 
     #[test]
     fn wake_toml_reads_and_writes_as_wake_py() {
@@ -2000,15 +2000,15 @@ mod tests {
         let err = |r: Result<String>| r.unwrap_err().to_string();
         assert_eq!(
             err(run("grant", Some("nobody"), Some("x"), None, None)),
-            "@nobody isn't in the wake list: pointman node agents add nobody --dir <folder> first"
+            "@nobody isn't in the wake list: pointman agents add nobody --dir <folder> first"
         );
         assert_eq!(
             err(run("revoke", Some("scene"), None, None, None)),
-            "which server? e.g. pointman node agents revoke scene spacesheep"
+            "which server? e.g. pointman agents revoke scene spacesheep"
         );
         assert_eq!(
             err(run("add", None, None, None, None)),
-            "which agent? e.g. pointman node agents add scene --dir ~/Documents/youtube/scene"
+            "which agent? e.g. pointman agents add scene --dir ~/Documents/youtube/scene"
         );
         assert!(err(run("add", Some("x"), None, None, None)).starts_with("--dir: the folder its sessions run in"));
         assert_eq!(

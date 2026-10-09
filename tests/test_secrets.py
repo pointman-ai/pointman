@@ -481,7 +481,7 @@ def two_machines(board, tmp_path):
     return {**board, "studio": studio, "laptop": laptop, "s": s, "laptop_state": tmp_path / "state2"}
 
 
-def test_the_vault_keeps_a_secret_by_name_for_whoever_may_use_it(two_machines, monkeypatch):
+def test_the_vault_keeps_a_secret_by_name_for_whoever_may_use_it(two_machines):
     b = two_machines
     c, s, home = b["c"], b["s"], b["home"]
     _env(home / "a" / ".env")
@@ -512,11 +512,8 @@ def test_the_vault_keeps_a_secret_by_name_for_whoever_may_use_it(two_machines, m
         text, err = call(c, s["editor"], "use_secret", secret_id="OPENAI_API_KEY", wait_seconds=15)
     assert not err and "pointman secrets run " in text and "sets OPENAI_API_KEY" in text and KEY2 not in text
     ticket = text.split("pointman secrets run ")[1].split()[0]
-    code = _vault_run(b, monkeypatch, ticket, [sys.executable, "-c",
-                                               f"import os,sys; sys.exit(0 if os.environ['OPENAI_API_KEY'] == "
-                                               f"{KEY2!r} else 3)"])
-    assert code == 0
-    assert _vault_run(b, monkeypatch, ticket, [sys.executable, "-c", "pass"]) != 0     # one use only
+    assert vault.environment(_redeem(b, ticket)) == {"OPENAI_API_KEY": KEY2}
+    assert _redeem(b, ticket) is None                                                # one use only
 
     # the log has every use (and never the value)
     james = b["james"]
@@ -542,31 +539,25 @@ def test_the_vault_keeps_a_secret_by_name_for_whoever_may_use_it(two_machines, m
                                                                            "WHERE secret_id IN (1, 2)").fetchall()
 
 
-def _vault_run(b, monkeypatch, ticket, command):
-    """`mb vault run TICKET -- command` on the laptop, against the test board."""
-    import argparse
+def _redeem(b, ticket):
+    """A use_secret ticket redeemed on the laptop, as `pointman vault run TICKET -- python …` does (the Rust
+    `pointman`'s, node/src/cli/vault.rs): the payload unsealed with the laptop's key, or None when core
+    says no."""
+    from messageboard.agent.client import Client, ServerError
 
-    from messageboard import cli
-    from messageboard.agent import client as client_mod
-
-    app = b["app"]
-
-    class Local(client_mod.Client):
-        def __init__(self, server, token, **kw):
-            super().__init__(server, token, **kw)
-            tc = TestClient(app)
-            tc.headers.update(self.http.headers)
-            self.http = tc
-
-    monkeypatch.setattr(client_mod, "Client", Local)
-    monkeypatch.setattr(agent_config, "STATE_DIR", b["laptop_state"])
-    monkeypatch.setattr(agent_config, "load", lambda *a: b["laptop"].cfg)
-    with pytest.raises(SystemExit) as out:
-        cli.cmd_vault(argparse.Namespace(ticket=ticket, file_var="MB_SECRET_FILE", command=["--", *command]))
-    return out.value.code
+    cfg = b["laptop"].cfg
+    client = Client(cfg.server, cfg.token)
+    tc = TestClient(b["app"])
+    tc.headers.update(client.http.headers)
+    client.http = tc
+    try:
+        got = client.redeem(ticket, cfg.name, "python")
+    except ServerError:
+        return None
+    return vault.unseal(got["sealed"], vault.load_key(b["laptop_state"] / "secret.key"), got["secret_id"])
 
 
-def test_granting_a_vault_item_and_whole_files(two_machines, monkeypatch):
+def test_granting_a_vault_item_and_whole_files(two_machines):
     b = two_machines
     c, s, home = b["c"], b["s"], b["home"]
     (home / "a" / "sa.json").write_text('{"private_key": "PEM"}')
@@ -581,10 +572,7 @@ def test_granting_a_vault_item_and_whole_files(two_machines, monkeypatch):
         text, err = call(c, s["editor"], "use_secret", secret_id="gcp-sa", wait_seconds=15)
     assert not err and "$MB_SECRET_FILE" in text
     ticket = text.split("pointman secrets run ")[1].split()[0]
-    check = ("import os,sys; p=os.environ['MB_SECRET_FILE']; "
-             "sys.exit(0 if open(p).read()=='{\"private_key\": \"PEM\"}' and oct(os.stat(p).st_mode)[-3:]=='600' "
-             "else 3)")
-    assert _vault_run(b, monkeypatch, ticket, [sys.executable, "-c", check]) == 0
+    assert vault.file_bytes(_redeem(b, ticket)) == ("sa.json", b'{"private_key": "PEM"}')
     assert c.get("/api/vault/gcp-sa", headers=b["james"]).json()["version"] == 1
     # someone can give up their own access; a person revokes it all from the app
     assert not call(c, s["editor"], "revoke_secret", name="gcp-sa", handle="@editor")[1]

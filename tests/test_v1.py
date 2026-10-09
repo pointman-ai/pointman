@@ -5,8 +5,6 @@ import re
 import secrets
 import time
 
-import pytest
-
 from messageboard.server import db
 from messageboard.server.admin import hash_token
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
@@ -320,14 +318,9 @@ def test_a_python_node_lists_the_integrations_it_runs(env):
                           {"id": "blender", "version": "0.1.0", "state": "failed"}]
     c.post("/api/agent/heartbeat", json={"info": info}, headers=mac)
 
-    from messageboard.cli import integration_lines, node_lines
-    text = "\n".join(node_lines([{"node": "studio", "via": "http", "version": "0.1.0", "online": True,
-                                   "machine": "studio", "kinds": None, "extensions": n["extensions"]}]))
-    assert "runs opendesign 0.1.0 (running), blender 0.1.0 (failed)" in text
-    listed = c.get("/v1/workspaces/ws_1/integrations", headers=james).json()
-    text = "\n".join(integration_lines(listed))
-    assert "Open Design" in text and "on studio: running (0.1.0), via heartbeat" in text
-    assert text.index("Open Design") < text.index("GitHub")          # what's running comes first
+    listed = {i["name"]: i for i in c.get("/v1/workspaces/ws_1/integrations", headers=james).json()}
+    (on,) = listed["Open Design"]["nodes"]
+    assert (on["machine"], on["state"], on["version"], on["via"]) == ("studio", "running", "0.1.0", "heartbeat")
 
 
 def test_extensions_catalogue_workspace_view_and_request_kinds(env):
@@ -1447,30 +1440,30 @@ def test_projects_planned_and_actual_dates(env):
 
 
 def test_mb_talks_to_v1(env):
-    """mb with an admin token (members, tokens, machines, nodes) and with a node's token (post, sync)."""
+    """`pointman` with an admin token (members, tokens, machines, nodes) and with a node's token (post,
+    sync): the calls the Rust `pointman` makes (node/src/cli/)."""
     from fastapi.testclient import TestClient
 
     from messageboard.agent import vault as node_vault
-    from messageboard.cli import RemoteAdmin
 
     c, mac, data = env["client"], env["mac"], env["data"]
-    admin_token = make_token(data, "james", "admin", "human")
-    adm = RemoteAdmin("http://testserver", "", http=TestClient(env["app"], headers=admin_token))
-    member, created, token = adm.add_member("thumbs", "agent", "Thumbs", "thumbnails", "thumbs-token")
-    assert created and token and member["handle"] == "thumbs"
-    assert "thumbs" in {m["handle"] for m in adm.members()}
-    assert adm.create_token("ci", "member", "thumbs") and "ci" in {t["name"] for t in adm.tokens()}
-    assert adm.revoke_token("ci") == 1
+    adm = TestClient(env["app"], headers=make_token(data, "james", "admin", "human"))
+    r = adm.post("/v1/admin/members", json={"handle": "thumbs", "kind": "agent", "name": "Thumbs",
+                                            "description": "thumbnails", "token_name": "thumbs-token"}).json()
+    assert r["created"] and r["token"] and r["member"]["handle"] == "thumbs"
+    assert "thumbs" in {m["handle"] for m in adm.get("/v1/admin/members").json()}
+    assert adm.post("/v1/admin/tokens", json={"name": "ci", "role": "member", "member": "thumbs"}).json()["token"]
+    assert "ci" in {t["name"] for t in adm.get("/v1/admin/tokens").json()}
+    assert adm.delete("/v1/admin/tokens/ci").json()["revoked"] == 1
     c.post("/api/agent/heartbeat", json={"info": {"hostname": "studio", "version": "0.2"}}, headers=mac)
-    assert [n["machine"] for n in adm.nodes()] == ["studio"]
+    assert [n["machine"] for n in adm.get("/v1/workspaces/ws_1/nodes").json()] == ["studio"]
     import tempfile
     from pathlib import Path
     key = node_vault.load_key(Path(tempfile.mkdtemp()) / "k")
     c.put("/api/agent/machine-key", json={"machine": "studio", "public_key": node_vault.public_key(key)}, headers=mac)
-    fp = next(k for k in adm.machine_keys() if k["machine"] == "studio")["fingerprint"]
-    with pytest.raises(SystemExit):
-        adm.approve_machine("studio", None)               # only with the fingerprint compared
-    assert adm.approve_machine("studio", fp)["status"] == "approved"
+    fp = next(k for k in adm.get("/v1/workspaces/ws_1/machines").json() if k["machine"] == "studio")["fingerprint"]
+    r = adm.post("/v1/workspaces/ws_1/machines/studio/approve", json={"fingerprint": fp})
+    assert r.json()["status"] == "approved"
     # the node's token, as mb post and mb sync use it, through /v1/node
     chans = c.get("/v1/node/channels", headers=mac).json()
     general = next(ch for ch in chans if ch.get("name") == "general")

@@ -67,7 +67,7 @@ fn add_lines(handle: &str, kind: &str, created: bool, token: &str, project: Opti
         };
         out.push(format!("Connect Claude Code ({which}):"));
         out.push(format!(
-            "  {where_}claude mcp add --scope {scope} --transport http message-board {url}/mcp --header \
+            "  {where_}claude mcp add --scope {scope} --transport http pointman {url}/mcp --header \
              \"Authorization: Bearer {token}\""
         ));
         out.push("\nInstall the skill (teaches agents how to use the board):".into());
@@ -123,7 +123,7 @@ mod tests {
         assert_eq!(got[0], "Added @scene (agent). Token: mb_x\n");
         assert_eq!(
             got[2],
-            "  cd ~/scene && claude mcp add --scope local --transport http message-board https://b.example/mcp \
+            "  cd ~/scene && claude mcp add --scope local --transport http pointman https://b.example/mcp \
              --header \"Authorization: Bearer mb_x\""
         );
         assert_eq!(

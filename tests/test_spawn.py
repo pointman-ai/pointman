@@ -412,44 +412,28 @@ def test_spawn_with_just_a_name_brings_an_agent_back_as_it_was(world):
     assert parse("/spawn thumbs claude studio ~/x") == ("spawn", "thumbs", "claude", "studio", "~/x")
 
 
-def test_spawn_and_despawn_from_a_terminal(world, monkeypatch, capsys):
-    """`pointman spawn|despawn` (James, thread 2255 [3327]): an owner's or admin's, through commands/run,
-    and the card is posted all the same (its own thread in #general, where the agent says hello). One
-    that already runs on this node just opens, as `node open` did."""
-    import types
-
-    from messageboard import cli
-
+def test_spawn_and_despawn_as_the_terminal_does(world):
+    """`pointman spawn|despawn` (James, thread 2255 [3327]; the Rust `pointman`'s now): an owner's or
+    admin's, through commands/run, and the card is posted all the same (its own thread in #general, where
+    the agent says hello)."""
     c, james = world["c"], world["james"]
     run = "/v1/workspaces/ws_1/commands/run"
     scene = make_token(world["tmp"] / "server", "scene", "member", "agent")
     assert c.post(run, json={"text": "/spawn x codex"}, headers=scene).status_code == 403
-    real = cli.RemoteAdmin
-    monkeypatch.setattr(agent_config, "load", lambda *a, **k: types.SimpleNamespace(
-        name="studio", server="http://testserver", admin_token="t"))
-    monkeypatch.setattr(cli, "RemoteAdmin", lambda s, t: real(s, "", http=TestClient(c.app, headers=james)))
-    monkeypatch.setattr(wake, "WAKE_PATH", world["wake"])
-    opened = []
-    monkeypatch.setattr(cli, "cmd_node_open", lambda a: opened.append(a.agent))
 
-    cli.main(["spawn", "thumbs", "codex"])            # new: spawned here, on this node by default
-    assert capsys.readouterr().out.startswith("Spawning thumbs: Codex CLI on studio, working in `~/agents/thumbs`")
+    said = c.post(run, json={"text": "/spawn thumbs codex studio"}, headers=james).json()["reply"]
+    assert said.replace("**", "").startswith("Spawning thumbs: Codex CLI on studio, working in `~/agents/thumbs`")
     general = channel_id(c, james, "general")
     titles = [t["title"] for t in c.get(f"/v1/workspaces/ws_1/channels/ch_{general}/threads",
                                         headers=james).json()["items"]]
     assert "New agent: thumbs" in titles
     world["agent"]().poll_requests()                   # this node sets it up
-    cli.main(["spawn", "thumbs"])                      # now it's here: it opens, and nothing's spawned again
-    assert opened == ["thumbs"]
-    cli.main(["despawn", "@thumbs"])
-    assert capsys.readouterr().out.startswith("Despawned thumbs: no more sessions on studio")
-    # a node core knows by another name: core picks the machine, as a /spawn without one does
-    monkeypatch.setattr(agent_config, "load", lambda *a, **k: types.SimpleNamespace(
-        name="laptop", server="http://testserver", admin_token="t"))
-    cli.main(["spawn", "docs", "codex", "--no-open"])
-    assert "Codex CLI on studio" in capsys.readouterr().out
-    with pytest.raises(SystemExit, match="no machine called 'nixos'"):
-        cli.main(["spawn", "more", "codex", "nixos"])
+    said = c.post(run, json={"text": "/despawn thumbs"}, headers=james).json()["reply"]
+    assert said.replace("**", "").startswith("Despawned thumbs: no more sessions on studio")
+    # no machine named: core picks one, as /spawn does; one it doesn't know is refused
+    assert "Codex CLI on studio" in c.post(run, json={"text": "/spawn docs codex"}, headers=james).json()["reply"]
+    r = c.post(run, json={"text": "/spawn more codex nixos"}, headers=james)
+    assert r.status_code >= 400 and "no machine called 'nixos'" in r.text
 
 
 def test_ready_says_where_an_agent_wakes_as_the_rust_node_keeps_no_wake_toml(world):

@@ -55,36 +55,6 @@ def test_tasks_are_found_by_number_as_typed_and_by_words(env):
     assert len(refs(c, james, q="  ")) == 8
 
 
-def test_pointman_tasks_search(env, monkeypatch, capsys):
-    import json
-
-    from messageboard import cli
-
-    c, james = env["client"], env["james"]
-    token = james["Authorization"].split(" ", 1)[1]
-    monkeypatch.setattr(cli, "_projects_client",
-                        lambda args, command: cli.ProjectsClient("http://testserver", token, http=c))
-    assert c.post(f"{BASE}/items", json={"level": "project", "title": "Message Board", "key": "MB"},
-                  headers=james).status_code == 201
-    for title in ("Spawn cards in threads", "Despawn keeps posts"):
-        assert c.post(f"{BASE}/items", json={"level": "task", "title": title, "parent": "MB", "owner": "james"},
-                      headers=james).status_code == 201
-    assert c.post(f"{BASE}/items/MB-1/moves", json={"to": "Done"}, headers=james).status_code == 201
-
-    cli.main(["tasks", "search", "spawn"])
-    lines = capsys.readouterr().out.splitlines()
-    assert len(lines) == 1 and lines[0].split()[:3] == ["MB-2", "Backlog", "@james"] and "Despawn keeps posts" in lines[0]
-
-    cli.main(["tasks", "search", "spawn", "cards", "--all"])
-    assert capsys.readouterr().out.split()[:2] == ["MB-1", "Done"]
-
-    cli.main(["tasks", "search", "cards"])
-    assert "no tasks match (--all looks in done ones too)" in capsys.readouterr().out
-
-    cli.main(["tasks", "search", "2", "--json", "--project", "mb"])
-    assert [i["ref"] for i in json.loads(capsys.readouterr().out)] == ["MB-2"]
-
-
 def test_agents_find_items_without_reading_a_whole_project(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     assert c.post(f"{BASE}/items", json={"level": "project", "title": "Message Board", "key": "MB"},

@@ -101,15 +101,14 @@ def test_a_task_closed_again_closes_its_reopened_epic_again(env):
 
 def test_linear_led_projects_keep_their_epics_open(env):
     """Linear decides when a Spark epic closes (patchbay, thread 2065 [2158]; Spark keeps epics open, [1586])."""
-    from messageboard import cli
     from messageboard.server.project_evidence import leading_tool
 
     c, james = env["client"], env["james"]
-    token = james["Authorization"].split(" ", 1)[1]
-    pc = cli.ProjectsClient("http://testserver", token, http=c)
-    cli.projects_apply(pc, '[project]\nkey = "ALA"\ntitle = "Spark"\n[project.linear]\nmode = "lead"\nproject = "Spark"\n'
-                           '[epic.rinse]\ntitle = "[EPIC] Settings Page Cleanup"\n'
-                           '[task.filter]\ntitle = "Content filter"\nparent = "rinse"\n')
+    r = c.put(f"{BASE}/projects/ALA/toml", headers=james, json={
+        "text": '[project]\nkey = "ALA"\ntitle = "Spark"\n[project.linear]\nmode = "lead"\nproject = "Spark"\n'
+                '[epic.rinse]\ntitle = "[EPIC] Settings Page Cleanup"\n'
+                '[task.filter]\ntitle = "Content filter"\nparent = "rinse"\n'})
+    assert r.status_code in (200, 201), r.text
     assert c.post(f"{BASE}/items/ALA-2/moves", json={"to": "done"}, headers=james).status_code == 201
     assert state(c, james, "ALA-1") != "Done"                              # left to Linear
     conn = db.connect(env["data"] / "board.db")
