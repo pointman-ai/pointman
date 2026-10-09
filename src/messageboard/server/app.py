@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, node_binding, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, terminals, thread_status, usage, v1, vault, waking
+from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, node_binding, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, skill, spawn_folders, spawning, splits, stream, telemetry, terminals, thread_status, usage, v1, vault, waking
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -729,6 +729,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     changed, reminded = await asyncio.to_thread(thread_status.tick, db_path)
                     if reminded:
                         log.info("clock: %d reminder(s) posted", reminded)
+                    if gave_up := await asyncio.to_thread(spawn_folders.expire_due, db_path):
+                        log.info("clock: %d spawn(s) unanswered, started in ~/agents", gave_up)
                 except Exception:  # noqa: BLE001 - one bad pass mustn't stop the clock
                     log.exception("thread status failed")
                 await asyncio.sleep(30)
@@ -1839,7 +1841,15 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         elif r["created_by"] == "telemetry" and body.status in ("done", "failed", "cancelled"):
             ext_panels.on_done(conn, row, body.status, body.result)       # an extension's telemetry panel
         if r["kind"] == "spawn" and body.status == "failed" and r["status"] != "failed":
-            spawning.failed(conn, row, body.message)
+            needs = (body.result or {}).get("folder_not_allowed") if isinstance(body.result, dict) else None
+            if isinstance(needs, str) and needs:
+                with db.transaction(conn):
+                    spawn_folders.ask(conn, row, needs)       # a person's asked; else it starts in ~/agents
+            else:
+                spawning.failed(conn, row, body.message)
+        if r["kind"] == spawn_folders.KIND and body.status in ("done", "failed", "cancelled") \
+                and r["status"] != body.status:
+            spawn_folders.job_ended(conn, row, body.status, body.message)   # the agent starts, there or in ~/agents
         if r["kind"] == terminals.ANSWER_KIND and body.status == "failed" and r["status"] != "failed":
             terminals.answer_failed(conn, r)      # the pane didn't take it: the card is open again
         if r["kind"] == permissions.KIND and body.status in ("done", "failed", "cancelled") \
