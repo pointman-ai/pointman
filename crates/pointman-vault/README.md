@@ -1,7 +1,7 @@
 # pointman-vault
 
-The Pointman vault for the Rust node: the same sealed formats and files as today's Python node
-(`src/messageboard/agent/vault.py`), so a secret sealed by either opens with the other.
+The Pointman vault for the Rust node: the same sealed formats and files the Python node had (its
+`agent/vault.py` went in MB-355), so a secret it sealed still opens.
 
 - **Sealing:** age (age-encryption.org/v1) to the machine's X25519 key, with the secret's id inside
   what's sealed and checked on opening; or, for machines that don't open age yet, "v1" (an ephemeral
@@ -17,6 +17,7 @@ The Pointman vault for the Rust node: the same sealed formats and files as today
 
 - `cargo test`: both formats, the id check, another machine's key, `.env` merging, owner-only files,
   paths under home.
-- `uv run python crates/pointman-vault/scripts/compat.py` (from the repo root): Rust seals and Python opens,
-  Python seals and Rust opens, in both formats; the same key file and fingerprint in both.
+- `tests/python_vectors.rs`: what the Python node's vault made before it went (its key file, public key,
+  fingerprint and age recipient, a secret sealed in both formats, a terminal's key) loads and opens the
+  same. Core's tests seal with the same vectors checked (tests/test_sealing.py).
 - `cargo clippy --all-targets -- -D warnings`.

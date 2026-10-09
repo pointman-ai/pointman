@@ -1,5 +1,5 @@
-//! The Message Board vault for the Rust node: the same formats and files as today's Python node
-//! (`src/messageboard/agent/vault.py`), so a secret sealed by either opens with the other.
+//! The Message Board vault for the Rust node: the same formats and files the Python node had (its
+//! `agent/vault.py` went in MB-355; tests/python_vectors.rs keeps what it sealed opening).
 //!
 //! - **Sealing** is age (age-encryption.org/v1) to the machine's X25519 key, with the secret's id
 //!   inside what's sealed and checked on opening. Machines that don't say they open age get the

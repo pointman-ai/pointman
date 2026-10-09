@@ -58,37 +58,12 @@ def _no_real_services(monkeypatch):
                                  "fake subprocess.run in the test")
         return run(argv, *a, **k)
     monkeypatch.setattr(subprocess, "run", looks_only)
-    # nor this Mac's Keychain (MB-270): reading the person's token puts a prompt on their screen
-    # nor this machine's agent.toml where code reads it by its path at call time (its projects_token, MB-270)
-    from messageboard.agent import config
-
-    monkeypatch.setattr(config, "CONFIG_PATH", Path(tempfile.gettempdir()) / "no-such-agent.toml")
-    # load()'s default is the path as it was at import: without this a bare config.load() read the real
-    # agent.toml, and a `pointman init` test asked production core with its token (2026-10-08)
-    monkeypatch.setattr(config.load, "__defaults__", (Path(tempfile.gettempdir()) / "no-such-agent.toml",))
-    # (a test of the Keychain passes keychain's functions a fake `run`)
-    from messageboard.agent import keychain
-
-    monkeypatch.setattr(keychain, "available", lambda: False)
-    # the same for the Python `pointman`'s own copy of both (MB-328 part 3: cli.py reads no agent/)
+    # nor this Mac's Keychain (MB-270): reading the person's token puts a prompt on their screen, nor this
+    # machine's agent.toml where code reads it by its path at call time (its projects_token, MB-270)
     from messageboard import local
 
     monkeypatch.setattr(local, "CONFIG_PATH", Path(tempfile.gettempdir()) / "no-such-agent.toml")
     monkeypatch.setattr(local, "available", lambda: False)
-    from messageboard.agent import connectors
-
-    connectors.forget()                 # the claude.ai connectors' list is kept a while: never across tests
-    # nor this machine's Claude Code and Codex config (MB-232, MB-115): a test passes its own files
-    from messageboard.agent import drop_mb, mcp_rename
-
-    for module, own in ((drop_mb, "claude_json"), (mcp_rename, "home")):
-        real = module.migrate
-
-        def guarded(*a, _real=real, _own=own, **k):
-            if k.get(_own) is None:
-                raise AssertionError("a test reached this machine's own MCP config: pass it files in tmp_path")
-            return _real(*a, **k)
-        monkeypatch.setattr(module, "migrate", guarded)
 
 
 @pytest.fixture(autouse=True)

@@ -1,6 +1,6 @@
 """The Python `pointman` (MB-328 part 3): core's own commands only. A node's commands and the board's
-verbs are the Rust `pointman`'s (node/src/cli/), which hands these on to this one; none of them needs
-agent/, which goes with the Python node (MB-283)."""
+verbs are the Rust `pointman`'s (node/src/cli/), which hands these on to this one. agent/ went with the
+Python node (MB-355)."""
 
 import ast
 import os
@@ -23,14 +23,13 @@ KEPT = [[], ["pair"], ["projects"], ["launchd"],
         ["core", "ext", "list"], ["core", "ext", "remove"]]
 
 
-def test_every_verb_that_stays_runs_without_agent(tmp_path):
-    """With messageboard.agent blocked, as once shipwright deletes it: each verb's --help, and `projects
-    check` for real (a fresh process: this one has agent/ imported)."""
+def test_every_verb_that_stays_runs(tmp_path):
+    """Each verb's --help, and `projects check` for real, in a fresh process (one with nothing else
+    imported, as core's image starts it)."""
     ok = tmp_path / "MB.toml"
     ok.write_text('[project]\nkey = "MB"\ntitle = "Message Board"\n')
     script = textwrap.dedent(f"""
-        import contextlib, io, sys
-        sys.modules["messageboard.agent"] = None
+        import contextlib, io
         from messageboard import cli
 
         def run(argv):
@@ -46,7 +45,6 @@ def test_every_verb_that_stays_runs_without_agent(tmp_path):
             code, out = run([*verb, "--help"])
             assert code == 0 and out.startswith("usage: pointman"), (verb, code, out)
         assert run(["projects", "check", {str(ok)!r}]) == (0, {str(ok) + ": ok" + chr(10)!r})
-        assert not [m for m in sys.modules if m.startswith("messageboard.agent.")]
         print("ok")
     """)
     env = {**os.environ, "PYTHONPATH": str(SRC)}
@@ -55,18 +53,19 @@ def test_every_verb_that_stays_runs_without_agent(tmp_path):
     assert r.returncode == 0 and r.stdout.strip() == "ok", r.stderr
 
 
-def test_nothing_here_imports_agent():
-    """Not even inside a function, where a --help never goes."""
-    for name in ("cli.py", "local.py", "launchd.py"):
-        for node in ast.walk(ast.parse((SRC / "messageboard" / name).read_text())):
+def test_nothing_imports_the_python_node():
+    """agent/ is gone (MB-355): nothing in the package imports it, not even inside a function."""
+    assert not list((SRC / "messageboard" / "agent").glob("*.py"))     # (a checkout may keep its __pycache__)
+    for path in (SRC / "messageboard").rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.ImportFrom):
                 module = ("." * node.level) + (node.module or "")
-                names = [a.name for a in node.names]
-                assert not (module in (".", "messageboard") and "agent" in names), (name, node.lineno)
-                assert not module.lstrip(".").split(".")[0] == "agent", (name, node.lineno)
-                assert not module.startswith("messageboard.agent"), (name, node.lineno)
+                assert not module.startswith("messageboard.agent"), (path, node.lineno)
+                assert not (node.level and module.lstrip(".").split(".")[0] == "agent"), (path, node.lineno)
+                assert not (node.level and not node.module and "agent" in [a.name for a in node.names]), \
+                    (path, node.lineno)
             elif isinstance(node, ast.Import):
-                assert not any(a.name.startswith("messageboard.agent") for a in node.names), (name, node.lineno)
+                assert not any(a.name.startswith("messageboard.agent") for a in node.names), (path, node.lineno)
 
 
 # the Rust `pointman`'s own verbs (node/src/cli/), and the old names that led to them here
