@@ -1061,6 +1061,19 @@
     "title": "DecisionOut",
     "type": "object"
    },
+   "DeviceApproval": {
+    "properties": {
+     "signed": {
+      "$ref": "#/components/schemas/Signed",
+      "description": "op \"device.allow\" (or \"device.remove\"), with ws, machine and device: the fingerprint of the device to trust (or stop trusting) there, signed by one of your devices that machine trusts"
+     }
+    },
+    "required": [
+     "signed"
+    ],
+    "title": "DeviceApproval",
+    "type": "object"
+   },
    "DeviceOut": {
     "description": "An app's own key, made in its Secure Enclave: a node trusts it once it's pinned there by fingerprint\n(`pointman devices add`).",
     "properties": {
@@ -3294,6 +3307,19 @@
      "approved_fingerprint": {
       "title": "Approved Fingerprint",
       "type": "string"
+     },
+     "devices": {
+      "description": "the devices its node has pinned, by fingerprint, as it last said: where each of your devices is trusted (empty when it pins none, or doesn't say)",
+      "examples": [
+       [
+        "1A2B-3C4D-5E6F-7A8B"
+       ]
+      ],
+      "items": {
+       "type": "string"
+      },
+      "title": "Devices",
+      "type": "array"
      },
      "fingerprint": {
       "description": "the key it sent: compare it with what the machine shows",
@@ -13133,7 +13159,7 @@
   },
   "/workspaces/{ws}/machines": {
    "get": {
-    "description": "The workspace's machines that sent a key for secrets: approved, waiting, or with a new key to approve.",
+    "description": "The workspace's machines that sent a key for secrets: approved, waiting, or with a new key to approve.\nEach with the devices its node has pinned (`devices`, from its heartbeat).",
     "operationId": "listMachines",
     "parameters": [
      {
@@ -13247,6 +13273,149 @@
     "summary": "Approve Machine",
     "tags": [
      "nodes"
+    ]
+   }
+  },
+  "/workspaces/{ws}/machines/{machine}/devices": {
+   "post": {
+    "description": "Trust one of your devices on a machine, from a device that machine trusts already: `signed` is\n`device.allow` with the new device's fingerprint, signed behind Face ID or Touch ID. The machine's\nnode checks the signature, fetches the key by that fingerprint and pins it. The answer is the job:\nfollow it as any job (GET \u2026/jobs/{job}, `job.updated` events); its result says what the node did.\nOwners only, through a device's app; audited. 409 while the machine's node isn't on the stream taking\ndevice approvals (a signature is good for a minute, so it can't wait).",
+    "operationId": "trustDevice",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "machine",
+      "required": true,
+      "schema": {
+       "title": "Machine",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DeviceApproval"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "202": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JobOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Trust Device",
+    "tags": [
+     "terminals"
+    ]
+   }
+  },
+  "/workspaces/{ws}/machines/{machine}/devices/{fingerprint}": {
+   "delete": {
+    "description": "Stop trusting a device on a machine (a lost phone, say), from one it trusts: `signed` is\n`device.remove` with that fingerprint. The node unpins it, unless it's the last one there. Answered,\nand refused, as trusting one is.",
+    "operationId": "untrustDevice",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "machine",
+      "required": true,
+      "schema": {
+       "title": "Machine",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "fingerprint",
+      "required": true,
+      "schema": {
+       "title": "Fingerprint",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DeviceApproval"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "202": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JobOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Untrust Device",
+    "tags": [
+     "terminals"
     ]
    }
   },
