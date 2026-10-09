@@ -108,14 +108,23 @@ enum MainStalls {
     nonisolated(unsafe) private static var timer: DispatchSourceTimer?
     /// a moment asked of the main thread and not given yet (only touched on `queue`)
     nonisolated(unsafe) private static var asked = false
+    /// the app isn't in front: nothing is asked of the main thread (only touched on `queue`)
+    nonisolated(unsafe) private static var paused = false
 
     /// `inFront`: only while the app is in front (tests: always)
     @MainActor static func start(inFront: Bool = true) {
         guard timer == nil else { return }
+        if inFront {                                // in the background it doesn't wake the app at all
+            let center = NotificationCenter.default
+            let initially = !NSApplication.shared.isActive
+            queue.async { paused = initially }
+            center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: nil) { _ in queue.async { paused = true } }
+            center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil) { _ in queue.async { paused = false } }
+        }
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now() + 2, repeating: .milliseconds(50), leeway: .milliseconds(10))
         t.setEventHandler {
-            guard !asked else { return }
+            guard !asked, !paused else { return }
             asked = true
             let sent = DispatchTime.now().uptimeNanoseconds
             DispatchQueue.main.async {

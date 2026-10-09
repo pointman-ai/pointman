@@ -792,6 +792,8 @@ final class Wire: @unchecked Sendable {
     private let configure: @Sendable (URLSessionConfiguration) -> Void
     private let lock = NSLock()
     private var current: URLSession!
+    /// long polls under way and the session each is on: one that's retired stops them too
+    private var polls: [(session: URLSession, task: TaskCatcher)] = []
 
     init(timeout: TimeInterval = 20, reads: TimeInterval? = Wire.readTimeout,
          configure: @escaping @Sendable (URLSessionConfiguration) -> Void = { _ in }) {
@@ -819,6 +821,9 @@ final class Wire: @unchecked Sendable {
             if current === failed {
                 current = makeSession()
                 failed.finishTasksAndInvalidate()
+                // a long poll on it would wait out its 55 s on the dead connection, and events with it, since
+                // it shares the reads' connection (a0fead39; review, thread 6216): stopped, it asks again at once
+                for poll in polls where poll.session === failed { poll.task.cancel() }
             }
             return current
         }
@@ -850,8 +855,11 @@ final class Wire: @unchecked Sendable {
         else if ["GET", "HEAD"].contains(req.httpMethod ?? "GET"), let reads { req.timeoutInterval = reads }
         else if req.timeoutInterval == 60 { req.timeoutInterval = timeout }    // URLRequest's own default: this Wire's
         let first = session
+        let caught = wait == nil ? nil : TaskCatcher()             // a long poll: stoppable when its session is retired
+        if let caught { lock.withLock { polls.append((first, caught)) } }
+        defer { if let caught { lock.withLock { polls.removeAll { $0.task === caught } } } }
         do {
-            let answer = try await first.data(for: req)
+            let answer = try await first.data(for: req, delegate: caught)
             status = (answer.1 as? HTTPURLResponse)?.statusCode ?? 0
             core = CoreTiming(answer.1)
             return answer
@@ -864,6 +872,27 @@ final class Wire: @unchecked Sendable {
             status = (answer.1 as? HTTPURLResponse)?.statusCode ?? 0
             core = CoreTiming(answer.1)
             return answer
+        }
+    }
+}
+
+/// Hands back the URLSessionTask an async request makes, so a long poll can be stopped from outside.
+final class TaskCatcher: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: URLSessionTask?
+    private var stopped = false
+
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        lock.withLock {
+            self.task = task
+            if stopped { task.cancel() }
+        }
+    }
+
+    func cancel() {
+        lock.withLock {
+            stopped = true
+            task?.cancel()
         }
     }
 }

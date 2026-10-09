@@ -226,14 +226,17 @@ extension WKWebViewConfiguration {
     /// (AppSSO, through AuthKit) about each page it opens, on the main thread; on 9 Oct, from 16:25 UTC,
     /// that ask never came back, and the Mac app froze at launch as its page panels loaded: three
     /// launches in a row, an older build too (optimisation sprint, thread 6216). The board's pages
-    /// never sign in through an SSO extension. It's a private WebKit setting, skipped where it isn't there.
+    /// never sign in through an SSO extension. It's a private WebKit setting, so the Mac's only (not in an app
+    /// for review), and skipped where it isn't there.
     static func board() -> WKWebViewConfiguration {
         let config = WKWebViewConfiguration()
+        #if os(macOS)                                   // the freeze was the Mac's; no private API in the iOS app
         let set = Selector(("_setExtensibleSSOEnabled:"))
         if config.preferences.responds(to: set) {
             typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
             unsafeBitCast(config.preferences.method(for: set), to: Setter.self)(config.preferences, set, false)
         }
+        #endif
         return config
     }
 }

@@ -474,6 +474,7 @@ struct ThreadView: View {
         guard let api = model.api else { return }
         do {
             let knownBefore = posts.last?.id   // what came after it while core answered stays (your post, say)
+            let runEvents = model.liveRuns[threadId]   // and runs that started or ended meanwhile (LiveRuns)
             loadedAt = Date()
             let (t, screenRuns) = try await api.threadScreen(threadId)    // one request where core can (MB-313)
             let opening = readUpTo == 0        // before this load marks it read
@@ -501,7 +502,8 @@ struct ThreadView: View {
             let active: [AgentRun]
             if let screenRuns { active = screenRuns }            // in the thread's answer (MB-313)
             else { active = (try? await api.activeRuns(channel: t.thread.channelId))?.filter { $0.threadId == t.thread.id } ?? [] }
-            if active != runs { runs = active }
+            let current = LiveRuns.merged(active, with: LiveRuns.changed(runEvents, model.liveRuns[threadId]))
+            if current != runs { runs = current }
             failure = nil
             var seen = ThreadDetail(thread: t.thread, posts: page.posts, present: t.present, status: t.status,
                                     earlier: page.earlier)     // kept for next time, as read, with what's loaded
@@ -547,10 +549,13 @@ struct ThreadView: View {
     /// The agents at work here, after their runs change: the thread's own, in one request where core can.
     private func loadRuns() async {
         guard let api = model.api, let thread else { return }
+        let runEvents = model.liveRuns[threadId]
         let mine: [AgentRun]?
         if let here = try? await api.threadRuns(threadId) { mine = here }
         else { mine = try? await api.activeRuns(channel: thread.channelId).filter { $0.threadId == thread.id } }
-        if let mine, mine != runs { runs = mine }
+        guard let mine else { return }
+        let current = LiveRuns.merged(mine, with: LiveRuns.changed(runEvents, model.liveRuns[threadId]))
+        if current != runs { runs = current }
     }
 
     /// Read up to `post`, told to core once a burst of posts has passed rather than for each (MB-311),

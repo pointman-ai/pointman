@@ -59,7 +59,8 @@ final class GitHubTests: XCTestCase {
         XCTAssertFalse(GitHub.settled(live("pull", "closed", checks: "pending")))
         XCTAssertFalse(GitHub.settled(live("pull", "open")))
         XCTAssertTrue(GitHub.settled(live("commit", nil, checks: "passing")), "a commit doesn't change")
-        XCTAssertTrue(GitHub.settled(live("commit", nil)), "nor one without checks")
+        XCTAssertTrue(GitHub.settled(live("commit", nil, checks: "failing")))
+        XCTAssertFalse(GitHub.settled(live("commit", nil)), "none yet: just pushed, its CI may not have started")
         XCTAssertFalse(GitHub.settled(live("commit", nil, checks: "pending")), "its checks still may")
     }
 

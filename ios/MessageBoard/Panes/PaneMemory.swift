@@ -66,15 +66,17 @@ final class PaneMemory {
         saveSoon()
     }
 
-    /// Written a moment after the last change (a pane can patch every second), off the main thread.
+    /// Written a moment after the last change (a pane can patch every second), encoded and written off
+    /// the main thread (a copy of what's kept: the rota pane patches about every second).
     private func saveSoon() {
         guard let file, saving == nil else { return }
         saving = Task { [weak self] in
             try? await Task.sleep(for: Self.saveAfter)
             guard let self else { return }
             self.saving = nil
-            guard let data = try? JSONEncoder().encode(self.kept) else { return }
+            let kept = self.kept
             await Task.detached(priority: .utility) {
+                guard let data = try? JSONEncoder().encode(kept) else { return }
                 try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try? data.write(to: file, options: [.atomic])
             }.value

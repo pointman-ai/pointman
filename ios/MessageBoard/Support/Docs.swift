@@ -66,7 +66,7 @@ enum Docs {
     /// Another link while it's open: the same pane, the new page.
     func show(_ url: URL) {
         self.url = url
-        page.web?.load(URLRequest(url: url))
+        page.navigate(to: url)
     }
 }
 
@@ -244,6 +244,11 @@ struct DocPageView: View {
         return web
     }
 
+    /// Another page in the same web view: loaded, or while it's held, the one Load loads.
+    func navigate(to url: URL) {
+        if held { heldURL = url } else if let web { load(url, in: web) }
+    }
+
     /// The page held this launch, loaded now that it's asked for.
     func loadNow() {
         guard held, let web, let url = heldURL else { return }
@@ -275,8 +280,8 @@ struct DocPageView: View {
 @MainActor enum PageLoads {
     private static let mark = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
         .appending(path: PairedBoard.usable ? "Pointman/pages-loading" : "Pointman/pages-loading.tests")   // tests share the app's container
-    /// pages load by themselves this launch: the last one left no mark
-    static let automatic: Bool = mark.map { !FileManager.default.fileExists(atPath: $0.path) } ?? true
+    /// pages load by themselves: the last launch left no mark, or this one has since got through a page
+    private(set) static var automatic: Bool = mark.map { !FileManager.default.fileExists(atPath: $0.path) } ?? true
     private static var marked = false
 
     /// A page is about to load: marked until the app shows it got through.
@@ -291,8 +296,10 @@ struct DocPageView: View {
         }
     }
 
-    /// The app got through its pages: next launch's load by themselves.
+    /// The app got through its pages: from now on, and next launch, they load by themselves (pages
+    /// already held wait for their Load).
     static func clear() {
+        automatic = true
         guard let mark else { return }
         try? FileManager.default.removeItem(at: mark)
     }

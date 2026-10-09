@@ -68,11 +68,12 @@ enum GitHub {
     }
 
     /// Whether a state can still change, so it's worth asking again soon. A commit never changes,
-    /// only its checks: one whose checks are done (or has none) was asked about every minute while on
-    /// screen, ~10 calls a minute in a thread of commit links (sprint, thread 6216).
+    /// only its checks: one whose checks have passed or failed was asked about every minute while on
+    /// screen, ~10 calls a minute in a thread of commit links (sprint, thread 6216). One with none yet may
+    /// be just pushed, its CI not started, so it's asked as before.
     static func settled(_ live: BoardV1.GitHubLink) -> Bool {
-        guard live.checks != "pending" else { return false }
-        return live.kind == "commit" || ["merged", "closed", "not_planned"].contains(live.state ?? "")
+        if live.kind == "commit" { return ["passing", "failing"].contains(live.checks ?? "") }
+        return ["merged", "closed", "not_planned"].contains(live.state ?? "") && live.checks != "pending"
     }
 
     /// Followed repos first, then the rest, each by name.
@@ -151,10 +152,10 @@ final class GitHubLinkStates {
         saveSoon()
     }
 
-    /// What this device kept from before, once: the pills show it at once, and a settled link isn't
-    /// asked again until its ten minutes are up.
+    /// What this device kept from before, once per board: the pills show it at once, and a settled link
+    /// isn't asked again until its ten minutes are up. Another board (signed in again) has its own file.
     func readKept(from file: URL?) {
-        guard !read else { return }
+        guard !read || file != self.file else { return }
         read = true
         self.file = file
         guard let file, let data = try? Data(contentsOf: file),
@@ -177,8 +178,8 @@ final class GitHubLinkStates {
             if kept.count > Self.most {
                 for (old, _) in kept.sorted(by: { $0.value.asked > $1.value.asked }).dropFirst(Self.most) { kept[old] = nil }
             }
-            guard let data = try? JSONEncoder().encode(kept) else { return }
             await Task.detached(priority: .utility) {
+                guard let data = try? JSONEncoder().encode(kept) else { return }
                 try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try? data.write(to: file, options: [.atomic])
             }.value

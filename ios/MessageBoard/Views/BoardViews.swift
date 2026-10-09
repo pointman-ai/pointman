@@ -522,6 +522,8 @@ struct ThreadView: View {
     /// asks only for what's after it; and a tick per run change, for one fetch of the runs after a burst
     @State private var loadedThrough: Int?
     @State private var runsChanged = 0
+    /// it has been on screen before (onAppear's reload is for coming back to it)
+    @State private var appearedBefore = false
 
     private var mine: Bool { thread?.author?.id == model.me?.id }
 
@@ -660,7 +662,8 @@ struct ThreadView: View {
             }
         }
         .modifier(LiveThreadState(thread: threadId, status: $status, present: $present))
-        .onAppear { if thread != nil { Task { await load() } }; onScreen = true }
+        // back to it (from a post's sheet, a pushed screen): loaded again; its first time, .task loads it
+        .onAppear { if appearedBefore { Task { await load() } }; appearedBefore = true; onScreen = true }
         .onDisappear { onScreen = false }
         .task {
             while !Task.isCancelled {
@@ -842,6 +845,7 @@ struct ThreadView: View {
         guard let api = model.api else { return }
         do {
             let knownBefore = posts.last?.id   // what came after it while core answered stays (your post, say)
+            let runEvents = model.liveRuns[threadId]   // and runs that started or ended meanwhile (LiveRuns)
             let t = try await api.forumThread(threadId)
             let opening = readUpTo == 0        // before this load marks it read
             var page = ThreadPages.merged(.init(posts: posts, earlier: earlier), newest: .init(posts: t.posts, earlier: t.earlier),
@@ -868,7 +872,8 @@ struct ThreadView: View {
             if (t.present ?? []) != present { present = t.present ?? [] }
             if (t.status ?? []) != status { status = t.status ?? [] }
             let active = (try? await api.activeRuns(channel: t.thread.channelId))?.filter { $0.threadId == t.thread.id } ?? []
-            if active != runs { runs = active }
+            let current = LiveRuns.merged(active, with: LiveRuns.changed(runEvents, model.liveRuns[threadId]))
+            if current != runs { runs = current }
             failure = nil
             var seen = ThreadDetail(thread: t.thread, posts: page.posts, present: t.present, status: t.status,
                                     earlier: page.earlier)     // kept for next time, as read, with what's loaded
@@ -917,9 +922,11 @@ struct ThreadView: View {
 
     /// The agents at work here, after their runs change.
     private func loadRuns() async {
+        let runEvents = model.liveRuns[threadId]
         guard let api = model.api, let thread,
               let active = try? await api.activeRuns(channel: thread.channelId).filter({ $0.threadId == thread.id }) else { return }
-        if active != runs { runs = active }
+        let current = LiveRuns.merged(active, with: LiveRuns.changed(runEvents, model.liveRuns[threadId]))
+        if current != runs { runs = current }
     }
 
     /// The posts before the earliest loaded, put above it, while you're near the top of what's

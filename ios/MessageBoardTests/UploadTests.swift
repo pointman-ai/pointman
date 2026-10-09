@@ -137,6 +137,23 @@ final class WireTests: XCTestCase {
         override func stopLoading() {}
     }
 
+    /// A read that finds the connection dead retires its session, and a long poll on it stops at once
+    /// rather than waiting out its own wait on the dead connection (review, thread 6216).
+    func testALongPollStopsWhenItsSessionIsRetired() async throws {
+        let wire = wire()                                                 // reads give up after half a second
+        let started = Date()
+        async let poll: (Data, URLResponse) = wire.data(for: URLRequest(url: URL(string: "https://wire.test/events")!), wait: 5)
+        try await Task.sleep(for: .milliseconds(100))
+        _ = try await wire.data(for: URLRequest(url: URL(string: "https://wire.test/read")!))   // silent, then asked again
+        do {
+            _ = try await poll
+            XCTFail("the poll on the dead connection was stopped")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .cancelled)
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2.5, "stopped with the session, not after its 5 s")
+    }
+
     /// Long polls share the app's Wire (and so its connection, which they keep busy) with a wait of
     /// their own: a read's half second of silence doesn't cut them off or retire the session.
     func testALongPollOnTheSharedWireWaitsItsOwnTime() async throws {
