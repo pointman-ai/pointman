@@ -105,7 +105,8 @@ mkdir -p "$HOME/.local/bin" "$(dirname "$UNIT_FILE")"
 if [ "$BUILD" = yes ]; then
     cargo build --release --manifest-path "$HERE/Cargo.toml"
     # a new file, then a rename: a running node keeps its old binary until it restarts
-    cp "$HERE/target/release/pointman" "$BIN.new" && mv -f "$BIN.new" "$BIN"
+    # from where cargo built it: with CARGO_TARGET_DIR set, node/target holds an older build
+    cp "${CARGO_TARGET_DIR:-$HERE/target}/release/pointman" "$BIN.new" && mv -f "$BIN.new" "$BIN"
 elif [ ! -x "$BIN" ]; then
     echo "no $BIN: run \`pointman upgrade\` (core's build), or this with --build" >&2
     exit 1
