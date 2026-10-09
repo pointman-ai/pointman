@@ -79,6 +79,10 @@ pub struct Places {
     /// launchd's (a Mac), else systemd's
     pub mac: bool,
     pub uid: u32,
+    /// This process's /proc/self/cgroup (Linux): which systemd unit it runs in
+    pub cgroup: String,
+    /// `$POINTMAN_SWITCHING`: already re-run outside the Python node's unit ([`outside_python_node`])
+    pub switching: bool,
 }
 
 impl Places {
@@ -91,6 +95,8 @@ impl Places {
             mac: cfg!(target_os = "macos"),
             // SAFETY: getuid has no preconditions and can't fail
             uid: unsafe { libc::getuid() },
+            cgroup: std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default(),
+            switching: std::env::var_os("POINTMAN_SWITCHING").is_some(),
         }
     }
 }
@@ -727,6 +733,34 @@ fn retire_python_node(p: &Places, m: &mut dyn Machine, out: &mut dyn Write) -> R
     Ok(())
 }
 
+/// Run by an agent the Python node started (in its systemd unit's cgroup), stopping that node would stop
+/// this too, half way, and leave the machine with no node (shipwright, thread 868 [5575]). So the service
+/// step goes on in a unit of its own, `pointman-alone`, as install-linux.sh --alone does (cc0b177). True
+/// when it was handed over there.
+fn outside_python_node(p: &Places, m: &mut dyn Machine, bin: &Path, out: &mut dyn Write) -> Result<bool> {
+    let inside = p.cgroup.lines().any(|l| PYTHON_UNITS.iter().any(|u| l.ends_with(&format!("/{u}.service"))));
+    if p.mac || p.switching || !inside {
+        return Ok(false);
+    }
+    // the user manager's environment isn't this one: the PATH, and where this node's files are
+    let path = std::env::var("PATH").unwrap_or_default();
+    let set = |k: &str, v: &dyn std::fmt::Display| format!("--setenv={k}={v}");
+    let mut argv = strings(&[&"systemd-run", &"--user", &"--collect", &"--unit=pointman-alone"]);
+    argv.push(set("POINTMAN_SWITCHING", &1));
+    argv.push(set("PATH", &path));
+    argv.push(set("POINTMAN_AGENT_CONFIG", &p.agent_toml.display()));
+    argv.push(set("POINTMAN_WAKE_CONFIG", &p.wake_toml.display()));
+    argv.push(format!("--working-directory={}", p.home.display()));
+    argv.extend(strings(&[&bin, &"node", &"service", &"install"]));
+    checked(m, &argv)?;
+    writeln!(
+        out,
+        "this runs inside the Python node, which the switch stops: `pointman node service install` goes on in a \
+         unit of its own (journalctl --user -u pointman-alone -f)"
+    )?;
+    Ok(true)
+}
+
 /// agent.toml's `moved` (the Python node's extensions moved to the Rust one, MB-191) goes: alone, the
 /// Rust node runs every extension in it. The rest of the file stays as it was.
 fn unmove(p: &Places, out: &mut dyn Write) -> Result<()> {
@@ -750,6 +784,9 @@ pub fn service_install(p: &Places, m: &mut dyn Machine, out: &mut dyn Write) -> 
     let bin = node_bin(p);
     if !bin.is_file() {
         bail!("no {}: `pointman upgrade` puts the Rust node there, then run this again", bin.display());
+    }
+    if outside_python_node(p, m, &bin, out)? {
+        return Ok(());
     }
     let name = service_node_name(p, m);
     retire_python_node(p, m, out)?;
@@ -1893,6 +1930,8 @@ mod tests {
             allow_file: home.join(".config/message-board/node-allow.toml"),
             mac,
             uid: 501,
+            cgroup: String::new(),
+            switching: false,
         }
     }
 
@@ -2170,6 +2209,62 @@ mod tests {
         assert!(again(None, true, &mut m, &mut listed, &mut pin).unwrap());
         assert!(m.ran.is_empty() && node_here(&p.agent_toml).unwrap() == config::short_hostname().unwrap());
         assert!(!job.exists());
+    }
+
+    #[test]
+    fn inside_the_python_nodes_unit_the_service_step_goes_on_in_a_unit_of_its_own() {
+        let home = scratch("cgroup");
+        let mut p = places(&home, false);
+        std::fs::create_dir_all(p.agent_toml.parent().unwrap()).unwrap();
+        std::fs::write(&p.agent_toml, "server = \"https://c\"\n").unwrap();
+        let bin = home.join(".local/bin/pointman-node");
+        std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        std::fs::write(&bin, "").unwrap();
+        let units = home.join(".config/systemd/user");
+        std::fs::create_dir_all(&units).unwrap();
+        std::fs::write(units.join("pointman-node.service"), "x").unwrap();
+        // an agent the Python node started, running the switch
+        p.cgroup = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/pointman-node.service\n".into();
+        let mut m = Fake::default();
+        let mut out = Vec::new();
+        service("install", &p, &mut m, &mut out).unwrap();
+        let path = std::env::var("PATH").unwrap_or_default();
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            m.ran,
+            [s(&[
+                "systemd-run",
+                "--user",
+                "--collect",
+                "--unit=pointman-alone",
+                "--setenv=POINTMAN_SWITCHING=1",
+                &format!("--setenv=PATH={path}"),
+                &format!("--setenv=POINTMAN_AGENT_CONFIG={}", p.agent_toml.display()),
+                &format!("--setenv=POINTMAN_WAKE_CONFIG={}", p.wake_toml.display()),
+                &format!("--working-directory={}", home.display()),
+                bin.to_str().unwrap(),
+                "node",
+                "service",
+                "install",
+            ])]
+        );
+        assert!(text(out).contains("goes on in a unit of its own (journalctl --user -u pointman-alone -f)"));
+        // nothing stopped or written from inside it
+        assert!(units.join("pointman-node.service").exists() && !units.join("pointman-rust-node.service").exists());
+
+        // re-run there (or in the Rust node's own unit): the switch itself
+        let rust_unit = "0::/user.slice/pointman-rust-node.service\n".to_string();
+        for (cgroup, switching) in [(p.cgroup.clone(), true), (rust_unit, false)] {
+            std::fs::write(units.join("pointman-node.service"), "x").unwrap();
+            let p = Places { cgroup, switching, ..places(&home, false) };
+            let mut m = Fake::default();
+            service("install", &p, &mut m, &mut Vec::new()).unwrap();
+            assert_eq!(m.ran[0], s(&["systemctl", "--user", "disable", "--now", "pointman-node"]));
+            assert!(units.join("pointman-rust-node.service").exists());
+        }
+        // on a Mac there's no cgroup to be in
+        let p = Places { cgroup: "0::/x/pointman-node.service\n".into(), ..places(&home, true) };
+        assert!(!outside_python_node(&p, &mut Fake::default(), &bin, &mut Vec::new()).unwrap());
     }
 
     #[test]
