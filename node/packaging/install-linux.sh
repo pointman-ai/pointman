@@ -2,7 +2,12 @@
 # Run the Rust node as a systemd user service on Linux, beside the Python node (docs/dev/stream.md), as
 # install-macos.sh does on a Mac.
 #   node/packaging/install-linux.sh [--with-wakes] [--with-terminals] [--build] [--print] [kinds]   install or update, then (re)start it
+#   node/packaging/install-linux.sh --alone [--build]        the machine runs on this node alone (MB-283)
 #   node/packaging/install-linux.sh --uninstall              stop it and remove the unit (the binary stays)
+# --alone: wakes and terminals (below), plus this machine's extensions, spawning agents, extension
+# installs from the apps, health checks and the machine's reports (heartbeat, sessions, metrics). The
+# Python node's unit (pointman-node, or mb-agent before it) is stopped and disabled, its file kept as
+# <unit>.off. Undo: move it back, `systemctl --user enable --now` it, and run this again without --alone.
 # The binary is core's build for this machine, which `pointman upgrade` puts at ~/.local/bin/pointman-node
 # (static, so NixOS runs it as it is). --build builds this checkout with cargo instead (on NixOS:
 # nix-shell -p cargo rustc gcc --run "node/packaging/install-linux.sh --build …") and puts it there.
@@ -34,8 +39,10 @@ WAKES=no
 TERMINALS=no
 BUILD=no
 PRINT=no
+ALONE=no
 while [ $# -gt 0 ]; do
     case "$1" in
+        --alone) ALONE=yes; WAKES=yes; TERMINALS=yes; shift ;;
         --with-wakes) WAKES=yes; shift ;;
         --with-terminals) TERMINALS=yes; shift ;;
         --build) BUILD=yes; shift ;;
@@ -46,6 +53,11 @@ done
 KINDS=${1:-node_ping,secret_read,secret_save,secret_reseal}
 if [ "$WAKES" = yes ]; then KINDS="$KINDS,agent.wake,agent.prompt,agent.stop,agent.run"; fi
 if [ "$TERMINALS" = yes ]; then KINDS="$KINDS,terminal.open,session.answer,device.allow,device.remove,permission.add,permission.list"; fi
+FLAGS=""
+if [ "$ALONE" = yes ]; then
+    KINDS="$KINDS,spawn,despawn,rename_agent,health.check,health.fix,extension.install,extension.remove"
+    FLAGS=" --extensions --reports"
+fi
 NAME="$(hostname -s 2>/dev/null || uname -n)-rust"
 
 # systemd's own PATH is bare: this one has the node's commands, and NixOS's profiles before the usual places
@@ -56,7 +68,7 @@ Description=Pointman node (Rust): one stream to core, terminals from the apps, r
 After=network-online.target
 
 [Service]
-ExecStart=%h/.local/bin/pointman-node run --name $NAME --kinds $KINDS
+ExecStart=%h/.local/bin/pointman-node run --name $NAME --kinds $KINDS$FLAGS
 Environment=MB_NODE_LOG=info
 Environment=PATH=%h/.local/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin:/usr/local/bin:/usr/bin:/bin
 Restart=always
@@ -104,6 +116,26 @@ if [ "$TERMINALS" = yes ]; then
     "$BIN" allow --terminals session,shell --questions on
 fi
 
+if [ "$ALONE" = yes ]; then
+    # the Python node goes first, so the two never both report or run one extension (MB-283)
+    for old in pointman-node mb-agent; do
+        f="$HOME/.config/systemd/user/$old.service"
+        [ -f "$f" ] || continue
+        systemctl --user disable --now "$old" 2>/dev/null || true
+        mv -f "$f" "$f.off"
+        echo "stopped the Python node ($old); its unit is $f.off"
+    done
+    # `pointman` is the Rust build now (MB-328); core's verbs pass through to the package's `pointman-py`
+    if [ -x "$HOME/.local/bin/pointman-py" ]; then
+        ln -sf pointman-node "$HOME/.local/bin/pointman"
+        echo "pointman is the Rust build (pointman-node); core's verbs go to pointman-py"
+    else
+        echo "pointman stays the Python CLI until the package has pointman-py (\`pointman upgrade\`, MB-328)" >&2
+    fi
+    if grep -q '^moved *=' "$HOME/.config/message-board/agent.toml" 2>/dev/null; then
+        echo "agent.toml has a \`moved\` line: take it out, so this node runs every extension" >&2
+    fi
+fi
 unit > "$UNIT_FILE"
 systemctl --user daemon-reload
 systemctl --user enable "$UNIT"
