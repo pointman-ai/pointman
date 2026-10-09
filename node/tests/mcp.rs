@@ -553,7 +553,8 @@ async fn node_health_signs_a_person_in_to_a_server_the_node_serves() {
     assert_eq!(done["message"], "sign-ins are per person: pick one under spacesheep", "{done}");
 }
 
-/// A stand-in `claude` for a woken run: it keeps its MCP config and settings, and answers each line.
+/// A stand-in `claude` for a woken run: it keeps its MCP config and settings, answers its prompt and
+/// ends. Kept waiting for more, it and its run-keep outlived every run of the test (thread 868 [5838]).
 const CLAUDE: &str = r#"#!/bin/sh
 here="$(dirname "$0")"
 prev=
@@ -562,9 +563,8 @@ for a in "$@"; do
   [ "$prev" = "--settings" ] && printf '%s' "$a" > "$here/settings.json"
   prev=$a
 done
-while IFS= read -r line; do
-  echo '{"type":"result","is_error":false,"result":"ok","total_cost_usd":0}'
-done
+IFS= read -r line
+echo '{"type":"result","is_error":false,"result":"ok","total_cost_usd":0}'
 "#;
 
 #[tokio::test]
