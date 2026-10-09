@@ -1105,20 +1105,26 @@ pub struct Options {
 
 /// A run in the list of those being started, until its wake is done.
 struct Starting {
-    runs: Arc<Mutex<std::collections::HashSet<i64>>>,
+    runs: Arc<Mutex<HashMap<i64, usize>>>,
     run: i64,
 }
 
 impl Starting {
-    fn new(runs: &Arc<Mutex<std::collections::HashSet<i64>>>, run: i64) -> Self {
-        runs.lock().unwrap().insert(run);
+    fn new(runs: &Arc<Mutex<HashMap<i64, usize>>>, run: i64) -> Self {
+        *runs.lock().unwrap().entry(run).or_default() += 1; // core may send one wake twice
         Starting { runs: runs.clone(), run }
     }
 }
 
 impl Drop for Starting {
     fn drop(&mut self) {
-        self.runs.lock().unwrap().remove(&self.run);
+        let mut runs = self.runs.lock().unwrap();
+        if let Some(n) = runs.get_mut(&self.run) {
+            *n -= 1;
+            if *n == 0 {
+                runs.remove(&self.run);
+            }
+        }
     }
 }
 
@@ -1141,7 +1147,7 @@ pub struct Waker {
     moving: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     following: std::sync::atomic::AtomicBool,
     /// Runs being started: core sends their posts as prompts before the node has them going.
-    starting: Arc<Mutex<std::collections::HashSet<i64>>>,
+    starting: Arc<Mutex<HashMap<i64, usize>>>,
 }
 
 /// The MCP servers running in this node's extensions (extensions/mcp.rs: Spacesheep), by name, and the
@@ -1266,7 +1272,7 @@ impl Waker {
                 let going = |run: i64| {
                     cmd.kind == "agent.prompt"
                         && (self.runs.ended_lately(run)
-                            || self.starting.lock().unwrap().contains(&run)
+                            || self.starting.lock().unwrap().contains_key(&run)
                             || Self::handle_of(&cmd.params).is_ok_and(|h| self.runs.has(&h) == Some(run)))
                 };
                 if let Some(run) = run_id.filter(|r| cmd.kind != "agent.stop" && !going(*r)) {

@@ -212,8 +212,11 @@ const MAX_MOVES: u32 = 2;
 const HELD_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// ...and, taken as it ended, for the resume to start (the hooks' prepare takes up to 10 s).
 const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
-/// How long one line into a run's input may take to write.
+/// How long a post into a run's input waits for its first byte to go in (its keeper starting, or the pipe
+/// full)...
 const SAY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// ...and its turn's end, which mustn't be lost: a run whose input never closes never ends.
+const END_WAIT: std::time::Duration = std::time::Duration::from_secs(300);
 /// How long a run that ended here is remembered as having ended.
 const ENDED_KEPT: std::time::Duration = std::time::Duration::from_secs(120);
 /// How long a `claude -p` may say nothing at all before its keeper takes it as stuck at start. It prints its
@@ -409,6 +412,7 @@ struct Live {
     held: Arc<Mutex<Vec<Held>>>,
     /// Whether it can be resumed: the node that started it kept its command line.
     resumable: bool,
+    input: Input,
 }
 
 /// A post held for a run whose turn is over, and how its prompt hears whether the session was resumed with it.
@@ -445,6 +449,63 @@ fn end_group(pid: u32) {
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         unsafe { libc::killpg(pid, libc::SIGKILL) };
     });
+}
+
+/// A run's input pipe: one writer at a time (a post, or its turn's end), and which part of the run it's on,
+/// so the end of one part's turn never goes into the next's.
+#[derive(Clone, Default)]
+struct Input {
+    writing: Arc<Mutex<()>>,
+    part: Arc<std::sync::atomic::AtomicU64>,
+}
+
+/// How a line into a run's input went.
+#[derive(Debug, PartialEq)]
+enum Said {
+    In,
+    /// None of it went in: no keeper reading, the pipe full past its wait, or given up.
+    NotIn,
+    /// Part of it went in and then its keeper went: the line is lost with it.
+    Lost,
+}
+
+/// One line into a run's input pipe, written whole. Its keeper may not be reading yet (a part just started),
+/// or the pipe may be full: waits up to `wait` for the first byte to go in, then for the rest, as the
+/// keeper reads; refused only when none went in, so a line is never refused after going in. `still` says
+/// whether it's still wanted (the end of a part's turn isn't, once that part has ended).
+fn say_whole(fifo: &Path, line: &str, wait: std::time::Duration, still: impl Fn() -> bool) -> Said {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::io::AsRawFd;
+    let until = std::time::Instant::now() + wait;
+    let mut f = loop {
+        if !still() {
+            return Said::NotIn;
+        }
+        match std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(fifo) {
+            Ok(f) => break f,
+            Err(_) if std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(_) => return Said::NotIn,
+        }
+    };
+    let bytes = format!("{line}\n").into_bytes();
+    let mut done = 0;
+    while done < bytes.len() {
+        match f.write(&bytes[done..]) {
+            Ok(n) => done += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if done == 0 && (std::time::Instant::now() >= until || !still()) {
+                    return Said::NotIn;
+                }
+                let mut ready = libc::pollfd { fd: f.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
+                unsafe { libc::poll(&mut ready, 1, 100) };
+            }
+            Err(_) if done == 0 => return Said::NotIn,
+            Err(_) => return Said::Lost,
+        }
+    }
+    Said::In
 }
 
 /// What a run's `run-<id>.meta.json` keeps, so a node started later picks it up.
@@ -651,6 +712,7 @@ impl Runs {
         let open = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(stopped));
         let held: Arc<Mutex<Vec<Held>>> = Arc::default();
+        let input = Input::default();
         let run_id = meta.run_id;
         self.live.lock().unwrap().insert(
             run_id,
@@ -662,6 +724,7 @@ impl Runs {
                 stopped: stop.clone(),
                 held: held.clone(),
                 resumable: launch.as_ref().is_some_and(|l| resume_argv(&l.argv).is_some()),
+                input: input.clone(),
             },
         );
         let me = self.clone();
@@ -675,7 +738,8 @@ impl Runs {
             let mut fresh = false;
             let mut told: Option<(String, u64)> = None;
             let ending = loop {
-                let seen = me.part(run_id, &mut keeper, &open, &mut told).await;
+                let seen = me.part(run_id, &mut keeper, &open, &input, &mut told).await;
+                input.part.fetch_add(1, std::sync::atomic::Ordering::SeqCst); // its turn's end no longer goes in
                 let tail = std::fs::read_to_string(p("log")).unwrap_or_default();
                 let mut tail: Vec<&str> = tail.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect();
                 if !p("exit").exists() && seen.result.is_none() && tail.is_empty() {
@@ -703,7 +767,7 @@ impl Runs {
                 if status == "failed" && !stopped && !retried && p("stuck").exists() {
                     // it never started (its keeper stopped it): once more, from the top
                     retried = true;
-                    if let Some(next) = me.start_again(&mut meta, launch.as_ref(), false, moves + later > 0).await {
+                    if let Some(next) = me.start_again(&mut meta, launch.as_ref(), fresh, moves + later > 0).await {
                         keeper = Keeper::Child(next);
                         open.store(true, std::sync::atomic::Ordering::Relaxed);
                         continue;
@@ -735,10 +799,10 @@ impl Runs {
                     (posts, resume)
                 };
                 if !posts.is_empty() {
+                    let mut posts = posts;
                     let next = if resume {
                         later += 1;
-                        let text = posts.iter().map(|h| h.text.as_str()).collect::<Vec<_>>().join("\n\n");
-                        me.carry_on_with(&mut meta, launch.as_ref(), &text, later).await
+                        me.carry_on_with(&mut meta, launch.as_ref(), &mut posts, later).await
                     } else {
                         None
                     };
@@ -750,6 +814,9 @@ impl Runs {
                         keeper = Keeper::Child(next);
                         open.store(true, std::sync::atomic::Ordering::Relaxed);
                         continue;
+                    }
+                    if resume && stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        break ("cancelled", None, Some("stopped from the app".into()), total);
                     }
                 }
                 break (status, summary, error, total);
@@ -789,6 +856,7 @@ impl Runs {
         run_id: i64,
         keeper: &mut Keeper,
         open: &std::sync::atomic::AtomicBool,
+        input: &Input,
         told: &mut Option<(String, u64)>,
     ) -> Seen {
         let p = |ext: &str| file(&self.logs, run_id, ext);
@@ -816,7 +884,17 @@ impl Runs {
                     }
                 }
                 if seen.result.is_some() && open.swap(false, std::sync::atomic::Ordering::Relaxed) {
-                    say_now(&p("in"), END_INPUT); // its turn is over: closing its input ends the session
+                    // its turn is over: closing its input ends the session. After any post being written, and
+                    // whole, on the blocking pool: a full pipe waits for the keeper rather than losing it
+                    let (fifo, input) = (p("in"), input.clone());
+                    let part = input.part.load(std::sync::atomic::Ordering::SeqCst);
+                    tokio::task::spawn_blocking(move || {
+                        let _one = input.writing.lock().unwrap();
+                        let still = || input.part.load(std::sync::atomic::Ordering::SeqCst) == part;
+                        if say_whole(&fifo, END_INPUT, END_WAIT, still) != Said::In && still() {
+                            warn!("run {run_id}: couldn't close its input at its turn's end");
+                        }
+                    });
                 }
             }
             if !more.is_empty() {
@@ -1014,19 +1092,30 @@ impl Runs {
         Some((own * 1e6).round() / 1e6)
     }
 
-    /// The posts, into the run's input: its keeper may be opening the pipe still (a part just started).
-    async fn say_to(&self, run_id: i64, text: &str) -> Result<i64, String> {
+    /// The posts, into the run's input while its turn is open (checked as it's written, after any other
+    /// write, so they never follow its turn's end in), whole, on the blocking pool.
+    async fn say_to(
+        &self,
+        run_id: i64,
+        text: &str,
+        open: Arc<std::sync::atomic::AtomicBool>,
+        input: Input,
+    ) -> Result<i64, String> {
         let (fifo, line) = (file(&self.logs, run_id, "in"), user_line(text).trim_end().to_string());
-        for _ in 0..20 {
-            let (f, l) = (fifo.clone(), line.clone());
-            // written whole, on the blocking pool: a line longer than the pipe holds waits for the keeper
-            match tokio::time::timeout(SAY_WAIT, tokio::task::spawn_blocking(move || say(&f, &l))).await {
-                Ok(Ok(true)) => return Ok(run_id),
-                Ok(_) => tokio::time::sleep(std::time::Duration::from_millis(100)).await, // not open yet
-                Err(_) => break,
+        let said = tokio::task::spawn_blocking(move || {
+            let _one = input.writing.lock().unwrap();
+            if !open.load(std::sync::atomic::Ordering::SeqCst) {
+                return None;
             }
+            Some(say_whole(&fifo, &line, SAY_WAIT, || true))
+        })
+        .await
+        .map_err(|e| format!("giving run {run_id} the posts: {e}"))?;
+        match said {
+            Some(Said::In) => Ok(run_id),
+            None => Err(format!("run {run_id} has finished its turn")),
+            Some(_) => Err(format!("giving run {run_id} the posts: its input pipe is gone")),
         }
-        Err(format!("giving run {run_id} the posts: its input pipe is gone"))
     }
 
     /// A run whose turn ended with posts held for it: the same session resumed (`--resume`) with them, on the
@@ -1035,7 +1124,7 @@ impl Runs {
         &self,
         meta: &mut Meta,
         launch: Option<&Launch>,
-        posts: &str,
+        posts: &mut Vec<Held>,
         n: u32,
     ) -> Option<tokio::process::Child> {
         let launch = launch?;
@@ -1054,7 +1143,13 @@ impl Runs {
         let p = |ext: &str| file(&self.logs, run_id, ext);
         let _ = std::fs::rename(p("json"), self.logs.join(format!("run-{run_id}-posts-{n}.json")));
         let _ = std::fs::remove_file(p("exit"));
-        std::fs::write(p("prompt"), user_line(posts)).ok()?;
+        // their prompts that gave up while the hooks prepared it: core has those back
+        posts.retain(|h| !h.answer.is_closed());
+        if posts.is_empty() {
+            return None;
+        }
+        let text = posts.iter().map(|h| h.text.as_str()).collect::<Vec<_>>().join("\n\n");
+        std::fs::write(p("prompt"), user_line(&text)).ok()?;
         let child = match off_runtime(|| self.spawn_keeper(run_id, &argv, &launch.env, &got.env, &launch.folder)) {
             Ok(c) => c,
             Err(e) => {
@@ -1081,7 +1176,7 @@ impl Runs {
     /// has started; one that lives on, or can't be resumed, is refused them, so core gives them back and a
     /// session its own tasks keep going reads them in its inbox.
     pub async fn prompt(&self, handle: &str, text: &str) -> Result<i64, String> {
-        let (run_id, open, waiting) = {
+        let (run_id, open, waiting, flag, input) = {
             let live = self.live.lock().unwrap();
             let Some((id, l)) = live.iter().find(|(_, l)| l.handle == handle) else {
                 return Err(format!("@{handle} has no run going"));
@@ -1095,13 +1190,13 @@ impl Runs {
                 l.held.lock().unwrap().push(Held { n, text: text.to_string(), answer });
                 waiting = Some((n, heard, l.held.clone(), l.open.clone()));
             }
-            (*id, open, waiting)
+            (*id, open, waiting, l.open.clone(), l.input.clone())
         };
         let Some((n, mut heard, held, open_now)) = waiting else {
             if !open {
                 return Err(format!("@{handle}'s run {run_id} has finished its turn"));
             }
-            return self.say_to(run_id, text).await;
+            return self.say_to(run_id, text, flag, input).await;
         };
         let _gone = TakeBack { n, held: held.clone() };
         let refused = || Err(format!("@{handle}'s run {run_id} couldn't be resumed with the posts"));
@@ -1118,7 +1213,7 @@ impl Runs {
             // a part started since (these came while it was starting): straight into it
             if open_now.load(std::sync::atomic::Ordering::Relaxed) {
                 if let Some(text) = take_back(&held, n) {
-                    return self.say_to(run_id, &text).await;
+                    return self.say_to(run_id, &text, flag, input).await;
                 }
             }
             if tokio::time::Instant::now() >= until {
@@ -1161,37 +1256,56 @@ fn read_from(path: &Path, pos: u64) -> Vec<u8> {
     out
 }
 
-/// One line into a run's input pipe, without waiting: false when its keeper isn't there to read it.
-/// A short line into a run's input from the runtime's own threads: never waits (a full pipe refuses it).
-fn say_now(fifo: &Path, line: &str) -> bool {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let Ok(mut f) = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(fifo) else {
-        return false;
-    };
-    f.write_all(format!("{line}\n").as_bytes()).is_ok()
-}
-
-/// A line into a run's input, written whole: on the blocking pool only ([`Runs::say_to`]).
-fn say(fifo: &Path, line: &str) -> bool {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    use std::os::unix::io::AsRawFd;
-    // opened without waiting (no keeper reading: it fails), then written whole: a part written and the rest
-    // refused (O_NONBLOCK on a full pipe) would leave the keeper half a line
-    let Ok(mut f) = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(fifo) else {
-        return false;
-    };
-    unsafe {
-        let flags = libc::fcntl(f.as_raw_fd(), libc::F_GETFL);
-        libc::fcntl(f.as_raw_fd(), libc::F_SETFL, flags & !libc::O_NONBLOCK);
-    }
-    f.write_all(format!("{line}\n").as_bytes()).is_ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fifo(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("pointman-say-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("in");
+        let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        path
+    }
+
+    #[test]
+    fn a_line_longer_than_the_pipe_goes_in_whole_as_its_reader_reads() {
+        use std::io::Read;
+        let path = fifo("long");
+        let reader = {
+            let path = path.clone();
+            std::thread::spawn(move || {
+                let mut f = std::fs::File::open(&path).unwrap();
+                let (mut got, mut buf) = (Vec::new(), [0u8; 4096]);
+                while let Ok(n) = f.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    got.extend_from_slice(&buf[..n]);
+                    std::thread::sleep(std::time::Duration::from_millis(1)); // a slow reader
+                }
+                got
+            })
+        };
+        let line = "y".repeat(300_000);
+        assert_eq!(say_whole(&path, &line, std::time::Duration::from_secs(5), || true), Said::In);
+        let got = reader.join().unwrap();
+        assert_eq!(got.len(), 300_001);
+        assert!(got.ends_with(b"y\n"));
+    }
+
+    #[test]
+    fn a_line_with_no_reader_or_no_longer_wanted_doesnt_go_in() {
+        let path = fifo("none");
+        let started = std::time::Instant::now();
+        assert_eq!(say_whole(&path, "hello", std::time::Duration::from_millis(300), || true), Said::NotIn);
+        assert!(started.elapsed() >= std::time::Duration::from_millis(300), "it waited for a reader");
+        let started = std::time::Instant::now();
+        assert_eq!(say_whole(&path, "hello", std::time::Duration::from_secs(5), || false), Said::NotIn);
+        assert!(started.elapsed() < std::time::Duration::from_secs(1), "given up at once");
+    }
 
     #[test]
     fn a_limit_is_its_rejected_event_or_its_words() {
