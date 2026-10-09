@@ -46,7 +46,7 @@ struct PaneOpened: Decodable, Hashable {
     var openedBy: String?
     var snapshot: Snapshot?
 
-    struct Snapshot: Decodable, Hashable {
+    struct Snapshot: Codable, Hashable {
         var format: PaneFormat?
         var title: String?
         /// when it was last the node's own (ISO, as every /v1 time)
@@ -118,6 +118,8 @@ final class PaneSession: Identifiable {
     private var seqIn: UInt64?
     private var seqOut: UInt64 = 0
     private weak var link: PaneLink?
+    /// told each time the node's content arrives (the hub keeps it for next time: PaneMemory)
+    @ObservationIgnored var onContent: ((PaneSession) -> Void)?
 
     /// A page's file, as its node sent it (`pane {op: "file"}`, in parts of up to 1 MiB).
     struct File: Equatable {
@@ -230,6 +232,7 @@ final class PaneSession: Identifiable {
         asOf = Date()
         revision += 1
         if case .away = phase { phase = .live }
+        onContent?(self)
     }
 
     /// One part of a page's file: kept until the last, then handed to whoever asked.

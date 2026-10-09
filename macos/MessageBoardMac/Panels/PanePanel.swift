@@ -31,6 +31,8 @@ struct PanePanel: View {
                         Button("Open the Link") { NSWorkspace.shared.open(link) }
                     }
                 }
+            } else if let r = panel.content?.pane?.request(), let seen = model.paneHub?.preview(r) {
+                PaneView(pane: seen)                    // as it showed last here, inputs off, while core answers
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }

@@ -36,6 +36,8 @@ struct ExtensionPane: View {
                 Self.line("The \(request.ext) extension can't show this.")
             } else if failed || hub == nil || pane?.unopened == true {
                 Self.line("No node runs the \(request.ext) extension.")
+            } else if let seen = hub?.preview(request) {
+                PaneView(pane: seen)                    // as it showed last here, inputs off, while core answers
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }

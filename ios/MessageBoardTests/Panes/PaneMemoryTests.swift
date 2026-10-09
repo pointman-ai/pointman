@@ -1,0 +1,85 @@
+import XCTest
+#if os(macOS)
+@testable import Message_Board
+#else
+@testable import MessageBoard
+#endif
+
+/// A pane draws at once from what its view showed last on this device, while core answers the open
+/// (optimisation sprint, thread 6216: the rota pane showed a spinner ~2 s after each launch).
+@MainActor
+final class PaneMemoryTests: XCTestCase {
+    final class Socket: TermSocket {
+        private var waiting: CheckedContinuation<[String: Any], Error>?
+        private var queued: [[String: Any]] = []
+        func send(_ frame: [String: Any]) {}
+        func close() { waiting?.resume(throwing: CancellationError()); waiting = nil }
+        func push(_ frame: [String: Any]) {
+            if let w = waiting { waiting = nil; w.resume(returning: frame) } else { queued.append(frame) }
+        }
+        func receive() async throws -> [String: Any] {
+            if !queued.isEmpty { return queued.removeFirst() }
+            return try await withCheckedThrowingContinuation { waiting = $0 }
+        }
+    }
+
+    static let accounts = PaneRequest(ext: "rota", open: "accounts", target: .object([:]), machine: "mac-m4")
+    static let rows: [[String: Any]] = [["type": "text", "text": "acct 1: 42% of the week"]]
+
+    override func setUp() { PaneMemory.saveAfter = .milliseconds(10) }
+    override func tearDown() { PaneMemory.saveAfter = .seconds(3) }
+
+    private func file() -> URL {
+        FileManager.default.temporaryDirectory.appending(path: "pane-memory-\(UUID().uuidString)/panes.json")
+    }
+
+    func testAViewShowsWhatItShowedLastWhileItOpens() async throws {
+        let socket = Socket()
+        let memory = PaneMemory(file: nil)
+        let hub = PaneHub(connect: { socket }, open: { r in
+            PaneOpened(id: "pane_1", extension: r.ext, machine: r.machine, state: "opening", format: .blocks)
+        }, memory: memory)
+        XCTAssertNil(hub.preview(Self.accounts), "nothing shown here before")
+        let slot = try await hub.open(Self.accounts)
+        socket.push(["t": "pane", "id": "pane_1", "seq": 1, "op": "set", "blocks": Self.rows])
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertNotNil(hub.session(slot)?.content)
+
+        let seen = try XCTUnwrap(hub.preview(Self.accounts))
+        XCTAssertEqual(seen.content, hub.session(slot)?.content, "the node's content, as it last came")
+        XCTAssertEqual(seen.format, .blocks)
+        XCTAssertFalse(seen.phase.takesInput, "inputs wait for the node's own pane")
+        XCTAssertTrue(hub.preview(Self.accounts) === seen, "one preview per view, not one per draw")
+    }
+
+    func testAViewIsTheSameWhateverThePersonLooksAt() {
+        var looking = Self.accounts
+        looking.context = PaneContext(thread: "thr_6216")
+        XCTAssertEqual(PaneMemory.key(looking), PaneMemory.key(Self.accounts))
+        var elsewhere = Self.accounts
+        elsewhere.machine = "nixos"
+        XCTAssertNotEqual(PaneMemory.key(elsewhere), PaneMemory.key(Self.accounts), "another machine's accounts")
+    }
+
+    func testItsKeptBetweenLaunches() async throws {
+        let url = file()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let opened = PaneOpened(id: "pane_7", extension: "rota", open: "accounts", machine: "mac-m4", state: "open", format: .blocks,
+                                title: "Accounts", snapshot: .init(format: .blocks, blocks: PaneJSON.value(Self.rows)))
+        let first = PaneMemory(file: url)                            // this launch's, as the hub holds it
+        first.keep(PaneSession(opened, request: Self.accounts, link: nil))
+        try await Task.sleep(for: .milliseconds(300))
+        withExtendedLifetime(first) {}
+        let next = try XCTUnwrap(PaneMemory(file: url).preview(Self.accounts), "read back at the next launch")
+        XCTAssertEqual(next.title, "Accounts")
+        XCTAssertEqual(next.content, PaneJSON.value(Self.rows))
+    }
+
+    func testPagesArentKept() {
+        let memory = PaneMemory(file: nil)
+        let page = PaneRequest(ext: "spacesheep", open: "page", target: .object([:]))
+        let opened = PaneOpened(id: "pane_9", extension: "spacesheep", state: "open", format: .page)
+        memory.keep(PaneSession(opened, request: page, link: nil))
+        XCTAssertNil(memory.preview(page), "a page's files are its node's alone")
+    }
+}

@@ -79,13 +79,19 @@ final class PaneHub: PaneLink {
     /// the stream is new and core hasn't heard which panes this app holds (heldReport)
     @ObservationIgnored private var heldDue = false
     @ObservationIgnored static let log = Logger(subsystem: "ai.aurelio.messageboard", category: "panes")
+    /// what each view showed last, drawn while its open is out (PaneMemory)
+    @ObservationIgnored let memory: PaneMemory
 
     init(connect: @escaping () async throws -> TermSocket, open: @escaping (PaneRequest) async throws -> PaneOpened,
-         close: @escaping (String) async throws -> Void = { _ in }) {
+         close: @escaping (String) async throws -> Void = { _ in }, memory: PaneMemory? = nil) {
         self.connect = connect
         self.opener = open
         self.closer = close
+        self.memory = memory ?? PaneMemory(file: nil)
     }
+
+    /// The view as it showed last on this device, inputs off: for its slot until its pane is placed.
+    func preview(_ r: PaneRequest) -> PaneSession? { memory.preview(r) }
 
     func session(_ slot: UUID) -> PaneSession? { panes[slot] }
 
@@ -203,6 +209,8 @@ final class PaneHub: PaneLink {
     private func place(_ pane: PaneSession, in slot: UUID, why: String) {
         let old = panes[slot]
         panes[slot] = pane
+        memory.keep(pane)
+        pane.onContent = { [weak memory] in memory?.keep($0) }
         if let old, old !== pane {
             for (s, p) in panes where p === old && pane.request == old.request { panes[s] = pane }
             if !held(old) { retire(old, why: "replaced") }
@@ -424,7 +432,8 @@ extension AppModel {
         let app = "Mac"
         #endif
         let hub = PaneHub(connect: { try await StreamSocket.connect(api, app: app) },
-                          open: { try await api.openPane($0) }, close: { try await api.closePane($0) })
+                          open: { try await api.openPane($0) }, close: { try await api.closePane($0) },
+                          memory: PaneMemory(file: disk?.folder.appending(path: "panes.json")))
         paneHubFor = (api.token, hub)
         return hub
     }

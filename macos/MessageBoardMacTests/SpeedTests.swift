@@ -88,6 +88,24 @@ final class RealThreadDrawTests: XCTestCase {
     }
 }
 
+/// Draws a real thread's posts over and over for `MB_DRAW_LOOP` seconds, for a profiler to watch
+/// (`sample <pid>`): which parts of a post's row cost the most. Off unless asked for.
+@MainActor
+final class RowCostLoopTests: XCTestCase {
+    func testDrawLoop() throws {
+        guard let seconds = ProcessInfo.processInfo.environment["MB_DRAW_LOOP"].flatMap(Double.init) else { throw XCTSkip("set MB_DRAW_LOOP") }
+        let path = ProcessInfo.processInfo.environment["MB_THREAD_JSON"] ?? "/tmp/loupe-1018.json"
+        guard let data = FileManager.default.contents(atPath: path) else { throw XCTSkip("no \(path)") }
+        let posts = Array(try JSONDecoder().decode(ThreadDetail.self, from: data).posts.suffix(50))
+        let model = AppModel()
+        let end = Date().addingTimeInterval(seconds)
+        var times: [Double] = []
+        while Date() < end { times.append(PostFixtures.timeToDraw(posts, lazy: false, model: model)) }
+        times.sort()
+        print(String(format: "ROWLOOP %d draws of 50 posts: median %.0f ms", times.count, times[times.count / 2]))
+    }
+}
+
 /// What a post's text costs before it's laid out: its links found and its markdown read
 /// (MessageText.attributed), for every post of a real thread. Local only, as above.
 @MainActor
