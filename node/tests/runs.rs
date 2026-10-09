@@ -834,7 +834,9 @@ async fn a_wake_for_an_agent_whose_run_is_going_goes_into_it_or_waits_for_its_en
     let said: Vec<Value> = input.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     assert_eq!(said[1]["message"]["content"], "You are @scene. Also the sky.");
 
-    // a run that's finished its turn and lingers: the next wake waits for its end, then starts
+    // a run that's finished its turn and lingers: posts for it now are held, and once it ends its session is
+    // resumed with them, as another part of the same run (thread 6216 [6324]: refused, they waited for the
+    // agent's next wake)
     let dir = Scratch::new("wakeafter");
     let (mut core, node, ctl, folder) = run_node(&dir, LINGERS).await;
     ctl.send(Ctl::Send(json!({"t": "command", "id": 81, "kind": "agent.wake",
@@ -845,24 +847,68 @@ async fn a_wake_for_an_agent_whose_run_is_going_goes_into_it_or_waits_for_its_en
         .unwrap_or_else(|| panic!("run 7 isn't working:\n{}", node.log_text()));
     tokio::time::sleep(Duration::from_millis(500)).await; // its turn's over; it lingers
 
-    // a prompt now is refused, and run 7 isn't failed for it: it ends as it does (thread 6216 [6324])
     ctl.send(Ctl::Send(json!({"t": "command", "id": 80, "kind": "agent.prompt",
                               "params": {"handle": "scene", "run_id": 7, "text": "Also this."}})))
         .unwrap();
     let report = core.call(10.0, |f| f["path"] == "/v1/node/requests/80").await.expect("the prompt's report");
-    assert_eq!(report["body"]["status"], "failed", "{report}");
+    assert_eq!(report["body"]["status"], "done", "held for run 7: {report}");
     ctl.send(Ctl::Send(json!({"t": "command", "id": 82, "kind": "agent.wake",
                               "params": wake_of(8, &folder, "You are @scene. Second.")})))
         .unwrap();
     let report = core.call(15.0, |f| f["path"] == "/v1/node/requests/82").await.expect("the second wake's report");
     assert_eq!(report["body"]["status"], "done", "{report}\n{}", node.log_text());
-    assert!(report["body"]["result"]["into_run"].is_null(), "a run of its own: {report}");
+    assert_eq!(report["body"]["result"]["into_run"], 7, "{report}");
     let eight = core.seen(0, 15.0, |f| f["path"] == "/v1/node/runs/8" && body_of(f)["status"].is_string()).await;
     assert_eq!(eight.expect("run 8's end")["body"]["status"], "done");
-    let seven = core.seen(0, 5.0, |f| f["path"] == "/v1/node/runs/7" && body_of(f)["status"].is_string()).await;
-    assert_eq!(seven.expect("run 7's end")["body"]["status"], "done", "its own end, not the prompt's refusal");
+    let seven = core.seen(0, 20.0, |f| f["path"] == "/v1/node/runs/7" && body_of(f)["status"].is_string()).await;
+    let seven = seven.unwrap_or_else(|| panic!("run 7 never ended:\n{}", node.log_text()));
+    assert_eq!(seven["body"]["status"], "done", "its own end, once it had the posts: {seven}");
+    // its first turn, then one for each in its session resumed: the prompt's answer waited for it to go in,
+    // and the wake came after that part's turn too
     let input = std::fs::read_to_string(dir.path("bin/input")).unwrap();
-    assert!(input.contains("Second."), "{input}");
+    let said: Vec<Value> = input.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let said: Vec<&str> = said.iter().map(|l| l["message"]["content"].as_str().unwrap()).collect();
+    assert_eq!(said, ["You are @scene. First.", "Also this.", "You are @scene. Second."], "{input}");
+    assert!(node.log_text().contains("run 7: resumed with the posts that came after its turn"), "{}", node.log_text());
+}
+
+/// Answers its first line, then lives on after its turn, as a session its own tasks keep going does.
+const LIVES_ON: &str = r#"#!/bin/sh
+here="$(dirname "$0")"
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$here/input"
+  echo '{"type":"result","is_error":false,"result":"Done.","total_cost_usd":0.01}'
+done
+sleep 30
+"#;
+
+/// Posts for a run that's finished its turn and lives on wait 10 s for it to end, then are refused, so core
+/// gives them back and the session reads them in its inbox; the run isn't failed for it.
+#[tokio::test]
+async fn posts_for_a_run_that_lives_on_after_its_turn_are_given_back() {
+    let dir = Scratch::new("liveson");
+    let (mut core, node, ctl, folder) = run_node(&dir, LIVES_ON).await;
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 91, "kind": "agent.wake",
+                              "params": wake_of(9, &folder, "You are @scene. First.")})))
+        .unwrap();
+    let report = core.call(10.0, |f| f["path"] == "/v1/node/requests/91").await.expect("the wake's report");
+    assert_eq!(report["body"]["status"], "done", "{report}");
+    tokio::time::sleep(Duration::from_secs(1)).await; // its turn's over; it lives on
+
+    let asked = std::time::Instant::now();
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 92, "kind": "agent.prompt",
+                              "params": {"handle": "scene", "run_id": 9, "text": "Also this."}})))
+        .unwrap();
+    let report = core.call(20.0, |f| f["path"] == "/v1/node/requests/92").await.expect("the prompt's report");
+    assert_eq!(report["body"]["status"], "failed", "given back: {report}");
+    assert!(asked.elapsed() >= Duration::from_secs(9), "it waited for the run's end first: {:?}", asked.elapsed());
+    let nine = core.seen(0, 0.5, |f| f["path"] == "/v1/node/runs/9" && body_of(f)["status"].is_string()).await;
+    assert!(nine.is_none(), "run 9 goes on, not failed for it: {nine:?}\n{}", node.log_text());
+    let input = std::fs::read_to_string(dir.path("bin/input")).unwrap();
+    assert!(!input.contains("Also this."), "{input}");
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 93, "kind": "agent.stop", "params": {"handle": "scene"}})))
+        .unwrap();
+    core.call(10.0, |f| f["path"] == "/v1/node/runs/9" && body_of(f)["status"].is_string()).await.expect("its end");
 }
 
 /// A stand-in extension preparing runs slowly (1.5 s each, as rota and github can while they fetch their

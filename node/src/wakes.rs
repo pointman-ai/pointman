@@ -1256,10 +1256,11 @@ impl Waker {
     async fn wake(&self, params: &Value) -> Result<(String, Value), String> {
         let wake = parse_wake(params)?;
         // one run at a time per agent: a second would take the same session. A wake for an agent whose run
-        // is still going (core sends one when it takes that run for over) is that run's: while its turn is
-        // open the posts go into it, and the wake's own run is done; one that's finished its turn is waited
-        // for as it ends, then the wake starts. Refused, the posts went nowhere (thread 6216 [6333]:
-        // @patchbay's run 1964 refused every wake for two hours)
+        // is still going (core sends one when it takes that run for over) is that run's: the posts go into
+        // it (held for it, once its turn is over, and its session resumed with them as it ends), and the
+        // wake's own run is done; one that can't take them (a run an earlier node started) is waited for as
+        // it ends, then the wake starts. Refused, the posts went nowhere (thread 6216 [6333]: @patchbay's run
+        // 1964 refused every wake for two hours)
         if let Some(run) = self.runs.has(&wake.handle) {
             if let Ok(into) = self.runs.prompt(&wake.handle, &wake.prompt).await {
                 info!("agent.wake: @{}: into run {into}, which was going", wake.handle);
