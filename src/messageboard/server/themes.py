@@ -21,8 +21,9 @@ ID = re.compile(r"[a-z][a-z0-9-]{1,31}")
 COLOR = re.compile(r"#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?")
 UNLOCK = re.compile(r"(days_in_a_row|days_on_board|decisions_answered):[0-9]+")
 MAX_BYTES = 64 * 1024       # one file
-MAX_THEMES = 50             # a person's: all of them, escaped as JSON (at most twice their size), stay well
-                            # under the stream's 8 MiB answer to a node (stream.MAX_REPLY)
+MAX_THEMES = 50             # a person's
+MAX_TOTAL = 2 << 20         # all of a person's: escaped as JSON with \u escapes (at most 3 × UTF-8's size), their
+                            # list stays under the stream's 8 MiB answer to a node (stream.MAX_REPLY)
 
 
 def folder() -> Path | None:
@@ -350,6 +351,11 @@ def save(conn, member_id: int, version: int, theme_id: str, text: str | None, by
             if was is None and conn.execute("SELECT count(*) FROM person_theme_files WHERE member_id = ?",
                                             (member_id,)).fetchone()[0] >= MAX_THEMES:
                 raise Refused(400, f"you have {MAX_THEMES} themes, the most there can be: delete one first")
+            others = conn.execute("""SELECT COALESCE(sum(octet_length(toml)), 0) FROM person_theme_files
+                                     WHERE member_id = ? AND id <> ?""", (member_id, theme_id)).fetchone()[0]
+            if others + len(text.encode()) > MAX_TOTAL:
+                raise Refused(400, f"your themes would come to {(others + len(text.encode())) // 1024} KB, over the "
+                                   f"{MAX_TOTAL >> 20} MB there can be: make room first")
             conn.execute("""INSERT INTO person_theme_files (member_id, id, toml, updated_at) VALUES (?, ?, ?, ?)
                             ON CONFLICT (member_id, id) DO UPDATE SET toml = excluded.toml,
                             updated_at = excluded.updated_at""", (member_id, theme_id, text, t))
@@ -362,13 +368,3 @@ def save(conn, member_id: int, version: int, theme_id: str, text: str | None, by
         audit.record(conn, by, "themes.set", f"member:{member_id}",
                      {"theme": theme_id, "deleted": text is None})
     return get(conn, member_id)
-
-
-def nodes_of(conn, member_id: int, nodes: set[tuple[str, str]]) -> set[tuple[str, str]]:
-    """Of these (machine, token name) pairs (the nodes on the stream now), the ones that keep this person's
-    themes, as `/v1/node/themes` answers them (v1/config.owner): the token that sent its machine's key, whose
-    person is this one (the approver, else the workspace's owner, person_config.owner_of)."""
-    from .person_config import owner_of
-
-    sent = {r[0]: r[1] for r in conn.execute("SELECT machine, token_name FROM machine_keys")}
-    return {(m, t) for m, t in nodes if sent.get(m) == t and owner_of(conn, m) == member_id}

@@ -9,7 +9,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Request
 
-from .. import themes
+from .. import person_config, themes
 from .common import ApiError, conn, iso, person
 from .config import owner
 from .health import node
@@ -39,7 +39,7 @@ async def save(request: Request, c, member_id: int, theme_id: str, version: int,
                        more={"problems": [p.out() for p in e.problems]} if e.problems else None) from None
     if got["version"] != version:       # the same file again changes nothing
         nodes = [n for n in list(request.app.state.ctx.streams.nodes.values()) if n.send is not None]
-        theirs = await asyncio.to_thread(themes.nodes_of, c, member_id,
+        theirs = await asyncio.to_thread(person_config.nodes_of, c, member_id,
                                          {(n.machine, n.token_name) for n in nodes if n.machine})
         frame = {"t": "themes", "version": got["version"]}
         for n in nodes:

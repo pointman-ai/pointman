@@ -87,10 +87,12 @@ def machines(conn, secret) -> list[str]:
 
 def key_status(row) -> str:
     """approved: secrets are sealed to its key. pending: never approved. changed: it sent a new
-    key, which isn't used until approved (the approved one still is)."""
+    key, or its key with another node token than the one approved, which isn't used until approved
+    (the approved one still is)."""
     if row["approved_key"] is None:
         return "pending"
-    return "approved" if row["approved_key"] == row["public_key"] else "changed"
+    other = row["approved_token_name"] is not None and row["approved_token_name"] != row["token_name"]
+    return "approved" if row["approved_key"] == row["public_key"] and not other else "changed"
 
 
 def key_out(row) -> dict:
@@ -110,7 +112,7 @@ def set_machine_key(conn, machine: str, public_key: str, token_name: str,
     person's approval (a new machine, or a new key for one)."""
     fingerprint(public_key)                          # a real key, or this raises
     row = conn.execute("SELECT * FROM machine_keys WHERE machine = ?", (machine,)).fetchone()
-    newly = row is None or row["public_key"] != public_key
+    newly = row is None or row["public_key"] != public_key or row["token_name"] != token_name
     formats = ",".join(f for f in FORMATS if f in (opens or []))
     conn.execute("""INSERT INTO machine_keys (machine, public_key, token_name, updated_at, opens) VALUES (?, ?, ?, ?, ?)
                     ON CONFLICT (machine) DO UPDATE SET public_key = excluded.public_key,
@@ -135,8 +137,8 @@ def approve(conn, machine: str, by: str, fingerprint_seen: str | None = None) ->
     if fingerprint_seen and _plain(fingerprint_seen) != _plain(fingerprint(row["public_key"])):
         raise board.BoardError(f"{machine}'s key is {fingerprint(row['public_key'])}, not {fingerprint_seen}: "
                                "don't approve it")
-    conn.execute("UPDATE machine_keys SET approved_key = public_key, approved_at = ?, approved_by = ? "
-                 "WHERE machine = ?", (db.now(), by, machine))
+    conn.execute("UPDATE machine_keys SET approved_key = public_key, approved_token_name = token_name, "
+                 "approved_at = ?, approved_by = ? WHERE machine = ?", (db.now(), by, machine))
     return key_out(conn.execute("SELECT * FROM machine_keys WHERE machine = ?", (machine,)).fetchone())
 
 
@@ -149,7 +151,8 @@ def reject(conn, machine: str) -> None:
     if row["approved_key"] is None:
         conn.execute("DELETE FROM machine_keys WHERE machine = ?", (machine,))
     else:
-        conn.execute("UPDATE machine_keys SET public_key = approved_key WHERE machine = ?", (machine,))
+        conn.execute("""UPDATE machine_keys SET public_key = approved_key,
+                        token_name = COALESCE(approved_token_name, token_name) WHERE machine = ?""", (machine,))
 
 
 def _plain(fp: str) -> str:

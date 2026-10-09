@@ -43,10 +43,11 @@ async def save(request: Request, c, member_id: int, body: ConfigIn, by: int) -> 
             current = config_out(await asyncio.to_thread(person_config.get, c, member_id)).model_dump()
             raise ApiError(409, "conflict", e.message, more={"current": current}) from None
         raise ApiError(400, "invalid_request", e.message) from None
-    machines = set(await asyncio.to_thread(person_config.machines_of, c, member_id))
+    nodes = [n for n in list(request.app.state.ctx.streams.nodes.values()) if n.send is not None and n.machine]
+    theirs = await asyncio.to_thread(person_config.nodes_of, c, member_id, {(n.machine, n.token_name) for n in nodes})
     frame = {"t": "config", "version": cfg["version"]}
-    for n in list(request.app.state.ctx.streams.nodes.values()):
-        if n.machine in machines and n.send is not None:
+    for n in nodes:
+        if (n.machine, n.token_name) in theirs:
             try:
                 await n.send(frame)
             except Exception:  # noqa: BLE001 - a node that's gone reads them when it's back
@@ -64,14 +65,13 @@ async def put_config(body: ConfigIn, request: Request, p=Depends(person), c: sql
 
 def owner(c, p) -> int:
     """Whose settings and themes this node keeps: its machine's person (person_config.owner_of), and only for
-    the node token that sent that machine's key. A token binds to whichever machine name it says first, so
-    another one saying the same name speaks for nobody (MB-382's review, thread 5827 [6370])."""
+    the node token whose key for that machine a person approved (person_config.speaker)."""
     machine = node_binding.machine_of(c, p.token_id)
-    key = c.execute("SELECT token_name FROM machine_keys WHERE machine = ?", (machine,)).fetchone() if machine else None
-    if key is not None and key["token_name"] != p.name:
-        raise ApiError(403, "forbidden", f"{machine}'s key came with another node's token, so only that node "
-                                         "keeps its person's settings")
-    who = person_config.owner_of(c, machine) if key is not None else None
+    speaker = person_config.speaker(c, machine)
+    if speaker is not None and speaker != p.name:
+        raise ApiError(403, "forbidden", f"{machine}'s approved key came with another node's token, so only that "
+                                         "node keeps its person's settings")
+    who = person_config.owner_of(c, machine) if speaker is not None else None
     if who is None:
         raise ApiError(404, "not_found", "nobody has approved this machine's key yet, so it keeps no one's settings")
     return who

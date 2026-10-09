@@ -133,8 +133,9 @@ def bind(conn, token_name: str, machine: str, approved_by: str | None):
     token_id = conn.execute("SELECT id FROM tokens WHERE name = ?", (token_name,)).fetchone()[0]
     conn.execute("INSERT INTO node_machines (token_id, machine, bound_at) VALUES (?, ?, ?)",
                  (token_id, machine, time.time()))
-    conn.execute("""INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key, approved_by)
-                    VALUES (?, 'k', ?, ?, 'k', ?)""", (machine, token_name, time.time(), approved_by))
+    conn.execute("""INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key, approved_by,
+                                              approved_token_name)
+                    VALUES (?, 'k', ?, ?, 'k', ?, ?)""", (machine, token_name, time.time(), approved_by, token_name))
 
 
 def test_a_node_keeps_the_themes_of_who_approved_its_machine(env, builtins):  # noqa: F811
@@ -184,9 +185,13 @@ def test_a_change_is_a_frame_to_the_nodes_of_their_machines_only(env, builtins):
         assert c.put("/v1/me/themes/mine", headers=james, json={"version": 0, "toml": MINE}).status_code == 200
         assert c.put("/v1/me/themes/mine", headers=james, json={"version": 1, "toml": MINE}).status_code == 200
         assert c.request("DELETE", "/v1/me/themes/mine", headers=james, json={"version": 1}).status_code == 200
+        # app.toml's frame goes the same way ([6400]: it went by approved_by alone)
+        r = c.put("/v1/me/config", headers=james, json={"version": 0, "values": {"app.panes.agents": False}})
+        assert r.status_code == 200, r.text
     finally:
         streams.nodes.clear()
-    assert frames == {"mac": [{"t": "themes", "version": 1}, {"t": "themes", "version": 2}], "box": [], "intruder": []}
+    assert frames == {"mac": [{"t": "themes", "version": 1}, {"t": "themes", "version": 2}, {"t": "config", "version": 1}],
+                      "box": [], "intruder": []}
 
 
 def test_only_the_token_that_sent_a_machines_key_speaks_for_its_person(env, builtins):  # noqa: F811
@@ -247,27 +252,48 @@ def test_deep_nesting_and_lone_surrogates_are_400s(env, builtins):  # noqa: F811
 
 
 def test_a_persons_themes_fit_in_one_answer_to_a_node(env, builtins):  # noqa: F811
-    """MB-382's review: 100 × 64 KB could pass the stream's 8 MiB answer once escaped. 50 at most, each at most
-    64 KB (and ThemeIn says so), so even all quotes, escaped to twice their size, fit."""
+    """MB-382's review ([6370], [6400]): a person's whole list goes to a node in one stream frame, which core
+    writes with \\u escapes (stream.py's json.dumps): up to 3 × the UTF-8. 50 themes at most, each at most
+    64 KB (ThemeIn says so too), and 2 MiB in all, so the worst case, all 2-byte characters, still fits."""
     from messageboard.server import stream as core_stream
 
     c, james = env["client"], env["james"]
     conn = db.connect(env["data"] / "board.db")
     me = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
-    for n in range(themes.MAX_THEMES):
+    n = 0
+    while True:
         theme_id = f"t{n:02d}"
         text = MINE.replace('id = "mine"', f'id = "{theme_id}"')
-        text += "# " + '"' * (themes.MAX_BYTES - len(text.encode()) - 3) + "\n"
+        text += "# " + "é" * ((themes.MAX_BYTES - len(text.encode()) - 3) // 2) + "\n"
         assert len(text.encode()) <= themes.MAX_BYTES
-        themes.save(conn, me, n, theme_id, text, me)
-    r = c.put("/v1/me/themes/one-more", headers=james,
-              json={"version": themes.MAX_THEMES, "toml": MINE.replace('"mine"', '"one-more"')})
-    assert r.status_code == 400 and f"you have {themes.MAX_THEMES} themes" in r.json()["error"]["message"]
-    body = c.get("/v1/me/themes", headers=james).content
-    assert len(body) < core_stream.MAX_REPLY * 0.85, len(body)
+        try:
+            themes.save(conn, me, n, theme_id, text, me)
+        except themes.Refused as e:
+            assert e.status == 400 and "over the 2 MB there can be" in e.message, e.message
+            break
+        n += 1
+    assert n * themes.MAX_BYTES <= themes.MAX_TOTAL < (n + 1) * themes.MAX_BYTES
+    r = c.get("/v1/me/themes", headers=james)
+    frame = json.dumps({"t": "reply", "id": 1, "status": 200, "body": r.json()}, separators=(",", ":"))
+    assert len(r.content) < core_stream.MAX_REPLY and len(frame) < core_stream.MAX_REPLY, (len(r.content), len(frame))
+    assert len(frame) > 2.5 * len(r.content)        # the escapes, as the stream writes them
+    # a theme changed to the same size fits; one bigger, over the total, doesn't
+    same = c.put("/v1/me/themes/t00", headers=james, json={"version": n, "toml": text.replace('id = "t%02d"' % n, 'id = "t00"')})
+    assert same.status_code == 200, same.text
     r = c.put("/v1/me/themes/t00", headers=james,
               json={"version": themes.MAX_THEMES, "toml": "#" * (themes.MAX_BYTES + 1)})
     assert r.status_code == 422 and "toml" in r.json()["error"]["message"], r.text
+
+
+def test_fifty_themes_at_most(env, builtins):  # noqa: F811
+    c, james = env["client"], env["james"]
+    conn = db.connect(env["data"] / "board.db")
+    me = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    for n in range(themes.MAX_THEMES):
+        themes.save(conn, me, n, f"t{n:02d}", MINE.replace('id = "mine"', f'id = "t{n:02d}"'), me)
+    r = c.put("/v1/me/themes/one-more", headers=james,
+              json={"version": themes.MAX_THEMES, "toml": MINE.replace('"mine"', '"one-more"')})
+    assert r.status_code == 400 and f"you have {themes.MAX_THEMES} themes" in r.json()["error"]["message"]
 
 
 def test_the_schemas_bounds_and_reserved_ids_hold():
@@ -289,3 +315,68 @@ def test_the_schemas_bounds_and_reserved_ids_hold():
         _, problems = themes.check(one.replace(edit, path, 1), sch)
         assert [p.path for p in problems] == [said], problems
     assert "the apps use that id themselves" in str(themes.check(one.replace('"mine"', '"automatic"'), sch)[1][0])
+
+
+def test_a_key_sent_with_another_token_needs_approving_again(env, builtins):  # noqa: F811
+    """MB-382's review ([6400]): owner() went by machine_keys.token_name, whoever sent the latest key, so another
+    node token could send studio's approved key again and take its person's themes and settings with no approval
+    asked. The token is kept at approval; a key from another token, the same key or a new one, is a change to
+    approve again, and until then only the approved token speaks for studio."""
+    import base64
+    import os
+
+    from messageboard.server import vault
+
+    c, james, mac = env["client"], env["james"], env["mac"]
+    intruder = make_token(env["data"], "intruder", "daemon", "agent")
+    conn = db.connect(env["data"] / "board.db")
+    key = base64.b64encode(os.urandom(32)).decode()
+
+    def send(headers, public):
+        r = c.put("/api/agent/machine-key", headers=headers, json={"machine": "studio", "public_key": public})
+        assert r.status_code == 200, r.text
+        return r.json()["status"]
+
+    def asked():
+        return conn.execute("SELECT count(*) FROM messages WHERE title = 'studio: approve its key?'").fetchone()[0]
+
+    assert send(mac, key) == "pending"
+    with db.transaction(conn):
+        vault.approve(conn, "studio", "james")
+    assert send(mac, key) == "approved"
+    before = asked()
+    for public, said in ((key, "the approved key again"), (base64.b64encode(os.urandom(32)).decode(), "a new key")):
+        assert send(intruder, public) == "changed", said
+        for path in ("/v1/node/themes", "/v1/node/config"):
+            r = c.get(path, headers=intruder)
+            assert r.status_code == 403 and "approved key came with another node's token" in r.text, (said, path)
+            assert c.get(path, headers=mac).status_code == 200, (said, path)
+    assert asked() == before + 2, "each asks the owner to approve it"
+    # the Mac sends its own again: approved as before
+    assert send(mac, key) == "approved"
+    # a person approves the intruder's: then it speaks for studio, and the Mac doesn't
+    send(intruder, key)
+    with db.transaction(conn):
+        vault.approve(conn, "studio", "james")
+    assert c.get("/v1/node/themes", headers=intruder).status_code == 200
+    assert c.get("/v1/node/themes", headers=mac).status_code == 403
+    # turning a change down puts back the approved token too
+    send(mac, key)
+    with db.transaction(conn):
+        vault.reject(conn, "studio")
+    assert conn.execute("SELECT token_name FROM machine_keys WHERE machine = 'studio'").fetchone()[0] == "intruder"
+
+
+def test_the_old_column_goes(env, builtins):  # noqa: F811
+    """[6400]: 9653467e kept a person's themes in one JSON column, `themes`, NOT NULL. Anywhere that ran it, the
+    schema drops it, or every save would fail."""
+    from messageboard.server import pg
+
+    conn = db.connect(env["data"] / "board.db")
+    me = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    conn.execute("ALTER TABLE person_themes ADD COLUMN themes text NOT NULL")
+    with pytest.raises(Exception):
+        themes.save(conn, me, 0, "mine", MINE, me)
+    line = next(s for s in pg.SCHEMA.split(";") if "DROP COLUMN IF EXISTS themes" in s)
+    conn.execute(line)
+    assert themes.save(conn, me, 0, "mine", MINE, me)["version"] == 1

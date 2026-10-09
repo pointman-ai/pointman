@@ -1893,6 +1893,8 @@ CREATE TABLE IF NOT EXISTS person_themes (
     updated_at double precision NOT NULL,
     updated_by bigint REFERENCES members(id)
 );
+-- (9653467e kept them all in one JSON column here, never on main)
+ALTER TABLE person_themes DROP COLUMN IF EXISTS themes;
 CREATE TABLE IF NOT EXISTS person_theme_files (
     member_id bigint NOT NULL REFERENCES members(id),
     id text NOT NULL,
@@ -1900,6 +1902,12 @@ CREATE TABLE IF NOT EXISTS person_theme_files (
     updated_at double precision NOT NULL,
     PRIMARY KEY (member_id, id)
 );
+-- the node token whose key a person approved (vault.approve, MB-382's review): only it speaks for the machine
+-- (its person's settings and themes), and a key sent with another token, even the same key, is a change to
+-- approve again. Keys approved before this were sent with the token they have now
+ALTER TABLE machine_keys ADD COLUMN IF NOT EXISTS approved_token_name text;
+UPDATE machine_keys SET approved_token_name = token_name
+    WHERE approved_key IS NOT NULL AND approved_token_name IS NULL AND approved_key = public_key;
 CREATE OR REPLACE FUNCTION events_themes() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO events (at, workspace_id, member_id, kind, subject)
