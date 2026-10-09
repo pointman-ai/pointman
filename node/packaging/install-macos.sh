@@ -57,7 +57,8 @@ mkdir -p "$HOME/.local/bin" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 # a new file, then a rename: a running node keeps its old binary until it restarts. The binary is
 # `pointman` (MB-114), installed as `pointman-node` (MB-286), the name `pointman upgrade` gives it too
 # from where cargo built it: with CARGO_TARGET_DIR set, node/target holds an older build
-cp "${CARGO_TARGET_DIR:-$HERE/target}/release/pointman" "$BIN.new" && mv -f "$BIN.new" "$BIN"
+cp "${CARGO_TARGET_DIR:-$HERE/target}/release/pointman" "$BIN.new" \
+    && "$HERE/packaging/sign-macos.sh" "$BIN.new" && mv -f "$BIN.new" "$BIN"
 
 if [ "$WAKES" = yes ]; then
     # the node's allowlist: the folders this machine's agents already run in (wake.toml), nothing more
