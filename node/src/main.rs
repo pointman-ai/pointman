@@ -4,6 +4,7 @@
 //! that act on the board call core's /v1 (`cli`). Core's own go to the Python `pointman-py`.
 //! pointman-node's own names (`pointman-node run`, `pointman-node mcp`, …) still work, so installs needn't change.
 
+mod appconfig;
 mod behaviors;
 mod bench;
 mod cli;
@@ -89,6 +90,8 @@ enum Cmd {
     Allow(AllowArgs),
     /// Claude Code permission rules in ~/.claude/settings.json: request one, add (approved in the app), remove, list
     Permissions(cli::permissions::PermissionsArgs),
+    /// Your app settings, which follow you to every device: show (--defaults), get, set, unset, edit app.toml
+    Config(cli::settings::ConfigArgs),
     /// Your phones and Macs, and which of them this machine trusts to open terminals and answer questions: list, add, remove
     Devices(cli::devices::DevicesArgs),
     /// A terminal the Pointman app opened, here in your own terminal app (the app runs this: Settings › Terminals)
@@ -672,6 +675,7 @@ fn main() -> Result<()> {
         // (end of P2)
         // P3 (MB-332)
         Cmd::Permissions(a) => cli::permissions::run(a),
+        Cmd::Config(a) => cli::settings::run(a),
         Cmd::Devices(a) => cli::devices::run(a),
         Cmd::Attach(a) => cli::attach::run(a), // P9 (MB-346)
         Cmd::Push(a) => cli::board::push(a),
@@ -937,6 +941,12 @@ async fn run(a: RunArgs) -> Result<()> {
         vault.clone(),
     );
     terminals.start();
+    // the person's app settings, kept in step with ~/.config/pointman/app.toml (MB-366)
+    appconfig::follow(
+        stream.clone(),
+        appconfig::app_file(),
+        appconfig::synced_file(&socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home)),
+    );
     let questions = questions::Questions::new(
         stream.clone(),
         sessions.clone(),

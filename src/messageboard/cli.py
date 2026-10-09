@@ -2129,6 +2129,13 @@ def cmd_permissions(rest: list[str]) -> None:
                                     "pointman upgrade installs it")
 
 
+def cmd_config(rest: list[str]) -> None:
+    """`pointman config show | get | set | unset | edit` (MB-366; James, thread 4841 [5626]): your app settings,
+    kept in core and followed by every app, and ~/.config/pointman/app.toml, the copy kept in step."""
+    _node_verb("config", rest, "pointman config is the node's, and it isn't installed here yet: pointman upgrade "
+                               "installs it")
+
+
 def cmd_attach(rest: list[str]) -> None:
     """`pointman attach --socket <path>` (P9, MB-346; docs/dev/panes.md, "Terminals: built in, or your own"):
     a terminal the Pointman app opened, in your own terminal app, which the app starts it in, whichever
@@ -2311,6 +2318,8 @@ def main(argv: list[str] | None = None) -> None:
         return cmd_permissions(argv[1:])
     if argv[:1] == ["devices"]:               # and this (James, 4551 [5364])
         return cmd_devices(argv[1:])
+    if argv[:1] == ["config"]:                # and this (MB-366)
+        return cmd_config(argv[1:])
     if argv[:1] == ["attach"]:                # and this (MB-346)
         return cmd_attach(argv[1:])
     if argv[:1] == ["integrations"]:          # MB-238: one list of extensions
@@ -2394,6 +2403,9 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("permissions", add_help=False,
                    help="Claude Code permission rules in ~/.claude/settings.json: request one, add (approved in the "
                         "app), remove, list (pointman permissions --help)")
+    sub.add_parser("config", add_help=False,
+                   help="your app settings, which follow you to every device: show (--defaults), get, set, unset, "
+                        "edit ~/.config/pointman/app.toml (pointman config --help)")
     sub.add_parser("devices", add_help=False,
                    help="your phones and Macs, and which of them this machine trusts to open terminals: "
                         "list, add <fingerprint>, remove <fingerprint> (pointman devices --help)")

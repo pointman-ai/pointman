@@ -583,6 +583,33 @@ the command. `--trust-device FP` (repeatable) pins without asking. Where the Rus
 yet, core's build for the platform goes in first; a platform with none has no terminals, so nothing is
 asked.
 
+### `pointman config show|get|set|unset|edit`
+
+Your app settings (MB-366, epic MB-364; James, thread 4841 [5626]), which core keeps and every app follows:
+dotted keys such as `app.panes.terminal.on_exit`. `~/.config/pointman/app.toml` is a copy kept in step,
+with every key in it: the ones you set as values, the rest commented out with their defaults and docs.
+Uncommenting a line sets it; taking a line out puts the key back to its default.
+
+- `pointman config` (or `show`) lists each key and its value, `(default)` beside the ones you haven't set.
+  `--defaults` is every key with what it does, the values it takes and its default, as Ghostty's
+  `+show-config --default --docs`. `--json` is core's answer as it is.
+- `pointman config get <key>` prints one value (a string bare), for scripts. `app.` may be left off.
+- `pointman config set <key> <value>` checks the key against core's schema and the value against its type
+  (an enum's values, true/false, a number) before core checks both again. `unset <key>` puts it back.
+- `pointman config edit` opens app.toml in `$VISUAL` or `$EDITOR`, and sends what you changed when you close
+  it. A mistake (an unknown key, a bad value, broken TOML) sends nothing and leaves the file as you saved it.
+
+Keeping the file in step is a three-way merge (node/src/appconfig.rs): the file, what was last written to
+it (`~/.local/state/message-board/app.toml.synced`), and core. Only the keys changed in the file since it
+was last written go to core, so a change made in an app meanwhile stays; a file made by hand sends only
+the keys it sets. `set` and `edit` send what's waiting in the file first; `show` and `get` never send,
+and leave a file with unsent changes as it is. The Rust node does the same by itself: it writes the file
+when it connects and when core's `{"t": "config"}` frame says the settings changed (`GET /v1/node/config`,
+the person who approved the machine), and sends what you save in it (looked at every 2 s).
+
+Your token ("Your token"): `--token`, `$POINTMAN_TOKEN`, else agent.toml's `projects_token`. Node settings
+(`node.*`, each machine's `node.toml`) come with MB-368.
+
 ### `pointman secrets add|list|remove|allow|disallow`
 
 The vault as you (James, thread 2255 [3329]–[3333]), the same as `/secrets add` in the apps, with your token

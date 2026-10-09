@@ -115,6 +115,8 @@ struct State {
     terminals: Option<mpsc::UnboundedSender<Value>>,
     /// Where `pane` and `pane_ctl` frames go (the extensions' panes).
     panes: Option<mpsc::UnboundedSender<Value>>,
+    /// Where `config` frames go: the person's app settings changed (appconfig.rs, MB-366).
+    config: Option<mpsc::UnboundedSender<Value>>,
 }
 
 /// Who this node is, and where core is.
@@ -207,6 +209,11 @@ impl Stream {
     /// From now on `pane` and `pane_ctl` frames from core go to `sink`.
     pub fn take_pane_frames(&self, sink: mpsc::UnboundedSender<Value>) {
         self.state.lock().unwrap().panes = Some(sink);
+    }
+
+    /// From now on `config` frames from core (the person's app settings changed) go to `sink`.
+    pub fn take_config_frames(&self, sink: mpsc::UnboundedSender<Value>) {
+        self.state.lock().unwrap().config = Some(sink);
     }
 
     /// One frame that isn't a call (a terminal's or a pane's), sent as is when the stream is up. False when it
@@ -538,6 +545,17 @@ impl Stream {
                     }
                     (None, _) => debug!("a {t} frame, but this node runs no {runs}"),
                     (_, Err(e)) => warn!("a {t} frame that isn't JSON ({e})"),
+                }
+                return;
+            }
+            if t == "config" {
+                let sink = self.state.lock().unwrap().config.clone();
+                match (sink, serde_json::from_str::<Value>(text)) {
+                    (Some(sink), Ok(v)) => {
+                        let _ = sink.send(v);
+                    }
+                    (None, _) => debug!("a config frame, but this node doesn't keep app.toml"),
+                    (_, Err(e)) => warn!("a config frame that isn't JSON ({e})"),
                 }
                 return;
             }

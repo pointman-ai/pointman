@@ -62,6 +62,9 @@ pub struct Opts {
     pub assets: Arc<Mutex<serde_json::Map<String, Value>>>,
     /// How long `GET /media/…` waits before it answers (a slow line).
     pub media_delay: Duration,
+    /// The machine's person's app settings (MB-366): `{"schema", "config"}` for `GET /v1/config/schema` and
+    /// `GET`/`PUT /v1/node/config`; null answers 404, as for a machine nobody approved.
+    pub config: Arc<Mutex<Value>>,
 }
 
 /// Core's OAuth sign-ins for extensions (server/oauth.py), as far as the node uses them.
@@ -99,6 +102,7 @@ impl Default for Opts {
             oauth: Arc::default(),
             assets: Arc::default(),
             media_delay: Duration::ZERO,
+            config: Arc::new(Mutex::new(Value::Null)),
         }
     }
 }
@@ -252,11 +256,13 @@ async fn connection(
                         let notes = opts.notes.clone();
                         let oauth = opts.oauth.clone();
                         let assets = opts.assets.clone();
+                        let config = opts.config.clone();
                         tokio::spawn(async move {
                             if hang {
                                 return;
                             }
-                            if let Some((delay, status, body)) = answer(&f, &vault, &questions, &notes, &oauth, &assets) {
+                            let got = config_answer(&f, &config).or_else(|| answer(&f, &vault, &questions, &notes, &oauth, &assets));
+                            if let Some((delay, status, body)) = got {
                                 tokio::time::sleep(delay).await;
                                 let _ = out_tx.send(json!({"t": "reply", "id": f["id"], "status": status, "body": body}).to_string());
                             }
@@ -489,10 +495,11 @@ fn answer(
     // isn't the one running, so the node says it needs an update
     if method == "POST" && path == "/api/health" {
         let build = json!({"sha256": "0".repeat(64), "version": "b".repeat(40)});
-        let binaries: serde_json::Map<String, Value> = ["aarch64-macos", "x86_64-macos", "aarch64-linux", "x86_64-linux"]
-            .iter()
-            .map(|p| (p.to_string(), build.clone()))
-            .collect();
+        let binaries: serde_json::Map<String, Value> =
+            ["aarch64-macos", "x86_64-macos", "aarch64-linux", "x86_64-linux"]
+                .iter()
+                .map(|p| (p.to_string(), build.clone()))
+                .collect();
         return Some((Duration::ZERO, 200, json!({"ok": true, "commit": "c".repeat(40), "binaries": binaries})));
     }
     // what each extension's presence looks like on each platform (the heartbeat's `detected`)
@@ -509,6 +516,66 @@ fn answer(
         return Some((Duration::ZERO, 200, json!({"id": id, "status": body["status"]})));
     }
     Some((Duration::ZERO, 404, json!({"detail": "Not Found"})))
+}
+
+/// A person's app settings as core keeps them (MB-366, docs/dev/config.md): the schema, and the config
+/// of the machine's person, versioned; a PUT changes only the keys it gives, null back to the default.
+fn config_answer(call: &Value, config: &Mutex<Value>) -> Option<(Duration, u16, Value)> {
+    let (method, path) = (call["method"].as_str()?, call["path"].as_str()?);
+    if !matches!((method, path), ("GET", "/v1/config/schema") | ("GET", "/v1/node/config") | ("PUT", "/v1/node/config"))
+    {
+        return None;
+    }
+    let mut c = config.lock().unwrap();
+    if c.is_null() {
+        return Some((
+            Duration::ZERO,
+            404,
+            json!({"error": {"code": "not_found", "message": "no person for this machine"}}),
+        ));
+    }
+    if path == "/v1/config/schema" {
+        return Some((Duration::ZERO, 200, c["schema"].clone()));
+    }
+    if method == "GET" {
+        return Some((Duration::ZERO, 200, c["config"].clone()));
+    }
+    let body = &call["body"];
+    if body["version"] != c["config"]["version"] {
+        let current = c["config"].clone();
+        return Some((
+            Duration::ZERO,
+            409,
+            json!({"error": {"code": "conflict", "message": "stale", "current": current}}),
+        ));
+    }
+    let defaults: Vec<(String, Value)> = c["schema"]["keys"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|k| (k["key"].as_str().unwrap_or_default().to_string(), k["default"].clone()))
+        .collect();
+    for (k, v) in body["values"].as_object().cloned().unwrap_or_default() {
+        let Some((_, default)) = defaults.iter().find(|(d, _)| *d == k) else {
+            return Some((
+                Duration::ZERO,
+                400,
+                json!({"error": {"code": "invalid_request", "message": format!("no key {k}")}}),
+            ));
+        };
+        let mut set: Vec<Value> = c["config"]["set"].as_array().cloned().unwrap_or_default();
+        set.retain(|s| s != &json!(k));
+        if v.is_null() {
+            c["config"]["values"][&k] = default.clone();
+        } else {
+            c["config"]["values"][&k] = v;
+            set.push(json!(k));
+        }
+        c["config"]["set"] = json!(set);
+    }
+    let n = c["config"]["version"].as_i64().unwrap_or(0) + 1;
+    c["config"]["version"] = json!(n);
+    Some((Duration::ZERO, 200, c["config"].clone()))
 }
 
 /// Core's OAuth endpoints for a node's MCP servers (app.py's /api/agent/oauth/…). A new version of a

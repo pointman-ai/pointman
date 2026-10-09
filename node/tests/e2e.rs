@@ -152,7 +152,11 @@ async fn a_command_sent_again_after_a_reconnect_is_not_run_twice() {
     let mut paths = Vec::new();
     core.wait(1.5, |e| {
         if let Event::Frame { frame, .. } = e {
-            paths.push(frame["path"].as_str().unwrap_or("").to_string());
+            // the jobs' reports (a reconnect also asks for app settings, MB-366)
+            let path = frame["path"].as_str().unwrap_or("");
+            if path.starts_with("/v1/node/requests/") {
+                paths.push(path.to_string());
+            }
         }
         None::<()>
     })
