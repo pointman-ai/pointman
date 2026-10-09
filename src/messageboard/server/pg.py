@@ -30,6 +30,7 @@ log = logging.getLogger("messageboard.pg")
 
 WRITER_LOCK = 0x6D62      # pg_advisory_xact_lock key: "mb", the board's one-writer lock (db.transaction)
 EVENTS_LOCK = 0x6D6265    # "mbe": the event log's, so its ids are in commit order (SCHEMA: events)
+SLOW_LOCK = 0.2           # seconds: a write that waits for the writer lock, or holds it, this long is logged
 CHANNEL = "mb_changes"     # what every commit that changed a table NOTIFYs (db.changes)
 EVENTS = "mb_events"       # an event added, with its workspace's id (MB-164: app streams wake for their own)
 JOBS = "mb_jobs"           # the job list (requests) changed: node streams wake for that alone
@@ -227,6 +228,7 @@ class Connection:
         self.url = url
         self._pool = pool(url)
         self._tx: psycopg.Connection | None = None
+        self._locked: float | None = None   # when this connection's write transaction got the writer lock
 
     def execute(self, sql: str, params=None):
         if params:
@@ -265,7 +267,11 @@ class Connection:
         try:
             if write:
                 _timed(raw.execute, "BEGIN")
+                asked = time.perf_counter()
                 _timed(raw.execute, f"SELECT pg_advisory_xact_lock({WRITER_LOCK})")
+                self._locked = time.perf_counter()
+                if self._locked - asked >= SLOW_LOCK:
+                    log.warning("writer lock: %s waited %d ms", _caller(), (self._locked - asked) * 1000)
             else:
                 _timed(raw.execute, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
         except BaseException:
@@ -280,6 +286,13 @@ class Connection:
                 _timed(raw.execute, "COMMIT")
             finally:
                 self._pool.put(raw)
+            self._held()
+
+    def _held(self) -> None:
+        """A write transaction over: logged if it held the writer lock long, as every other write waited."""
+        locked, self._locked = self._locked, None
+        if locked is not None and time.perf_counter() - locked >= SLOW_LOCK:
+            log.warning("writer lock: %s held it %d ms", _caller(), (time.perf_counter() - locked) * 1000)
 
     def rollback(self) -> None:
         raw, self._tx = self._tx, None
@@ -288,6 +301,7 @@ class Connection:
                 raw.execute("ROLLBACK")
             finally:
                 self._pool.put(raw)
+            self._held()
 
     @property
     def in_transaction(self) -> bool:
@@ -308,6 +322,16 @@ class Connection:
 
     def __exit__(self, *exc) -> None:
         pass
+
+
+def _caller() -> str:
+    """The code a transaction belongs to: the first frame outside pg.py, db.py and contextlib."""
+    import traceback
+    for f in reversed(traceback.extract_stack(limit=12)[:-2]):
+        name = f.filename.rsplit("/", 1)[-1]
+        if name not in ("pg.py", "db.py", "contextlib.py"):
+            return f"{name}:{f.name}:{f.lineno}"
+    return "?"
 
 
 def _timed(call, *args):
