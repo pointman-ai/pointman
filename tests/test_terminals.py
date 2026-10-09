@@ -39,9 +39,10 @@ def core(tmp_path, monkeypatch):
         thread = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", headers=james,
                         json={"title": "Loft", "text": "@scene relight the loft"}).json()["id"]
         n = int(thread[4:])
-        # scene's resident session on studio, as the node reports it
+        # scene's one session on studio, as the node reports it, working on the post in Loft
         assert c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": [
-            {"handle": "scene", "thread": n, "state": "blocked"}]}).status_code == 200
+            {"handle": "scene", "state": "blocked"}]}).status_code == 200
+        assert c.post("/api/runs", headers=mac, json={"handle": "scene", "message_id": n}).status_code == 200
         yield {"c": c, "mac": mac, "james": james, "editor": editor, "scene": scene, "thread": thread, "n": n,
                "data": tmp_path}
 
@@ -106,7 +107,7 @@ def eventually(check, seconds=20):
 
 
 def ask(core, **over):
-    body = {"handle": "scene", "thread": core["n"], "pane": "w1:p2", "kind": "permission",
+    body = {"handle": "scene", "pane": "w1:p2", "kind": "permission",
             "text": "Bash command\n  rm -rf build\nDo you want to proceed? (cc @editor)", "options": OPTIONS, **over}
     return core["c"].post("/v1/node/questions", headers=core["mac"], json=body)
 
@@ -165,8 +166,7 @@ def test_a_blocked_pane_becomes_a_card_an_owner_answers(core):
         assert q["state"] == "answered" and q["answered_by"] == "james" and q["answer"] == "1" and q["answered_at"]
         cmd = next_of(node, "command")
         assert cmd["kind"] == "session.answer" and cmd["machine"] == "studio"
-        assert cmd["params"] == {"question": made["id"], "handle": "scene", "thread": core["n"], "pane": "w1:p2",
-                                 "key": "1", "signed": None}
+        assert cmd["params"] == {"question": made["id"], "handle": "scene", "key": "1", "signed": None}
         e = event(app, "question.updated")
         assert e["data"]["question"]["state"] == "answered" and e["data"]["post_id"] == made["post"]
         assert e["data"]["thread"] == core["thread"] and e["data"]["post"]["question"]["answer"] == "1"
@@ -177,7 +177,7 @@ def test_a_blocked_pane_becomes_a_card_an_owner_answers(core):
     answered = rows(core, "SELECT action, target, detail FROM audit WHERE action = 'question.answered'")
     assert [(r["action"], r["target"]) for r in answered] == [("question.answered", made["id"])]
     assert json.loads(answered[0]["detail"]) == {"machine": "studio", "kind": "permission",
-                                             "target": f"@scene in {core['thread']}", "key": "1", "device": None}
+                                             "target": "@scene", "key": "1", "device": None}
     # nobody sees it among the workspace's jobs
     assert all(not j["kind"].startswith(("session.", "terminal."))
                for j in c.get("/v1/workspaces/ws_1/jobs", headers=james).json()["items"])
@@ -208,14 +208,35 @@ def test_a_failed_answer_reopens_the_card_and_a_moved_on_pane_ends_it(core):
                       json={"key": "a"}).status_code == 409
 
 
+def test_a_question_goes_in_the_thread_the_agent_is_working_in(core):
+    """One agent is one session (James, thread 1018 [5655]): the node names only the agent, and its card goes
+    in the thread of the agent's running run, else of its latest."""
+    c, james, mac = core["c"], core["james"], core["mac"]
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+                   if ch["name"] == "general")
+    kerning = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", headers=james,
+                     json={"title": "Kerning", "text": "@scene tighten it"}).json()["id"]
+    loft = rows(core, "SELECT id FROM agent_runs")[0]["id"]                     # the fixture's run, in Loft
+    later = c.post("/api/runs", headers=mac, json={"handle": "scene", "message_id": int(kerning[4:])}).json()["id"]
+    c.patch(f"/api/runs/{later}", headers=mac, json={"status": "done"})
+    card = lambda qid: rows(core, "SELECT thread FROM questions WHERE id = ?", (int(qid[2:]),))[0]["thread"]
+    assert card(ask(core).json()["id"]) == core["n"]                          # Loft's run is still going
+    c.patch(f"/api/runs/{loft}", headers=mac, json={"status": "done"})
+    assert card(ask(core, text="Another?").json()["id"]) == int(kerning[4:])   # none going: its latest
+
+
 def test_a_question_is_checked_against_the_node_and_its_machine(core):
     c = core["c"]
     assert ask(core, handle="nobody").status_code == 404
-    assert ask(core, thread=999999).status_code == 404
+    # one that has had no run has no thread to ask in
+    make_token(core["data"], "kerning", "member", "agent")
+    c.post("/api/agent/resident", headers=core["mac"], json={"machine": "studio", "sessions": [
+        {"handle": "scene", "state": "blocked"}, {"handle": "kerning", "state": "blocked"}]})
+    assert ask(core, handle="kerning").status_code == 404
     assert ask(core, options=[{"key": "1", "label": "a"}, {"key": "1", "label": "b"}]).status_code == 400
     # an app or an agent isn't a node
     for who in (core["james"], core["scene"]):
-        assert c.post("/v1/node/questions", headers=who, json={"handle": "scene", "thread": core["n"], "pane": "p",
+        assert c.post("/v1/node/questions", headers=who, json={"handle": "scene", "pane": "p",
                                                                 "kind": "question", "text": "?",
                                                                 "options": OPTIONS}).status_code == 403
     # an agent that doesn't run on this node's machine
@@ -275,7 +296,7 @@ def frames_relayed(core, caplog):
         assert term["folder"] == "~/Documents" and term["handle"] is None and term["opened_at"]
         cmd = next_of(node, "command")
         assert cmd["kind"] == "terminal.open" and cmd["machine"] == "studio"
-        assert cmd["params"] == {"terminal": tid, "kind": "shell", "handle": None, "thread": None,
+        assert cmd["params"] == {"terminal": tid, "kind": "shell", "handle": None,
                                  "folder": "~/Documents", "cols": 80, "rows": 24, "sealed_key": key, "keys": True,
                                  "open_id": None, "signed": None}
 
@@ -317,14 +338,14 @@ def test_a_session_opens_read_only_until_the_keys_are_taken(core):
     key, _ = sealed_key()
     with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
         r = c.post("/v1/workspaces/ws_1/terminals", headers=james,
-                   json={"machine": "studio", "kind": "session", "handle": "@scene", "thread": core["thread"],
+                   json={"machine": "studio", "kind": "session", "handle": "@scene",
                          "cols": 60, "rows": 20, "sealed_key": key})
         assert r.status_code == 201, r.text
         term = r.json()
-        assert term["handle"] == "scene" and term["thread"] == core["thread"] and term["folder"] is None
+        assert term["handle"] == "scene" and "thread" not in term and term["folder"] is None   # its one session
         cmd = next_of(node, "command")
         assert cmd["params"]["keys"] is False and cmd["params"]["handle"] == "scene"
-        assert cmd["params"]["thread"] == core["n"] and cmd["params"]["kind"] == "session"
+        assert "thread" not in cmd["params"] and cmd["params"]["kind"] == "session"
         app.send_json({"t": "term_ctl", "id": term["id"], "op": "keys", "on": "yes"})      # not a bool: dropped
         app.send_json({"t": "term_ctl", "id": term["id"], "op": "keys", "on": True})
         assert next_of(node, "term_ctl") == {"t": "term_ctl", "id": term["id"], "op": "keys", "on": True}
@@ -494,7 +515,7 @@ def test_a_node_not_bound_to_the_machine_gets_no_terminal_jobs(core):
                    json={"machine": "studio", "kind": "shell", "cols": 80, "rows": 24, "sealed_key": key})
         assert r.status_code == 409
         r = c.post("/v1/node/questions", headers=impostor, json={
-            "handle": "scene", "thread": core["n"], "pane": "p1", "kind": "question", "text": "?",
+            "handle": "scene", "pane": "p1", "kind": "question", "text": "?",
             "options": OPTIONS, "machine": "studio"})
         assert r.status_code == 403
 
@@ -673,8 +694,8 @@ def test_a_signed_open_is_checked_and_passed_through(core):
     digest = __import__("hashlib").sha256(base64.b64decode(key)).hexdigest()
     open_id = "open_" + os.urandom(8).hex()
     asked = {"op": "terminal.open", "ws": "ws_1", "machine": "studio", "kind": "session", "handle": "scene",
-             "thread": core["n"], "folder": None, "open_id": open_id, "sealed_key_sha256": digest}
-    body = {"machine": "studio", "kind": "session", "handle": "scene", "thread": core["thread"], "cols": 80,
+             "folder": None, "open_id": open_id, "sealed_key_sha256": digest}
+    body = {"machine": "studio", "kind": "session", "handle": "scene", "cols": 80,
             "rows": 24, "sealed_key": key, "open_id": open_id}
     url = "/v1/workspaces/ws_1/terminals"
     with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
@@ -686,8 +707,7 @@ def test_a_signed_open_is_checked_and_passed_through(core):
                             (sign(k, fp, **{**asked, "machine": "nixos"}), "machine"),
                             (sign(k, fp, **{**asked, "ts": int(time.time()) - 300}), "ts"),
                             (sign(k, fp, **{**asked, "nonce": "x"}), "nonce"),
-                            (sign(k, fp, **{x: v for x, v in asked.items() if x != "folder"}), "folder"),
-                            (sign(k, fp, **{**asked, "thread": float(core["n"])}), "thread")):
+                            (sign(k, fp, **{x: v for x, v in asked.items() if x != "folder"}), "folder")):
             r = c.post(url, headers=james, json={**body, "signed": signed})
             assert r.status_code == 400 and why in r.json()["error"]["message"], (why, r.text)
         signed = sign(k, fp, **asked)

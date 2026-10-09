@@ -1,6 +1,8 @@
 """Core wakes resident agents (waking.py, docs/dev/sessions.md): a post for a resident agent whose
 node is on the stream becomes agent.wake for that node; a post for one that's open, agent.prompt; an
-idle one is put away; and the Python waker isn't given those agents."""
+idle one is put away; and the Python waker isn't given those agents. One agent is one session (James,
+thread 1018 [5655]): whatever thread a post is in, it goes to the agent's one session, into the run
+that's going if there is one."""
 
 import time
 from contextlib import contextmanager
@@ -28,9 +30,9 @@ def core(tmp_path, monkeypatch):
     with TestClient(create_app(tmp_path)) as c:
         mac = make_token(tmp_path, "mac", "agent")
         james = make_token(tmp_path, "james", "admin")
-        make_token(tmp_path, "scene", "member", "agent")
+        scene = make_token(tmp_path, "scene", "member", "agent")
         c.put("/api/wake/agents", headers=mac, json={"handles": ["scene"], "machine": "studio"})
-        yield {"c": c, "mac": mac, "james": james, "agents": agents, "data": tmp_path}
+        yield {"c": c, "mac": mac, "james": james, "scene": scene, "agents": agents, "data": tmp_path}
 
 
 @contextmanager
@@ -83,6 +85,8 @@ def test_core_wakes_a_resident_agent_through_its_node(core):
         p = cmd["params"]
         assert p["handle"] == "scene" and p["thread"] == post["id"] and p["session"]["how"] == "new"
         assert "relight the loft" in p["prompt"] and p["folder"] == "~/scene" and "argv" not in p
+        assert f"[{post['id']}] mention from @james in #general › “" in p["prompt"]      # where it is, always
+        assert f"(thread {post['id']}):" in p["prompt"]
         assert "permission_mode" not in p and "allowed_tools" not in p           # the node's alone
         assert p["behaviors"] == ["karpathy"]               # the node adds those it has to the prompt
         c.patch(f"/api/requests/{cmd['id']}", headers=mac, json={"status": "done", "message": "started"})
@@ -97,20 +101,22 @@ def test_core_wakes_a_resident_agent_through_its_node(core):
         assert listed["params"] == {"run_id": p["run_id"], "handle": "scene", "thread": post["id"]}
 
         # the node: the session's working, then idle; it reports and finishes the run
-        report = {"machine": "studio", "sessions": [{"handle": "scene", "thread": post["id"], "state": "working",
+        report = {"machine": "studio", "sessions": [{"handle": "scene", "state": "working",
                                                      "session_id": p["session"]["id"]}]}
         assert c.post("/api/agent/resident", headers=mac, json=report).status_code == 200
         shown = [n for n in c.get("/api/nodes", headers=james).json() if n["via"] == "stream"][0]["sessions"]
-        assert [(x["handle"], x["thread"], x["state"]) for x in shown] == [("scene", post["id"], "working")]
+        assert [(x["handle"], x["state"]) for x in shown] == [("scene", "working")] and "thread" not in shown[0]
         c.patch(f"/api/runs/{p['run_id']}", headers=mac, json={"status": "done"})
         report["sessions"][0]["state"] = "idle"
         c.post("/api/agent/resident", headers=mac, json=report)
 
-        # a reply in its thread: pointed out to the open session, as a new run on the same session
-        c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene a bit warmer", "thread_id": post["id"]})
+        # a post in another thread: pointed out to the open session, as a new run on the same session
+        other = c.post(f"/api/channels/{ch}/messages", headers=james,
+                       json={"body": "@scene and the barn", "title": "Barn"}).json()
         cmd = command(ws)
-        assert cmd["kind"] == "agent.prompt" and cmd["params"]["thread"] == post["id"]
+        assert cmd["kind"] == "agent.prompt" and set(cmd["params"]) == {"run_id", "handle", "text"}, queue(core, cmd)
         assert "get_message" in cmd["params"]["text"] and "\n" not in cmd["params"]["text"]
+        assert f"[{other['id']}] mention from @james in #general › “Barn” (thread {other['id']})" in cmd["params"]["text"]
         runs = c.get("/api/runs", headers=james).json()
         assert [r for r in runs if r["id"] == cmd["params"]["run_id"]][0]["session_id"] == p["session"]["id"]
         c.patch(f"/api/runs/{cmd['params']['run_id']}", headers=mac, json={"status": "done"})
@@ -119,16 +125,132 @@ def test_core_wakes_a_resident_agent_through_its_node(core):
         core["agents"][0]["idle_minutes"] = 0
         c.post("/api/agent/resident", headers=mac, json=report)
         cmd = command(ws)
-        assert cmd["kind"] == "agent.stop" and cmd["params"] == {"handle": "scene", "thread": post["id"]}
+        assert cmd["kind"] == "agent.stop" and cmd["params"] == {"handle": "scene"}
 
-        # closed: the next post resumes the same session
+        # closed: the next post, in either thread, resumes the same session
         report["sessions"] = []
         c.post("/api/agent/resident", headers=mac, json=report)
         core["agents"][0]["idle_minutes"] = 30
-        c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene one more", "thread_id": post["id"]})
+        c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene one more", "thread_id": other["id"]})
         cmd = command(ws)
         assert cmd["kind"] == "agent.wake" and cmd["params"]["session"] == {"id": p["session"]["id"], "how": "resume"}, \
             queue(core, cmd)
+        assert cmd["params"]["thread"] == other["id"]           # the run's thread: what woke it
+
+
+def thread(c, h, ch, title, body):
+    return c.post(f"/api/channels/{ch}/messages", headers=h, json={"body": body, "title": title}).json()
+
+
+def test_posts_from_two_threads_go_into_the_one_run_going(core):
+    """One agent is one session (James, thread 1018 [5655]): while its run goes, posts from any thread go
+    into that run, each saying its channel and thread; no second run starts beside it."""
+    c, mac, james = core["c"], core["mac"], core["james"]
+    ch = general(c, james)
+    with node(c, mac) as ws:
+        loft = thread(c, james, ch, "Loft", "@scene relight the loft")
+        wake = command(ws)
+        assert wake["kind"] == "agent.wake", queue(core, wake)
+        run = wake["params"]["run_id"]
+        barn = thread(c, james, ch, "Barn", "@scene and the barn")
+        cmd = command(ws)
+        assert cmd["kind"] == "agent.prompt" and cmd["params"]["run_id"] == run, queue(core, cmd)
+        assert f"[{barn['id']}] mention from @james in #general › “Barn” (thread {barn['id']})" in cmd["params"]["text"]
+        reply = c.post(f"/api/channels/{ch}/messages", headers=james,
+                       json={"body": "@scene warmer", "thread_id": loft["id"]}).json()
+        cmd = command(ws)
+        assert cmd["kind"] == "agent.prompt" and cmd["params"]["run_id"] == run, queue(core, cmd)
+        assert f"[{reply['id']}] mention from @james in #general › “Loft” (thread {loft['id']})" in cmd["params"]["text"]
+        runs = [r for r in c.get("/api/runs", headers=james).json() if r["handle"] == "scene"]
+        assert [r["id"] for r in runs] == [run]
+
+
+def test_the_agent_resumes_its_one_session_whatever_the_thread(core):
+    """A new thread doesn't start a new session: the agent's one session id is resumed (agent_sessions), and
+    the session its node says is open is the one it keeps."""
+    from messageboard.server import db
+
+    c, mac, james = core["c"], core["mac"], core["james"]
+    ch = general(c, james)
+    with node(c, mac) as ws:
+        thread(c, james, ch, "One", "@scene one")
+        wake = command(ws)
+        sid = wake["params"]["session"]["id"]
+        assert wake["params"]["session"]["how"] == "new"
+        c.patch(f"/api/runs/{wake['params']['run_id']}", headers=mac, json={"status": "done"})
+        two = thread(c, james, ch, "Two", "@scene two")
+        cmd = command(ws)
+        assert cmd["kind"] == "agent.wake" and cmd["params"]["session"] == {"id": sid, "how": "resume"}, \
+            queue(core, cmd)
+        assert cmd["params"]["thread"] == two["id"]
+        c.patch(f"/api/runs/{cmd['params']['run_id']}", headers=mac, json={"status": "done"})
+        # a session its node reports open under another id (one started before this): that one's the agent's now
+        c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": [
+            {"handle": "scene", "state": "idle", "session_id": "S-open"}]})
+        thread(c, james, ch, "Three", "@scene three")
+        cmd = command(ws)
+        assert cmd["kind"] == "agent.prompt", queue(core, cmd)
+        runs = {r["id"]: r for r in c.get("/api/runs", headers=james).json()}
+        assert runs[cmd["params"]["run_id"]]["session_id"] == "S-open"
+    conn = db.connect(core["data"] / "board.db")
+    assert [tuple(r) for r in conn.execute("SELECT handle, session_id FROM agent_sessions")] == [("scene", "S-open")]
+
+
+def test_the_agents_own_session_takes_its_posts_through_its_channel(core):
+    """Its session's channel (pointman-channel, on the agent's own token) attaches as the agent itself, not a
+    session member of its own, and reads the agent's inbox; while it's attached, core's waker sends the agent
+    nothing. Once it closes, the waker wakes it again."""
+    from messageboard.server import board, db, waking
+
+    c, mac, james, scene = core["c"], core["mac"], core["james"], core["scene"]
+    ch = general(c, james)
+    conn = db.connect(core["data"] / "board.db")
+    with node(c, mac) as ws:
+        thread(c, james, ch, "Loft", "@scene relight the loft")
+        wake = command(ws)
+        sid = wake["params"]["session"]["id"]
+        c.patch(f"/api/runs/{wake['params']['run_id']}", headers=mac, json={"status": "done"})
+        start = c.get("/api/channel/next", headers=scene,
+                      params={"session_id": sid, "name": "board @scene", "wait": 0}).json()
+        assert start["handle"] == "scene" and start["items"] == []
+        assert conn.execute("SELECT COUNT(*) FROM members WHERE session_id = ?", (sid,)).fetchone()[0] == 0
+        assert conn.execute("SELECT channel_until FROM members WHERE handle = 'scene'").fetchone()[0] > time.time()
+
+        barn = thread(c, james, ch, "Barn", "@scene and the barn")
+        agents = {"scene": dict(AGENT)}
+        assert [i["id"] for i in board.pending_wakes(conn, only={"scene"})["scene"]] == [barn["id"]]
+        assert waking.tick(conn, agents, board.pending_wakes(conn, only={"scene"}), set()) == []   # skipped
+        got = c.get("/api/channel/next", headers=scene,
+                    params={"session_id": sid, "after": start["cursor"], "wait": 0}).json()
+        assert [(i["id"], i["channel"], i["title"]) for i in got["items"]] == [(barn["id"], "#general", "Barn")]
+        assert [r[0] for r in conn.execute("SELECT kind FROM requests ORDER BY id")] == ["agent.wake"], queue(core, None)
+
+        # its channel closes: the next post wakes its session again
+        assert c.delete(f"/api/channel/{sid}", headers=scene).status_code == 200
+        assert conn.execute("SELECT channel_until FROM members WHERE handle = 'scene'").fetchone()[0] is None
+        c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene still there?",
+                                                                     "thread_id": barn["id"]})
+        cmd = command(ws)
+        assert cmd["kind"] == "agent.wake" and cmd["params"]["session"] == {"id": sid, "how": "resume"}, \
+            queue(core, cmd)
+    # another session on the agent's token (not its own) is still a member of its own
+    other = c.get("/api/channel/next", headers=scene, params={"session_id": "S-other", "name": "scratch", "wait": 0})
+    assert other.json()["handle"] == "scratch"
+    conn.close()
+
+
+def test_a_renamed_agent_keeps_its_session(tmp_path, monkeypatch):
+    from messageboard.server import board, db
+
+    monkeypatch.setenv("MB_STORAGE", "local")
+    create_app(tmp_path)
+    conn = db.connect(tmp_path / "board.db")
+    scene = db.ensure_member(conn, "scene", "Scene", "agent", None)
+    conn.execute("UPDATE members SET wake = 0 WHERE id = ?", (scene,))
+    waking.keep_session(conn, "scene", "S1")
+    board.rename(conn, scene, "scenery")
+    assert waking.session_of(conn, "scenery") == "S1" and waking.session_of(conn, "scene") is None
+    conn.close()
 
 
 def test_a_post_for_a_new_agent_before_core_first_sees_it_still_wakes_it(core):
@@ -195,8 +317,8 @@ def test_one_sessions_change_never_resets_anothers_idle_clock(tmp_path, monkeypa
     monkeypatch.setenv("MB_STORAGE", "local")
     create_app(tmp_path)
     conn = db.connect(tmp_path / "board.db")
-    a = {"handle": "a", "thread": 1, "state": "idle", "session_id": "s1"}
-    b = {"handle": "b", "thread": 2, "state": "working", "session_id": "s2"}
+    a = {"handle": "a", "state": "idle", "session_id": "s1"}
+    b = {"handle": "b", "state": "working", "session_id": "s2"}
     waking.report(conn, "studio", [a, b])
     conn.execute("UPDATE resident_sessions SET state_since = 100 WHERE handle = 'a'")   # idle for ages
     waking.report(conn, "studio", [a, {**b, "state": "idle"}])                        # b changes, a doesn't
@@ -239,7 +361,7 @@ def test_an_idle_report_doesnt_undo_a_stop(tmp_path, monkeypatch):
     create_app(tmp_path)
     conn = db.connect(tmp_path / "board.db")
     try:
-        session = {"handle": "scene", "thread": 7, "state": "idle", "session_id": "S1", "state_since": 0}
+        session = {"handle": "scene", "state": "idle", "session_id": "S1", "state_since": 0}
         waking.report(conn, "studio", [session])
         agents = {"scene": {**AGENT, "idle_minutes": 0}}
         assert [h for h, _ in waking.put_away(conn, agents)] == ["scene"]

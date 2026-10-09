@@ -2,9 +2,13 @@
 rest too on a machine whose node takes RUNS (the Rust node, which runs them as `claude -p`).
 
 For an agent the registry marks resident, core decides when it wakes, makes the run, and sends the
-node on its machine a command over the stream: `agent.wake` to start or resume its session for a
-thread, `agent.prompt` to point new posts out to one that's open, `agent.stop` to put an idle one
-away. The node is the last word on what runs (its own allowlist) and builds the command line itself.
+node on its machine a command over the stream: `agent.wake` to start or resume its session,
+`agent.prompt` to point new posts out to one that's open, `agent.stop` to put an idle one away. The
+node is the last word on what runs (its own allowlist) and builds the command line itself.
+
+One agent is one session (James, thread 1018 [5655]): one Claude session id per agent (agent_sessions),
+whatever thread a post is in, so what it knows never depends on where it was asked. It has at most one
+run going; posts from any thread go into that run, and each post it's given says its channel and thread.
 
 Only for agents whose machine has a node on the stream taking `agent.wake`: the Python waker there
 stops being given them (`pending_wakes(skip=...)`), so the two never both wake one. Everything else is woken
@@ -58,16 +62,16 @@ def resident_agents(conn, every: bool = False) -> list[dict]:
 
 
 def report(conn, machine: str, sessions: list[dict]) -> None:
-    """A node's resident sessions, as it sees them now (POST /api/agent/resident): replaces its last report.
-    Each keeps when it last changed state (the node's `state_since`, else when core first saw that
-    state), so one session's change never resets another's idle clock."""
+    """A node's resident sessions, as it sees them now (POST /v1/node/agent/resident): one per agent,
+    {handle, state, session_id, since, state_since}; replaces its last report. Each keeps when it last
+    changed state (the node's `state_since`, else when core first saw that state), so one session's
+    change never resets another's idle clock."""
     t = db.now()
-    before = {(r["handle"], r["thread"]): (r["state"], r["state_since"]) for r in conn.execute(
-        "SELECT handle, thread, state, state_since FROM resident_sessions WHERE machine = ?", (machine,))}
-    after = {(str(s["handle"])[:64], int(s["thread"])): str(s.get("state") or "missing")[:16]
-             for s in sessions[:500] if s.get("handle") and s.get("thread") is not None}
+    before = {r["handle"]: (r["state"], r["state_since"]) for r in conn.execute(
+        "SELECT handle, state, state_since FROM resident_sessions WHERE machine = ?", (machine,))}
+    after = {str(s["handle"])[:64]: str(s.get("state") or "missing")[:16] for s in sessions[:500] if s.get("handle")}
     was = {k: v[0] for k, v in before.items()}
-    moved = {k[0] for k in set(was) | set(after) if was.get(k) != after.get(k)
+    moved = {k for k in set(was) | set(after) if was.get(k) != after.get(k)
              and not (was.get(k) == "stopping" and after.get(k) == "idle")}     # as below: still stopping
     changed = [r[0] for r in conn.execute(f"SELECT id FROM members WHERE handle IN ({','.join('?' * len(moved))})",
                                           list(moved))] if moved else []
@@ -75,22 +79,22 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
         db.work_updated(conn, changed, lock_only=True)   # at work changed (MB-212): told after these writes
         conn.execute("DELETE FROM resident_sessions WHERE machine = ?", (machine,))
         for s in sessions[:500]:
-            if not s.get("handle") or s.get("thread") is None:
+            if not s.get("handle"):
                 continue
-            handle, thread, state = str(s["handle"])[:64], int(s["thread"]), str(s.get("state") or "missing")[:16]
-            was = before.get((handle, thread))
+            handle, state = str(s["handle"])[:64], str(s.get("state") or "missing")[:16]
+            was = before.get(handle)
             if was and was[0] == "stopping" and state == "idle":
                 # core has asked the node to stop it: an idle report from before the node got there doesn't
                 # undo that, or the next sweep stops it again (MB-244, found by binpack's run)
                 state = "stopping"
             since = s.get("state_since") if isinstance(s.get("state_since"), (int, float)) else \
                 (was[1] if was and was[0] == state and was[1] else t)
-            conn.execute("""INSERT INTO resident_sessions (machine, handle, thread, state, session_id, since,
-                            state_since, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                            ON CONFLICT (machine, handle, thread) DO UPDATE SET state = excluded.state,
+            conn.execute("""INSERT INTO resident_sessions (machine, handle, state, session_id, since,
+                            state_since, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT (machine, handle) DO UPDATE SET state = excluded.state,
                                 session_id = excluded.session_id, since = excluded.since,
                                 state_since = excluded.state_since, updated_at = excluded.updated_at""",
-                         (machine, handle, thread, state, (str(s["session_id"])[:64] if s.get("session_id") else None),
+                         (machine, handle, state, (str(s["session_id"])[:64] if s.get("session_id") else None),
                           s.get("since"), min(since, t), t))
         db.work_updated(conn, changed)
 
@@ -127,6 +131,19 @@ def _root(i: dict) -> int:
     return i.get("root") or i["thread_id"] or i["id"]
 
 
+def session_of(conn, handle: str) -> str | None:
+    """The agent's one Claude session, once it has had one (agent_sessions)."""
+    row = conn.execute("SELECT session_id FROM agent_sessions WHERE handle = ?", (handle,)).fetchone()
+    return row["session_id"] if row else None
+
+
+def keep_session(conn, handle: str, session_id: str) -> None:
+    """The agent's session from now on: the one core starts it with, or the one its node says is open."""
+    conn.execute("""INSERT INTO agent_sessions (handle, session_id, created_at) VALUES (?, ?, ?)
+                    ON CONFLICT (handle) DO UPDATE SET session_id = excluded.session_id, created_at = excluded.created_at
+                    WHERE agent_sessions.session_id != excluded.session_id""", (handle, session_id, db.now()))
+
+
 def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> list[tuple[str, str, int]]:
     """One look: for each agent core wakes, what's new for it, and what to send its node. Returns what
     it queued: (handle, kind, request id)."""
@@ -138,6 +155,8 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
         m = board.member_by_handle(conn, handle)
         if m is None:
             continue
+        if (m["channel_until"] or 0) > now:
+            continue      # its session's channel is attached (sessions.attach): it takes its posts itself
         row = conn.execute("SELECT last_id, starts FROM core_wakes WHERE handle = ?", (handle,)).fetchone()
         waiting = pending.get(handle, [])
         if row is None:
@@ -159,20 +178,19 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
             continue
         if not items:
             continue
-        running = conn.execute("""SELECT id, thread_id, session_id FROM agent_runs WHERE member_id = ?
+        running = conn.execute("""SELECT id, status FROM agent_runs WHERE member_id = ?
                                   AND status IN ('running', 'cancelling') ORDER BY id DESC LIMIT 1""",
                                (m["id"],)).fetchone()
+        through = max(i["id"] for i in items[:PROMPT_ITEMS])      # the rest stay in its inbox (check_inbox)
         if running:
-            # busy: posts in the thread it's on are pointed out to it now; others wait for it to finish
-            same = [i for i in items if _root(i) == running["thread_id"]]
-            if not same:
+            # one run at a time: posts from every thread go into the one going. One being stopped gets
+            # nothing more: what's new waits for its next run
+            if running["status"] != "running":
                 continue
-            through = max(i["id"] for i in same)
             with db.transaction(conn):
                 board.advance_inbox(conn, m["id"], through)
                 rid = _queue(conn, "agent.prompt", {"run_id": running["id"], "handle": handle,
-                                                    "thread": running["thread_id"], "text": resident_prompt(same)},
-                             a.get("machine"), m["id"])
+                                                    "text": resident_prompt(items)}, a.get("machine"), m["id"])
                 conn.execute("UPDATE core_wakes SET last_id = ? WHERE handle = ?", (through, handle))
             done.append((handle, "agent.prompt", rid))
             continue
@@ -180,21 +198,21 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
         if len(starts) >= int(a.get("max_runs_per_hour") or 12):
             continue                  # waking each other in a loop: it waits (the Python waker posts why)
         trigger = items[0]
-        root = _root(trigger)
-        through = max(i["id"] for i in items[:PROMPT_ITEMS])
-        open_ = conn.execute(f"""SELECT session_id FROM resident_sessions WHERE machine = ? AND handle = ? AND thread = ?
+        root = _root(trigger)       # the run's thread (its record, and 👀): the session is the agent's, not the thread's
+        open_ = conn.execute(f"""SELECT session_id FROM resident_sessions WHERE machine = ? AND handle = ?
                                  AND state IN ({','.join('?' * len(OPEN))})""",
-                             (a.get("machine"), handle, root, *OPEN)).fetchone()
-        known = conn.execute("SELECT session_id FROM resident_threads WHERE handle = ? AND thread = ?",
-                             (handle, root)).fetchone()
+                             (a.get("machine"), handle, *OPEN)).fetchone()
+        known = session_of(conn, handle)
         with db.transaction(conn):
             if open_:
-                session_id = open_["session_id"] or (known["session_id"] if known else str(uuid.uuid4()))
+                # its session's open: the posts go in as a new run of it
+                session_id = open_["session_id"] or known or str(uuid.uuid5(NAMESPACE, f"{handle}:{now}"))
+                keep_session(conn, handle, session_id)
                 run = create_run(conn, m["id"], trigger, session_id, through)
-                kind, params = "agent.prompt", {"run_id": run, "handle": handle, "thread": root,
-                                                "text": resident_prompt(items)}
+                kind, params = "agent.prompt", {"run_id": run, "handle": handle, "text": resident_prompt(items)}
             else:
-                session_id = known["session_id"] if known else str(uuid.uuid5(NAMESPACE, f"{handle}:{root}:{now}"))
+                session_id = known or str(uuid.uuid5(NAMESPACE, f"{handle}:{now}"))
+                keep_session(conn, handle, session_id)
                 run = create_run(conn, m["id"], trigger, session_id, through)
                 kind, params = "agent.wake", {
                     "run_id": run, "handle": handle, "thread": root, "folder": a.get("folder"),
@@ -206,14 +224,13 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
                     # added to the prompt by the node, from those it has installed (docs/dev/behaviors.md)
                     "behaviors": a.get("behaviors") or [], "mcp_servers": a.get("mcp_servers") or [],
                     "permissions": a.get("permissions") or [],
-                    # not resident: the node runs it as `claude -p`, which ends with its turn (RUNS)
+                    # not resident: the node runs it as `claude -p`, which ends with its turn (RUNS), resuming
+                    # the same session
                     "resident": a.get("resident", True)}
-                conn.execute("INSERT INTO resident_threads (handle, thread, session_id) VALUES (?, ?, ?) "
-                             "ON CONFLICT DO NOTHING", (handle, root, session_id))
             rid = _queue(conn, kind, params, a.get("machine"), m["id"])
             conn.execute("UPDATE core_wakes SET last_id = ?, starts = ? WHERE handle = ?",
                          (through, json.dumps(starts + [now]), handle))
-        log.info("waking: @%s %s for thread %s (run %s, request %s)", handle, kind, root, run, rid)
+        log.info("waking: @%s %s from thread %s (run %s, request %s)", handle, kind, root, run, rid)
         done.append((handle, kind, rid))
     return done
 
@@ -230,13 +247,12 @@ def put_away(conn, agents: dict[str, dict]) -> list[tuple[str, int]]:
         if db.now() - (s["state_since"] or s["updated_at"]) < idle:
             continue
         busy = conn.execute("""SELECT 1 FROM agent_runs r JOIN members m ON m.id = r.member_id WHERE m.handle = ?
-                               AND r.thread_id = ? AND r.status IN ('running', 'cancelling')""",
-                            (s["handle"], s["thread"])).fetchone()
+                               AND r.status IN ('running', 'cancelling')""", (s["handle"],)).fetchone()
         if busy:
             continue
         with db.transaction(conn):
-            rid = _queue(conn, "agent.stop", {"handle": s["handle"], "thread": s["thread"]}, s["machine"], None)
-            conn.execute("UPDATE resident_sessions SET state = 'stopping' WHERE machine = ? AND handle = ? AND thread = ?",
-                         (s["machine"], s["handle"], s["thread"]))
+            rid = _queue(conn, "agent.stop", {"handle": s["handle"]}, s["machine"], None)
+            conn.execute("UPDATE resident_sessions SET state = 'stopping' WHERE machine = ? AND handle = ?",
+                         (s["machine"], s["handle"]))
         out.append((s["handle"], rid))
     return out

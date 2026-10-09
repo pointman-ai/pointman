@@ -96,8 +96,9 @@ def one(c: sqlite3.Connection, qid: int) -> QuestionOut:
 
 @router.post("/node/questions", response_model=QuestionMade, include_in_schema=False)
 def ask_question(body: NewQuestion, request: Request, p=Depends(node), c: sqlite3.Connection = Depends(conn)):
-    """A resident agent's pane is blocked on this: a card in its thread, by the agent, for an owner to
-    answer. The same question again from the same pane is the card already there."""
+    """A resident agent's pane is blocked on this: a card by the agent, for an owner to answer, in the
+    thread of its running run (else its latest: the session is the agent's, in no thread of its own).
+    The same question again from the same pane is the card already there."""
     machine = sessions.clean_machine(body.machine or request.headers.get("x-mb-machine")
                                      or node_binding.machine_of(c, p.token_id))
     if not machine:
@@ -111,10 +112,9 @@ def ask_question(body: NewQuestion, request: Request, p=Depends(node), c: sqlite
         raise not_found("agent")
     if not terminals.on_machine(c, agent, machine):
         raise ApiError(403, "forbidden", f"@{agent['handle']} doesn't run on {machine}")
-    thread = terminals.thread_number(body.thread)
-    root = terminals.root_in(c, ws, thread) if thread is not None else None
+    root = terminals.run_thread(c, ws, agent)
     if root is None:
-        raise not_found("thread")
+        raise ApiError(404, "not_found", f"@{agent['handle']} has had no run here, so no thread to ask in")
     try:
         options = terminals.clean_options([o.model_dump() for o in body.options])
         qid, new = terminals.ask(c, workspace_id=ws, machine=machine, agent=agent, root=root, pane=body.pane,
@@ -193,7 +193,7 @@ def open_terminal(body: NewTerminal, request: Request, w: Workspace = Depends(wo
                                         "(node-allow.toml's `terminals`)")
     if not terminals.sealed_key_ok(body.sealed_key):
         raise ApiError(400, "invalid_request", "sealed_key: a 32-byte key sealed to the machine's key (vault v1)")
-    handle = thread = folder = None
+    handle = folder = None
     if body.kind == "session":
         agent = terminals.agent_in(c, w.id, body.handle or "")
         if agent is None:
@@ -201,12 +201,6 @@ def open_terminal(body: NewTerminal, request: Request, w: Workspace = Depends(wo
         if not terminals.on_machine(c, agent, machine):
             raise ApiError(400, "invalid_request", f"@{agent['handle']} doesn't run on {machine}")
         handle = agent["handle"]
-        if body.thread is not None:
-            n = terminals.thread_number(body.thread)
-            root = terminals.root_in(c, w.id, n) if n is not None else None
-            if root is None:
-                raise not_found("thread")
-            thread = root["id"]
     else:
         folder = (body.folder or "").strip() or None
         if folder and ("\x00" in folder or "\n" in folder):
@@ -214,12 +208,12 @@ def open_terminal(body: NewTerminal, request: Request, w: Workspace = Depends(wo
     if body.signed is not None and body.open_id is None:
         raise ApiError(400, "invalid_request", "open_id: a signed open names one")
     device = checked(c, p, body.signed, {"op": terminals.OPEN_KIND, "ws": encode("workspace", w.id), "machine": machine,
-                                         "kind": body.kind, "handle": handle, "thread": thread, "folder": folder,
+                                         "kind": body.kind, "handle": handle, "folder": folder,
                                          "open_id": body.open_id,
                                          "sealed_key_sha256": devices.sealed_key_sha256(body.sealed_key)})
     try:
         tid, rid, at = terminals.open_terminal(c, p=p, workspace_id=w.id, machine=machine, kind=body.kind,
-                                               handle=handle, thread=thread, folder=folder, cols=body.cols,
+                                               handle=handle, folder=folder, cols=body.cols,
                                                rows=body.rows, sealed_key=body.sealed_key, open_id=body.open_id,
                                                signed=body.signed.model_dump() if body.signed else None,
                                                device=device)
@@ -227,7 +221,7 @@ def open_terminal(body: NewTerminal, request: Request, w: Workspace = Depends(wo
         raise refused(e) from None
     streams.terminals.add(tid, p.member_id, p.token_id, machine, rid, signed=device is not None)
     return TerminalOut(id=encode("terminal", tid), machine=machine, kind=body.kind, handle=handle,
-                       thread=encode("thread", thread), folder=folder, opened_at=iso(at))
+                       folder=folder, opened_at=iso(at))
 
 
 # ---------------------------------------------------------------- device keys (devices.py, MB-272)
