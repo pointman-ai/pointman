@@ -141,8 +141,8 @@ back, exactly like `term` frames.
   `extension`, `open`, `target`, the `person` it's for, and `up`, the last input `seq` it had (core numbers
   on from there).
   - Each one core holds for that machine, as the same extension's pane with the same target and person,
-    is the node's again. Core sends it `resend` so the apps get its content afresh, and the node's own
-    `seq` may start again from 0.
+    is the node's again. Core sends it `resend` so the apps get its content afresh. The node keeps counting
+    its own `seq` from where it was: the apps drop a frame whose `seq` isn't above the last they had.
   - Any other gets `close` back, reason `not held`.
   - The machine's waiting panes the node didn't name close then, and so do all of them if it doesn't send
     `resume` within 5 s of its hello. Nobody back within 60 s: they close as `node_gone` (`core

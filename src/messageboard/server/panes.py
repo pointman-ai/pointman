@@ -745,7 +745,8 @@ class Relay:
                 if isinstance(claim, dict) and _id(claim.get("id")) is not None:
                     await node.send({"t": "pane_ctl", "id": claim["id"], "op": "close", "reason": "not held"})
                 continue
-            p.node, p.away, p.seen, p.down = node.conn_id, None, now, -1    # its seqs may start again: a new count
+            p.node, p.away, p.seen = node.conn_id, None, now     # its own count goes on: the apps drop any seq
+                                                                 # not above the last they had (loupe, 6216 [6315])
             up = claim.get("up")                  # the last input seq it had: core counts on from there
             if _seq(up):
                 p.up_next = max(p.up_next, up + 1)

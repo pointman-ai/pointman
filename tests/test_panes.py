@@ -429,8 +429,9 @@ def test_a_node_back_within_the_minute_claims_its_panes_and_carries_on(core, mon
             assert next_of(node, "pane_ctl") == {"t": "pane_ctl", "id": other, "op": "close", "reason": "not held"}
             closed = next_of(app, "pane_ctl")            # the one it didn't claim as it is: closed, as of its last
             assert (closed["id"], closed["op"], closed["reason"]) == (other, "closed", "node_gone") and closed["as_of"]
-            node.send_json({"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": BLOCKS})   # its count starts again
-            assert next_of(app, "pane") == {"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": BLOCKS}
+            node.send_json({"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": BLOCKS})   # a replay: dropped
+            node.send_json({"t": "pane", "id": pid, "seq": 1, "op": "set", "blocks": BLOCKS})   # its count goes on
+            assert next_of(app, "pane") == {"t": "pane", "id": pid, "seq": 1, "op": "set", "blocks": BLOCKS}
             app.send_json({**tap, "seq": 2})
             assert next_of(node, "pane")["seq"] == 1     # the held tap never reached it; core counts on from up
             assert listed() == {pid: "open"}
