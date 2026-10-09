@@ -742,6 +742,10 @@ async fn run(a: RunArgs) -> Result<()> {
     let (token, server) = (cfg.token.clone(), cfg.server.clone());
     let link = stream::Link { url, tls, token: cfg.token, name: cfg.name.clone(), machine: cfg.machine };
     let socket_path = a.socket.map(|p| config::expand(&p)).unwrap_or_else(config::default_socket);
+    // SIGINT and SIGTERM are ours before the socket is there: one that came between the socket and the rest
+    // of the start-up took the default action and killed the node (node_stops_cleanly_and_removes_its_socket
+    // failed so under load, MB-382)
+    let stop = stop_signals();
     let listener = socket::bind(&socket_path)?;
     info!("pointman {} as {} on {}, taking {:?}", proto::VERSION, link.name, link.machine, offer.kinds);
 
@@ -978,7 +982,7 @@ async fn run(a: RunArgs) -> Result<()> {
     let ctx = std::sync::Arc::new(socket::Ctx { stream, vault, sessions, machine: machine_name, extensions: extensions.clone() });
     tokio::spawn(socket::serve(listener, socket_path.clone(), ctx));
 
-    stopped().await;
+    stopped(stop).await;
     info!("stopping");
     if let Some(x) = &extensions {
         x.stop();
@@ -1010,10 +1014,17 @@ async fn update(socket: PathBuf, kinds: Vec<String>) -> Result<()> {
     Ok(())
 }
 
-/// SIGINT or SIGTERM.
-async fn stopped() {
+type StopSignals = (std::io::Result<tokio::signal::unix::Signal>, std::io::Result<tokio::signal::unix::Signal>);
+
+/// SIGINT and SIGTERM, taken from now on (their default action no longer stops the process).
+fn stop_signals() -> StopSignals {
     use tokio::signal::unix::{signal, SignalKind};
-    match (signal(SignalKind::interrupt()), signal(SignalKind::terminate())) {
+    (signal(SignalKind::interrupt()), signal(SignalKind::terminate()))
+}
+
+/// SIGINT or SIGTERM.
+async fn stopped(signals: StopSignals) {
+    match signals {
         (Ok(mut i), Ok(mut t)) => {
             tokio::select! {
                 _ = i.recv() => {}

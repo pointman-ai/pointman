@@ -710,3 +710,23 @@ async fn node_stops_cleanly_and_removes_its_socket() {
     assert!(status.success());
     assert!(!mock::exists(&node.socket));
 }
+
+/// A SIGTERM as soon as the socket is there still stops the node cleanly: the signals were taken only after
+/// the rest of the start-up, so one in between killed it (node_stops_cleanly_and_removes_its_socket failed
+/// so under load, MB-382).
+#[tokio::test]
+async fn a_sigterm_as_the_socket_appears_still_stops_cleanly() {
+    for round in 0..5 {
+        let dir = Scratch::new(&format!("stop-early-{round}"));
+        let core = Mock::start(Opts::default()).await;
+        let mut node = Node::start(&dir, &core.url(), TOKEN, &[]);
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while !mock::exists(&node.socket) {
+            assert!(std::time::Instant::now() < until, "the socket never came");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        unsafe { libc::kill(node.child.id() as i32, libc::SIGTERM) };
+        let status = node.exited(10.0).await;
+        assert!(status.success(), "round {round}: {status}");
+    }
+}
