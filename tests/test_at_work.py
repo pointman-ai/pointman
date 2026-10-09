@@ -139,3 +139,24 @@ def test_each_row_says_what_it_did_just_before(env):  # noqa: F811
     assert len(c.get(f"{BASE}/runs", headers=james).json()["items"]) == 2
     assert c.get(f"{BASE}/runs", params={"since": "yesterday"}, headers=james).status_code == 400
     conn.close()
+
+
+def test_a_sessions_report_closes_only_what_went_and_leaves_closed_ones_alone(env):  # noqa: F811
+    """The optimisation sprint (thread 6216): every session a machine had is a member, so a report writes only
+    its live sessions and those not closed yet, never the thousands already closed."""
+    from messageboard.server import db, sessions
+
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        for i in range(3):
+            conn.execute("""INSERT INTO members (handle, name, kind, session_id, machine, session_status, created_at)
+                            VALUES (?, ?, 'agent', ?, 'studio', ?, ?)""",
+                         (f"s{i}", f"S{i}", f"sid-{i}", "closed" if i == 2 else "idle", db.now()))
+        sessions.report(conn, "studio", [{"session_id": "sid-0", "status": "busy", "pid": 1}])
+        got = dict(conn.execute("SELECT session_id, session_status FROM members WHERE session_id LIKE 'sid-%'"))
+        assert got == {"sid-0": "busy", "sid-1": "closed", "sid-2": "closed"}
+        sessions.report(conn, "studio", [])                       # nothing live: all closed
+        statuses = {r[0] for r in conn.execute("SELECT session_status FROM members WHERE session_id LIKE 'sid-%'")}
+        assert statuses == {"closed"}
+    finally:
+        conn.close()
