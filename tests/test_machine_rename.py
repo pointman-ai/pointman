@@ -28,8 +28,8 @@ def test_everything_named_by_the_machine_moves(env):  # noqa: F811
                      "VALUES (?, 'k', 'mac', ?, 'k')", (OLD, t))
         conn.execute("INSERT INTO node_health (workspace_id, machine, parts, reported_at) VALUES (1, ?, '[]', ?)",
                      (OLD, t))
-        conn.execute("INSERT INTO resident_sessions (machine, handle, thread, state, updated_at) "
-                     "VALUES (?, 'scene', 1, 'idle', ?)", (OLD, t))
+        conn.execute("INSERT INTO resident_sessions (machine, handle, state, updated_at) "
+                     "VALUES (?, 'scene', 'idle', ?)", (OLD, t))
         # a node that reported under the new name before the rename: its key isn't approved, so it gives way
         conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at) VALUES (?, 'k', 'mac', ?)",
                      (NEW, t))

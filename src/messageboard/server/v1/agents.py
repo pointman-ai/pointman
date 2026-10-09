@@ -215,11 +215,17 @@ def at_work(c: sqlite3.Connection, workspace_id: int, viewer_id: int, member_ids
     if by_handle:
         panes = [s for s in c.execute(f"SELECT * FROM resident_sessions WHERE handle IN ({marks(by_handle)})",
                                       list(by_handle)) if s["state"] in RESIDENT_STATE]
-        # an agent with panes in several threads: its busiest, then the latest
+        # an agent's one session is in no thread of its own (James, thread 1018 [5655]): where it is, is
+        # where it was last seen, else the thread of its latest run
+        ran = {r["member_id"]: r["thread_id"] for r in c.execute(
+            f"""SELECT member_id, thread_id FROM agent_runs WHERE id IN (SELECT MAX(id) FROM agent_runs
+                WHERE member_id IN ({marks(panes)}) GROUP BY member_id)""",
+            [by_handle[s["handle"]] for s in panes])} if panes else {}
+        # an agent with sessions on two machines: its busiest, then the latest
         for s in sorted(panes, key=lambda s: (-BUSIEST[RESIDENT_STATE[s["state"]]], s["updated_at"])):
             opened[by_handle[s["handle"]]] = dict(state=RESIDENT_STATE[s["state"]], machine=s["machine"],
                                                   since=s["since"] or s["state_since"], active_at=s["updated_at"],
-                                                  thread=s["thread"])
+                                                  thread=ran.get(by_handle[s["handle"]]))
     if opened:
         ids = list(opened)
         where = {}          # member -> (thread, channel, title, doing): the newest thread it was in, here
@@ -232,7 +238,7 @@ def at_work(c: sqlite3.Connection, workspace_id: int, viewer_id: int, member_ids
             where.setdefault(p["member_id"], (p["thread_id"], p["channel_id"], p["title"], p["doing"]))
             visits.setdefault(p["member_id"], []).append(p)
         for i, s in opened.items():
-            if s["thread"] is not None and (i not in where or where[i][0] != s["thread"]):
+            if s["thread"] is not None and i not in where:
                 row = c.execute("""SELECT x.channel_id, x.title FROM messages x JOIN channels ch ON ch.id = x.channel_id
                                    WHERE x.id = ? AND ch.workspace_id = ?""", (s["thread"], workspace_id)).fetchone()
                 where[i] = (s["thread"], row["channel_id"], row["title"], None) if row else None

@@ -5,13 +5,21 @@ PROMPT_ITEMS = 10      # messages a wake prompt carries; the rest stay in the in
 PROMPT_BODY = 1500     # characters of each message in the prompt (longer: get_message has the rest)
 
 
+def heading(i: dict) -> str:
+    """Which post, why it's the agent's, from whom and where, as every post handed to an agent says it
+    (one agent is one session, whatever the thread: James, thread 1018 [5657]):
+    `[id] why from @author in #channel › “Thread title” (thread N)`."""
+    root = i.get("root") or i["thread_id"] or i["id"]
+    where = f"DM with @{i['author']}" if i["channel"] == "a DM" else i["channel"]
+    title = " ".join((i.get("title") or "").split())
+    return f"[{i['id']}] {i.get('why') or 'post'} from @{i['author']} in {where} › “{title}” (thread {root})"
+
+
 def item_lines(i: dict, thread: list[dict]) -> list[str]:
     """One new post as a wake prompt (or a session's channel) shows it: where it is and the
     thread's title, what it says, the thread so far, and how to reply."""
     root = i.get("root") or i["thread_id"] or i["id"]
-    where = f"DM with @{i['author']}" if i["channel"] == "a DM" else i["channel"]
-    title = i.get("title") or ""
-    lines = [f"[{i['id']}] {i['why']} from @{i['author']} in {where} › “{title}” (thread {root}):"]
+    lines = [heading(i) + ":"]
     body = " ".join(i["body"].split())
     cut = len(body) > PROMPT_BODY or (i.get("length") or 0) > len(i["body"])
     lines.append("    " + body[:PROMPT_BODY] + (f" … (cut short: get_message({i['id']}) has all of it)" if cut else ""))
@@ -80,11 +88,11 @@ def live_prompt(items: list[dict]) -> str:
 
 
 def resident_prompt(items: list[dict]) -> str:
-    """New posts for a resident session, as one short typed line: which posts, from whom, where. The
-    session reads them itself (get_message), as it would posts someone points it at. Typed, not pasted:
-    Claude Code shows a long paste as pasted text, and the model rightly asks before acting on one."""
-    said = "; ".join(f"[{i['id']}] {i.get('why', 'post')} from @{i['author']} in thread "
-                     f"{i.get('root') or i['thread_id'] or i['id']}" for i in items[:PROMPT_ITEMS])
+    """New posts for an agent's session, as one short typed line: which posts, from whom, in which
+    channel and thread. The session reads them itself (get_message), as it would posts someone points it
+    at. Typed, not pasted: Claude Code shows a long paste as pasted text, and the model rightly asks
+    before acting on one."""
+    said = "; ".join(heading(i) for i in items[:PROMPT_ITEMS])
     more = f" (and {len(items) - PROMPT_ITEMS} more: check_inbox)" if len(items) > PROMPT_ITEMS else ""
     return (f"New on Pointman for you: {said}{more}. Read each with get_message(<id>) and reply in its "
             "thread as usual.")

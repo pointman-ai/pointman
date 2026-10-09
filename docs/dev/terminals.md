@@ -30,7 +30,7 @@ sends it. It's a `call` on the stream, or plain HTTPS with the node's token:
 
 ```json
 POST /v1/node/questions
-{"handle": "scene", "thread": 868, "pane": "w1:p2", "kind": "permission",
+{"handle": "scene", "pane": "w1:p2", "kind": "permission",
  "text": "Bash command\n  rm -rf build\nDo you want to proceed?",
  "options": [{"key": "1", "label": "Yes"}, {"key": "2", "label": "Yes, and don't ask again"}, {"key": "3", "label": "No"}]}
 → 200 {"id": "q_12", "post": "post_3850", "state": "open"}
@@ -39,15 +39,16 @@ POST /v1/node/questions
 - **Checked:** a node's token only. The machine is the one the token speaks for (`node_binding.py`),
   unless the body's `machine` or `X-MB-Machine` names it, and the token must be bound to that machine
   here, whatever `MB_NODE_BINDING` says. The agent must be the workspace's and run on that machine: the
-  registry says so, or the node reports a resident session for it there. The thread (its number or
-  `thr_…`) must be in the workspace.
+  registry says so, or the node reports a resident session for it there. The node names only the agent:
+  its session is the agent's one session, in no thread of its own (James, thread 1018 [5655]), so the
+  card goes in the thread of its running run, else of its latest; 404 if it has had none.
 - `kind` is `permission` or `question`. There are 1 to 12 options, each a `key` (what gets typed:
   1 to 16 printable ASCII characters, never a control key) and a `label`. `pane` is herdr's id
   (letters, digits, `:`, `.`, `_`, `-`). Control characters are taken out of the words and labels
   (new lines and tabs stay), so a card shows them and never obeys them.
 - **The same question again** from the same pane (say, after the node reconnects) is the card already
   there, with the same id. A **different** one from that pane replaces it: the old card goes `gone`.
-- **The card** is a post by the agent in its thread, with `kind: "question"`. Its text gives the
+- **The card** is a post by the agent in that thread, with `kind: "question"`. Its text gives the
   question and options in a code block, for apps that don't draw cards and for agents reading the
   thread. Nothing in the pane's words can @mention anyone. Each owner's devices get a push that says
   only who's waiting ("@scene needs your permission"): the words go through Apple, so they stay in
@@ -73,9 +74,9 @@ POST /v1/node/questions
   its card is deleted, or while no node bound to the machine and in the workspace is on the stream
   taking `session.answer`, since nothing could type it.
 - **What happens:** the question becomes `answered`, and the machine's node is sent `session.answer`
-  `{question, handle, thread, pane, key}`. If the node reports that job `failed`, the question opens
+  `{question, handle, key, signed}`. If the node reports that job `failed`, the question opens
   again, so the card can be answered again.
-- It's audited as `question.answered`, with who, the machine, the kind, the agent and thread, and the
+- It's audited as `question.answered`, with who, the machine, the kind, the agent, and the
   key. The question's words aren't kept in the audit.
 
 **Events.** A new card arrives as `post.created`, with `post.question` set. Every change of state
@@ -96,12 +97,12 @@ writes it, in the same transaction as the change.
 ```json
 POST /v1/workspaces/{ws}/terminals
 {"machine": "studio", "kind": "shell", "folder": "~/Documents", "cols": 80, "rows": 24, "sealed_key": "…"}
-→ 201 {"id": "term_7", "machine": "studio", "kind": "shell", "handle": null, "thread": null,
+→ 201 {"id": "term_7", "machine": "studio", "kind": "shell", "handle": null,
        "folder": "~/Documents", "opened_at": "2026-10-07T10:00:00.000Z"}
 ```
 
-- **`kind`:** `session` (an agent's herdr pane: `handle`, and `thread` (`thr_…`) to pick one of its
-  sessions) or `shell` (a PTY with the person's login shell in `folder`, home by default).
+- **`kind`:** `session` (an agent's herdr pane: `handle`, its one session) or `shell` (a PTY with the
+  person's login shell in `folder`, home by default).
 - **`sealed_key`:** a fresh random 32-byte key, sealed to the machine's approved vault key in the
   vault's v1 format with secret id `0`. That's exactly how `/secrets add` seals a value, so the
   associated data is `"0"`, and the node opens it with `pointman_vault::unseal(sealed, key, 0)`. The key to
@@ -115,7 +116,7 @@ POST /v1/workspaces/{ws}/terminals
   (or one of them). It's off by default.
 - Core records the terminal (the `terminals` table), audits `terminal.opened` (who, machine, kind,
   target), and queues the node command `terminal.open`:
-  `{terminal, kind, handle, thread, folder, cols, rows, sealed_key, keys}`. `keys` is false for a
+  `{terminal, kind, handle, folder, cols, rows, sealed_key, keys}`. `keys` is false for a
   session (read-only until `keys on`) and true for a shell. These commands never show among the
   workspace's jobs, and nobody can ask for one as a job (`terminal.` and `session.` kinds are core's).
 - **Only the node that should have them** gets these jobs: one on the stream whose token is bound to the
@@ -222,7 +223,7 @@ Touch ID, and registers the public half:
 - `payload` is JSON with sorted keys and no spaces. `signature` is ECDSA P-256 over SHA-256 of
   `"pointman-sig-v1\n" + payload`, as base64 of the raw `r‖s` (64 bytes).
 - Every payload has `ws` (`"ws_1"`), `machine`, `ts` (unix seconds) and `nonce` (32 hex characters).
-- **An open** adds `op: "terminal.open"`, `kind`, `handle` (no @), `thread` (its number, or null),
+- **An open** adds `op: "terminal.open"`, `kind`, `handle` (no @),
   `folder` (null for a session, or when not given), `open_id` and `sealed_key_sha256` (SHA-256 of the
   92 decoded bytes, lowercase hex). Its body carries the same `open_id` (16 to 64 of `[A-Za-z0-9_-]`).
 - **An answer** adds `op: "session.answer"`, `question` (`"q_12"`), `pane` and `key`. A question's

@@ -215,10 +215,23 @@ def looked_up(conn, tool_use_id: str) -> tuple[bool, str | None, str | None]:
     return row["misses"] >= max(1, online_machines(conn)), None, None
 
 
+def agents_own(conn, session_id: str, member_id: int) -> bool:
+    """The session is this agent's one session (James, thread 1018 [5655]): the one core keeps for it
+    (agent_sessions), or one core started a run of it in."""
+    return conn.execute("""SELECT 1 FROM agent_sessions s JOIN members m ON m.handle = s.handle
+                           WHERE m.id = ? AND s.session_id = ?""", (member_id, session_id)).fetchone() is not None \
+        or run_member(conn, session_id) == member_id
+
+
 def attach(conn, session_id: str, parent_id: int, name: str | None, cwd: str | None, until: float) -> int | None:
-    """A session with the board's Claude Code channel (mb channel): its member (made the first
-    time, named after the session), marked as getting its messages live until `until`, so the
-    Mac doesn't start a copy of it for them. None if it's another token's session."""
+    """A session with the board's Claude Code channel (pointman-channel): its member, marked as getting
+    its messages live until `until`, so nobody starts a copy of it for them. An agent's own session, on
+    its own token, is the agent itself (core's waker sends it nothing meanwhile: the channel reads its
+    inbox); any other is a member of its own (made the first time, named after the session). None if
+    it's another token's session."""
+    if agents_own(conn, session_id, parent_id):
+        conn.execute("UPDATE members SET channel_until = ? WHERE id = ?", (until, parent_id))
+        return parent_id
     row = conn.execute("SELECT id, parent_id FROM members WHERE session_id = ?", (session_id,)).fetchone()
     if row is None:
         s = conn.execute("SELECT machine FROM machine_sessions WHERE session_id = ? ORDER BY seen_at DESC LIMIT 1",
@@ -233,7 +246,10 @@ def attach(conn, session_id: str, parent_id: int, name: str | None, cwd: str | N
 
 
 def detach(conn, session_id: str, parent_id: int) -> None:
-    """The session's channel closed: the Mac wakes it for mentions again."""
+    """The session's channel closed: it's woken for mentions again."""
+    if agents_own(conn, session_id, parent_id):
+        conn.execute("UPDATE members SET channel_until = NULL WHERE id = ?", (parent_id,))
+        return
     conn.execute("UPDATE members SET channel_until = NULL WHERE session_id = ? AND parent_id = ?",
                  (session_id, parent_id))
 

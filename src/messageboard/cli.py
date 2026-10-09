@@ -354,7 +354,7 @@ def node_lines(nodes: list[dict]) -> list[str]:
             out.append(f"{'':<24} runs " + ", ".join(
                 f"{e.get('id')} {e.get('version') or '?'} ({e.get('state') or '?'})" for e in n["extensions"]))
         for x in n.get("sessions") or []:
-            out.append(f"{'':<24} @{x['handle']} #{x['thread']}: {x['state']} since {when(x.get('state_since'))}")
+            out.append(f"{'':<24} @{x['handle']}: {x['state']} since {when(x.get('state_since'))}")
     return out
 
 

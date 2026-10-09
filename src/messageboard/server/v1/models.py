@@ -90,8 +90,8 @@ class NodeOut(BaseModel):
 
 
 class ResidentSessionOut(BaseModel):
+    """An agent's one session on the node (James, thread 1018 [5655]): what it's working on is its run's."""
     handle: str
-    thread: str
     state: str = Field(description="working | idle | blocked | exited | missing | stopping")
     state_since: str | None = None
 
@@ -1552,7 +1552,6 @@ MemberOut.model_rebuild()
 class NewQuestion(BaseModel):
     """A node: what a resident agent's pane is blocked on."""
     handle: str = Field(min_length=1, max_length=64)
-    thread: int | str = Field(description="the session's thread: its number, or thr_…")
     pane: str = Field(min_length=1, max_length=128, description="herdr's pane id: session.answer names it again")
     kind: Literal["permission", "question"]
     text: str = Field(min_length=1, max_length=8000)
@@ -1614,8 +1613,7 @@ class NewTerminal(BaseModel):
     """Open a terminal on a machine: an agent's session (read-only until `keys on`) or a shell."""
     machine: str = Field(min_length=1, max_length=64)
     kind: Literal["session", "shell"]
-    handle: str | None = Field(None, max_length=64, description="session: the agent")
-    thread: int | str | None = Field(None, description="session: which of its sessions (thr_…); else its only one")
+    handle: str | None = Field(None, max_length=64, description="session: the agent (its one session)")
     folder: str | None = Field(None, max_length=1024, description="shell: where it starts; default home")
     cols: int = Field(ge=1, le=1000)
     rows: int = Field(ge=1, le=1000)
@@ -1624,7 +1622,7 @@ class NewTerminal(BaseModel):
     open_id: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{16,64}$",
                                 description="a random id the app picks, in its signature: the node binds the "
                                             "terminal to it")
-    signed: Signed | None = Field(None, description='op "terminal.open", kind, handle, thread, folder, open_id and '
+    signed: Signed | None = Field(None, description='op "terminal.open", kind, handle, folder, open_id and '
                                                     "sealed_key_sha256 (of its 92 bytes, lowercase hex)")
 
 
@@ -1634,7 +1632,6 @@ class TerminalOut(BaseModel):
     machine: str
     kind: str = Field(description="session | shell")
     handle: str | None = None
-    thread: str | None = None
     folder: str | None = None
     opened_at: str
 

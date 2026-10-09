@@ -1874,8 +1874,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.post("/api/agent/resident")
     def resident_report(body: dict, p: Principal = Depends(agent), conn=Depends(get_db)):
-        """A node's resident sessions now (waking.py): handle, thread, state, session id. Core sends a
-        new post to an open one and puts idle ones away."""
+        """A node's resident sessions now (waking.py): one per agent, its handle, state and session id.
+        Core sends a new post to an open one and puts idle ones away."""
         machine = sessions.clean_machine(str(body.get("machine") or ""))
         if not machine or not isinstance(body.get("sessions"), list):
             raise HTTPException(400, "machine and sessions")
@@ -3284,8 +3284,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         out = streams.list()
         for n in out:                    # a stream node's resident sessions, as it last reported them
             n["sessions"] = [dict(r) for r in conn.execute(
-                """SELECT handle, thread, state, session_id, since, state_since FROM resident_sessions
-                   WHERE machine = ? ORDER BY handle, thread""", (n["machine"] or "",))]
+                """SELECT handle, state, session_id, since, state_since FROM resident_sessions
+                   WHERE machine = ? ORDER BY handle""", (n["machine"] or "",))]
         for r in conn.execute("SELECT * FROM agents ORDER BY name"):
             info = db.loads(r["info"], {})
             out.append({"node": r["name"], "machine": info.get("hostname") or r["name"], "version": info.get("version"),

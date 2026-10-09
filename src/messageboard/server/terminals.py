@@ -2,8 +2,8 @@
 cards, their sessions watched, and a shell on any node.
 
 **Questions.** A node whose resident agent's herdr pane is `blocked` reads the question there and sends
-it (POST /v1/node/questions). Core posts it in the agent's thread as a card, by the agent: the post's
-`question`. A workspace owner answers with a tap, and core sends the node `session.answer`, which types
+it (POST /v1/node/questions). Core posts it as a card, by the agent, in the thread of its running run (else
+its latest: one agent is one session, in no thread of its own): the post's `question`. A workspace owner answers with a tap, and core sends the node `session.answer`, which types
 the key into the pane. When the pane is no longer blocked the node says the question is gone. Each
 change of state is a `question.updated` event (pg.SCHEMA's trigger on questions).
 
@@ -94,6 +94,13 @@ def agent_in(conn, workspace_id: int, handle: str):
                         ((handle or "").lstrip("@").lower(), workspace_id)).fetchone()
 
 
+def run_thread(conn, workspace_id: int, agent):
+    """The thread the agent is working in: its running run's, else its latest run's. None if it has had none."""
+    row = conn.execute("""SELECT thread_id FROM agent_runs WHERE member_id = ? AND thread_id IS NOT NULL
+                          ORDER BY (status = 'running') DESC, id DESC LIMIT 1""", (agent["id"],)).fetchone()
+    return root_in(conn, workspace_id, row["thread_id"]) if row else None
+
+
 def on_machine(conn, agent, machine: str) -> bool:
     """The agent runs on this machine: the registry says so, or its node reports a resident session there."""
     row = conn.execute("SELECT machine FROM agent_settings WHERE member_id = ?", (agent["id"],)).fetchone()
@@ -182,12 +189,11 @@ def answer(conn, q, key: str, p, workspace_id: int, signed: dict | None = None, 
                                updated_at = ? WHERE id = ? AND state = 'open'""",
                             (key, p.member_id, t, t, q["id"])).rowcount:
             raise Refused(409, "conflict", "that question isn't open any more")
-        rid = queue(conn, ANSWER_KIND, {"question": f"q_{q['id']}", "handle": q["handle"], "thread": q["thread"],
-                                        "pane": q["pane"], "key": key, "signed": signed}, q["machine"], p,
-                    workspace_id)
+        rid = queue(conn, ANSWER_KIND, {"question": f"q_{q['id']}", "handle": q["handle"], "key": key,
+                                        "signed": signed}, q["machine"], p, workspace_id)
         conn.execute("UPDATE questions SET request_id = ? WHERE id = ?", (rid, q["id"]))
         audit.by(conn, p, "question.answered", f"q_{q['id']}",
-                 {"machine": q["machine"], "kind": q["kind"], "target": f"@{q['handle']} in thr_{q['thread']}",
+                 {"machine": q["machine"], "kind": q["kind"], "target": f"@{q['handle']}",
                   "key": key, "device": device}, workspace_id)
     return rid
 
@@ -223,16 +229,16 @@ def sealed_key_ok(value: str) -> bool:
         return False
 
 
-def target_of(kind: str, handle: str | None, thread: int | None, folder: str | None) -> str:
+def target_of(kind: str, handle: str | None, folder: str | None) -> str:
     """What a terminal is of, for the audit: an agent's session, or a shell in a folder."""
     if kind == "session":
-        return f"@{handle}" + (f" in thr_{thread}" if thread else "")
+        return f"@{handle}"
     return folder or "~"
 
 
-def open_terminal(conn, *, p, workspace_id: int, machine: str, kind: str, handle: str | None, thread: int | None,
-                  folder: str | None, cols: int, rows: int, sealed_key: str, open_id: str | None = None,
-                  signed: dict | None = None, device: str | None = None) -> tuple[int, int, float]:
+def open_terminal(conn, *, p, workspace_id: int, machine: str, kind: str, handle: str | None, folder: str | None,
+                  cols: int, rows: int, sealed_key: str, open_id: str | None = None, signed: dict | None = None,
+                  device: str | None = None) -> tuple[int, int, float]:
     """The record and the node's command: (terminal id, request id, opened at). At most OPEN_PER_PERSON
     open at once, counted under the transaction's writer lock, so two opens at once can't both pass."""
     t = db.now()
@@ -240,17 +246,17 @@ def open_terminal(conn, *, p, workspace_id: int, machine: str, kind: str, handle
         if conn.execute("SELECT COUNT(*) FROM terminals WHERE member_id = ? AND closed_at IS NULL",
                         (p.member_id,)).fetchone()[0] >= OPEN_PER_PERSON:
             raise Refused(429, "rate_limited", f"at most {OPEN_PER_PERSON} terminals open at once: close one")
-        tid, = conn.execute("""INSERT INTO terminals (workspace_id, member_id, token_id, machine, kind, handle, thread,
-                                                      folder, opened_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                            (workspace_id, p.member_id, getattr(p, "token_id", None), machine, kind, handle, thread,
+        tid, = conn.execute("""INSERT INTO terminals (workspace_id, member_id, token_id, machine, kind, handle,
+                                                      folder, opened_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                            (workspace_id, p.member_id, getattr(p, "token_id", None), machine, kind, handle,
                              folder, t)).fetchone()
-        rid = queue(conn, OPEN_KIND, {"terminal": f"term_{tid}", "kind": kind, "handle": handle, "thread": thread,
+        rid = queue(conn, OPEN_KIND, {"terminal": f"term_{tid}", "kind": kind, "handle": handle,
                                       "folder": folder, "cols": cols, "rows": rows, "sealed_key": sealed_key,
                                       "keys": kind == "shell", "open_id": open_id, "signed": signed}, machine, p,
                     workspace_id)
         conn.execute("UPDATE terminals SET request_id = ? WHERE id = ?", (rid, tid))
         audit.by(conn, p, "terminal.opened", f"term_{tid}",
-                 {"machine": machine, "kind": kind, "target": target_of(kind, handle, thread, folder), "device": device},
+                 {"machine": machine, "kind": kind, "target": target_of(kind, handle, folder), "device": device},
                  workspace_id)
     return tid, rid, t
 
@@ -272,7 +278,7 @@ def record_close(conn, tid: int, reason: str, up: int, down: int) -> None:
                          (json.dumps(kept), f"closed: {reason}", t, row["request_id"]))
         audit.record(conn, row["member_id"], "terminal.closed", f"term_{tid}",
                      {"machine": row["machine"], "kind": row["kind"],
-                      "target": target_of(row["kind"], row["handle"], row["thread"], row["folder"]),
+                      "target": target_of(row["kind"], row["handle"], row["folder"]),
                       "seconds": round(t - row["opened_at"]), "bytes_up": up, "bytes_down": down, "reason": reason},
                      token_id=row["token_id"], token_kind="app", workspace_id=row["workspace_id"])
 

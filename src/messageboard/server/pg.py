@@ -1270,24 +1270,31 @@ CREATE TABLE IF NOT EXISTS oauth_states (
     used_at double precision
 );
 
--- core waking resident agents (waking.py): what each node says its resident sessions are doing, the
--- session each agent has for each thread, how far core has woken each agent
+-- core waking agents (waking.py): what each node says its agents' resident sessions are doing, each
+-- agent's one Claude session (James, thread 1018 [5655]: one agent = one session), how far core has
+-- woken each agent. A node's report from before (a session per thread) is dropped: it reports again
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()
+               AND table_name = 'resident_sessions' AND column_name = 'thread') THEN
+        DROP TABLE resident_sessions;
+    END IF;
+END $$;
 CREATE TABLE IF NOT EXISTS resident_sessions (
     machine text NOT NULL,
     handle text NOT NULL,
-    thread bigint NOT NULL,
     state text NOT NULL,
     session_id text,
     since double precision,
     state_since double precision,
     updated_at double precision NOT NULL,
-    PRIMARY KEY (machine, handle, thread)
+    PRIMARY KEY (machine, handle)
 );
-CREATE TABLE IF NOT EXISTS resident_threads (
-    handle text NOT NULL,
-    thread bigint NOT NULL,
+DROP TABLE IF EXISTS resident_threads;
+CREATE TABLE IF NOT EXISTS agent_sessions (
+    handle text PRIMARY KEY,
     session_id text NOT NULL,
-    PRIMARY KEY (handle, thread)
+    created_at double precision NOT NULL
 );
 CREATE TABLE IF NOT EXISTS core_wakes (
     handle text PRIMARY KEY,

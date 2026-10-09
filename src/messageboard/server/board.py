@@ -566,6 +566,7 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
             if body != (r["body"] or "") or title != r["title"]:
                 conn.execute("UPDATE messages SET body = ?, title = ? WHERE id = ?", (body, title, r["id"]))
         conn.execute("UPDATE notes SET author = ? WHERE author = ?", (new, old))
+        conn.execute("UPDATE agent_sessions SET handle = ? WHERE handle = ?", (new, old))   # its one session
         if woken_on:
             t = db.now()
             conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at)

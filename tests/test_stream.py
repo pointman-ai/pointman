@@ -308,10 +308,10 @@ def test_pointman_nodes_shows_each_node_its_jobs_and_sessions(core):
     c.post("/api/agent/heartbeat", headers=core["mac"], json={"info": {"hostname": "studio", "version": "0.1.0"}})
     with connect(c, core["mac"]) as (ws, _):
         c.post("/api/agent/resident", headers=core["mac"], json={"machine": "studio", "sessions": [
-            {"handle": "scene", "thread": 1229, "state": "idle", "state_since": 1}]})
+            {"handle": "scene", "state": "idle", "state_since": 1}]})
         lines = node_lines(c.get("/api/nodes", headers=core["james"]).json())
     text = "\n".join(lines)
-    assert "studio-rs" in text and "takes node_ping" in text and "@scene #1229: idle" in text
+    assert "studio-rs" in text and "takes node_ping" in text and "@scene: idle" in text
     assert "https" in text and "takes everything else" in text
 
 

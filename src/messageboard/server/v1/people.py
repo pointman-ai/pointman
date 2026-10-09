@@ -294,9 +294,9 @@ def list_nodes(request: Request, w: Workspace = Depends(workspace), c: sqlite3.C
     # by the token it connected with (stream.Node.token_name), which is the node's row here
     on_stream = {n.token_name: n.out() for n in streams.nodes.values()} if streams is not None else {}
     resident: dict[str, list[ResidentSessionOut]] = {}
-    for r in c.execute("SELECT machine, handle, thread, state, state_since FROM resident_sessions ORDER BY handle"):
+    for r in c.execute("SELECT machine, handle, state, state_since FROM resident_sessions ORDER BY handle"):
         resident.setdefault(r["machine"], []).append(ResidentSessionOut(
-            handle=r["handle"], thread=encode("thread", r["thread"]), state=r["state"], state_since=iso(r["state_since"])))
+            handle=r["handle"], state=r["state"], state_since=iso(r["state_since"])))
     out = []
     for r in c.execute("""SELECT t.id, t.name, a.last_seen, a.info, k.machine, k.opens
                           FROM tokens t JOIN workspace_members m ON m.member_id = t.member_id AND m.workspace_id = ?

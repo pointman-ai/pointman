@@ -69,20 +69,21 @@ def test_runs_and_open_sessions_are_at_work_busiest_first(env):  # noqa: F811
     assert c.get(f"{BASE}/at-work/{t['agent']['handle']}", headers=james).json()["item"]["how"] == "changed"
 
     # a resident pane blocked on a question: waiting, after anyone working
-    waking.report(conn, "studio", [{"handle": "scene", "thread": thread, "state": "blocked", "session_id": "pane-1"}])
+    waking.report(conn, "studio", [{"handle": "scene", "state": "blocked", "session_id": "pane-1"}])
     rows = c.get(f"{BASE}/at-work", headers=james).json()
     assert [(r["agent"]["handle"], r["state"]) for r in rows] == [(t["agent"]["handle"], "working"), ("scene", "waiting")]
+    assert rows[1]["thread"] == f"thr_{thread}"           # its one session is in no thread: its latest run's
     # the session goes idle, then closes
     sessions.report(conn, "studio", [{"session_id": "sess-term", "status": "idle"}])
     assert [r["state"] for r in c.get(f"{BASE}/at-work", headers=james).json()] == ["waiting", "idle"]
     cursor = c.get(f"{BASE}/events", headers=james).json()["next"]
     sessions.report(conn, "studio", [])
-    waking.report(conn, "studio", [{"handle": "scene", "thread": thread, "state": "done"}])
+    waking.report(conn, "studio", [{"handle": "scene", "state": "done"}])
     assert c.get(f"{BASE}/at-work", headers=james).json() == []
     assert sorted(len(e["work"]) for e in events_after(c, james, cursor)) == [0, 0]
     # the same report again tells nobody
     cursor = c.get(f"{BASE}/events", headers=james).json()["next"]
-    waking.report(conn, "studio", [{"handle": "scene", "thread": thread, "state": "done"}])
+    waking.report(conn, "studio", [{"handle": "scene", "state": "done"}])
     assert events_after(c, james, cursor) == []
     conn.close()
 
