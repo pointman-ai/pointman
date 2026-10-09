@@ -216,6 +216,25 @@ indirect enum PanelNode: Codable, Hashable {
         }
     }
 
+    /// A panel dragged by its strip onto another (James, 5179 [5647]): its old slot closes, and it takes
+    /// the half of `target` on that side (`v` for upper or lower, `h` for left or right), the same change
+    /// as an agent's `move_pane`. False when there's nothing to move.
+    @discardableResult
+    mutating func move(_ id: UUID, onto target: UUID, _ side: PanelDirection) -> Bool {
+        guard id != target, panel(target) != nil else { return false }
+        var t = self
+        guard let gone = t.close(id), t.split(target, side.axis, with: gone.panel, before: !side.forward) else { return false }
+        self = t
+        return true
+    }
+
+    /// The panel before or after this one in reading order, round from the last to the first (⌘[ ⌘]).
+    func panel(after id: UUID, forward: Bool) -> UUID? {
+        let ids = leaves.map(\.id)
+        guard ids.count > 1, let i = ids.firstIndex(of: id) else { return nil }
+        return ids[(i + (forward ? 1 : ids.count - 1)) % ids.count]
+    }
+
     /// The split at this path (false: first, true: second) gets this ratio.
     mutating func setRatio(at path: [Bool], _ ratio: Double) {
         guard case .split(let axis, let r, var a, var b) = self else { return }
@@ -375,5 +394,15 @@ enum PanelDropZone: Equatable {
         ]
         let near = d.filter { $0.1 < $0.2 }.min { $0.1 / $0.2 < $1.1 / $1.2 }
         return near.map { .edge($0.0) } ?? .middle
+    }
+
+    /// The half a moved panel would take at `point` in a panel of `size`: the side it's nearest, as a
+    /// share of the panel's width or height, so the panel's diagonals part the four.
+    static func half(at point: CGPoint, in size: CGSize) -> PanelDirection {
+        let w = max(1, size.width), h = max(1, size.height)
+        let d: [(PanelDirection, CGFloat)] = [
+            (.left, point.x / w), (.right, 1 - point.x / w), (.up, point.y / h), (.down, 1 - point.y / h),
+        ]
+        return d.min { $0.1 < $1.1 }!.0
     }
 }

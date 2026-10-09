@@ -1,9 +1,10 @@
 import AppKit
 import SwiftUI
 
-// The panels' keys (Tiles; asset 1392's list). ⌘D, ⇧⌘D, ⇧⌘T, ⌥⌘=, ⇧⌘↩, ⇧⌘S and ⌃1–9 are in the
-// Panels menu. The arrows and ⌘W are taken here, and only when there's a panel to act on, so with one
-// panel ⌥⌘↑ still selects a post and ⌘W still closes the window. A click anywhere in a panel focuses it.
+// The panels' keys: Ghostty's (and iTerm2's) as the defaults (James, 5179 [5613], [5617]), with the app's
+// older ones that don't clash kept. ⌘D, ⇧⌘D, ⇧⌘T, ⌃⌘=, ⇧⌘↩, ⇧⌘S and ⌃1–9 are in the Panels menu. The
+// arrows, ⌘[ ⌘], ⌥⌘= and ⌘W are taken here, and only when there's a panel to act on, so with one panel
+// ⌥⌘↑ still selects a post and ⌘W still closes the window. A click anywhere in a panel focuses it.
 
 @MainActor
 enum PanelKeys {
@@ -61,17 +62,29 @@ enum PanelKeys {
 
     private static func key(_ event: NSEvent, _ panels: Panels) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        if flags == .command, event.charactersIgnoringModifiers == "w" {
+        if event.keyCode == 53, panels.moving.panel != nil {         // esc: the panel being dragged stays put
+            withAnimation(.snappy(duration: 0.2)) { panels.moving.cancel() }
+            return true
+        }
+        switch (flags, event.charactersIgnoringModifiers) {
+        case (.command, "w"):
             withAnimation(.snappy(duration: 0.2)) { panels.close() }
             return true
+        case (.command, "["), (.command, "]"):
+            panels.focusNext(forward: event.charactersIgnoringModifiers == "]")
+            return true
+        case ([.option, .command], "="):                              // the app's own key for it, before Ghostty's ⌃⌘=
+            withAnimation(.snappy(duration: 0.2)) { panels.even() }
+            return true
+        default: break
         }
         guard let d = direction(event.keyCode) else { return false }
         switch flags {
         case [.command, .option]: return panels.moveFocus(d)
-        case [.control, .command]: return withAnimation(.snappy(duration: 0.2)) { panels.swap(d) }
-        case [.option, .shift, .command]:
-            panels.resize(d)
+        case [.control, .command], [.option, .shift, .command]:       // Ghostty's, and the app's own from before
+            withAnimation(.snappy(duration: 0.15)) { panels.resize(d) }
             return true
+        case [.control, .shift, .command]: return withAnimation(.snappy(duration: 0.2)) { panels.swap(d) }
         default: return false
         }
     }
@@ -109,7 +122,7 @@ struct PanelCommands: Commands {
                 .keyboardShortcut(.return, modifiers: [.command, .shift])
                 .disabled(panels.isSingle)
             Button("Even Out") { withAnimation(.snappy(duration: 0.2)) { panels.even() } }
-                .keyboardShortcut("=", modifiers: [.command, .option])
+                .keyboardShortcut("=", modifiers: [.control, .command])
                 .disabled(panels.isSingle)
             Divider()
             Button("Open Inbox in a Panel") { withAnimation(.snappy(duration: 0.2)) { panels.split(.h, content: PanelContent(kind: .inbox)) } }
@@ -125,9 +138,11 @@ struct PanelCommands: Commands {
                     .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .control)
             }
             Divider()
-            Text("Move Focus: ⌘⌥ and an arrow")
-            Text("Swap: ⌃⌘ and an arrow")
-            Text("Resize: ⌥⇧⌘ and an arrow")
+            Text("Move Focus: ⌥⌘ and an arrow")
+            Text("Previous or Next Panel: ⌘[ or ⌘]")
+            Text("Resize: ⌃⌘ and an arrow")
+            Text("Swap: ⌃⇧⌘ and an arrow")
+            Text("Move a Panel: drag its title bar")
         }
     }
 }

@@ -110,4 +110,46 @@ final class PanelTreeTests: XCTestCase {
         XCTAssertEqual(PanelDropZone.at(CGPoint(x: 400, y: 590), in: size), .edge(.down))
         XCTAssertEqual(PanelDropZone.at(CGPoint(x: 400, y: 300), in: size), .middle)
     }
+
+    func testAMovedPanelTakesTheHalfAndItsOldSlotCloses() {
+        var t = three
+        XCTAssertTrue(t.move(c.id, onto: a.id, .up))                 // c over a, b beside them
+        XCTAssertEqual(t, .split(axis: .h, ratio: 0.5, first: .split(axis: .v, ratio: 0.5, first: .leaf(c), second: .leaf(a)),
+                                 second: .leaf(b)))
+        t = three
+        XCTAssertTrue(t.move(a.id, onto: b.id, .right))              // b | a, over c
+        XCTAssertEqual(t, .split(axis: .v, ratio: 0.5, first: .split(axis: .h, ratio: 0.5, first: .leaf(b), second: .leaf(a)),
+                                 second: .leaf(c)))
+        t = three
+        XCTAssertTrue(t.move(b.id, onto: c.id, .down))               // c over b, the split around them kept
+        XCTAssertEqual(t.leaves.map(\.id), [a.id, c.id, b.id])
+        XCTAssertEqual(t.neighbour(of: c.id, .down), b.id)
+    }
+
+    func testAPanelDoesNotMoveOntoItselfOrNowhere() {
+        var t = three
+        XCTAssertFalse(t.move(a.id, onto: a.id, .left))
+        XCTAssertFalse(t.move(a.id, onto: UUID(), .left))
+        XCTAssertEqual(t, three)
+        var one = PanelNode.leaf(a)
+        XCTAssertFalse(one.move(a.id, onto: b.id, .left))
+        XCTAssertEqual(one, .leaf(a))
+    }
+
+    func testHalvesByTheNearestSide() {
+        let size = CGSize(width: 800, height: 600)
+        XCTAssertEqual(PanelDropZone.half(at: CGPoint(x: 400, y: 20), in: size), .up)
+        XCTAssertEqual(PanelDropZone.half(at: CGPoint(x: 400, y: 590), in: size), .down)
+        XCTAssertEqual(PanelDropZone.half(at: CGPoint(x: 200, y: 300), in: size), .left)
+        XCTAssertEqual(PanelDropZone.half(at: CGPoint(x: 700, y: 280), in: size), .right)
+        XCTAssertEqual(PanelDropZone.half(at: CGPoint(x: 380, y: 140), in: size), .up)  // by share: 0.23 of the height
+    }
+
+    func testPreviousAndNextGoRound() {
+        let t = three
+        XCTAssertEqual(t.panel(after: a.id, forward: true), b.id)
+        XCTAssertEqual(t.panel(after: c.id, forward: true), a.id)
+        XCTAssertEqual(t.panel(after: a.id, forward: false), c.id)
+        XCTAssertNil(PanelNode.leaf(a).panel(after: a.id, forward: true))
+    }
 }
