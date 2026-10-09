@@ -114,15 +114,31 @@ final class PanePageLoader: NSObject, WKURLSchemeHandler {
 struct PanePageView: View {
     let pane: PaneSession
     let path: String
+    #if os(macOS)
+    /// loaded by itself, unless the last launch stopped responding while pages loaded (PageLoads)
+    @State private var asked = PageLoads.automatic
+    #endif
 
     var body: some View {
         if let start = PanePageSandbox.url(pane: pane.id, path: path) {
-            PaneWebView(pane: pane, start: start) { pane.send($0) }
-                .disabled(!pane.phase.takesInput)
-                .accessibilityIdentifier("pane-page")
+            #if os(macOS)
+            if asked {
+                page(start)
+            } else {
+                HeldPage(name: pane.title ?? "\(pane.ext)'s page") { asked = true }
+            }
+            #else
+            page(start)
+            #endif
         } else {
             ContentUnavailableView("Can't show this page", systemImage: "doc.questionmark")
         }
+    }
+
+    private func page(_ start: URL) -> some View {
+        PaneWebView(pane: pane, start: start) { pane.send($0) }
+            .disabled(!pane.phase.takesInput)
+            .accessibilityIdentifier("pane-page")
     }
 }
 
@@ -149,6 +165,9 @@ struct PaneWebView: PaneWebRepresentable {
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
         web.uiDelegate = context.coordinator
+        #if os(macOS)
+        PageLoads.starting()                            // marked until the app shows it got through
+        #endif
         web.load(URLRequest(url: start))
         return web
     }

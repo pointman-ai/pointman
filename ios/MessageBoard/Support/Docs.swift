@@ -126,7 +126,7 @@ struct PagePane: View {
             DocWebView(page: page, url: open.url, bottomCorners: corner) { pick, url in
                 NotificationCenter.default.post(name: .addToReply, object: PageAddition(thread: thread, pick: pick, page: url))
             }
-            .overlay { if page.held { HeldPage(url: open.url) { page.loadNow() } } }
+            .overlay { if page.held { HeldPage(name: open.url.host() ?? open.url.absoluteString) { page.loadNow() } } }
         }
     }
 }
@@ -192,7 +192,7 @@ struct DocPageView: View {
 
     var body: some View {
         DocWebView(page: page, url: url)
-            .overlay { if page.held { HeldPage(url: url) { page.loadNow() } } }
+            .overlay { if page.held { HeldPage(name: url.host() ?? url.absoluteString) { page.loadNow() } } }
             .navigationTitle(page.title.isEmpty ? (url.host ?? "Doc") : page.title)
             .toolbar {
                 ToolbarItemGroup {
@@ -300,13 +300,14 @@ struct DocPageView: View {
 
 /// A page held this launch (PageLoads): where it is, why it waits, and Load.
 struct HeldPage: View {
-    let url: URL
+    /// what the page is: its host, or a pane's title
+    let name: String
     let load: () -> Void
 
     var body: some View {
         VStack(spacing: Space.s) {
             Image(systemName: "pause.circle").font(.title2).foregroundStyle(.secondary)
-            Text(url.host() ?? url.absoluteString).font(.headline)
+            Text(name).font(.headline)
             Text("Not loaded yet: last time the app stopped responding while pages loaded.")
                 .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
             Button("Load Page", action: load)
