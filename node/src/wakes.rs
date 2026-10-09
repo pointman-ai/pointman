@@ -20,7 +20,10 @@
 //!   [5638]); sessions.rs answers Claude Code's question about it.
 //! - **Runs:** done when the session goes idle after working (or idle 30 s without being seen
 //!   working, as the waker's grace), failed with a reason when refused or when the session closes
-//!   before it worked. Kept on disk, so a restarted node still finishes them.
+//!   before it worked. Kept on disk, so a restarted node still finishes them. A session whose `--model`
+//!   Claude Code can't use doesn't exit: it answers with its model error and goes idle, so a run that
+//!   would end done ends failed with that error when it's the reply on screen (James, thread 1018
+//!   [5839]). The session stays open: core decides what happens to it.
 //! - **Sessions to core:** `POST /v1/node/agent/resident` with every session (`{handle, state, session_id,
 //!   since, state_since}`), whenever one changes (core replaces its last report). A core without that
 //!   endpoint (404) is carried on past.
@@ -936,6 +939,39 @@ pub fn run_end(state: State, seen_working: bool, elapsed: f64) -> Option<(&'stat
     }
 }
 
+/// How Claude Code answers a prompt when its `--model` isn't one it can use (`sonnet-5.5`). The warning
+/// it prints before that (`"x" isn't described by this version's model catalog`) is only a warning.
+const MODEL_ERROR: &str = "There's an issue with the selected model";
+
+/// Claude Code's model error as it says it, on one line, when it's the reply to the last prompt on a
+/// session's screen. Prompts show as `❯ ` and the text, replies as `⏺ ` and lines indented under it;
+/// older turns above the last prompt (a resumed session's) aren't this run's. Its advice to run
+/// /model, which is a person's to take, is left off. None for any other reply.
+pub fn model_error(screen: &str) -> Option<String> {
+    let lines: Vec<&str> = screen.lines().collect();
+    // the prompt box at the bottom, between the last two rules, isn't the conversation
+    let rules: Vec<usize> = (0..lines.len()).filter(|&i| is_rule(lines[i])).collect();
+    let end = match rules.as_slice() {
+        [.., box_top, _] | [box_top] => *box_top,
+        [] => lines.len(),
+    };
+    let talk = &lines[..end];
+    let reply = &talk[talk.iter().rposition(|l| l.starts_with("❯ ")).map_or(0, |i| i + 1)..];
+    let at = reply.iter().position(|l| l.strip_prefix("⏺ ").is_some_and(|r| r.starts_with(MODEL_ERROR)))?;
+    let mut said = reply[at]["⏺ ".len()..].trim().to_string();
+    for l in reply[at + 1..].iter().take_while(|l| l.starts_with("  ") && !l.trim().is_empty()) {
+        said.push(' ');
+        said.push_str(l.trim());
+    }
+    Some(said.split(" Run /model").next().unwrap_or_default().trim().to_string())
+}
+
+/// A rule across the screen, as Claude Code draws above and below its prompt box.
+fn is_rule(line: &str) -> bool {
+    let l = line.trim();
+    l.chars().count() >= 10 && l.chars().all(|c| c == '─')
+}
+
 /// What `wakes.json` keeps. Per-thread sessions' entries from before one session per agent were under
 /// `sessions` and `launched`: those are left unread, so none of them is resumed or moved.
 #[derive(Serialize, Deserialize, Default)]
@@ -1427,13 +1463,20 @@ impl Waker {
 
     async fn stop(&self, params: &Value) -> Result<(String, Value), String> {
         let handle = Self::handle_of(params)?;
-        if let Some(run) = self.runs.stop(&handle) {
+        let what = self.close(&handle).await?.unwrap_or("session");
+        Ok((format!("@{handle}'s {what} stopped"), json!({})))
+    }
+
+    /// Stops the agent's `claude -p` run, else closes its resident session and ends its runs: `agent.stop`,
+    /// and a despawn (spawns.rs). Which it stopped, `run` or `session`; None when it had neither here.
+    pub async fn close(&self, handle: &str) -> Result<Option<&'static str>, String> {
+        if let Some(run) = self.runs.stop(handle) {
             info!("agent.stop: @{handle}: run {run} stopped");
-            return Ok((format!("@{handle}'s run stopped"), json!({})));
+            return Ok(Some("run"));
         }
-        let req = sessions::Request { op: "session.stop".into(), handle: Some(handle.clone()), ..Default::default() };
-        self.sessions.handle(req).await?;
-        if self.launched.lock().unwrap().remove(&handle).is_some() {
+        let req = sessions::Request { op: "session.stop".into(), handle: Some(handle.into()), ..Default::default() };
+        let answer = self.sessions.handle(req).await?;
+        if self.launched.lock().unwrap().remove(handle).is_some() {
             self.keep();
         }
         let ending: Vec<Run> = self.live.lock().unwrap().values().filter(|r| r.handle == handle).cloned().collect();
@@ -1446,7 +1489,7 @@ impl Waker {
             self.finish_run(r.run_id, status, error);
         }
         info!("agent.stop: @{handle}");
-        Ok((format!("@{handle}'s session stopped"), json!({})))
+        Ok((answer["stopped"] == true).then_some("session"))
     }
 
     // ------------------------------------------------------------ resident sessions follow the account
@@ -1571,7 +1614,7 @@ impl Waker {
                 }
             };
             let states: HashMap<String, State> = views.iter().map(|v| (v.handle.clone(), v.state)).collect();
-            self.reap(&states);
+            self.reap(&views).await;
             if followed.elapsed() >= FOLLOW_EVERY && !self.following.swap(true, std::sync::atomic::Ordering::SeqCst) {
                 followed = std::time::Instant::now();
                 let (me, views) = (self.clone(), views.clone());
@@ -1596,11 +1639,12 @@ impl Waker {
         }
     }
 
-    fn reap(&self, states: &HashMap<String, State>) {
+    async fn reap(&self, views: &[sessions::View]) {
         let runs: Vec<Run> = self.live.lock().unwrap().values().cloned().collect();
         let mut changed = false;
         for r in runs {
-            let state = states.get(&r.handle).copied().unwrap_or(State::Missing);
+            let view = views.iter().find(|v| v.handle == r.handle);
+            let state = view.map_or(State::Missing, |v| v.state);
             if matches!(state, State::Working | State::Blocked) && !r.seen_working {
                 if let Some(run) = self.live.lock().unwrap().get_mut(&r.run_id) {
                     run.seen_working = true;
@@ -1608,8 +1652,19 @@ impl Waker {
                 changed = true;
                 continue;
             }
-            if let Some((status, error)) = run_end(state, r.seen_working, now() - r.started) {
-                self.finish_run(r.run_id, status, error.map(str::to_string));
+            if let Some((mut status, error)) = run_end(state, r.seen_working, now() - r.started) {
+                let mut error = error.map(str::to_string);
+                if let Some(v) = view.filter(|_| status == "done") {
+                    // a model Claude Code can't use: it said so and went idle, as if the turn were done
+                    let screen = self.sessions.screen(&v.pane, false).await.unwrap_or_default();
+                    if let Some(said) = model_error(&screen) {
+                        (status, error) = ("failed", Some(said));
+                    }
+                    if self.live.lock().unwrap().get(&r.run_id) != Some(&r) {
+                        continue; // stopped, or given another turn, while its screen was read
+                    }
+                }
+                self.finish_run(r.run_id, status, error);
             }
         }
         if changed {
@@ -2170,6 +2225,60 @@ mod tests {
             Some(("failed", Some("its session closed before it started work")))
         );
         assert_eq!(run_end(State::Missing, true, 6.0), Some(("done", None)));
+    }
+
+    /// The top of a session's screen as Claude Code 2.1.284 drew it with `--model sonnet-5.5`.
+    const TOP: &str = " ▐▛███▛█   Claude Code v2.1.284\n▝▜██████▀  sonnet-5.5 · Claude Max\n ▝▝   ▝▝   ~/agents/scout\n\n\
+                       ▎ Channels (experimental) messages from server:pointman-channel inject directly in this session\n\n";
+    const ERROR: &str = "⏺ There's an issue with the selected model (sonnet-5.5). It may not exist or you may not have access to it. Run\n  \
+                         /model to pick a different model.\n\n✻ Brewed for 1s · done 2:21 PM\n";
+    const SAID: &str =
+        "There's an issue with the selected model (sonnet-5.5). It may not exist or you may not have access to it.";
+
+    /// Its prompt box at the bottom, with `typed` in it.
+    fn prompt_box(typed: &str) -> String {
+        let rule = "─".repeat(60);
+        format!("\n\n{rule}\n❯{typed}\n{rule}\n  -- INSERT -- ⏵⏵ auto mode on (shift+tab to cycle)\n")
+    }
+
+    #[test]
+    fn a_model_claude_code_cant_use_fails_the_run() {
+        // the reply to the wake's prompt, wrapped over two lines: one line, without the advice to run /model
+        let screen = format!("{TOP}❯ say hi in one word\n\n{ERROR}{}", prompt_box(""));
+        assert_eq!(model_error(&screen).as_deref(), Some(SAID));
+        // a second turn's too: the last prompt's reply is the same error
+        let again = format!("{TOP}❯ say hi in one word\n\n{ERROR}\n❯ and again\n\n{ERROR}{}", prompt_box(""));
+        assert_eq!(model_error(&again).as_deref(), Some(SAID));
+        // a long prompt run off the top of the screen: what's left is its reply
+        assert_eq!(model_error(&format!("  …the prompt's last lines\n\n{ERROR}")).as_deref(), Some(SAID));
+        // wrapped narrower, another model: still one line
+        let narrow = "❯ hi\n\n⏺ There's an issue with the selected model\n  (claude-nope-9). It may not exist or you may\n  not have \
+                      access to it. Run /model to pick a\n  different model.\n";
+        assert_eq!(
+            model_error(narrow).as_deref(),
+            Some("There's an issue with the selected model (claude-nope-9). It may not exist or you may not have access to it.")
+        );
+    }
+
+    #[test]
+    fn only_this_runs_reply_counts() {
+        // a resumed session: the error was an older turn's, above this run's prompt and its reply
+        let resumed = format!("{TOP}❯ say hi in one word\n\n{ERROR}\n❯ the posts since\n\n⏺ Hi.\n{}", prompt_box(""));
+        assert_eq!(model_error(&resumed), None);
+        // nor before it has answered
+        let waiting = format!("{TOP}❯ say hi in one word\n\n{ERROR}\n❯ the posts since\n{}", prompt_box(""));
+        assert_eq!(model_error(&waiting), None);
+        // the prompt box isn't a prompt it answered
+        let typed = format!("{TOP}❯ say hi in one word\n\n{ERROR}{}", prompt_box(" something typed"));
+        assert_eq!(model_error(&typed).as_deref(), Some(SAID));
+        // the catalogue warning at start is only a warning; quoting the error isn't saying it
+        let fine = format!(
+            "\"sonnet-5.5\" isn't described by this version's model catalog; update Claude Code\n{TOP}❯ what does it say?\n\n\
+             ⏺ It says: There's an issue with the selected model (sonnet-5.5).\n{}",
+            prompt_box("")
+        );
+        assert_eq!(model_error(&fine), None);
+        assert_eq!(model_error(""), None);
     }
 
     #[test]

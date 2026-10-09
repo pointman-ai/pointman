@@ -46,7 +46,7 @@ The node's Unix socket (docs/dev/stream.md) already carries sessions' MCP calls 
 | `session.start` | `handle`, `thread`, `folder`, `argv`, `env`, `label` | `{ok, pane, state}`; if a session for that handle and thread is already open, `{ok, pane, state, existing: true}` and nothing new starts |
 | `session.status` | `handle`, `thread` | `{ok, pane, state}`: `working`, `idle`, `blocked`, `exited` or `missing` |
 | `session.prompt` | `handle`, `thread`, `text` | `{ok, state}`: `text` typed in and submitted (queued by Claude Code if it's working) |
-| `session.stop` | `handle`, `thread` | `{ok}`: the session is closed (its conversation stays resumable) |
+| `session.stop` | `handle`, `thread` | `{ok}`: the session is closed (its conversation stays resumable); `stopped: true` when there was one |
 | `session.list` | | `{ok, sessions: [{handle, thread, pane, state, since}]}` |
 | (any) | | on failure `{error: "…"}`, never a token or a prompt's text |
 
@@ -68,6 +68,9 @@ The node's Unix socket (docs/dev/stream.md) already carries sessions' MCP calls 
 - New posts for a resident session's agent and thread go in with `session.prompt`, and are marked
   taken on the run, as live runs' are.
 - The run is done when the session goes `idle` after working; the session stays open, waiting.
+  If what it said to the run is Claude Code's model error (`There's an issue with the selected model
+  (sonnet-5.5)…`: a `--model` it can't use), the run fails with that error instead, the session left
+  open for core. A despawn closes the agent's session as `agent.stop` does.
 - After `resident_idle_minutes` (default 30, PRD open question 3) idle, the waker stops it
   (`session.stop`); the next post resumes it (`--resume`), conversation intact.
 - If the node isn't running, the agent is woken the old way (`claude -p`), so nothing is lost.

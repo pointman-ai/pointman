@@ -784,15 +784,7 @@ async fn run(a: RunArgs) -> Result<()> {
         b
     };
     // spawned agents' token files go where wakes read them
-    let spawns = spawns::Spawns::new(
-        spawns::Options {
-            allow_file: allow_file.clone(),
-            claude: claude_bin.clone(),
-            agents_dir: board.agents_dir.clone(),
-            mcp_dir: wakes::mcp_dir(&socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home)),
-        },
-        stream.clone(),
-    );
+    let agents_dir = board.agents_dir.clone();
     let waker = wakes::Waker::new(
         wakes::Options {
             allow_file: allow_file.clone(),
@@ -808,6 +800,17 @@ async fn run(a: RunArgs) -> Result<()> {
         stream.clone(),
     );
     tokio::spawn(waker.clone().monitor());
+    // a despawn closes the agent's session through the waker
+    let spawns = spawns::Spawns::new(
+        spawns::Options {
+            allow_file: allow_file.clone(),
+            claude: claude_bin.clone(),
+            agents_dir,
+            mcp_dir: wakes::mcp_dir(&socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home)),
+        },
+        stream.clone(),
+        Some(waker.clone()),
+    );
     let extensions = a.extensions.then(|| {
         let (python, sdk) = extensions::python_runtime();
         let x = extensions::Extensions::new(

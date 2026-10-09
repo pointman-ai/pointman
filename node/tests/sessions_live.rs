@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use pointman_herdr::{Client, PaneRead, ReadSource, SocketTarget};
-use mock::{Mock, Node, Opts, Scratch, TOKEN};
+use mock::{Ctl, Mock, Node, Opts, Scratch, TOKEN};
 use serde_json::{json, Value};
 
 /// The CLI rules the node adds to every session's --allowedTools (wakes::cli_tools, as it builds them).
@@ -187,7 +187,20 @@ async fn resident_sessions_with_a_stand_in() {
     let work = work.canonicalize().unwrap();
     let mut core = Mock::start(Opts::default()).await;
     let (cfg, binp) = (config.to_string_lossy().to_string(), bin.to_string_lossy().to_string());
-    let extra = ["--herdr-session", SESSION, "--herdr-config", cfg.as_str(), "--herdr-bin", binp.as_str()];
+    // despawns too, with agents' token files in the scratch folder
+    let agents = dir.path("agents").to_string_lossy().to_string();
+    let extra = [
+        "--herdr-session",
+        SESSION,
+        "--herdr-config",
+        cfg.as_str(),
+        "--herdr-bin",
+        binp.as_str(),
+        "--kinds",
+        "despawn",
+        "--agents-dir",
+        agents.as_str(),
+    ];
     let node = Node::start(&dir, &core.url(), TOKEN, &extra);
     core.hello(5.0).await.unwrap();
     node.socket_ready().await;
@@ -299,7 +312,7 @@ async fn resident_sessions_with_a_stand_in() {
     let log_before = node.log_text();
     drop(node);
     let node = Node::start(&dir, &core.url(), TOKEN, &extra);
-    core.hello(5.0).await.unwrap();
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     node.socket_ready().await;
     for _ in 0..100 {
         if node.log_text().contains("found 2 resident session(s)") {
@@ -340,8 +353,18 @@ async fn resident_sessions_with_a_stand_in() {
     let none = op(&sock, json!({"id": 8, "op": "session.prompt", "handle": "nobody", "text": "x"})).await;
     assert_eq!(none["error"], "no session for @nobody");
 
-    // 10. stop everything: the workspaces go too
-    assert_eq!(op(&sock, json!({"id": 9, "op": "session.stop", "handle": "ranger"})).await["ok"], true);
+    // 10. a despawn closes the agent's session, as agent.stop does: then nothing's open, and the workspaces go
+    let despawn = json!({"handle": "ranger"});
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 91, "kind": "despawn", "params": despawn, "machine": "testnode"})))
+        .unwrap();
+    let ended = core.seen(0, 15.0, |f| f["method"] == "PATCH" && f["path"] == "/v1/node/requests/91").await;
+    let ended = ended.unwrap_or_else(|| panic!("the despawn never ended:\n{}", node.log_text()));
+    assert_eq!(
+        (ended["body"]["status"].as_str(), ended["body"]["message"].as_str()),
+        (Some("done"), Some("@ranger despawned; its session stopped")),
+        "{ended}"
+    );
+    assert_eq!(status(&sock, "ranger").await["state"], "missing");
     assert_eq!(op(&sock, json!({"id": 10, "op": "session.list"})).await["sessions"], json!([]));
     let snap = herdr.session_snapshot().await.unwrap();
     assert!(!snap.workspaces.iter().any(|w| w.label == "@scout" || w.label == "@ranger" || w.label == "@oldie"));
