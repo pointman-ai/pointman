@@ -32,6 +32,7 @@ mod socket;
 mod spawns;
 mod stream;
 mod terminals;
+mod themes;
 mod usage;
 mod wakes;
 
@@ -82,6 +83,8 @@ enum Cmd {
     Permissions(cli::permissions::PermissionsArgs),
     /// Your app settings, which follow you to every device: show (--defaults), get, set, unset, edit app.toml
     Config(cli::settings::ConfigArgs),
+    /// Themes: list the built-in ones and yours, make one of yours from another, check a file
+    Themes(cli::themes::ThemesArgs),
     /// Your phones and Macs, and which of them this machine trusts to open terminals and answer questions: list, add, remove
     Devices(cli::devices::DevicesArgs),
     /// A terminal the Pointman app opened, here in your own terminal app (the app runs this: Settings › Terminals)
@@ -641,6 +644,7 @@ fn main() -> Result<()> {
         // P3 (MB-332)
         Cmd::Permissions(a) => cli::permissions::run(a),
         Cmd::Config(a) => cli::settings::run(a),
+        Cmd::Themes(a) => cli::themes::run(a),
         Cmd::Devices(a) => cli::devices::run(a),
         Cmd::Attach(a) => cli::attach::run(a), // P9 (MB-346)
         Cmd::Push(a) => cli::board::push(a),
@@ -763,6 +767,7 @@ async fn run(a: RunArgs) -> Result<()> {
     let stream = stream::Stream::new(offer);
     let (shutdown_tx, shutdown) = watch::channel(false);
     let config_stop = shutdown.clone(); // app.toml's follower ends with the node too (MB-366)
+    let themes_stop = shutdown.clone(); // and the themes folder's (MB-382)
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let machine = link.machine.clone();
     let machine_name = link.machine.clone();
@@ -925,6 +930,13 @@ async fn run(a: RunArgs) -> Result<()> {
         appconfig::app_file(),
         appconfig::synced_file(&socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home)),
         config_stop,
+    );
+    // the person's own themes, kept in step with ~/.config/pointman/themes/ (MB-382)
+    themes::follow(
+        stream.clone(),
+        themes::folder(),
+        themes::synced_dir(&socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home)),
+        themes_stop,
     );
     let questions = questions::Questions::new(
         stream.clone(),

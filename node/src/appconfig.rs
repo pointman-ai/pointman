@@ -369,12 +369,12 @@ pub fn sync(store: &dyn Store, file: &Path, synced: &Path, send: bool) -> Result
 
 /// Core as the node reaches it, over its stream: `/v1/node/config` is the config of the person who
 /// approved this machine (404 until someone has). Async all through, so nothing of it outlives the node.
-struct Node {
-    stream: Arc<Stream>,
+pub(crate) struct Node {
+    pub(crate) stream: Arc<Stream>,
 }
 
 impl Node {
-    async fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Value), String> {
+    pub(crate) async fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Value), String> {
         let raw = body.map(serde_json::value::to_raw_value).transpose().map_err(|e| e.to_string())?;
         let reply = self
             .stream
@@ -427,7 +427,7 @@ impl Node {
 }
 
 /// /v1's error message, whichever way it came.
-fn message(v: &Value) -> String {
+pub(crate) fn message(v: &Value) -> String {
     v.pointer("/error/message").or_else(|| v.get("message")).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 

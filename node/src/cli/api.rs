@@ -75,6 +75,11 @@ pub const PATHS: &[(&str, &str)] = &[
     ("POST", "/v1/workspaces/{ws}/extensions/{ext}/uninstall"),
     ("POST", "/v1/workspaces/{ws}/extensions/{ext}/sign-in"),
     ("POST", "/v1/workspaces/{ws}/commands/run"),
+    // MB-382: what the node calls over its stream to keep ~/.config/pointman/themes/ in step (themes.rs),
+    // here so core's test checks it serves them
+    ("GET", "/v1/node/themes"),
+    ("PUT", "/v1/node/themes/{id}"),
+    ("DELETE", "/v1/node/themes/{id}"),
     // MB-335: permission rules for ~/.claude/settings.json, asked for here and approved in the apps
     ("POST", "/v1/workspaces/{ws}/permissions"),
     ("GET", "/v1/workspaces/{ws}/permissions/{permission}"),

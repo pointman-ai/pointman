@@ -131,17 +131,43 @@ on screen. A still frame (time 0) is what shows otherwise, and what screenshots 
 
 ## Sync (core and node)
 
+MB-382: core's `server/themes.py` and `v1/themes.py`, the node's `node/src/themes.rs`, the CLI's
+`node/src/cli/themes.rs`.
+
 | Route | Who | What |
 |---|---|---|
-| `GET /v1/me/themes` | you | `{version, themes: [{id, toml, updated_at}]}` |
-| `PUT /v1/me/themes/{id}` | you | `{version, toml}`: checked as above (400 naming the problem), 409 with `current` when stale. A built-in's id is a 400 |
-| `DELETE /v1/me/themes/{id}` | you | `{version}` |
-| `GET`/`PUT`/`DELETE /v1/node/themes…` | a node | the same, as the person who approved the node's machine (as `/v1/node/config`) |
+| `GET /v1/me/themes` | you | `{version, themes: [{id, toml, updated_at}], updated_at, updated_by}`, by id. One version for all of them: any change moves it on |
+| `PUT /v1/me/themes/{id}` | you | `{version, toml}` → the list. 409 with `current` (the list) when stale. 400 when it isn't a theme: `message` names the first problem, `problems` has each as `{path, line, message}`. Also a 400: a file whose `[theme] id` isn't `{id}`, a built-in's id, over 64 KB, or a 101st theme. The same file again changes nothing |
+| `DELETE /v1/me/themes/{id}` | you | `{version}` → the list. 404 for one you don't have |
+| `GET`, `PUT`/`DELETE …/{id}` `/v1/node/themes` | a node | the same, as the person who approved the node's machine (as `/v1/node/config`) |
 
-A change is a `themes.updated` event for your apps (`{version}`; they read the list again), an audit
-row (`themes.set`), and a `{"t": "themes", "version": n}` frame to the nodes of the machines you
-approved. The node keeps `~/.config/pointman/themes/` in step: a file added, edited or removed there
-goes to core, and core's go to the folder.
+Core keeps each person's in one `person_themes` row (Postgres). A change is a `themes.updated` event
+for your apps (`themes: {version}`; they read the list again), an audit row (`themes.set`, with the theme
+and whether it was deleted), and a `{"t": "themes", "version": n}` frame to the nodes of the machines
+whose themes are yours: the ones you approved, as `/v1/node/themes` decides.
 
-`pointman themes list` (built-in and yours), `pointman themes new <id> [--from <theme>]` (a copy in
-your folder, to edit), `pointman themes check <file>`.
+The node keeps `~/.config/pointman/themes/` (`$XDG_CONFIG_HOME/pointman/themes/` when that's set) in step,
+when it connects, on the frame, and when a file there is saved (it looks every 2 s):
+
+- Each theme is a three-way merge: the folder now, the folder as it last agreed with core (kept as
+  `themes.synced/` beside the node's socket), and core. A file added or saved there goes to core; one
+  taken out is deleted in core. One that didn't change follows core: written, rewritten or taken out.
+- The first sync on a machine sends the files that differ from core and deletes nothing.
+- A file that isn't a theme (the node checks it as core does, against the schema built into it) stays as
+  saved and isn't sent; the node's log says why, once. So does one core refuses, until it changes.
+- Only `<id>.toml` files are themes: `My Theme.toml` is left be (the log says so).
+- A file saved again while a sync runs is the next sync's, never overwritten.
+- Another change reaching core first (a 409) starts the sync again from core's list.
+- A sync that fails waits 2 s, doubling to 60 s, and the follower ends with the node.
+
+The CLI works on the folder, offline; the node sends what it changes:
+
+- `pointman themes list [--json]`: the built-in ones (built into the binary from `themes/`), then yours,
+  each with what's wrong with it, if anything.
+- `pointman themes new <id> [--from <theme>]`: a copy of a built-in or one of yours (the first built-in by
+  `order` without `--from`), its id and name changed, the rest as it was; `--force` replaces one of yours.
+- `pointman themes check <file>…`: every problem as `file:line: key: what`. A file beside a `schema.toml`
+  (the repo's `themes/`) is checked against that schema, as a built-in.
+
+The checks are the same in core and the CLI: tests/fixtures/themes/checks.json lists cases both test
+against (tests/test_themes.py, node/src/themes.rs), each problem by key and line.

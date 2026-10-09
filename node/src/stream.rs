@@ -127,6 +127,8 @@ struct State {
     panes: Option<mpsc::UnboundedSender<Value>>,
     /// Where `config` frames go: the person's app settings changed (appconfig.rs, MB-366).
     config: Option<mpsc::UnboundedSender<Value>>,
+    /// Where `themes` frames go: the person's own themes changed (themes.rs, MB-382).
+    themes: Option<mpsc::UnboundedSender<Value>>,
 }
 
 /// Who this node is, and where core is.
@@ -238,6 +240,11 @@ impl Stream {
     /// From now on `config` frames from core (the person's app settings changed) go to `sink`.
     pub fn take_config_frames(&self, sink: mpsc::UnboundedSender<Value>) {
         self.state.lock().unwrap().config = Some(sink);
+    }
+
+    /// From now on `themes` frames from core (the person's own themes changed) go to `sink`.
+    pub fn take_theme_frames(&self, sink: mpsc::UnboundedSender<Value>) {
+        self.state.lock().unwrap().themes = Some(sink);
     }
 
     /// One frame that isn't a call (a terminal's or a pane's), sent as is when the stream is up. False when it
@@ -615,14 +622,21 @@ impl Stream {
                 }
                 return;
             }
-            if t == "config" {
-                let sink = self.state.lock().unwrap().config.clone();
+            if t == "config" || t == "themes" {
+                let sink = {
+                    let st = self.state.lock().unwrap();
+                    if t == "config" {
+                        st.config.clone()
+                    } else {
+                        st.themes.clone()
+                    }
+                };
                 match (sink, serde_json::from_str::<Value>(text)) {
                     (Some(sink), Ok(v)) => {
                         let _ = sink.send(v);
                     }
-                    (None, _) => debug!("a config frame, but this node doesn't keep app.toml"),
-                    (_, Err(e)) => warn!("a config frame that isn't JSON ({e})"),
+                    (None, _) => debug!("a {t} frame, but this node doesn't keep them"),
+                    (_, Err(e)) => warn!("a {t} frame that isn't JSON ({e})"),
                 }
                 return;
             }

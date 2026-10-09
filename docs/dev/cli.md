@@ -356,6 +356,17 @@ the person who approved the machine), and sends what you save in it (looked at e
 Your token ("Your token"): `--token`, `$POINTMAN_TOKEN`, else agent.toml's `projects_token`. Node settings
 (`node.*`, each machine's `node.toml`) come with MB-368.
 
+### `pointman themes list|new|check`
+
+Themes (MB-382, docs/dev/themes.md): the built-in ones, built into the binary from the repo's `themes/`,
+and yours, one `<id>.toml` each in `~/.config/pointman/themes/`. The node keeps that folder in step with
+core both ways, so a theme you save there reaches every device of yours. These work on the folder, offline.
+
+- `pointman themes list` lists both, each of yours with what's wrong with it, if anything. `--json` too.
+- `pointman themes new <id> [--from <theme>]` copies a built-in or one of yours under its own id and name,
+  for you to edit. `--force` replaces one of yours with that id.
+- `pointman themes check <file>…` names each problem as `file:line: key: what`, and fails if there's one.
+
 ### `pointman secrets add|list|remove|allow|disallow`
 
 The vault, the same as `/secrets` in the apps. The value is sealed on this machine to each approved
