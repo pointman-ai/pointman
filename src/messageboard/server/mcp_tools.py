@@ -1346,8 +1346,10 @@ def build(ctx) -> MCPServer:
             info = db.loads(s["info"], {}) or {}
         finally:
             conn.close()
-        what = (f"sets {', '.join(info.get('keys') or [])}" if info.get("kind") == "env"
-                else "puts the file's path in $MB_SECRET_FILE")
+        # as `pointman secrets run` hands each over: variables for env and value items (a value's is its name),
+        # a file for the rest (its path in $MB_SECRET_FILE)
+        what = (f"sets {', '.join(info.get('keys') or [s['name']])}"
+                if info.get("kind") in ("env", "value") else "puts the file's path in $MB_SECRET_FILE")
         return (f"Ticket for {s['name']}: `pointman secrets run {t} -- <command>` on {machine} {what} for that command "
                 "only. One use, within 5 minutes.")
 
