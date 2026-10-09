@@ -610,6 +610,8 @@ impl Runs {
             let p = |ext: &str| file(&me.logs, run_id, ext);
             let mut moves = 0u32;
             let mut later = 0u32;
+            // each part's own cost (Claude Code's `total_cost_usd` is its process's), summed for the run
+            let mut spent: Option<f64> = None;
             let mut retried = false;
             let mut fresh = false;
             let mut told: Option<(String, u64)> = None;
@@ -622,6 +624,9 @@ impl Runs {
                 }
                 let stopped = stop.load(std::sync::atomic::Ordering::Relaxed);
                 let (status, summary, error, cost) = seen.ending(stopped, &tail.join(" | "));
+                if let Some(c) = cost {
+                    spent = Some(spent.unwrap_or(0.0) + c);
+                }
                 let limits = last_limits(&p("json"));
                 let unsaved = !fresh
                     && (no_conversation(&tail.join(" | ")) || error.as_deref().is_some_and(no_conversation));
@@ -674,7 +679,7 @@ impl Runs {
                     }
                     warn!("run {run_id}: couldn't resume it with the {} post(s) that came after its turn", posts.len());
                 }
-                break (status, summary, error, cost);
+                break (status, summary, error, spent);
             };
             let (status, summary, error, cost) = ending;
             me.live.lock().unwrap().remove(&run_id);

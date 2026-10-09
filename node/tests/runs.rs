@@ -847,15 +847,17 @@ async fn a_wake_for_an_agent_whose_run_is_going_goes_into_it_or_waits_for_its_en
         .unwrap_or_else(|| panic!("run 7 isn't working:\n{}", node.log_text()));
     tokio::time::sleep(Duration::from_millis(500)).await; // its turn's over; it lingers
 
+    // a prompt and a wake together, both while it lingers: each goes into run 7 (held, or straight in
+    // while a resumed part's turn is open)
     ctl.send(Ctl::Send(json!({"t": "command", "id": 80, "kind": "agent.prompt",
                               "params": {"handle": "scene", "run_id": 7, "text": "Also this."}})))
         .unwrap();
-    let report = core.call(10.0, |f| f["path"] == "/v1/node/requests/80").await.expect("the prompt's report");
-    assert_eq!(report["body"]["status"], "done", "held for run 7: {report}");
     ctl.send(Ctl::Send(json!({"t": "command", "id": 82, "kind": "agent.wake",
                               "params": wake_of(8, &folder, "You are @scene. Second.")})))
         .unwrap();
-    let report = core.call(15.0, |f| f["path"] == "/v1/node/requests/82").await.expect("the second wake's report");
+    let report = core.seen(0, 15.0, |f| f["path"] == "/v1/node/requests/80").await.expect("the prompt's report");
+    assert_eq!(report["body"]["status"], "done", "held for run 7: {report}");
+    let report = core.seen(0, 15.0, |f| f["path"] == "/v1/node/requests/82").await.expect("the wake's report");
     assert_eq!(report["body"]["status"], "done", "{report}\n{}", node.log_text());
     assert_eq!(report["body"]["result"]["into_run"], 7, "{report}");
     let eight = core.seen(0, 15.0, |f| f["path"] == "/v1/node/runs/8" && body_of(f)["status"].is_string()).await;
@@ -863,12 +865,16 @@ async fn a_wake_for_an_agent_whose_run_is_going_goes_into_it_or_waits_for_its_en
     let seven = core.seen(0, 20.0, |f| f["path"] == "/v1/node/runs/7" && body_of(f)["status"].is_string()).await;
     let seven = seven.unwrap_or_else(|| panic!("run 7 never ended:\n{}", node.log_text()));
     assert_eq!(seven["body"]["status"], "done", "its own end, once it had the posts: {seven}");
-    // its first turn, then one for each in its session resumed: the prompt's answer waited for it to go in,
-    // and the wake came after that part's turn too
+    // each part's cost summed (Claude Code's total_cost_usd is its process's; the stand-in says 0.01 a turn)
+    let cost = seven["body"]["cost_usd"].as_f64().unwrap();
+    assert!(cost > 0.015, "more than one part's: {seven}");
+    // its first turn, then both posts in its session resumed
     let input = std::fs::read_to_string(dir.path("bin/input")).unwrap();
     let said: Vec<Value> = input.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     let said: Vec<&str> = said.iter().map(|l| l["message"]["content"].as_str().unwrap()).collect();
-    assert_eq!(said, ["You are @scene. First.", "Also this.", "You are @scene. Second."], "{input}");
+    assert_eq!(said[0], "You are @scene. First.", "{input}");
+    let later = said[1..].join("\n");
+    assert!(later.contains("Also this.") && later.contains("You are @scene. Second."), "{input}");
     assert!(node.log_text().contains("run 7: resumed with the posts that came after its turn"), "{}", node.log_text());
 }
 
