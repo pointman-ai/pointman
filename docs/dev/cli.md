@@ -59,7 +59,7 @@ For Claude Code (it starts these, not you)
 
 Running core (its admins)
   pointman core serve | backup | db | storage | setup-local | ext
-  pointman launchd install|uninstall --server
+  pointman launchd install|uninstall
 ```
 
 Each command has one name. The old ones (`mb …`, `node add`, `node upgrade`, `wake`, `vault`, `sync`,
@@ -476,7 +476,7 @@ For whoever runs the server. These run where core's data is (inside its containe
 | `pointman core db migrate-to-postgres URL [--replace]` | Copies a SQLite board into an empty Postgres database and checks every row ([Postgres](postgres.md)) |
 | `pointman core setup-local [--root DIR] [--port 8787]` | One-time setup for a board on this Mac: a token, agent.toml and the next steps |
 | `pointman core ext add REPO [TAG]`, `list`, `remove ID` | The workspace's catalogue of extensions from their own repos |
-| `pointman launchd install\|uninstall --server` | A board on this Mac as a launchd job |
+| `pointman launchd install\|uninstall` | A board on this Mac as a launchd job |
 
 ---
 

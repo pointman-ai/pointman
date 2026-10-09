@@ -28,7 +28,7 @@ CONFIG_PATH = Path(env("AGENT_CONFIG", "~/.config/message-board/agent.toml")).ex
 @dataclass
 class Config:
     """agent.toml's keys these commands read: where core is, this machine's token, and your token if
-    it's still kept there (`pointman token keep` moves it into the Keychain)."""
+    it's still kept there (`pointman core token keep` moves it into the Keychain)."""
     server: str
     token: str
     admin_token: str = ""

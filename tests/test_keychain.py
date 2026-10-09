@@ -65,7 +65,7 @@ def cfg(**kw):
 
 
 def test_commands_that_act_as_you_take_the_keychains_token(security, capsys):
-    with pytest.raises(SystemExit, match="pointman token keep"):
+    with pytest.raises(SystemExit, match="pointman core token keep"):
         cli.person_token(cfg(), "pointman secrets")
     local.save("https://core.example", "mb_secret-1")
     assert cli.person_token(cfg(), "pointman secrets") == "mb_secret-1"

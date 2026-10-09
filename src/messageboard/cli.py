@@ -1,12 +1,10 @@
 """The Python `pointman`: core's own commands (MB-328 part 3). A node's commands and the board's verbs
 are the Rust `pointman`'s (node/src/cli/), which hands these on to this one.
 
-    pointman serve | token          the server, and its tokens (where its data is, or as you)
-    pointman core serve | token | backup | db | storage | setup-local   the same, for core's admins
+    pointman core serve | token | backup | db | storage | setup-local   core, for its admins
     pointman core ext add|list|remove   the workspace's catalogue of extensions
     pointman pair                   a QR code to connect the iPhone app (with --data, or a local core)
     pointman launchd install        the server's background job on this Mac
-    pointman node service install --server   the same, as the Rust `pointman` passes it on
     pointman projects check FILE    check a project file without a server
 """
 
@@ -255,7 +253,7 @@ def cmd_token(args) -> None:
             lines = [f"  app_{m['id']:<6} @{m['handle'] or '?':<12} made {when(m['created_at'])}, last used "
                      f"{when(m['last_used'])}, {'paired from another app' if m['paired'] else 'made over the API or CLI'}"
                      f"{', a device already' if m['paired_at'] else ''}" for m in e.matches]
-            raise SystemExit(f"{e}, as `pointman token device app_<id>`:\n" + "\n".join(lines)) from None
+            raise SystemExit(f"{e}, as `pointman core token device app_<id>`:\n" + "\n".join(lines)) from None
         except pairing.PairingError as e:
             raise SystemExit(str(e)) from None
         print(f"app_{t['id']} ({t['name']!r}, @{t['handle']}, last used {when(t['last_used'])}) is a device now: it "
@@ -263,7 +261,7 @@ def cmd_token(args) -> None:
 
 
 def token_keychain(action: str, read=None) -> None:
-    """`pointman token keep`: your token into this Mac's Keychain, where macOS asks you before anything
+    """`pointman core token keep`: your token into this Mac's Keychain, where macOS asks you before anything
     reads it (MB-270). It moves agent.toml's admin_token, if there is one, else asks for it. `forget`
     takes it out again."""
     from . import local
@@ -456,23 +454,6 @@ def cmd_launchd(args) -> None:
         launchd.uninstall()
 
 
-def node_service(argv: list[str]) -> list[str]:
-    """`pointman node service install|remove` with the server's options (--server, --port, --moved-to),
-    which the Rust `pointman` passes on (node/src/cli/setup.rs's argv): `launchd install|uninstall`. With
-    none, it's the node's own service, which is the Rust `pointman`'s."""
-    action = argv[2] if len(argv) > 2 else "install"
-    rest = argv[3:]
-    if action in ("-h", "--help"):
-        return ["launchd", "--help"]
-    if action not in ("install", "remove"):
-        raise SystemExit("pointman node service install | remove")
-    if not any(a in ("-h", "--help", "--server", "--port", "--moved-to") or a.startswith(("--port=", "--moved-to="))
-               for a in rest):
-        raise SystemExit("this machine's node service is the Rust pointman's: `pointman node service "
-                         f"{action}` there. Here, the server's job: pointman node service {action} --server")
-    return ["launchd", "install" if action == "install" else "uninstall", *rest]
-
-
 # ---------------------------------------------------------------- projects
 
 
@@ -506,19 +487,19 @@ def cmd_projects(args) -> None:
 
 def person_token(cfg, what: str) -> str:
     """Your token, for the commands that act as you (MB-270; James, thread 2800 [3968]): on a Mac, from the
-    Keychain, where macOS asks you each time (`pointman token keep` puts it there); elsewhere, asked for
+    Keychain, where macOS asks you each time (`pointman core token keep` puts it there); elsewhere, asked for
     and not kept. agent.toml's `admin_token` still works, but any agent here can read it."""
     from . import local
 
     if cfg.admin_token:
-        print("agent.toml's admin_token can be read by any agent here: `pointman token keep` moves it into the "
+        print("agent.toml's admin_token can be read by any agent here: `pointman core token keep` moves it into the "
               "Keychain", file=sys.stderr)
         return cfg.admin_token
     if local.available():
         token = local.read(cfg.server)
         if token:
             return token
-        raise SystemExit(f"{what} acts as you: keep your token in the Keychain with `pointman token keep` "
+        raise SystemExit(f"{what} acts as you: keep your token in the Keychain with `pointman core token keep` "
                          "(or click Allow when macOS asks)")
     if sys.stdin.isatty():
         import getpass
@@ -551,8 +532,6 @@ PROG = "pointman"
 
 def main(argv: list[str] | None = None) -> None:
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv[:2] == ["node", "service"]:
-        argv = node_service(argv)
     if len(argv) >= 2 and argv[0] in NEW_HOMES and argv[1] in NEW_HOMES[argv[0]]:
         argv = NEW_HOMES[argv[0]][argv[1]][0] + argv[2:]          # the old command, under its new name
     elif argv and argv[0] in OLD_NAMES and sys.stderr.isatty():
@@ -597,11 +576,6 @@ def main(argv: list[str] | None = None) -> None:
     pj.add_argument("action", choices=["check"])
     pj.add_argument("files", nargs="+", help="files to check (projects.toml is the workspace file)")
     pj.set_defaults(func=cmd_projects)
-
-    no = sub.add_parser("node", help="node service install|remove --server: the server's background job (the "
-                                     "node's own is the Rust pointman's)")
-    nosub = no.add_subparsers(dest="action", required=True)
-    nosub.add_parser("service", help="install | remove --server [--port N] [--moved-to URL]: as launchd", add_help=False)
 
     co = sub.add_parser("core", help="the server, for its admins: serve, tokens, backups (pointman core --help)")
     cosub = co.add_subparsers(dest="action", required=True)
@@ -648,7 +622,6 @@ def main(argv: list[str] | None = None) -> None:
 
     ld = sub.add_parser("launchd", help="run the server in the background at login (on this Mac)")
     ld.add_argument("action", choices=["install", "uninstall"])
-    ld.add_argument("--server", action="store_true", help="(the server's is the only job now; kept for older commands)")
     ld.add_argument("--port", type=int, default=DEFAULT_PORT)
     ld.add_argument("--moved-to", metavar="URL",
                     help="run the local server only to point old clients at the board's new address")

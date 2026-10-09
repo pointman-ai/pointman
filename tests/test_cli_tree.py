@@ -18,7 +18,7 @@ SRC = Path(cli.__file__).resolve().parents[1]
 
 # every verb that stays, as core's image runs it and the Rust `pointman` passes it on (node/src/cli/)
 KEPT = [[], ["serve"], ["token"], ["pair"], ["projects"], ["backup"], ["db"], ["db", "migrate-to-postgres"],
-        ["storage"], ["setup-local"], ["launchd"], ["node", "service"], ["node", "service", "install"],
+        ["storage"], ["setup-local"], ["launchd"],
         ["core"], ["core", "serve"], ["core", "token"], ["core", "backup"], ["core", "db"], ["core", "storage"],
         ["core", "setup-local"], ["core", "ext"], ["core", "ext", "add"], ["core", "ext", "list"],
         ["core", "ext", "remove"]]
@@ -26,7 +26,7 @@ KEPT = [[], ["serve"], ["token"], ["pair"], ["projects"], ["backup"], ["db"], ["
 
 def test_every_verb_that_stays_runs_without_agent(tmp_path):
     """With messageboard.agent blocked, as once shipwright deletes it: each verb's --help, and `projects
-    check` and `node service install` for real (a fresh process: this one has agent/ imported)."""
+    check` for real (a fresh process: this one has agent/ imported)."""
     ok = tmp_path / "MB.toml"
     ok.write_text('[project]\nkey = "MB"\ntitle = "Message Board"\n')
     script = textwrap.dedent(f"""
@@ -47,8 +47,6 @@ def test_every_verb_that_stays_runs_without_agent(tmp_path):
             code, out = run([*verb, "--help"])
             assert code == 0 and out.startswith("usage: pointman"), (verb, code, out)
         assert run(["projects", "check", {str(ok)!r}]) == (0, {str(ok) + ": ok" + chr(10)!r})
-        code, _ = run(["node", "service", "install"])
-        assert "Rust pointman's" in str(code), code
         assert not [m for m in sys.modules if m.startswith("messageboard.agent.")]
         print("ok")
     """)
@@ -108,26 +106,21 @@ def test_core_homes_run_the_old_commands(calls):
         ("cmd_storage", "stats")]
 
 
-def test_node_service_with_the_servers_options_is_launchd(monkeypatch):
-    """The Rust `pointman` does `node service install|remove` itself, and passes it on with launchd's
-    other options (node/src/cli/setup.rs's argv): those are the server's job now."""
+def test_launchd_has_one_name_and_only_the_servers_job(monkeypatch):
+    """`launchd install|uninstall` is the server's background job, by that name only (James, thread 868
+    [5730]): no `node service … --server` for it, no `--server` flag, and no node job (the Rust `pointman`'s)."""
     got = []
     monkeypatch.setattr(cli, "cmd_launchd", got.append)
-    cli.main(["node", "service", "install", "--server"])
-    cli.main(["node", "service", "remove", "--port", "8788"])
-    cli.main(["node", "service", "install", "--moved-to", "https://core.example"])
     cli.main(["launchd", "install"])
-    cli.main(["launchd", "uninstall", "--server"])                # the old flag still works
+    cli.main(["launchd", "uninstall", "--port", "8788"])
+    cli.main(["launchd", "install", "--moved-to", "https://core.example"])
     assert [(a.action, a.port, a.moved_to) for a in got] == [
-        ("install", 8787, None), ("uninstall", 8788, None), ("install", 8787, "https://core.example"),
-        ("install", 8787, None), ("uninstall", 8787, None)]
-    with pytest.raises(SystemExit, match="node service is the Rust pointman's"):
-        cli.main(["node", "service", "install"])
-    with pytest.raises(SystemExit, match="install | remove"):
-        cli.main(["node", "service", "start", "--server"])
-    with pytest.raises(SystemExit) as e:                          # the node's job isn't this one's to make
-        cli.main(["launchd", "install", "--agent"])
-    assert e.value.code == 2
+        ("install", 8787, None), ("uninstall", 8788, None), ("install", 8787, "https://core.example")]
+    for old in (["node", "service", "install", "--server"], ["launchd", "install", "--server"],
+                ["launchd", "install", "--agent"]):
+        with pytest.raises(SystemExit) as e:
+            cli.main(old)
+        assert e.value.code == 2, old
 
 
 def test_launchd_is_the_servers_job_on_a_mac(monkeypatch):
@@ -138,7 +131,7 @@ def test_launchd_is_the_servers_job_on_a_mac(monkeypatch):
     monkeypatch.setattr(launchd, "uninstall", lambda **k: got.append(("uninstall", k)))
     monkeypatch.setattr(cli.sys, "platform", "darwin")
     cli.main(["launchd", "install", "--port", "9000"])
-    cli.main(["node", "service", "remove", "--server"])
+    cli.main(["launchd", "uninstall"])
     assert got == [("install", {"port": 9000, "moved_to": None}), ("uninstall", {})]
     monkeypatch.setattr(cli.sys, "platform", "linux")
     with pytest.raises(SystemExit, match="launchd is the Mac's: elsewhere core runs in Docker"):
