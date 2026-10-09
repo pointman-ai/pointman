@@ -36,6 +36,17 @@ struct PanelsView: View {
                             .allowsHitTesting(!hidden)
                             .accessibilityHidden(hidden)
                     }
+                    // outside each panel's rounded corner, the column's sky over what the panel draws square there (a
+                    // thread's title bar and reply box; James, 5966 [5967] and 6216 [6442]). Drawn over the panels,
+                    // not in them: rounding a thread's own title bar and reply box froze the app at launch (ec408838)
+                    if multi {
+                        PanelCorners(frames: Array(frames.values), radius: Radius.card)
+                            .fill(.clear)
+                            .overlay { SkyBackground() }        // the same sky the column has behind the panels
+                            .mask { PanelCorners(frames: Array(frames.values), radius: Radius.card) }
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
                     if multi && panels.zoomed == nil { dividers(room) }
                     if let dropTarget, let f = frames[dropTarget.panel] {
                         PanelDropHighlight(target: dropTarget, frame: f, title: title(of: dropTarget.content))
@@ -876,5 +887,21 @@ private struct PanelKeysCard: View {
         .shadow(radius: 20, y: 6)
         .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// What's outside each panel's rounded corners and inside its square: the four corner pieces of every frame.
+struct PanelCorners: Shape {
+    let frames: [CGRect]
+    let radius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        for f in frames where f.width > 2 * radius && f.height > 2 * radius {
+            let square = Path(f)
+            let rounded = Path(roundedRect: f, cornerRadius: radius, style: .continuous)
+            path.addPath(square.subtracting(rounded))
+        }
+        return path
     }
 }
