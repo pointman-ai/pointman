@@ -605,12 +605,14 @@ final class AppModel {
         if list.count != needsYou { needsYou = list.count }
     }
 
-    /// Machines and runs, at most every 10 s while run and job events come: runs update their
-    /// activity every few seconds, and each refresh is five requests (16 a minute, MB-311).
+    /// Machines and runs, at most every 30 s while run and job events come: runs update their
+    /// activity every few seconds, and each refresh is four requests. Every 10 s that was 24 a minute
+    /// whenever agents were at work (MB-311; sprint, thread 6216), for machines' health and the runs
+    /// behind it, which a thread's own runs (runRevs) and Today's ring don't wait on.
     private func refreshStatusSoon() {
         guard statusReload == nil else { return }       // one already waiting covers these too
         statusReload = Task {
-            try? await Task.sleep(for: .seconds(10))
+            try? await Task.sleep(for: .seconds(30))
             statusReload = nil
             if !Task.isCancelled { await refreshStatus() }
         }
