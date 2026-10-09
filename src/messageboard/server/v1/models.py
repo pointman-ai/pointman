@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Generic, Literal, TypeVar
+from typing import Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -617,7 +617,8 @@ class EventOut(BaseModel):
                                   "for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or "
                                   "gone) | permission.updated (a permission card approved, added, failed or "
                                   "declined) | layout.updated (yours: your panes' layout, saved from another device "
-                                  "or by an agent of yours)")
+                                  "or by an agent of yours) | config.updated (yours: your settings, changed on "
+                                  "another device, by the CLI or in app.toml)")
     at: str
     workspace: str
     channel: str | None = None
@@ -641,6 +642,7 @@ class EventOut(BaseModel):
     counts: "EventCounts | None" = Field(None, description="thread.created, post.created, post.deleted, thread.read: "
                                                            "your badges after it, so the apps needn't ask")
     layout: "LayoutOut | None" = Field(None, description="layout.updated (yours): your layout as it is now")
+    config: "ConfigOut | None" = Field(None, description="config.updated (yours): your settings as they are now")
 
 
 class EventCounts(BaseModel):
@@ -1511,6 +1513,33 @@ class LayoutOut(BaseModel):
     windows: list[dict] | None = None
     updated_at: str | None = None
     updated_by: str | None = Field(None, description="who saved it last (a handle: you, or an agent of yours)")
+
+
+class ConfigKeyOut(BaseModel):
+    """One setting: what it takes, its default, and what it does (`pointman config show --defaults`)."""
+    key: str = Field(examples=["app.panes.terminal.on_exit"])
+    type: str = Field(description="enum | bool")
+    default: Any = None
+    doc: str
+    values: list[str] | None = Field(None, description="an enum's")
+
+
+class ConfigSchemaOut(BaseModel):
+    keys: list[ConfigKeyOut]
+
+
+class ConfigOut(BaseModel):
+    """A person's settings (MB-364): the same on every device of theirs, and in ~/.config/pointman/app.toml."""
+    version: int = Field(description="0: none set yet")
+    values: dict[str, Any] = Field(description="every key, its default filled in where they set none")
+    set: list[str] = Field(default_factory=list, description="the keys they set themselves")
+    updated_at: str | None = None
+    updated_by: str | None = Field(None, description="who changed them last (a handle)")
+
+
+class ConfigIn(BaseModel):
+    version: int = Field(description="the version you read (0 for none yet): 409 with `current` if it moved on")
+    values: dict[str, Any] = Field(description="only these keys change; null puts one back to its default")
 
 
 EventOut.model_rebuild()
