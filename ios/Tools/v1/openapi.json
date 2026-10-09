@@ -7916,7 +7916,7 @@
   },
   "/config/schema": {
    "get": {
-    "description": "Every setting: what it takes, its default, and what it does.",
+    "description": "Every setting: what it takes, its default, and what it does. Any token: a node renders app.toml\nfrom it, the CLI checks `set` against it.",
     "operationId": "configSchema",
     "responses": {
      "200": {

@@ -31,6 +31,7 @@ struct AppConfig: Codable, Equatable {
     static let agentsKey = "app.panes.agents"
     static let blockedKey = "app.panes.blocked"
     static let onExitKey = "app.panes.terminal.on_exit"
+    static let barKey = "app.panes.bar"
 
     /// agents may open, move and close your panes
     var panesAgents: Bool { values[Self.agentsKey]?.bool ?? true }
@@ -49,6 +50,18 @@ struct AppConfig: Codable, Equatable {
     }
 
     var terminalOnExit: OnExit { values[Self.onExitKey]?.string.flatMap(OnExit.init) ?? .close }
+
+    /// A pane's bar, its title and buttons, with several panes on screen (James, 4841 [5719], [5724]).
+    enum Bar: String {
+        /// on top, the pane under it
+        case always
+        /// over the pane's top while the pointer's in it (on a touch screen, the focused pane's)
+        case hover
+        /// none: the keys split, move and close
+        case hidden
+    }
+
+    var panesBar: Bar { values[Self.barKey]?.string.flatMap(Bar.init) ?? .hover }
 }
 
 extension AppModel {

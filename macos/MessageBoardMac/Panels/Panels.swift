@@ -410,6 +410,8 @@ extension EnvironmentValues {
     @Entry var panelFocused = true
     /// This view is one of several panels: its thread's title is on the panel's strip, not the window's.
     @Entry var inPanel = false
+    /// how the panel's strip shows (`app.panes.bar`): `.always` is a strip above it, the rest leave it the panel's top
+    @Entry var panelBar: AppConfig.Bar = .hidden
 }
 
 extension View {

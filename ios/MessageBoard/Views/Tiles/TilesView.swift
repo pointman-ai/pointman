@@ -75,8 +75,10 @@ struct TilesView: View {
     }
 }
 
-/// One panel: with several, a strip on top (its number, what it is, split, more and close) and a ring
-/// while it has the focus; alone, just what it shows, under the column's own bar.
+/// One panel: with several, a strip on top (its number, what it is, split, more and close: its bar) and
+/// a ring while it has the focus; alone, just what it shows, under the column's own bar. The bar follows
+/// `app.panes.bar` (James, 4841 [5719]): on top; over the panel's top while it has the focus or the
+/// pointer (a touch has no hover), so what's under keeps its size; or not at all.
 private struct TilePanel: View {
     @Environment(AppModel.self) private var model
     @Environment(TouchTiles.self) private var tiles
@@ -88,14 +90,22 @@ private struct TilePanel: View {
     let narrow: Bool
     @Binding var moving: (panel: UUID, at: CGPoint)?
     let frames: [UUID: CGRect]
+    @State private var hovering = false
+
+    private var bar: AppConfig.Bar { chrome ? (model.config ?? AppConfig()).panesBar : .hidden }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
         VStack(spacing: 0) {
-            if chrome { strip }
+            if bar == .always { strip }
             TileContent(panel: panel, focused: focused)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .overlay(alignment: .top) {
+            if bar == .hover && (focused || hovering || moving?.panel == panel.id) { strip.transition(.opacity) }
+        }
+        .onHover { inside in withAnimation(.easeOut(duration: 0.12)) { hovering = inside } }
+        .animation(.easeOut(duration: 0.12), value: focused)
         .background { if chrome { SkyBackground() } }
         .clipShape(shape)
         .overlay {

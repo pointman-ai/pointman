@@ -9,6 +9,8 @@ struct ThreadView: View {
     @Environment(\.controlActiveState) private var active
     /// one of several panels: the panel's strip has its title and menu, so the window's are left alone
     @Environment(\.inPanel) private var inPanel
+    /// the panel's strip shows all the time (`app.panes.bar`): it has the title, so the thread needn't
+    @Environment(\.panelBar) private var bar
     let threadId: Int
     var focus: Int?
     /// what the thread is about, above its posts in place of its title bar: an item's task card
@@ -377,9 +379,11 @@ struct ThreadView: View {
     /// Pinned above the posts: the title, where the thread is, and who's in it.
     private func titleBar(_ t: ForumThread) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            if !inPanel { Text(t.title).font(.title2.bold()).lineLimit(2).textSelection(.enabled) }   // a panel's strip has it
+            if !(inPanel && bar == .always) {                    // a strip that's always there has it
+                Text(t.title).font(.title2.bold()).lineLimit(2).textSelection(.enabled)
+            }
             HStack(spacing: 6) {
-                if !inPanel {                                        // a panel's strip names the channel
+                if !(inPanel && bar == .always) {                   // and names the channel
                     Text(model.channels.first { $0.id == t.channelId }?.title ?? "")
                     Text("·")
                 }

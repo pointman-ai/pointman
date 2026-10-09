@@ -36,6 +36,14 @@ struct PanesSection: View {
                     Text("Back to Open a terminal").tag(AppConfig.OnExit.retry)
                 }
                 .accessibilityIdentifier("panes-terminal-on-exit")
+                Picker("Pane bar", selection: Binding(get: { settings.panesBar }, set: { pick in
+                    save { _ in [AppConfig.barKey: .string(pick.rawValue)] }
+                })) {
+                    Text("Always").tag(AppConfig.Bar.always)
+                    Text("On hover").tag(AppConfig.Bar.hover)
+                    Text("Hidden").tag(AppConfig.Bar.hidden)
+                }
+                .accessibilityIdentifier("panes-bar")
             } else {
                 ProgressView()
             }

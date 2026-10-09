@@ -168,7 +168,8 @@ internal struct Client: APIProtocol {
     }
     /// Config Schema
     ///
-    /// Every setting: what it takes, its default, and what it does.
+    /// Every setting: what it takes, its default, and what it does. Any token: a node renders app.toml
+    /// from it, the CLI checks `set` against it.
     ///
     /// - Remark: HTTP `GET /config/schema`.
     /// - Remark: Generated from `#/paths//config/schema/get(configSchema)`.

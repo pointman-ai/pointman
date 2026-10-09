@@ -226,9 +226,7 @@ struct TerminalTile: View {
 
     private func live(_ session: TerminalSession) -> some View {
         VStack(spacing: 0) {
-            TerminalLiveBanner(session: session)
-                .padding(.horizontal, Space.m).padding(.vertical, Space.s)
-            TerminalCanvas(session: session, box: screen)
+            TerminalCanvas(session: session, box: screen)            // no live box over it (James, 4841 [5719])
                 .clipShape(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
                 .padding(.horizontal, Space.s)
             if session.isLive && session.target.kind == .session && TerminalTyping.allowed {
