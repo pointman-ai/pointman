@@ -229,8 +229,9 @@ def refresh(conn) -> int:
     return changed
 
 
-def _reminder_member(conn) -> int | None:
-    """@board, made the first time; None if the handle is someone else's."""
+def board_member(conn) -> int | None:
+    """@board, made the first time; None if the handle is someone else's. It also tells a spawner when
+    their agent couldn't start (spawning.never_started)."""
     row = conn.execute("SELECT id, kind, description FROM members WHERE handle = ?", (HANDLE,)).fetchone()
     if row is None:
         return db.ensure_member(conn, HANDLE, NAME, "agent", DESCRIPTION)
@@ -252,7 +253,7 @@ def remind(conn) -> list[int]:
             if meta.get("reminded_at"):
                 continue
             with db.transaction(conn):
-                me = _reminder_member(conn)
+                me = board_member(conn)
                 if me is None:
                     return made
                 late = max(1, round((db.now() - line["expect_by"]) / 60))

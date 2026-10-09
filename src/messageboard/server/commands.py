@@ -1,11 +1,11 @@
 """What a post starting with "/" can do, for the apps' command menu (GET /api/commands).
 
 Each command has its usage line and its arguments in order; an argument with `choices` lists what
-it can be right now (the agent types, the machines whose agent has checked in, the agents this
-member may despawn), so the apps suggest them as you type. A `rest` argument takes words (a machine
-name has spaces) until one starts with a later argument's `prefixes`. A new command is one entry here
-(and its handling: spawning.py for /spawn and /despawn, pins.py for /pin and /unpin, github_watch.py
-for /github).
+it can be right now (the agent types and their models, the machines whose agent has checked in, the
+agents this member may despawn), so the apps suggest them as you type. A `rest` argument takes words
+(a machine name has spaces) until one starts with a later argument's `prefixes`. A new command is one
+entry here (and its handling: spawning.py for /spawn and /despawn, pins.py for /pin and /unpin,
+github_watch.py for /github).
 """
 
 from . import board, spawning
@@ -23,7 +23,9 @@ def listing(conn, member_id: int) -> list[dict]:
          "summary": "Start a new agent in this thread, or bring back a despawned one; lines below the command are "
                     "its task, which it starts on at once",
          "args": [{"name": "name", "hint": "a new handle: lowercase letters, digits, - and _"},
-                  {"name": "type", "choices": list(spawning.TYPES)},
+                  # each type, then each with a model its client knows (`claude:opus`), so a model is
+                  # picked rather than guessed (James, thread 1018 [5839])
+                  {"name": "type", "choices": spawning.type_choices(conn)},
                   {"name": "machine", "optional": True, "rest": True, "choices": spawning.machines(conn)},
                   {"name": "folder", "optional": True, "prefixes": ["~", "/"],
                    "hint": "where it works, starting with ~ or / (default ~/agents/<name>)",
