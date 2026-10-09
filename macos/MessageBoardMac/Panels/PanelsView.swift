@@ -842,7 +842,7 @@ private struct PanelKeysCard: View {
         [("Split right", "⌘D"), ("Split down", "⇧⌘D"), ("Zoom panel", "⇧⌘↩"), ("Close panel", "⌘W"), ("Reopen", "⇧⌘T")],
         [("Move focus", "⌥⌘ ←↑↓→"), ("Previous, next", "⌘[ ⌘]"), ("Resize", "⌃⌘ ←↑↓→"), ("Even out", "⌃⌘="),
          ("Swap panel", "⌃⇧⌘ ←↑↓→")],
-        [("Move panel", "drag its strip"), ("Save layout", "⇧⌘S"), ("Open layout", "⌃1–9"), ("Sidebar", "⌃⌘S")],
+        [("Move panel", "drag title"), ("Save layout", "⇧⌘S"), ("Open layout", "⌃1–9"), ("Sidebar", "⌃⌘S")],
     ]
     private static let singleKeys: [[(String, String)]] = [
         [("Split right", "⌘D"), ("Split down", "⇧⌘D"), ("Sidebar", "⌃⌘S")],
