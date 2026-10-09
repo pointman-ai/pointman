@@ -188,6 +188,25 @@ final class CachedOpenTests: XCTestCase {
     }
 }
 
+/// Today draws as it was last loaded, at once, while it loads again (sprint, thread 6216).
+final class KeptTodayTests: XCTestCase {
+    func testTodayIsKeptAndAnotherDaysLendsOnlyWhatIsntTheDays() throws {
+        let run = AgentRun(id: 1, handle: "scene", name: "Scene", channelId: 3, threadId: 9, triggerMessageId: nil, status: "running",
+                           sessionId: nil, startedAt: 100, finishedAt: nil, costUsd: nil, error: nil, summary: nil, activity: nil, steps: nil)
+        var state = TodayState()
+        state.working = [run]
+        state.today = [run]
+        state.machines = 3
+        state.machinesOnline = 2
+        let kept = try JSONDecoder().decode(KeptToday.self, from: JSONEncoder().encode(KeptToday(day: 1000, state: state)))
+        XCTAssertEqual(kept.shown(on: 1000), state, "the same day: all of it")
+        let tomorrow = kept.shown(on: 1000 + 86_400)
+        XCTAssertTrue(tomorrow.working.isEmpty && tomorrow.today.isEmpty, "yesterday's runs aren't today's")
+        XCTAssertEqual(tomorrow.machines, 3)
+        XCTAssertEqual(tomorrow.machinesOnline, 2)
+    }
+}
+
 /// A thread's agents at work from run events, which carry the run (sprint, thread 6216): no request
 /// after each, and a run that ended goes.
 @MainActor
@@ -226,6 +245,14 @@ final class LiveRunsTests: XCTestCase {
         bare["cursor"] = "ev_8"
         model.apply([try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: bare))])
         XCTAssertEqual(model.runRevs[9], "ev_8", "an older core's event without its run: the thread asks, as before")
+        XCTAssertEqual(model.liveRunsAll.map(\.id), [5], "and the workspace's, for Today")
+        var threadless = json
+        threadless["thread"] = nil
+        threadless["cursor"] = "ev_9"
+        threadless["run"] = ["id": "run_6", "status": "running", "channel": "ch_3", "started_at": "2026-10-09T18:01:00Z",
+                             "agent": ["id": "mem_5", "handle": "loupe", "name": "Loupe", "kind": "agent"]]
+        model.apply([try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: threadless))])
+        XCTAssertEqual(model.liveRunsAll.map(\.id), [5, 6], "a run outside a thread counts for Today too")
     }
 }
 

@@ -1243,7 +1243,8 @@ impl Waker {
                 // so while it ran on)
                 let going = |run: i64| {
                     cmd.kind == "agent.prompt"
-                        && Self::handle_of(&cmd.params).is_ok_and(|h| self.runs.has(&h) == Some(run))
+                        && (self.runs.ended_lately(run)
+                            || Self::handle_of(&cmd.params).is_ok_and(|h| self.runs.has(&h) == Some(run)))
                 };
                 if let Some(run) = run_id.filter(|r| cmd.kind != "agent.stop" && !going(*r)) {
                     self.finish_run(run, "failed", Some(why.clone()));
@@ -1254,6 +1255,7 @@ impl Waker {
     }
 
     async fn wake(&self, params: &Value) -> Result<(String, Value), String> {
+        let begun = std::time::Instant::now();
         let wake = parse_wake(params)?;
         // one run at a time per agent: a second would take the same session. A wake for an agent whose run
         // is still going (core sends one when it takes that run for over) is that run's: the posts go into
@@ -1277,7 +1279,7 @@ impl Waker {
         // everything that reads the agent's folder, its files and the CLI's, off the runtime's threads: on
         // 8 Oct macOS's sandboxd hung, a `canonicalize` here waited 5 hours on it, and the node (then one
         // thread) stopped whole (thread 5179 [5323]); now only this wake waits
-        let begun = std::time::Instant::now();
+        let configuring = std::time::Instant::now();
         let (wake, folder, argv) = crate::runs::off_runtime(|| -> Result<_, String> {
             let mut wake = wake;
             let allow = Allow::load(&self.opts.allow_file)?;
@@ -1351,7 +1353,7 @@ impl Waker {
             let argv = argv(&claude, &wake, &file, settings.as_ref(), wake.resident);
             Ok((wake, folder, argv))
         })?;
-        let configured = begun.elapsed();
+        let configured = configuring.elapsed();
         if !wake.resident {
             // not resident: `claude -p`, which ends with its turn (runs.rs)
             let env = vec![
@@ -1391,7 +1393,7 @@ impl Waker {
                     wake.handle,
                     begun.elapsed().as_secs_f64(),
                     configured.as_secs_f64(),
-                    (begun.elapsed() - configured).as_secs_f64()
+                    configuring.elapsed().saturating_sub(configured).as_secs_f64()
                 );
             }
             return Ok((format!("@{}'s run started ({how})", wake.handle), json!({"pid": pid, "state": "working"})));

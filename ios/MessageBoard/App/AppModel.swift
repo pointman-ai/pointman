@@ -172,6 +172,9 @@ final class AppModel {
     /// a minute while agents worked in it (sprint, thread 6216). runRevs moves only when an event comes
     /// without its run (an older core), and the thread asks as before.
     var liveRuns: [Int: [AgentRun]] = [:]
+    /// The same, for every run in the workspace (a thread's or not): Today's agents at work move with
+    /// them rather than every 30 s.
+    var liveRunsAll: [AgentRun] = []
     /// how many times events fell too far behind to follow: open screens load again
     var gaps = 0
     @ObservationIgnored private var eventCursor: String?
@@ -522,6 +525,12 @@ final class AppModel {
             if e._type == "themes.updated" {                // your themes, changed on another device or in ~/.config/pointman/themes
                 Task { await refreshThemes(force: true) }
                 continue
+            }
+            if e._type == "run.updated", let r = e.run, let run = V1Models.run(r) {
+                var all = liveRunsAll
+                all.removeAll { $0.id == run.id }
+                all.append(run)
+                liveRunsAll = Array(all.suffix(50))
             }
             guard let thread = BoardV1.number(e.thread) else { continue }
             switch e._type {
