@@ -745,6 +745,7 @@ internal protocol APIProtocol: Sendable {
     /// List Machines
     ///
     /// The workspace's machines that sent a key for secrets: approved, waiting, or with a new key to approve.
+    /// Each with the devices its node has pinned (`devices`, from its heartbeat).
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/machines`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/get(listMachines)`.
@@ -757,6 +758,27 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/machines/{machine}/approve`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/approve/post(approveMachine)`.
     func approveMachine(_ input: Operations.ApproveMachine.Input) async throws -> Operations.ApproveMachine.Output
+    /// Trust Device
+    ///
+    /// Trust one of your devices on a machine, from a device that machine trusts already: `signed` is
+    /// `device.allow` with the new device's fingerprint, signed behind Face ID or Touch ID. The machine's
+    /// node checks the signature, fetches the key by that fingerprint and pins it. The answer is the job:
+    /// follow it as any job (GET …/jobs/{job}, `job.updated` events); its result says what the node did.
+    /// Owners only, through a device's app; audited. 409 while the machine's node isn't on the stream taking
+    /// device approvals (a signature is good for a minute, so it can't wait).
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/machines/{machine}/devices`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/devices/post(trustDevice)`.
+    func trustDevice(_ input: Operations.TrustDevice.Input) async throws -> Operations.TrustDevice.Output
+    /// Untrust Device
+    ///
+    /// Stop trusting a device on a machine (a lost phone, say), from one it trusts: `signed` is
+    /// `device.remove` with that fingerprint. The node unpins it, unless it's the last one there. Answered,
+    /// and refused, as trusting one is.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/machines/{machine}/devices/{fingerprint}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/devices/{fingerprint}/delete(untrustDevice)`.
+    func untrustDevice(_ input: Operations.UntrustDevice.Input) async throws -> Operations.UntrustDevice.Output
     /// List Permissions
     ///
     /// The rules in a machine's ~/.claude/settings.json: its node reads the five lists now (never anything
@@ -2805,6 +2827,7 @@ extension APIProtocol {
     /// List Machines
     ///
     /// The workspace's machines that sent a key for secrets: approved, waiting, or with a new key to approve.
+    /// Each with the devices its node has pinned (`devices`, from its heartbeat).
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/machines`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/get(listMachines)`.
@@ -2830,6 +2853,47 @@ extension APIProtocol {
         body: Operations.ApproveMachine.Input.Body
     ) async throws -> Operations.ApproveMachine.Output {
         try await approveMachine(Operations.ApproveMachine.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Trust Device
+    ///
+    /// Trust one of your devices on a machine, from a device that machine trusts already: `signed` is
+    /// `device.allow` with the new device's fingerprint, signed behind Face ID or Touch ID. The machine's
+    /// node checks the signature, fetches the key by that fingerprint and pins it. The answer is the job:
+    /// follow it as any job (GET …/jobs/{job}, `job.updated` events); its result says what the node did.
+    /// Owners only, through a device's app; audited. 409 while the machine's node isn't on the stream taking
+    /// device approvals (a signature is good for a minute, so it can't wait).
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/machines/{machine}/devices`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/devices/post(trustDevice)`.
+    internal func trustDevice(
+        path: Operations.TrustDevice.Input.Path,
+        headers: Operations.TrustDevice.Input.Headers = .init(),
+        body: Operations.TrustDevice.Input.Body
+    ) async throws -> Operations.TrustDevice.Output {
+        try await trustDevice(Operations.TrustDevice.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Untrust Device
+    ///
+    /// Stop trusting a device on a machine (a lost phone, say), from one it trusts: `signed` is
+    /// `device.remove` with that fingerprint. The node unpins it, unless it's the last one there. Answered,
+    /// and refused, as trusting one is.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/machines/{machine}/devices/{fingerprint}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/devices/{fingerprint}/delete(untrustDevice)`.
+    internal func untrustDevice(
+        path: Operations.UntrustDevice.Input.Path,
+        headers: Operations.UntrustDevice.Input.Headers = .init(),
+        body: Operations.UntrustDevice.Input.Body
+    ) async throws -> Operations.UntrustDevice.Output {
+        try await untrustDevice(Operations.UntrustDevice.Input(
             path: path,
             headers: headers,
             body: body

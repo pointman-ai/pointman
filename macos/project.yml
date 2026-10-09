@@ -156,6 +156,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/DeviceKey.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/TrustedDevices.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/TerminalSigning.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Drafts.swift
@@ -231,6 +233,7 @@ targets:
       # terminals' frames, seal and session (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/TerminalTests.swift
       - path: ../ios/MessageBoardTests/DeviceKeyTests.swift
+      - path: ../ios/MessageBoardTests/TrustedDevicesTests.swift
       # GitHub's links, diffs and markdown, as the github pane draws them (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/GitHubViewerTests.swift
       # panes' frames, patches and blocks (shared with the iOS tests)

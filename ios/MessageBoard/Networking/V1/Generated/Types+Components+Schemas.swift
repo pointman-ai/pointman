@@ -1483,6 +1483,23 @@ extension Components {
                 case status
             }
         }
+        /// - Remark: Generated from `#/components/schemas/DeviceApproval`.
+        internal struct DeviceApproval: Codable, Hashable, Sendable {
+            /// op "device.allow" (or "device.remove"), with ws, machine and device: the fingerprint of the device to trust (or stop trusting) there, signed by one of your devices that machine trusts
+            ///
+            /// - Remark: Generated from `#/components/schemas/DeviceApproval/signed`.
+            internal var signed: Components.Schemas.Signed
+            /// Creates a new `DeviceApproval`.
+            ///
+            /// - Parameters:
+            ///   - signed: op "device.allow" (or "device.remove"), with ws, machine and device: the fingerprint of the device to trust (or stop trusting) there, signed by one of your devices that machine trusts
+            internal init(signed: Components.Schemas.Signed) {
+                self.signed = signed
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case signed
+            }
+        }
         /// An app's own key, made in its Secure Enclave: a node trusts it once it's pinned there by fingerprint
         /// (`pointman devices add`).
         ///
@@ -4476,6 +4493,10 @@ extension Components {
             internal var approvedBy: Swift.String?
             /// - Remark: Generated from `#/components/schemas/MachineKeyOut/approved_fingerprint`.
             internal var approvedFingerprint: Swift.String?
+            /// the devices its node has pinned, by fingerprint, as it last said: where each of your devices is trusted (empty when it pins none, or doesn't say)
+            ///
+            /// - Remark: Generated from `#/components/schemas/MachineKeyOut/devices`.
+            internal var devices: [Swift.String]?
             /// the key it sent: compare it with what the machine shows
             ///
             /// - Remark: Generated from `#/components/schemas/MachineKeyOut/fingerprint`.
@@ -4498,6 +4519,7 @@ extension Components {
             ///   - approvedAt:
             ///   - approvedBy:
             ///   - approvedFingerprint:
+            ///   - devices: the devices its node has pinned, by fingerprint, as it last said: where each of your devices is trusted (empty when it pins none, or doesn't say)
             ///   - fingerprint: the key it sent: compare it with what the machine shows
             ///   - key: the approved public key (base64), to seal to; null until approved
             ///   - machine:
@@ -4507,6 +4529,7 @@ extension Components {
                 approvedAt: Swift.String? = nil,
                 approvedBy: Swift.String? = nil,
                 approvedFingerprint: Swift.String? = nil,
+                devices: [Swift.String]? = nil,
                 fingerprint: Swift.String,
                 key: Swift.String? = nil,
                 machine: Swift.String,
@@ -4516,6 +4539,7 @@ extension Components {
                 self.approvedAt = approvedAt
                 self.approvedBy = approvedBy
                 self.approvedFingerprint = approvedFingerprint
+                self.devices = devices
                 self.fingerprint = fingerprint
                 self.key = key
                 self.machine = machine
@@ -4526,6 +4550,7 @@ extension Components {
                 case approvedAt = "approved_at"
                 case approvedBy = "approved_by"
                 case approvedFingerprint = "approved_fingerprint"
+                case devices
                 case fingerprint
                 case key
                 case machine
