@@ -373,10 +373,10 @@ def add_seals(conn, secret_id: int, seals: dict[str, str]) -> list[str]:
 
 
 def ticket(conn, secret_id: int, member_id: int, machine: str) -> str:
-    """A one-use pass for `mb vault run` on that machine, good for a few minutes: the session
+    """A one-use pass for `pointman secrets run` on that machine, good for a few minutes: the session
     that asked for it is who gets logged, and access lists still apply."""
     t = tokens.token_urlsafe(18)
-    while t.startswith("-"):         # a command line would read it as a flag (`mb vault run -cq…`, 6 Oct)
+    while t.startswith("-"):         # a command line would read it as a flag (`pointman secrets run -cq…`, 6 Oct)
         t = tokens.token_urlsafe(18)
     now = db.now()
     conn.execute("""INSERT INTO vault_tickets (ticket_hash, secret_id, member_id, machine, created_at, expires_at)

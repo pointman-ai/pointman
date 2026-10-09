@@ -70,7 +70,7 @@ impl Board {
     /// `admin_token` still works, but any agent here can read it.
     pub fn as_person(&self) -> Result<api::Core> {
         if let Some(t) = &self.admin_token {
-            eprintln!("agent.toml's admin_token can be read by any agent here: `pointman token keep` moves it into the Keychain");
+            eprintln!("agent.toml's admin_token can be read by any agent here: `pointman core token keep` moves it into the Keychain");
             return api::Core::new(&self.server, t);
         }
         let token = if cfg!(target_os = "macos") { keychain_token(&self.server) } else { ask_token() };
@@ -78,7 +78,7 @@ impl Board {
             bail!(
                 "this acts as you: {}",
                 if cfg!(target_os = "macos") {
-                    "keep your token in the Keychain with `pointman token keep` (or click Allow when macOS asks)"
+                    "keep your token in the Keychain with `pointman core token keep` (or click Allow when macOS asks)"
                 } else {
                     "run it in a terminal and give your token when asked"
                 }
@@ -130,8 +130,22 @@ fn ask_token() -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
-/// A command this binary doesn't do: core's own (`pointman core …`) and `projects check`, which the
-/// Python `pointman-py` does, with the same arguments. Never returns: this process becomes it.
+/// The commands that are core's own, which run on the Python `pointman-py` (where core's data is, or with
+/// your token): `core …` and the server's background job (`launchd`).
+const CORE_VERBS: [&str; 2] = ["core", "launchd"];
+
+/// A command clap doesn't know: core's own go to the Python `pointman-py`; anything else isn't a command
+/// (an old name included: there are none, James, thread 868 [5730]).
+pub fn other(args: &[String]) -> Result<()> {
+    let first = args.first().map(String::as_str).unwrap_or("");
+    if CORE_VERBS.contains(&first) {
+        return python(args);
+    }
+    bail!("no command `{first}`: pointman --help lists them")
+}
+
+/// A command this binary doesn't do: core's own ([`CORE_VERBS`]), `projects check` and `pair` for a local
+/// core, which the Python `pointman-py` does, with the same arguments. Never returns: this process becomes it.
 pub fn python(args: &[String]) -> Result<()> {
     use std::os::unix::process::CommandExt;
     let Some(cli) = find_python_cli() else {

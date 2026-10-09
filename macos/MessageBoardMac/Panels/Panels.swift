@@ -15,6 +15,9 @@ final class Panels: TileTree {
     var zoomed: UUID?
     /// ⌘ held a moment: every panel key shows over the panels
     var showingKeys = false
+    /// a panel being dragged by its strip, and the half it would take (its own object, so only what
+    /// draws the drag follows the pointer)
+    let moving = PanelMove()
     private(set) var closed: [ClosedPanel] = []
     private(set) var layouts: [SavedLayout]
     /// the saved layout in use, by its index
@@ -259,7 +262,14 @@ final class Panels: TileTree {
         return true
     }
 
-    /// ⌃⌘ and an arrow: the focused panel changes places with the one that way, and keeps the focus.
+    /// ⌘[ and ⌘]: the panel before or after the focused one, round from the last to the first. A zoomed
+    /// window shows that one zoomed instead.
+    func focusNext(forward: Bool) {
+        guard let next = tree.panel(after: focused, forward: forward) else { return }
+        focus(next)
+    }
+
+    /// ⌃⇧⌘ and an arrow: the focused panel changes places with the one that way, and keeps the focus.
     @discardableResult
     func swap(_ d: PanelDirection) -> Bool {
         guard zoomed == nil, let other = tree.neighbour(of: focused, d) else { return false }
@@ -268,7 +278,17 @@ final class Panels: TileTree {
         return true
     }
 
-    /// ⌥⇧⌘ and an arrow: the focused panel's nearest edge that way moves a step.
+    /// A panel dragged by its strip and let go on another's half (James, 5179 [5647]): it takes that half,
+    /// its old slot closes, and it has the focus.
+    func move(_ id: UUID, onto target: UUID, _ side: PanelDirection) {
+        zoomed = nil
+        guard tree.move(id, onto: target, side) else { return }
+        focused = id
+        if tree.panel(id)?.content?.kind == .thread { lastThread = id }
+        persist()
+    }
+
+    /// ⌃⌘ (or ⌥⇧⌘) and an arrow: the divider nearest the focused panel that way moves a step toward it.
     func resize(_ d: PanelDirection) {
         tree.resize(focused, d)
         persist()
@@ -280,7 +300,7 @@ final class Panels: TileTree {
         if done { persist() }
     }
 
-    /// ⌥⌘= or a double-click on a divider: every panel an even share.
+    /// ⌃⌘= (or ⌥⌘=), or a double-click on a divider: every panel an even share.
     func even() {
         tree.even()
         persist()

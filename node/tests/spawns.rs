@@ -113,7 +113,7 @@ async fn a_spawn_outside_the_allowed_folders_or_of_another_type_is_refused() {
     let (status, message) = ended(&core, 42, &node).await;
     assert_eq!(status, "failed");
     assert!(message.contains("isn't inside a folder this node allows"), "{message}");
-    assert!(message.contains("pointman node allow --folder ~/elsewhere/x"), "{message}");
+    assert!(message.contains("pointman allow --folder ~/elsewhere/x"), "{message}");
     assert!(!dir.path("elsewhere").exists());
 
     // a symlink in the root that leads out of it

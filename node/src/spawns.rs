@@ -281,10 +281,7 @@ mod tests {
         assert_eq!(a.check_new_folder(&s(&root)).unwrap(), root);
         // outside: named with what to run
         let e = a.check_new_folder(&s(&d.join("elsewhere/x"))).unwrap_err();
-        assert!(
-            e.contains("isn't inside a folder this node allows") && e.contains("pointman node allow --folder"),
-            "{e}"
-        );
+        assert!(e.contains("isn't inside a folder this node allows") && e.contains("pointman allow --folder"), "{e}");
         // through a symlink out of the root
         let e = a.check_new_folder(&s(&root.join("link/x"))).unwrap_err();
         assert!(e.contains("resolves to") && e.contains("outside"), "{e}");

@@ -200,7 +200,7 @@ impl Allow {
             return Ok(());
         }
         Err(format!(
-            "this node doesn't open {kind} terminals: add terminals = [\"{kind}\"] to {} (`pointman node allow --terminals {kind}`)",
+            "this node doesn't open {kind} terminals: add terminals = [\"{kind}\"] to {} (`pointman allow --terminals {kind}`)",
             self.file.display()
         ))
     }
@@ -262,7 +262,7 @@ impl Allow {
             return Err(format!("the folder {folder} climbs out of {} with ..", base.display()));
         }
         let ask = format!(
-            "allow it on this machine with `mkdir -p {folder} && pointman node allow --folder {folder}`, then spawn \
+            "allow it on this machine with `mkdir -p {folder} && pointman allow --folder {folder}`, then spawn \
              it again ({})",
             self.file.display()
         );
@@ -279,7 +279,7 @@ impl Allow {
     }
 }
 
-/// `pointman node allow --folder <path>`: adds a root (resolved), making the file with clients =
+/// `pointman allow --folder <path>`: adds a root (resolved), making the file with clients =
 /// ["claude"] if there's none. Returns the folders now allowed. The file's other settings stay.
 pub fn allow_folder(file: &Path, folder: &str) -> Result<Vec<String>, String> {
     let real = expand(folder).canonicalize().map_err(|e| format!("{folder}: {e}"))?;
@@ -299,7 +299,7 @@ pub fn allow_folder(file: &Path, folder: &str) -> Result<Vec<String>, String> {
     Ok(allow.folders)
 }
 
-/// `pointman node allow --terminals session,shell` (or `off`): which terminals the apps may open
+/// `pointman allow --terminals session,shell` (or `off`): which terminals the apps may open
 /// here (MB-259). Returns them. The file's other settings stay.
 pub fn allow_terminals(file: &Path, kinds: &[String]) -> Result<Vec<String>, String> {
     let mut want: Vec<String> = Vec::new();
@@ -322,7 +322,7 @@ pub fn allow_terminals(file: &Path, kinds: &[String]) -> Result<Vec<String>, Str
     Ok(want)
 }
 
-/// `pointman node allow --questions on|off`: whether agents' questions go to the apps (MB-259). Returns it.
+/// `pointman allow --questions on|off`: whether agents' questions go to the apps (MB-259). Returns it.
 pub fn allow_questions(file: &Path, on: bool) -> Result<bool, String> {
     Allow::load(file)?;
     edit_allow(file, |t| {
@@ -381,7 +381,7 @@ pub fn unpin_device(file: &Path, fingerprint: &str) -> Result<Vec<crate::signed:
     Ok(devices)
 }
 
-/// `pointman node allow --require-signed shell,keys,answer` (or `default`). Returns the list now.
+/// `pointman allow --require-signed shell,keys,answer` (or `default`). Returns the list now.
 pub fn set_require_signed(file: &Path, what: &[String]) -> Result<Option<Vec<String>>, String> {
     let mut want: Vec<String> = Vec::new();
     for w in what.iter().map(|w| w.trim()).filter(|w| !w.is_empty()) {
@@ -814,40 +814,25 @@ pub fn write_mcp_config(dir: &Path, handle: &str, config: &Value) -> Result<Path
 /// argv for a wake: the prompt first (`--mcp-config` takes several values and would swallow it),
 /// then only flags built here.
 /// Pointman's command line, which every Claude Code session the node starts may run with no prompt
-/// (James, thread 2318 [3138], [3151]; as the Python node's wake.CLI_TOOLS): `pointman` and its old
-/// name `mb`, every command but those that act with agent.toml's admin token (`secrets` but its `run`
-/// among them) and core's own server commands, which still ask. Checked with Claude Code: one `--allowedTools=` argument takes these
-/// rules, spaces and all.
-pub const CLI_COMMANDS: [&str; 22] = [
+/// (James, thread 2318 [3138], [3151]; as the Python node's wake.CLI_TOOLS): `pointman`'s commands but
+/// those that act with your token (`secrets` but its `run` among them) or change what this node lets run,
+/// and core's own server commands, which still ask. Each by its one name (James, thread 868 [5730]).
+/// Checked with Claude Code: one `--allowedTools=` argument takes these rules, spaces and all.
+pub const CLI_COMMANDS: [&str; 11] = [
     "post",
     "push",
-    "sync",
     "projects",
     "secrets run",
-    "vault run",
     "mcp",
     "channel",
-    // of `node`, these only: not `node allow` (an agent would widen what its own node lets run, or pin a
-    // device; pm-cli, 4555 [4714]), `node service`, `node open` (a session as another agent) or `run`,
-    // whose allowlist file an agent could choose
-    "node list",
-    "node status",
-    "node restart",
-    "node add",
-    "node upgrade",
-    "node remove",
     "machine fingerprint",
-    // the top level's (list reads with the node's token), but not init, add, upgrade or remove (with
-    // --node they act as the owner)
+    // not `allow` or `devices` (an agent would widen what its own node lets run, or pin a device; pm-cli,
+    // 4555 [4714]), `node service`, `spawn` (a session as another agent), `run` (whose allowlist file an
+    // agent could choose), nor init, add, upgrade or remove (with --node they act as the owner)
     "restart",
     "agents",
     "list",
-    // their old names
     "status",
-    "wake",
-    // only this: `agent <name> add|remove` acts with the admin token
-    "agent retry",
-    "ext",
 ];
 
 /// The board's MCP server, by its new name and its old one (MB-115; James, thread 2650 [2703]).
@@ -1758,19 +1743,7 @@ mod tests {
     #[test]
     fn the_cli_but_its_admin_commands() {
         let t = cli_tools();
-        for c in [
-            "post",
-            "secrets run",
-            "vault run",
-            "node list",
-            "node restart",
-            "projects",
-            "machine fingerprint",
-            "wake",
-            "restart",
-            "agents",
-            "list",
-        ] {
+        for c in ["post", "secrets run", "projects", "machine fingerprint", "restart", "agents", "list", "status"] {
             assert!(t.contains(&format!("Bash(pointman {c}:*)")) && !t.contains(&format!("Bash(mb {c}:*)")));
         }
         for c in [
@@ -1785,20 +1758,17 @@ mod tests {
             "serve",
             "launchd",
             "secrets",
-            "vault",
             "secrets add",
-            "vault add",
             "secrets remove",
             "agent",
             "init",
             "add",
             "node",
-            "node allow",
+            "allow",
             "devices",
+            "spawn",
             "node service",
-            "node open",
             "run",
-            "agent run",
             "upgrade",
             "remove",
         ] {

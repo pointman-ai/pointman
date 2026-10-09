@@ -242,7 +242,7 @@ fn list_as_the_python_command_printed_it() {
         "GRAFANA_API_KEY              v1  for @james, @scene  on studio\n\
          NEW                          v2  for nobody  (not sealed yet)\n"
     );
-    let out = pointman(&dir, &["vault", "list"], "");
+    let out = pointman(&dir, &["secrets", "list"], "");
     assert_eq!(text(&out.stdout), "no secrets yet\n", "{}", text(&out.stderr));
     assert_eq!(core.calls(), ["GET /v1/me", "GET /v1/workspaces/ws_1/secrets"].repeat(2));
 }

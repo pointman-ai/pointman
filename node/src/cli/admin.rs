@@ -1,6 +1,5 @@
-//! `pointman nodes` and `pointman integrations` (MB-191): what core knows about the workspace's nodes
-//! and integrations, asked as this machine's person (agent.toml's `admin_token`), printed as `mb` prints
-//! them.
+//! `pointman nodes` and `pointman list --all`'s lines (MB-191): what core knows about the workspace's nodes
+//! and extensions, printed as `mb` printed them.
 
 use anyhow::Result;
 use serde_json::Value;
@@ -12,14 +11,6 @@ pub fn nodes(core: &Core) -> Result<()> {
     let got = core.get(&format!("/v1/workspaces/{ws}/nodes"))?;
     let lines = node_lines(got.as_array().map(Vec::as_slice).unwrap_or(&[]), &local_hhmm);
     println!("{}", if lines.is_empty() { "no nodes".to_string() } else { lines.join("\n") });
-    Ok(())
-}
-
-pub fn integrations(core: &Core) -> Result<()> {
-    let ws = api::workspace(core)?;
-    let got = core.get(&format!("/v1/workspaces/{ws}/extensions"))?; // MB-237: integrations are extensions
-    let lines = integration_lines(got.as_array().map(Vec::as_slice).unwrap_or(&[]));
-    println!("{}", if lines.is_empty() { "no integrations".to_string() } else { lines.join("\n") });
     Ok(())
 }
 

@@ -1,7 +1,8 @@
 import SwiftUI
 
 // The thread pane as Tiles (Panels.swift): every panel drawn in its room from the tree, the
-// dividers between them to drag, and a thread dragged onto an edge splits it. With one panel there's
+// dividers between them to drag, a thread dragged onto an edge splits it, and a panel picked up by its
+// strip moves to the half of another it's let go on. With one panel there's
 // no chrome: it's the thread pane as it always was. The panels are drawn flat, keyed by their ids,
 // so splitting or closing one leaves the others' threads, scroll and drafts as they were.
 
@@ -21,11 +22,14 @@ struct PanelsView: View {
             GeometryReader { geo in
                 let room = CGRect(origin: .zero, size: geo.size).insetBy(dx: multi ? Self.gap : 0, dy: multi ? Self.gap : 0)
                 let frames = frames(in: room)
+                let lifted = panels.moving.panel
                 ZStack(alignment: .topLeading) {
                     ForEach(Array(panels.tree.leaves.enumerated()), id: \.element.id) { i, p in
                         let f = frames[p.id] ?? .zero
                         let hidden = panels.zoomed != nil && panels.zoomed != p.id
                         PanelFrame(panel: p, number: i + 1, chrome: multi, focused: p.id == panels.focused)
+                            // held by its strip: it waits, faded, for where it's let go
+                            .opacity(lifted == p.id ? 0.4 : 1)
                             .frame(width: max(0, f.width), height: max(0, f.height))
                             .offset(x: f.minX, y: f.minY)
                             .opacity(hidden ? 0 : 1)
@@ -36,6 +40,7 @@ struct PanelsView: View {
                     if let dropTarget, let f = frames[dropTarget.panel] {
                         PanelDropHighlight(target: dropTarget, frame: f, title: title(of: dropTarget.content))
                     }
+                    if multi { PanelMoveOverlay(panels: panels, frames: frames) }
                 }
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
                 .coordinateSpace(name: "panels")
@@ -46,6 +51,11 @@ struct PanelsView: View {
                     PanelKeys.frames = frames.mapValues { $0.offsetBy(dx: global.minX, dy: global.minY) }
                 }
                 .onChange(of: frames) { _, now in PanelKeys.frames = now.mapValues { $0.offsetBy(dx: PanelKeys.origin.x, dy: PanelKeys.origin.y) } }
+                .onChange(of: frames, initial: true) { _, now in
+                    panels.moving.frames = now
+                    // the held panel went mid-drag (a layout from core): its gesture never ends, so the drag does
+                    if let held = panels.moving.panel, now[held] == nil { panels.moving.end() }
+                }
                 .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { PanelKeys.origin = $0 }
             }
             if multi { PanelStatusLine() }
@@ -248,6 +258,19 @@ private struct PanelFrame: View {
         .overlay(alignment: .bottom) { Divider() }
         .contentShape(Rectangle())
         .onTapGesture { panels.focus(panel.id) }
+        // picked up by its strip, it goes to the half of another panel it's let go on (James, 5179 [5647])
+        .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("panels"))
+            .onChanged { panels.moving.drag(panel.id, from: $0.startLocation, to: $0.location) }
+            .onEnded { _ in
+                guard let landing = panels.moving.landing else {
+                    withAnimation(.snappy(duration: 0.2)) { panels.moving.end() }
+                    return
+                }
+                withAnimation(.spring(duration: 0.32, bounce: 0.12)) {
+                    panels.move(panel.id, onto: landing.panel, landing.side)
+                    panels.moving.end()
+                }
+            }, isEnabled: panels.zoomed == nil)
     }
 }
 
@@ -530,6 +553,8 @@ private struct PanelDropHighlight: View {
     let target: PanelDropTarget
     let frame: CGRect
     let title: String
+    /// a panel being moved there: its title and symbol, in place of what the drop would do
+    var moved: (title: String, symbol: String)? = nil
 
     var body: some View {
         let r = rect
@@ -537,7 +562,8 @@ private struct PanelDropHighlight: View {
         shape.fill(Tone.working.opacity(Fill.chip))
             .overlay(shape.strokeBorder(Tone.working, style: StrokeStyle(lineWidth: 2, dash: [6, 4])))
             .overlay {
-                Label(label, systemImage: icon)
+                Label(moved?.title ?? label, systemImage: moved?.symbol ?? icon)
+                    .lineLimit(1)
                     .font(.callout.weight(.semibold))
                     .padding(.horizontal, Space.m).padding(.vertical, Space.s)
                     .background(.regularMaterial, in: Capsule())
@@ -573,6 +599,105 @@ private struct PanelDropHighlight: View {
         case .middle: "rectangle.inset.filled"
         case .edge(.left), .edge(.right): "rectangle.split.2x1"
         case .edge: "rectangle.split.1x2"
+        }
+    }
+}
+
+// MARK: - moving a panel by its strip
+
+/// A panel being dragged by its strip (James, 5179 [5647]): where it was picked up, where the pointer is,
+/// and the half of the panel under it that it would take. Kept apart from Panels' tree, so the pointer
+/// moving redraws only the drag's own overlay.
+@MainActor
+@Observable
+final class PanelMove {
+    /// the panel held
+    private(set) var panel: UUID?
+    /// the pointer, in the panels' space
+    private(set) var at: CGPoint = .zero
+    /// where on the panel's strip it was picked up, so the strip stays under the pointer
+    private(set) var grip: CGSize = .zero
+    /// the panel under the pointer, and the half it would take there
+    private(set) var target: PanelDropTarget?
+    /// each panel's room, from PanelsView
+    @ObservationIgnored var frames: [UUID: CGRect] = [:]
+    /// esc: the rest of this drag does nothing
+    @ObservationIgnored private var cancelled = false
+    @ObservationIgnored private var grabbing = false
+
+    func drag(_ id: UUID, from start: CGPoint, to point: CGPoint) {
+        guard !cancelled else { return }
+        if panel != id {
+            let origin = frames[id]?.origin ?? start
+            grip = CGSize(width: start.x - origin.x, height: start.y - origin.y)
+            at = point
+            if !grabbing { NSCursor.closedHand.push(); grabbing = true }
+            withAnimation(.snappy(duration: 0.18)) { panel = id }
+        }
+        at = point
+        let next = frames.first { $0.key != id && $0.value.contains(point) }.map { hit in
+            let f = hit.value
+            return PanelDropTarget(panel: hit.key, zone: .edge(PanelDropZone.half(at: CGPoint(x: point.x - f.minX, y: point.y - f.minY), in: f.size)))
+        }
+        if next != target { target = next }
+    }
+
+    /// Where a drop now would put it: the panel and the half.
+    var landing: (panel: UUID, side: PanelDirection)? {
+        guard !cancelled, let t = target, case .edge(let side) = t.zone else { return nil }
+        return (t.panel, side)
+    }
+
+    func cancel() {
+        cancelled = true
+        letGo()
+    }
+
+    /// The drag's over (dropped, or let go where nothing takes it).
+    func end() {
+        cancelled = false
+        letGo()
+    }
+
+    private func letGo() {
+        if grabbing { NSCursor.pop(); grabbing = false }
+        panel = nil
+        target = nil
+    }
+}
+
+/// Over the panels while one's being moved: the half it would take, lit, and its strip under the pointer.
+private struct PanelMoveOverlay: View {
+    @Environment(AppModel.self) private var model
+    let panels: Panels
+    let frames: [UUID: CGRect]
+
+    var body: some View {
+        let m = panels.moving
+        if let id = m.panel, let p = panels.tree.panel(id), let from = frames[id] {
+            let title = PanelTitles.title(p.content, model: model)
+            let symbol = p.content?.kind.symbol ?? "plus.square.dashed"
+            let width = min(from.width, 300)
+            ZStack(alignment: .topLeading) {
+                if let t = m.target, let f = frames[t.panel] {
+                    PanelDropHighlight(target: t, frame: f, title: title, moved: (title, symbol))
+                        .transition(.opacity)
+                }
+                HStack(spacing: Space.s) {
+                    Image(systemName: symbol).foregroundStyle(.secondary)
+                    Text(title).font(.callout.weight(.semibold)).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, Space.s).frame(width: width, height: 30)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Tone.working, lineWidth: 1.5))
+                .shadow(color: .black.opacity(0.25), radius: 12, y: 6)
+                .offset(x: m.at.x - min(m.grip.width, width - 24), y: m.at.y - m.grip.height)
+                .transition(.opacity.combined(with: .scale(scale: 0.95)))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
     }
 }
@@ -622,7 +747,7 @@ private struct PanelStatusLine: View {
                     KeyHint(keys: "⇧⌘S", what: "save them")
                 }
                 KeyHint(keys: "⌘D", what: "split")
-                KeyHint(keys: "⌘⌥", what: "arrows move")
+                KeyHint(keys: "⌥⌘", what: "arrows move")
                 KeyHint(keys: "⌘W", what: "close")
             }
             .font(.caption)
@@ -718,9 +843,10 @@ private struct PanelKeysCard: View {
     var single = false
 
     private static let keys: [[(String, String)]] = [
-        [("Split right", "⌘D"), ("Split down", "⇧⌘D"), ("Zoom panel", "⇧⌘↩"), ("Sidebar", "⌃⌘S")],
-        [("Move focus", "⌘⌥ ←↑↓→"), ("Swap panel", "⌃⌘ ←↑↓→"), ("Resize", "⌥⇧⌘ ←↑↓→"), ("Even out", "⌥⌘=")],
-        [("Close panel", "⌘W"), ("Reopen", "⇧⌘T"), ("Save layout", "⇧⌘S"), ("Open layout", "⌃1–9")],
+        [("Split right", "⌘D"), ("Split down", "⇧⌘D"), ("Zoom panel", "⇧⌘↩"), ("Close panel", "⌘W"), ("Reopen", "⇧⌘T")],
+        [("Move focus", "⌥⌘ ←↑↓→"), ("Previous, next", "⌘[ ⌘]"), ("Resize", "⌃⌘ ←↑↓→"), ("Even out", "⌃⌘="),
+         ("Swap panel", "⌃⇧⌘ ←↑↓→")],
+        [("Move panel", "drag title"), ("Save layout", "⇧⌘S"), ("Open layout", "⌃1–9"), ("Sidebar", "⌃⌘S")],
     ]
     private static let singleKeys: [[(String, String)]] = [
         [("Split right", "⌘D"), ("Split down", "⇧⌘D"), ("Sidebar", "⌃⌘S")],
