@@ -670,6 +670,11 @@ pub fn frames(root: &Path, key: &str) -> Vec<PathBuf> {
     found.into_iter().map(|(_, p)| p).collect()
 }
 
+/// A frame's number, from its name (`Set-0012.png` is 12).
+pub fn frame_number(path: &Path) -> Option<u64> {
+    frame_name().captures(&name_of(path))?["num"].parse().ok()
+}
+
 /// sequences.py's `_vcodec`: VideoToolbox's HEVC where there is one, else x264.
 fn sequence_codec(bitrate: &str) -> Vec<String> {
     let args: &[&str] = if encoders().contains("hevc_videotoolbox") {
@@ -718,6 +723,34 @@ pub fn encode_frames(
     args.extend(codec.iter().map(String::as_str));
     args.extend(["-movflags", "+faststart", &o]);
     ffmpeg_with_progress(&args, files.len() as f64 / fps as f64, progress, "sequence")?;
+    Ok(out.to_path_buf())
+}
+
+/// Videos one after another, as one (sequences.py's `join_videos`): the parts of a render made on
+/// different machines. Each machine's encoder may differ, so they're decoded and encoded again, at the
+/// first one's size.
+pub fn join_videos(files: &[PathBuf], out: &Path, progress: Progress, fps: u32, bitrate: &str) -> Result<PathBuf> {
+    let Some(first) = files.first() else { bail!("no videos to join") };
+    let info = probe(first)?;
+    let v = stream(&info, "video").with_context(|| format!("{} has no video", name_of(first)))?;
+    let (w, h) = (num(&v["width"]).unwrap_or(0.0) as u32, num(&v["height"]).unwrap_or(0.0) as u32);
+    let mut duration = 0.0;
+    for f in files {
+        duration += num(&probe(f)?["format"]["duration"]).unwrap_or(0.0);
+    }
+    let mut args: Vec<String> = Vec::new();
+    for f in files {
+        args.extend(["-i".to_string(), f.to_string_lossy().into_owned()]);
+    }
+    let chains: String =
+        (0..files.len()).map(|i| format!("[{i}:v]scale={w}:{h},setsar=1,fps={fps},format=yuv420p[v{i}];")).collect();
+    let inputs: String = (0..files.len()).map(|i| format!("[v{i}]")).collect();
+    let graph = format!("{chains}{inputs}concat=n={}:v=1:a=0[out]", files.len());
+    args.extend(["-filter_complex".into(), graph, "-map".into(), "[out]".into()]);
+    args.extend(sequence_codec(bitrate));
+    args.extend(["-movflags".into(), "+faststart".into(), out.to_string_lossy().into_owned()]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    ffmpeg_with_progress(&args, duration, progress, "join")?;
     Ok(out.to_path_buf())
 }
 

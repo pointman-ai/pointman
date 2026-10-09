@@ -58,6 +58,10 @@ pub struct Command {
     /// `connected`.
     #[serde(default)]
     pub ready_when: Option<String>,
+    /// It saves checkpoints and carries on after a restart: a job it stopped mid-way goes back in the
+    /// queue rather than failing (MB-356).
+    #[serde(default)]
+    pub resumable: bool,
 }
 
 #[derive(Deserialize, Debug, Clone)]

@@ -417,7 +417,8 @@ until the Rust node takes extensions over
 
 A render can be shared by every machine running Blender (scene's need, thread 868 [1821]: the
 loft's frames split by hand between the Mac and the RTX box)
-([`server/splits.py`](../../src/messageboard/server/splits.py), `agent/extensions.py`).
+([`server/splits.py`](../../src/messageboard/server/splits.py), `agent/extensions.py`; on the Rust node,
+[`node/src/extensions/splits.rs`](../../node/src/extensions/splits.rs)).
 
 - **Asking:** `run_on_machine("blender.render", {"file": "messageboard://asset/<id>", "frames":
   "1-750"}, split=True, thread_id=…)`. The file is a board file every machine can fetch: the .blend

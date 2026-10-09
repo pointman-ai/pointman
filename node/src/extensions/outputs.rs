@@ -42,7 +42,7 @@ pub async fn publish(
         if !within(&out.path, &roots) {
             bail!("{} isn't in a folder the extension may publish from", out.path.display());
         }
-        let work = Work(media::workdir()?);
+        let work = Work::new()?;
         let (o, all, kind, d, w) =
             (out.clone(), done.outputs.clone(), cmd.kind.clone(), dailies.clone(), work.0.clone());
         // ffmpeg and the rest block: off the runtime's threads
@@ -182,7 +182,7 @@ fn posix(p: &Path) -> String {
 }
 
 /// `Path(s).stem`, as Python 3.12 has it: the last part's name without its last suffix.
-fn py_stem(s: &str) -> String {
+pub(super) fn py_stem(s: &str) -> String {
     let name = s.trim_end_matches('/').rsplit('/').next().unwrap_or(s);
     match name.rfind('.') {
         Some(i) if i > 0 && i < name.len() - 1 => name[..i].to_string(),
@@ -211,7 +211,13 @@ fn py_title(s: &str) -> String {
 }
 
 /// A build's scratch folder, removed when the publish is over, however it went.
-struct Work(PathBuf);
+pub(super) struct Work(pub(super) PathBuf);
+
+impl Work {
+    pub(super) fn new() -> Result<Work> {
+        Ok(Work(media::workdir()?))
+    }
+}
 
 impl Drop for Work {
     fn drop(&mut self) {
