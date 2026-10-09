@@ -649,9 +649,9 @@ pub fn service_install(p: &Places, m: &mut dyn Machine, out: &mut dyn Write) -> 
     let bin_dir = bin.parent().unwrap_or(&p.home);
     let linked = super::extensions::is_rust_link(&bin_dir.join("pointman"));
     match super::extensions::link_rust_cli(bin_dir) {
-        Ok(true) if !linked => writeln!(out, "`pointman` is the Rust build now; core's verbs go to `pointman-py`")?,
+        Ok(true) if !linked => writeln!(out, "`pointman` is the Rust build now")?,
         Ok(_) => {}
-        Err(e) => writeln!(out, "`pointman` stays the Python one: {e}")?,
+        Err(e) => writeln!(out, "`pointman` isn't linked to {}: {e}", bin.display())?,
     }
     let kinds = NODE_KINDS.join(",");
     if !p.mac {
@@ -1972,13 +1972,14 @@ mod tests {
             ]
         );
         assert_eq!(std::fs::read_to_string(&job).unwrap(), node_plist(&p, "studio-rust"));
+        assert!(super::super::extensions::is_rust_link(&bin.with_file_name("pointman")));
         assert!(home.join("Library/Logs").is_dir());
         assert_eq!(
             text(out),
             format!(
                 "wrote {}\nNo phone or Mac of yours has its app set up yet. Once one has: pointman devices add \
-                 <fingerprint> here (it's under Settings › This device)\nrunning ai.aurelio.messageboard.node: {}, \
-                 taking {}; log: {}\n",
+                 <fingerprint> here (it's under Settings › This device)\n`pointman` is the Rust build now\nrunning \
+                 ai.aurelio.messageboard.node: {}, taking {}; log: {}\n",
                 p.agent_toml.display(),
                 bin.display(),
                 NODE_KINDS.join(","),
@@ -2194,9 +2195,8 @@ mod tests {
         assert!(m.ran.is_empty());
         std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
         std::fs::write(&bin, "").unwrap();
-        // the package's own CLI, as `pointman` and `pointman-py`: `pointman` becomes this build
+        // the Python package's own `pointman`: it becomes this build
         std::fs::write(bin.with_file_name("pointman"), "#!python").unwrap();
-        std::fs::write(bin.with_file_name("pointman-py"), "#!python").unwrap();
         let mut out = Vec::new();
         service("install", &p, &mut m, &mut out).unwrap();
         assert_eq!(std::fs::read_link(bin.with_file_name("pointman")).unwrap(), Path::new("pointman-node"));
@@ -2208,8 +2208,7 @@ mod tests {
         assert_eq!(
             text(out),
             format!(
-                "`pointman` is the Rust build now; core's verbs go to `pointman-py`\nrunning \
-                 ai.aurelio.messageboard.node: {}, taking {}; log: {}\n",
+                "`pointman` is the Rust build now\nrunning ai.aurelio.messageboard.node: {}, taking {}; log: {}\n",
                 bin.display(),
                 NODE_KINDS.join(","),
                 home.join("Library/Logs/message-board-node.log").display()

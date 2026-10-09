@@ -373,3 +373,60 @@ fn old_names_are_refused_and_only_cores_commands_reach_python() {
     assert!(ok && said.trim() == "PYTHON launchd install", "{said}");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// `pointman projects check` (MB-379): each file through core's own parser with nothing saved
+/// (`?dry_run=true`, no If-Match), lines as cli.py's offline check printed them.
+#[test]
+fn projects_check_asks_core_for_a_dry_run() {
+    let core = Core::start(vec![
+        (200, json!({"workspaces": [{"id": "ws_1"}]})),
+        (200, json!({"project": "MB", "revision": 4, "text": "", "operations": []})),
+        (
+            422,
+            json!({"error": {"message": "the file has problems",
+                             "problems": [{"line": 2, "column": 1, "message": "unknown key 'colour'"}]}}),
+        ),
+        (200, json!({"revision": 2, "text": "", "operations": []})),
+    ]);
+    let dir = scratch("projects-check", &core);
+    let body = "[project]\nkey = \"MB\"\nname = \"Message Board\"\n";
+    let files = [
+        (
+            "mb.toml",
+            format!("# pointman: MB revision 3 (pointman projects apply sends it back; keep this line)\n{body}"),
+        ),
+        ("bad.toml", "[project]\ncolour = 1\nkey = \"XY\"\n".to_string()),
+        ("old.toml", format!("# pointman: MB revision 3\n{}", body.replace("\"MB\"", "\"QQ\""))),
+        ("projects.toml", "[workspace]\n".to_string()),
+    ];
+    for (name, text) in &files {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_pointman"))
+        .current_dir(&dir)
+        .args(["projects", "check", "mb.toml", "bad.toml", "old.toml", "projects.toml"])
+        .env("POINTMAN_AGENT_CONFIG", dir.join("agent.toml"))
+        .env("POINTMAN_TOKEN", "person")
+        .env_remove("MB_AGENT_CONFIG")
+        .env_remove("MB_TOKEN")
+        .output()
+        .unwrap();
+    assert_eq!(
+        text(&out.stdout) + &text(&out.stderr),
+        "mb.toml: ok\nbad.toml:2:1: unknown key 'colour'\nold.toml: this file was exported from MB, not QQ\n\
+         projects.toml: ok\n"
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let got = core.got();
+    let puts: Vec<(&str, &str, &Value)> =
+        got.iter().filter(|g| g.method == "PUT").map(|g| (g.path.as_str(), g.auth.as_str(), &g.body)).collect();
+    assert_eq!(
+        puts,
+        [
+            ("/v1/workspaces/ws_1/projects/MB/toml?dry_run=true", "Bearer person", &json!({"text": body})),
+            ("/v1/workspaces/ws_1/projects/XY/toml?dry_run=true", "Bearer person", &json!({"text": files[1].1})),
+            ("/v1/workspaces/ws_1/projects.toml?dry_run=true", "Bearer person", &json!({"text": "[workspace]\n"})),
+        ]
+    );
+    std::fs::remove_dir_all(dir).ok();
+}

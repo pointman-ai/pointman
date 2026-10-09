@@ -1623,42 +1623,12 @@ pub fn agent(a: AgentArgs) -> Result<()> {
 
 // ------------------------------------------------------------------------------- the node itself
 
-/// Where uv keeps its tools, as uv works it out.
-fn uv_tools() -> PathBuf {
-    if let Some(d) = std::env::var_os("UV_TOOL_DIR") {
-        return PathBuf::from(d);
-    }
-    let data =
-        std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| config::home().join(".local/share"));
-    data.join("uv/tools")
-}
-
-/// The Python package's uv tool (node_update.py's RECEIPT is its receipt).
-fn python_tool() -> PathBuf {
-    uv_tools().join("message-board")
-}
-
-/// Where uv puts its tools' commands (`pointman`, `pointman-node` beside it).
-fn tool_bin_dir() -> PathBuf {
-    std::env::var_os("UV_TOOL_BIN_DIR")
-        .or_else(|| std::env::var_os("XDG_BIN_HOME"))
+/// Where `pointman-node` and the `pointman` link to it are: $XDG_BIN_HOME, else ~/.local/bin (the
+/// installers').
+fn bin_dir() -> PathBuf {
+    std::env::var_os("XDG_BIN_HOME")
         .map(|p| config::expand(Path::new(&p)))
         .unwrap_or_else(|| config::home().join(".local/bin"))
-}
-
-fn is_sha(s: &str) -> bool {
-    s.len() == 40 && s.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
-}
-
-/// The commit the node was built from, when it came from core's package (git archive fills
-/// messageboard/DEPLOYED in); None from a checkout, where it still says $Format:%H$ (node_update.py's
-/// deployed_commit, read from the uv tool's own copy).
-fn deployed_commit() -> Option<String> {
-    let lib = std::fs::read_dir(python_tool().join("lib")).ok()?;
-    lib.filter_map(Result::ok)
-        .filter_map(|e| std::fs::read_to_string(e.path().join("site-packages/messageboard/DEPLOYED")).ok())
-        .map(|t| t.trim().to_string())
-        .find(|t| is_sha(t))
 }
 
 /// This machine as core names its node builds: aarch64-macos, x86_64-linux, … (node_update.py's).
@@ -1676,144 +1646,20 @@ fn platform_name() -> Option<String> {
     Some(format!("{arch}-{os}"))
 }
 
-/// What core would install here, asked without fetching it (James, thread 4555 [4564]): the commit its
-/// node package carries ("" when it serves none, from a checkout), and the commit its Rust `pointman` for
-/// this platform was built from when that build isn't the one at `binary`, else None.
-fn behind(raw: &Raw, binary: &Path) -> Result<(String, Option<String>)> {
-    let r = raw.get("/v1/node/package", Duration::from_secs(60), false)?;
-    if r.status != 200 && r.status != 404 {
-        bail!("core didn't say which node it runs: {}", r.status);
-    }
-    let commit = if r.status == 200 && is_sha(r.header("x-mb-version")) { r.header("x-mb-version") } else { "" };
-    let Some(name) = platform_name() else { return Ok((commit.into(), None)) };
+/// Core's build of `pointman-node` for this platform, asked without fetching it (James, thread 4555
+/// [4564]): the commit it was built from, and whether it's the one at `binary`. None when core has none
+/// for this kind of machine.
+fn core_build(raw: &Raw, binary: &Path) -> Result<Option<(String, bool)>> {
+    let Some(name) = platform_name() else { return Ok(None) };
     let b = raw.get(&format!("/v1/node/binary/{name}"), Duration::from_secs(60), false)?;
     if b.status == 404 {
-        return Ok((commit.into(), None));
+        return Ok(None);
     }
     if b.status != 200 {
-        bail!("core didn't say which pointman it has for {name}: {}", b.status);
+        bail!("core didn't say which pointman-node it has for {name}: {}", b.status);
     }
-    if Some(b.header("x-mb-sha256").to_string()) == sha256_of(binary) {
-        return Ok((commit.into(), None));
-    }
-    Ok((commit.into(), Some(b.header("x-mb-version").to_string())))
-}
-
-/// uv, where the node was installed with it.
-fn find_uv() -> Option<PathBuf> {
-    which("uv").or_else(|| {
-        [
-            PathBuf::from("/opt/homebrew/bin/uv"),
-            config::home().join(".local/bin/uv"),
-            PathBuf::from("/usr/local/bin/uv"),
-        ]
-        .into_iter()
-        .find(|p| p.exists())
-    })
-}
-
-/// What the node was installed with besides itself (`--with boto3`), its own extras, and its Python,
-/// from uv's receipt, so an update keeps them.
-fn receipt(tool: &Path) -> (Vec<String>, Vec<String>, Option<String>) {
-    let table: toml::Table =
-        std::fs::read_to_string(tool.join("uv-receipt.toml")).ok().and_then(|t| t.parse().ok()).unwrap_or_default();
-    let tool_table = table.get("tool");
-    let (mut withs, mut extras) = (vec![], vec![]);
-    for r in tool_table.and_then(|t| t.get("requirements")).and_then(|r| r.as_array()).into_iter().flatten() {
-        let Some(name) = r.get("name").and_then(|n| n.as_str()) else { continue };
-        if name == "message-board" {
-            extras = toml_strings(r.get("extras"));
-        } else {
-            withs.push(format!("{name}{}", r.get("specifier").and_then(|s| s.as_str()).unwrap_or("")));
-        }
-    }
-    // the Python it runs on: the receipt's, else its venv's (pyvenv.cfg's 3.12.7 is 3.12)
-    let python = tool_table.and_then(|t| t.get("python")).and_then(|p| p.as_str()).map(str::to_string).or_else(|| {
-        let cfg = std::fs::read_to_string(tool.join("pyvenv.cfg")).ok()?;
-        let v = cfg.lines().find_map(|l| l.strip_prefix("version_info"))?.trim_start().strip_prefix('=')?.trim();
-        let mut parts = v.split('.');
-        Some(format!("{}.{}", parts.next()?, parts.next()?))
-    });
-    (withs, extras, python)
-}
-
-/// Core's node package (a wheel) and its Rust `pointman`, installed over this node (node_update.py's
-/// install): the wheel with uv, keeping what it was installed with; restarting is the caller's. Returns
-/// the commit.
-fn install(raw: &Raw, bin_dir: &Path) -> Result<String> {
-    let uv = find_uv().context("uv isn't installed here, and the node is installed with it")?;
-    let tool = python_tool();
-    let (withs, extras, python) = receipt(&tool);
-    let r = raw.get("/v1/node/package", Duration::from_secs(300), true)?;
-    if r.status == 404 {
-        bail!("core doesn't serve a node package yet (MB-107)");
-    }
-    if r.status != 200 {
-        bail!("core didn't give the package: {} {}", r.status, r.text(200));
-    }
-    if sha256_hex(&r.body) != r.header("x-mb-sha256") {
-        bail!("the package doesn't match its hash; not installed");
-    }
-    let name = r.filename();
-    if !is_wheel(&name) {
-        // it names a file here: never a path
-        bail!("core gave a package that isn't a wheel: {}", repr(&name));
-    }
-    let commit = Some(r.header("x-mb-version")).filter(|c| is_sha(c)).unwrap_or("").to_string();
-    let tmp = fresh_dir("pointman-node-update")?;
-    let wheel = tmp.join(&name);
-    let done = (|| {
-        std::fs::write(&wheel, &r.body)?;
-        let spec = if extras.is_empty() {
-            wheel.display().to_string()
-        } else {
-            format!("message-board[{}] @ file://{}", extras.join(","), wheel.display())
-        };
-        let mut argv: Vec<String> = vec![uv.display().to_string(), "tool".into(), "install".into(), "--force".into()];
-        if let Some(p) = python {
-            argv.extend(["--python".into(), p]);
-        }
-        for w in withs {
-            argv.extend(["--with".into(), w]);
-        }
-        argv.push(spec);
-        run(&argv, None, Duration::from_secs(900))
-    })();
-    let _ = std::fs::remove_dir_all(&tmp);
-    let out = done?;
-    if !out.status.success() {
-        bail!("uv couldn't install it: {}", tail(&out, 300));
-    }
-    // the node itself is updated: the binary can wait
-    if let Err(e) = install_binary(raw, bin_dir) {
-        eprintln!("node: pointman's binary wasn't installed: {e:#}");
-    }
-    let _ = install_pm(bin_dir);
-    Ok(commit)
-}
-
-/// A folder of its own in the temp folder, as tempfile.TemporaryDirectory makes one: made here (never one
-/// that was there already, or a link), and only this user's, so nobody else on the machine can change the
-/// wheel between its hash check and uv.
-fn fresh_dir(prefix: &str) -> Result<PathBuf> {
-    use std::os::unix::fs::DirBuilderExt;
-    for n in 0..100u32 {
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-        let dir = std::env::temp_dir().join(format!("{prefix}-{}-{nanos:x}{n}", std::process::id()));
-        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
-            Ok(()) => return Ok(dir),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e).with_context(|| format!("making {}", dir.display())),
-        }
-    }
-    bail!("couldn't make a folder of its own in {}", std::env::temp_dir().display())
-}
-
-/// `message_board-<version>-py3-none-any.whl`, and nothing that could be a path.
-fn is_wheel(name: &str) -> bool {
-    name.strip_prefix("message_board-")
-        .and_then(|r| r.strip_suffix("-py3-none-any.whl"))
-        .is_some_and(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '+')))
+    let same = Some(b.header("x-mb-sha256").to_string()) == sha256_of(binary);
+    Ok(Some((b.header("x-mb-version").to_string(), same)))
 }
 
 /// Core's Rust `pointman` for this platform, checked against its hash, as bin_dir/pointman-node (a rename,
@@ -1895,71 +1741,51 @@ fn program_of(plist: &Path) -> Option<PathBuf> {
     argv.into_iter().next().map(PathBuf::from)
 }
 
-/// `pointman upgrade`'s last line (James, thread 4555 [4564]): when core runs another build than this node,
-/// core's package goes over it and its Rust `pointman-node` beside it, and the node restarts when its
-/// build changed; woken runs carry on. Asked by headers, so a node that's level fetches nothing.
-/// One installed from a checkout is left as it is, as a development copy of an extension is. Returns
-/// whether it went wrong.
+/// `pointman upgrade`'s last line (James, thread 4555 [4564]): when core has another build of
+/// `pointman-node` for this machine than the one here, it goes over it and the node restarts; woken runs
+/// carry on. Asked by headers, so a node that's level fetches nothing. Returns whether it went wrong.
 fn upgrade_node(here: &Here) -> bool {
-    let Some(mine) = deployed_commit() else {
-        println!("node: installed from a checkout, so left as it is");
-        return false;
-    };
-    let mine7 = first7(&mine);
-    let service = node_service(&config::home());
-    let bin_dir = tool_bin_dir();
+    let bin_dir = bin_dir();
     let binary = bin_dir.join("pointman-node");
     let was_linked = is_rust_link(&bin_dir.join("pointman"));
-    let raw = match here.raw() {
-        Ok(r) => r,
-        Err(e) => {
-            println!("node {mine7}: couldn't ask core which build it runs: {e:#}");
-            return true;
-        }
-    };
-    let (core, rust) = match behind(&raw, &binary) {
+    let asked = here.raw().and_then(|raw| Ok((core_build(&raw, &binary)?, raw)));
+    let (build, raw) = match asked {
         Ok(got) => got,
         Err(e) => {
-            println!("node {mine7}: couldn't ask core which build it runs: {e:#}");
+            println!("node: couldn't ask core which build it has: {e:#}");
             return true;
         }
     };
-    // "": core runs from a checkout, with no package to give
-    let newer = !core.is_empty() && core != mine;
-    if !newer && rust.is_none() {
-        if core.is_empty() {
-            println!("node {mine7}: core runs from a checkout, so it has no node to give");
-        } else {
-            println!("node {mine7}: up to date");
-        }
+    let Some((commit, same)) = build else {
+        println!("node: core has no build of pointman-node for this machine");
+        return false;
+    };
+    let commit7 = first7(&commit);
+    if same {
+        println!("node {commit7}: up to date");
     } else {
-        let done = if newer { install(&raw, &bin_dir).map(|_| ()) } else { install_binary(&raw, &bin_dir).map(|_| ()) };
-        if let Err(e) = done {
-            let to = if newer { core.as_str() } else { rust.as_deref().unwrap_or("?") };
-            println!("node {mine7} → {}: {e:#}", first7(to));
+        if let Err(e) = install_binary(&raw, &bin_dir) {
+            println!("node → {commit7}: {e:#}");
             return true;
         }
-        if newer {
-            println!("node {mine7} → {}", first7(&core));
-        } else {
-            println!("node {mine7}: up to date, and its Rust build → {}", first7(rust.as_deref().unwrap_or("?")));
-        }
+        let _ = install_pm(&bin_dir);
+        println!("node → {commit7}");
     }
-    // MB-329: `pointman` is this build. uv's install writes the package's own `pointman` over the link, so
-    // it goes back each time; said only when it's new
+    // MB-329: `pointman` is this build; said only when it's new
     match link_rust_cli(&bin_dir) {
-        Ok(true) if !was_linked => println!("  `pointman` is the Rust build now; core's verbs go to `pointman-py`"),
+        Ok(true) if !was_linked => println!("  `pointman` is the Rust build now"),
         Ok(_) => {}
-        Err(e) => println!("  `pointman` stays the Python one: {e}"),
+        Err(e) => println!("  `pointman` isn't linked to {}: {e}", binary.display()),
     }
-    let mut restart = rust.is_some();
+    let service = node_service(&config::home());
+    let mut restart = !same;
     // before MB-286 the Rust node's job ran ~/.local/bin/mb-node: what's installed beside it isn't what runs
     if let Some(runs) = service.as_ref().and_then(|s| s.runs.as_ref()) {
         if *runs != binary && sha256_of(runs) != sha256_of(&binary) {
             restart = false;
             println!(
-                "  the Rust node's service runs {}, an older build than {}: node/packaging/install-macos.sh (or \
-                 -linux.sh) moves it over (MB-286)",
+                "  the node's service runs {}, another build than {}: node/packaging/install-macos.sh (or -linux.sh) \
+                 moves it over (MB-286)",
                 runs.display(),
                 binary.display()
             );
@@ -1976,17 +1802,17 @@ pub(crate) fn is_rust_link(path: &Path) -> bool {
     std::fs::read_link(path).is_ok_and(|to| to == Path::new("pointman-node"))
 }
 
-/// `pointman` → `pointman-node` in `bin_dir` (as the installers' --alone links it), where the package has
-/// put its own CLI there as `pointman-py`, for core's verbs. True when it's linked (now or already).
+/// `pointman` → `pointman-node` in `bin_dir`, as the installers link it. True when it's linked (now or
+/// already).
 pub(crate) fn link_rust_cli(bin_dir: &Path) -> std::io::Result<bool> {
     let link = bin_dir.join("pointman");
-    if !bin_dir.join("pointman-py").is_file() || !bin_dir.join("pointman-node").is_file() {
+    if !bin_dir.join("pointman-node").is_file() {
         return Ok(false);
     }
     if is_rust_link(&link) {
         return Ok(true);
     }
-    // a new link, then a rename over uv's script: `pointman` is never missing
+    // a new link, then a rename over what was there: `pointman` is never missing
     let new = bin_dir.join(".pointman.new");
     std::fs::remove_file(&new).ok();
     std::os::unix::fs::symlink("pointman-node", &new)?;
@@ -2008,10 +1834,10 @@ fn restart_node(s: &Service, said: &str) {
 
 // ------------------------------------------------------------------------------- moved MCP servers
 
-/// What a client's config says for a server moved behind the node (mcp_move.py's `entry`): this
-/// install's Python `pointman`, as the node wrote it.
+/// What a client's config says for a server moved behind the node (mcp_move.py's `entry`): the Python
+/// node's own `pointman` in its uv tool, as it wrote it.
 fn moved_entry(id: &str) -> Value {
-    let beside = python_tool().join("bin/pointman");
+    let beside = config::home().join(".local/share/uv/tools/message-board/bin/pointman");
     let command = if beside.exists() {
         beside
     } else {
@@ -2233,13 +2059,7 @@ mod tests {
         assert!(allow(&link, "resolve").unwrap());
         assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         assert_eq!(std::fs::read_to_string(&real).unwrap(), "# mine\nextensions = [\"blender\", \"resolve\"]\n");
-
-        let (a, b) = (fresh_dir("pointman-ext-fresh").unwrap(), fresh_dir("pointman-ext-fresh").unwrap());
-        assert_ne!(a, b, "never one that was there already");
-        assert_eq!(std::fs::metadata(&a).unwrap().permissions().mode() & 0o777, 0o700);
-        for x in [a, b, d] {
-            std::fs::remove_dir_all(x).unwrap();
-        }
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
@@ -2469,40 +2289,20 @@ mod tests {
     }
 
     #[test]
-    fn what_uv_installed_the_node_with() {
-        let dir = scratch("receipt");
-        std::fs::write(
-            dir.join("uv-receipt.toml"),
-            "[tool]\nrequirements = [\n  { name = \"message-board\", path = \"/tmp/x.whl\", extras = [\"s3\"] },\n  \
-             { name = \"boto3\" },\n  { name = \"httpx\", specifier = \">=0.27\" },\n]\npython = \"3.12\"\n",
-        )
-        .unwrap();
-        assert_eq!(receipt(&dir), (vec!["boto3".into(), "httpx>=0.27".into()], vec!["s3".into()], Some("3.12".into())));
-        std::fs::write(dir.join("uv-receipt.toml"), "[tool]\n").unwrap();
-        std::fs::write(dir.join("pyvenv.cfg"), "home = /x\nversion_info = 3.13.5\n").unwrap();
-        assert_eq!(receipt(&dir), (vec![], vec![], Some("3.13".into())));
-        assert!(is_wheel("message_board-0.1.0-py3-none-any.whl"));
-        assert!(!is_wheel("../message_board-0.1.0-py3-none-any.whl") && !is_wheel("message_board--py3-none-any.whl"));
-        assert!(is_sha(&"a".repeat(40)) && !is_sha(&"A".repeat(40)) && !is_sha("$Format:%H$"));
-        std::fs::remove_dir_all(dir).ok();
-    }
-
-    #[test]
-    fn pointman_links_to_the_rust_build_once_the_package_has_pointman_py() {
+    fn pointman_links_to_the_rust_build() {
         let bin = scratch("link");
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join("pointman"), "#!python").unwrap();
-        std::fs::write(bin.join("pointman-node"), "rust").unwrap();
-        // an older package, with no `pointman-py`: `pointman` stays the Python one
+        // no pointman-node here: `pointman` is left as it is
         assert!(!link_rust_cli(&bin).unwrap());
         assert_eq!(std::fs::read_to_string(bin.join("pointman")).unwrap(), "#!python");
-        std::fs::write(bin.join("pointman-py"), "#!python").unwrap();
+        std::fs::write(bin.join("pointman-node"), "rust").unwrap();
         assert!(link_rust_cli(&bin).unwrap());
         assert!(is_rust_link(&bin.join("pointman")));
         assert_eq!(std::fs::read_to_string(bin.join("pointman")).unwrap(), "rust");
         // already: left as it is
         assert!(link_rust_cli(&bin).unwrap());
-        // uv's next install writes its script over the link: it goes back
+        // something else written over the link: it goes back
         std::fs::remove_file(bin.join("pointman")).unwrap();
         std::fs::write(bin.join("pointman"), "#!python").unwrap();
         assert!(!is_rust_link(&bin.join("pointman")));

@@ -490,53 +490,31 @@ fn lists_the_workspace_and_another_node_and_an_agents_own() {
 fn upgrade_does_extensions_then_the_node() {
     let core = Core::start();
     let m = Machine::new("node", &core, false);
-    let tool = m.dir.join("home/.local/share/uv/tools/message-board");
-    let pkg = tool.join("lib/python3.12/site-packages/messageboard");
-    std::fs::create_dir_all(&pkg).unwrap();
-    std::fs::write(pkg.join("DEPLOYED"), format!("{}\n", "c".repeat(40))).unwrap();
-    std::fs::write(
-        tool.join("uv-receipt.toml"),
-        "[tool]\nrequirements = [{ name = \"message-board\" }, { name = \"boto3\" }]\npython = \"3.12\"\n",
-    )
-    .unwrap();
     let platform = format!("{}-{}", std::env::consts::ARCH, if cfg!(target_os = "macos") { "macos" } else { "linux" });
+    let route = format!("GET /v1/node/binary/{platform}");
     core.set("GET /v1/extensions", answer(200, json!([])));
-    let wheel = "message_board-0.1.0-py3-none-any.whl";
-    core.set("GET /v1/node/package", bytes(b"a wheel".to_vec(), &"d".repeat(40), wheel));
-    core.set(&format!("GET /v1/node/binary/{platform}"), bytes(b"rust build".to_vec(), &"e".repeat(40), "pointman"));
-
-    // no node services here: nothing to restart
-    assert_eq!(m.ok(&["upgrade"]), "No extensions here yet: pointman add <name>\nnode ccccccc → ddddddd\n");
+    core.set(&route, bytes(b"rust build".to_vec(), &"d".repeat(40), "pointman"));
     let args =
         |fake: &str| std::fs::read_to_string(m.dir.join("home").join(format!("{fake}-args"))).unwrap_or_default();
-    let uv: Vec<String> = args("uv").lines().map(str::to_string).collect();
-    assert_eq!(uv[..7], ["tool", "install", "--force", "--python", "3.12", "--with", "boto3"]);
-    assert!(uv[7].ends_with(wheel) && uv.len() == 8, "{uv:?}");
-    let binary = m.dir.join("home/.local/bin/pointman-node");
+    let none = "No extensions here yet: pointman add <name>\n";
+
+    // core's build goes in, and `pointman` is it from then on; no node service here: nothing to restart
+    assert_eq!(m.ok(&["upgrade"]), format!("{none}node → ddddddd\n  `pointman` is the Rust build now\n"));
+    let bin = m.dir.join("home/.local/bin");
+    let binary = bin.join("pointman-node");
     assert_eq!(std::fs::read(&binary).unwrap(), b"rust build");
     assert_eq!(std::fs::metadata(&binary).unwrap().permissions().mode() & 0o777, 0o755);
+    assert_eq!(std::fs::read_link(bin.join("pointman")).unwrap(), Path::new("pointman-node"));
     assert_eq!(args("launchctl") + &args("systemctl"), "");
 
-    // `pointman` is the Rust build from then on, said once (MB-329)
-    let bin = m.dir.join("home/.local/bin");
-    std::fs::write(bin.join("pointman-py"), "#!python").unwrap();
+    // level with core: nothing fetched; something else written over `pointman` goes back, said once
+    std::fs::remove_file(bin.join("pointman")).unwrap();
     std::fs::write(bin.join("pointman"), "#!python").unwrap();
-    assert_eq!(
-        m.ok(&["upgrade"]),
-        "No extensions here yet: pointman add <name>\nnode ccccccc → ddddddd\n  `pointman` is the Rust build now; \
-         core's verbs go to `pointman-py`\n"
-    );
-    assert_eq!(std::fs::read_link(bin.join("pointman")).unwrap(), Path::new("pointman-node"));
-    // uv's install writes the package's own `pointman` over the link: it goes back, and nothing's said
-    std::fs::write(
-        m.dir.join("bin/uv"),
-        "#!/bin/sh\nrm -f \"$HOME/.local/bin/pointman\"\nprintf '#!python' > \"$HOME/.local/bin/pointman\"\n",
-    )
-    .unwrap();
-    assert_eq!(m.ok(&["upgrade"]), "No extensions here yet: pointman add <name>\nnode ccccccc → ddddddd\n");
+    assert_eq!(m.ok(&["upgrade"]), format!("{none}node ddddddd: up to date\n  `pointman` is the Rust build now\n"));
+    assert_eq!(m.ok(&["upgrade"]), format!("{none}node ddddddd: up to date\n"));
     assert_eq!(std::fs::read_link(bin.join("pointman")).unwrap(), Path::new("pointman-node"));
 
-    // the node's service restarts when its build changes, never for the package alone
+    // the node's service restarts when core's build changes
     let service = if cfg!(target_os = "macos") {
         let plist = format!(
             "<?xml version=\"1.0\"?>\n<plist version=\"1.0\"><dict><key>ProgramArguments</key><array>\
@@ -550,14 +528,11 @@ fn upgrade_does_extensions_then_the_node() {
     };
     std::fs::create_dir_all(service.0.parent().unwrap()).unwrap();
     std::fs::write(&service.0, &service.1).unwrap();
-    assert_eq!(m.ok(&["upgrade"]), "No extensions here yet: pointman add <name>\nnode ccccccc → ddddddd\n");
+    assert_eq!(m.ok(&["upgrade"]), format!("{none}node ddddddd: up to date\n"));
     assert_eq!(args("launchctl") + &args("systemctl"), "");
-    core.set(&format!("GET /v1/node/binary/{platform}"), bytes(b"rust build 2".to_vec(), &"f".repeat(40), "pointman"));
+    core.set(&route, bytes(b"rust build 2".to_vec(), &"f".repeat(40), "pointman"));
     let restarting = "  The node is restarting: it's back in about 10 s, and woken runs carry on.\n";
-    assert_eq!(
-        m.ok(&["upgrade"]),
-        format!("No extensions here yet: pointman add <name>\nnode ccccccc → ddddddd\n{restarting}")
-    );
+    assert_eq!(m.ok(&["upgrade"]), format!("{none}node → fffffff\n{restarting}"));
     if cfg!(target_os = "macos") {
         let uid = String::from_utf8(Command::new("/usr/bin/id").arg("-u").output().unwrap().stdout).unwrap();
         assert_eq!(args("launchctl"), format!("kickstart\n-k\ngui/{}/ai.aurelio.messageboard.node\n", uid.trim()));
@@ -566,23 +541,19 @@ fn upgrade_does_extensions_then_the_node() {
     }
     assert_eq!(std::fs::read(&binary).unwrap(), b"rust build 2");
 
-    // level with core: nothing fetched, nothing restarted
-    std::fs::remove_file(m.dir.join("home/launchctl-args")).ok();
-    std::fs::remove_file(m.dir.join("home/systemctl-args")).ok();
-    core.set("GET /v1/node/package", bytes(b"a wheel".to_vec(), &"c".repeat(40), wheel));
-    core.calls();
-    assert_eq!(m.ok(&["upgrade"]), "No extensions here yet: pointman add <name>\nnode ccccccc: up to date\n");
-    assert_eq!(args("launchctl") + &args("systemctl"), "");
+    // core has none for this kind of machine: nothing to do
+    core.set(&route, answer(404, json!({})));
+    assert_eq!(m.ok(&["upgrade"]), format!("{none}node: core has no build of pointman-node for this machine\n"));
 
     // core says no: the extensions' lines, then why, and it fails
-    core.set("GET /v1/node/package", answer(502, json!({})));
+    core.set(&route, answer(502, json!({})));
     let (code, out, _) = m.pointman(&["upgrade"]);
     assert_eq!(code, 1);
     assert!(
-        out.ends_with("node ccccccc: couldn't ask core which build it runs: core didn't say which node it runs: 502\n")
+        out.ends_with(&format!(
+            "node: couldn't ask core which build it has: core didn't say which pointman-node it has for {platform}: \
+             502\n"
+        )),
+        "{out}"
     );
-
-    // installed from a checkout: left as it is
-    std::fs::remove_file(pkg.join("DEPLOYED")).unwrap();
-    assert!(m.ok(&["upgrade"]).ends_with("node: installed from a checkout, so left as it is\n"));
 }

@@ -1,6 +1,6 @@
 //! `pointman`'s commands that act on the board (MB-114; James, thread 2255 [2919]: "Rust, grown from
 //! pointman-node"). Each is a thin client of core's /v1 with agent.toml's server and token. A command that
-//! isn't here (core's own, `projects check`) goes to the Python `pointman-py` ([`python`]).
+//! isn't here (core's own) goes to the Python `pointman-py` ([`python`]).
 
 pub mod admin;
 pub mod api;
@@ -144,13 +144,13 @@ pub fn other(args: &[String]) -> Result<()> {
     bail!("no command `{first}`: pointman --help lists them")
 }
 
-/// A command this binary doesn't do: core's own ([`CORE_VERBS`]), `projects check` and `pair` for a local
-/// core, which the Python `pointman-py` does, with the same arguments. Never returns: this process becomes it.
+/// A command this binary doesn't do: core's own ([`CORE_VERBS`]) and `pair` for a local core, which the
+/// Python `pointman-py` does, with the same arguments. Never returns: this process becomes it.
 pub fn python(args: &[String]) -> Result<()> {
     use std::os::unix::process::CommandExt;
     let Some(cli) = find_python_cli() else {
         bail!(
-            "`{}` runs on the Python `pointman-py`, and it isn't on this machine (`pointman upgrade` installs it)",
+            "`{}` runs on the Python `pointman-py`, where core is (its server, or a checkout), not on this machine",
             args.first().map(String::as_str).unwrap_or("")
         )
     };

@@ -1,8 +1,7 @@
 //! P3 of the CLI's switch to Rust (MB-332, docs/dev/rust-cli-switch.md): the board and file verbs,
 //! with the Python `pointman`'s arguments, help and printed lines (cli.py's `cmd_push`, `cmd_sync`,
 //! `cmd_projects`, `cmd_tasks`, `cmd_pair`, and agent/channel.py). What stays on Python passes
-//! through: `projects check` (offline, on cairn's parser), and `pair` where core's data is on this
-//! machine.
+//! through: `pair` where core's data is on this machine.
 
 pub mod channel;
 
@@ -723,12 +722,16 @@ fn with_revision(key: &str, revision: &Value, text: &str) -> String {
 }
 
 pub fn projects(a: ProjectsArgs) -> Result<()> {
-    if a.action == "check" {
-        // offline, on cairn's parser: Python's
-        return super::python(&[vec!["projects".to_string(), "check".to_string()], a.files].concat());
-    }
     let client = Projects::connect(a.token.as_deref(), a.server.as_deref(), "projects")?;
     match a.action.as_str() {
+        "check" => {
+            if a.files.is_empty() {
+                bail!("pointman projects check FILE...");
+            }
+            if !projects_check(&client, &a.files)? {
+                std::process::exit(1);
+            }
+        }
         "list" => {
             let q = api::query(&[("level", "project"), ("limit", "500")]);
             let out = client.get(&format!("/v1/workspaces/{}/items{q}", client.ws()?))?;
@@ -769,41 +772,95 @@ fn projects_export(client: &Projects, key: &str) -> Result<String> {
     Ok(with_revision(&shown, &out["revision"], out["text"].as_str().unwrap_or("")))
 }
 
+/// A project file (or the workspace's) as core takes it: the revision line it was exported with, if any,
+/// the text after it, and the key it goes to.
+struct ProjectFile<'a> {
+    head: Option<(String, String, usize)>,
+    body: &'a str,
+    workspace: bool,
+    key: String,
+}
+
+impl<'a> ProjectFile<'a> {
+    fn read(text: &'a str, key: Option<&str>) -> Result<ProjectFile<'a>> {
+        let head = revision_line(text);
+        let body = head.as_ref().map(|h| &text[h.2..]).unwrap_or(text);
+        let workspace = key == Some(WORKSPACE) || head.as_ref().is_some_and(|h| h.0 == WORKSPACE);
+        let key = if workspace {
+            WORKSPACE.to_string()
+        } else if let Some(k) = key.map(str::to_string).or_else(|| project_key(body)) {
+            if let Some(h) = head.as_ref().filter(|h| h.0 != k) {
+                bail!("this file was exported from {}, not {k}", h.0);
+            }
+            k
+        } else {
+            // no key in capitals: the file can't apply, and core says what's wrong with it at any key
+            head.as_ref().map(|h| h.0.clone()).unwrap_or_else(|| "XX".to_string())
+        };
+        Ok(ProjectFile { head, body, workspace, key })
+    }
+
+    /// Core's problems with it, (line, column, message), each line as you see the file, revision line
+    /// included.
+    fn problems(&self, out: &Value) -> Vec<(i64, String, String)> {
+        let shift = if self.head.is_some() { 1 } else { 0 };
+        out["problems"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| (p["line"].as_i64().unwrap_or(0) + shift, plain(&p["column"]), plain(&p["message"])))
+            .collect()
+    }
+}
+
+/// `pointman projects check FILE...`: each file checked by core's own parser, as an apply would take it,
+/// with nothing saved (`?dry_run=true`; MB-379). Lines as cli.py's check printed them: `FILE: ok`, else
+/// `FILE:LINE:COLUMN: problem` for each. False when any had problems.
+fn projects_check(client: &Projects, files: &[String]) -> Result<bool> {
+    let mut ok = true;
+    for file in files {
+        let path = Path::new(file);
+        let text = std::fs::read_to_string(path).with_context(|| format!("reading {file}"))?;
+        let workspace = path.file_name().is_some_and(|n| n == "projects.toml");
+        let f = match ProjectFile::read(&text, workspace.then_some(WORKSPACE)) {
+            Ok(f) => f,
+            Err(e) => {
+                ok = false;
+                println!("{file}: {e}");
+                continue;
+            }
+        };
+        // no If-Match: a file exported long ago is still checked, as the file would win
+        let url = format!("{}?dry_run=true", client.file_url(&f.key)?);
+        let (status, out) = client.core.request("PUT", &url, Some(&json!({"text": f.body})), &[])?;
+        match status {
+            200 | 201 => println!("{file}: ok"),
+            422 if !f.problems(&out).is_empty() => {
+                ok = false;
+                for (line, column, message) in f.problems(&out) {
+                    println!("{file}:{line}:{column}: {message}");
+                }
+            }
+            _ => bail!("server: {}", plain(&out["message"])),
+        }
+    }
+    Ok(ok)
+}
+
 /// cli.py's `projects_apply`: (the file as applied, with its new revision line; a summary). Problems
 /// and conflicts fail with each listed, a file's lines counted as you see them, revision line
 /// included. Core checks the file, on the parser Python's apply checked it with here first.
 fn projects_apply(client: &Projects, text: &str, key: Option<&str>, force: bool) -> Result<(String, String)> {
-    let head = revision_line(text);
-    let body = head.as_ref().map(|h| &text[h.2..]).unwrap_or(text);
-    let shift = if head.is_some() { 1 } else { 0 };
-    let workspace = key == Some(WORKSPACE) || head.as_ref().is_some_and(|h| h.0 == WORKSPACE);
-    let key = if workspace {
-        WORKSPACE.to_string()
-    } else if let Some(k) = key.map(str::to_string).or_else(|| project_key(body)) {
-        if let Some(h) = head.as_ref().filter(|h| h.0 != k) {
-            bail!("this file was exported from {}, not {k}", h.0);
-        }
-        k
-    } else {
-        // no key in capitals: the file can't apply, and core says what's wrong with it at any key
-        head.as_ref().map(|h| h.0.clone()).unwrap_or_else(|| "XX".to_string())
-    };
+    let f = ProjectFile::read(text, key)?;
+    let (head, workspace, key) = (&f.head, f.workspace, f.key.as_str());
     let tag = head.as_ref().filter(|_| !force).map(|h| h.1.clone());
     let headers: Vec<(&str, &str)> = tag.as_deref().map(|t| vec![("If-Match", t)]).unwrap_or_default();
-    let (status, out) = client.core.request("PUT", &client.file_url(&key)?, Some(&json!({"text": body})), &headers)?;
+    let (status, out) = client.core.request("PUT", &client.file_url(key)?, Some(&json!({"text": f.body})), &headers)?;
     if status == 422 {
-        let probs: Vec<String> = out["problems"]
-            .as_array()
+        let probs: Vec<String> = f
+            .problems(&out)
             .into_iter()
-            .flatten()
-            .map(|p| {
-                format!(
-                    "line {}, column {}: {}",
-                    p["line"].as_i64().unwrap_or(0) + shift,
-                    plain(&p["column"]),
-                    plain(&p["message"])
-                )
-            })
+            .map(|(line, column, message)| format!("line {line}, column {column}: {message}"))
             .collect();
         if probs.is_empty() {
             bail!("server: {}", plain(&out["message"]));
@@ -836,7 +893,7 @@ fn projects_apply(client: &Projects, text: &str, key: Option<&str>, force: bool)
     if status != 200 && status != 201 {
         bail!("server: {}", plain(&out["message"]));
     }
-    let summary = apply_summary(&key, &out);
+    let summary = apply_summary(key, &out);
     let shown = if workspace { WORKSPACE.to_string() } else { plain(&out["project"]) };
     Ok((with_revision(&shown, &out["revision"], out["text"].as_str().unwrap_or("")), summary))
 }

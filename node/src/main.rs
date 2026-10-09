@@ -49,8 +49,8 @@ use tracing_subscriber::filter::LevelFilter;
     name = "pointman",
     version,
     about = "Pointman: this machine's node, and the board from the command line",
-    after_help = "Core's own commands (`pointman core …`, `launchd`) and `projects check` run on the Python \
-                  `pointman-py`, which this hands them to."
+    after_help = "Core's own commands (`pointman core …`, `launchd`) run on the Python `pointman-py`, which this \
+                  hands them to."
 )]
 struct Cli {
     #[command(subcommand)]

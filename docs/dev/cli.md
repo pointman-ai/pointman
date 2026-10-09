@@ -313,7 +313,7 @@ pointman projects list
 pointman projects export MB -o mb.toml     # edit it, then:
 pointman projects apply mb.toml
 pointman projects export workspace -o projects.toml   # teams, sprints, initiatives (owners and admins)
-pointman projects check .board/*.toml      # no server needed: for CI and pre-commit
+pointman projects check .board/*.toml      # core checks them as apply would, and saves nothing
 ```
 
 - **`apply`** sends the file back. What changed on the board since you exported is merged, not
@@ -533,16 +533,17 @@ this machine's token, and calls core's `/v1` API. Each path it calls is listed i
 `node/src/cli/api.rs`'s `PATHS`, and `tests/test_rust_cli.py` checks that core serves each one with
 that method.
 
-Core's own commands (`core …`, `launchd`), `projects check`, and `pair` against a local board are
+Core's own commands (`core …`, `launchd`) and `pair` against a local board are
 handed to the Python `pointman-py` with the same arguments. Inside core's container, or with `--data`,
 those act on core's database directly; anywhere else they call core as you.
 
 ### Updating the node
 
-`pointman upgrade` with no names ends with the node. It asks core which build it runs and prints
-`node 0b40dce: up to date`, or installs core's build over this one (`node 0b40dce → 0b87249`), checked
-against core's SHA-256, and restarts the node's service. The binary goes in `~/.local/bin` as
-`pointman-node`, with `pointman` linked to it. A node installed from a checkout is left alone. With
+`pointman upgrade` with no names ends with the node. It asks core which build of `pointman-node` it has
+for this machine and prints `node 0b87249: up to date`, or installs core's build over this one
+(`node → 0b87249`), checked against core's SHA-256, and restarts the node's service. The binary goes in
+`~/.local/bin` as `pointman-node`, with `pointman` linked to it. A service that runs another build (one
+from a checkout) isn't restarted, and `upgrade` says which it runs. With
 `--node studio`, studio gets an update job, as Machines' Update button does, when its health says it's
 behind.
 
