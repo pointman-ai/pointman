@@ -97,26 +97,38 @@ Each `[[scene.layer]]` is drawn in order over the scene's `sky`. A layer's keys 
 unknown kind or key is an error. Positions and sizes are fractions of the scene: x across from the
 left, y down from the top, sizes of its width.
 
-These kinds draw today's scenes exactly as before (Backdrops.swift's ThemeScene, which now reads the
-file):
+These kinds draw today's scenes exactly as before (Backdrops.swift), and take a few keys more:
 
 | kind | keys |
 |---|---|
-| `sun` | `x`, `y`, `size`, `disc` (a colour, or 2+ top to bottom), `glow`; `stripes` (optional, 0: bands cut out of its lower half, an outrun sun) |
-| `stars` | `count`, `color` (default `#FFFFFF`), `seed` (default 7), `twinkle` (default false, moves) |
-| `ribbon` | `y`, `depth`, `phase`, `color`; `drift` (default 0, moves) |
-| `ridge` | `base`, `rise`, `waves`, `phase`, `top`, `bottom`; `stroke` (optional: an outline, for wireframe hills) |
-| `rain` | `color`, `size`; `glyphs` (default the katakana and digits); `speed` (default 0, moves) |
+| `sun` | `x`, `y`, `size`, `disc` (a colour, or 2+ top to bottom), `glow`; `stripes` (default 0: bands cut out of its lower half, wider toward the bottom: an outrun sun) |
+| `stars` | `count` (in the top 60%), `color` (default `#FFFFFF`), `seed` (default 7), `twinkle` (default false, moves: each at its own pace) |
+| `ribbon` | `y`, `depth`, `phase`, `color`; `drift` (default 0, moves: radians a second it sways) |
+| `ridge` | `base`, `rise`, `waves`, `phase`, `top`, `bottom`; `stroke` (optional: a line along its top); `mesh` (default 0: with `stroke`, that many lines following the top lower down and three times as many straight down, a wireframe) |
+| `rain` | `color`, `size` (points); `glyphs` (default the katakana and digits); `speed` (default 0, moves: glyphs a second, each column at its own pace) |
 | `skyline` | `base`, `rise`, `color`, `window`; `seed` (default 21) |
 
-New kinds (themescenes): `flow` (concentric glowing arcs, as in [6198]'s picture), `grid` (a
-synthwave floor running to the horizon), `scanlines` (a CRT's lines and vignette), `waves` (lines that
-ripple across), `blobs` (soft colours drifting, a lava lamp), `grain` (film grain), `pixels` (a dot
-grid, retro screens). Each is documented here with its keys when it lands.
+And these are new (SceneKindsMore.swift). Line widths and spacings are in points:
+
+| kind | what | keys |
+|---|---|---|
+| `flow` | Glowing rings round a centre, coloured by angle ([6198]'s picture) | `x`, `y` (the centre, often off the scene), `rings`; `inner` (0.1: the first's radius), `gap` (0.06), `squash` (1: height over width), `colors` (round the rings from `angle` over `sweep`, then back to the first), `angle` (-90: degrees, 0 to the right), `sweep` (360), `width` (2), `glow` (10, 0 for none); `speed` (0, moves: rings a second spreading out) |
+| `grid` | A floor of lines running to the horizon | `horizon`, `color`; `x` (0.5: the vanishing point), `spacing` (0.08: along the bottom), `rows` (12), `line` (1.5), `floor` (a colour or 2+ down, under the lines), `glow` (along the horizon and round the lines); `speed` (0, moves: rows a second toward you) |
+| `scanlines` | A CRT's lines, grille and vignette, or ruled paper | `spacing` (3), `weight` (0.5: how much of each step is line), `color` (`#000000`), `opacity` (0.25), `rgb` (0: red, green and blue stripes), `vignette` (0.35); `roll` (0, moves: a bright band, screens a second) |
+| `waves` | Lines rippling across, the lower ones larger | `count`, `top`, `bottom`, `color` (a colour or 2+, first line to last); `amplitude` (0.02 of the height), `length` (0.35), `phase` (0), `line` (1.5), `fill` (false: each filled to the bottom, a sea); `speed` (0, moves: radians a second) |
+| `blobs` | Soft discs drifting up and down; with `goo`, a lava lamp's wax | `colors` (each blob's in turn; with `goo`, the wax's top to bottom); `count` (0: one a colour), `size` (0.25: a radius), `softness` (0.6: 1 fades from the middle, 0 is a hard edge), `goo` (false: they merge where they meet), `top` (0), `bottom` (1), `seed` (3), `blend` (`normal`, `add`, `screen` or `multiply`); `speed` (0, moves) |
+| `grain` | Film grain | `color` (`#000000`: dark on light, light on dark), `opacity` (0.08: the strongest speck), `size` (1), `seed` (5); `speed` (0, moves: jumps a second) |
+| `pixels` | A grid of dots or squares: a screen's pixels, or a halftone | `color`; `spacing` (6), `from` and `to` (0.3: a dot's width, of a step, at the band's top and bottom), `shape` (`dot` or `square`), `angle` (0: the grid turned), `top` (0), `bottom` (1), `blend` (as `blobs`'); `speed` (0, moves: a ripple) |
+
+The theme gallery (docs/dev/tools/themes/) draws every theme's scene in a browser with the same numbers:
+`scene.js` is a port of both files, kind by kind, and `toml.js` reads the files. A change to a kind's
+drawing goes in both. `python docs/dev/tools/themes/build.py` writes the gallery as one page with
+nothing to fetch, docs/dev/tools/out/themes/index.html; `#view=today&size=pane&scheme=light&motion=off`
+on its link picks what it shows.
 
 ### Motion
 
-A layer that moves says so with its own key (`speed`, `drift`, `twinkle`, …), and the scene with
+A layer that moves says so with its own key (`speed`, `drift`, `twinkle`, `roll`), and the scene with
 `motion = true`. Scenes move only when the device's **Motion** switch is on (Settings › Theme, on by
 default), never with Reduce Motion or Low Power Mode on, at most 30 frames a second, and only while
 on screen. A still frame (time 0) is what shows otherwise, and what screenshots take.
