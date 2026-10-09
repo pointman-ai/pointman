@@ -1065,10 +1065,12 @@ fn move_to(on: Option<&str>, pick: Option<&str>) -> Option<String> {
 }
 
 /// How often idle resident sessions are checked against the hooks' pick, and how long one that moved stays.
-/// How long a wake waits for the agent's run that's finished its turn to end, before it's refused.
-const RUN_ENDING_WAIT: Duration = Duration::from_secs(20);
 const FOLLOW_EVERY: Duration = Duration::from_secs(30);
 const MOVED_STAYS: f64 = 120.0;
+/// How long a wake waits for the agent's run that's finished its turn to end, before it's refused.
+const RUN_ENDING_WAIT: Duration = Duration::from_secs(20);
+/// A wake this slow says where its time went.
+const SLOW_WAKE: Duration = Duration::from_secs(1);
 
 /// Where a `claude -p` run's stream and errors are kept: the Python node's place on a Mac, so what reads
 /// them (bench/wake_split.py) still finds them; the node's state elsewhere.
@@ -1267,6 +1269,7 @@ impl Waker {
         // everything that reads the agent's folder, its files and the CLI's, off the runtime's threads: on
         // 8 Oct macOS's sandboxd hung, a `canonicalize` here waited 5 hours on it, and the node (then one
         // thread) stopped whole (thread 5179 [5323]); now only this wake waits
+        let begun = std::time::Instant::now();
         let (wake, folder, argv) = crate::runs::off_runtime(|| -> Result<_, String> {
             let mut wake = wake;
             let allow = Allow::load(&self.opts.allow_file)?;
@@ -1340,6 +1343,7 @@ impl Waker {
             let argv = argv(&claude, &wake, &file, settings.as_ref(), wake.resident);
             Ok((wake, folder, argv))
         })?;
+        let configured = begun.elapsed();
         if !wake.resident {
             // not resident: `claude -p`, which ends with its turn (runs.rs)
             let env = vec![
@@ -1373,6 +1377,15 @@ impl Waker {
                 "agent.wake: @{} ({how}) as claude -p, pid {pid} (run {}, for thread {})",
                 wake.handle, wake.run_id, wake.thread
             );
+            if begun.elapsed() >= SLOW_WAKE {
+                info!(
+                    "agent.wake: @{} took {:.1} s: {:.1} s reading its config, {:.1} s starting its run",
+                    wake.handle,
+                    begun.elapsed().as_secs_f64(),
+                    configured.as_secs_f64(),
+                    (begun.elapsed() - configured).as_secs_f64()
+                );
+            }
             return Ok((format!("@{}'s run started ({how})", wake.handle), json!({"pid": pid, "state": "working"})));
         }
         let base =

@@ -993,4 +993,6 @@ async fn the_extensions_preparing_a_run_are_asked_at_once() {
     assert!(env.lines().any(|l| l == "A_TOKEN=from-slowa") && env.lines().any(|l| l == "B_TOKEN=from-slowb"), "{env}");
     let log = node.log_text();
     assert!(log.contains("slowa took 1.") && log.contains("s to prepare run 12"), "{log}");
+    // and the wake, slow for it, says where its time went
+    assert!(log.contains("agent.wake: @scene took 1.") && log.contains("s starting its run"), "{log}");
 }
