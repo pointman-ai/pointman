@@ -535,8 +535,8 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
 
 
 RENAME_EVERY = 86400       # a member's name can change once a day (and ideally never)
-HANDLE_MAX = 32            # a handle's length (rename) and a display name's
-NAME_MAX = 64
+HANDLE_MAX = 32            # the longest handle
+NAME_MAX = 64              # and display name (rename; /v1's MeChanges takes the same)
 
 
 def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[str, str]:
