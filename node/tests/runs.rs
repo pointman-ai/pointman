@@ -6,6 +6,7 @@
 mod mock;
 
 use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use mock::{Ctl, Mock, Node, Opts, Scratch, TOKEN};
@@ -915,7 +916,7 @@ async fn posts_for_a_run_that_lives_on_after_its_turn_are_given_back() {
 }
 
 /// Claude Code's cost as it says it: its session's running total, kept on `--resume` (each turn adds 0.5),
-/// with the session's id.
+/// with the session's id (wake_of's).
 const COSTS: &str = r#"#!/bin/sh
 here="$(dirname "$0")"
 while IFS= read -r line; do
@@ -923,7 +924,7 @@ while IFS= read -r line; do
   t=$(cat "$here/total" 2>/dev/null || echo 0)
   t=$(awk -v t="$t" 'BEGIN { print t + 0.5 }')
   echo "$t" > "$here/total"
-  echo "{\"type\":\"result\",\"is_error\":false,\"result\":\"Done.\",\"total_cost_usd\":$t,\"session_id\":\"5e55-cost\"}"
+  echo "{\"type\":\"result\",\"is_error\":false,\"result\":\"Done.\",\"total_cost_usd\":$t,\"session_id\":\"3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c\"}"
 done
 sleep 1
 "#;
@@ -1018,6 +1019,83 @@ sleep 2
     assert!(!input.contains("Also."), "not resumed: {input}");
 }
 
+/// A post core sends while a run is starting (its wake still reading the agent's config, or its prepare under
+/// way) is refused, and core gives it back, but the run isn't failed: it starts and ends as it does.
+#[tokio::test]
+async fn a_post_for_a_run_still_starting_doesnt_fail_it() {
+    let dir = Scratch::new("startpost");
+    let (mut core, node, ctl, folder) = run_node_with_prepare(&dir, ENV_ONCE, &[("slowa", "A_TOKEN")], 2.0).await;
+    let folder = folder.to_string_lossy();
+    ctl.send(Ctl::Send(
+        json!({"t": "command", "id": 61, "kind": "agent.wake", "params": wake_of(31, &folder, "One.")}),
+    ))
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await; // its prepare takes 2 s
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 62, "kind": "agent.prompt",
+                              "params": {"handle": "scene", "run_id": 31, "text": "Also."}})))
+        .unwrap();
+    let report = core.call(10.0, |f| f["path"] == "/v1/node/requests/62").await.expect("the prompt's report");
+    assert_eq!(report["body"]["status"], "failed", "{report}");
+    let end = core.seen(0, 20.0, |f| f["path"] == "/v1/node/runs/31" && body_of(f)["status"].is_string()).await;
+    let end = end.unwrap_or_else(|| panic!("run 31 never ended:\n{}", node.log_text()));
+    assert_eq!(end["body"]["status"], "done", "its own end, not failed for the post: {end}");
+}
+
+/// A stop that comes while a run's session is being resumed with posts held for it (the hooks' prepare under
+/// way) ends that part as it starts, and the posts are refused, so core gives them back.
+#[tokio::test]
+async fn a_stop_while_a_run_resumes_with_held_posts_refuses_them() {
+    let dir = Scratch::new("stopresume");
+    let (mut core, node, ctl, folder) = run_node_with_prepare(&dir, LINGERS, &[("slowa", "A_TOKEN")], 3.0).await;
+    let folder = folder.to_string_lossy();
+    ctl.send(Ctl::Send(
+        json!({"t": "command", "id": 71, "kind": "agent.wake", "params": wake_of(32, &folder, "One.")}),
+    ))
+    .unwrap();
+    core.call(15.0, |f| f["path"] == "/v1/node/runs/32" && body_of(f)["activity"].is_string())
+        .await
+        .unwrap_or_else(|| panic!("run 32 isn't working:\n{}", node.log_text()));
+    tokio::time::sleep(Duration::from_millis(300)).await; // its turn's over; it lingers 2 s
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 72, "kind": "agent.prompt",
+                              "params": {"handle": "scene", "run_id": 32, "text": "Also."}})))
+        .unwrap();
+    // it ends ~2 s on, and its resume's prepare takes 3 s: stopped in the middle of that
+    tokio::time::sleep(Duration::from_millis(3500)).await;
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 73, "kind": "agent.stop", "params": {"handle": "scene"}})))
+        .unwrap();
+    let report = core.call(20.0, |f| f["path"] == "/v1/node/requests/72").await.expect("the prompt's report");
+    assert_eq!(report["body"]["status"], "failed", "given back: {report}\n{}", node.log_text());
+    let input = std::fs::read_to_string(dir.path("bin/input")).unwrap();
+    assert!(!input.contains("Also."), "{input}");
+}
+
+/// A post longer than a pipe holds goes into a run's input whole (written as the keeper reads it), not as a
+/// part and then all of it again.
+#[tokio::test]
+async fn a_long_post_reaches_a_run_whole() {
+    let dir = Scratch::new("longpost");
+    let (mut core, node, ctl, folder) = run_node(&dir, STANDIN).await;
+    ctl.send(Ctl::Send(
+        json!({"t": "command", "id": 81, "kind": "agent.wake", "params": wake_of(33, &folder, "One.")}),
+    ))
+    .unwrap();
+    core.call(10.0, |f| f["path"] == "/v1/node/runs/33" && body_of(f)["activity"].is_string())
+        .await
+        .unwrap_or_else(|| panic!("run 33 isn't working:\n{}", node.log_text()));
+    let long = "x".repeat(200_000);
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 82, "kind": "agent.wake", "params": wake_of(34, &folder, &long)})))
+        .unwrap();
+    let report = core.call(10.0, |f| f["path"] == "/v1/node/requests/82").await.expect("the wake's report");
+    assert_eq!(report["body"]["result"]["into_run"], 33, "{report}");
+    let end = core.call(15.0, |f| f["path"] == "/v1/node/runs/33" && body_of(f)["status"].is_string()).await;
+    end.unwrap_or_else(|| panic!("run 33 never ended:\n{}", node.log_text()));
+    let input = std::fs::read_to_string(dir.path("bin/input")).unwrap();
+    let lines: Vec<&str> = input.lines().collect();
+    assert_eq!(lines.len(), 2, "two lines, the second whole");
+    let second: Value = serde_json::from_str(lines[1]).expect("the long line is whole JSON");
+    assert_eq!(second["message"]["content"].as_str().map(str::len), Some(200_000));
+}
+
 /// A stand-in extension preparing runs slowly (1.5 s each, as rota and github can while they fetch their
 /// vault items from core): it notes when it started and finished each, and gives the run `KEY`.
 const SLOW_PREPARE_SCRIPT: &str = r#"
@@ -1052,27 +1130,36 @@ done
 
 /// Two extensions that prepare runs are asked at once, so a run's start waits on the slower of them rather
 /// than on both in turn (wakes took up to 16 s on the Mac, 9 Oct), and the run has what each gave it.
-#[tokio::test]
-async fn the_extensions_preparing_a_run_are_asked_at_once() {
-    let dir = Scratch::new("runs-prepare");
+/// A node taking agents' runs with the stand-in `claude` `script` and stand-in extensions that prepare each
+/// run in `secs` seconds (`(id, the variable it gives)`), once they're running: core, the node, its control
+/// and the agent's folder.
+async fn run_node_with_prepare(
+    dir: &Scratch,
+    script: &str,
+    exts: &[(&str, &str)],
+    secs: f64,
+) -> (Mock, Node, tokio::sync::mpsc::UnboundedSender<Ctl>, PathBuf) {
     let folder = dir.path("scene");
     std::fs::create_dir_all(&folder).unwrap();
     let claude = dir.path("bin/claude");
     std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
-    std::fs::write(&claude, ENV_ONCE).unwrap();
+    std::fs::write(&claude, script).unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
-    for (id, key) in [("slowa", "A_TOKEN"), ("slowb", "B_TOKEN")] {
+    for (id, key) in exts {
         let root = dir.path(&format!("ext/{id}/0.1.0"));
         std::fs::create_dir_all(&root).unwrap();
         let manifest =
             ROTA_MANIFEST.replace("fakerota", id).replace("rota.py", "prepare.py").replace("FAKE_ACCOUNT", key);
         std::fs::write(root.join("extension.toml"), manifest).unwrap();
-        std::fs::write(root.join("prepare.py"), SLOW_PREPARE_SCRIPT.replace("KEY", key)).unwrap();
+        let prepare =
+            SLOW_PREPARE_SCRIPT.replace("KEY", key).replace("time.sleep(1.5)", &format!("time.sleep({secs})"));
+        std::fs::write(root.join("prepare.py"), prepare).unwrap();
     }
+    let ids: Vec<String> = exts.iter().map(|(id, _)| format!("{id:?}")).collect();
     let config = dir.path("agent.toml");
     std::fs::write(
         &config,
-        format!("extensions = [\"slowa\", \"slowb\"]\nextensions_dir = \"{}\"\n", dir.path("ext").display()),
+        format!("extensions = [{}]\nextensions_dir = \"{}\"\n", ids.join(", "), dir.path("ext").display()),
     )
     .unwrap();
     let allow = dir.path("node-allow.toml");
@@ -1100,7 +1187,7 @@ async fn the_extensions_preparing_a_run_are_asked_at_once() {
 
     let mut core = Mock::start(Opts::default()).await;
     let node = Node::start_with_env(
-        &dir,
+        dir,
         &core.url(),
         TOKEN,
         &[
@@ -1121,12 +1208,13 @@ async fn the_extensions_preparing_a_run_are_asked_at_once() {
         &[("POINTMAN_AGENT_STATE", &state), ("POINTMAN_EXTENSIONS_PYTHON", python), ("POINTMAN_EXTENSIONS_SDK", &sdk)],
     );
     let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
+    let n = exts.len();
     core.wait(15.0, |e| match e {
         mock::Event::Frame { frame, .. }
             if frame["t"] == "update"
                 && frame["extensions"]
                     .as_array()
-                    .is_some_and(|x| x.len() == 2 && x.iter().all(|e| e["state"] == "running")) =>
+                    .is_some_and(|x| x.len() == n && x.iter().all(|e| e["state"] == "running")) =>
         {
             Some(())
         }
@@ -1134,6 +1222,15 @@ async fn the_extensions_preparing_a_run_are_asked_at_once() {
     })
     .await
     .unwrap_or_else(|| panic!("the stand-in extensions never ran:\n{}", node.log_text()));
+    (core, node, ctl, folder)
+}
+
+#[tokio::test]
+async fn the_extensions_preparing_a_run_are_asked_at_once() {
+    let dir = Scratch::new("runs-prepare");
+    let (mut core, node, ctl, folder) =
+        run_node_with_prepare(&dir, ENV_ONCE, &[("slowa", "A_TOKEN"), ("slowb", "B_TOKEN")], 1.5).await;
+    let claude = dir.path("bin/claude");
 
     ctl.send(Ctl::Send(json!({"t": "command", "id": 91, "kind": "agent.wake",
                               "params": wake_of(12, &folder.to_string_lossy(), "You are @scene. Relight the loft.")})))

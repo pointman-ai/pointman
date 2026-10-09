@@ -1103,6 +1103,25 @@ pub struct Options {
     pub board_url: String,
 }
 
+/// A run in the list of those being started, until its wake is done.
+struct Starting {
+    runs: Arc<Mutex<std::collections::HashSet<i64>>>,
+    run: i64,
+}
+
+impl Starting {
+    fn new(runs: &Arc<Mutex<std::collections::HashSet<i64>>>, run: i64) -> Self {
+        runs.lock().unwrap().insert(run);
+        Starting { runs: runs.clone(), run }
+    }
+}
+
+impl Drop for Starting {
+    fn drop(&mut self) {
+        self.runs.lock().unwrap().remove(&self.run);
+    }
+}
+
 pub struct Waker {
     opts: Options,
     sessions: Arc<Sessions>,
@@ -1121,6 +1140,8 @@ pub struct Waker {
     /// Held while a resident session moves to another account, so a prompt for it waits.
     moving: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     following: std::sync::atomic::AtomicBool,
+    /// Runs being started: core sends their posts as prompts before the node has them going.
+    starting: Arc<Mutex<std::collections::HashSet<i64>>>,
 }
 
 /// The MCP servers running in this node's extensions (extensions/mcp.rs: Spacesheep), by name, and the
@@ -1152,6 +1173,7 @@ impl Waker {
             known: Mutex::default(),
             served: Mutex::default(),
             missing_behaviors: Arc::default(),
+            starting: Arc::default(),
             launched: Mutex::default(),
             moving: Mutex::default(),
             following: std::sync::atomic::AtomicBool::new(false),
@@ -1244,6 +1266,7 @@ impl Waker {
                 let going = |run: i64| {
                     cmd.kind == "agent.prompt"
                         && (self.runs.ended_lately(run)
+                            || self.starting.lock().unwrap().contains(&run)
                             || Self::handle_of(&cmd.params).is_ok_and(|h| self.runs.has(&h) == Some(run)))
                 };
                 if let Some(run) = run_id.filter(|r| cmd.kind != "agent.stop" && !going(*r)) {
@@ -1257,6 +1280,8 @@ impl Waker {
     async fn wake(&self, params: &Value) -> Result<(String, Value), String> {
         let begun = std::time::Instant::now();
         let wake = parse_wake(params)?;
+        // while it starts, a prompt core sends for it (its posts came meanwhile) is refused without failing it
+        let _starting = Starting::new(&self.starting, wake.run_id);
         // one run at a time per agent: a second would take the same session. A wake for an agent whose run
         // is still going (core sends one when it takes that run for over) is that run's: the posts go into
         // it (held for it, once its turn is over, and its session resumed with them as it ends), and the

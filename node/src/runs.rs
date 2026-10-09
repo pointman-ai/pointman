@@ -212,6 +212,8 @@ const MAX_MOVES: u32 = 2;
 const HELD_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// ...and, taken as it ended, for the resume to start (the hooks' prepare takes up to 10 s).
 const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long one line into a run's input may take to write.
+const SAY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// How long a run that ended here is remembered as having ended.
 const ENDED_KEPT: std::time::Duration = std::time::Duration::from_secs(120);
 /// How long a `claude -p` may say nothing at all before its keeper takes it as stuck at start. It prints its
@@ -453,6 +455,10 @@ struct Meta {
     thread: u64,
     account: Option<String>,
     keeper: Option<u32>,
+    /// Its session's running cost when it began (none for a new session; None when that isn't known), so
+    /// what it cost holds when a node started later reports it.
+    #[serde(default)]
+    cost_before: Option<f64>,
 }
 
 /// The node's `claude -p` runs, by run id.
@@ -592,6 +598,7 @@ impl Runs {
             thread: s.thread,
             account: prepared.account.clone(),
             keeper: pid,
+            cost_before: self.cost_before(&s.argv),
         };
         let _ = std::fs::write(p("meta.json"), serde_json::to_vec(&meta).unwrap_or_default());
         self.follow(meta, Keeper::Child(child), false, Some(launch));
@@ -675,10 +682,11 @@ impl Runs {
                     tail.push("its keeper ended without saying how the session did (the machine restarted?)");
                 }
                 let stopped = stop.load(std::sync::atomic::Ordering::Relaxed);
-                let (status, summary, error, cost) = seen.ending(stopped, &tail.join(" | "));
-                total = cost.or(total);
-                if let Some(id) = seen.result.as_ref().and_then(|r| r["session_id"].as_str()) {
-                    session = Some(id.to_string());
+                let (status, summary, error, _) = seen.ending(stopped, &tail.join(" | "));
+                // the session's running total as its result said, stopped or not
+                if let Some(r) = &seen.result {
+                    total = r["total_cost_usd"].as_f64().or(total);
+                    session = r["session_id"].as_str().map(str::to_string).or(session);
                 }
                 let limits = last_limits(&p("json"));
                 let unsaved = !fresh
@@ -686,7 +694,7 @@ impl Runs {
                 if status == "failed" && !stopped && unsaved {
                     // a resume of a session that was never saved: a new one, under the same id, once
                     fresh = true;
-                    if let Some(next) = me.start_again(&mut meta, launch.as_ref(), true).await {
+                    if let Some(next) = me.start_again(&mut meta, launch.as_ref(), true, false).await {
                         keeper = Keeper::Child(next);
                         open.store(true, std::sync::atomic::Ordering::Relaxed);
                         continue;
@@ -695,7 +703,7 @@ impl Runs {
                 if status == "failed" && !stopped && !retried && p("stuck").exists() {
                     // it never started (its keeper stopped it): once more, from the top
                     retried = true;
-                    if let Some(next) = me.start_again(&mut meta, launch.as_ref(), false).await {
+                    if let Some(next) = me.start_again(&mut meta, launch.as_ref(), false, moves + later > 0).await {
                         keeper = Keeper::Child(next);
                         open.store(true, std::sync::atomic::Ordering::Relaxed);
                         continue;
@@ -717,7 +725,8 @@ impl Runs {
                 let (posts, resume) = {
                     let mut live = me.live.lock().unwrap();
                     let stopped = stop.load(std::sync::atomic::Ordering::Relaxed);
-                    let posts = std::mem::take(&mut *held.lock().unwrap());
+                    let mut posts = std::mem::take(&mut *held.lock().unwrap());
+                    posts.retain(|h| !h.answer.is_closed()); // their prompts gave up: core has them back
                     let resume = !posts.is_empty() && !stopped && status == "done";
                     if !resume {
                         live.remove(&run_id);
@@ -750,8 +759,7 @@ impl Runs {
                 me.live.lock().unwrap().remove(&run_id);
                 me.ended_now(run_id);
             }
-            let new_session = launch.as_ref().is_some_and(|l| l.argv.iter().any(|a| a == "--session-id"));
-            let cost = me.run_cost(session.as_deref(), total, new_session);
+            let cost = me.run_cost(session.as_deref(), total, meta.cost_before);
             match &error {
                 Some(e) => info!("run {run_id} {status}: {e}"),
                 None => info!("run {run_id} {status}"),
@@ -835,9 +843,23 @@ impl Runs {
     /// A run whose session never started (stuck at start), or whose `--resume` found nothing to resume
     /// (`fresh`: a new session under the same id): its keeper started again, with the same prompt, on the
     /// account the hooks pick now.
-    async fn start_again(&self, meta: &mut Meta, launch: Option<&Launch>, fresh: bool) -> Option<tokio::process::Child> {
+    async fn start_again(
+        &self,
+        meta: &mut Meta,
+        launch: Option<&Launch>,
+        fresh: bool,
+        resumed: bool,
+    ) -> Option<tokio::process::Child> {
         let launch = launch?;
-        let argv = if fresh { fresh_argv(&launch.argv)? } else { launch.argv.clone() };
+        // a part after the first was its session resumed: so is this one, rather than begun under its id again
+        let argv = match (fresh, resumed) {
+            (true, _) => fresh_argv(&launch.argv)?,
+            (false, true) => resume_argv(&launch.argv)?,
+            (false, false) => launch.argv.clone(),
+        };
+        if fresh {
+            meta.cost_before = Some(0.0); // a new session under the same id
+        }
         let run_id = meta.run_id;
         let hooks = self.hooks.lock().unwrap().clone();
         let got = match hooks {
@@ -927,13 +949,15 @@ impl Runs {
 
     /// A run's next part's keeper: its pid kept, and its process group ended at once if the run was stopped
     /// while it started (a stop meanwhile ended the part before's, which had gone).
-    fn new_keeper(&self, run_id: i64, pid: Option<u32>) {
+    fn new_keeper(&self, run_id: i64, pid: Option<u32>) -> bool {
         let mut live = self.live.lock().unwrap();
-        let Some(l) = live.get_mut(&run_id) else { return };
+        let Some(l) = live.get_mut(&run_id) else { return false };
         l.pid = pid;
-        if let (true, Some(pid)) = (l.stopped.load(std::sync::atomic::Ordering::Relaxed), pid) {
+        let stopped = l.stopped.load(std::sync::atomic::Ordering::Relaxed);
+        if let (true, Some(pid)) = (stopped, pid) {
             end_group(pid);
         }
+        stopped
     }
 
     fn ended_now(&self, run_id: i64) {
@@ -947,22 +971,44 @@ impl Runs {
         self.ended.lock().unwrap().iter().any(|(id, at)| *id == run_id && at.elapsed() < ENDED_KEPT)
     }
 
+    fn session_costs(&self) -> std::sync::MutexGuard<'_, Option<HashMap<String, f64>>> {
+        let mut costs = self.costs.lock().unwrap();
+        if costs.is_none() {
+            let path = self.logs.join("session-costs.json");
+            *costs = Some(std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default());
+        }
+        costs
+    }
+
+    /// Its session's running cost as a run begins, from its command line: a new session's (`--session-id`)
+    /// is none; a resumed one's is what its last run here left it at; None when that isn't known.
+    fn cost_before(&self, argv: &[String]) -> Option<f64> {
+        let after = |flag: &str| argv.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone());
+        if after("--session-id").is_some() {
+            return Some(0.0);
+        }
+        let session = after("--resume")?;
+        self.session_costs().as_ref().and_then(|c| c.get(&session).copied())
+    }
+
     /// What a run cost. Claude Code's `total_cost_usd` is its session's running total, kept on `--resume`
     /// (run 1943: $20.02 when it moved accounts, $23.92 at its end), so a run's own is that less what the
-    /// session had when the run began, as its last run here left it; a new session's began at none. None
-    /// while that isn't known (a session last run before this node kept them); as said when no session's
-    /// named. A total that went down is a session begun again: all of it is this run's.
-    fn run_cost(&self, session: Option<&str>, total: Option<f64>, new_session: bool) -> Option<f64> {
+    /// session had when the run began ([`Meta::cost_before`]); its total is kept by session for the next.
+    /// None when that isn't known; as said when no session's named. A total below it is a session begun
+    /// again: all of it is this run's.
+    fn run_cost(&self, session: Option<&str>, total: Option<f64>, before: Option<f64>) -> Option<f64> {
         let total = total?;
         let Some(session) = session else { return Some(total) };
-        let path = self.logs.join("session-costs.json");
-        let mut costs = self.costs.lock().unwrap();
-        let kept = costs.get_or_insert_with(|| {
-            std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
-        });
-        let before = kept.get(session).copied().or(new_session.then_some(0.0));
-        kept.insert(session.to_string(), total);
-        let _ = std::fs::write(&path, serde_json::to_vec(&*kept).unwrap_or_default());
+        {
+            let mut costs = self.session_costs();
+            let kept = costs.get_or_insert_with(HashMap::new);
+            kept.insert(session.to_string(), total);
+            let path = self.logs.join("session-costs.json");
+            let tmp = self.logs.join("session-costs.json.tmp");
+            if std::fs::write(&tmp, serde_json::to_vec(&*kept).unwrap_or_default()).is_ok() {
+                let _ = std::fs::rename(&tmp, &path);
+            }
+        }
         let before = before?;
         let own = if total >= before { total - before } else { total };
         Some((own * 1e6).round() / 1e6)
@@ -970,12 +1016,15 @@ impl Runs {
 
     /// The posts, into the run's input: its keeper may be opening the pipe still (a part just started).
     async fn say_to(&self, run_id: i64, text: &str) -> Result<i64, String> {
-        let line = user_line(text);
+        let (fifo, line) = (file(&self.logs, run_id, "in"), user_line(text).trim_end().to_string());
         for _ in 0..20 {
-            if say(&file(&self.logs, run_id, "in"), line.trim_end()) {
-                return Ok(run_id);
+            let (f, l) = (fifo.clone(), line.clone());
+            // written whole, on the blocking pool: a line longer than the pipe holds waits for the keeper
+            match tokio::time::timeout(SAY_WAIT, tokio::task::spawn_blocking(move || say(&f, &l))).await {
+                Ok(Ok(true)) => return Ok(run_id),
+                Ok(_) => tokio::time::sleep(std::time::Duration::from_millis(100)).await, // not open yet
+                Err(_) => break,
             }
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
         Err(format!("giving run {run_id} the posts: its input pipe is gone"))
     }
@@ -1019,7 +1068,9 @@ impl Runs {
         }
         meta.keeper = child.id();
         let _ = std::fs::write(p("meta.json"), serde_json::to_vec(&*meta).unwrap_or_default());
-        self.new_keeper(run_id, child.id());
+        if self.new_keeper(run_id, child.id()) {
+            return None; // stopped while it started: the posts weren't taken in
+        }
         Some(child)
     }
 
@@ -1114,9 +1165,16 @@ fn read_from(path: &Path, pos: u64) -> Vec<u8> {
 fn say(fifo: &Path, line: &str) -> bool {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::io::AsRawFd;
+    // opened without waiting (no keeper reading: it fails), then written whole: a part written and the rest
+    // refused (O_NONBLOCK on a full pipe) would leave the keeper half a line
     let Ok(mut f) = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(fifo) else {
         return false;
     };
+    unsafe {
+        let flags = libc::fcntl(f.as_raw_fd(), libc::F_GETFL);
+        libc::fcntl(f.as_raw_fd(), libc::F_SETFL, flags & !libc::O_NONBLOCK);
+    }
     f.write_all(format!("{line}\n").as_bytes()).is_ok()
 }
 
