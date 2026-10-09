@@ -48,8 +48,11 @@ struct Look: Hashable, Identifiable, RawRepresentable {
     static func migrate(_ defaults: UserDefaults) {
         let flavour = defaults.string(forKey: "catppuccin") ?? "mocha"
         if defaults.string(forKey: key) == "catppuccin" { defaults.set("catppuccin-\(flavour)", forKey: key) }
-        for k in [LookDefaults.dayKey, LookDefaults.nightKey] {
-            if let v = defaults.string(forKey: k), v.hasPrefix("catppuccin.") { defaults.set(v.replacingOccurrences(of: ".", with: "-"), forKey: k) }
+        if let v = defaults.string(forKey: LookDefaults.dayKey), v.hasPrefix("catppuccin.") {
+            defaults.set(v.replacingOccurrences(of: ".", with: "-"), forKey: LookDefaults.dayKey)
+        }
+        if let v = defaults.string(forKey: LookDefaults.nightKey), v.hasPrefix("catppuccin.") {
+            defaults.set(v.replacingOccurrences(of: ".", with: "-"), forKey: LookDefaults.nightKey)
         }
         if let on = defaults.object(forKey: "backgroundOn.catppuccin") as? Bool {
             for f in ["latte", "frappe", "macchiato", "mocha"] where defaults.object(forKey: "backgroundOn.catppuccin-\(f)") == nil {
