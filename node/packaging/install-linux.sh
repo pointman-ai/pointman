@@ -22,6 +22,7 @@
 # kinds default to the jobs it has taken over so far. While it runs, the Python node on this machine
 # isn't given those kinds; stop it and they go back to the Python node at once.
 set -eu
+ARGS="$*"     # (flags only: words without spaces)
 UNIT=pointman-rust-node
 UNIT_FILE="$HOME/.config/systemd/user/$UNIT.service"
 BIN="$HOME/.local/bin/pointman-node"
@@ -50,6 +51,14 @@ while [ $# -gt 0 ]; do
         *) break ;;
     esac
 done
+if [ "$ALONE" = yes ] && [ -z "${POINTMAN_SWITCHING:-}" ] && grep -qE '(pointman-node|mb-agent)\.service' /proc/self/cgroup 2>/dev/null; then
+    # run by an agent the Python node started: stopping that node would stop this script half way and leave
+    # the machine with no node, so it goes on in a unit of its own
+    systemd-run --user --collect --unit=pointman-alone --setenv=POINTMAN_SWITCHING=1 \
+        --setenv=PATH="$PATH" --working-directory="$PWD" /bin/sh "$HERE/packaging/install-linux.sh" $ARGS
+    echo "switching in its own unit, outside the Python node: journalctl --user -u pointman-alone -f"
+    exit 0
+fi
 KINDS=${1:-node_ping,secret_read,secret_save,secret_reseal}
 if [ "$WAKES" = yes ]; then KINDS="$KINDS,agent.wake,agent.prompt,agent.stop,agent.run"; fi
 if [ "$TERMINALS" = yes ]; then KINDS="$KINDS,terminal.open,session.answer,device.allow,device.remove,permission.add,permission.list"; fi
