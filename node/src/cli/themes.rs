@@ -76,7 +76,8 @@ fn row(id: &str, text: &str, builtin: bool) -> Row {
 
 fn list(dir: &Path, as_json: bool) -> Result<()> {
     let builtins: Vec<Row> = themes::BUILTIN.iter().map(|(id, text)| row(id, text, true)).collect();
-    let yours: Vec<Row> = themes::read_folder(dir).iter().map(|(id, text)| row(id, text, false)).collect();
+    let folder = themes::read_folder(dir).map_err(anyhow::Error::msg)?;
+    let yours: Vec<Row> = folder.files.iter().map(|(id, text)| row(id, text, false)).collect();
     if as_json {
         let out: Vec<Value> = builtins
             .iter()
@@ -111,6 +112,9 @@ fn list(dir: &Path, as_json: bool) -> Result<()> {
     }
     for r in &yours {
         println!("{}", line(r));
+    }
+    for (id, why) in &folder.unreadable {
+        println!("  {id:<22} {id}.toml {why}: left be");
     }
     for name in themes::misnamed(dir) {
         println!("  {name:<22} not a theme's name (a-z, 0-9 and -, starting with a letter): left be");

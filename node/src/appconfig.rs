@@ -449,7 +449,9 @@ pub fn follow(stream: Arc<Stream>, file: PathBuf, synced: PathBuf, mut stop: wat
     stream.take_config_frames(tx);
     tokio::spawn(async move {
         let node = Node { stream: stream.clone() };
+        // seen as a change, so a stream that's up already (connected before this started) syncs at once
         let mut up = stream.watch_up();
+        up.mark_changed();
         let mut tick = tokio::time::interval(LOOK_EVERY);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut seen = stamp(&file);
@@ -698,5 +700,27 @@ pub mod tests {
         assert!(sync(&core, &file, &synced, true).unwrap_err().contains("no setting app.panes.terminal.bogus"));
         std::fs::write(&file, "on_exit = ").unwrap();
         assert!(sync(&core, &file, &synced, true).unwrap_err().contains("isn't valid TOML"));
+    }
+
+    /// MB-382's review, 10: a stream that's up before the follower starts still gets a sync at once (it
+    /// subscribed after the connection was made, so never saw it come up).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stream_up_before_the_follower_starts_syncs_at_once() {
+        let d = tmp("up-first");
+        let stream = Stream::new(crate::proto::Offer::default());
+        let mut frames = stream.connect_for_test();
+        let (_tx, stop) = watch::channel(false);
+        follow(stream.clone(), d.join("app.toml"), d.join("app.toml.synced"), stop);
+        let call = tokio::time::timeout(Duration::from_millis(1500), async {
+            loop {
+                let f: Value = serde_json::from_str(&frames.recv().await.unwrap()).unwrap();
+                if f["t"] == "call" {
+                    return f;
+                }
+            }
+        })
+        .await
+        .expect("no sync within 1.5 s of starting on a stream that was up");
+        assert_eq!((call["method"].as_str(), call["path"].as_str()), (Some("GET"), Some("/v1/node/config")));
     }
 }

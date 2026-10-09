@@ -16,6 +16,7 @@ use std::time::{Duration, SystemTime};
 
 use regex::Regex;
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, watch};
 use tracing::{debug, info, warn};
 
@@ -385,11 +386,18 @@ impl Checker<'_> {
                 None => Some(format!("is text, not {}", shown(v))),
                 Some(s) => {
                     let n = s.chars().count();
-                    hi.filter(|h| n as f64 > *h).map(|h| format!("is at most {h} characters, not {n}"))
+                    (lo.is_some_and(|l| (n as f64) < l) || hi.is_some_and(|h| n as f64 > h))
+                        .then(|| format!("is {} characters, not {n}", count(lo, hi)))
                 }
             },
-            "id" => (!v.as_str().is_some_and(is_id))
-                .then(|| format!("is an id (a-z, 0-9 and -, 2 to 32, starting with a letter), not {}", shown(v))),
+            "id" => match v.as_str().filter(|s| is_id(s)) {
+                None => Some(format!("is an id (a-z, 0-9 and -, 2 to 32, starting with a letter), not {}", shown(v))),
+                // `reserved`: ids the apps use themselves (the look `automatic`)
+                Some(id) => spec["reserved"]
+                    .as_array()
+                    .is_some_and(|r| r.iter().any(|x| x == id))
+                    .then(|| format!("can't be {id}: the apps use that id themselves")),
+            },
             "enum" => {
                 let values = spec["values"].as_array().cloned().unwrap_or_default();
                 (!values.contains(v)).then(|| {
@@ -416,8 +424,13 @@ impl Checker<'_> {
                 self.items(list)
             }
             "color_or_colors" => match v.as_array() {
-                Some(list) if list.len() < 2 => {
-                    Some(format!("is a colour, or a list of 2 or more, not a list of {}", list.len()))
+                // min/max count a list's colours (2 at least); a single one isn't counted
+                Some(list)
+                    if (list.len() as f64) < lo.unwrap_or(2.0).max(2.0)
+                        || hi.is_some_and(|h| list.len() as f64 > h) =>
+                {
+                    let least = Some(lo.unwrap_or(2.0).max(2.0));
+                    Some(format!("is a colour, or a list of {}, not a list of {}", count(least, hi), list.len()))
                 }
                 Some(list) => self.items(list),
                 None => (!self.color(v)).then(|| not_color(v)),
@@ -455,6 +468,13 @@ impl Checker<'_> {
                 let Some(list) = v.as_array().filter(|l| l.iter().all(Value::is_object)) else {
                     return Some(format!("is [[{path}]] tables, not {}", shown(v)));
                 };
+                let n = list.len() as f64;
+                if lo.is_some_and(|l| n < l) || hi.is_some_and(|h| n > h) {
+                    // the first one over, as core says it
+                    let over = hi.filter(|h| n > *h).and_then(|h| self.lines.table(path, Some(h as usize)));
+                    self.say(path, format!("is {} layers, not {}", count(lo, hi), list.len()), over);
+                    return None;
+                }
                 let kinds = self.kinds.clone();
                 let names: Vec<&str> = kinds.keys().map(String::as_str).collect();
                 for (i, layer) in list.iter().enumerate() {
@@ -521,7 +541,7 @@ fn not_color(v: &Value) -> String {
 fn shown(v: &Value) -> String {
     match v {
         Value::Bool(b) => b.to_string(),
-        Value::String(s) => format!("\"{s}\""),
+        Value::String(_) => v.to_string(), // quoted, a newline as \n
         Value::Object(o) => {
             o.get("$toml").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| "a table".into())
         }
@@ -547,27 +567,92 @@ fn count(lo: Option<f64>, hi: Option<f64>) -> String {
 
 // ------------------------------------------------------------------------------------------------ the folder
 
-/// A folder of theme files: each `<id>.toml` by id. Other files (and names that aren't ids) are left be.
-pub fn read_folder(dir: &Path) -> BTreeMap<String, String> {
-    let Ok(entries) = std::fs::read_dir(dir) else { return BTreeMap::new() };
-    entries
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            let id = name.strip_suffix(".toml").filter(|id| is_id(id))?.to_string();
-            let text = std::fs::read_to_string(e.path()).ok()?;
-            Some((id, text))
-        })
-        .collect()
+/// A folder of theme files as the node reads it.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Folder {
+    /// Each `<id>.toml` it could read, by id.
+    pub files: BTreeMap<String, String>,
+    /// Each `<id>.toml` it couldn't (not UTF-8, no permission, a folder, a symlink), and why. They're left
+    /// be: never sent, deleted in core, written or taken out (MB-382's review: one counted as deleted).
+    pub unreadable: BTreeMap<String, String>,
 }
 
-/// The `.toml` files in a folder whose names aren't ids, so aren't themes (`My Theme.toml`).
+/// Reads a folder of theme files. No folder at all is an empty one; one that's there but can't be listed
+/// is an error, so nothing is sent or written for it.
+pub fn read_folder(dir: &Path) -> Result<Folder, String> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Folder::default()),
+        Err(e) => return Err(format!("can't list {}: {e}", dir.display())),
+    };
+    let mut out = Folder::default();
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("can't list {}: {e}", dir.display()))?;
+        let name = entry.file_name();
+        let Some(id) = name.to_str().and_then(|n| n.strip_suffix(".toml")).filter(|id| is_id(id)) else {
+            continue;
+        };
+        match plain(&entry.path()) {
+            Plain::Text(text) => {
+                out.files.insert(id.to_string(), text);
+            }
+            Plain::Missing => {} // gone since it was listed
+            Plain::Other(why) => {
+                out.unreadable.insert(id.to_string(), why);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// One `<id>.toml` as the node may read and write it.
+#[derive(Debug, PartialEq)]
+enum Plain {
+    Missing,
+    Text(String),
+    /// Anything else (a symlink, a folder, not UTF-8, unreadable), and why.
+    Other(String),
+}
+
+fn plain(file: &Path) -> Plain {
+    let meta = match std::fs::symlink_metadata(file) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Plain::Missing,
+        Err(e) => return Plain::Other(format!("can't be read: {e}")),
+    };
+    if meta.file_type().is_symlink() {
+        return Plain::Other("is a symlink: the node keeps plain files only".into());
+    }
+    if !meta.is_file() {
+        return Plain::Other("isn't a file".into());
+    }
+    match std::fs::read(file) {
+        Ok(bytes) => {
+            String::from_utf8(bytes).map(Plain::Text).unwrap_or_else(|_| Plain::Other("isn't UTF-8 text".into()))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Plain::Missing,
+        Err(e) => Plain::Other(format!("can't be read: {e}")),
+    }
+}
+
+/// `name` in `dir`, written whole and renamed over: over a symlink there, never through it.
+fn put_file(dir: &Path, name: &str, text: &str) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("making {}: {e}", dir.display()))?;
+    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, text)
+        .and_then(|_| std::fs::rename(&tmp, dir.join(name)))
+        .map_err(|e| format!("writing {}: {e}", dir.join(name).display()))
+}
+
+/// The `.toml` files in a folder whose names aren't ids, so aren't themes (`My Theme.toml`). The node's own
+/// conflict copies (`<id>.conflict-<when>.toml`) aren't listed.
 pub fn misnamed(dir: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(dir) else { return vec![] };
     let mut out: Vec<String> = entries
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| !n.starts_with('.') && n.strip_suffix(".toml").is_some_and(|id| !is_id(id)))
+        .filter(|n| !n.starts_with('.') && !n.contains(".conflict-"))
+        .filter(|n| n.strip_suffix(".toml").is_some_and(|id| !is_id(id)))
         .collect();
     out.sort();
     out
@@ -578,46 +663,56 @@ pub fn misnamed(dir: &Path) -> Vec<String> {
 pub enum Step {
     /// Send the file to core: added or changed in the folder.
     Put(String, String),
+    /// Send the file to core, which changed it too: its copy is kept beside it first, as
+    /// `<id>.conflict-<when>.toml` (not synced). The file and core's text.
+    Conflict(String, String, String),
     /// Delete it in core: taken out of the folder.
     Delete(String),
-    /// Leave the file as it is and send nothing: it changed, but isn't a theme (why).
+    /// Taken out of the folder, but changed elsewhere since: core's is written back instead of deleted.
+    Restore(String),
+    /// Leave the file as it is and send nothing: it isn't a theme, or can't be read (why).
     Keep(String, String),
 }
 
 /// What changed in the folder since it last agreed with core (`base`), to send. A file with no base (new,
-/// or the first sync on this machine) goes only if core's differs; a file is deleted in core only if it
-/// was there before, so a first sync never deletes anything.
+/// or the first sync here) is sent only if core's differs, keeping core's beside it; one is deleted in core
+/// only if core still has what the folder last agreed with, so a first sync never deletes anything.
 pub fn changes(
-    now: &BTreeMap<String, String>,
+    now: &Folder,
     base: &BTreeMap<String, String>,
     core: &BTreeMap<String, String>,
     schema: &Schema,
 ) -> Vec<Step> {
-    let ids: BTreeSet<&String> = now.keys().chain(base.keys()).collect();
+    let ids: BTreeSet<&String> = now.files.keys().chain(base.keys()).chain(now.unreadable.keys()).collect();
     let mut out = vec![];
     for id in ids {
-        let (n, b, c) = (now.get(id), base.get(id), core.get(id));
-        if n == b {
+        if let Some(why) = now.unreadable.get(id) {
+            out.push(Step::Keep(id.clone(), format!("{id}.toml {why}")));
             continue;
         }
-        match n {
-            Some(text) if Some(text) != c => {
+        let (n, b, c) = (now.files.get(id), base.get(id), core.get(id));
+        if n == b {
+            continue; // not changed here: it follows core
+        }
+        match (n, c) {
+            (Some(text), c) if Some(text) == c => {} // core has it already
+            (Some(text), c) => {
                 let problems = check_theme(id, text, schema);
-                match problems.first() {
-                    None => out.push(Step::Put(id.clone(), text.clone())),
-                    Some(first) => {
-                        let more = if problems.len() > 1 {
-                            format!(" (and {} more)", problems.len() - 1)
-                        } else {
-                            String::new()
-                        };
-                        out.push(Step::Keep(id.clone(), format!("{id}.toml: {first}{more}")));
-                    }
+                if let Some(first) = problems.first() {
+                    let more = match problems.len() {
+                        1 => String::new(),
+                        n => format!(" (and {} more)", n - 1),
+                    };
+                    out.push(Step::Keep(id.clone(), format!("{id}.toml: {first}{more}")));
+                } else if let Some(theirs) = c.filter(|c| Some(*c) != b) {
+                    out.push(Step::Conflict(id.clone(), text.clone(), theirs.clone()));
+                } else {
+                    out.push(Step::Put(id.clone(), text.clone()));
                 }
             }
-            Some(_) => {}
-            None if c.is_some() => out.push(Step::Delete(id.clone())),
-            None => {}
+            (None, None) => {} // gone both sides
+            (None, Some(c)) if Some(c) == b => out.push(Step::Delete(id.clone())),
+            (None, Some(_)) => out.push(Step::Restore(id.clone())),
         }
     }
     out
@@ -632,68 +727,104 @@ pub struct Synced {
     /// Written in the folder from core, and taken out of it (deleted in core).
     pub wrote: Vec<String>,
     pub removed: Vec<String>,
-    /// Files left as they are, and why: they aren't themes.
+    /// Files left as they are, and why: they aren't themes, or can't be read.
     pub kept: Vec<String>,
+    /// Changed here and in core: core's copy, kept beside the file (its name).
+    pub conflicts: Vec<String>,
+    /// Taken out here but changed elsewhere: written back.
+    pub restored: Vec<String>,
     /// The folder as it was when this sync read it: anything saved since is the next sync's (and so is
     /// what this one wrote there, which finds nothing to do).
     pub seen: Vec<(String, SystemTime, u64)>,
 }
 
-/// After sending: the folder as core has it (but the files kept, and any saved again meanwhile: they're
-/// the next sync's), and the base as what they now agree on.
+/// After sending: the folder as core has it, but the files kept (the next sync's three-way, against their
+/// old base) and any saved again meanwhile (never overwritten). The base always follows core, for every
+/// theme not kept, so a save during the sync (a revert, a rename) is then a change against core's.
 pub fn finish(
     dir: &Path,
     synced: &Path,
-    read: &BTreeMap<String, String>,
+    read: &Folder,
     core: &BTreeMap<String, String>,
     kept: &BTreeSet<String>,
     did: &mut Synced,
 ) -> Result<(), String> {
-    let base = read_folder(synced);
-    let ids: BTreeSet<&String> = read.keys().chain(core.keys()).chain(base.keys()).collect();
+    let base = read_folder(synced)?.files;
+    let ids: BTreeSet<&String> = read.files.keys().chain(core.keys()).chain(base.keys()).collect();
     for id in ids {
-        if kept.contains(id) {
+        if kept.contains(id) || read.unreadable.contains_key(id) {
             continue;
         }
-        let file = dir.join(format!("{id}.toml"));
-        let now = std::fs::read_to_string(&file).ok();
-        if now.as_ref() != read.get(id) {
-            continue; // saved again since it was read: the next sync sends it
-        }
-        match core.get(id) {
-            Some(text) => {
-                if now.as_ref() != Some(text) {
-                    appconfig::write(&file, text)?;
+        let name = format!("{id}.toml");
+        let file = dir.join(&name);
+        let now = plain(&file);
+        let unchanged = match &now {
+            Plain::Missing => !read.files.contains_key(id),
+            Plain::Text(t) => read.files.get(id) == Some(t),
+            Plain::Other(_) => false,
+        };
+        if unchanged {
+            match core.get(id) {
+                Some(text) if now != Plain::Text(text.clone()) => {
+                    put_file(dir, &name, text)?;
                     did.wrote.push(id.clone());
                 }
-                if base.get(id) != Some(text) {
-                    appconfig::write(&synced.join(format!("{id}.toml")), text)?;
-                }
-            }
-            None => {
-                if now.is_some() {
+                None if now != Plain::Missing => {
                     std::fs::remove_file(&file).map_err(|e| format!("removing {}: {e}", file.display()))?;
                     did.removed.push(id.clone());
                 }
-                let _ = std::fs::remove_file(synced.join(format!("{id}.toml")));
+                _ => {}
             }
+        }
+        match core.get(id) {
+            Some(text) if base.get(id) != Some(text) => put_file(synced, &name, text)?,
+            None if base.contains_key(id) => {
+                let _ = std::fs::remove_file(synced.join(&name));
+            }
+            _ => {}
         }
     }
     Ok(())
 }
 
-/// Core's list (`GET /v1/node/themes`, or a PUT's answer) as id → file.
+/// Core's list (`GET /v1/node/themes`, or a PUT's answer) as id → file. Only ids: a name core sends that
+/// isn't one (`../x`) is never a path here.
 pub fn listed(v: &Value) -> BTreeMap<String, String> {
     v["themes"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|t| Some((t["id"].as_str()?.to_string(), t["toml"].as_str()?.to_string())))
+        .filter_map(|t| Some((t["id"].as_str().filter(|id| is_id(id))?.to_string(), t["toml"].as_str()?.to_string())))
         .collect()
 }
 
 fn version(v: &Value) -> i64 {
     v["version"].as_i64().unwrap_or(0)
+}
+
+/// Where the base for this person's themes in `dir` is kept: one folder each under `root`, so another
+/// person (the machine approved again) or another folder (XDG_CONFIG_HOME) starts as a first sync.
+pub fn base_for(root: &Path, person: &str, dir: &Path) -> PathBuf {
+    // the path as given, never canonicalised: that changes once the folder exists, and the base with it
+    let key = format!("{:x}", Sha256::digest(format!("{person}\n{}", dir.display()).as_bytes()));
+    root.join(&key[..16])
+}
+
+/// `<id>.conflict-<UTC time>.toml`: a name that isn't an id, so it's never synced.
+fn conflict_name(id: &str) -> String {
+    let secs = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let (days, rest) = (secs / 86_400, secs % 86_400);
+    // days since 1970 to a civil date (Howard Hinnant's algorithm)
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{id}.conflict-{y:04}{m:02}{d:02}-{:02}{:02}{:02}.toml", rest / 3600, rest % 3600 / 60, rest % 60)
 }
 
 // ------------------------------------------------------------------------------------------------ the node's half
@@ -724,9 +855,9 @@ impl Node {
 
     async fn send(&self, step: &Step, at: i64) -> Result<Sent, String> {
         let (method, id, body) = match step {
-            Step::Put(id, text) => ("PUT", id, json!({"version": at, "toml": text})),
+            Step::Put(id, text) | Step::Conflict(id, text, _) => ("PUT", id, json!({"version": at, "toml": text})),
             Step::Delete(id) => ("DELETE", id, json!({"version": at})),
-            Step::Keep(..) => unreachable!(),
+            Step::Keep(..) | Step::Restore(_) => unreachable!(),
         };
         let path = format!("/v1/node/themes/{id}");
         match self.core.call(method, &path, Some(&body)).await? {
@@ -739,20 +870,25 @@ impl Node {
     }
 
     /// One sync: what changed in the folder goes to core, then the folder follows core. Starts again from
-    /// core's list (at most 3 times) when another change gets there first.
-    async fn sync(&self, dir: &Path, synced: &Path) -> Result<Synced, String> {
+    /// core's list (at most 3 times) when another change gets there first. The base is kept under
+    /// `bases`, one for each person and folder.
+    async fn sync(&self, dir: &Path, bases: &Path) -> Result<Synced, String> {
         for _ in 0..3 {
             let mut list = self.get().await?;
+            let person = list["person"].as_str().filter(|p| !p.is_empty()).map(str::to_string);
+            let Some(person) = person else { return Err("core didn't say whose themes these are".into()) };
+            let synced = base_for(bases, &person, dir);
             // no folder at all (never made, or XDG_CONFIG_HOME pointing elsewhere now) is a first sync: it
             // deletes nothing in core, where a folder emptied by hand deletes what was in it
-            let (seen, read, base) = crate::runs::off_runtime(|| {
-                (stamp(dir), read_folder(dir), if dir.is_dir() { read_folder(synced) } else { BTreeMap::new() })
-            });
+            let (seen, read, base) = crate::runs::off_runtime(|| -> Result<_, String> {
+                let base = if dir.is_dir() { read_folder(&synced)?.files } else { BTreeMap::new() };
+                Ok((stamp(dir), read_folder(dir)?, base))
+            })?;
             let mut steps = changes(&read, &base, &listed(&list), Schema::builtin());
             {
                 let refused = self.refused.lock().unwrap();
                 for step in &mut steps {
-                    if let Step::Put(id, text) = step {
+                    if let Step::Put(id, text) | Step::Conflict(id, text, _) = step {
                         if let Some((_, why)) = refused.get(id).filter(|(was, _)| was == text) {
                             *step = Step::Keep(id.clone(), why.clone());
                         }
@@ -763,25 +899,38 @@ impl Node {
             let mut kept = BTreeSet::new();
             let mut stale = false;
             for step in &steps {
-                if let Step::Keep(id, why) = step {
-                    kept.insert(id.clone());
-                    did.kept.push(why.clone());
-                    continue;
+                match step {
+                    Step::Keep(id, why) => {
+                        kept.insert(id.clone());
+                        did.kept.push(why.clone());
+                        continue;
+                    }
+                    Step::Restore(id) => {
+                        did.restored.push(id.clone());
+                        continue;
+                    }
+                    // core's copy beside the file before the file goes to core: nothing of either is lost
+                    Step::Conflict(id, _, theirs) => {
+                        let name = conflict_name(id);
+                        crate::runs::off_runtime(|| put_file(dir, &name, theirs))?;
+                        did.conflicts.push(name);
+                    }
+                    Step::Put(..) | Step::Delete(_) => {}
                 }
                 match self.send(step, version(&list)).await? {
                     Sent::Done(v) => {
                         list = v;
                         match step {
-                            Step::Put(id, _) => {
+                            Step::Put(id, _) | Step::Conflict(id, ..) => {
                                 self.refused.lock().unwrap().remove(id);
                                 did.put.push(id.clone());
                             }
                             Step::Delete(id) => did.deleted.push(id.clone()),
-                            Step::Keep(..) => {}
+                            Step::Keep(..) | Step::Restore(_) => {}
                         }
                     }
                     Sent::Refused(why) => {
-                        if let Step::Put(id, text) = step {
+                        if let Step::Put(id, text) | Step::Conflict(id, text, _) = step {
                             kept.insert(id.clone());
                             self.refused.lock().unwrap().insert(id.clone(), (text.clone(), why.clone()));
                         }
@@ -797,7 +946,7 @@ impl Node {
                 continue;
             }
             let core = listed(&list);
-            crate::runs::off_runtime(|| finish(dir, synced, &read, &core, &kept, &mut did))?;
+            crate::runs::off_runtime(|| finish(dir, &synced, &read, &core, &kept, &mut did))?;
             return Ok(did);
         }
         Err("core's themes kept changing while the folder was sent: trying again".into())
@@ -835,7 +984,9 @@ pub fn follow(stream: Arc<Stream>, dir: PathBuf, synced: PathBuf, mut stop: watc
     stream.take_theme_frames(tx);
     tokio::spawn(async move {
         let node = Node { core: appconfig::Node { stream: stream.clone() }, refused: Default::default() };
+        // seen as a change, so a stream that's up already (connected before this started) syncs at once
         let mut up = stream.watch_up();
+        up.mark_changed();
         let mut tick = tokio::time::interval(LOOK_EVERY);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let look = |d: &Path| crate::runs::off_runtime(|| stamp(d));
@@ -887,6 +1038,16 @@ pub fn follow(stream: Arc<Stream>, dir: PathBuf, synced: PathBuf, mut stop: watc
                             "themes: wrote {} and took out {} from core ({why})",
                             did.wrote.join(", "),
                             did.removed.join(", ")
+                        );
+                    }
+                    for name in &did.conflicts {
+                        let id = name.split('.').next().unwrap_or_default();
+                        warn!("themes: {id}.toml changed here and in core: yours went to core, core's is beside it as {name}");
+                    }
+                    if !did.restored.is_empty() {
+                        info!(
+                            "themes: put back {}: taken out here, but changed elsewhere since",
+                            did.restored.join(", ")
                         );
                     }
                     // said once each, not on every look: a file with a mistake in it stays until it's fixed
@@ -991,6 +1152,10 @@ mod tests {
         pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
     }
 
+    fn folder(pairs: &[(&str, &str)]) -> Folder {
+        Folder { files: files(pairs), unreadable: BTreeMap::new() }
+    }
+
     fn theme(id: &str, name: &str) -> String {
         MINE.replace("id = \"mine\"", &format!("id = \"{id}\""))
             .replace("name = \"Mine\"", &format!("name = \"{name}\""))
@@ -1000,28 +1165,52 @@ mod tests {
     fn what_changed_in_the_folder_goes_and_what_didnt_follows_core() {
         let s = Schema::builtin();
         let (a1, a2, b1) = (theme("aa", "A"), theme("aa", "A two"), theme("bb", "B"));
-        // first sync on a machine: what's here and differs goes; nothing is deleted
-        let steps = changes(&files(&[("aa", &a1)]), &files(&[]), &files(&[("bb", &b1)]), s);
+        // first sync on a machine: what's here goes; nothing is deleted
+        let steps = changes(&folder(&[("aa", &a1)]), &files(&[]), &files(&[("bb", &b1)]), s);
         assert_eq!(steps, vec![Step::Put("aa".into(), a1.clone())]);
         // the same as core's: nothing to send
-        assert!(changes(&files(&[("aa", &a1)]), &files(&[]), &files(&[("aa", &a1)]), s).is_empty());
+        assert!(changes(&folder(&[("aa", &a1)]), &files(&[]), &files(&[("aa", &a1)]), s).is_empty());
         // edited here: sent; taken out here: deleted in core; changed in core only: nothing to send
         let steps = changes(
-            &files(&[("aa", &a2)]),
+            &folder(&[("aa", &a2)]),
             &files(&[("aa", &a1), ("bb", &b1)]),
             &files(&[("aa", &a1), ("bb", &b1)]),
             s,
         );
         assert_eq!(steps, vec![Step::Put("aa".into(), a2.clone()), Step::Delete("bb".into())]);
-        assert!(changes(&files(&[("aa", &a1)]), &files(&[("aa", &a1)]), &files(&[("aa", &a2)]), s).is_empty());
+        assert!(changes(&folder(&[("aa", &a1)]), &files(&[("aa", &a1)]), &files(&[("aa", &a2)]), s).is_empty());
         // taken out here and in core already: nothing
-        assert!(changes(&files(&[]), &files(&[("bb", &b1)]), &files(&[]), s).is_empty());
+        assert!(changes(&folder(&[]), &files(&[("bb", &b1)]), &files(&[]), s).is_empty());
         // not a theme: kept, with why
         let bad = a1.replace("scheme = \"dark\"", "scheme = \"dim\"");
-        let steps = changes(&files(&[("aa", &bad)]), &files(&[("aa", &a1)]), &files(&[("aa", &a1)]), s);
+        let steps = changes(&folder(&[("aa", &bad)]), &files(&[("aa", &a1)]), &files(&[("aa", &a1)]), s);
         assert!(
             matches!(&steps[..], [Step::Keep(id, why)] if id == "aa" && why.contains("aa.toml: line 8: theme.scheme")),
             "{steps:?}"
+        );
+    }
+
+    /// MB-382's review, 5: changed both sides, the folder's goes to core and core's is kept beside it; taken
+    /// out here but changed elsewhere, it comes back.
+    #[test]
+    fn changed_on_both_sides_keeps_both_and_a_delete_of_a_change_elsewhere_restores_it() {
+        let s = Schema::builtin();
+        let (a1, a2, a3) = (theme("aa", "A"), theme("aa", "A two"), theme("aa", "A three"));
+        let steps = changes(&folder(&[("aa", &a2)]), &files(&[("aa", &a1)]), &files(&[("aa", &a3)]), s);
+        assert_eq!(steps, vec![Step::Conflict("aa".into(), a2.clone(), a3.clone())]);
+        // a first sync with core's different counts as both
+        let steps = changes(&folder(&[("aa", &a2)]), &files(&[]), &files(&[("aa", &a3)]), s);
+        assert_eq!(steps, vec![Step::Conflict("aa".into(), a2.clone(), a3.clone())]);
+        let steps = changes(&folder(&[]), &files(&[("aa", &a1)]), &files(&[("aa", &a3)]), s);
+        assert_eq!(steps, vec![Step::Restore("aa".into())]);
+        let name = conflict_name("aa");
+        let re = Regex::new(r"^aa\.conflict-\d{8}-\d{6}\.toml$").unwrap();
+        assert!(re.is_match(&name), "{name}");
+        let d = tmp("conflict");
+        std::fs::write(d.join(&name), &a3).unwrap();
+        assert!(
+            read_folder(&d).unwrap().files.is_empty() && misnamed(&d).is_empty(),
+            "never synced, never warned about"
         );
     }
 
@@ -1041,7 +1230,7 @@ mod tests {
         std::fs::write(dir.join("aa.toml"), &a1).unwrap();
         std::fs::write(dir.join("bb.toml"), &b1).unwrap();
         std::fs::write(dir.join("dd.toml"), "not a theme").unwrap();
-        let read = read_folder(&dir);
+        let read = read_folder(&dir).unwrap();
         std::fs::write(dir.join("bb.toml"), theme("bb", "B again")).unwrap(); // saved meanwhile
         let core = files(&[("aa", &a2), ("cc", &c1)]);
         let mut did = Synced::default();
@@ -1050,15 +1239,123 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("cc.toml")).unwrap(), c1, "core's new one");
         assert!(std::fs::read_to_string(dir.join("bb.toml")).unwrap().contains("B again"), "the save meanwhile stays");
         assert_eq!(std::fs::read_to_string(dir.join("dd.toml")).unwrap(), "not a theme", "kept");
-        assert_eq!(read_folder(&synced), files(&[("aa", &a2), ("cc", &c1)]));
+        assert_eq!(read_folder(&synced).unwrap().files, files(&[("aa", &a2), ("cc", &c1)]));
         assert_eq!((did.wrote, did.removed), (vec!["aa".to_string(), "cc".to_string()], vec![]));
         // core deleted aa: it's taken out here too (bb and dd are the next sync's)
-        let read = read_folder(&dir);
+        let read = read_folder(&dir).unwrap();
         let mut did = Synced::default();
         let kept = BTreeSet::from(["bb".to_string(), "dd".to_string()]);
         finish(&dir, &synced, &read, &files(&[("cc", &c1)]), &kept, &mut did).unwrap();
         assert!(!dir.join("aa.toml").exists() && !synced.join("aa.toml").exists());
         assert_eq!(did.removed, vec!["aa".to_string()]);
+    }
+
+    /// MB-382's review, 4: the base follows core even where a save during the sync kept the folder's file,
+    /// so a revert, or a file put back, is then a change of its own, not taken back or deleted.
+    #[test]
+    fn a_revert_or_a_file_put_back_during_a_sync_isnt_lost() {
+        let s = Schema::builtin();
+        let d = tmp("revert");
+        let (dir, synced) = (d.join("themes"), d.join("synced"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a1, a2) = (theme("aa", "A"), theme("aa", "A two"));
+        put_file(&synced, "aa.toml", &a1).unwrap();
+        // A2 was read and sent (core has it); meanwhile the file went back to A1
+        std::fs::write(dir.join("aa.toml"), &a2).unwrap();
+        let read = read_folder(&dir).unwrap();
+        std::fs::write(dir.join("aa.toml"), &a1).unwrap();
+        finish(&dir, &synced, &read, &files(&[("aa", &a2)]), &BTreeSet::new(), &mut Synced::default()).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("aa.toml")).unwrap(), a1, "the revert stays");
+        let next =
+            changes(&read_folder(&dir).unwrap(), &read_folder(&synced).unwrap().files, &files(&[("aa", &a2)]), s);
+        assert_eq!(next, vec![Step::Put("aa".into(), a1.clone())], "and it's sent next");
+        // taken out and deleted in core; meanwhile put back
+        put_file(&synced, "aa.toml", &a1).unwrap();
+        std::fs::remove_file(dir.join("aa.toml")).unwrap();
+        let read = read_folder(&dir).unwrap();
+        std::fs::write(dir.join("aa.toml"), &a1).unwrap();
+        finish(&dir, &synced, &read, &files(&[]), &BTreeSet::new(), &mut Synced::default()).unwrap();
+        assert!(dir.join("aa.toml").exists());
+        let next = changes(&read_folder(&dir).unwrap(), &read_folder(&synced).unwrap().files, &files(&[]), s);
+        assert_eq!(next, vec![Step::Put("aa".into(), a1)], "sent again, not deleted");
+    }
+
+    /// MB-382's review, 3: a file or folder the node can't read is never taken as deleted.
+    #[test]
+    fn what_cant_be_read_is_left_be_never_deleted() {
+        use std::os::unix::fs::PermissionsExt;
+        let s = Schema::builtin();
+        let d = tmp("unreadable");
+        let dir = d.join("themes");
+        std::fs::create_dir_all(dir.join("dir-one.toml")).unwrap();
+        std::fs::write(dir.join("latin.toml"), b"name = \"\xff\"").unwrap();
+        std::fs::write(dir.join("locked.toml"), theme("locked", "L")).unwrap();
+        std::fs::set_permissions(dir.join("locked.toml"), std::fs::Permissions::from_mode(0o000)).unwrap();
+        let read = read_folder(&dir).unwrap();
+        assert!(read.files.is_empty(), "{read:?}");
+        assert_eq!(read.unreadable.keys().collect::<Vec<_>>(), ["dir-one", "latin", "locked"]);
+        assert_eq!(read.unreadable["latin"], "isn't UTF-8 text");
+        let base = files(&[("dir-one", "x"), ("latin", "x"), ("locked", "x")]);
+        let steps = changes(&read, &base, &base, s);
+        assert!(steps.iter().all(|s| matches!(s, Step::Keep(..))) && steps.len() == 3, "{steps:?}");
+        std::fs::set_permissions(dir.join("locked.toml"), std::fs::Permissions::from_mode(0o644)).unwrap();
+        // a folder that's there but can't be listed: an error, so nothing is sent or written
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let listed = read_folder(&dir);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(listed.unwrap_err().contains("can't list"));
+        std::fs::write(d.join("not-a-folder"), "").unwrap();
+        assert!(read_folder(&d.join("not-a-folder")).is_err());
+        assert_eq!(read_folder(&d.join("missing")).unwrap(), Folder::default(), "none at all: a first sync");
+    }
+
+    /// MB-382's review, 2: an id from core is never a path, and a symlinked file is never written through.
+    #[test]
+    fn ids_from_core_are_ids_and_symlinks_are_never_written_through() {
+        let list = json!({"person": "james", "version": 3, "themes": [
+            {"id": "../../escape", "toml": "x"}, {"id": "a/b", "toml": "x"}, {"id": "fine", "toml": "y"}]});
+        assert_eq!(listed(&list), files(&[("fine", "y")]));
+        let d = tmp("symlink");
+        let (dir, synced) = (d.join("themes"), d.join("synced"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let outside = d.join("outside.toml");
+        std::fs::write(&outside, "mine, not a theme").unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("aa.toml")).unwrap();
+        let read = read_folder(&dir).unwrap();
+        assert!(read.unreadable["aa"].contains("symlink"));
+        let core = files(&[("aa", &theme("aa", "A")), ("bb", &theme("bb", "B"))]);
+        finish(&dir, &synced, &read, &core, &BTreeSet::new(), &mut Synced::default()).unwrap();
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "mine, not a theme");
+        // one that turns into a symlink during a sync isn't written through either
+        let read = read_folder(&dir).unwrap();
+        std::fs::remove_file(dir.join("bb.toml")).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("bb.toml")).unwrap();
+        finish(
+            &dir,
+            &synced,
+            &read,
+            &files(&[("bb", &theme("bb", "B two"))]),
+            &BTreeSet::new(),
+            &mut Synced::default(),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "mine, not a theme");
+    }
+
+    /// MB-382's review, 7: the base is kept for each person and folder, so another person or folder starts
+    /// as a first sync.
+    #[test]
+    fn the_base_is_each_persons_and_each_folders() {
+        let root = tmp("bases");
+        let (a, b) = (root.join("a"), root.join("b"));
+        assert_eq!(base_for(&root, "james", &a), base_for(&root, "james", &a));
+        assert_ne!(base_for(&root, "james", &a), base_for(&root, "olive", &a));
+        assert_ne!(base_for(&root, "james", &a), base_for(&root, "james", &b));
+        assert!(base_for(&root, "james", &a).starts_with(&root));
+        // the same once the folder exists (a canonical path changed it: a false first sync, and conflicts)
+        let before = base_for(&root, "james", &a);
+        std::fs::create_dir_all(&a).unwrap();
+        assert_eq!(base_for(&root, "james", &a), before);
     }
 
     #[test]
@@ -1067,7 +1364,79 @@ mod tests {
         for name in ["good-one.toml", "My Theme.toml", ".good.toml.123.tmp", "notes.md", "x.toml"] {
             std::fs::write(d.join(name), "").unwrap();
         }
-        assert_eq!(read_folder(&d).keys().collect::<Vec<_>>(), vec!["good-one"]);
+        assert_eq!(read_folder(&d).unwrap().files.keys().collect::<Vec<_>>(), vec!["good-one"]);
         assert_eq!(misnamed(&d), vec!["My Theme.toml".to_string(), "x.toml".to_string()]);
+    }
+
+    /// MB-382's review, 6 and [6372]: deep nesting is a problem, not a crash; the schema's bounds, the cap on
+    /// layers and reserved ids hold, as in core.
+    #[test]
+    fn deep_nesting_bounds_and_reserved_ids() {
+        let deep = MINE.replace("\nx = 0.5", &format!("\nx = {}{}", "[".repeat(5000), "]".repeat(5000)));
+        let (_, problems) = check(&deep, Schema::builtin());
+        assert!(!problems.is_empty());
+        let text = SCHEMA
+            .replace("keys.layer = { type = \"layers\"", "keys.layer = { type = \"layers\", max = 2")
+            .replace(
+                "keys.id = { type = \"id\", required = true",
+                "keys.id = { type = \"id\", required = true, reserved = [\"automatic\"]",
+            )
+            .replace(
+                "keys.size = { type = \"number\", required = true, doc = \"Its radius\" }",
+                "keys.size = { type = \"number\", required = true, min = 0.01, max = 0.5 }",
+            )
+            .replace(
+                "keys.name = { type = \"string\", required = true",
+                "keys.name = { type = \"string\", required = true, min = 2",
+            );
+        let schema = Schema::parse(&text).unwrap();
+        let (_, problems) = check(MINE, &schema);
+        assert_eq!(problems.iter().map(|p| (p.path.as_str(), p.line)).collect::<Vec<_>>(), [("scene.layer", Some(63))]);
+        assert!(problems[0].message.contains("at most 2 layers, not 3"));
+        let one = &MINE[..MINE.find("[[scene.layer]]\nkind = \"stars\"").unwrap()];
+        for (from, to, path) in [
+            ("size = 0.16", "size = 0.9", "scene.layer[0].size"),
+            ("id = \"mine\"", "id = \"automatic\"", "theme.id"),
+            ("name = \"Mine\"", "name = \"M\"", "theme.name"),
+            ("disc = [\"#FFE66D\", \"#FF2E97\"]", "disc = [\"#FFE66D\"]", "scene.layer[0].disc"),
+        ] {
+            let (_, problems) = check(&one.replacen(from, to, 1), &schema);
+            assert_eq!(problems.iter().map(|p| p.path.as_str()).collect::<Vec<_>>(), [path], "{problems:?}");
+        }
+        let (_, problems) = check(&one.replacen("\"mine\"", "\"automatic\"", 1), &schema);
+        assert!(problems[0].message.contains("the apps use that id themselves"));
+    }
+
+    /// MB-382's review, 10: a stream that's up before the follower starts still gets a sync at once.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stream_up_before_the_follower_starts_syncs_at_once() {
+        let d = tmp("up-first");
+        let (dir, bases) = (d.join("themes"), d.join("themes.synced"));
+        let stream = Stream::new(crate::proto::Offer::default());
+        let mut frames = stream.connect_for_test();
+        let (_tx, stop) = watch::channel(false);
+        follow(stream.clone(), dir.clone(), bases, stop);
+        let a1 = theme("aa", "A");
+        let answer = json!({"person": "james", "version": 1, "themes": [{"id": "aa", "toml": a1, "updated_at": "x"}]});
+        let call = tokio::time::timeout(Duration::from_millis(1500), async {
+            loop {
+                let f: Value = serde_json::from_str(&frames.recv().await.unwrap()).unwrap();
+                if f["t"] == "call" {
+                    return f;
+                }
+            }
+        })
+        .await
+        .expect("no sync within 1.5 s of starting on a stream that was up");
+        assert_eq!((call["method"].as_str(), call["path"].as_str()), (Some("GET"), Some("/v1/node/themes")));
+        stream.answer_for_test(call["id"].as_u64().unwrap(), 200, &answer);
+        let file = dir.join("aa.toml");
+        for _ in 0..50 {
+            if std::fs::read_to_string(&file).is_ok_and(|t| t == a1) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("aa.toml wasn't written");
     }
 }

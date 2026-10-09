@@ -68,7 +68,7 @@ pub struct Opts {
     /// The machine's person's app settings (MB-366): `{"schema", "config"}` for `GET /v1/config/schema` and
     /// `GET`/`PUT /v1/node/config`; null answers 404, as for a machine nobody approved.
     pub config: Arc<Mutex<Value>>,
-    /// The machine's person's own themes (MB-382): `{version, themes: [{id, toml, updated_at}]}` for
+    /// The machine's person's own themes (MB-382): `{person, version, themes: [{id, toml, updated_at}]}` for
     /// `GET /v1/node/themes` and `PUT`/`DELETE /v1/node/themes/{id}`; null answers 404, as for a machine
     /// nobody approved.
     pub themes: Arc<Mutex<Value>>,
@@ -642,7 +642,8 @@ fn themes_answer(call: &Value, themes: &Mutex<Value>, delay: Duration) -> Option
         list.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
     }
     let n = c["version"].as_i64().unwrap_or(0) + 1;
-    *c = json!({"version": n, "themes": list});
+    c["version"] = json!(n);
+    c["themes"] = json!(list);
     Some((delay, 200, c.clone()))
 }
 

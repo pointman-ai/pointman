@@ -50,8 +50,7 @@ async fn the_themes_folder_follows_core_and_sends_what_is_saved() {
     let opts = Opts::default();
     let (a1, a2, a3, b1, c1) =
         (theme("aa", "A"), theme("aa", "A two"), theme("aa", "A three"), theme("bb", "B"), theme("cc", "C"));
-    *opts.themes.lock().unwrap() =
-        json!({"version": 1, "themes": [{"id": "aa", "toml": a1, "updated_at": "2026-10-09T00:00:00Z"}]});
+    *opts.themes.lock().unwrap() = json!({"person": "james", "version": 1, "themes": [{"id": "aa", "toml": a1, "updated_at": "2026-10-09T00:00:00Z"}]});
     let themes = opts.themes.clone();
     let mut core = Mock::start(opts).await;
     let _node = Node::start_with_env(
@@ -66,10 +65,13 @@ async fn the_themes_folder_follows_core_and_sends_what_is_saved() {
 
     // connected: core's are written to the folder, and remembered as agreed
     until("aa.toml", 10.0, || read(&folder.join("aa.toml")) == a1);
-    assert_eq!(read(&dir.path("themes.synced/aa.toml")), a1);
+    // the base, kept for this person and folder (one folder of them)
+    let bases: Vec<_> = std::fs::read_dir(dir.path("themes.synced")).unwrap().flatten().map(|e| e.path()).collect();
+    assert_eq!(bases.len(), 1, "{bases:?}");
+    assert_eq!(read(&bases[0].join("aa.toml")), a1);
 
     // changed on another device: core says so, and the folder follows
-    *themes.lock().unwrap() = json!({"version": 2, "themes": [
+    *themes.lock().unwrap() = json!({"person": "james", "version": 2, "themes": [
         {"id": "aa", "toml": a2, "updated_at": "2026-10-09T00:00:00Z"},
         {"id": "bb", "toml": b1, "updated_at": "2026-10-09T00:00:00Z"}]});
     ctl.send(mock::Ctl::Send(json!({"t": "themes", "version": 2}))).unwrap();
@@ -92,7 +94,7 @@ async fn the_themes_folder_follows_core_and_sends_what_is_saved() {
         let n = t["version"].as_i64().unwrap() + 1;
         let list: Vec<Value> =
             t["themes"].as_array().unwrap().iter().filter(|x| x["id"] != json!("cc")).cloned().collect();
-        *t = json!({"version": n, "themes": list});
+        *t = json!({"person": "james", "version": n, "themes": list});
     }
     ctl.send(mock::Ctl::Send(json!({"t": "themes", "version": 0}))).unwrap();
     until("cc taken out", 10.0, || !folder.join("cc.toml").exists());
@@ -142,8 +144,7 @@ async fn a_save_during_a_sync_goes_in_the_next() {
     std::fs::create_dir_all(&xdg).unwrap();
     let opts = Opts { themes_delay: Duration::from_millis(1500), ..Opts::default() };
     let (a1, a2, b1) = (theme("aa", "A"), theme("aa", "A two"), theme("bb", "B"));
-    *opts.themes.lock().unwrap() =
-        json!({"version": 1, "themes": [{"id": "aa", "toml": a1, "updated_at": "2026-10-09T00:00:00Z"}]});
+    *opts.themes.lock().unwrap() = json!({"person": "james", "version": 1, "themes": [{"id": "aa", "toml": a1, "updated_at": "2026-10-09T00:00:00Z"}]});
     let themes = opts.themes.clone();
     let mut core = Mock::start(opts).await;
     let _node = Node::start_with_env(
@@ -166,6 +167,37 @@ async fn a_save_during_a_sync_goes_in_the_next() {
     assert_eq!(core_has(&themes, "bb").as_deref(), Some(b1.as_str()));
 }
 
+/// MB-382's review, 7: the machine approved by someone else now: their themes start as a first sync, so the
+/// folder's files go to them and nothing here is taken out for not being theirs.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_persons_themes_start_as_a_first_sync() {
+    let dir = Scratch::new("themes-person");
+    let home = dir.path("home");
+    let xdg = home.join(".config");
+    std::fs::create_dir_all(&xdg).unwrap();
+    let opts = Opts::default();
+    let a1 = theme("aa", "A");
+    *opts.themes.lock().unwrap() = json!({"person": "james", "version": 1, "themes": [{"id": "aa", "toml": a1, "updated_at": "2026-10-09T00:00:00Z"}]});
+    let themes = opts.themes.clone();
+    let mut core = Mock::start(opts).await;
+    let _node = Node::start_with_env(
+        &dir,
+        &core.url(),
+        TOKEN,
+        &["--kinds", "node_ping", "--machine", "testbox"],
+        &[("HOME", home.as_path()), ("XDG_CONFIG_HOME", xdg.as_path())],
+    );
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let folder = xdg.join("pointman/themes");
+    until("aa.toml", 10.0, || read(&folder.join("aa.toml")) == a1);
+
+    *themes.lock().unwrap() = json!({"person": "olive", "version": 4, "themes": []});
+    ctl.send(mock::Ctl::Send(json!({"t": "themes", "version": 4}))).unwrap();
+    until("aa sent to olive's", 10.0, || core_has(&themes, "aa").as_deref() == Some(a1.as_str()));
+    assert_eq!(read(&folder.join("aa.toml")), a1, "kept here");
+    assert_eq!(std::fs::read_dir(dir.path("themes.synced")).unwrap().count(), 2, "a base each");
+}
+
 /// The folder gone while the node was stopped (or XDG_CONFIG_HOME pointing elsewhere now) is a first sync:
 /// core's are written again and nothing is deleted, where a folder emptied by hand deletes what was in it.
 #[tokio::test(flavor = "multi_thread")]
@@ -176,7 +208,7 @@ async fn a_missing_folder_deletes_nothing_in_core() {
     std::fs::create_dir_all(&xdg).unwrap();
     let opts = Opts::default();
     let (a1, b1) = (theme("aa", "A"), theme("bb", "B"));
-    *opts.themes.lock().unwrap() = json!({"version": 1, "themes": [
+    *opts.themes.lock().unwrap() = json!({"person": "james", "version": 1, "themes": [
         {"id": "aa", "toml": a1, "updated_at": "2026-10-09T00:00:00Z"},
         {"id": "bb", "toml": b1, "updated_at": "2026-10-09T00:00:00Z"}]});
     let themes = opts.themes.clone();
@@ -218,7 +250,7 @@ async fn the_node_stops_while_a_themes_sync_waits_on_a_silent_core() {
     let xdg = home.join(".config");
     std::fs::create_dir_all(&xdg).unwrap();
     let opts = Opts::default();
-    *opts.themes.lock().unwrap() = json!({"version": 0, "themes": []});
+    *opts.themes.lock().unwrap() = json!({"person": "james", "version": 0, "themes": []});
     let mut core = Mock::start(opts).await;
     let mut node = Node::start_with_env(
         &dir,
