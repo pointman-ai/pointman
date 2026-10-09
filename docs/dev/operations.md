@@ -14,7 +14,7 @@ For what the pieces *are*, start with the [overview](overview.md).
  │    ▼                                                                     │
  │ board container: mb serve (uvicorn + FastAPI)                            │
  │    /data: board.db (SQLite, WAL) · secret · cache/ · renditions/         │
- │ host cron: mb backup --keep 60, every 6 h                                │
+ │ host cron: pointman core backup --keep 60, every 6 h                                │
  └────┼─────────────────────────────────────────────────────────────────────┘
       │ boto3                          ▲ presigned PUTs (uploads) and GETs (video),
       ▼                                │ straight from the clients
@@ -142,8 +142,8 @@ Production sets them in `deploy/.env` (template `deploy/env.example`). Machine-s
 | Key | What | Written by |
 |---|---|---|
 | `blobs/<aa>/<sha256>` | every file: proxies, originals, posters, pages, avatars, attachments | uploads, `mb storage push-s3` |
-| `backups/board-<YYYY-MM-DDTHHMMSSZ>.db.gz` | database snapshots | `mb backup` |
-| `backups/secret` | the media-link key | `mb backup` |
+| `backups/board-<YYYY-MM-DDTHHMMSSZ>.db.gz` | database snapshots | `pointman core backup` |
+| `backups/secret` | the media-link key | `pointman core backup` |
 
 `server/storage.py` has `LocalStorage` and `S3Storage` (boto3, SigV4, 32 pooled connections, 5
 retries) behind one surface; blobs are content-addressed, so a file published twice is stored once.
@@ -235,7 +235,7 @@ cd /opt/message-board/deploy
 docker compose ps
 docker compose logs -f board               # uvicorn access log + messageboard.* loggers
 docker compose exec board mb token list    # straight from the database
-docker compose exec board mb backup
+docker compose exec board pointman core backup
 docker compose exec board mb storage verify
 ```
 
@@ -271,13 +271,13 @@ is written up step by step in [deploy/README.md](../../deploy/README.md).
 | Caddy certificates | `deploy_caddy-data` | — | not backed up; re-issued |
 | A machine's `secret.key` | its state folder | — | not backed up: re-approve the machine, re-seal its secrets |
 
-`mb backup` (`cli.cmd_backup`) needs `MB_STORAGE=s3`. It copies the live database with SQLite's
+`pointman core backup` (`cli.cmd_backup`) needs `MB_STORAGE=s3`. It copies the live database with SQLite's
 online backup API (consistent mid-write, safe while serving), gzips it, uploads it and `secret`,
 then deletes all but the newest `--keep` (default 30). The cron line lives on the host, not in
 the repo; something like:
 
 ```cron
-0 */6 * * *  cd /opt/message-board/deploy && docker compose exec -T board mb backup --keep 60
+0 */6 * * *  cd /opt/message-board/deploy && docker compose exec -T board pointman core backup --keep 60
 ```
 
 ### Restoring
