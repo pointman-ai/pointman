@@ -134,6 +134,11 @@ if [ "$ALONE" = yes ]; then
         mv -f "$f" "$f.off"
         echo "stopped the Python node ($old); its unit is $f.off"
     done
+    # its hourly updater (uv tool upgrade + restart-if-idle) would bring the Python node back
+    if systemctl --user is-enabled mb-update.timer >/dev/null 2>&1; then
+        systemctl --user disable --now mb-update.timer 2>/dev/null || true
+        echo "stopped the Python node's hourly updater (mb-update.timer)"
+    fi
     # `pointman` is the Rust build now (MB-328); core's verbs pass through to the package's `pointman-py`
     if [ -x "$HOME/.local/bin/pointman-py" ]; then
         ln -sf pointman-node "$HOME/.local/bin/pointman"
