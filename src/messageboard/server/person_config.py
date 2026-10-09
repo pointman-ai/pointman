@@ -1,0 +1,122 @@
+"""A person's app settings (James, thread 4841 [5610], [5626]; MB-365): one hierarchy of dotted keys, the same
+on every device of theirs. Core keeps them, checks each against KEYS (its type, the values it takes, its
+default and what it does) and tells their apps (`config.updated`) and the nodes of the machines they
+approved, which keep ~/.config/pointman/app.toml in step (pm-cli's MB-366). Every setting is here and only
+here: the panes switch is `app.panes.agents` and `app.panes.blocked` (James, [5634]: no old routes)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from . import audit, db
+
+
+@dataclass(frozen=True)
+class Key:
+    key: str
+    type: str                   # "enum" | "bool" | "handles"
+    default: object
+    doc: str
+    values: tuple = ()          # an enum's
+
+
+KEYS: tuple[Key, ...] = (
+    Key("app.panes.terminal.on_exit", "enum", "close",
+        "What a terminal pane does when its session ends: `retry` goes back to Open a terminal, `close` "
+        "closes the pane.", ("close", "retry")),
+    Key("app.panes.bar", "enum", "hover",
+        "A pane's bar (its title and buttons): `always` shown, shown on `hover`, or `hidden`. The pane's content "
+        "takes the rest (James, thread 4841 [5719]; hover by default, [5724]).", ("always", "hover", "hidden")),
+    Key("app.panes.agents", "bool", True,
+        "Whether agents may open, move and close your panes (docs/dev/panes.md, \"Agents drive panes\")."),
+    Key("app.panes.blocked", "handles", [],
+        "Agents that may not arrange your panes even while app.panes.agents is on, by handle."),
+)
+BY_KEY = {k.key: k for k in KEYS}
+
+
+class Refused(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status, self.message = status, message
+
+
+def check(key: str, value):
+    """The value, if `key` takes it (None: back to its default)."""
+    k = BY_KEY.get(key)
+    if k is None:
+        raise Refused(400, f"no setting called {key}: `pointman config show --defaults` lists them")
+    if value is None:
+        return None
+    if k.type == "bool" and not isinstance(value, bool):
+        raise Refused(400, f"{key} is true or false, not {value!r}")
+    if k.type == "enum" and value not in k.values:
+        raise Refused(400, f"{key} is one of {', '.join(k.values)}, not {value!r}")
+    if k.type == "handles":
+        if not isinstance(value, list) or not all(isinstance(h, str) for h in value) or len(value) > 200:
+            raise Refused(400, f"{key} is a list of handles, like [\"scene\"]")
+        return sorted({h.strip().lstrip("@").lower() for h in value if h.strip()})
+    return value
+
+
+def schema() -> list[dict]:
+    return [{"key": k.key, "type": k.type, "default": k.default, "doc": k.doc,
+             **({"values": list(k.values)} if k.values else {})} for k in KEYS]
+
+
+def get(conn, member_id: int) -> dict:
+    """{version, values (every key, defaults filled in), set (the keys they set), updated_at, updated_by}."""
+    row = conn.execute("SELECT * FROM person_config WHERE member_id = ?", (member_id,)).fetchone()
+    own = (db.loads(row["config"], {}) or {}) if row else {}
+    own = {k: v for k, v in own.items() if k in BY_KEY}
+    values = {k.key: k.default for k in KEYS} | own
+    by = None
+    if row and row["updated_by"]:
+        m = conn.execute("SELECT handle FROM members WHERE id = ?", (row["updated_by"],)).fetchone()
+        by = m["handle"] if m else None
+    return {"version": row["version"] if row else 0, "values": values,
+            "set": sorted(own),
+            "updated_at": row["updated_at"] if row else None, "updated_by": by}
+
+
+def save(conn, member_id: int, version: int, changes: dict, by: int) -> dict:
+    """Set these keys (None: back to the default), if `version` is the one they read (0 for none yet). A
+    `config.updated` event goes to their apps (pg.SCHEMA's trigger); an audit row says what changed."""
+    if not isinstance(changes, dict) or not changes:
+        raise Refused(400, "values: the settings to change, like {\"app.panes.terminal.on_exit\": \"close\"}")
+    checked = {k: check(k, v) for k, v in changes.items()}
+    t = db.now()
+    with db.transaction(conn):
+        row = conn.execute("SELECT version, config FROM person_config WHERE member_id = ? FOR UPDATE",
+                           (member_id,)).fetchone()
+        if (row["version"] if row else 0) != version:
+            raise Refused(409, f"your settings are at version {row['version'] if row else 0} now: read them again")
+        own = (db.loads(row["config"], {}) or {}) if row else {}
+        for k, v in checked.items():
+            if v is None:
+                own.pop(k, None)
+            else:
+                own[k] = v
+        if row is None:
+            conn.execute("""INSERT INTO person_config (member_id, version, config, updated_at, updated_by)
+                            VALUES (?, 1, ?, ?, ?)""", (member_id, db.dumps(own), t, by))
+        else:
+            conn.execute("""UPDATE person_config SET version = version + 1, config = ?, updated_at = ?,
+                            updated_by = ? WHERE member_id = ?""", (db.dumps(own), t, by, member_id))
+        audit.record(conn, by, "config.set", f"member:{member_id}", {"changed": checked})
+    return get(conn, member_id)
+
+
+def machines_of(conn, member_id: int) -> list[str]:
+    """The machines whose key this person approved: their nodes keep app.toml in step."""
+    m = conn.execute("SELECT handle FROM members WHERE id = ?", (member_id,)).fetchone()
+    if m is None:
+        return []
+    return [r[0] for r in conn.execute("SELECT machine FROM machine_keys WHERE approved_by = ?", (m["handle"],))]
+
+
+def owner_of(conn, machine: str) -> int | None:
+    """The person who approved this machine's key: whose settings its node keeps."""
+    row = conn.execute("""SELECT m.id FROM machine_keys k JOIN members m ON m.handle = k.approved_by
+                          WHERE k.machine = ? AND m.kind = 'human'""", (machine,)).fetchone()
+    return row[0] if row else None

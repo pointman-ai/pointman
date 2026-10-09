@@ -123,6 +123,12 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) 
         layouts = {r["workspace_id"]: layout_out(c, r) for r in c.execute(
             f"SELECT * FROM layouts WHERE member_id = ? AND workspace_id IN ({','.join('?' * len(spaces))})",
             (member_id, *spaces))}
+    config = None       # the reader's own settings, for a config.updated (only theirs reach them)
+    if any(r["kind"] == "config.updated" for r in rows):
+        from .. import person_config
+        from .config import config_out
+
+        config = config_out(person_config.get(c, member_id))
     out = []
     for r in rows:
         post = posts.get(r["subject"]) if r["kind"] in POSTS else None
@@ -144,7 +150,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) 
                             thread=encode("thread", thread), post=post,
                             post_id=None if r["kind"] in ("thread.read", "thread.present", "thread.status",
                                                           "run.updated", "agent.updated", "job.updated",
-                                                          "work.updated", "layout.updated")
+                                                          "work.updated", "layout.updated", "config.updated")
                             or r["kind"].startswith("item.")
                             else encode("post", r["subject"]),
                             run=run, agent=agents.get(r["subject"]) if r["kind"] == "agent.updated" else None,
@@ -161,7 +167,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) 
                             else None,
                             read_through=encode("post", reads.get(r["subject"])) if r["kind"] == "thread.read"
                             else None, counts=counts,
-                            layout=layouts.get(r["workspace_id"]) if r["kind"] == "layout.updated" else None))
+                            layout=layouts.get(r["workspace_id"]) if r["kind"] == "layout.updated" else None,
+                            config=config if r["kind"] == "config.updated" else None))
     return out
 
 

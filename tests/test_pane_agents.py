@@ -99,18 +99,18 @@ def test_a_shell_is_a_request_and_nobody_elses_panes_move(woken):
     assert not err, text                                                    # with no layout yet: the first pane
     pane = saved(woken)[1][0]["tabs"][0]["root"]["pane"]
     assert pane["extension"] == "github" and pane["opened_by"] == "scene"
-    woken["conn"].execute("UPDATE pane_settings SET agents = 0")             # (none saved yet: a no-op)
     olive = make_token(woken["data"], "olive", "member", "human")             # another person: untouched
     assert c.get("/v1/workspaces/ws_1/layout", headers=olive).json()["version"] == 0
-    # off for scene only, then for every agent
-    assert c.put("/v1/me/panes", headers=james, json={"agents": True, "blocked": ["@Scene"]}).json() == {
-        "agents": True, "blocked": ["scene"]}
+    # off for scene only, then for every agent (their settings: app.panes.blocked, app.panes.agents)
+    r = c.put("/v1/me/config", headers=james, json={"version": 0, "values": {"app.panes.blocked": ["@Scene"]}})
+    assert r.json()["values"]["app.panes.blocked"] == ["scene"]
     text, err = call(c, scene, "read_layout")
     assert err and "turned off" in text
-    c.put("/v1/me/panes", headers=james, json={"agents": False, "blocked": []})
+    c.put("/v1/me/config", headers=james, json={"version": 1, "values": {"app.panes.agents": False,
+                                                                           "app.panes.blocked": None}})
     text, err = call(c, scene, "open_pane", board_view=True)
     assert err and "turned off" in text
-    c.put("/v1/me/panes", headers=james, json={"agents": True, "blocked": []})
+    c.put("/v1/me/config", headers=james, json={"version": 2, "values": {"app.panes.agents": None}})
     # a shell isn't opened by an agent: it's put there as a request James approves on his device
     text, err = call(c, scene, "open_pane", terminal_of="scene", at="p1")
     assert not err

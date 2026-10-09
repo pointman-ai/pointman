@@ -1792,13 +1792,6 @@ CREATE TABLE IF NOT EXISTS layouts (
     updated_by bigint REFERENCES members(id),
     PRIMARY KEY (member_id, workspace_id)
 );
--- whether agents may arrange a person's panes (pane_agents.py, MB-344): on unless they turned it off
-CREATE TABLE IF NOT EXISTS pane_settings (
-    member_id bigint PRIMARY KEY REFERENCES members(id),
-    agents integer NOT NULL DEFAULT 1,
-    blocked text NOT NULL DEFAULT '[]',
-    updated_at double precision NOT NULL
-);
 CREATE OR REPLACE FUNCTION events_layout() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO events (at, workspace_id, member_id, kind, subject)
@@ -1809,6 +1802,36 @@ CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE ON layouts
     FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
 CREATE OR REPLACE TRIGGER events_layout AFTER INSERT OR UPDATE ON layouts
     FOR EACH ROW EXECUTE FUNCTION events_layout();
+-- a person's app settings (person_config.py, MB-365): dotted keys, the same on every device of theirs;
+-- a change is a `config.updated` for them, in each of their workspaces
+CREATE TABLE IF NOT EXISTS person_config (
+    member_id bigint PRIMARY KEY REFERENCES members(id),
+    version bigint NOT NULL,
+    config text NOT NULL,
+    updated_at double precision NOT NULL,
+    updated_by bigint REFERENCES members(id)
+);
+CREATE OR REPLACE FUNCTION events_config() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO events (at, workspace_id, member_id, kind, subject)
+    SELECT mb_now(), wm.workspace_id, new.member_id, 'config.updated', new.version
+    FROM workspace_members wm WHERE wm.member_id = new.member_id;
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE ON person_config
+    FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
+CREATE OR REPLACE TRIGGER events_config AFTER INSERT OR UPDATE ON person_config
+    FOR EACH ROW EXECUTE FUNCTION events_config();
+-- the panes switch moved into the settings (James, thread 4841 [5634]): its rows once, then its table goes
+DO $$ BEGIN
+    IF to_regclass('pane_settings') IS NOT NULL THEN
+        INSERT INTO person_config (member_id, version, config, updated_at, updated_by)
+        SELECT member_id, 1, json_build_object('app.panes.agents', agents = 1,
+                                               'app.panes.blocked', blocked::json)::text, updated_at, member_id
+        FROM pane_settings ON CONFLICT (member_id) DO NOTHING;
+        DROP TABLE pane_settings;
+    END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS questions_request ON questions(request_id);
 -- a device's own token (security review 2026-10-07, B2): minted by pairing from a device that was one
 -- itself, or marked where core runs (`pointman token device`). Only these open terminals and answer

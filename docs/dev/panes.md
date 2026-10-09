@@ -254,7 +254,8 @@ can't: a person's panes are theirs alone.
   | `close_pane(pane)` | Closes one |
   | `read_layout()` | Each pane's address, tab and what it is, never what's in it |
 
-  `PUT /v1/me/panes {agents, blocked}` is the person's switch (all agents, or some by handle).
+  The person's switch is two settings ([config.md](config.md)): `app.panes.agents` (all agents) and
+  `app.panes.blocked` (some, by handle).
 
 - **How it shows.** Core saves the layout (a new `version`) and sends `layout.updated` to the person's
   apps, which open, move or close panes to match. A pane an agent opened says so ("opened by @cairn"),
