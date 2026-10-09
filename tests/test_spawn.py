@@ -1,17 +1,15 @@
-"""Spawning agents from the board (a /spawn post, or an owner's `pointman spawn`): the member, then the Mac sets it
-up (folder, token, wake.toml), then a mention of it in the thread starts its first session."""
+"""Spawning agents from the board (a /spawn post, or an owner's `pointman spawn`): the member, then its machine's
+node sets it up (its folder and token: tests/fake_waker.py does what the Rust node does), then the hello in the
+thread wakes it."""
 
 import json
-import stat
 
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.agent import config as agent_config
-from messageboard.agent import wake
-from messageboard.agent.config import AgentConfig
 from messageboard.server import spawning
 from messageboard.server.app import create_app
+from tests.fake_waker import FakeNode
 from tests.test_board import call, channel_id
 from tests.test_server import make_token
 
@@ -41,53 +39,25 @@ def test_parse():
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
+    """Core waking agents, and studio's node on the stream (a fake that answers as the Rust node does)."""
     monkeypatch.setenv("MB_STORAGE", "local")
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    from messageboard.agent import daemon
-
-    monkeypatch.setattr(daemon, "STATE_DIR", tmp_path / "state")
-    monkeypatch.setattr(daemon, "CACHE_DIR", tmp_path / "cache")
-    monkeypatch.setattr(agent_config, "CACHE_DIR", tmp_path / "cache")
-    monkeypatch.setattr(wake, "TOKENS_DIR", tmp_path / "tokens")
-    monkeypatch.setattr(wake, "MCP_DIR", tmp_path / "wake-mcp")
-    (tmp_path / "home").mkdir()
+    monkeypatch.setenv("MB_STREAM", "1")
+    monkeypatch.setenv("MB_CORE_WAKES", "1")
     data = tmp_path / "server"
-    app = create_app(data)
-    c = TestClient(app)
-    c.__enter__()
-    mac = make_token(data, "mac", "agent")
-    james = make_token(data, "james", "member", "human")
-    c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
-        {"session_id": "S1", "name": "x", "cwd": "/tmp", "status": "idle", "pid": 1}]})
-    general = channel_id(c, james, "general")
-    tid = c.post(f"/api/channels/{general}/threads", json={"title": "Agents", "body": "More hands"},
-                 headers=james).json()["id"]
-    fake = tmp_path / "bin" / "codex"
-    fake.parent.mkdir()
-    fake.write_text("#!/bin/sh\necho done\n")
-    fake.chmod(0o755)
-    wake_toml = tmp_path / "wake.toml"
-    wake_toml.write_text(f'codex = "{fake}"\ngemini = "{fake}"\n')
-
-    def agent():
-        cfg = AgentConfig(server="http://test", token=mac["Authorization"].split()[1], root=tmp_path / "youtube",
-                          name="studio", stable_seconds=0, resolve=False, min_free_gb=0)
-        (tmp_path / "youtube").mkdir(exist_ok=True)
-        a = daemon.Agent(cfg, since=0)
-        tc = TestClient(app)
-        tc.headers.update(a.client.http.headers)
-        a.client.http = tc
-        a.client_name = "mac"
-        a.waker.path = wake_toml
-        return a
-
-    yield {"c": c, "mac": mac, "james": james, "tid": tid, "agent": agent, "home": tmp_path / "home",
-           "wake": wake_toml, "tmp": tmp_path}
-    c.__exit__(None, None, None)
+    with TestClient(create_app(data)) as c:
+        mac = make_token(data, "mac", "agent")
+        james = make_token(data, "james", "member", "human")
+        c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
+            {"session_id": "S1", "name": "x", "cwd": "/tmp", "status": "idle", "pid": 1}]})
+        general = channel_id(c, james, "general")
+        tid = c.post(f"/api/channels/{general}/threads", json={"title": "Agents", "body": "More hands"},
+                     headers=james).json()["id"]
+        with FakeNode(c, mac, data) as node:
+            yield {"c": c, "mac": mac, "james": james, "tid": tid, "node": node, "tmp": tmp_path, "data": data}
 
 
 def test_slash_spawn_in_a_thread_makes_an_agent_that_wakes(world):
-    c, james, mac, tid, home = world["c"], world["james"], world["mac"], world["tid"], world["home"]
+    c, james, mac, tid, node = world["c"], world["james"], world["mac"], world["tid"], world["node"]
     post = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex studio"}, headers=james).json()
     assert post["body"] == "⏳ Spawning **thumbs**: Codex CLI on studio, working in `~/agents/thumbs`."
     member = next(m for m in c.get("/api/members", headers=james).json() if m["handle"] == "thumbs")
@@ -97,68 +67,45 @@ def test_slash_spawn_in_a_thread_makes_an_agent_that_wakes(world):
                      ("/spawn other codex laptop", "no machine called 'laptop'"), ("/spawn Bad!Name codex", "handle")):
         r = c.post(f"/api/threads/{tid}/posts", json={"body": bad}, headers=james)
         assert r.status_code == 400 and why in r.json()["detail"], bad
-    # the request is for studio's Mac alone, and holds no token
+    # the job is for studio's node alone, and holds no token
     req = c.get("/api/requests", headers=mac).json()[0]
     assert req["kind"] == "spawn" and "token" not in json.dumps(req)
-    world["agent"]().poll_requests()
-    assert (home / "agents" / "thumbs").is_dir()
-    token = (world["tmp"] / "tokens" / "thumbs.token")
-    assert stat.S_IMODE(token.stat().st_mode) == 0o600
-    cfg = wake.load(world["wake"])
-    assert [(a.handle, a.type, a.dir) for a in cfg.agents] == [("thumbs", "codex", home / "agents" / "thumbs")]
-    # its token speaks as @thumbs
-    assert "You are @thumbs" in call(c, {"Authorization": f"Bearer {token.read_text()}"}, "whoami")[0]
-    # the hello mention is waiting for the Mac to wake it (it was registered first)
+    cmd = node.take("spawn")
+    assert (cmd["machine"], cmd["params"]["handle"]) == ("studio", "thumbs") and "token" not in json.dumps(cmd)
+    # its token, which only the node asked for, speaks as @thumbs
+    assert "You are @thumbs" in call(c, {"Authorization": f"Bearer {node.tokens['thumbs']}"}, "whoami")[0]
+    # the hello mention wakes it, on its machine, in its folder
     posts = c.get(f"/api/threads/{tid}", headers=james).json()["posts"]
     assert posts[-1]["body"].startswith("@thumbs you've just been spawned: Codex CLI on studio")
-    pending = c.get("/api/wake/next", params={"wait": 0}, headers=mac).json()["pending"]
-    assert [i["id"] for i in pending["thumbs"]] == [posts[-1]["id"]]
+    assert cmd["ready"]["message_id"] == posts[-1]["id"]
+    wake = node.take("agent.wake")
+    p = wake["params"]
+    assert (wake["machine"], p["handle"], p["thread"], p["folder"], p["client"]) == (
+        "studio", "thumbs", tid, "~/agents/thumbs", "codex")
+    assert f"[{posts[-1]['id']}]" in p["prompt"]
 
 
 def test_a_spawn_names_its_model(world):
     """James, thread 2484 [4732]: small models for small work, so /spawn takes one: `claude:haiku`. It's
-    on the card and in the new agent's wake.toml entry, which is where the registry and its runs get it."""
-    c, james, tid, home = world["c"], world["james"], world["tid"], world["home"]
+    on the card and in core's registry, which its wakes get it from."""
+    c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
     assert spawning.parse("/spawn scout claude:haiku studio") == ("spawn", "scout", "claude:haiku", "studio", None)
     post = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn scout codex:o4-mini studio"}, headers=james)
     assert post.json()["body"] == "⏳ Spawning **scout**: Codex CLI (o4-mini) on studio, working in `~/agents/scout`."
     r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn other codex:bad!model studio"}, headers=james)
     assert r.status_code == 400 and "model" in r.json()["detail"]
-    world["agent"]().poll_requests()
-    cfg = wake.load(world["wake"])
-    assert [(a.handle, a.type, a.model) for a in cfg.agents] == [("scout", "codex", "o4-mini")]
+    node.take("spawn")
+    p = node.take("agent.wake")["params"]
+    assert (p["handle"], p["client"], p["model"]) == ("scout", "codex", "o4-mini")
 
 
-def test_spawn_over_mcp_and_the_launch_commands(world, monkeypatch):
-    c, james, tid = world["c"], world["james"], world["tid"]
+def test_spawn_over_mcp(world):
+    c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
     text, err = call(c, james, "post_message", thread_id=tid, text="/spawn gem gemini-cli")
     assert not err and text.startswith("Spawning @gem [") and "(Gemini CLI on studio)" in text
-    world["agent"]().poll_requests()
-    agent = wake.load(world["wake"]).agent("gem")
-    monkeypatch.setattr(wake, "BOARD_URL", "https://board.test")
-    cmd = wake.gemini_command("gemini", agent, "hi", "S9", "studio", None)
-    assert cmd == ["gemini", "-p", "hi", "--approval-mode", "yolo", "--allowed-mcp-server-names", "pointman"]
-    settings = agent.dir / ".gemini" / "settings.json"
-    board = json.loads(settings.read_text())["mcpServers"]["pointman"]
-    assert board["httpUrl"] == "https://board.test/mcp" and board["headers"]["X-MB-Session"] == "S9"
-    assert board["headers"]["Authorization"].startswith("Bearer mb_")
-    assert stat.S_IMODE(settings.stat().st_mode) == 0o600
-    cmd = wake.codex_command("codex", agent, "hi", "S9", "studio", "gpt-5")
-    assert cmd[:3] == ["codex", "exec", "--skip-git-repo-check"] and cmd[-3:] == ["-m", "gpt-5", "hi"]
-    assert 'mcp_servers.message-board.http_headers={"X-MB-Session" = "S9", "X-MB-Machine" = "studio"}' in cmd
-    assert 'mcp_servers.message-board.bearer_token_env_var="MB_BOARD_TOKEN"' in cmd
-    # a Claude Code agent spawned from the board connects with its own token too
-    c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn cc claude"}, headers=james)
-    world["agent"]().poll_requests()
-    path = wake.board_mcp_config(wake.load(world["wake"]).agent("cc"), claude_json=world["tmp"] / "none.json",
-                                 session_id="S1")
-    assert path is None     # no ~/.claude.json at all: nothing to go on (as before)
-    (world["tmp"] / "claude.json").write_text("{}")
-    path = wake.board_mcp_config(wake.load(world["wake"]).agent("cc"), claude_json=world["tmp"] / "claude.json",
-                                 session_id="S1")
-    board = json.loads(path.read_text())["mcpServers"]["pointman"]
-    assert board["url"] == "http://test/mcp" and board["headers"]["X-MB-Session"] == "S1"   # the Mac's server
-    assert board["headers"]["Authorization"] == f"Bearer {wake.read_token('cc')}"
+    node.take("spawn")
+    p = node.take("agent.wake")["params"]
+    assert (p["handle"], p["client"]) == ("gem", "gemini")
 
 
 def _card(c, headers, mid):
@@ -173,8 +120,8 @@ def _post(c, headers, tid, mid):
 
 def test_agents_spawn_help_and_despawn_it(world):
     """An agent posts /spawn like a person; the card follows the agent's state; it despawns its own."""
-    c, james, tid = world["c"], world["james"], world["tid"]
-    scene = make_token(world["tmp"] / "server", "scene", "member", "agent")
+    c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
+    scene = make_token(world["data"], "scene", "member", "agent")
     text, err = call(c, scene, "post_message", thread_id=tid, text="/spawn helper codex studio")
     assert not err and text.startswith("Spawning @helper") and "/despawn helper" in text
     mid = int(text.split("[")[1].split("]")[0])
@@ -182,17 +129,14 @@ def test_agents_spawn_help_and_despawn_it(world):
     assert post["kind"] == "spawn" and post["author"]["handle"] == "scene"
     assert post["meta"]["spawn"] == {"handle": "helper", "type": "codex", "label": "Codex CLI", "machine": "studio",
                                      "dir": "~/agents/helper", "status": "spawning", "by": "scene"}
-    mac = world["agent"]()
-    mac.poll_requests()
+    node.take("spawn")
     assert _post(c, james, tid, mid)["meta"]["spawn"]["status"] == "ready"
-    assert [a.handle for a in wake.load(world["wake"]).agents] == ["helper"]
     # done with it: /despawn, as the agent that spawned it
     text, err = call(c, scene, "post_message", thread_id=tid, text="/despawn helper")
     assert not err and text.startswith("Despawned @helper")
     card = _post(c, james, tid, int(text.split("[")[1].split("]")[0]))
     assert card["kind"] == "spawn" and card["meta"]["spawn"]["status"] == "despawned"
-    mac.poll_requests()
-    assert wake.load(world["wake"]).agents == [] and not (world["tmp"] / "tokens" / "helper.token").exists()
+    assert node.take("despawn")["params"]["handle"] == "helper"          # its node takes its token file away
     assert "helper" not in [m["handle"] for m in c.get("/api/members", headers=james).json()]
     assert _post(c, james, tid, mid)["author"]["handle"] == "scene"          # posts stay
     text, err = call(c, scene, "post_message", thread_id=tid, text="/despawn helper")
@@ -201,8 +145,8 @@ def test_agents_spawn_help_and_despawn_it(world):
 
 def test_who_may_despawn(world):
     c, james, tid = world["c"], world["james"], world["tid"]
-    scene = make_token(world["tmp"] / "server", "scene", "member", "agent")
-    editor = make_token(world["tmp"] / "server", "editor", "member", "agent")
+    scene = make_token(world["data"], "scene", "member", "agent")
+    editor = make_token(world["data"], "editor", "member", "agent")
     c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex"}, headers=james)
     call(c, scene, "post_message", thread_id=tid, text="/spawn helper codex")
     # an agent can't take away what a person spawned, nor another agent's
@@ -232,26 +176,24 @@ def test_a_post_is_the_only_way_to_spawn_and_the_card_shows_who_posted(world):
     r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn x codex"}, headers=mac)
     assert r.status_code == 403 and "a machine can't spawn" in r.json()["detail"]
     # an agent's /spawn, with a folder: its card and its hello are the agent's
-    scene = make_token(world["tmp"] / "server", "scene", "member", "agent")
+    scene = make_token(world["data"], "scene", "member", "agent")
     text, err = call(c, scene, "post_message", thread_id=tid, text="/spawn docs codex studio ~/work/docs")
     assert not err, text
     mid = int(text.split("[")[1].split("]")[0])
     card = _post(c, james, tid, mid)
     assert card["author"]["handle"] == "scene" and card["meta"]["spawn"]["by"] == "scene"
     assert card["meta"]["spawn"]["dir"] == "~/work/docs"
-    world["agent"]().poll_requests()
-    assert (world["home"] / "work" / "docs").is_dir()
+    assert world["node"].take("spawn")["params"]["dir"] == "~/work/docs"
     hello = c.get(f"/api/threads/{tid}", headers=james).json()["posts"][-1]
     assert hello["body"].startswith("@docs you've just been spawned") and hello["author"]["handle"] == "scene"
 
 
 def test_a_failed_spawn_says_why_on_its_card(world):
     c, james, tid = world["c"], world["james"], world["tid"]
-    world["wake"].write_text('codex = "/nowhere/codex"\n')       # Codex isn't installed on this Mac
     mid = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex"}, headers=james).json()["id"]
-    world["agent"]().poll_requests()
+    world["node"].take("spawn", fail="Codex CLI agents don't run on this node: it runs Claude Code only")
     card = _post(c, james, tid, mid)["meta"]["spawn"]
-    assert card["status"] == "failed" and "isn't installed" in card["note"]
+    assert card["status"] == "failed" and "runs Claude Code only" in card["note"]
 
 
 def test_typing_slash_lists_the_commands_with_their_choices_now(world):
@@ -296,64 +238,57 @@ def test_spawn_suggests_the_folders_each_machine_has_worked_in(world):
 
 
 def test_a_spawned_agent_renames_itself_and_its_machine_follows(world):
-    """set_name for an agent on a wake list: the board renames it, and its machine renames its
-    wake.toml entry and token file, so a mention of the new name wakes it."""
-    c, james, tid = world["c"], world["james"], world["tid"]
-    c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn helper codex studio"}, headers=james)
-    mac = world["agent"]()
-    mac.poll_requests()
-    token = (world["tmp"] / "tokens" / "helper.token").read_text()
-    helper = {"Authorization": f"Bearer {token}"}
+    """set_name for an agent on a wake list: the board renames it, and its machine's node moves its token
+    file, so a mention of the new name wakes it."""
+    c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
+    c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn helper claude studio"}, headers=james)
+    node.take("spawn")
+    node.finish(node.take("agent.wake")["params"]["run_id"])          # its hello
+    helper = {"Authorization": f"Bearer {node.tokens['helper']}"}
     text, err = call(c, helper, "set_name", handle="sketcher")
     assert not err and "@sketcher" in text, text
-    mac.poll_requests()
-    assert [a.handle for a in wake.load(world["wake"]).agents] == ["sketcher"]
-    assert (world["tmp"] / "tokens" / "sketcher.token").read_text() == token
-    assert not (world["tmp"] / "tokens" / "helper.token").exists()
+    assert node.take("rename_agent")["params"] == {"old": "helper", "new": "sketcher"}
     # its token still works, as the renamed member, and a mention of the new name wakes it
     assert "You are @sketcher" in call(c, helper, "whoami")[0]
     mid = c.post(f"/api/threads/{tid}/posts", json={"body": "@sketcher draw it"}, headers=james).json()["id"]
-    pending = c.get("/api/wake/next", params={"wait": 0}, headers=world["mac"]).json()["pending"]
-    assert mid in [i["id"] for i in pending.get("sketcher", [])]
+    p = node.take("agent.wake")["params"]
+    assert p["handle"] == "sketcher" and f"[{mid}]" in p["prompt"]
 
 
 def test_a_spawn_with_a_task_starts_on_it_and_reports_to_its_spawner(world):
-    c, james, tid = world["c"], world["james"], world["tid"]
-    scene = make_token(world["tmp"] / "server", "scene", "member", "agent")
+    c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
+    scene = make_token(world["data"], "scene", "member", "agent")
     text, err = call(c, scene, "post_message", thread_id=tid,
                      text="/spawn docs-server claude\nWrite docs/dev/server.md: the schema and long polls.\n"
                           "Reply with the commit.")
     assert not err and "starts on its task and @mentions you" in text
     card = c.get(f"/api/threads/{tid}", headers=james).json()["posts"][-1]
     assert card["kind"] == "spawn" and card["meta"]["spawn"]["task"].startswith("Write docs/dev/server.md")
-    mac_agent = world["agent"]()
-    mac_agent.poll_requests()
+    node.take("spawn")
     hello = c.get(f"/api/threads/{tid}", headers=james).json()["posts"][-1]
     assert hello["author"]["handle"] == "scene"
     assert hello["body"].startswith("@docs-server you've just been spawned by @scene to take one part of the work")
     assert "**Your task:**\nWrite docs/dev/server.md: the schema and long polls.\nReply with the commit." in hello["body"]
-    # the hello is new to the waker even on its first look at the agent (gtm, 1018 [2734]: it was taken
-    # for an old backlog when that look came after the hello)
-    assert int(mac_agent.waker.state.get("wake_last:docs-server")) < hello["id"]
     assert "reply here with the result and @scene" in hello["body"]
-    # it wakes the new agent, not the one that spawned it
-    pending = c.get("/api/wake/next", params={"wait": 0}, headers=world["mac"]).json()["pending"]
-    assert hello["id"] in [i["id"] for i in pending.get("docs-server", [])] and "scene" not in pending
+    # the hello wakes the new agent even on core's first look at it (gtm, 1018 [2734]: it was taken for an old
+    # backlog when that look came after the hello), and not the one that spawned it
+    p = node.take("agent.wake")["params"]
+    assert p["handle"] == "docs-server" and f"[{hello['id']}]" in p["prompt"]
+    node.quiet()
 
 
 def test_a_despawned_agent_comes_back_under_its_name(world):
     """editor and James, thread 1018 [2442], [2444]: /spawn brings back a despawned agent, its posts
     and history kept; a person can bring back any, an agent only one it spawned."""
     c, james, tid = world["c"], world["james"], world["tid"]
-    scene = make_token(world["tmp"] / "server", "scene", "member", "agent")
-    editor = make_token(world["tmp"] / "server", "editor", "member", "agent")
-    mac = world["agent"]()
+    node = world["node"]
+    scene = make_token(world["data"], "scene", "member", "agent")
+    editor = make_token(world["data"], "editor", "member", "agent")
     text, _ = call(c, scene, "post_message", thread_id=tid, text="/spawn thumbs codex")
     first = int(text.split("[")[1].split("]")[0])
-    mac.poll_requests()
+    node.take("spawn")
     call(c, scene, "post_message", thread_id=tid, text="/despawn thumbs")
-    mac.poll_requests()
-    assert wake.load(world["wake"]).agents == []
+    node.take("despawn")
     # still there, so a /spawn of it brings it back rather than failing
     text, err = call(c, editor, "post_message", thread_id=tid, text="/spawn thumbs codex")
     assert err and "a person can bring it back" in text
@@ -361,8 +296,7 @@ def test_a_despawned_agent_comes_back_under_its_name(world):
     assert not err, text
     card = _post(c, james, tid, int(text.split("[")[1].split("]")[0]))
     assert card["body"].startswith("⏳ Bringing **thumbs** back")
-    mac.poll_requests()
-    assert [a.handle for a in wake.load(world["wake"]).agents] == ["thumbs"]
+    assert node.take("spawn")["params"]["dir"] == "~/Documents/youtube"
     assert "thumbs" in [m["handle"] for m in c.get("/api/members", headers=james).json()]
     assert _post(c, james, tid, first)["meta"]["spawn"]["handle"] == "thumbs"          # its history stays
     # one that's still on isn't spawned twice; a person can bring back anyone's
@@ -376,12 +310,11 @@ def test_a_despawned_agent_comes_back_under_its_name(world):
 def test_a_revived_agent_goes_back_to_its_own_machine(world):
     """editor, thread 1018 [2452]: brought back with no machine named, @thumbs went to the machine seen
     last (nixos), where none of its files are; it goes back to its own."""
-    c, james, tid = world["c"], world["james"], world["tid"]
-    mac = world["agent"]()
+    c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
     c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex studio"}, headers=james)
-    mac.poll_requests()
+    node.take("spawn")
     c.post(f"/api/threads/{tid}/posts", json={"body": "/despawn thumbs"}, headers=james)
-    mac.poll_requests()
+    node.take("despawn")
     c.post("/api/agent/sessions", headers=world["mac"], json={"machine": "nixos", "sessions": [
         {"session_id": "S9", "name": "y", "cwd": "/tmp", "status": "idle", "pid": 2}]})       # seen last
     r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex"}, headers=james)
@@ -392,12 +325,11 @@ def test_a_revived_agent_goes_back_to_its_own_machine(world):
 
 def test_spawn_with_just_a_name_brings_an_agent_back_as_it_was(world):
     """James, thread 1018 [2457]: `/spawn thumbs` alone brings it back with its type, folder and machine."""
-    c, james, tid = world["c"], world["james"], world["tid"]
-    mac = world["agent"]()
+    c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
     c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex studio ~/Documents/youtube"}, headers=james)
-    mac.poll_requests()
+    node.take("spawn")
     c.post(f"/api/threads/{tid}/posts", json={"body": "/despawn thumbs"}, headers=james)
-    mac.poll_requests()
+    node.take("despawn")
     r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs\nRedesign thumbnail 3"}, headers=james)
     assert r.status_code == 200, r.text
     card = r.json()["meta"]["spawn"]
@@ -418,7 +350,7 @@ def test_spawn_and_despawn_as_the_terminal_does(world):
     the agent says hello)."""
     c, james = world["c"], world["james"]
     run = "/v1/workspaces/ws_1/commands/run"
-    scene = make_token(world["tmp"] / "server", "scene", "member", "agent")
+    scene = make_token(world["data"], "scene", "member", "agent")
     assert c.post(run, json={"text": "/spawn x codex"}, headers=scene).status_code == 403
 
     said = c.post(run, json={"text": "/spawn thumbs codex studio"}, headers=james).json()["reply"]
@@ -427,7 +359,7 @@ def test_spawn_and_despawn_as_the_terminal_does(world):
     titles = [t["title"] for t in c.get(f"/v1/workspaces/ws_1/channels/ch_{general}/threads",
                                         headers=james).json()["items"]]
     assert "New agent: thumbs" in titles
-    world["agent"]().poll_requests()                   # this node sets it up
+    world["node"].take("spawn")                        # this node sets it up
     said = c.post(run, json={"text": "/despawn thumbs"}, headers=james).json()["reply"]
     assert said.replace("**", "").startswith("Despawned thumbs: no more sessions on studio")
     # no machine named: core picks one, as /spawn does; one it doesn't know is refused
@@ -441,27 +373,25 @@ def test_ready_says_where_an_agent_wakes_as_the_rust_node_keeps_no_wake_toml(wor
     never says which agents wake on it (PUT /wake/agents). ready does: the agent wakes on its machine, with the
     folder, type and model the /spawn gave in core's registry, which core's wakes read."""
     from messageboard.server import db, waking
-    c, james, mac, tid = world["c"], world["james"], world["mac"], world["tid"]
+    c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
 
     def set_up() -> int:
         """What the Rust node asks of core: the token, then ready. The hello's id."""
-        rid = next(r["id"] for r in c.get("/api/requests", headers=mac).json()
-                   if r["kind"] == "spawn" and r["status"] in ("queued", "running"))
-        assert c.post(f"/v1/node/agent/spawns/{rid}/token", headers=mac).json()["token"]
-        return c.post(f"/v1/node/agent/spawns/{rid}/ready", headers=mac).json()["message_id"]
+        return node.take("spawn")["ready"]["message_id"]
 
     def registry() -> tuple:
-        conn = db.connect(world["tmp"] / "server" / "board.db")
+        conn = db.connect(world["data"] / "board.db")
         a = {a["handle"]: a for a in waking.resident_agents(conn, every=True)}["scout"]
         return a["machine"], a["folder"], a["client"], a["model"], a["resident"]
 
     c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn scout claude:haiku studio ~/work/scout"}, headers=james)
     hello = set_up()
-    pending = c.get("/api/wake/next", params={"wait": 0}, headers=mac).json()["pending"]
-    assert [i["id"] for i in pending["scout"]] == [hello]
+    p = node.take("agent.wake")["params"]
+    assert (p["handle"], p["folder"], p["client"], p["model"]) == ("scout", "~/work/scout", "claude", "haiku")
+    assert f"[{hello}]" in p["prompt"]
     assert registry() == ("studio", "~/work/scout", "claude", "haiku", False)
     # brought back somewhere else: the /spawn's folder, its other settings as they were
-    conn = db.connect(world["tmp"] / "server" / "board.db")
+    conn = db.connect(world["data"] / "board.db")
     conn.execute("UPDATE agent_settings SET resident = 1 WHERE folder = '~/work/scout'")
     c.post(f"/api/threads/{tid}/posts", json={"body": "/despawn scout"}, headers=james)
     c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn scout claude studio ~/work/again"}, headers=james)

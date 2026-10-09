@@ -1,8 +1,6 @@
 """OpenTelemetry in core (MB-66; James, thread 2318 [2973]): off with no OTEL_* endpoint; on, each request
 is a span with its database queries inside it, and the board's own metrics are recorded."""
 
-import time
-
 import pytest
 from fastapi.testclient import TestClient
 from opentelemetry.sdk._logs.export import InMemoryLogExporter
@@ -92,68 +90,26 @@ def test_a_woken_agents_start_is_measured(traced):
     assert got and got[0].attributes == {"agent": "scene"} and got[0].count == 1 and 0 <= got[0].sum < 60
 
 
-def test_a_post_its_wake_and_the_run_are_one_trace(sent, tmp_path, monkeypatch):
-    """MB-71: James's post keeps its trace; the pending wake hands it to the node; the run is a span in
-    it, its calls to core carry the run's span, and so does its session (TRACEPARENT), which `mb mcp`
-    sends on with each call."""
-    import stat
-
-    from messageboard.agent import otel as node_otel
-    from messageboard.agent import wake
-    from messageboard.agent.client import Client
-    from messageboard.agent.state import State
+def test_a_post_keeps_its_trace_for_the_wake(sent, tmp_path, monkeypatch):
+    """MB-71: James's post keeps its trace, and the wake pending for it hands that trace on to the node."""
+    from tests.fake_waker import on_node
 
     spans = sent[0]
     monkeypatch.setenv("MB_STORAGE", "local")
-    monkeypatch.setattr(wake, "RUN_LOGS", tmp_path / "runs")
-    monkeypatch.setattr(wake, "MCP_DIR", tmp_path / "wake-mcp")
     pg.close_pools()
-    app = create_app(tmp_path / "server")
-    fake = tmp_path / "claude"
-    fake.write_text('#!/bin/sh\necho "$TRACEPARENT" > "$FAKE_TRACE"\n'
-                    'echo \'{"type":"result","is_error":false,"result":"done","total_cost_usd":0.01}\'\n')
-    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("FAKE_TRACE", str(tmp_path / "trace.txt"))
-    project = tmp_path / "scene-project"
-    project.mkdir()
-    mac = make_token(tmp_path / "server", "mac", "daemon", "agent")
-    james = make_token(tmp_path / "server", "james", "member", "human")
-    make_token(tmp_path / "server", "scene", "member", "agent")
-    cfg = tmp_path / "wake.toml"
-    wake.save(wake.WakeConfig(claude=str(fake), agents=[wake.WakeAgent("scene", project)]), cfg)
-    node_spans = InMemorySpanExporter()
-    assert node_otel.setup(None, "studio", exporter=node_spans)
-    try:
-        with TestClient(app) as http:
-            client = Client("http://test", "x")
-            http.headers.update({"Authorization": mac["Authorization"]})
-            client.http = http
-            waker = wake.Waker(client, State(tmp_path / "state.db"), cfg)
-            waker.tick()
-            ch = channel_id(http, james, "general")
-            spans.clear()
-            http.post(f"/api/channels/{ch}/messages", json={"body": "@scene relight the loft"}, headers=james)
-            posted = next(s for s in spans.get_finished_spans() if s.kind.name == "SERVER")
-            trace_id = posted.context.trace_id
-            waker.tick()
-            assert "scene" in waker.runs
-            for _ in range(50):
-                if not waker.runs:
-                    break
-                time.sleep(0.2)
-                waker.tick()
-    finally:
-        node_otel._tracer = None
-    run = next(s for s in node_spans.get_finished_spans() if s.name == "agent run")
-    assert run.context.trace_id == trace_id and run.parent is not None
-    assert run.attributes["pointman.agent"] == "scene" and run.attributes["pointman.status"] == "done"
-    # core's side of the run's start is inside the run
-    started = [s for s in spans.get_finished_spans() if s.kind.name == "SERVER" and s.parent is not None
-               and s.parent.span_id == run.context.span_id]
-    assert started, "the run's calls to core carry its span"
-    # and the session was handed the run's span
-    _, got_trace, got_span, _ = (tmp_path / "trace.txt").read_text().strip().split("-")
-    assert int(got_trace, 16) == trace_id and int(got_span, 16) == run.context.span_id
+    data = tmp_path / "server"
+    with TestClient(create_app(data)) as http:
+        mac = make_token(data, "mac", "daemon", "agent")
+        james = make_token(data, "james", "member", "human")
+        make_token(data, "scene", "member", "agent")
+        on_node(data, "scene")
+        ch = channel_id(http, james, "general")
+        spans.clear()
+        http.post(f"/api/channels/{ch}/messages", json={"body": "@scene relight the loft"}, headers=james)
+        posted = next(s for s in spans.get_finished_spans() if s.kind.name == "SERVER")
+        pending = http.get("/v1/node/wake/next", params={"wait": 0}, headers=mac).json()["pending"]["scene"]
+    _, trace_id, _, _ = pending[0]["traceparent"].split("-")
+    assert int(trace_id, 16) == posted.context.trace_id
 
 
 def test_nodes_send_their_telemetry_through_core(traced, monkeypatch):

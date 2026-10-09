@@ -1,52 +1,13 @@
-"""Usage tracking: tokens and working time from transcripts, messages from the board."""
+"""Usage tracking: tokens and working time nodes read from transcripts (node/src/usage.rs), messages from the
+board."""
 
-import json
 import time
-from datetime import datetime, timezone
 
-import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.agent.usage import Scanner
 from messageboard.server.app import create_app
 from tests.test_board import call
 from tests.test_server import make_token
-
-
-def entry(t: float, msg_id: str | None = None, model: str = "claude-opus-5-5", out: int = 0, kind: str = "assistant"):
-    d = {"type": kind, "timestamp": datetime.fromtimestamp(t, timezone.utc).isoformat().replace("+00:00", "Z"),
-         "cwd": "/Users/j/message-board", "message": {}}
-    if msg_id:
-        d["message"] = {"id": msg_id, "model": model, "usage": {
-            "input_tokens": 2, "output_tokens": out, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 50}}
-    return json.dumps(d) + "\n"
-
-
-def test_tokens_and_working_time_from_transcripts(tmp_path):
-    now = time.time()
-    if int(now // 900) != int((now + 100) // 900):
-        now = (now // 900 + 1) * 900 + 1          # rows are per quarter hour: keep this test's entries in one
-    folder = tmp_path / "-Users-j-message-board"
-    folder.mkdir()
-    t = folder / "S1.jsonl"
-    t.write_text(entry(now - 7200, "m0", out=999)       # a fork's copy of its parent's history: skipped
-                 + entry(now, kind="user")
-                 + entry(now + 10, "m1", out=40) + entry(now + 10, "m1", out=40)     # two blocks, one message
-                 + entry(now + 70, "m2", out=60))
-    (folder / "S1" / "subagents").mkdir(parents=True)
-    (folder / "S1" / "subagents" / "agent-a.jsonl").write_text(entry(now + 20, "m9", model="claude-haiku-4-5", out=7))
-    s = Scanner(tmp_path)
-    rows = {(r["session_id"], r["model"]): r for r in s.scan()}
-    opus = rows[("S1", "claude-opus-5-5")]
-    assert (opus["output"], opus["turns"], opus["cache_read"], opus["cwd"]) == (100, 2, 2000, "/Users/j/message-board")
-    assert rows[("S1", "claude-haiku-4-5")]["output"] == 7          # a subagent counts for its session
-    assert sum(r["active_seconds"] for r in rows.values()) == pytest.approx(70, abs=1)
-    assert opus["hour"] == now - now % 900                            # its quarter hour
-    assert s.scan() == []                                             # nothing new
-    with open(t, "a") as f:
-        f.write(entry(now + 100, "m3", out=5))
-    again = s.scan()
-    assert [(r["model"], r["output"], r["turns"]) for r in again] == [("claude-opus-5-5", 105, 3)]   # totals
 
 
 def test_the_board_sums_usage_by_agent_and_who_wrote_to_whom(tmp_path, monkeypatch):

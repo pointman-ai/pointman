@@ -1,15 +1,14 @@
 """An agent asks for an MCP server it doesn't have, a person allows it, and its next run has it
 (mcp_access.py; James, thread 2255 [2780])."""
 
-import json
-import types
-
-from messageboard.agent import wake
 from messageboard.server import db
+from tests.fake_waker import world  # noqa: F401  (a fixture)
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
 
 
 def setup(env):
+    """@scene on studio, which has these MCP servers, asked in a thread to publish the docs. With a node on the
+    stream (`world`), the run that wakes is over, so the next post in the thread wakes it again."""
     c, james, mac, scene = env["client"], env["james"], env["mac"], env["scene"]
     conn = db.connect(env["data"] / "board.db")
     conn.execute("UPDATE members SET wake_machine = 'studio' WHERE handle = 'scene'")
@@ -18,11 +17,13 @@ def setup(env):
         {"id": "mcp/spark-local@~/spark", "kind": "mcp", "state": "ok"}]}, headers=mac)
     root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
                   json={"title": "Docs", "body": "@scene publish the docs"}, headers=james).json()["id"]
+    if node := env.get("node"):
+        node.finish(node.take("agent.wake")["params"]["run_id"])
     return c, james, mac, scene, conn, root
 
 
-def test_an_agent_asks_a_person_allows_and_its_next_run_has_it(env):
-    c, james, mac, scene, conn, root = setup(env)
+def test_an_agent_asks_a_person_allows_and_its_next_run_has_it(world):
+    c, james, mac, scene, conn, root = setup(world)
     text, err = call(c, scene, "request_access", server="spacesheep", reason="to publish the docs pages",
                      thread_id=root)
     assert not err, text
@@ -40,9 +41,10 @@ def test_an_agent_asks_a_person_allows_and_its_next_run_has_it(env):
     assert c.get("/v1/workspaces/ws_1/agents/scene", headers=james).json()["mcp_servers"] == ["spacesheep"]
     audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]
     assert any(a["action"] == "agent.mcp_grant" and a["detail"]["server"] == "spacesheep" for a in audit)
-    run = c.post("/v1/node/runs", json={"handle": "scene", "message_id": r.json()["reply"]["id"].replace("post_", "")},
-                 headers=mac).json()
-    assert run["mcp_servers"] == ["spacesheep"]
+    # the answer wakes it, and its node is told to give the run that server
+    wake = world["node"].take("agent.wake")["params"]
+    assert f"[{r.json()['reply']['id'].replace('post_', '')}]" in wake["prompt"]
+    assert wake["mcp_servers"] == ["spacesheep"]
     text, err = call(c, scene, "request_access", server="spacesheep", reason="again", thread_id=root)
     assert err and "already" in text
 
@@ -86,82 +88,6 @@ def test_not_now_or_an_agent_answering_grants_nothing(env):
     assert c.get("/v1/workspaces/ws_1/agents/scene", headers=james).json()["mcp_servers"] == []
 
 
-def test_the_node_adds_granted_servers_to_a_runs_config(tmp_path, monkeypatch):
-    monkeypatch.setattr(wake, "MCP_DIR", tmp_path / "mcp")
-    claude_json = tmp_path / ".claude.json"
-    spacesheep = {"type": "stdio", "command": "mb", "args": ["mcp", "--server", "spacesheep"]}
-    claude_json.write_text(json.dumps({"mcpServers": {
-        "message-board": {"type": "http", "url": "https://b/mcp", "headers": {"Authorization": "Bearer scene"}},
-        "spacesheep": spacesheep, "grafana": {"command": "grafana-mcp"}}}))
-    agent = wake.WakeAgent("scene", tmp_path)
-    path = wake.board_mcp_config(agent, claude_json, granted=["spacesheep", "missing"])
-    servers = json.loads(path.read_text())["mcpServers"]
-    assert servers["spacesheep"] == spacesheep and "grafana" not in servers and "missing" not in servers
-    assert "pointman" in servers                                # the board, under its new name (MB-115)
-
-
-def test_a_server_the_node_serves_goes_to_the_run_through_the_node(tmp_path, monkeypatch):
-    """MB-256 (cairn, thread 2800 [3711]): Claude Code's own Spacesheep entry may never have been signed in,
-    while the node serves Spacesheep itself, signed in as each session's person. A run granted it gets
-    the node's, as its agent (the bridge asks core whose token it is), not Claude Code's entry."""
-    monkeypatch.setattr(wake, "MCP_DIR", tmp_path / "mcp")
-    claude_json = tmp_path / ".claude.json"
-    claude_json.write_text(json.dumps({"mcpServers": {
-        "message-board": {"type": "http", "url": "https://b/mcp", "headers": {"Authorization": "Bearer scene"}},
-        "spacesheep": {"type": "http", "url": "https://mcp.spacesheep.dev/mcp"},             # never signed in
-        "grafana": {"command": "grafana-mcp"}}}))
-    monkeypatch.setattr(wake, "SERVED", lambda: {"spacesheep"})
-    agent = wake.WakeAgent("scene", tmp_path)
-    servers = json.loads(wake.board_mcp_config(agent, claude_json, granted=["spacesheep", "grafana"])
-                         .read_text())["mcpServers"]
-    assert servers["spacesheep"] == {"type": "stdio", "command": wake.mb_command(),
-                                     "args": ["mcp", "--server", "spacesheep"], "env": {"MB_BOARD_TOKEN": "scene"}}
-    assert servers["grafana"] == {"command": "grafana-mcp"}               # one the node doesn't serve: as it is
-    monkeypatch.setattr(wake, "SERVED", lambda: set())                    # the node isn't running it: as before
-    servers = json.loads(wake.board_mcp_config(agent, claude_json, granted=["spacesheep"]).read_text())["mcpServers"]
-    assert servers["spacesheep"] == {"type": "http", "url": "https://mcp.spacesheep.dev/mcp"}
-
-
-def test_the_bridge_takes_a_runs_own_token(monkeypatch):
-    """A woken run's entry names its agent's token (MB-256), so the bridge needn't find it in Claude Code's
-    config, which has no entry for a spawned agent."""
-    from messageboard.agent import mcp_bridge
-
-    got = []
-    monkeypatch.setenv("MB_BOARD_TOKEN", "agent-token")
-    monkeypatch.setattr(mcp_bridge, "Bridge", lambda server, token, path: types.SimpleNamespace(
-        serve=lambda stdin: got.append((server, token))))
-    mcp_bridge.run("spacesheep")
-    assert got == [("spacesheep", "agent-token")]
-
-
-def test_wake_toml_keeps_an_agents_granted_servers(tmp_path):
-    path = tmp_path / "wake.toml"
-    cfg = wake.WakeConfig(claude="claude")
-    cfg.agents = [wake.WakeAgent("cairn", tmp_path, mcp_servers=["spacesheep"], behaviors=["karpathy"])]
-    wake.save(cfg, path)
-    back = wake.load(path).agents[0]
-    assert back.mcp_servers == ["spacesheep"] and back.behaviors == ["karpathy"]
-
-
-def test_the_board_is_found_under_its_new_name_too(tmp_path, monkeypatch):
-    """MB-115: a machine may rename its board entry to `pointman` before every node writes that name:
-    the node finds it under either, and a run gets the board once."""
-    from messageboard.agent import sessions
-
-    monkeypatch.setattr(wake, "MCP_DIR", tmp_path / "mcp")
-    board = {"type": "http", "url": "https://b/mcp", "headers": {"Authorization": "Bearer scene"}}
-    claude_json = tmp_path / ".claude.json"
-    claude_json.write_text(json.dumps({"mcpServers": {"pointman": board},
-                                       "projects": {str(tmp_path): {"mcpServers": {"pointman": board,
-                                                                                    "own": {"command": "x"}}}}}))
-    assert sessions.board_entry({"pointman": board}) == board and sessions.board_entry({}) is None
-    user, local = sessions.board_tokens(claude_json)
-    assert user and local[str(tmp_path)] == user
-    servers = json.loads(wake.board_mcp_config(wake.WakeAgent("scene", tmp_path), claude_json).read_text())["mcpServers"]
-    assert set(servers) == {"pointman", "own"}                 # the board once, under the name runs use (MB-115)
-
-
 def test_rules_too_broad_or_pointmans_own_are_refused():
     from messageboard.server import agent_registry as ar
 
@@ -175,9 +101,9 @@ def test_rules_too_broad_or_pointmans_own_are_refused():
         assert why in (ar.rule_problem(bad) or ""), (bad, ar.rule_problem(bad))
 
 
-def test_an_agent_asks_for_a_permission_a_person_allows_and_its_runs_have_it(env):
+def test_an_agent_asks_for_a_permission_a_person_allows_and_its_runs_have_it(world):
     # James, thread 649 [4359]: spark-voice's `gh pr merge` was stopped at a permission check; no terminal step
-    c, james, mac, scene, conn, root = setup(env)
+    c, james, mac, scene, conn, root = setup(world)
     text, err = call(c, scene, "request_permission", rule="Bash(gh pr merge:*)", reason="merge the release PR",
                      thread_id=root)
     assert not err, text
@@ -191,8 +117,7 @@ def test_an_agent_asks_for_a_permission_a_person_allows_and_its_runs_have_it(env
     assert c.get("/v1/workspaces/ws_1/agents/scene", headers=james).json()["permissions"] == ["Bash(gh pr merge:*)"]
     audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]
     assert any(a["action"] == "agent.permission_grant" and a["detail"]["rule"] == "Bash(gh pr merge:*)" for a in audit)
-    run = c.post("/v1/node/runs", json={"handle": "scene", "message_id": root}, headers=mac).json()
-    assert run["permissions"] == ["Bash(gh pr merge:*)"]
+    assert world["node"].take("agent.wake")["params"]["permissions"] == ["Bash(gh pr merge:*)"]     # the answer's wake
     text, err = call(c, scene, "request_permission", rule="Bash(gh pr merge:*)", reason="again", thread_id=root)
     assert err and "already" in text
     # an owner can take it back (or set the list) in the agent's settings
@@ -200,14 +125,3 @@ def test_an_agent_asks_for_a_permission_a_person_allows_and_its_runs_have_it(env
     assert r.status_code == 200 and r.json()["permissions"] == []
     assert c.patch("/v1/workspaces/ws_1/agents/scene", json={"permissions": ["Bash(*)"]},
                    headers=james).status_code in (400, 422)
-
-
-def test_the_python_node_adds_granted_rules_unless_this_machine_says_no(tmp_path, monkeypatch):
-    allow = tmp_path / "node-allow.toml"
-    monkeypatch.setenv("MB_NODE_ALLOW", str(allow))
-    rules = ["Bash(gh pr merge:*)", "Bash(*)", "Edit(src/**)"]
-    assert wake.granted_rules(rules) == ["Bash(gh pr merge:*)", "Edit(src/**)"]      # no file: on; too broad: dropped
-    allow.write_text("permission_grants = false\n")
-    assert wake.granted_rules(rules) == []
-    allow.write_text('extensions = ["karpathy"]\n')
-    assert wake.granted_rules(rules) == ["Bash(gh pr merge:*)", "Edit(src/**)"]
