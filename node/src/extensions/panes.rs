@@ -920,8 +920,9 @@ impl Panes {
     }
 
     /// The stream is back within the hold: core is told which panes this node still has, before any of
-    /// their frames (`pane_ctl {op: "resume"}`), and each sends all of its content again as one `set`.
-    /// Core closes any it won't take back.
+    /// their frames (`pane_ctl {op: "resume"}`), with the last input each took (`up`, so core counts the
+    /// apps' inputs on from there). Core asks each pane it takes back for all of its content (`resend`)
+    /// and closes the rest.
     fn resume(&self) {
         let held: Vec<Arc<Live>> =
             self.open.lock().unwrap().values().filter(|l| l.held.load(Ordering::Relaxed)).cloned().collect();
@@ -930,13 +931,14 @@ impl Panes {
         }
         let panes: Vec<Value> = held
             .iter()
-            .map(|l| json!({"id": l.id, "extension": l.ext, "open": l.open, "target": l.target, "person": l.person}))
+            .map(|l| {
+                json!({"id": l.id, "extension": l.ext, "open": l.open, "target": l.target, "person": l.person,
+                       "up": *l.last_in.lock().unwrap()})
+            })
             .collect();
         let sent = self.stream.send_frame(json!({"t": "pane_ctl", "op": "resume", "panes": panes}).to_string());
         for live in &held {
             live.held.store(false, Ordering::Relaxed);
-            live.resend.store(true, Ordering::Relaxed);
-            live.wake.notify_one();
         }
         info!("the stream is back: {} pane(s) resumed{}", held.len(), if sent { "" } else { ", but core wasn't told" });
     }

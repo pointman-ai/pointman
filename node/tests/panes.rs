@@ -560,8 +560,9 @@ async fn panes_close_when_the_extension_dies_or_the_stream_drops_from_a_core_tha
 }
 
 /// A stream that drops and comes back within the hold (a core restart, 1–6 s): the pane stays open on
-/// the node, which claims it straight after its hello, before any of its frames, then sends all of its
-/// content again; the extension never hears it close, and it goes on (pane resume, thread 6216 [6278]).
+/// the node, which claims it straight after its hello, before any of its frames, with the last input it
+/// took; core asks for all of it again and gets it; the extension never hears it close, and it goes on
+/// (pane resume, thread 6216 [6278]).
 #[tokio::test]
 async fn a_pane_held_through_a_short_drop_is_resumed_with_its_content() {
     let dir = Scratch::new("resumed");
@@ -580,8 +581,11 @@ async fn a_pane_held_through_a_short_drop_is_resumed_with_its_content() {
     assert_eq!(
         first,
         json!({"t": "pane_ctl", "op": "resume",
-               "panes": [{"id": "pane_20", "extension": "demo", "open": "counter", "target": {}, "person": "james"}]})
+               "panes": [{"id": "pane_20", "extension": "demo", "open": "counter", "target": {}, "person": "james",
+                          "up": 0}]})
     );
+    // core takes it back and asks for all of it, which comes with the count kept
+    pane_ctl(&ctl, "pane_20", "resend", json!({}));
     let set = next(&mut core, &node, "pane_20").await;
     assert_eq!((set["op"].as_str(), &set["blocks"][0]["value"]), (Some("set"), &json!(1)), "{set}");
     // still open: the next tap counts on
