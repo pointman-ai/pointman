@@ -53,6 +53,8 @@ pub struct Opts {
     pub questions: Arc<std::sync::atomic::AtomicUsize>,
     /// The review notes `GET /v1/node/notes` answers with (a test sets them).
     pub notes: Arc<Mutex<Value>>,
+    /// Files the node PUT to `/v1/node/blobs/{sha256}` over HTTP, by the sha256 in the path (MB-353).
+    pub blobs: Arc<Mutex<std::collections::BTreeMap<String, Vec<u8>>>>,
 }
 
 #[derive(Default)]
@@ -73,6 +75,7 @@ impl Default for Opts {
             vault: Arc::default(),
             questions: Arc::default(),
             notes: Arc::new(Mutex::new(json!([]))),
+            blobs: Arc::default(),
         }
     }
 }
@@ -169,13 +172,13 @@ async fn connection(
     events: mpsc::UnboundedSender<Event>,
     history: Arc<Mutex<Vec<Value>>>,
 ) {
-    // a small file in one PUT (files.rs) is plain HTTP, not the stream
-    let mut head = [0u8; 4];
-    if tcp.peek(&mut head).await.is_ok() && &head == b"PUT " {
-        return blob(tcp, history).await;
-    }
     let mut auth = None;
     let want = format!("Bearer {}", opts.token);
+    // a small file the node sends in one PUT, over HTTP beside the stream (files.rs's put_small)
+    let mut head = [0u8; 4];
+    if matches!(tcp.peek(&mut head).await, Ok(4)) && &head == b"PUT " {
+        return blob(tcp, &want, &opts.blobs, &history).await;
+    }
     let ws = tokio_tungstenite::accept_hdr_async(tcp, |req: &Request, resp: Response| {
         let got = req.headers().get("authorization").and_then(|v| v.to_str().ok()).map(str::to_string);
         auth = got.clone();
@@ -253,33 +256,47 @@ async fn connection(
     }
 }
 
-/// One `PUT /v1/node/blobs/{sha}` over plain HTTP: read to its end, kept in the history as
-/// `{"t": "http", "line", "bytes"}`, and taken.
-async fn blob(mut tcp: tokio::net::TcpStream, history: Arc<Mutex<Vec<Value>>>) {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let (mut buf, mut chunk) = (Vec::new(), [0u8; 8192]);
-    let (head, length) = loop {
-        match tcp.read(&mut chunk).await {
-            Ok(0) | Err(_) => return,
-            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+/// `PUT /v1/node/blobs/{sha256}`: the bytes kept under the sha256 its path names, with the token,
+/// and the call in the history as `{"t": "http", "line", "bytes"}`.
+async fn blob(
+    tcp: tokio::net::TcpStream,
+    want: &str,
+    blobs: &Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
+    history: &Mutex<Vec<Value>>,
+) {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    let mut r = BufReader::new(tcp);
+    let (mut first, mut len, mut auth) = (String::new(), 0usize, String::new());
+    let _ = r.read_line(&mut first).await;
+    loop {
+        let mut line = String::new();
+        if r.read_line(&mut line).await.unwrap_or(0) == 0 || line.trim().is_empty() {
+            break;
         }
-        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            let text = String::from_utf8_lossy(&buf[..i]).to_lowercase();
-            let length =
-                text.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse().ok());
-            break (i + 4, length.unwrap_or(0usize));
-        }
-    };
-    while buf.len() < head + length {
-        match tcp.read(&mut chunk).await {
-            Ok(0) | Err(_) => return,
-            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+        let (k, v) = line.split_once(':').unwrap_or((&line, ""));
+        match k.trim().to_ascii_lowercase().as_str() {
+            "content-length" => len = v.trim().parse().unwrap_or(0),
+            "authorization" => auth = v.trim().to_string(),
+            _ => {}
         }
     }
-    let line = String::from_utf8_lossy(&buf[..head]).lines().next().unwrap_or("").to_string();
-    history.lock().unwrap().push(json!({"t": "http", "line": line, "bytes": length}));
-    let ok = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
-    let _ = tcp.write_all(ok.as_bytes()).await;
+    let mut body = vec![0u8; len];
+    let _ = r.read_exact(&mut body).await;
+    history.lock().unwrap().push(json!({"t": "http", "line": first.trim_end(), "bytes": len}));
+    let path = first.split_whitespace().nth(1).unwrap_or("");
+    let sha = path.strip_prefix("/v1/node/blobs/").map(|s| s.split('?').next().unwrap_or("").to_string());
+    let status = match sha {
+        Some(_) if auth != want => "403 Forbidden",
+        Some(sha) => {
+            blobs.lock().unwrap().insert(sha, body);
+            "200 OK"
+        }
+        None => "404 Not Found",
+    };
+    let reply = format!(
+        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}"
+    );
+    let _ = r.get_mut().write_all(reply.as_bytes()).await;
 }
 
 /// What core would answer a call with: (delay, status, body), or None to never answer.
@@ -357,12 +374,17 @@ fn answer(
     if method == "PATCH" && path.starts_with("/api/questions/") {
         return Some((Duration::ZERO, 200, json!({"state": body["state"]})));
     }
-    // publishing (files.rs): core has every file already, and takes the publish
+    // publishing (files.rs): small files came in one PUT (blob), so core has every one it's asked about,
+    // and takes the publish
     if method == "POST" && path == "/api/uploads" {
         return Some((Duration::ZERO, 200, json!({"exists": true})));
     }
     if method == "POST" && path == "/api/publish" {
-        return Some((Duration::ZERO, 200, json!({"asset_id": 41, "version_id": 42, "number": 1, "deduped": false})));
+        return Some((
+            Duration::ZERO,
+            200,
+            json!({"asset_id": 41, "version_id": 42, "number": 1, "deduped": false, "path": body["asset"]["path"]}),
+        ));
     }
     // review notes: the test's, and marking one synced
     if method == "GET" && path == "/api/notes" {
