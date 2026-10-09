@@ -17,11 +17,10 @@ from messageboard import cli, local
 SRC = Path(cli.__file__).resolve().parents[1]
 
 # every verb that stays, as core's image runs it and the Rust `pointman` passes it on (node/src/cli/)
-KEPT = [[], ["serve"], ["token"], ["pair"], ["projects"], ["backup"], ["db"], ["db", "migrate-to-postgres"],
-        ["storage"], ["setup-local"], ["launchd"],
-        ["core"], ["core", "serve"], ["core", "token"], ["core", "backup"], ["core", "db"], ["core", "storage"],
-        ["core", "setup-local"], ["core", "ext"], ["core", "ext", "add"], ["core", "ext", "list"],
-        ["core", "ext", "remove"]]
+KEPT = [[], ["pair"], ["projects"], ["launchd"],
+        ["core"], ["core", "serve"], ["core", "token"], ["core", "backup"], ["core", "db"],
+        ["core", "db", "migrate-to-postgres"], ["core", "storage"], ["core", "setup-local"], ["core", "ext"],
+        ["core", "ext", "list"], ["core", "ext", "remove"]]
 
 
 def test_every_verb_that_stays_runs_without_agent(tmp_path):
@@ -77,7 +76,10 @@ GONE = [["push", "x"], ["post", "#general", "hi"], ["add", "rota"], ["upgrade"],
         ["integrations"], ["mcp"], ["channel"], ["status"], ["restart"], ["tasks", "search", "x"],
         ["sync", "list"], ["allow"], ["devices", "list"], ["permissions", "list"], ["attach"], ["agent", "scene"],
         ["ext", "add", "."], ["node", "add", "rota"], ["node", "run"], ["node", "restart"], ["node", "setup"],
-        ["projects", "export", "MB"], ["projects", "apply", "MB.toml"], ["projects", "list"]]
+        ["projects", "export", "MB"], ["projects", "apply", "MB.toml"], ["projects", "list"],
+        # core's own by their one name, `pointman core …` (James, thread 868 [5730])
+        ["serve"], ["token", "list"], ["backup"], ["db", "migrate-to-postgres", "x"], ["storage", "stats"],
+        ["setup-local"], ["core", "ext", "add", "o/r"]]
 
 
 @pytest.mark.parametrize("verb", GONE)
@@ -98,9 +100,9 @@ def calls(monkeypatch):
 def test_core_homes_run_the_old_commands(calls):
     cli.main(["core", "serve", "--port", "9999"])
     cli.main(["core", "token", "list"])
-    cli.main(["token", "create", "ipad"])                         # the old names still work
+    cli.main(["core", "token", "create", "ipad"])                         # the old names still work
     cli.main(["core", "backup", "--keep", "3"])
-    cli.main(["storage", "stats"])
+    cli.main(["core", "storage", "stats"])
     assert [(n, getattr(a, "port", None) or getattr(a, "action", None) or a.keep) for n, a in calls] == [
         ("cmd_serve", 9999), ("cmd_token", "list"), ("cmd_token", "create"), ("cmd_backup", 3),
         ("cmd_storage", "stats")]
@@ -139,15 +141,15 @@ def test_launchd_is_the_servers_job_on_a_mac(monkeypatch):
 
 
 def test_core_ext_goes_to_cores_catalogue(monkeypatch, capsys):
-    """`pointman core ext add|list|remove` (MB-37) as you (agent.toml's admin token here; MB-270: the
+    """`pointman core ext list|remove` (MB-37) as you (agent.toml's admin token here; MB-270: the
     Keychain's on a Mac); the calls themselves are in tests/test_extension_releases.py."""
     asked = []
     monkeypatch.setattr(local, "load", lambda: types.SimpleNamespace(server="https://core", admin_token="t"))
     monkeypatch.setattr(cli, "core_ext", lambda admin, args: asked.append(
         (args.ext_action, getattr(args, "repo", None), getattr(args, "tag", None))) or "ok")
-    cli.main(["core", "ext", "add", "pointman-ai/mb-rota", "v0.6.0"])
+    cli.main(["core", "ext", "remove", "rota"])
     cli.main(["core", "ext", "list"])
-    assert asked == [("add", "pointman-ai/mb-rota", "v0.6.0"), ("list", None, None)]
+    assert asked == [("remove", None, None), ("list", None, None)]
     monkeypatch.setattr(local, "load", lambda: types.SimpleNamespace(server="https://core", admin_token=""))
     with pytest.raises(SystemExit, match="pointman core ext acts as you"):
         cli.main(["core", "ext", "list"])

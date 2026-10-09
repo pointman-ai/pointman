@@ -35,7 +35,7 @@ def owner(c: sqlite3.Connection, w: Workspace, p, what: str = "answer sessions' 
         # a token made over the API (the admin token in a Mac's agent.toml, which agents there can read)
         # isn't a device's (security review 2026-10-07, B2)
         raise ApiError(403, "forbidden", f"only an app paired as a device can {what}: pair this one from a device "
-                                         "that is (Settings › Apps), or mark it with `pointman token device <name>` "
+                                         "that is (Settings › Apps), or mark it with `pointman core token device <name>` "
                                          "where core runs")
 
 

@@ -306,16 +306,19 @@ def test_owners_add_and_take_out_others_cant(gh, monkeypatch):
     assert acts == ["extension.release", "extension.unlisted"]
 
 
-def test_pointman_core_ext_adds_lists_and_takes_out(gh):
+def test_pointman_core_ext_lists_and_takes_out(gh):
+    """One from its own repo comes in with the Rust `pointman add owner/repo` (core's POST …/extensions);
+    `pointman core ext` lists the catalogue and takes one out."""
     import argparse
 
     from fastapi.testclient import TestClient
 
     from messageboard.cli import RemoteAdmin, core_ext
-    admin = RemoteAdmin("", "", http=TestClient(gh["env"]["app"], headers=gh["james"]))
-    out = core_ext(admin, argparse.Namespace(ext_action="add", repo="pointman-ai/mb-rota", tag=None))
-    assert out.startswith("Rota 0.6.0 is in the catalogue, from pointman-ai/mb-rota v0.6.0 (c0ffee0)")
-    assert out.endswith("On a machine: pointman add rota")
+    http = TestClient(gh["env"]["app"], headers=gh["james"])
+    ws = http.get("/v1/me").json()["workspaces"][0]["id"]
+    added = http.post(f"/v1/workspaces/{ws}/extensions", json={"repo": "pointman-ai/mb-rota", "tag": None})
+    assert added.status_code < 300 and added.json()["source"]["tag"] == "v0.6.0", added.text
+    admin = RemoteAdmin("", "", http=http)
     rows = core_ext(admin, argparse.Namespace(ext_action="list")).splitlines()
     assert any(r.split()[:3] == ["rota", "0.6.0", "pointman-ai/mb-rota"] for r in rows)
     assert any(r.split()[0] == "blender" and r.split()[2] == "core" for r in rows)

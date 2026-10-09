@@ -270,9 +270,9 @@ def test_admin_api_manages_members_and_tokens(tmp_path, capsys):
     assert r.status_code == 400 and "no member @ghost" in r.text
 
     # and on the server itself (or with --data) straight on the database
-    cli.main(["token", "create", "ipad2", "--data", str(tmp_path)])
+    cli.main(["core", "token", "create", "ipad2", "--data", str(tmp_path)])
     assert "token 'ipad2' (member)" in capsys.readouterr().out
-    cli.main(["token", "list", "--data", str(tmp_path)])
+    cli.main(["core", "token", "list", "--data", str(tmp_path)])
     assert "ipad2" in capsys.readouterr().out
 
 
@@ -299,7 +299,7 @@ def test_a_profile_picture_is_never_collected_as_unreferenced(tmp_path, capsys):
     face = upload(client, agent, b"a face" * 100, "image/webp")
     conn = db.connect(tmp_path / "board.db")
     conn.execute("UPDATE members SET avatar_sha = ? WHERE id = (SELECT MIN(id) FROM members)", (face,))
-    cli.main(["storage", "stats", "--data", str(tmp_path)])
+    cli.main(["core", "storage", "stats", "--data", str(tmp_path)])
     assert "0 unreferenced" in capsys.readouterr().out
     r = client.post("/api/admin/blobs/delete", headers=admin, json={"sha256": [face]})
     assert r.json() == {"deleted": 0, "kept_in_use": 1}
