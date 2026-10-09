@@ -107,6 +107,11 @@ back, exactly like `term` frames.
   answer.
 - **`resend`** (`pane_ctl`, app → node): send the whole content again, as a `set`. An app sends it when
   a patch doesn't apply on its side, rather than reopening the pane (loupe, 5179 [5231]).
+- **`panes_held`** (app → core, `{"t": "panes_held", "ids": ["pane_159", …]}`): the panes the app shows now,
+  sent once per stream connection when no open is under way, an empty list if none (loupe, 5179 [6170]).
+  Core closes the panes that app's token opened that aren't listed, reason `app let go`, except any opened in
+  the last 5 s. That clears panes a force-quit or a lost open answer left behind, which the 30 s
+  "apps gone" rule misses when the app is back in time.
 - **A board's inputs:** `{kind: "move", item, to: <state name>}`, `{kind: "rank", item, before | after:
   <item id>}`, `{kind: "open", item}`, `{kind: "edit", item, fields: {…}}`, `{kind: "create", fields: {…}}`,
   `{kind: "comment", item, body}`.

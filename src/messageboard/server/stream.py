@@ -584,6 +584,12 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     except Exception:  # noqa: BLE001 - one bad frame mustn't drop the app's stream
                         log.exception("stream: a pane frame from app %s failed", app_conn.name)
                     continue
+                if isinstance(msg, dict) and msg.get("t") == "panes_held":
+                    try:
+                        await streams.panes.held(app_conn, msg)      # the panes it lost close (panes.py)
+                    except Exception:  # noqa: BLE001
+                        log.exception("stream: panes_held from app %s failed", app_conn.name)
+                    continue
                 if isinstance(msg, dict) and msg.get("t") == "call":
                     if len(calls) >= APP_IN_FLIGHT:
                         await send({"t": "reply", "id": msg.get("id"), "status": 429,

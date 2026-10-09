@@ -46,6 +46,7 @@ MAX_SECONDS = 24 * 3600                 # whatever happens, closed after a day
 SWEEP_SECONDS = 10                      # also how often a patched snapshot is saved
 OPEN_PER_PERSON = 32
 MAX_CONTENT = 1 << 20                   # a pane's content, as JSON: the stream's frame limit
+HELD_GRACE = 5                          # an app's panes_held spares panes opened this recently (in flight)
 MAX_TARGET = 4096                       # a pane's target and context, as JSON
 MAX_LAYOUT = 64 * 1024
 MAX_LAYOUT_PANES = 64
@@ -445,6 +446,7 @@ class Live:
     asked: dict = field(default_factory=dict)   # core's req for a page's file -> (the asking app, its own req)
     asked_next: int = 0
     as_of: float = field(default_factory=db.now)
+    token_id: int | None = None       # the app token that opened it: its panes_held says if it still shows it
 
 
 class Relay:
@@ -460,10 +462,11 @@ class Relay:
         self.lock = threading.Lock()
         self.loop: asyncio.AbstractEventLoop | None = None
 
-    def add(self, pid: int, member_id: int, machine: str, request_id: int, key: str) -> None:
+    def add(self, pid: int, member_id: int, machine: str, request_id: int, key: str, token_id: int | None = None) -> None:
         now = time.monotonic()
         with self.lock:
-            self.live[pid] = Live(pid, member_id, machine, request_id, key, now, now, node=self.taken.pop(pid, None))
+            self.live[pid] = Live(pid, member_id, machine, request_id, key, now, now, node=self.taken.pop(pid, None),
+                                  token_id=token_id)
 
     def took(self, params: dict, conn_id: str) -> None:
         """A node stream was sent pane.open: that node holds the pane now."""
@@ -630,6 +633,21 @@ class Relay:
             if p.content is not None:
                 ctl["as_of"] = iso(p.as_of)
             await self.close(p, "node_gone", apps=ctl)
+
+    async def held(self, app, msg: dict) -> None:
+        """An app's `panes_held` (loupe, thread 5179 [6170]): the panes it shows now, sent once per stream
+        connection when no open is under way. Its token's other open panes are ones it lost (a force-quit or
+        a crash, back within APP_GRACE_SECONDS, or an open whose answer never reached it): closed. Any opened
+        in the last HELD_GRACE seconds are spared, as their open may have crossed the list on its way."""
+        ids = msg.get("ids")
+        if app.token_id is None or not isinstance(ids, list):
+            return
+        keep = {pid for pid in (_id(x) for x in ids[:OPEN_PER_PERSON * 2]) if pid is not None}
+        now = time.monotonic()
+        for p in [p for p in list(self.live.values())
+                  if p.token_id == app.token_id and p.id not in keep and now - p.opened >= HELD_GRACE]:
+            ctl = {"t": "pane_ctl", "id": f"pane_{p.id}", "op": "close", "reason": "app let go"}
+            await self.close(p, "app let go", node=ctl)
 
     def app_left(self, member_id: int) -> None:
         """One of a person's app streams closed: with none left, their panes close soon."""

@@ -453,3 +453,23 @@ def test_a_manifest_declares_its_panes():
                      (MINIMAL + pane.replace('"view"', '"View Pane"'), "id")):
         with pytest.raises(ManifestError, match=why):
             parse(bad)
+
+
+def test_an_app_says_which_panes_it_shows_and_those_it_lost_close(core, monkeypatch):
+    """loupe, thread 5179 [6170]: a force-quit app is back within the grace, so its old panes would stay open.
+    Its panes_held names what it shows; its token's other panes close, any just opened spared."""
+    c = core["c"]
+    listed = lambda: {p["id"] for p in c.get("/v1/workspaces/ws_1/panes", headers=core["james"]).json()}  # noqa: E731
+    with stream(c, core["mac"], NODE) as node, stream(c, core["james"], APP) as app:
+        kept, lost = opened(core, node, app), opened(core, node, app)
+        app.send_json({"t": "panes_held", "ids": []})          # both just opened: spared (their opens may cross it)
+        assert listed() == {kept, lost}
+        monkeypatch.setattr(panes, "HELD_GRACE", 0)
+        app.send_json({"t": "panes_held", "ids": "not a list"})   # malformed: nothing happens
+        app.send_json({"t": "panes_held", "ids": [kept, "pane_x"]})
+        assert next_of(node, "pane_ctl") == {"t": "pane_ctl", "id": lost, "op": "close", "reason": "app let go"}
+        eventually(lambda: listed() == {kept})
+        # another person's app can't close James's panes
+        with stream(c, core["editor"], APP) as other:
+            other.send_json({"t": "panes_held", "ids": []})
+            eventually(lambda: listed() == {kept})
