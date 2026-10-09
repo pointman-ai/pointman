@@ -32,7 +32,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from . import audit, db
+from . import audit, db, otel
 
 log = logging.getLogger("messageboard.panes")
 
@@ -447,6 +447,9 @@ class Live:
     asked_next: int = 0
     as_of: float = field(default_factory=db.now)
     token_id: int | None = None       # the app token that opened it: its panes_held says if it still shows it
+    extension: str = ""               # what it is, for its timing (otel.pane_filled)
+    pane: str = ""
+    filled: bool = False              # its first content has reached core
 
 
 class Relay:
@@ -462,11 +465,12 @@ class Relay:
         self.lock = threading.Lock()
         self.loop: asyncio.AbstractEventLoop | None = None
 
-    def add(self, pid: int, member_id: int, machine: str, request_id: int, key: str, token_id: int | None = None) -> None:
+    def add(self, pid: int, member_id: int, machine: str, request_id: int, key: str, token_id: int | None = None,
+            extension: str = "", pane: str = "") -> None:
         now = time.monotonic()
         with self.lock:
             self.live[pid] = Live(pid, member_id, machine, request_id, key, now, now, node=self.taken.pop(pid, None),
-                                  token_id=token_id)
+                                  token_id=token_id, extension=extension, pane=pane)
 
     def took(self, params: dict, conn_id: str) -> None:
         """A node stream was sent pane.open: that node holds the pane now."""
@@ -540,12 +544,24 @@ class Relay:
                 return                    # content that doesn't fit, or a patch for none: not passed on
         elif out["op"] == "opened":
             p.format, p.title = out["format"], out["title"]
+            if p.format == "page":
+                self._filled(p)               # a page's files come as it asks for them: open is its first content
         elif out["op"] == "title":
             p.title = out["title"]
         p.seen = time.monotonic()
         await self._to_apps(p, out)
         if out.get("op") in ("closed", "close"):
             await self.close(p, out["reason"] or "closed on the node")
+
+    def _filled(self, p: Live) -> None:
+        """The pane's first content reached core: how long after its open, once (otel's pointman.pane.ready)."""
+        if p.filled:
+            return
+        p.filled = True
+        seconds = time.monotonic() - p.opened
+        otel.pane_filled(p.extension, p.pane, seconds)
+        log.info("pane pane_%d (%s %s) on %s: first content after %d ms", p.id, p.extension, p.pane, p.machine,
+                 round(seconds * 1000))
 
     def _keep(self, p: Live, out: dict) -> bool:
         """The node's content, as core keeps it for the snapshot. False for one to drop."""
@@ -556,6 +572,7 @@ class Relay:
                 return False
             first = not p.saved
             p.format, p.content, p.as_of = p.format or fmt, content, db.now()
+            self._filled(p)
             if first:                         # saved at once, so the next open draws it straight away
                 p.dirty, p.saved = False, True
                 self._save_soon(p)

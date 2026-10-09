@@ -74,7 +74,7 @@ def open_pane(body: NewPane, request: Request, w: Workspace = Depends(workspace)
     except panes.Refused as e:
         raise refused(e) from None
     streams.panes.add(pid, p.member_id, machine, rid, panes.key_of(body.extension, body.open, target),
-                      token_id=p.token_id)
+                      token_id=p.token_id, extension=body.extension, pane=body.open)
     return PaneOut(id=encode("pane", pid), extension=body.extension, open=body.open, machine=machine, state="opening",
                    format=snap["format"] if snap else None, title=snap["title"] if snap else None,
                    opened_at=iso(at), snapshot=snapshot_out(snap))

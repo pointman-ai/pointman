@@ -473,3 +473,17 @@ def test_an_app_says_which_panes_it_shows_and_those_it_lost_close(core, monkeypa
         with stream(c, core["editor"], APP) as other:
             other.send_json({"t": "panes_held", "ids": []})
             eventually(lambda: listed() == {kept})
+
+
+def test_each_pane_is_timed_from_its_open_to_its_first_content(core, monkeypatch):
+    """Panes are meant to be fast (James, thread 5179 [5216]): otel's pointman.pane.ready, once a pane."""
+    from messageboard.server import otel
+
+    timed = []
+    monkeypatch.setattr(otel, "pane_filled", lambda ext, pane, seconds: timed.append((ext, pane, seconds)))
+    c = core["c"]
+    with stream(c, core["mac"], NODE) as node, stream(c, core["james"], APP) as app:
+        pid = opened(core, node, app)                     # opened, then its first set
+        node.send_json({"t": "pane", "id": pid, "seq": 1, "op": "set", "blocks": BLOCKS})
+        assert next_of(app, "pane")["seq"] == 1
+    assert len(timed) == 1 and timed[0][:2] == ("github", "view") and 0 <= timed[0][2] < 30

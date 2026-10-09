@@ -392,8 +392,9 @@ standard `OTEL_EXPORTER_OTLP_*` variables say where to send (operations.md, "Ser
   response or stream sends.
 - **Metrics:** HTTP server durations by route (from the instrumentation), and the board's own:
   `pointman.stream.connections` (nodes and apps connected, by `client`), `pointman.stream.call.duration`
-  (by `client`, `method`, `status`) and `pointman.wake.latency` (from the post that woke an agent to
-  its run starting, by `agent`).
+  (by `client`, `method`, `status`), `pointman.wake.latency` (from the post that woke an agent to
+  its run starting, by `agent`) and `pointman.pane.ready` (from a pane's open to its first content from
+  the node, by `extension` and `pane`; core's log says it too, "first content after N ms").
 - **Order:** `otel.start()` runs first in `create_app`, before any connection opens (the Postgres
   instrumentation sees only connections made after it), and `otel.instrument(app)` last.
 - **Resource:** `service.name` (`pointman-core`, or `OTEL_SERVICE_NAME`) and `service.version`, the

@@ -54,6 +54,8 @@ stream_calls = meter.create_histogram(
     "pointman.stream.call.duration", unit="s", description="API calls made over the stream, start to reply")
 wake_latency = meter.create_histogram(
     "pointman.wake.latency", unit="s", description="From the post that woke an agent to its run starting")
+pane_ready = meter.create_histogram(
+    "pointman.pane.ready", unit="s", description="From a pane's open to its first content from the node")
 
 
 def enabled() -> bool:
@@ -191,6 +193,13 @@ def connected(client: str, by: int) -> None:
 
 def stream_call(client: str, method: str, status: int, seconds: float) -> None:
     stream_calls.record(seconds, {"client": client, "method": method, "status": status})
+
+
+def pane_filled(extension: str, pane: str, seconds: float) -> None:
+    """A pane's first content reached core: how long after the person opened it (panes are meant to be fast,
+    James, thread 5179 [5216])."""
+    if seconds >= 0:
+        pane_ready.record(seconds, {"extension": extension, "pane": pane})
 
 
 def woke(agent: str, seconds: float) -> None:
