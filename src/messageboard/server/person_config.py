@@ -116,7 +116,17 @@ def machines_of(conn, member_id: int) -> list[str]:
 
 
 def owner_of(conn, machine: str) -> int | None:
-    """The person who approved this machine's key: whose settings its node keeps."""
+    """Whose settings a machine's node keeps: the person who approved its key, else (one an agent approved,
+    or none yet) its workspace's owner, as an agent works for its workspace's owner after everything else
+    (pane_agents.person_for). The Mac's key was approved by neither a person's handle (10 Oct, a 404)."""
     row = conn.execute("""SELECT m.id FROM machine_keys k JOIN members m ON m.handle = k.approved_by
                           WHERE k.machine = ? AND m.kind = 'human'""", (machine,)).fetchone()
-    return row[0] if row else None
+    if row is not None:
+        return row[0]
+    from . import node_binding
+
+    ws = node_binding.workspace_of_machine(conn, machine)
+    owner = conn.execute("""SELECT o.member_id FROM workspace_members o JOIN members h ON h.id = o.member_id
+                            WHERE o.workspace_id = ? AND o.role = 'owner' AND h.kind = 'human'
+                            ORDER BY o.joined_at LIMIT 1""", (ws,)).fetchone()
+    return owner[0] if owner is not None else None
