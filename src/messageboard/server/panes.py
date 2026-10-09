@@ -478,6 +478,7 @@ class Relay:
         self.taken: dict[int, str] = {}       # pane.open sent to a node before its pane was added
         self.lock = threading.Lock()
         self.loop: asyncio.AbstractEventLoop | None = None
+        self.restored = asyncio.Event()       # what the last core left open is back (run): claims wait for it
 
     def add(self, pid: int, member_id: int, machine: str, request_id: int, key: str, token_id: int | None = None,
             extension: str = "", pane: str = "", person: str = "") -> None:
@@ -733,6 +734,10 @@ class Relay:
         away were dropped); any other gets `close`. The machine's waiting panes it didn't name close."""
         if not isinstance(claims, list):
             return
+        try:                                  # a node back straight after core's start: its panes first
+            await asyncio.wait_for(self.restored.wait(), CLAIM_SECONDS)
+        except asyncio.TimeoutError:
+            pass
         now = time.monotonic()
         for claim in claims[:MAX_CLAIMS]:
             p = self._claimed(node, claim)
@@ -810,6 +815,7 @@ class Relay:
                 log.info("%d pane(s) left open by the last core wait for their nodes", len(rows))
         except Exception:  # noqa: BLE001
             log.exception("restoring panes left open failed")
+        self.restored.set()
         while not changes.closing:
             try:
                 await self.sweep_once()
