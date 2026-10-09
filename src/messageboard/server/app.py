@@ -3012,9 +3012,11 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         """Pending wakes for the Python waker: all but the agents core wakes (waking.py), whose inboxes
         aren't read here at all."""
         if not env("CORE_WAKES"):
-            return board.pending_wakes(conn)
-        woken = waking.core_woken(waking.resident_agents(conn, every=True), streams.kinds_on)
-        return board.pending_wakes(conn, skip=set(woken))
+            got = board.pending_wakes(conn)
+        else:
+            woken = waking.core_woken(waking.resident_agents(conn, every=True), streams.kinds_on)
+            got = board.pending_wakes(conn, skip=set(woken))
+        return {h: [i for i in items if not i.get("skip")] for h, items in got.items()}   # core's markers
 
     @app.get("/api/wake/pending")
     def wake_pending(p: Principal = Depends(agent), conn=Depends(get_db)):

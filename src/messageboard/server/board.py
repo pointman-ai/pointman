@@ -1076,8 +1076,10 @@ def pending_wakes(conn, only: set[str] | None = None, skip: set[str] | None = No
         # away with more than 50 unread was shown the same 50 old posts every time and never woke (loupe,
         # 10 Oct)
         since = max(m["inbox_cursor"] or 0, (after or {}).get(m["handle"]) or 0)
-        out[m["handle"]] = ([i for row, why in inbox(conn, m["id"], since=since, limit=50)
-                             if (i := wake_item(conn, row, why, m["handle"]))] if m["id"] in maybe else [])
+        # a post that doesn't wake it (another agent's reply in its thread, one for someone else) comes as
+        # {id, skip}: its waker moves past it, else a window of 50 of them held back every post after (loupe)
+        out[m["handle"]] = ([wake_item(conn, row, why, m["handle"]) or {"id": row["id"], "author": None, "skip": True}
+                             for row, why in inbox(conn, m["id"], since=since, limit=50)] if m["id"] in maybe else [])
     return out
 
 

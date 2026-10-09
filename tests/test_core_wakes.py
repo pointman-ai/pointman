@@ -168,6 +168,33 @@ def test_an_agent_away_with_a_long_inbox_still_wakes_for_a_new_post(core):
         assert "the real task" in cmd["params"]["prompt"] and "old 5" not in cmd["params"]["prompt"]
 
 
+def test_posts_that_dont_wake_an_agent_never_hold_back_one_that_does(core, tmp_path):
+    """loupe, 10 Oct: its inbox was mostly other agents' replies in its threads, which don't wake it, and
+    with 50 of those in view core never got past them to a mention."""
+    c, mac, james = core["c"], core["mac"], core["james"]
+    other = make_token(core["data"], "helper", "member", "agent")
+    ch = general(c, james)
+    with node(c, mac) as ws:
+        root = c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "warming up"}).json()
+        time.sleep(0.3)                                      # core's first look at scene
+        c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene in on this?", "thread_id": root["id"]})
+        cmd = command(ws)                                    # woken in the thread, so its replies are scene's inbox
+        c.patch(f"/api/requests/{cmd['id']}", headers=mac, json={"status": "done", "message": "started"})
+        from messageboard.server import board, db
+
+        conn = db.connect(core["data"] / "board.db")
+        ids = {h: conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0] for h in ("scene", "helper")}
+        board.post(conn, ch, ids["scene"], "on it", thread_id=root["id"])       # it's in the thread now
+        c.patch(f"/api/runs/{cmd['params']['run_id']}", headers=mac, json={"status": "done"})
+        for n in range(60):                                  # another agent's replies: none of them wakes it
+            board.post(conn, ch, ids["helper"], f"note {n}", thread_id=root["id"])
+        assert board.inbox_count(conn, ids["scene"]) == 60
+        task = c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene the next task"}).json()
+        cmd = command(ws, timeout=15)
+        assert cmd["params"]["thread"] == task["id"], queue(core, cmd)
+        assert "the next task" in cmd["params"]["prompt"] and "note 5" not in cmd["params"]["prompt"]
+
+
 def test_without_a_node_taking_wakes_the_python_waker_keeps_them(core):
     c, mac, james = core["c"], core["mac"], core["james"]
     ch = general(c, james)

@@ -151,7 +151,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
             conn.execute("INSERT INTO core_wakes (handle, last_id) VALUES (?, ?)", (handle, seen))
             row = {"last_id": seen, "starts": None}
         new = [i for i in waiting if i["id"] > row["last_id"] and i["author"] not in daemons]
-        items = [i for i in new if not i.get("thanks")]
+        items = [i for i in new if not i.get("thanks") and not i.get("skip")]
         if new and not items:
             conn.execute("UPDATE core_wakes SET last_id = ? WHERE handle = ?", (max(i["id"] for i in new), handle))
             continue
