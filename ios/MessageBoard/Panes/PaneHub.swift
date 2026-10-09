@@ -1,4 +1,5 @@
 import Foundation
+import os
 #if os(iOS)
 import UIKit
 #endif
@@ -12,6 +13,14 @@ import UIKit
 // core's snapshot, and so does one opened while its node was away, every 15 s until a node takes it
 // (shipwright's review, thread 5179 [5451]). What the person is looking at goes with every open and to
 // every pane. Shared with the Mac.
+//
+// One open pane per view (shipwright, 5179 [6157]: the rota and GitHub panes piled up on core, about 45
+// opens and no closes in three hours). An open already under way is shared by whoever asks for the same
+// view; a view already open is shared by every slot that shows it, and closes on core only when the last
+// slot goes; an open runs to its answer even if the view that asked has gone, and is closed at once if
+// nobody wants it then; and a close goes to core over HTTP as well as the stream, so one made while the
+// stream is down isn't lost. Each open and close is logged (subsystem ai.aurelio.messageboard, category
+// panes).
 
 /// What to open: one of an extension's `[[panes]]` (its manifest id), on what, with what the person is
 /// looking at. `machine` nil lets core pick, the asker's own first.
@@ -55,10 +64,25 @@ final class PaneHub: PaneLink {
     @ObservationIgnored private var linger: Task<Void, Never>?
     @ObservationIgnored private var reconnecting = false
     static var lingerFor: Duration = .seconds(120)
+    /// closes a pane on core (`DELETE …/panes/{id}`), as well as the stream's `close`
+    @ObservationIgnored private let closer: (String) async throws -> Void
+    /// opens under way, by what's asked for: a second ask for the same view waits for the first
+    @ObservationIgnored private var inFlight: [PaneRequest: Task<PaneSession, Error>] = [:]
+    /// each slot's latest ask: an open that answers after its slot was closed, or asked for something
+    /// else, isn't put there
+    @ObservationIgnored private var asks: [UUID: Int] = [:]
+    @ObservationIgnored private var tickets = 0
+    /// a view's pane just after its last slot went, kept a moment for the same view shown again (a panel
+    /// drawn anew, a row recycled) before it's closed on core
+    @ObservationIgnored private var parked: [PaneRequest: (pane: PaneSession, closing: Task<Void, Never>)] = [:]
+    static var parkFor: Duration = .seconds(2)
+    @ObservationIgnored static let log = Logger(subsystem: "ai.aurelio.messageboard", category: "panes")
 
-    init(connect: @escaping () async throws -> TermSocket, open: @escaping (PaneRequest) async throws -> PaneOpened) {
+    init(connect: @escaping () async throws -> TermSocket, open: @escaping (PaneRequest) async throws -> PaneOpened,
+         close: @escaping (String) async throws -> Void = { _ in }) {
         self.connect = connect
         self.opener = open
+        self.closer = close
     }
 
     func session(_ slot: UUID) -> PaneSession? { panes[slot] }
@@ -71,17 +95,75 @@ final class PaneHub: PaneLink {
 
     func markUnavailable(_ ext: String) { unavailable[ext] = Date() }
 
-    /// Opens a pane in a slot (a new one by default), with what the person is looking at. The stream
-    /// connects while core opens it; if it came up after, the pane asks for its content again, so
-    /// nothing the node sent first is missed.
+    /// Opens a pane in a slot (a new one by default), with what the person is looking at. The view already
+    /// open in another slot is shared (and one already in this slot is kept), unless `fresh`: a pane that
+    /// needs opening again. The stream connects while core opens it; if it came up after, the pane asks
+    /// for its content again, so nothing the node sent first is missed.
     @discardableResult
-    func open(_ asked: PaneRequest, in slot: UUID = UUID()) async throws -> UUID {
+    func open(_ asked: PaneRequest, in slot: UUID = UUID(), fresh: Bool = false) async throws -> UUID {
+        tickets += 1
+        let ticket = tickets
+        asks[slot] = ticket
+        linger?.cancel()
+        linger = nil
+        if !fresh, let held = panes.values.first(where: { $0.request == asked && Self.usable($0) }) {
+            if panes[slot] !== held { place(held, in: slot, why: "shared") }
+            return slot
+        }
+        if !fresh, let kept = parked.removeValue(forKey: asked) {
+            kept.closing.cancel()
+            if Self.usable(kept.pane) {
+                place(kept.pane, in: slot, why: "shown again")
+                kept.pane.resend()                                       // frames while it waited went nowhere
+                return slot
+            }
+            retire(kept.pane, why: "unusable when shown again")
+        }
+        // an open of the same view under way is waited for, not asked again; and it runs to its answer
+        // even if the asker goes (a cancelled view's open left a pane on core that nobody knew of)
+        let task: Task<PaneSession, Error>
+        if let going = inFlight[asked] {
+            task = going
+        } else {
+            task = Task { [weak self] in
+                guard let self else { throw CancellationError() }
+                return try await self.openOnCore(asked)
+            }
+            inFlight[asked] = task
+        }
+        let pane: PaneSession
+        do {
+            pane = try await task.value
+        } catch {
+            if inFlight[asked] == task { inFlight[asked] = nil }
+            if panes.isEmpty { stopSoon() }
+            throw error
+        }
+        if inFlight[asked] == task { inFlight[asked] = nil }
+        guard asks[slot] == ticket else {
+            // the slot was closed, or asked for something else, while core answered
+            if !held(pane) { retire(pane, why: "answered after its slot went") }
+            if panes.isEmpty { stopSoon() }
+            return slot
+        }
+        place(pane, in: slot, why: fresh ? "opened again" : "opened")
+        if pane.unopened { retryWaiting() }
+        return slot
+    }
+
+    /// A pane to show still, or to share: not closed, its node not away.
+    private static func usable(_ p: PaneSession) -> Bool {
+        if p.unopened || p.reopens { return false }
+        if case .closed = p.phase { return false }
+        return true
+    }
+
+    /// The open itself: core's answer, the stream, and frames that beat the answer. Not tied to a slot.
+    private func openOnCore(_ asked: PaneRequest) async throws -> PaneSession {
         // the pane keeps the request as it was asked for (what views compare it with); core gets it with
         // what the person is looking at now
         var r = asked
         if r.context == PaneContext() { r.context = looking }
-        linger?.cancel()
-        linger = nil
         let wasUp = socket != nil
         let streaming = Task { try await self.stream() }
         opening += 1
@@ -89,14 +171,8 @@ final class PaneHub: PaneLink {
             opening -= 1
             if opening == 0 { early.removeAll() }
         }
-        let opened: PaneOpened
-        do { opened = try await opener(r) } catch {
-            if panes.isEmpty { stopSoon() }
-            throw error
-        }
+        let opened = try await opener(r)
         let pane = PaneSession(opened, request: asked, link: self)
-        panes[slot]?.close()
-        panes[slot] = pane
         if (try? await streaming.value) == nil, !reconnecting {         // no stream yet: it comes back by itself
             Task { await self.dropped() }
         }
@@ -104,9 +180,39 @@ final class PaneHub: PaneLink {
         early.removeAll { $0["id"] as? String == pane.id }
         mine.forEach(pane.receive)
         if !wasUp, !pane.unopened, mine.isEmpty { pane.resend() }
-        if pane.unopened { retryWaiting() }
-        return slot
+        return pane
     }
+
+    /// Puts a pane in a slot. What was there before goes (closed on core) unless another slot still shows
+    /// it; another slot showing that same old pane gets the new one too.
+    private func place(_ pane: PaneSession, in slot: UUID, why: String) {
+        let old = panes[slot]
+        panes[slot] = pane
+        if let old, old !== pane {
+            for (s, p) in panes where p === old && pane.request == old.request { panes[s] = pane }
+            if !held(old) { retire(old, why: "replaced") }
+        }
+        Self.log.notice("pane \(pane.id, privacy: .public) \(why, privacy: .public): \(Self.name(pane.request), privacy: .public) in slot \(Self.short(slot), privacy: .public)")
+    }
+
+    /// some slot still shows it
+    private func held(_ pane: PaneSession) -> Bool { panes.values.contains { $0 === pane } }
+
+    /// Closes a pane nobody shows any more, on the stream and over HTTP (a frame sent while the stream is
+    /// down, or just before it drops, never reaches core). One core closed already needs neither.
+    private func retire(_ pane: PaneSession, why: String) {
+        let wasOpen: Bool
+        if case .closed = pane.phase { wasOpen = false } else { wasOpen = !pane.unopened }
+        if case .away = pane.phase { pane.close(); return }             // its node went: core closed it already
+        pane.close()
+        guard wasOpen else { return }
+        Self.log.notice("pane \(pane.id, privacy: .public) closed (\(why, privacy: .public)): \(Self.name(pane.request), privacy: .public)")
+        let id = pane.id, closer = closer
+        Task { try? await closer(id) }
+    }
+
+    private static func name(_ r: PaneRequest?) -> String { r.map { "\($0.ext)/\($0.open)" } ?? "?" }
+    private static func short(_ slot: UUID) -> String { String(slot.uuidString.prefix(8)) }
 
     /// Panes waiting to open again (their node away, or closed by core for a reason that passes) are
     /// asked for every 15 s, the first soon, until a node takes them.
@@ -121,17 +227,36 @@ final class PaneHub: PaneLink {
                 let waiting = self.panes.filter { $0.value.unopened || $0.value.reopens }
                 if waiting.isEmpty { break }
                 for (slot, pane) in waiting {
-                    guard let r = pane.request, self.panes[slot] === pane else { continue }
-                    _ = try? await self.open(r, in: slot)
+                    guard let r = pane.request, self.panes[slot] === pane else { continue }   // a shared one, done already
+                    _ = try? await self.open(r, in: slot, fresh: true)
                 }
             }
             self?.retry = nil
         }
     }
 
+    /// A slot's view went: its pane closes on core unless another slot shows it, and an open under way
+    /// for the slot is closed when it answers.
     func close(_ slot: UUID) {
-        panes.removeValue(forKey: slot)?.close()
+        asks[slot] = nil
+        if let pane = panes.removeValue(forKey: slot), !held(pane) { park(pane) }
         if panes.isEmpty { stopSoon() }
+    }
+
+    /// The last slot of a pane went: closed on core in a moment, unless its view is shown again first.
+    private func park(_ pane: PaneSession) {
+        guard let r = pane.request, Self.usable(pane) else { retire(pane, why: "its view went"); return }
+        if let other = parked.removeValue(forKey: r) {
+            other.closing.cancel()
+            retire(other.pane, why: "parked twice")
+        }
+        let wait = Self.parkFor
+        parked[r] = (pane, Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            guard let self, !Task.isCancelled, self.parked[r]?.pane === pane else { return }
+            self.parked[r] = nil
+            self.retire(pane, why: "its view went")
+        })
     }
 
     /// What the person is looking at changed (the thread or item in front): every open pane hears it,
@@ -174,6 +299,11 @@ final class PaneHub: PaneLink {
     }
 
     private func stop() {
+        for (_, kept) in parked {
+            kept.closing.cancel()
+            retire(kept.pane, why: "the stream stopped")
+        }
+        parked.removeAll()
         linger?.cancel()
         linger = nil
         retry?.cancel()
@@ -237,11 +367,11 @@ final class PaneHub: PaneLink {
         }
     }
 
-    /// Every pane opened again from how it was asked for, in the same slot.
+    /// Every pane opened again from how it was asked for, in the same slot (a pane two slots share, once).
     func reopenAll() async {
         for (slot, pane) in panes {
-            guard let r = pane.request else { continue }
-            _ = try? await open(r, in: slot)
+            guard let r = pane.request, panes[slot] === pane else { continue }
+            _ = try? await open(r, in: slot, fresh: true)
         }
     }
 
@@ -277,7 +407,7 @@ extension AppModel {
         let app = "Mac"
         #endif
         let hub = PaneHub(connect: { try await StreamSocket.connect(api, app: app) },
-                          open: { try await api.openPane($0) })
+                          open: { try await api.openPane($0) }, close: { try await api.closePane($0) })
         paneHubFor = (api.token, hub)
         return hub
     }
