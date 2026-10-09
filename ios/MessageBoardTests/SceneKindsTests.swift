@@ -109,11 +109,11 @@ final class SceneKindsTests: XCTestCase {
     func testMovingKeysMoveAndNothingElseDoes() throws {
         for m in moving {
             let still = try layer(m.kind, needs[m.kind] ?? [:])
-            XCTAssertEqual(try frame(still, time: 0), try frame(still, time: 1.3), "\(m.kind) moved without \(m.key)")
+            XCTAssertTrue(try frame(still, time: 0) == frame(still, time: 1.3), "\(m.kind) moved without \(m.key)")
             var values = needs[m.kind] ?? [:]
             values[m.key] = m.value
             let moves = try layer(m.kind, values)
-            XCTAssertNotEqual(try frame(moves, time: 0), try frame(moves, time: 1.3), "\(m.kind).\(m.key) didn't move it")
+            XCTAssertTrue(try frame(moves, time: 0) != frame(moves, time: 1.3), "\(m.kind).\(m.key) didn't move it")
         }
     }
 
@@ -138,7 +138,57 @@ final class SceneKindsTests: XCTestCase {
     /// Rain's glyphs, laid out once and kept, draw as they did laid out each time.
     func testRainKeepsItsGlyphs() throws {
         let rain = try layer("rain", needs["rain"]!)
-        XCTAssertEqual(try frame(rain, time: 0), try frame(rain, time: 0))
+        XCTAssertTrue(try frame(rain, time: 0) == frame(rain, time: 0))
+    }
+
+    /// Each kind reads every bounded number held to themes/schema.toml's own min and max: a layer with a
+    /// value far past either end (or nan) draws just as at that end, and at once.
+    func testEveryKindHoldsNumbersToTheSchema() throws {
+        let schema = try ThemeSchema.bundled.get()
+        for (kind, values) in needs {
+            let base = try layer(kind, values)
+            for (key, spec) in try XCTUnwrap(schema.layers[kind]).keys where spec.type == "number" || spec.type == "int" {
+                let lo = try XCTUnwrap(spec.min, "\(kind).\(key) has no min"), hi = try XCTUnwrap(spec.max, "\(kind).\(key) has no max")
+                func with(_ v: ThemeValue) -> SceneLayer { var l = base; l.values[key] = v; return l }
+                let int = spec.type == "int"
+                let ends: [(ThemeValue, ThemeValue)] = int
+                    ? [(.int(Int.max), .int(Int(hi))), (.int(Int.min), .int(Int(lo)))]
+                    : [(.number(1e300), .number(hi)), (.number(-1e300), .number(lo)), (.number(.nan), .number(lo))]
+                for (far, end) in ends {
+                    XCTAssertTrue(try frame(with(far), time: 1.3) == frame(with(end), time: 1.3), "\(kind).\(key): \(far) isn't held to \(end)")
+                }
+            }
+        }
+    }
+
+    /// What once trapped or hung the draw on the main thread, then crash-looped from the cache (thread
+    /// 5827 [6372]): the file check refuses each, and drawn anyway, each finishes.
+    func testValuesThatHungOrTrappedAreRefusedAndDrawAtOnce() throws {
+        let cases: [(String, [String: String])] = [
+            ("grain", ["seed": "9223372036854775807", "speed": "1e300"]),
+            ("grid", ["x": "1e300"]), ("grid", ["x": "1e9"]),
+            ("pixels", ["top": "-1e30", "bottom": "1e30"]),
+            ("rain", ["size": "0.0"]), ("rain", ["size": "-5.0"]),
+            ("skyline", ["rise": "1e6"]),
+        ]
+        for (kind, bad) in cases {
+            var values = needs[kind] ?? [:]
+            values.merge(bad) { $1 }
+            let keys = values.sorted { $0.key < $1.key }.map { "\($0.key) = \($0.value)" }.joined(separator: "\n")
+            let text = "format = 1\n[theme]\nid = \"bad\"\nname = \"Bad\"\nsummary = \"x\"\nscheme = \"dark\"\n"
+                + "[sky]\nstops = [{ color = \"#000000\", at = 0.0 }]\nsurface = \"#FFFFFF0E\"\nedge = \"#FFFFFF17\"\ntrack = \"#FFFFFF1A\"\n"
+                + "[hues]\naccent = \"#FF2E97\"\nhighlight = \"#00E5FF\"\nseries = [\"#FF2E97\", \"#00E5FF\", \"#FFB000\"]\n"
+                + "[scene]\ncaption = \"x\"\nsky = [\"#000000\", \"#000000\"]\n[[scene.layer]]\nkind = \"\(kind)\"\n\(keys)\n"
+            if case .success = Theme.load(text, id: "bad", builtIn: false) { XCTFail("\(kind) \(bad): the check let it through") }
+
+            var drawn = try layer(kind, needs[kind] ?? [:])
+            for (key, v) in bad {
+                drawn.values[key] = drawn.values[key].map { if case .int = $0 { return .int(Int(v) ?? Int.max) } else { return .number(Double(v)!) } }
+            }
+            let started = Date()
+            _ = try frame(drawn, time: 1.3)
+            XCTAssertLessThan(Date().timeIntervalSince(started), 2, "\(kind) \(bad)")
+        }
     }
 
     /// The built-in themes' scenes say `motion = true` exactly when one of their layers moves.

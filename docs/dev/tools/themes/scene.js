@@ -93,30 +93,56 @@
   let schema = null;
   function useSchema(parsed) { schema = parsed; }
 
-  /** A file's mistakes in its scene's layers, as the apps' check names them: unknown kinds and keys, and
-   *  missing required ones. Needs useSchema first; [] without it. */
+  /** A file's mistakes in its scene, as the apps' check names them: too many layers, unknown kinds and
+   *  keys, missing required ones, and numbers, lists and strings outside the schema's min and max (a
+   *  number has to be finite). Needs useSchema first; [] without it. */
   function check(theme) {
     if (!schema) return [];
     const out = [];
+    const sized = (where, v, spec) => {
+      const lo = spec.min ?? -Infinity, hi = spec.max ?? Infinity;
+      if (spec.type === "int" || spec.type === "number") {
+        if (typeof v !== "number" || !Number.isFinite(v)) out.push(`${where} isn't a plain number`);
+        else if (spec.type === "int" && !Number.isInteger(v)) out.push(`${where} should be a whole number`);
+        else if (v < lo || v > hi) out.push(`${where} is ${v}; it's ${lo} to ${hi}`);
+      } else if (Array.isArray(v) && (spec.type === "colors" || spec.type === "color_or_colors" || spec.type === "layers")) {
+        if (v.length < lo || v.length > hi) out.push(`${where} has ${v.length}; it takes ${lo === -Infinity ? 0 : lo} to ${hi}`);
+      } else if (typeof v === "string" && spec.type === "string" && [...v].length > hi) {
+        out.push(`${where} is ${[...v].length} characters; it can be at most ${hi}`);
+      }
+    };
+    for (const [k, spec] of Object.entries(schema.scene?.keys ?? {})) {
+      if (theme.scene?.[k] !== undefined) sized(`scene.${k}`, theme.scene[k], spec);
+    }
     (theme.scene?.layer ?? []).forEach((layer, n) => {
       const kind = schema.layer?.[layer.kind];
       if (!kind) { out.push(`layer ${n + 1}: no kind "${layer.kind}"`); return; }
-      for (const k of Object.keys(layer)) if (k !== "kind" && !kind.keys[k]) out.push(`layer ${n + 1} (${layer.kind}): no key "${k}"`);
+      for (const k of Object.keys(layer)) {
+        if (k === "kind") continue;
+        if (!kind.keys[k]) out.push(`layer ${n + 1} (${layer.kind}): no key "${k}"`);
+        else sized(`layer ${n + 1} (${layer.kind}) ${k}`, layer[k], kind.keys[k]);
+      }
       for (const [k, spec] of Object.entries(kind.keys)) if (spec.required && layer[k] === undefined) out.push(`layer ${n + 1} (${layer.kind}): "${k}" is required`);
     });
     return out;
   }
 
-  // A layer's keys, with the schema's defaults: what a kind reads.
+  // A layer's keys, with the schema's defaults: what a kind reads. Numbers are held to the schema's min
+  // and max (a nan to its min), as the apps' kinds hold them, so nothing a file slips past the checks can
+  // hang a draw.
   function reader(layer, scheme) {
     const keys = schema?.layer?.[layer.kind]?.keys ?? {};
     const value = (k) => (layer[k] !== undefined ? layer[k] : keys[k]?.default);
     const has = (k) => value(k) !== undefined && value(k) !== "";
     const or = (k, d) => (has(k) ? value(k) : d);
+    const held = (k, n) => {
+      const lo = keys[k]?.min ?? -Infinity, hi = keys[k]?.max ?? Infinity;
+      return Number.isNaN(n) ? (Number.isFinite(lo) ? lo : 0) : Math.min(hi, Math.max(lo, n));
+    };
     return {
       has,
-      num: (k, d) => Number(or(k, d)),
-      int: (k, d) => Math.trunc(or(k, d)),
+      num: (k, d) => held(k, Number(or(k, d))),
+      int: (k, d) => held(k, Math.trunc(Number(or(k, d)))),
       bool: (k, d) => !!or(k, d),
       str: (k, d) => String(or(k, d)),
       color: (k, d) => color(or(k, d), scheme),
@@ -611,7 +637,8 @@
       const tile = grainTile(seed, L.color("color", "#000000"), L.num("opacity", 0.08));
       let ox = 0, oy = 0;
       if (speed !== 0) {
-        const jump = new Seeded(seed + Math.floor(t * speed) * 7919);
+        const frame = Math.floor((t * speed) % 1e9);       // as Swift's, wrapping in 64 bits
+        const jump = new Seeded(BigInt.asUintN(64, BigInt(seed) + BigInt(frame) * 7919n));
         ox = jump.next() * TILE * size; oy = jump.next() * TILE * size;
       }
       const pattern = ctx.createPattern(tile, "repeat");
@@ -630,11 +657,13 @@
   KINDS.pixels = {
     moves: (L) => L.num("speed", 0) !== 0,
     draw(ctx, w, h, L, t) {
-      const c = L.color("color"), spacing = Math.max(2, L.num("spacing", 6));
+      const c = L.color("color");
+      let spacing = Math.max(2, L.num("spacing", 6));
       const from = L.num("from", 0.3), to = L.num("to", 0.3), square = L.str("shape", "dot") === "square";
       const top = h * L.num("top", 0), bottom = h * L.num("bottom", 1), s = t * L.num("speed", 0);
       const angle = L.num("angle", 0) * Math.PI / 180, cos = Math.cos(angle), sin = Math.sin(angle);
       const cx = w / 2, cy = (top + bottom) / 2, reach = Math.hypot(w, bottom - top) / 2;
+      spacing = Math.max(spacing, reach / 250);          // at most 501 × 501 places to look at, however big the scene
       const n = Math.ceil(reach / spacing);
       ctx.globalCompositeOperation = BLEND[L.str("blend", "normal")] || "source-over";
       ctx.fillStyle = css(c);
@@ -658,6 +687,7 @@
   // ---- a scene -------------------------------------------------------------------------------------
 
   function draw(ctx, w, h, theme, t = 0) {
+    if (!schema) throw new Error("PointmanScene.useSchema(themes/schema.toml) first: a draw holds every number to its bounds");
     const scene = theme.scene;
     const scheme = theme.theme?.scheme ?? "dark";
     if (!scene) return;

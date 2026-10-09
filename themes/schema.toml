@@ -67,42 +67,42 @@ keys.palette = { type = "colors", min = 16, max = 16, doc = "The 16 ANSI colours
 [scene]
 doc = "The picture behind Today and the Mac's list panes"
 keys.caption = { type = "string", required = true, max = 40, doc = "Settings › Theme › Background's line" }
-keys.sky = { type = "colors", required = true, min = 2, doc = "Its own gradient, top to bottom" }
+keys.sky = { type = "colors", required = true, min = 2, max = 12, doc = "Its own gradient, top to bottom" }
 keys.motion = { type = "bool", default = false, doc = "True if any layer moves" }
-keys.layer = { type = "layers", default = [], doc = "Back to front; each has a kind and that kind's keys" }
+keys.layer = { type = "layers", default = [], max = 24, doc = "Back to front; each has a kind and that kind's keys" }
 
 # Scene layer kinds: x across from the left, y down from the top, sizes of the scene's width, all 0 to 1.
 
 [layer.sun]
 doc = "A low sun or moon with its glow"
-keys.x = { type = "number", required = true }
-keys.y = { type = "number", required = true }
-keys.size = { type = "number", required = true, doc = "Its radius" }
-keys.disc = { type = "color_or_colors", required = true, doc = "Its face: a colour, or 2+ top to bottom" }
+keys.x = { type = "number", required = true, min = -1, max = 2 }
+keys.y = { type = "number", required = true, min = -1, max = 2 }
+keys.size = { type = "number", required = true, min = 0, max = 1, doc = "Its radius" }
+keys.disc = { type = "color_or_colors", required = true, min = 1, max = 8, doc = "Its face: a colour, or 2+ top to bottom" }
 keys.glow = { type = "color", required = true }
 keys.stripes = { type = "int", default = 0, min = 0, max = 12, doc = "Bands cut out of its lower half, wider toward the bottom (an outrun sun)" }
 
 [layer.stars]
 doc = "Stars in the top 60%"
-keys.count = { type = "int", required = true, min = 0, max = 2000 }
+keys.count = { type = "int", required = true, min = 0, max = 1000 }
 keys.color = { type = "color", default = "#FFFFFF" }
-keys.seed = { type = "int", default = 7 }
+keys.seed = { type = "int", default = 7, min = 0, max = 1000000 }
 keys.twinkle = { type = "bool", default = false, doc = "They twinkle (moves)" }
 
 [layer.ribbon]
 doc = "A band of northern lights"
-keys.y = { type = "number", required = true }
-keys.depth = { type = "number", required = true }
-keys.phase = { type = "number", required = true }
+keys.y = { type = "number", required = true, min = -1, max = 2 }
+keys.depth = { type = "number", required = true, min = 0, max = 2 }
+keys.phase = { type = "number", required = true, min = -100, max = 100 }
 keys.color = { type = "color", required = true }
-keys.drift = { type = "number", default = 0, doc = "How fast it sways, radians a second (moves)" }
+keys.drift = { type = "number", default = 0, min = -10, max = 10, doc = "How fast it sways, radians a second (moves)" }
 
 [layer.ridge]
 doc = "A range of hills"
-keys.base = { type = "number", required = true, doc = "Where it sits" }
-keys.rise = { type = "number", required = true, doc = "How high its peaks go" }
-keys.waves = { type = "number", required = true }
-keys.phase = { type = "number", required = true }
+keys.base = { type = "number", required = true, min = -1, max = 2, doc = "Where it sits" }
+keys.rise = { type = "number", required = true, min = -1, max = 1, doc = "How high its peaks go" }
+keys.waves = { type = "number", required = true, min = 0, max = 100 }
+keys.phase = { type = "number", required = true, min = -100, max = 100 }
 keys.top = { type = "color", required = true }
 keys.bottom = { type = "color", required = true }
 keys.stroke = { type = "color", default = "", doc = "An outline along its top (wireframe hills)" }
@@ -111,101 +111,101 @@ keys.mesh = { type = "int", default = 0, min = 0, max = 12, doc = "With stroke: 
 [layer.rain]
 doc = "Code falling in columns"
 keys.color = { type = "color", required = true }
-keys.size = { type = "number", required = true, doc = "The glyphs' size in points" }
-keys.glyphs = { type = "string", default = "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾜﾝ0123456789Z:.=*+<>" }
-keys.speed = { type = "number", default = 0, doc = "How fast it falls, glyphs a second, each column at its own pace (moves)" }
+keys.size = { type = "number", required = true, min = 6, max = 64, doc = "The glyphs' size in points" }
+keys.glyphs = { type = "string", default = "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾜﾝ0123456789Z:.=*+<>", max = 200 }
+keys.speed = { type = "number", default = 0, min = -60, max = 60, doc = "How fast it falls, glyphs a second, each column at its own pace (moves)" }
 
 [layer.skyline]
 doc = "Buildings along the bottom with lit windows"
-keys.base = { type = "number", required = true, doc = "The street" }
-keys.rise = { type = "number", required = true, doc = "The tallest" }
+keys.base = { type = "number", required = true, min = 0, max = 1.5, doc = "The street" }
+keys.rise = { type = "number", required = true, min = 0, max = 1, doc = "The tallest" }
 keys.color = { type = "color", required = true }
 keys.window = { type = "color", required = true }
-keys.seed = { type = "int", default = 21 }
+keys.seed = { type = "int", default = 21, min = 0, max = 1000000 }
 
 # MB-381's kinds (SceneKindsMore.swift; the gallery's scene.js draws them the same). Line widths and
 # spacings are in points; `speed`, `roll` and the like make a layer move.
 
 [layer.flow]
 doc = "Glowing rings round a centre, coloured by angle (thread 5827's picture)"
-keys.x = { type = "number", required = true, doc = "The centre, across (often off the scene: below 0 or above 1)" }
-keys.y = { type = "number", required = true, doc = "The centre, down" }
+keys.x = { type = "number", required = true, min = -3, max = 4, doc = "The centre, across (often off the scene: below 0 or above 1)" }
+keys.y = { type = "number", required = true, min = -3, max = 4, doc = "The centre, down" }
 keys.rings = { type = "int", required = true, min = 1, max = 80 }
-keys.inner = { type = "number", default = 0.1, doc = "The first ring's radius" }
-keys.gap = { type = "number", default = 0.06, doc = "Between rings" }
-keys.squash = { type = "number", default = 1, doc = "Their height over their width (1: circles)" }
-keys.colors = { type = "colors", required = true, min = 1, doc = "Round the rings, clockwise from angle over sweep, then back to the first" }
-keys.angle = { type = "number", default = -90, doc = "Where the first colour is, in degrees: 0 to the right, -90 straight up" }
+keys.inner = { type = "number", default = 0.1, min = 0, max = 4, doc = "The first ring's radius" }
+keys.gap = { type = "number", default = 0.06, min = 0.005, max = 1, doc = "Between rings" }
+keys.squash = { type = "number", default = 1, min = 0.1, max = 10, doc = "Their height over their width (1: circles)" }
+keys.colors = { type = "colors", required = true, min = 1, max = 32, doc = "Round the rings, clockwise from angle over sweep, then back to the first" }
+keys.angle = { type = "number", default = -90, min = -360, max = 360, doc = "Where the first colour is, in degrees: 0 to the right, -90 straight up" }
 keys.sweep = { type = "number", default = 360, min = 0, max = 360, doc = "The degrees the colours cover" }
-keys.width = { type = "number", default = 2, doc = "A ring's line, in points" }
-keys.glow = { type = "number", default = 10, doc = "The glow's width in points, 0 for none" }
-keys.speed = { type = "number", default = 0, doc = "Rings a second spreading outward (moves)" }
+keys.width = { type = "number", default = 2, min = 0.25, max = 20, doc = "A ring's line, in points" }
+keys.glow = { type = "number", default = 10, min = 0, max = 60, doc = "The glow's width in points, 0 for none" }
+keys.speed = { type = "number", default = 0, min = -5, max = 5, doc = "Rings a second spreading outward (moves)" }
 
 [layer.grid]
 doc = "A floor of lines running to the horizon (synthwave)"
-keys.horizon = { type = "number", required = true, doc = "Where the floor meets the sky" }
+keys.horizon = { type = "number", required = true, min = 0, max = 1, doc = "Where the floor meets the sky" }
 keys.color = { type = "color", required = true, doc = "The lines" }
-keys.x = { type = "number", default = 0.5, doc = "The vanishing point, across" }
-keys.spacing = { type = "number", default = 0.08, doc = "Between the lines running away, along the bottom" }
+keys.x = { type = "number", default = 0.5, min = -1, max = 2, doc = "The vanishing point, across" }
+keys.spacing = { type = "number", default = 0.08, min = 0.01, max = 1, doc = "Between the lines running away, along the bottom" }
 keys.rows = { type = "int", default = 12, min = 1, max = 60, doc = "Lines across, nearer ones further apart" }
-keys.line = { type = "number", default = 1.5, doc = "Their width in points" }
-keys.floor = { type = "color_or_colors", default = "", doc = "The floor under the lines: a colour, or 2+ from the horizon down" }
+keys.line = { type = "number", default = 1.5, min = 0.25, max = 12, doc = "Their width in points" }
+keys.floor = { type = "color_or_colors", default = "", max = 8, doc = "The floor under the lines: a colour, or 2+ from the horizon down" }
 keys.glow = { type = "color", default = "", doc = "A glow along the horizon and round the lines" }
-keys.speed = { type = "number", default = 0, doc = "Rows a second coming toward you (moves)" }
+keys.speed = { type = "number", default = 0, min = -10, max = 10, doc = "Rows a second coming toward you (moves)" }
 
 [layer.scanlines]
 doc = "A CRT's lines, aperture grille and vignette (or ruled paper, with thin lines far apart)"
-keys.spacing = { type = "number", default = 3, doc = "From one line to the next, in points" }
+keys.spacing = { type = "number", default = 3, min = 1.5, max = 200, doc = "From one line to the next, in points" }
 keys.weight = { type = "number", default = 0.5, min = 0, max = 1, doc = "How much of each step is line" }
 keys.color = { type = "color", default = "#000000" }
 keys.opacity = { type = "number", default = 0.25, min = 0, max = 1 }
 keys.rgb = { type = "number", default = 0, min = 0, max = 1, doc = "Red, green and blue stripes, as a CRT's grille, this strong" }
 keys.vignette = { type = "number", default = 0.35, min = 0, max = 1, doc = "How dark the corners go" }
-keys.roll = { type = "number", default = 0, doc = "A bright band rolling down, screens a second (moves)" }
+keys.roll = { type = "number", default = 0, min = -5, max = 5, doc = "A bright band rolling down, screens a second (moves)" }
 
 [layer.waves]
 doc = "Lines rippling across, the lower ones larger; filled, a sea of layers"
 keys.count = { type = "int", required = true, min = 1, max = 60 }
-keys.top = { type = "number", required = true, doc = "The first line" }
-keys.bottom = { type = "number", required = true, doc = "The last" }
-keys.color = { type = "color_or_colors", required = true, doc = "A colour, or 2+ from the first line to the last" }
-keys.amplitude = { type = "number", default = 0.02, doc = "How far they ripple, of the scene's height" }
-keys.length = { type = "number", default = 0.35, doc = "A ripple's length" }
-keys.phase = { type = "number", default = 0 }
-keys.line = { type = "number", default = 1.5, doc = "Their width in points" }
+keys.top = { type = "number", required = true, min = -1, max = 2, doc = "The first line" }
+keys.bottom = { type = "number", required = true, min = -1, max = 2, doc = "The last" }
+keys.color = { type = "color_or_colors", required = true, min = 1, max = 16, doc = "A colour, or 2+ from the first line to the last" }
+keys.amplitude = { type = "number", default = 0.02, min = 0, max = 1, doc = "How far they ripple, of the scene's height" }
+keys.length = { type = "number", default = 0.35, min = 0.01, max = 10, doc = "A ripple's length" }
+keys.phase = { type = "number", default = 0, min = -100, max = 100 }
+keys.line = { type = "number", default = 1.5, min = 0.25, max = 20, doc = "Their width in points" }
 keys.fill = { type = "bool", default = false, doc = "Each filled down to the bottom" }
-keys.speed = { type = "number", default = 0, doc = "How fast they roll, radians a second (moves)" }
+keys.speed = { type = "number", default = 0, min = -20, max = 20, doc = "How fast they roll, radians a second (moves)" }
 
 [layer.blobs]
 doc = "Soft discs of colour drifting up and down; with goo, a lava lamp's wax"
-keys.colors = { type = "colors", required = true, min = 1, doc = "Each blob's, in turn; with goo, the wax's top to bottom" }
+keys.colors = { type = "colors", required = true, min = 1, max = 16, doc = "Each blob's, in turn; with goo, the wax's top to bottom" }
 keys.count = { type = "int", default = 0, min = 0, max = 40, doc = "How many (0: one per colour)" }
-keys.size = { type = "number", default = 0.25, doc = "A blob's radius, give or take" }
+keys.size = { type = "number", default = 0.25, min = 0.01, max = 1, doc = "A blob's radius, give or take" }
 keys.softness = { type = "number", default = 0.6, min = 0, max = 1, doc = "1 fades from the middle, 0 is a hard edge" }
 keys.goo = { type = "bool", default = false, doc = "They merge where they meet, like wax" }
-keys.top = { type = "number", default = 0, doc = "The band they drift in" }
-keys.bottom = { type = "number", default = 1 }
-keys.seed = { type = "int", default = 3 }
+keys.top = { type = "number", default = 0, min = -1, max = 2, doc = "The band they drift in" }
+keys.bottom = { type = "number", default = 1, min = -1, max = 2 }
+keys.seed = { type = "int", default = 3, min = 0, max = 1000000 }
 keys.blend = { type = "enum", default = "normal", values = ["normal", "add", "screen", "multiply"], doc = "How they go over what's below (add: light, for glows)" }
-keys.speed = { type = "number", default = 0, doc = "How fast they drift (moves)" }
+keys.speed = { type = "number", default = 0, min = -5, max = 5, doc = "How fast they drift (moves)" }
 
 [layer.grain]
 doc = "Film grain"
 keys.color = { type = "color", default = "#000000", doc = "The specks: dark on a light scene, light on a dark one" }
 keys.opacity = { type = "number", default = 0.08, min = 0, max = 1, doc = "The strongest speck" }
-keys.size = { type = "number", default = 1, doc = "A speck, in points" }
-keys.seed = { type = "int", default = 5 }
-keys.speed = { type = "number", default = 0, doc = "Jumps a second (moves)" }
+keys.size = { type = "number", default = 1, min = 0.5, max = 16, doc = "A speck, in points" }
+keys.seed = { type = "int", default = 5, min = 0, max = 1000000 }
+keys.speed = { type = "number", default = 0, min = 0, max = 60, doc = "Jumps a second (moves)" }
 
 [layer.pixels]
 doc = "A grid of dots or squares: a screen's pixels, or a halftone"
 keys.color = { type = "color", required = true }
-keys.spacing = { type = "number", default = 6, doc = "From one dot to the next, in points" }
+keys.spacing = { type = "number", default = 6, min = 3, max = 200, doc = "From one dot to the next, in points" }
 keys.from = { type = "number", default = 0.3, min = 0, max = 1.5, doc = "A dot's width, of a step, at the band's top" }
 keys.to = { type = "number", default = 0.3, min = 0, max = 1.5, doc = "And at its bottom" }
 keys.shape = { type = "enum", default = "dot", values = ["dot", "square"] }
-keys.angle = { type = "number", default = 0, doc = "The grid turned, in degrees" }
-keys.top = { type = "number", default = 0, doc = "The band they're in" }
-keys.bottom = { type = "number", default = 1 }
+keys.angle = { type = "number", default = 0, min = -360, max = 360, doc = "The grid turned, in degrees" }
+keys.top = { type = "number", default = 0, min = -1, max = 2, doc = "The band they're in" }
+keys.bottom = { type = "number", default = 1, min = -1, max = 2 }
 keys.blend = { type = "enum", default = "normal", values = ["normal", "add", "screen", "multiply"], doc = "How they go over what's below (multiply: inks overprinting)" }
-keys.speed = { type = "number", default = 0, doc = "A ripple running through them (moves)" }
+keys.speed = { type = "number", default = 0, min = -10, max = 10, doc = "A ripple running through them (moves)" }

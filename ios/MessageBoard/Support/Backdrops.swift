@@ -119,13 +119,13 @@ extension SceneKinds {
     /// out of its lower half, wider toward the bottom (an outrun sun).
     static let sun = SceneKind(name: "sun") { ctx, size, layer, _ in
         let w = size.width, h = size.height
-        let r = w * layer.number("size")
-        let c = CGPoint(x: w * layer.number("x"), y: h * layer.number("y"))
+        let r = w * layer.held("size")
+        let c = CGPoint(x: w * layer.held("x"), y: h * layer.held("y"))
         let glow = layer.color("glow")
         ctx.fill(Path(ellipseIn: CGRect(x: c.x - r * 3, y: c.y - r * 3, width: r * 6, height: r * 6)),
                  with: .radialGradient(Gradient(colors: [glow, glow.opacity(0)]), center: c, startRadius: 0, endRadius: r * 3))
         var face = ctx
-        let stripes = layer.int("stripes")
+        let stripes = layer.heldInt("stripes")
         if stripes > 0 {
             var kept = Path(CGRect(x: c.x - r - 1, y: c.y - r - 1, width: r * 2 + 2, height: r + 1))
             let slot = r / Double(stripes)
@@ -147,8 +147,8 @@ extension SceneKinds {
     static let stars = SceneKind(name: "stars") { ctx, size, layer, time in
         let w = size.width, h = size.height
         let color = layer.color("color"), twinkle = layer.bool("twinkle")
-        var seed = Seeded(state: UInt64(truncatingIfNeeded: layer.int("seed")))
-        for _ in 0..<max(0, layer.int("count")) {
+        var seed = Seeded(state: UInt64(truncatingIfNeeded: layer.heldInt("seed")))
+        for _ in 0..<max(0, layer.heldInt("count")) {
             let ux = seed.next(), uy = seed.next(), ud = seed.next(), ua = seed.next()
             let x = ux * w, y = uy * h * 0.6, d = 0.6 + ud * 1.4
             var a = 0.3 + ua * 0.55
@@ -160,8 +160,8 @@ extension SceneKinds {
     /// A band of northern lights; with `drift`, swaying, that many radians a second.
     static let ribbon = SceneKind(name: "ribbon") { ctx, size, layer, time in
         let w = size.width, h = size.height
-        let y = layer.number("y"), depth = layer.number("depth"), color = layer.color("color")
-        let sway = time * layer.number("drift"), phase = layer.number("phase") + sway
+        let y = layer.held("y"), depth = layer.held("depth"), color = layer.color("color")
+        let sway = time * layer.held("drift"), phase = layer.held("phase") + sway
         ctx.drawLayer { ctx in
             ctx.addFilter(.blur(radius: w * 0.05))
             var band = Path()
@@ -183,7 +183,7 @@ extension SceneKinds {
     /// and lines straight down.
     static let ridge = SceneKind(name: "ridge") { ctx, size, layer, _ in
         let w = size.width, h = size.height
-        let base = layer.number("base"), rise = layer.number("rise"), waves = layer.number("waves"), phase = layer.number("phase")
+        let base = layer.held("base"), rise = layer.held("rise"), waves = layer.held("waves"), phase = layer.held("phase")
         let top = { (t: Double) in
             h * (base - rise * (0.6 * sin(t * waves + phase) + 0.3 * sin(t * waves * 2.3 + phase * 1.7) + 0.1 * sin(t * waves * 5.1)))
         }
@@ -198,7 +198,7 @@ extension SceneKinds {
         ctx.fill(path, with: .linearGradient(Gradient(colors: [layer.color("top"), layer.color("bottom")]),
                                              startPoint: CGPoint(x: 0, y: h * (base - rise)), endPoint: CGPoint(x: 0, y: h)))
         guard let stroke = layer.colorIfAny("stroke") else { return }
-        let mesh = layer.int("mesh")
+        let mesh = layer.heldInt("mesh")
         if mesh > 0 {
             var wire = Path()
             for m in 1...mesh {
@@ -227,9 +227,9 @@ extension SceneKinds {
     /// falling that many glyphs a second, each column at its own pace, and round again from the top.
     static let rain = SceneKind(name: "rain") { ctx, size, layer, time in
         let w = size.width, h = size.height
-        let glyphs = Array(layer.string("glyphs")), color = layer.color("color"), speed = layer.number("speed")
+        let glyphs = Array(layer.string("glyphs")), color = layer.color("color"), speed = layer.held("speed")
         guard !glyphs.isEmpty else { return }
-        let size = layer.number("size"), step = size * 1.25
+        let size = layer.held("size"), step = size * 1.25
         var code = Seeded(state: 1999)
         var x = size * 0.3
         while x < w {
@@ -256,9 +256,9 @@ extension SceneKinds {
     /// Buildings along the bottom, left to right, with lit windows: `base` is the street, `rise` the tallest.
     static let skyline = SceneKind(name: "skyline") { ctx, size, layer, _ in
         let w = size.width, h = size.height
-        let base = layer.number("base"), rise = layer.number("rise"), color = layer.color("color"), window = layer.color("window")
+        let base = layer.held("base"), rise = layer.held("rise"), color = layer.color("color"), window = layer.color("window")
         var x = -w * 0.02
-        var lots = Seeded(state: UInt64(truncatingIfNeeded: layer.int("seed")))
+        var lots = Seeded(state: UInt64(truncatingIfNeeded: layer.heldInt("seed")))
         while x < w {
             let width = w * (0.06 + lots.next() * 0.09)
             let top = h * (base - rise * (0.3 + lots.next() * 0.7))

@@ -17,17 +17,17 @@ extension SceneKinds {
     /// second, the first fading in and the last out.
     static let flow = SceneKind(name: "flow") { ctx, size, layer, time in
         let w = size.width, h = size.height
-        let c = CGPoint(x: w * layer.number("x"), y: h * layer.number("y"))
-        let inner = layer.number("inner"), gap = layer.number("gap"), rings = layer.int("rings"), squash = layer.number("squash")
-        let width = layer.number("width"), glow = layer.number("glow")
-        let colors = layer.colors("colors"), sweep = min(max(layer.number("sweep"), 0), 360) / 360
-        let p = fract(time * layer.number("speed"))
+        let c = CGPoint(x: w * layer.held("x"), y: h * layer.held("y"))
+        let inner = layer.held("inner"), gap = layer.held("gap"), rings = layer.heldInt("rings"), squash = layer.held("squash")
+        let width = layer.held("width"), glow = layer.held("glow")
+        let colors = layer.colors("colors"), sweep = layer.held("sweep") / 360
+        let p = fract(time * layer.held("speed"))
         guard rings > 0, let first = colors.first else { return }
         var stops = colors.enumerated().map { k, color in
             Gradient.Stop(color: color, location: colors.count > 1 ? sweep * Double(k) / Double(colors.count - 1) : 0)
         }
         stops.append(.init(color: first, location: 1))
-        let shading = GraphicsContext.Shading.conicGradient(Gradient(stops: stops), center: c, angle: .degrees(layer.number("angle")))
+        let shading = GraphicsContext.Shading.conicGradient(Gradient(stops: stops), center: c, angle: .degrees(layer.held("angle")))
         func path(_ from: Int, _ to: Int) -> Path {
             var path = Path()
             for i in from..<to {
@@ -65,9 +65,9 @@ extension SceneKinds {
     /// it comes toward you, `speed` rows a second.
     static let grid = SceneKind(name: "grid") { ctx, size, layer, time in
         let w = size.width, h = size.height
-        let hy = h * layer.number("horizon"), vx = w * layer.number("x"), deep = h - hy
-        let spacing = max(1, w * layer.number("spacing")), rows = layer.int("rows"), line = layer.number("line")
-        let p = fract(time * layer.number("speed"))
+        let hy = h * layer.held("horizon"), vx = w * layer.held("x"), deep = h - hy
+        let spacing = max(1, w * layer.held("spacing")), rows = layer.heldInt("rows"), line = layer.held("line")
+        let p = fract(time * layer.held("speed"))
         let floor = CGRect(x: 0, y: hy, width: w, height: deep)
         let colors = layer.colors("floor")
         if colors.count == 1 {
@@ -114,15 +114,15 @@ extension SceneKinds {
     /// rolling down, `roll` screens a second.
     static let scanlines = SceneKind(name: "scanlines") { ctx, size, layer, time in
         let w = size.width, h = size.height
-        let spacing = max(1, layer.number("spacing")), weight = layer.number("weight")
+        let spacing = layer.held("spacing"), weight = layer.held("weight")
         var lines = Path()
         var y = 0.0
         while y < h {
             lines.addRect(CGRect(x: 0, y: y, width: w, height: spacing * weight))
             y += spacing
         }
-        ctx.fill(lines, with: .color(layer.color("color").opacity(layer.number("opacity"))))
-        let rgb = layer.number("rgb")
+        ctx.fill(lines, with: .color(layer.color("color").opacity(layer.held("opacity"))))
+        let rgb = layer.held("rgb")
         if rgb > 0 {
             var grille = ctx
             grille.blendMode = .multiply
@@ -137,14 +137,14 @@ extension SceneKinds {
                 grille.fill(stripes, with: .color(tint.opacity(rgb * 0.5)))
             }
         }
-        let roll = layer.number("roll")
+        let roll = layer.held("roll")
         if roll != 0 {
             let y = fract(time * roll) * h * 1.3 - h * 0.15
             let band = CGRect(x: 0, y: y - h * 0.15, width: w, height: h * 0.3)
             ctx.fill(Path(band), with: .linearGradient(Gradient(colors: [.white.opacity(0), .white.opacity(0.05), .white.opacity(0)]),
                                                        startPoint: CGPoint(x: 0, y: band.minY), endPoint: CGPoint(x: 0, y: band.maxY)))
         }
-        let vignette = layer.number("vignette")
+        let vignette = layer.held("vignette")
         if vignette > 0 {
             let reach = hypot(w, h) / 2
             ctx.fill(Path(CGRect(origin: .zero, size: size)),
@@ -158,9 +158,9 @@ extension SceneKinds {
     /// they roll, `speed` radians a second.
     static let waves = SceneKind(name: "waves") { ctx, size, layer, time in
         let w = size.width, h = size.height
-        let n = layer.int("count"), top = layer.number("top"), bottom = layer.number("bottom"), colors = rgba(layer, "color")
-        let amp = h * layer.number("amplitude"), length = max(1, w * layer.number("length")), phase = layer.number("phase")
-        let fill = layer.bool("fill"), line = layer.number("line"), s = time * layer.number("speed")
+        let n = layer.heldInt("count"), top = layer.held("top"), bottom = layer.held("bottom"), colors = rgba(layer, "color")
+        let amp = h * layer.held("amplitude"), length = max(1, w * layer.held("length")), phase = layer.held("phase")
+        let fill = layer.bool("fill"), line = layer.held("line"), s = time * layer.held("speed")
         guard !colors.isEmpty else { return }
         for i in 0..<max(0, n) {
             let u = n > 1 ? Double(i) / Double(n - 1) : 0
@@ -188,11 +188,11 @@ extension SceneKinds {
     /// `colors` top to bottom.
     static let blobs = SceneKind(name: "blobs") { ctx, size, layer, time in
         let w = size.width, h = size.height
-        let colors = layer.colors("colors"), count = layer.int("count") > 0 ? layer.int("count") : colors.count
-        let radius = layer.number("size"), soft = min(max(layer.number("softness"), 0), 1)
-        let top = layer.number("top"), bottom = layer.number("bottom"), s = time * layer.number("speed")
+        let colors = layer.colors("colors"), count = layer.heldInt("count") > 0 ? layer.heldInt("count") : colors.count
+        let radius = layer.held("size"), soft = layer.held("softness")
+        let top = layer.held("top"), bottom = layer.held("bottom"), s = time * layer.held("speed")
         guard !colors.isEmpty else { return }
-        var seed = Seeded(state: UInt64(truncatingIfNeeded: layer.int("seed")))
+        var seed = Seeded(state: UInt64(truncatingIfNeeded: layer.heldInt("seed")))
         func each(_ draw: (CGPoint, Double, Color) -> Void) {
             for i in 0..<count {
                 let bx = seed.next(), by = seed.next(), bs = seed.next(), ph = seed.next()
@@ -232,12 +232,13 @@ extension SceneKinds {
     /// Film grain: a tile of noise in `color`, made once and laid over the scene, each speck `size`
     /// points. Moving, it jumps `speed` times a second.
     static let grain = SceneKind(name: "grain") { ctx, size, layer, time in
-        let seed = layer.int("seed"), cell = max(0.5, layer.number("size")), speed = layer.number("speed")
+        let seed = layer.heldInt("seed"), cell = layer.held("size"), speed = layer.held("speed")
         guard case .color(let color) = layer.values["color"],
-              let tile = GrainTile.of(.init(seed: seed, color: color, opacity: layer.number("opacity"))) else { return }
+              let tile = GrainTile.of(.init(seed: seed, color: color, opacity: layer.held("opacity"))) else { return }
         var origin = CGPoint.zero
         if speed != 0 {
-            var jump = Seeded(state: UInt64(truncatingIfNeeded: seed + Int((time * speed).rounded(.down)) * 7919))
+            let frame = Int((time * speed).truncatingRemainder(dividingBy: 1e9).rounded(.down))
+            var jump = Seeded(state: UInt64(truncatingIfNeeded: seed &+ frame &* 7919))
             origin = CGPoint(x: jump.next() * Double(GrainTile.side) * cell, y: jump.next() * Double(GrainTile.side) * cell)
         }
         ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .tiledImage(tile, origin: origin, scale: cell))
@@ -248,11 +249,13 @@ extension SceneKinds {
     /// as `blend` says (two inks overprinting: multiply). Moving, a ripple runs through them.
     static let pixels = SceneKind(name: "pixels") { ctx, size, layer, time in
         let w = size.width, h = size.height
-        let spacing = max(2, layer.number("spacing")), from = layer.number("from"), to = layer.number("to")
-        let square = layer.string("shape") == "square", s = time * layer.number("speed")
-        let top = h * layer.number("top"), bottom = h * layer.number("bottom")
-        let angle = layer.number("angle") * .pi / 180, cosA = cos(angle), sinA = sin(angle)
-        let cx = w / 2, cy = (top + bottom) / 2, n = Int((hypot(w, bottom - top) / 2 / spacing).rounded(.up))
+        var spacing = layer.held("spacing"), from = layer.held("from"), to = layer.held("to")
+        let square = layer.string("shape") == "square", s = time * layer.held("speed")
+        let top = h * layer.held("top"), bottom = h * layer.held("bottom")
+        let angle = layer.held("angle") * .pi / 180, cosA = cos(angle), sinA = sin(angle)
+        let reach = hypot(w, bottom - top) / 2
+        spacing = max(spacing, reach / 250)              // at most 501 × 501 places to look at, however big the scene
+        let cx = w / 2, cy = (top + bottom) / 2, n = Int((reach / spacing).rounded(.up))
         var dots = Path()
         for j in -n...n {
             for i in -n...n {
@@ -310,6 +313,33 @@ extension SceneKinds {
             c = colors[i] + (colors[i + 1] - colors[i]) * (x - Double(i))
         }
         return Color(.sRGB, red: c.x, green: c.y, blue: c.z, opacity: c.w)
+    }
+}
+
+extension SceneLayer {
+    /// A number held to its key's min and max in themes/schema.toml (a nan to the min). The file checks
+    /// refuse a number outside them, and a kind reads each one held again, from the same schema, so
+    /// nothing that slips past (1e300, nan) can trap or hang a draw.
+    func held(_ key: String) -> Double {
+        let n = number(key)
+        let (lo, hi) = bounds(key)
+        return n.isNaN ? (lo.isFinite ? lo : 0) : min(max(n, lo), hi)
+    }
+
+    /// A whole number held the same way.
+    func heldInt(_ key: String) -> Int {
+        let (lo, hi) = bounds(key)
+        let n: Double = switch values[key] {
+        case .int(let i): Double(i)
+        case .number(let d) where !d.isNaN: d
+        default: 0
+        }
+        return Int(min(max(n, max(lo, -1e15)), min(hi, 1e15)))
+    }
+
+    private func bounds(_ key: String) -> (Double, Double) {
+        let spec = (try? ThemeSchema.bundled.get())?.layers[kind]?.keys[key]
+        return (spec?.min ?? -.infinity, spec?.max ?? .infinity)
     }
 }
 

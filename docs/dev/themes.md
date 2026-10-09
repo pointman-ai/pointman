@@ -120,6 +120,11 @@ And these are new (SceneKindsMore.swift). Line widths and spacings are in points
 | `grain` | Film grain | `color` (`#000000`: dark on light, light on dark), `opacity` (0.08: the strongest speck), `size` (1), `seed` (5); `speed` (0, moves: jumps a second) |
 | `pixels` | A grid of dots or squares: a screen's pixels, or a halftone | `color`; `spacing` (6), `from` and `to` (0.3: a dot's width, of a step, at the band's top and bottom), `shape` (`dot` or `square`), `angle` (0: the grid turned), `top` (0), `bottom` (1), `blend` (as `blobs`'); `speed` (0, moves: a ripple) |
 
+Every number a layer takes has a `min` and `max` in schema.toml (its `[layer.<kind>]` line), its lists
+and strings have a longest, and a scene takes at most 24 layers. A file outside them is refused, naming the
+key and line. The draws hold every number to the same bounds again (Swift's `held`, scene.js's reader,
+both reading schema.toml), so nothing that slips past a check can hang or trap a scene.
+
 The theme gallery (docs/dev/tools/themes/) draws every theme's scene in a browser with the same numbers:
 `scene.js` is a port of both files, kind by kind, and `toml.js` reads the files. A change to a kind's
 drawing goes in both. `python docs/dev/tools/themes/build.py` writes the gallery as one page with
