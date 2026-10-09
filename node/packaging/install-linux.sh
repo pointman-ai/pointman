@@ -51,6 +51,12 @@ while [ $# -gt 0 ]; do
         *) break ;;
     esac
 done
+if [ "$PRINT" = no ] && ! systemctl --user show-environment >/dev/null 2>&1; then
+    # (10 Oct, nixos: a shell without XDG_RUNTIME_DIR moved the Python node's unit aside and then failed)
+    echo "can't reach your systemd user manager: run this in a login shell, or first" >&2
+    echo "  export XDG_RUNTIME_DIR=/run/user/\$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u)/bus" >&2
+    exit 1
+fi
 if [ "$ALONE" = yes ] && [ -z "${POINTMAN_SWITCHING:-}" ] && grep -qE '(pointman-node|mb-agent)\.service' /proc/self/cgroup 2>/dev/null; then
     # run by an agent the Python node started: stopping that node would stop this script half way and leave
     # the machine with no node, so it goes on in a unit of its own
@@ -118,7 +124,7 @@ for a in (tomllib.loads(p.read_text()).get("agents", []) if p.exists() else []):
         print(d)
 PY
     else
-        echo "no python3 to read wake.toml: add folders with \`$BIN allow --folder <path>\`" >&2
+        echo "no python3 to read wake.toml: add each agent's folder with \`$BIN allow --folder <path>\` (or run this with python3 on PATH)" >&2
     fi
 fi
 if [ "$TERMINALS" = yes ]; then
@@ -129,10 +135,12 @@ if [ "$ALONE" = yes ]; then
     # the Python node goes first, so the two never both report or run one extension (MB-283)
     for old in pointman-node mb-agent; do
         f="$HOME/.config/systemd/user/$old.service"
-        [ -f "$f" ] || continue
-        systemctl --user disable --now "$old" 2>/dev/null || true
-        mv -f "$f" "$f.off"
-        echo "stopped the Python node ($old); its unit is $f.off"
+        # by name, so one whose file was moved aside by an earlier run is stopped too
+        if systemctl --user is-active --quiet "$old" 2>/dev/null || systemctl --user is-enabled --quiet "$old" 2>/dev/null; then
+            systemctl --user disable --now "$old"
+            echo "stopped the Python node ($old)"
+        fi
+        if [ -f "$f" ]; then mv -f "$f" "$f.off" && echo "its unit is $f.off"; fi
     done
     # its hourly updater (uv tool upgrade + restart-if-idle) would bring the Python node back
     if systemctl --user is-enabled mb-update.timer >/dev/null 2>&1; then
