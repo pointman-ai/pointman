@@ -23,6 +23,7 @@ before it, not every ask above it). Done takes an item off (they dealt with it s
 
 from __future__ import annotations
 
+import functools
 import re
 
 from . import board, db
@@ -196,10 +197,17 @@ def on_reply(conn, reply_id: int) -> list[int]:
     return done
 
 
+_QUESTION = re.compile(r"\?(\s|$|[\"'”)*_])")
+
+
+def _plain(body: str | None) -> str:
+    """The post's words: its code and links left out."""
+    return _URL.sub(" ", _CODE.sub(" ", body or ""))
+
+
 def is_question(body: str) -> bool:
     """A question mark that ends a sentence, outside code and links."""
-    text = _URL.sub(" ", _CODE.sub(" ", body or ""))
-    return re.search(r"\?(\s|$|[\"'”)*_])", text) is not None
+    return _QUESTION.search(_plain(body)) is not None
 
 
 # a request for the person, though not a question (James, thread 649 [2356]: "Run it yourself in a
@@ -216,11 +224,15 @@ _ASKS = re.compile(r"\b(?:could|can|would|will) you\b|\bplease\b|\byourself\b"
                    re.IGNORECASE | re.MULTILINE)
 
 
-def asks(body: str) -> str | None:
-    """"question" or "request" when a post asks something of whoever it @mentions; else None."""
-    if is_question(body):
+@functools.lru_cache(maxsize=4096)
+def asks(body: str | None) -> str | None:
+    """"question" or "request" when a post asks something of whoever it @mentions; else None. Kept by the
+    post's text: Needs you asks it of the same couple of hundred posts on every call, and the patterns took
+    47 ms of its 59 (optimisation sprint, thread 6216)."""
+    text = _plain(body)
+    if _QUESTION.search(text):
         return "question"
-    return "request" if _ASKS.search(_URL.sub(" ", _CODE.sub(" ", body or ""))) else None
+    return "request" if _ASKS.search(text) else None
 
 
 def answered(conn, member_id: int, asks: list) -> set[int]:
