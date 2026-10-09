@@ -21,6 +21,52 @@ struct PaneBoard: Hashable {
         let category: String
     }
 
+    /// Someone in the tool (its `groups.people`): an item's `owner` is a `handle`.
+    struct Person: Hashable, Identifiable {
+        let handle: String
+        let name: String
+        /// an https URL
+        let avatar: URL?
+        var id: String { handle }
+
+        var initials: String {
+            let words = name.split(separator: " ").prefix(2)
+            return words.compactMap(\.first).map(String.init).joined().uppercased()
+        }
+    }
+
+    /// One of the tool's labels, with its colour (`#rrggbb`).
+    struct Label: Hashable, Identifiable {
+        let name: String
+        let color: String?
+        var id: String { name }
+    }
+
+    struct Sprint: Hashable, Identifiable {
+        let id: String
+        let name: String
+    }
+
+    /// A comment on a card (an `open`'s patch).
+    struct Comment: Hashable {
+        let author: String?
+        let body: String
+        let at: String?
+    }
+
+    /// What the board says about a card beyond core's item fields, with what an `open` adds.
+    struct Detail: Hashable {
+        var labels: [String] = []
+        var estimate: Double?
+        var createdAt: String?
+        var updatedAt: String?
+        /// markdown; nil until the card's been opened
+        var body: String?
+        var comments: [Comment]?
+        var children: [String] = []
+        var url: URL?
+    }
+
     var project: Project
     /// in the tool's order
     var states: [State]
@@ -28,11 +74,52 @@ struct PaneBoard: Hashable {
     var items: [BoardV1.Item]
     /// sprints and milestones, as the node sent them
     var groups: JSONValue?
+    var people: [Person] = []
+    var labels: [Label] = []
+    var sprints: [Sprint] = []
+    /// each item's own extras, by id
+    var details: [String: Detail] = [:]
+    /// each item as the node sent it, by id: what an edit is checked against
+    var raw: [String: [String: JSONValue]] = [:]
+
+    func person(_ handle: String?) -> Person? {
+        guard let handle else { return nil }
+        return people.first { $0.handle == handle }
+    }
 
     init?(_ json: JSONValue) {
         guard let o = Self.object(json) else { return nil }
         let p = Self.object(o["project"]) ?? [:]
         project = Project(key: p["key"]?.string, title: p["title"]?.string, leadingTool: p["leading_tool"]?.string)
+        let g = Self.object(o["groups"]) ?? [:]
+        people = Self.array(g["people"]).compactMap { v in
+            guard let x = Self.object(v), let handle = x["handle"]?.string else { return nil }
+            return Person(handle: handle, name: x["name"]?.string ?? handle,
+                          avatar: x["avatar"]?.string.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? $0 : nil })
+        }
+        labels = Self.array(g["labels"]).compactMap { v in
+            guard let x = Self.object(v), let name = x["name"]?.string else { return nil }
+            return Label(name: name, color: x["color"]?.string)
+        }
+        sprints = Self.array(g["sprints"]).compactMap { v in
+            guard let x = Self.object(v), let id = x["id"]?.string ?? x["id"]?.int.map(String.init) else { return nil }
+            return Sprint(id: id, name: x["name"]?.string ?? id)
+        }
+        var details: [String: Detail] = [:]
+        for v in Self.array(o["items"]) {
+            guard let i = Self.object(v), let id = i["id"]?.string else { continue }
+            raw[id] = i
+            details[id] = Detail(labels: Self.array(i["labels"]).compactMap(\.string), estimate: i["estimate"]?.double,
+                                 createdAt: i["created_at"]?.string, updatedAt: i["updated_at"]?.string,
+                                 body: i["body"]?.string,
+                                 comments: i["comments"].map { c in Self.array(c).compactMap { v in
+                                     guard let x = Self.object(v), let body = x["body"]?.string else { return nil }
+                                     return Comment(author: x["author"]?.string, body: body, at: x["at"]?.string)
+                                 } },
+                                 children: Self.array(i["children"]).compactMap(\.string),
+                                 url: i["url"]?.string.flatMap(URL.init(string:)))
+        }
+        self.details = details
         let states: [State] = Self.array(o["states"]).compactMap { s in
             guard let name = Self.object(s)?["name"]?.string, let category = Self.object(s)?["category"]?.string else { return nil }
             return State(name: name, category: category)
@@ -133,13 +220,17 @@ final class PaneBoardSource: BoardSource {
         }
     }
 
-    func cards(in column: ProjectColumn) -> [BoardV1.Item] { lanes[column] ?? [] }
+    func cards(in column: ProjectColumn) -> [BoardV1.Item] {
+        settle()
+        return addingCards(in: column) + (lanes[column] ?? [])
+    }
 
     func targets(for item: BoardV1.Item) -> [BoardTarget] {
         (board?.states ?? []).filter { $0.name != item.state }.map { BoardTarget(title: $0.name, to: $0.name) }
     }
 
     func state(of item: BoardV1.Item) -> String? {
+        if item.id.hasPrefix("adding:") { return "Adding…" }
         let column = ProjectColumn(rawValue: item.category)?.title ?? ""
         return item.state.caseInsensitiveCompare(column) == .orderedSame ? nil : item.state
     }
@@ -189,8 +280,123 @@ final class PaneBoardSource: BoardSource {
         show(id, Early(state: state.name, category: state.category, before: nil, was: node, move: moves + 1))
     }
 
+    /// the card shown in full (its detail comes as a patch on it); nil: none
+    var opened: String?
+
     func open(_ id: String) {
+        opened = id
         pane.send(.open(item: id))
+    }
+
+    func person(_ handle: String) -> PaneBoard.Person? { board?.person(handle) }
+
+    var canCreate: Bool { takesInput }
+
+    // MARK: edits, comments and new cards (patchbay, 5179 [6065]): each goes to the tool, shows here at
+    // once, and settles as the tool answers (or goes, with its reason)
+
+    /// a field sent and not yet answered, by card and field
+    @ObservationIgnored private var sent: [String: [String: (value: JSONValue, at: Int)]] = [:]
+    /// comments sent and not yet back, by card
+    @ObservationIgnored private var saying: [String: [(body: String, at: Int)]] = [:]
+    /// cards asked for and not yet on the board
+    @ObservationIgnored private var adding: [(title: String, category: String, known: Set<String>, at: Int)] = []
+    @ObservationIgnored private var asked = 0
+
+    /// A card's field as it shows: what was just sent, else the node's.
+    func field(_ id: String, _ name: String) -> JSONValue? {
+        _ = version
+        settle()
+        if let s = sent[id]?[name] { return s.value }
+        return board?.raw[id]?[name]
+    }
+
+    /// Changes one of a card's fields in the tool (`edit`).
+    func edit(_ id: String, _ name: String, _ value: JSONValue) {
+        guard takesInput, board?.raw[id] != nil, field(id, name) != value else { return }
+        asked += 1
+        sent[id, default: [:]][name] = (value, asked)
+        pane.send(.edit(item: id, fields: [name: value]))
+        changed(asked)
+    }
+
+    /// comments sent from here that the node hasn't shown yet
+    func saying(on id: String) -> [String] {
+        _ = version
+        settle()
+        return saying[id]?.map(\.body) ?? []
+    }
+
+    func comment(_ id: String, _ body: String) {
+        let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard takesInput, !text.isEmpty else { return }
+        asked += 1
+        saying[id, default: []].append((text, asked))
+        pane.send(.comment(item: id, body: text))
+        changed(asked)
+    }
+
+    /// A new card in a column: the first of the tool's states that maps onto it.
+    func create(_ title: String, in column: ProjectColumn) {
+        let text = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard takesInput, !text.isEmpty, let board else { return }
+        let state = board.states.first { $0.category == column.rawValue }?.name
+        asked += 1
+        adding.append((text, column.rawValue, Set(board.items.map(\.id)), asked))
+        var fields: [String: JSONValue] = ["title": .string(text)]
+        if let state { fields["state"] = .string(state) }
+        pane.send(.create(fields: fields))
+        changed(asked)
+    }
+
+    /// cards on their way, as placeholders in their column
+    private func addingCards(in column: ProjectColumn) -> [BoardV1.Item] {
+        adding.filter { $0.category == column.rawValue }.map { a in
+            BoardV1.Item(category: a.category, createdAt: "", id: "adding:\(a.at)", kind: "task", level: "task", rank: "",
+                         ready: true, revision: 0, state: "Adding…", title: a.title, updatedAt: "")
+        }
+    }
+
+    private func changed(_ at: Int) {
+        version += 1
+        let patience = patience
+        Task { [weak self] in
+            try? await Task.sleep(for: patience * 2)
+            self?.giveUp(at)
+        }
+    }
+
+    /// The tool never answered: what was sent then shows as the node has it.
+    private func giveUp(_ at: Int) {
+        var any = false
+        for (id, fields) in sent {
+            for (name, s) in fields where s.at <= at { sent[id]?[name] = nil; any = true }
+        }
+        for (id, list) in saying where list.contains(where: { $0.at <= at }) { saying[id] = list.filter { $0.at > at }; any = true }
+        if adding.contains(where: { $0.at <= at }) { adding.removeAll { $0.at <= at }; any = true }
+        if any { withAnimation(Self.motion) { version += 1 } }
+    }
+
+    /// What the node said since: a field it now has as sent is settled; a comment it shows is in; a new
+    /// card it has is on the board. A refusal takes everything sent back (it can't say which).
+    private var settledAt = Seen(revision: -1, live: false)
+    private func settle() {
+        let now = Seen(revision: pane.revision, live: pane.phase.takesInput)
+        guard now != settledAt else { return }
+        defer { settledAt = now }
+        if !now.live || pane.refusal != nil {
+            sent = [:]; saying = [:]; adding = []
+            return
+        }
+        guard let board else { return }
+        for (id, fields) in sent {
+            for (name, s) in fields where board.raw[id]?[name] == s.value { sent[id]?[name] = nil }
+        }
+        for (id, list) in saying {
+            let shown = Set((board.details[id]?.comments ?? []).map(\.body))
+            saying[id] = list.filter { !shown.contains($0.body) }
+        }
+        adding.removeAll { a in board.items.contains { !a.known.contains($0.id) && $0.title == a.title } }
     }
 
     // MARK: early moves
@@ -304,6 +510,11 @@ private struct PaneKanban: View {
     @State private var page: ProjectColumn? = .todo
     /// the node's reason for the last move it refused, keyed so a second one shows anew
     @State private var refused: (text: String, revision: Int)?
+    /// New card: in this column
+    @State private var newIn: ProjectColumn?
+
+    /// the card open in full, as `.sheet(item:)` wants it
+    private struct Opened: Identifiable { let id: String }
 
     init(pane: PaneSession) {
         _source = State(initialValue: PaneBoardSource(pane))
@@ -331,10 +542,27 @@ private struct PaneKanban: View {
     var body: some View {
         Group {
             if source.board != nil {
-                KanbanView(source: source, wide: wide, page: $page)
-                    .padding(.top, Space.s)                         // in a pane, with no bar above it
-                    .saturation(away == nil ? 1 : 0)
-                    .opacity(away == nil ? 1 : 0.55)
+                #if os(macOS)
+                HStack(spacing: 0) {
+                    kanban
+                    if let id = source.opened {                     // the card beside the board, as a project's is
+                        Rectangle().fill(.separator).frame(width: 1)
+                        PaneCardView(source: source, id: id) { withAnimation(.snappy(duration: 0.2)) { source.opened = nil } }
+                            .id(id)
+                            .frame(minWidth: 340, idealWidth: 420, maxWidth: 520)
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
+                }
+                .animation(.snappy(duration: 0.2), value: source.opened)
+                #else
+                kanban
+                    .sheet(item: Binding(get: { source.opened.map(Opened.init) }, set: { source.opened = $0?.id })) { o in
+                        NavigationStack {
+                            PaneCardView(source: source, id: o.id) { source.opened = nil }
+                                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { source.opened = nil } } }
+                        }
+                    }
+                #endif
             } else {
                 LoadingView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -367,6 +595,16 @@ private struct PaneKanban: View {
             if let now { refused = (now, pane.revision) }
         }
         .task { await openAtWork() }
+        .sheet(item: $newIn) { column in
+            PaneNewCard(source: source, column: column) { newIn = nil }
+        }
+    }
+
+    private var kanban: some View {
+        KanbanView(source: source, wide: wide, page: $page, onNew: { newIn = $0 })
+            .padding(.top, Space.s)                         // in a pane, with no bar above it
+            .saturation(away == nil ? 1 : 0)
+            .opacity(away == nil ? 1 : 0.55)
     }
 
     /// On the iPhone, open where the work is. The pager only follows a change of `page` once it's

@@ -310,9 +310,17 @@ struct BoardTarget: Hashable, Identifiable {
     func drop(_ id: String, on column: ProjectColumn, before other: String?) -> Bool
     func move(_ id: String, to target: BoardTarget)
     func open(_ id: String)
+    /// someone in the tool the board lives in, by an item's owner handle (a board pane's `groups.people`);
+    /// nil: one of the board's own members
+    func person(_ handle: String) -> PaneBoard.Person?
+    /// New card in a column (a board pane, while its node is there)
+    var canCreate: Bool { get }
 }
 
 extension BoardSource {
+    func person(_ handle: String) -> PaneBoard.Person? { nil }
+    var canCreate: Bool { false }
+
     /// where the work is: In progress, else In review, else Todo (the iPhone opens on it)
     var atWork: ProjectColumn {
         [ProjectColumn.active, .review, .todo].first { !cards(in: $0).isEmpty } ?? .todo
@@ -366,10 +374,71 @@ struct KanbanView<Source: BoardSource>: View {
     @Binding var page: ProjectColumn?
     /// pull to refresh (nil: it's live, there's nothing to pull)
     var refresh: (() async -> Void)?
+    /// New card in a column (`source.canCreate`): its "+", and N on the keyboard's column
+    var onNew: ((ProjectColumn) -> Void)? = nil
     @Namespace private var glide
+    /// the keyboard's card (James, 5179 [5994]: everything by keyboard): arrows move it, Return opens it
+    @State private var selected: String?
+    @FocusState private var keys: Bool
 
     var body: some View {
-        if wide { sideBySide } else { paged }
+        ScrollViewReader { proxy in
+            Group { if wide { sideBySide } else { paged } }
+                .focusable()
+                .focusEffectDisabled()
+                .focused($keys)
+                .onKeyPress(.upArrow) { step(0, -1) }
+                .onKeyPress(.downArrow) { step(0, 1) }
+                .onKeyPress(.leftArrow) { step(-1, 0) }
+                .onKeyPress(.rightArrow) { step(1, 0) }
+                .onKeyPress(.return) {
+                    guard let id = selected, !id.hasPrefix("adding:") else { return .ignored }
+                    source.open(id)
+                    return .handled
+                }
+                .onKeyPress(characters: ["n"], phases: .down) { press in
+                    guard press.modifiers.isEmpty, let onNew, source.canCreate else { return .ignored }
+                    onNew(position(of: selected).map { source.columns[$0.column] } ?? source.columns.first ?? .todo)
+                    return .handled
+                }
+                .onChange(of: selected) { _, id in
+                    if let id { withAnimation(.snappy(duration: 0.15)) { proxy.scrollTo(id) } }
+                }
+        }
+    }
+
+    /// Where a card is: its column's place and its own in that column.
+    private func position(of id: String?) -> (column: Int, row: Int)? {
+        guard let id else { return nil }
+        for (c, column) in source.columns.enumerated() {
+            if let r = source.cards(in: column).firstIndex(where: { $0.id == id }) { return (c, r) }
+        }
+        return nil
+    }
+
+    /// The arrows: up and down a column, across to the next column with cards, about the same row.
+    private func step(_ dx: Int, _ dy: Int) -> KeyPress.Result {
+        let columns = source.columns
+        guard let at = position(of: selected) else {
+            selected = columns.lazy.compactMap { source.cards(in: $0).first?.id }.first
+            return .handled
+        }
+        if dy != 0 {
+            let cards = source.cards(in: columns[at.column])
+            selected = cards[min(max(at.row + dy, 0), cards.count - 1)].id
+        } else {
+            var c = at.column + dx
+            while columns.indices.contains(c) {
+                let cards = source.cards(in: columns[c])
+                if !cards.isEmpty {
+                    selected = cards[min(at.row, cards.count - 1)].id
+                    if !wide { page = columns[c] }
+                    break
+                }
+                c += dx
+            }
+        }
+        return .handled
     }
 
     /// The iPhone: the strip of column names on top, one column at a time below.
@@ -423,18 +492,31 @@ struct KanbanView<Source: BoardSource>: View {
                 Text(column.title).font(.subheadline.weight(.semibold))
                 Text("\(cards.count)").font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
                 Spacer()
+                if let onNew, source.canCreate {
+                    Button { onNew(column) } label: { Image(systemName: "plus") }
+                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                        .help("New card in \(column.title) (N)")
+                        .accessibilityLabel("New card in \(column.title)")
+                        .accessibilityIdentifier("board-new-\(column.rawValue)")
+                }
             }
             .padding(.horizontal, Space.xs)
             .padding(.top, Space.s)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             ForEach(cards, id: \.id) { item in
-                Button { source.open(item.id) } label: { ProjectCard(item: item, state: source.state(of: item)) }
+                Button {
+                    selected = item.id
+                    if !item.id.hasPrefix("adding:") { source.open(item.id) }
+                } label: {
+                    ProjectCard(item: item, state: source.state(of: item), person: { source.person($0) }, selected: keys && selected == item.id)
+                }
                     .buttonStyle(.plain)
+                    .id(item.id)
                     .modifier(CardGlide(id: item.id, space: glide, on: source.motion != nil))
                     // the drag preview is drawn outside this view's environment, so it's handed the model
                     .modifier(CardDrag(id: item.id, on: source.takesInput) {
-                        ProjectCard(item: item, state: source.state(of: item)).frame(width: 240).environment(model)
+                        ProjectCard(item: item, state: source.state(of: item), person: { source.person($0) }).frame(width: 240).environment(model)
                     })
                     .dropDestination(for: String.self) { ids, _ in drop(ids, on: column, before: item.id) }
                     .contextMenu { moveMenu(item) }
@@ -654,6 +736,10 @@ struct ProjectCard: View {
     let item: BoardV1.Item
     /// the tool's own state, when it isn't the column's (BoardSource.state(of:))
     var state: String? = nil
+    /// a tool's people (BoardSource.person): its owner's name and picture, not one of the board's members
+    var person: (String) -> PaneBoard.Person? = { _ in nil }
+    /// the keyboard's card (KanbanView's ↑/↓/←/→)
+    var selected = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -674,7 +760,8 @@ struct ProjectCard: View {
         .padding(.horizontal, Space.m).padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(LookSurface(), in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(LookEdge()))
+        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+            .strokeBorder(selected ? AnyShapeStyle(Tone.working) : AnyShapeStyle(LookEdge()), lineWidth: selected ? 2 : 1))
         .contentShape(RoundedRectangle(cornerRadius: Radius.card))
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens it")
@@ -683,10 +770,43 @@ struct ProjectCard: View {
     private var people: some View {
         HStack(spacing: -5) {
             ForEach(Array(([item.owner].compactMap { $0 } + (item.reviewers ?? []).filter { $0 != item.owner }).prefix(2)), id: \.self) { handle in
-                Avatar(member: model.members.first { $0.handle == handle }, size: 20)
-                    .overlay { if item.working?.contains(handle) == true { Circle().stroke(Tone.working, lineWidth: 2).padding(-2) } }
+                Group {
+                    if let p = person(handle) {
+                        PersonAvatar(person: p, size: 20)
+                    } else {
+                        Avatar(member: model.members.first { $0.handle == handle }, size: 20)
+                    }
+                }
+                .overlay { if item.working?.contains(handle) == true { Circle().stroke(Tone.working, lineWidth: 2).padding(-2) } }
             }
         }
+    }
+}
+
+/// Someone in a tool (a board pane's `groups.people`): their picture, else their initials.
+struct PersonAvatar: View {
+    let person: PaneBoard.Person
+    var size: CGFloat = 20
+
+    var body: some View {
+        Circle()
+            .fill(tint.gradient)
+            .frame(width: size, height: size)
+            .overlay {
+                Text(person.initials).font(.system(size: size * 0.38, weight: .semibold)).foregroundStyle(.white)
+                if let url = person.avatar {
+                    AsyncImage(url: url) { image in image.resizable().scaledToFill() } placeholder: { Color.clear }
+                        .frame(width: size, height: size)
+                        .clipShape(Circle())
+                }
+            }
+            .help(person.name)
+            .accessibilityLabel(person.name)
+    }
+
+    private var tint: Color {
+        let hue = Double(person.handle.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF } % 360) / 360
+        return Color(hue: hue, saturation: 0.5, brightness: 0.7)
     }
 }
 

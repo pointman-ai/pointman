@@ -34,12 +34,15 @@ enum PaneInput: Hashable {
     case rank(item: String, before: String? = nil, after: String? = nil)
     case open(item: String)
     case edit(item: String, fields: [String: JSONValue])
+    /// a new card (its `title`, `state` and anything `edit` takes), and a comment on one (patchbay, 5179 [6065])
+    case create(fields: [String: JSONValue])
+    case comment(item: String, body: String)
 
     /// the block that sent it (nil for a board's gestures, which name an item)
     var block: String? {
         switch self {
         case .tap(let b, _), .submit(let b, _), .select(let b, _), .scrollEnd(let b): return b
-        case .move, .rank, .open, .edit: return nil
+        case .move, .rank, .open, .edit, .create, .comment: return nil
         }
     }
 
@@ -58,6 +61,8 @@ enum PaneInput: Hashable {
             return .object(e)
         case .open(let i): return .object(["kind": .string("open"), "item": .string(i)])
         case .edit(let i, let f): return .object(["kind": .string("edit"), "item": .string(i), "fields": .object(f)])
+        case .create(let f): return .object(["kind": .string("create"), "fields": .object(f)])
+        case .comment(let i, let b): return .object(["kind": .string("comment"), "item": .string(i), "body": .string(b)])
         }
     }
 }
