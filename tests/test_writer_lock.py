@@ -20,12 +20,24 @@ def hold_it(path, seconds, ready):
         conn.close()
 
 
-def test_long_waits_and_holds_are_logged_with_their_code(env, monkeypatch, caplog):  # noqa: F811
+class Lines(logging.Handler):
+    """What messageboard.pg logs, kept (the suite runs with pytest's logging plugin off, so no caplog)."""
+    def __init__(self):
+        super().__init__(logging.WARNING)
+        self.lines: list[str] = []
+
+    def emit(self, record):
+        self.lines.append(record.getMessage())
+
+
+def test_long_waits_and_holds_are_logged_with_their_code(env, monkeypatch):  # noqa: F811
     monkeypatch.setattr(pg, "SLOW_LOCK", 0.1)
     path = env["data"] / "board.db"
     ready = threading.Event()
     holder = threading.Thread(target=hold_it, args=(path, 0.3, ready))
-    with caplog.at_level(logging.WARNING, logger="messageboard.pg"):
+    got, logger = Lines(), logging.getLogger("messageboard.pg")
+    logger.addHandler(got)
+    try:
         holder.start()
         ready.wait(5)
         conn = db.connect(path)
@@ -35,6 +47,7 @@ def test_long_waits_and_holds_are_logged_with_their_code(env, monkeypatch, caplo
         finally:
             conn.close()
         holder.join(5)
-    lines = [r.getMessage() for r in caplog.records if r.name == "messageboard.pg"]
-    assert any("held it" in m and "test_writer_lock.py:hold_it" in m for m in lines), lines
-    assert any("waited" in m and "test_writer_lock.py:test_long_waits" in m for m in lines), lines
+    finally:
+        logger.removeHandler(got)
+    assert any("held it" in m and "test_writer_lock.py:hold_it" in m for m in got.lines), got.lines
+    assert any("waited" in m and "test_writer_lock.py:test_long_waits" in m for m in got.lines), got.lines
