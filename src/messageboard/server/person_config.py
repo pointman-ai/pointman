@@ -1,36 +1,35 @@
 """A person's app settings (James, thread 4841 [5610], [5626]; MB-365): one hierarchy of dotted keys, the same
 on every device of theirs. Core keeps them, checks each against KEYS (its type, the values it takes, its
 default and what it does) and tells their apps (`config.updated`) and the nodes of the machines they
-approved, which keep ~/.config/pointman/app.toml in step (pm-cli's MB-366).
-
-`app.panes.agents` is the panes switch (pane_agents.py, `/v1/me/panes`): read and written there, so the two
-never disagree."""
+approved, which keep ~/.config/pointman/app.toml in step (pm-cli's MB-366). Every setting is here and only
+here: the panes switch is `app.panes.agents` and `app.panes.blocked` (James, [5634]: no old routes)."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from . import audit, db, pane_agents
+from . import audit, db
 
 
 @dataclass(frozen=True)
 class Key:
     key: str
-    type: str                   # "enum" | "bool"
+    type: str                   # "enum" | "bool" | "handles"
     default: object
     doc: str
     values: tuple = ()          # an enum's
 
 
 KEYS: tuple[Key, ...] = (
-    Key("app.panes.terminal.on_exit", "enum", "retry",
+    Key("app.panes.terminal.on_exit", "enum", "close",
         "What a terminal pane does when its session ends: `retry` goes back to Open a terminal, `close` "
         "closes the pane.", ("close", "retry")),
     Key("app.panes.agents", "bool", True,
         "Whether agents may open, move and close your panes (docs/dev/panes.md, \"Agents drive panes\")."),
+    Key("app.panes.blocked", "handles", [],
+        "Agents that may not arrange your panes even while app.panes.agents is on, by handle."),
 )
 BY_KEY = {k.key: k for k in KEYS}
-OWN_ROW = ("app.panes.agents",)     # kept in pane_settings, not here
 
 
 class Refused(Exception):
@@ -50,6 +49,10 @@ def check(key: str, value):
         raise Refused(400, f"{key} is true or false, not {value!r}")
     if k.type == "enum" and value not in k.values:
         raise Refused(400, f"{key} is one of {', '.join(k.values)}, not {value!r}")
+    if k.type == "handles":
+        if not isinstance(value, list) or not all(isinstance(h, str) for h in value) or len(value) > 200:
+            raise Refused(400, f"{key} is a list of handles, like [\"scene\"]")
+        return sorted({h.strip().lstrip("@").lower() for h in value if h.strip()})
     return value
 
 
@@ -62,16 +65,14 @@ def get(conn, member_id: int) -> dict:
     """{version, values (every key, defaults filled in), set (the keys they set), updated_at, updated_by}."""
     row = conn.execute("SELECT * FROM person_config WHERE member_id = ?", (member_id,)).fetchone()
     own = (db.loads(row["config"], {}) or {}) if row else {}
-    own = {k: v for k, v in own.items() if k in BY_KEY and k not in OWN_ROW}
+    own = {k: v for k, v in own.items() if k in BY_KEY}
     values = {k.key: k.default for k in KEYS} | own
-    switch = conn.execute("SELECT agents FROM pane_settings WHERE member_id = ?", (member_id,)).fetchone()
-    values["app.panes.agents"] = pane_agents.settings(conn, member_id)["agents"]
     by = None
     if row and row["updated_by"]:
         m = conn.execute("SELECT handle FROM members WHERE id = ?", (row["updated_by"],)).fetchone()
         by = m["handle"] if m else None
     return {"version": row["version"] if row else 0, "values": values,
-            "set": sorted([*own, *(["app.panes.agents"] if switch is not None else [])]),
+            "set": sorted(own),
             "updated_at": row["updated_at"] if row else None, "updated_by": by}
 
 
@@ -89,16 +90,10 @@ def save(conn, member_id: int, version: int, changes: dict, by: int) -> dict:
             raise Refused(409, f"your settings are at version {row['version'] if row else 0} now: read them again")
         own = (db.loads(row["config"], {}) or {}) if row else {}
         for k, v in checked.items():
-            if k in OWN_ROW:
-                continue
             if v is None:
                 own.pop(k, None)
             else:
                 own[k] = v
-        if "app.panes.agents" in checked:
-            s = pane_agents.settings(conn, member_id)
-            agents = True if checked["app.panes.agents"] is None else checked["app.panes.agents"]
-            pane_agents.save_settings(conn, member_id, agents, s["blocked"])
         if row is None:
             conn.execute("""INSERT INTO person_config (member_id, version, config, updated_at, updated_by)
                             VALUES (?, 1, ?, ?, ?)""", (member_id, db.dumps(own), t, by))

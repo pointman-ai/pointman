@@ -3,7 +3,7 @@ moves and closes panes in the layout of the person it's working for, by default,
 
 Whom it works for: the person whose post woke the run it's in; for a session nobody woke, the person
 who spawned it (through the agents that spawned it, if one did). A person can turn it off for
-themselves, or for one agent (pane_settings). The tools change the person's layout in core
+themselves, or for one agent (app.panes.agents, app.panes.blocked). The tools change the person's layout in core
 (panes.save_layout), which sends `layout.updated` to their apps; a pane an agent put there says so
 (`opened_by`), and the app offers an Undo. An agent sees kinds, titles and places, never what's in a
 pane, and a shell it asks for is a request the person approves (`ask: true`): a shell needs their
@@ -72,24 +72,13 @@ def person_for(conn, agent_id: int) -> int | None:
     return owner[0] if owner is not None else None
 
 
-def settings(conn, person: int) -> dict:
-    row = conn.execute("SELECT agents, blocked FROM pane_settings WHERE member_id = ?", (person,)).fetchone()
-    return {"agents": True if row is None else bool(row["agents"]),
-            "blocked": [] if row is None else (db.loads(row["blocked"], []) or [])}
-
-
 def allowed(conn, person: int, agent_handle: str) -> bool:
-    """Whether the person lets this agent arrange their panes: yes, unless they turned it off."""
-    s = settings(conn, person)
-    return s["agents"] and agent_handle not in s["blocked"]
+    """Whether the person lets this agent arrange their panes (their settings app.panes.agents and
+    app.panes.blocked): yes, unless they turned it off."""
+    from . import person_config
 
-
-def save_settings(conn, person: int, agents: bool, blocked: list[str]) -> dict:
-    blocked = sorted({h.lstrip("@").lower() for h in blocked if h.strip()})[:200]
-    conn.execute("""INSERT INTO pane_settings (member_id, agents, blocked, updated_at) VALUES (?, ?, ?, ?)
-                    ON CONFLICT (member_id) DO UPDATE SET agents = excluded.agents, blocked = excluded.blocked,
-                    updated_at = excluded.updated_at""", (person, 1 if agents else 0, db.dumps(blocked), db.now()))
-    return {"agents": agents, "blocked": blocked}
+    values = person_config.get(conn, person)["values"]
+    return values["app.panes.agents"] and agent_handle not in values["app.panes.blocked"]
 
 
 # ---------------------------------------------------------------- a tab's tree (paths like "1.0")

@@ -6,7 +6,7 @@ One hierarchy of dotted keys, in a file per scope under `~/.config/pointman/`:
 
 ```
 node.toml      each machine's: node.extensions.<id>.…, node.terminal.default, the allowlist (MB-368)
-app.toml       yours: app.panes.terminal.on_exit, app.panes.agents, … (kept in core, MB-365)
+app.toml       yours: app.panes.terminal.on_exit, app.panes.agents, app.panes.blocked, … (kept in core, MB-365)
 ```
 
 Like Ghostty's, every key is documented with its default (`pointman config show --defaults`), set one with
@@ -20,7 +20,7 @@ settings change, and sends an edit of it to core (pm-cli's MB-366).
 
 | Route | Who | What |
 |---|---|---|
-| `GET /v1/config/schema` | anyone signed in | every key: `type` (enum, bool), `values` (an enum's), `default`, `doc` |
+| `GET /v1/config/schema` | anyone signed in | every key: `type` (enum, bool, handles), `values` (an enum's), `default`, `doc` |
 | `GET /v1/me/config` | you | `{version, values (every key, defaults filled in), set (keys you set), updated_at, updated_by}` |
 | `PUT /v1/me/config` | you | `{version, values}`: only the keys given change, `null` puts one back to its default. 409 with `current` when another device saved since; 400 for an unknown key or a bad value |
 | `GET`/`PUT /v1/node/config` | a node | the same, as the person who approved the node's machine key (404 until someone has) |
@@ -33,7 +33,11 @@ approved, which then read them.
 
 | Key | Takes | Default | What it does |
 |---|---|---|---|
-| `app.panes.terminal.on_exit` | `close`, `retry` | `retry` | When a terminal pane's session ends: back to Open a terminal (no "Open Shell on …" line), or close the pane |
-| `app.panes.agents` | true, false | true | Whether agents may open, move and close your panes. The panes switch: `/v1/me/panes` is the same setting |
+| `app.panes.terminal.on_exit` | `close`, `retry` | `close` | When a terminal pane's session ends: close the pane, or go back to Open a terminal (no "Open Shell on …" line) |
+| `app.panes.agents` | true, false | true | Whether agents may open, move and close your panes |
+| `app.panes.blocked` | a list of handles | `[]` | Agents that may not, even while `app.panes.agents` is on |
+
+There are no other routes for these: the panes switch that was `/v1/me/panes` is these two settings, and its
+rows moved here once (James, [5634]: a full switch, no old routes).
 
 A new key is a line in `person_config.KEYS` (server/person_config.py), with its doc.

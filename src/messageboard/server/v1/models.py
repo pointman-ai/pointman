@@ -1493,11 +1493,6 @@ class PaneOut(BaseModel):
     snapshot: PaneSnapshot | None = None
 
 
-class PaneSettings(BaseModel):
-    """Whether agents may arrange your panes (open, move, close them), for the agents you work with. On
-    unless you turn it off; `blocked`: agents that may not, by handle."""
-    agents: bool = True
-    blocked: list[str] = Field(default_factory=list, max_length=200)
 
 
 class LayoutIn(BaseModel):
