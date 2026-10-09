@@ -844,6 +844,13 @@ async fn a_wake_for_an_agent_whose_run_is_going_goes_into_it_or_waits_for_its_en
         .await
         .unwrap_or_else(|| panic!("run 7 isn't working:\n{}", node.log_text()));
     tokio::time::sleep(Duration::from_millis(500)).await; // its turn's over; it lingers
+
+    // a prompt now is refused, and run 7 isn't failed for it: it ends as it does (thread 6216 [6324])
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 80, "kind": "agent.prompt",
+                              "params": {"handle": "scene", "run_id": 7, "text": "Also this."}})))
+        .unwrap();
+    let report = core.call(10.0, |f| f["path"] == "/v1/node/requests/80").await.expect("the prompt's report");
+    assert_eq!(report["body"]["status"], "failed", "{report}");
     ctl.send(Ctl::Send(json!({"t": "command", "id": 82, "kind": "agent.wake",
                               "params": wake_of(8, &folder, "You are @scene. Second.")})))
         .unwrap();
@@ -852,6 +859,8 @@ async fn a_wake_for_an_agent_whose_run_is_going_goes_into_it_or_waits_for_its_en
     assert!(report["body"]["result"]["into_run"].is_null(), "a run of its own: {report}");
     let eight = core.seen(0, 15.0, |f| f["path"] == "/v1/node/runs/8" && body_of(f)["status"].is_string()).await;
     assert_eq!(eight.expect("run 8's end")["body"]["status"], "done");
+    let seven = core.seen(0, 5.0, |f| f["path"] == "/v1/node/runs/7" && body_of(f)["status"].is_string()).await;
+    assert_eq!(seven.expect("run 7's end")["body"]["status"], "done", "its own end, not the prompt's refusal");
     let input = std::fs::read_to_string(dir.path("bin/input")).unwrap();
     assert!(input.contains("Second."), "{input}");
 }

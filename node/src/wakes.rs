@@ -1238,7 +1238,14 @@ impl Waker {
             Ok((message, result)) => Outcome { status: "done", message, result: Some(result) },
             Err(why) => {
                 warn!("{} refused or failed: {why}", cmd.kind);
-                if let Some(run) = run_id.filter(|_| cmd.kind != "agent.stop") {
+                // a prompt's run that's still going here ends as it does and says so itself: a prompt it
+                // couldn't take (its turn over) doesn't fail it (thread 6216 [6324]: run 1964 was failed
+                // so while it ran on)
+                let going = |run: i64| {
+                    cmd.kind == "agent.prompt"
+                        && Self::handle_of(&cmd.params).is_ok_and(|h| self.runs.has(&h) == Some(run))
+                };
+                if let Some(run) = run_id.filter(|r| cmd.kind != "agent.stop" && !going(*r)) {
                     self.finish_run(run, "failed", Some(why.clone()));
                 }
                 Outcome { status: "failed", message: why, result: None }

@@ -19,9 +19,15 @@ const REFRESH: Duration = Duration::from_secs(300);
 /// doesn't wait on those checks (each of @search's and @loupe's wakes that did took 3–16 s, thread 6216);
 /// one older is made first, so a connector added since is denied too.
 const STALE_OK: Duration = Duration::from_secs(1800);
+/// While runs granted connectors came in the last KEEP_FOR, a list is made behind every KEEP_EVERY, so one
+/// after a quiet spell (@search's often come over 30 min apart) still finds it young enough.
+const KEEP_EVERY: Duration = Duration::from_secs(1200);
+const KEEP_FOR: Duration = Duration::from_secs(86400);
 
 static CACHE: Mutex<Option<(Instant, Vec<String>)>> = Mutex::new(None);
 static LISTING: AtomicBool = AtomicBool::new(false);
+static ASKED: Mutex<Option<Instant>> = Mutex::new(None);
+static KEEPING: AtomicBool = AtomicBool::new(false);
 
 pub fn is_connector(name: &str) -> bool {
     name.strip_prefix(PREFIX).is_some_and(|rest| {
@@ -46,7 +52,36 @@ pub fn read_list(text: &str) -> Vec<String> {
 
 /// The account's connectors as Claude Code lists them here, kept a while; None if it can't say.
 pub fn listed(claude: &Path) -> Option<Vec<String>> {
+    *ASKED.lock().unwrap() = Some(Instant::now());
+    if !KEEPING.swap(true, Ordering::SeqCst) {
+        let claude = claude.to_path_buf();
+        std::thread::spawn(move || keep_fresh(&claude, KEEP_EVERY, KEEP_FOR));
+    }
     listed_within(claude, REFRESH, STALE_OK)
+}
+
+/// Makes a list behind every `every` while one was asked for in the last `keep_for`; then stops, and the
+/// next ask starts it again.
+fn keep_fresh(claude: &Path, every: Duration, keep_for: Duration) {
+    loop {
+        std::thread::sleep(every);
+        if !ASKED.lock().unwrap().is_some_and(|t| t.elapsed() < keep_for) {
+            KEEPING.store(false, Ordering::SeqCst);
+            return;
+        }
+        list_behind(claude);
+    }
+}
+
+/// A list made on a thread of its own, unless one is being made.
+fn list_behind(claude: &Path) {
+    if !LISTING.swap(true, Ordering::SeqCst) {
+        let claude = claude.to_path_buf();
+        std::thread::spawn(move || {
+            list(&claude);
+            LISTING.store(false, Ordering::SeqCst);
+        });
+    }
 }
 
 fn listed_within(claude: &Path, refresh: Duration, stale_ok: Duration) -> Option<Vec<String>> {
@@ -56,13 +91,7 @@ fn listed_within(claude: &Path, refresh: Duration, stale_ok: Duration) -> Option
             return Some(names);
         }
         if at.elapsed() < stale_ok {
-            if !LISTING.swap(true, Ordering::SeqCst) {
-                let claude = claude.to_path_buf();
-                std::thread::spawn(move || {
-                    list(&claude);
-                    LISTING.store(false, Ordering::SeqCst);
-                });
-            }
+            list_behind(claude);
             return Some(names);
         }
     }
@@ -157,39 +186,95 @@ mod tests {
         assert!(settings(&own, &s(&["claude.ai Google Drive"]), None, &machine, &[]).get("deniedMcpServers").is_none());
     }
 
-    #[test]
-    fn a_kept_list_is_used_while_a_fresh_one_is_made_and_one_too_old_is_made_first() {
+    /// The cache is the process's own: one of these tests at a time.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    /// A stand-in `claude` in a folder of its own, saying `name` is the account's one connector (after
+    /// 0.3 s, as the real one's checks take a while) and counting its calls.
+    fn standin(tag: &str, name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("pointman-connectors-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pointman-connectors-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let claude = dir.join("claude");
-        let says = |name: &str| {
-            let script = format!(
-                "#!/bin/sh\necho x >> \"$(dirname \"$0\")/calls\"\nsleep 0.3\necho 'claude.ai {name}: https://c - ✓ Connected'\n"
-            );
-            std::fs::write(&claude, script).unwrap();
-            std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
-        };
-        let calls = || std::fs::read_to_string(dir.join("calls")).map_or(0, |t| t.lines().count());
-        let (refresh, stale_ok) = (Duration::from_millis(500), Duration::from_secs(3));
-        let got = |want: &str| Some(vec![format!("claude.ai {want}")]);
+        says(&claude, name);
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (dir, claude)
+    }
 
-        says("Gmail");
+    fn says(claude: &Path, name: &str) {
+        let script = format!(
+            "#!/bin/sh\necho x >> \"$(dirname \"$0\")/calls\"\nsleep 0.3\necho 'claude.ai {name}: https://c - ✓ Connected'\n"
+        );
+        std::fs::write(claude, script).unwrap();
+    }
+
+    fn calls(dir: &Path) -> usize {
+        std::fs::read_to_string(dir.join("calls")).map_or(0, |t| t.lines().count())
+    }
+
+    fn kept() -> Option<Vec<String>> {
+        CACHE.lock().unwrap().as_ref().map(|c| c.1.clone())
+    }
+
+    fn got(name: &str) -> Option<Vec<String>> {
+        Some(vec![format!("claude.ai {name}")])
+    }
+
+    #[test]
+    fn a_kept_list_is_used_while_a_fresh_one_is_made_and_one_too_old_is_made_first() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        *CACHE.lock().unwrap() = None;
+        let (dir, claude) = standin("kept", "Gmail");
+        let (refresh, stale_ok) = (Duration::from_millis(500), Duration::from_secs(3));
+
         assert_eq!(listed_within(&claude, refresh, stale_ok), got("Gmail"));
-        assert_eq!((listed_within(&claude, refresh, stale_ok), calls()), (got("Gmail"), 1), "kept, not listed again");
+        assert_eq!(
+            (listed_within(&claude, refresh, stale_ok), calls(&dir)),
+            (got("Gmail"), 1),
+            "kept, not listed again"
+        );
         // past refresh: the kept one at once, and the fresh one for the next
         std::thread::sleep(refresh);
-        says("Drive");
+        says(&claude, "Drive");
         assert_eq!(listed_within(&claude, refresh, stale_ok), got("Gmail"));
         let until = Instant::now() + Duration::from_secs(10);
-        while CACHE.lock().unwrap().as_ref().map(|c| c.1.clone()) != got("Drive") && Instant::now() < until {
+        while kept() != got("Drive") && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(listed_within(&claude, refresh, stale_ok), got("Drive"));
         // past stale_ok: listed before it's used
         std::thread::sleep(stale_ok);
-        says("Slack");
+        says(&claude, "Slack");
         assert_eq!(listed_within(&claude, refresh, stale_ok), got("Slack"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_list_is_made_behind_while_connector_runs_come_and_no_longer_once_they_stop() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        *CACHE.lock().unwrap() = None;
+        let (dir, claude) = standin("keep", "Notion");
+        *ASKED.lock().unwrap() = Some(Instant::now());
+        KEEPING.store(true, Ordering::SeqCst);
+        let c = claude.clone();
+        let keeper =
+            std::thread::spawn(move || keep_fresh(&c, Duration::from_millis(300), Duration::from_millis(1500)));
+        // made with no wake asking
+        let until = Instant::now() + Duration::from_secs(10);
+        while kept() != got("Notion") && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(kept(), got("Notion"));
+        // nothing asked for 1.5 s: it stops, and says so for the next ask to start it again
+        keeper.join().unwrap();
+        assert!(!KEEPING.load(Ordering::SeqCst));
+        let until = Instant::now() + Duration::from_secs(10);
+        while LISTING.load(Ordering::SeqCst) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50)); // one it started may still be going
+        }
+        let made = calls(&dir);
+        std::thread::sleep(Duration::from_millis(700));
+        assert_eq!(calls(&dir), made, "none once it stopped");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
