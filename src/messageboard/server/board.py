@@ -536,7 +536,7 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
 
 RENAME_EVERY = 86400       # a member's name can change once a day (and ideally never)
 HANDLE_MAX = 32            # the longest handle
-NAME_MAX = 64              # and display name (rename; /v1's MeChanges takes the same)
+NAME_MAX = 64              # and display name (rename checks both)
 
 
 def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[str, str]:
@@ -546,9 +546,11 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
     new = handle.strip().lstrip("@").lower()
     if not re.fullmatch(rf"[a-z0-9][a-z0-9_-]{{0,{HANDLE_MAX - 1}}}", new):
         raise BoardError(f"a name is 1-{HANDLE_MAX} lowercase letters, digits, - or _, starting with a letter or digit")
+    if len(display := (name or "").strip()) > NAME_MAX:
+        raise BoardError(f"a display name is up to {NAME_MAX} characters (this is {len(display)})")
     m = member(conn, member_id)
     old = m["handle"]
-    display = (name or "").strip()[:NAME_MAX] or (new if m["name"] in (old, None, "") else m["name"])
+    display = display or (new if m["name"] in (old, None, "") else m["name"])
     if new != old:
         woken_on = None
         if m["wake"] and not m["session_id"]:

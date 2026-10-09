@@ -3435,23 +3435,20 @@
     "type": "object"
    },
    "MeChanges": {
-    "description": "Only what's sent changes. The limits are board's (rename, set_description).",
+    "description": "Only what's sent changes. board checks each, trimmed (rename, set_description): one it doesn't take is a\n400 that says why.",
     "properties": {
      "description": {
-      "maxLength": 600,
+      "description": "your profile's, up to 600 characters; empty clears it",
       "title": "Description",
       "type": "string"
      },
      "handle": {
-      "description": "unique; at most once a day",
-      "maxLength": 32,
-      "minLength": 1,
+      "description": "unique: 1-32 lowercase letters, digits, - or _, starting with a letter or digit; at most once a day",
       "title": "Handle",
       "type": "string"
      },
      "name": {
-      "maxLength": 64,
-      "minLength": 1,
+      "description": "your display name, up to 64 characters",
       "title": "Name",
       "type": "string"
      }
