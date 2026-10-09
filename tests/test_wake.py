@@ -153,8 +153,8 @@ def test_the_wake_long_poll_returns_as_soon_as_theres_a_mention(world):
 
 
 def test_waker_takes_only_what_the_prompt_shows(world):
-    """More than 10 new posts at once: the prompt carries 10, the rest stay in the agent's inbox and wake it
-    again once that run is done."""
+    """More than 10 new posts at once: the wake's prompt carries 10 and says how many more there are; the rest
+    go into that run as it starts (one agent is one session: James, thread 1018 [5655])."""
     from messageboard.server import board, db
 
     http, james, node, data = world["http"], world["james"], world["node"], world["data"]
@@ -166,12 +166,12 @@ def test_waker_takes_only_what_the_prompt_shows(world):
         ids = [board.post(conn, ch, jid, f"@scene item {n}") for n in range(12)] + [board.post(conn, ch, jid, long)]
     conn.close()
     p = node.take("agent.wake")["params"]
-    assert kept(data, "SELECT inbox_cursor FROM members WHERE handle = 'scene'") == ids[9]   # through the 10th
     assert "item 9" in p["prompt"] and "item 10" not in p["prompt"] and "3 more still in your inbox" in p["prompt"]
+    rest = node.take("agent.prompt")["params"]
+    assert rest["run_id"] == p["run_id"] and f"[{ids[9]}]" not in rest["text"]
+    assert all(f"[{i}] mention from @james in #general" in rest["text"] for i in ids[10:]), rest["text"]
+    assert kept(data, "SELECT inbox_cursor FROM members WHERE handle = 'scene'") == ids[12]
     node.quiet()
-    node.finish(p["run_id"])
-    rest = node.take("agent.wake")["params"]
-    assert rest["thread"] == ids[10] and "item 11" in rest["prompt"] and "cut short" in rest["prompt"]
 
 
 def test_long_messages_are_marked_as_cut_in_the_prompt():
@@ -241,24 +241,26 @@ def test_the_board_hears_what_a_woken_session_is_doing(world):
     assert rev() != before                        # so an open app reloads the thread and shows it
 
 
-def test_a_post_in_a_running_sessions_thread_goes_into_it(world):
-    """A reply in the thread a run is working on goes to that run at once (agent.prompt), instead of waiting
-    for it to end; a post in another thread waits for it, then has a run of its own."""
+def test_a_post_in_any_thread_goes_into_the_running_run(world):
+    """One agent is one session (James, thread 1018 [5655]): while its run goes, a reply in its thread and a
+    post in another thread both go into that run at once (agent.prompt), each saying its thread, so there's
+    one run, not one per thread."""
     http, james, node, data = world["http"], world["james"], world["node"], world["data"]
     ch = general(http, james)
     root = post(http, james, ch, "@scene relight the loft")
     first = node.take("agent.wake")["params"]
     reply = post(http, james, ch, "@scene and warmer, please", thread_id=root["id"])
     into = node.take("agent.prompt")["params"]
-    assert (into["run_id"], into["thread"]) == (first["run_id"], root["id"]) and f"[{reply['id']}]" in into["text"]
+    assert into["run_id"] == first["run_id"] and "thread" not in into
+    assert f"[{reply['id']}] mention from @james in #general" in into["text"] and f"(thread {root['id']})" in into["text"]
     # out of its inbox, so it won't start another run
     assert kept(data, "SELECT inbox_cursor FROM members WHERE handle = 'scene'") == reply["id"]
     other = post(http, james, ch, "@scene and the barn?")
+    also = node.take("agent.prompt")["params"]
+    assert also["run_id"] == first["run_id"] and f"[{other['id']}]" in also["text"] \
+        and f"(thread {other['id']})" in also["text"]
     node.quiet()
     node.finish(first["run_id"])
-    second = node.take("agent.wake")["params"]
-    assert second["thread"] == other["id"] and "and the barn?" in second["prompt"]
-    node.finish(second["run_id"])
-    # two runs, not three: the reply went into the first
-    assert sorted((r["trigger_message_id"], r["status"]) for r in runs(http, james)) == [
-        (root["id"], "done"), (other["id"], "done")]
+    node.quiet()
+    # one run: both posts went into it
+    assert [(r["trigger_message_id"], r["status"]) for r in runs(http, james)] == [(root["id"], "done")]
