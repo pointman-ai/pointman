@@ -108,7 +108,14 @@ impl Spawns {
         }
         let folder = match off_runtime(|| self.make_folder(kind, dir)) {
             Ok(f) => f,
-            Err(e) => return failed(e),
+            Err(e) => {
+                // only outside the folders allowed here: core asks a person, else starts it in ~/agents
+                let outside = off_runtime(|| {
+                    Allow::load(&self.opts.allow_file).map(|a| a.outside_roots(dir)).unwrap_or(false)
+                });
+                let result = outside.then(|| serde_json::json!({"folder_not_allowed": dir}));
+                return Outcome { status: "failed", message: e, result };
+            }
         };
         let (status, body) = match self.core(&format!("/v1/node/agent/spawns/{id}/token")).await {
             Ok(r) => r,
@@ -315,6 +322,10 @@ mod tests {
         assert!(e.contains("climbs out"), "{e}");
         // relative
         assert!(a.check_new_folder("agents/x").unwrap_err().contains("isn't an absolute path"));
+        // what core asks a person about: only outside the roots, never a bad path
+        assert!(a.outside_roots(&s(&d.join("elsewhere/x"))) && a.outside_roots(&s(&root.join("link/x"))));
+        assert!(!a.outside_roots(&s(&root.join("scout/work"))) && !a.outside_roots("agents/x"));
+        assert!(!a.outside_roots(&s(&root.join("new/../../outside/x"))));
         // no roots at all
         let none = Allow::load(&d.join("missing.toml")).unwrap();
         assert!(none.check_new_folder(&s(&root.join("x"))).unwrap_err().starts_with("this node allows no folders"));

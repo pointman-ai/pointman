@@ -248,6 +248,23 @@ impl Allow {
         Err(format!("the folder {folder}{resolved} isn't inside a folder this node allows: {}", self.file.display()))
     }
 
+    /// Whether a folder (there, or to be made) is refused only for being outside every allowed root: it's
+    /// absolute, doesn't climb out with `..`, and isn't inside any of them. Core then asks a person.
+    pub fn outside_roots(&self, folder: &str) -> bool {
+        let given = expand(folder);
+        if !given.is_absolute() {
+            return false;
+        }
+        let Some((base, real)) = given.ancestors().find_map(|a| a.canonicalize().ok().map(|r| (a, r))) else {
+            return false;
+        };
+        let rest = given.strip_prefix(base).expect("an ancestor is a prefix");
+        if rest.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir)) {
+            return false;
+        }
+        !self.roots().iter().any(|r| real.starts_with(r))
+    }
+
     /// A folder about to be made (a spawned agent's), checked as [`Allow::check_folder`] checks one that
     /// exists: its nearest ancestor that exists is resolved (`~`, symlinks) and must be inside an allowed
     /// root, and what's below it can't climb back out with `..`. The folder, as it's to be made.
@@ -280,6 +297,23 @@ impl Allow {
             if real != base { format!(" ({} resolves to {})", base.display(), real.display()) } else { String::new() };
         Err(format!("the folder {folder}{resolved} isn't inside a folder this node allows: {ask}"))
     }
+}
+
+/// Every node's own folder for agents (James, thread 1018 [6064]): made at its start and allowed, so a spawn
+/// always has somewhere to go. It's core's default folder, and where core starts an agent whose folder
+/// nobody allowed (spawn_folders.py).
+pub const AGENTS_HOME: &str = "~/agents";
+
+/// Makes [`AGENTS_HOME`] and allows it, if it isn't inside an allowed root yet: whether it was added now.
+pub fn ensure_agents_home(file: &Path) -> Result<bool, String> {
+    let home = expand(AGENTS_HOME);
+    std::fs::create_dir_all(&home).map_err(|e| format!("making {AGENTS_HOME}: {e}"))?;
+    let real = home.canonicalize().map_err(|e| format!("{AGENTS_HOME}: {e}"))?;
+    if Allow::load(file)?.roots().iter().any(|r| real.starts_with(r)) {
+        return Ok(false);
+    }
+    allow_folder(file, AGENTS_HOME)?;
+    Ok(true)
 }
 
 /// `pointman allow --folder <path>`: adds a root (resolved), making the file with clients =

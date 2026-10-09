@@ -50,7 +50,7 @@ while [ $# -gt 0 ]; do
 done
 KINDS=${1:-node_ping,secret_read,secret_save,secret_reseal}
 if [ "$WAKES" = yes ]; then KINDS="$KINDS,agent.wake,agent.prompt,agent.stop,agent.run"; fi
-if [ "$TERMINALS" = yes ]; then KINDS="$KINDS,terminal.open,session.answer,device.allow,device.remove,permission.add,permission.list"; fi
+if [ "$TERMINALS" = yes ]; then KINDS="$KINDS,terminal.open,session.answer,device.allow,device.remove,permission.add,permission.list,folder.allow"; fi
 if [ "$ALONE" = yes ]; then KINDS="$KINDS,spawn,despawn,rename_agent,health.check,health.fix,extension.install,extension.remove"; fi
 cargo build --release --manifest-path "$HERE/Cargo.toml"
 mkdir -p "$HOME/.local/bin" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"

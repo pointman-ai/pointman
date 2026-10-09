@@ -769,6 +769,14 @@ async fn run(a: RunArgs) -> Result<()> {
     let connection = tokio::spawn(stream.clone().run(link, cmd_tx, shutdown));
     logs::start(stream.clone(), machine_name.clone()); // its log lines to Grafana, while core passes them on
     let allow_file = a.allow_file.map(|p| config::expand(&p)).unwrap_or_else(wakes::default_allow_file);
+    if base_kinds.iter().any(|k| k == "spawn") {
+        // every node's own folder for agents, allowed from its first start (James, thread 1018 [6064])
+        match wakes::ensure_agents_home(&allow_file) {
+            Ok(true) => info!("agents' own folder {} made and allowed", wakes::AGENTS_HOME),
+            Ok(false) => {}
+            Err(e) => warn!("agents' own folder {}: {e}", wakes::AGENTS_HOME),
+        }
+    }
     let claude_bin = a.claude_bin.map(|p| config::expand(&p));
     let board = {
         let mut b = wakes::Board::default_sources();
