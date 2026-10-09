@@ -118,11 +118,26 @@ def create_run(conn, member_id: int, trigger: dict, session_id: str, taken_throu
     return rid
 
 
-def _queue(conn, kind: str, params: dict, machine: str | None, member_id: int | None) -> int:
+def _queue(conn, kind: str, params: dict, machine: str | None, member_id: int | None, first: int | None = None) -> int:
+    """A job for the agent's node. `first`: the first post it carries (post_id), for give_back."""
     t = db.now()
-    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at)
-                           VALUES (?, ?, 'core', ?, ?, ?, ?) RETURNING id""",
-                        (kind, json.dumps(params), member_id, machine, t, t)).fetchone()[0]
+    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, post_id, created_at,
+                                                 updated_at)
+                           VALUES (?, ?, 'core', ?, ?, ?, ?, ?) RETURNING id""",
+                        (kind, json.dumps(params), member_id, machine, first, t, t)).fetchone()[0]
+
+
+def give_back(conn, request) -> None:
+    """A wake or prompt its node refused (it never reached the session: a run still going, say): the posts it
+    carried are the agent's to read again, as its inbox moved past them when the job was queued, and the 👀
+    that said it saw them comes off. Core doesn't wake it for them again (core_wakes keeps its place), so a
+    node that keeps refusing isn't asked over and over (patchbay's run 1964, thread 6216 [6324])."""
+    if not request["post_id"] or not request["member_id"]:
+        return
+    conn.execute("UPDATE members SET inbox_cursor = LEAST(COALESCE(inbox_cursor, 0), ?) WHERE id = ?",
+                 (request["post_id"] - 1, request["member_id"]))
+    conn.execute("DELETE FROM reactions WHERE message_id = ? AND member_id = ? AND emoji = '👀'",
+                 (request["post_id"], request["member_id"]))
 
 
 def _root(i: dict) -> int:
@@ -186,7 +201,8 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
             with db.transaction(conn):
                 board.advance_inbox(conn, m["id"], through)
                 rid = _queue(conn, "agent.prompt", {"run_id": running["id"], "handle": handle,
-                                                    "text": resident_prompt(items)}, a.get("machine"), m["id"])
+                                                    "text": resident_prompt(items)}, a.get("machine"), m["id"],
+                             items[0]["id"])
                 conn.execute("UPDATE core_wakes SET last_id = ? WHERE handle = ?", (through, handle))
             done.append((handle, "agent.prompt", rid))
             continue
@@ -223,7 +239,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
                     # not resident: the node runs it as `claude -p`, which ends with its turn (RUNS), resuming
                     # the same session
                     "resident": a.get("resident", True)}
-            rid = _queue(conn, kind, params, a.get("machine"), m["id"])
+            rid = _queue(conn, kind, params, a.get("machine"), m["id"], trigger["id"])
             conn.execute("UPDATE core_wakes SET last_id = ?, starts = ? WHERE handle = ?",
                          (through, json.dumps(starts + [now]), handle))
         posted = conn.execute("SELECT created_at FROM messages WHERE id = ?", (trigger["id"],)).fetchone()

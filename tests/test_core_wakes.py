@@ -164,6 +164,51 @@ def test_posts_from_two_threads_go_into_the_one_run_going(core):
         assert [r["id"] for r in runs] == [run]
 
 
+def test_a_wake_or_prompt_its_node_refuses_gives_its_posts_back(core):
+    """patchbay's run 1964 (thread 6216 [6324]): the node refused every wake and prompt for over an hour, and
+    each had moved the agent's inbox past the posts it carried, so they were lost. Refused, they're the
+    agent's to read again, without the 👀 that said it saw them, and core doesn't ask the node over and over."""
+    from messageboard.server import board, db
+
+    c, mac, james = core["c"], core["mac"], core["james"]
+    ch = general(c, james)
+
+    def inbox_ids():
+        conn = db.connect(core["data"] / "board.db")
+        try:
+            scene = board.member_by_handle(conn, "scene")["id"]
+            seen = {r[0] for r in conn.execute("SELECT message_id FROM reactions WHERE member_id = ? AND emoji = '👀'",
+                                               (scene,))}
+            return [r["id"] for r, _ in board.inbox(conn, scene)], seen
+        finally:
+            conn.close()
+
+    with node(c, mac) as ws:
+        c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "warming up"})   # first sight: baseline
+        time.sleep(0.3)
+        loft = thread(c, james, ch, "Loft", "@scene relight the loft")
+        wake = command(ws)
+        assert wake["kind"] == "agent.wake", queue(core, wake)
+        assert inbox_ids() == ([], {loft["id"]})              # given to the wake: out of its inbox, 👀
+        why = "@scene has run 9 going: posts go into it with agent.prompt"
+        c.patch(f"/api/requests/{wake['id']}", headers=mac, json={"status": "failed", "message": why})
+        c.patch(f"/api/runs/{wake['params']['run_id']}", headers=mac, json={"status": "failed", "error": why})
+        assert inbox_ids() == ([loft["id"]], set())           # refused: back, unseen
+
+        # a run going that refuses what's pointed out to it: those come back too
+        barn = thread(c, james, ch, "Barn", "@scene and the barn")
+        wake = command(ws)
+        assert wake["kind"] == "agent.wake", queue(core, wake)
+        c.patch(f"/api/requests/{wake['id']}", headers=mac, json={"status": "done", "message": "started"})
+        assert loft["id"] not in inbox_ids()[0]               # the wake that started took the older one along
+        hay = thread(c, james, ch, "Hay", "@scene and the hay")
+        prompt = command(ws)
+        assert prompt["kind"] == "agent.prompt", queue(core, prompt)
+        c.patch(f"/api/requests/{prompt['id']}", headers=mac,
+                json={"status": "failed", "message": "@scene's run 9 has finished its turn"})
+        assert hay["id"] in inbox_ids()[0] and barn["id"] not in inbox_ids()[0]
+
+
 def test_the_agent_resumes_its_one_session_whatever_the_thread(core):
     """A new thread doesn't start a new session: the agent's one session id is resumed (agent_sessions), and
     the session its node says is open is the one it keeps."""

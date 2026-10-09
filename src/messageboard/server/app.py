@@ -1833,6 +1833,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             # a finished wake keeps no prompt (it can quote posts and DMs): only what it was for
             kept = {k: v for k, v in (db.loads(r["params"], {}) or {}).items() if k in ("run_id", "handle", "thread")}
             conn.execute("UPDATE requests SET params = ? WHERE id = ?", (db.dumps(kept), rid))
+        if r["kind"] in ("agent.wake", "agent.prompt") and body.status == "failed" and r["status"] != "failed":
+            with db.transaction(conn):
+                waking.give_back(conn, r)         # refused: its posts aren't lost (waking.py)
         if r["kind"] == docs.KIND and body.status == "done" and r["status"] != "done":
             with db.transaction(conn):
                 docs.on_done(conn, conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone())
