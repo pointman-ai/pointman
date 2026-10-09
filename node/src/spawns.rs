@@ -8,8 +8,9 @@
 //!   wake.toml here.
 //! - **rename_agent** (its set_name): the token file follows it to the new name; its MCP configs go,
 //!   made again under the new name at its next wake.
-//! - **despawn** (a /despawn post): the token file goes (core has revoked it), and its MCP configs,
-//!   which hold it. Its folder stays.
+//! - **despawn** (a /despawn post): the agent's resident session closes (or its `claude -p` run stops),
+//!   as `agent.stop` does, so it doesn't stay open in herdr or in Machines; then the token file goes
+//!   (core has revoked it), and its MCP configs, which hold it. Its folder stays.
 //!
 //! What touches files runs through `runs::off_runtime`, as wakes do: a folder macOS makes wait (sandboxd
 //! hung on 8 Oct) holds up only this job, never the runtime's other tasks.
@@ -27,7 +28,7 @@ use crate::proto::Command;
 use crate::runs::off_runtime;
 use crate::sessions;
 use crate::stream::Stream;
-use crate::wakes::{find_claude, Allow, CLIENTS};
+use crate::wakes::{find_claude, Allow, Waker, CLIENTS};
 
 /// The job kinds this module answers.
 pub const KINDS: [&str; 3] = ["spawn", "despawn", "rename_agent"];
@@ -69,6 +70,8 @@ pub struct Options {
 pub struct Spawns {
     opts: Options,
     stream: Arc<Stream>,
+    /// What closes a despawned agent's session.
+    waker: Option<Arc<Waker>>,
 }
 
 fn failed(message: impl Into<String>) -> Outcome {
@@ -80,8 +83,8 @@ fn done(message: impl Into<String>) -> Outcome {
 }
 
 impl Spawns {
-    pub fn new(opts: Options, stream: Arc<Stream>) -> Arc<Spawns> {
-        Arc::new(Spawns { opts, stream })
+    pub fn new(opts: Options, stream: Arc<Stream>, waker: Option<Arc<Waker>>) -> Arc<Spawns> {
+        Arc::new(Spawns { opts, stream, waker })
     }
 
     pub async fn perform(&self, cmd: &Command) -> Outcome {
@@ -89,7 +92,7 @@ impl Spawns {
         let field = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
         match cmd.kind.as_str() {
             "spawn" => self.spawn(cmd.id, &field("handle"), p.get("type").and_then(Value::as_str), &field("dir")).await,
-            "despawn" => off_runtime(|| self.despawn(&field("handle"))),
+            "despawn" => self.despawn(&field("handle")).await,
             "rename_agent" => off_runtime(|| self.rename(&field("old"), &field("new"))),
             other => failed(format!("this node doesn't do {other} jobs")),
         }
@@ -175,19 +178,41 @@ impl Spawns {
         }
     }
 
-    fn despawn(&self, handle: &str) -> Outcome {
+    async fn despawn(&self, handle: &str) -> Outcome {
         if !board_handle(handle) {
             return failed(format!("{handle:?} isn't a handle"));
         }
+        // its session first, as agent.stop closes it (a name herdr can't have never had one here)
+        let closed = match &self.waker {
+            Some(w) if sessions::valid_handle(handle) => w.close(handle).await,
+            _ => Ok(None),
+        };
+        let had = match off_runtime(|| self.drop_token(handle)) {
+            Ok(had) => had,
+            Err(e) => return failed(e),
+        };
+        info!("despawn: @{handle}");
+        let said = format!(
+            "@{handle} despawned{}{}",
+            closed.clone().ok().flatten().map(|what| format!("; its {what} stopped")).unwrap_or_default(),
+            if had { "; its folder stays" } else { "" }
+        );
+        match closed {
+            Ok(_) => done(said),
+            Err(e) => failed(format!("{said}, but its session didn't close: {e}")),
+        }
+    }
+
+    /// The agent's token file and MCP configs: whether it had a token file here.
+    fn drop_token(&self, handle: &str) -> Result<bool, String> {
         let file = self.token_file(handle);
         let had = match std::fs::remove_file(&file) {
             Ok(()) => true,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-            Err(e) => return failed(format!("removing {}: {e}", file.display())),
+            Err(e) => return Err(format!("removing {}: {e}", file.display())),
         };
         self.drop_mcp_configs(handle);
-        info!("despawn: @{handle}");
-        done(format!("@{handle} despawned{}", if had { "; its folder stays" } else { "" }))
+        Ok(had)
     }
 
     fn token_file(&self, handle: &str) -> PathBuf {
@@ -336,6 +361,7 @@ mod tests {
                 mcp_dir: mcp.clone(),
             },
             Stream::with_wait(std::time::Duration::from_millis(10), Default::default()),
+            None,
         );
         s.drop_mcp_configs("scout");
         let mut left: Vec<String> =

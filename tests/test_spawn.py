@@ -3,6 +3,8 @@ node sets it up (its folder and token: tests/fake_waker.py does what the Rust no
 thread wakes it."""
 
 import json
+import stat
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -202,7 +204,9 @@ def test_typing_slash_lists_the_commands_with_their_choices_now(world):
     cmds = {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]}
     assert cmds["spawn"]["usage"] == "/spawn <name> <claude|codex|gemini> [machine] [~/folder]"
     args = {a["name"]: a for a in cmds["spawn"]["args"]}
-    assert args["type"]["choices"] == ["claude", "codex", "gemini"]
+    # each type, then Claude Code's names for its latest models (full names join once a machine runs them)
+    assert args["type"]["choices"] == ["claude", "codex", "gemini", "claude:fable", "claude:opus", "claude:sonnet",
+                                       "claude:haiku"]
     assert args["machine"]["choices"] == ["studio"] and args["machine"]["optional"]
     assert cmds["despawn"]["args"][0]["choices"] == ["thumbs"]       # what James may despawn now
     # every usage line is the one the parser asks for when a command is malformed
@@ -403,3 +407,109 @@ def test_ready_says_where_an_agent_wakes_as_the_rust_node_keeps_no_wake_toml(wor
     c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn scout claude studio ~/work/third"}, headers=james)
     set_up()
     assert registry()[1] == "~/edited"
+
+
+def test_spawn_suggests_the_models_its_client_knows(world):
+    """James, thread 1018 [5839]: a model picked as you type, not guessed (`sonnet-5.5` isn't one). After
+    a type: its client's names for the latest of each, then the full names the machines have run in the
+    last 30 days, most recent first."""
+    c, mac, james = world["c"], world["mac"], world["james"]
+    now = time.time()
+
+    def ran(model, ago, tool="claude"):
+        hour = now - ago - (now - ago) % 900
+        row = {"session_id": f"S-{model}", "hour": hour, "model": model, "tool": tool, "cwd": "/Users/j/x",
+               "input": 1, "output": 1, "cache_read": 0, "cache_write": 0, "turns": 1, "active_seconds": 1}
+        assert c.post("/api/agent/usage", headers=mac, json={"machine": "studio", "rows": [row]}).status_code == 200
+
+    ran("claude-haiku-4-5-20251001", 3 * 86400)
+    ran("claude-sonnet-5-5", 3600)
+    ran("claude-opus-4-1", 40 * 86400)           # not lately
+    ran("<synthetic>", 60)                       # not a model
+    ran("gpt-5-codex", 7200, tool="codex")
+    args = {a["name"]: a for a in {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()
+                                   ["commands"]}["spawn"]["args"]}
+    assert args["type"]["choices"] == [
+        "claude", "codex", "gemini", "claude:fable", "claude:opus", "claude:sonnet", "claude:haiku",
+        "claude:claude-sonnet-5-5", "claude:claude-haiku-4-5-20251001", "codex:gpt-5-codex"]
+    # and each spawns as it's offered
+    assert spawning.parse("/spawn scout claude:claude-sonnet-5-5 studio")[2] == "claude:claude-sonnet-5-5"
+
+
+def _spawned(world, line):
+    """A /spawn by James that its machine has set up, as the node does: the card, the agent's token and
+    the hello mention that wakes it."""
+    c, mac, james, tid = world["c"], world["mac"], world["james"], world["tid"]
+    card = c.post(f"/api/threads/{tid}/posts", json={"body": line}, headers=james).json()["id"]
+    rid = next(r["id"] for r in c.get("/api/requests", headers=mac).json() if r["kind"] == "spawn")
+    token = c.post(f"/api/agent/spawns/{rid}/token", headers=mac).json()["token"]
+    hello = c.post(f"/api/agent/spawns/{rid}/ready", headers=mac).json()["message_id"]
+    return card, {"Authorization": f"Bearer {token}"}, hello
+
+
+def _first_run_fails(world, handle, hello, error):
+    c, mac = world["c"], world["mac"]
+    run = c.post("/api/runs", headers=mac, json={"handle": handle, "message_id": hello}).json()["id"]
+    r = c.patch(f"/api/runs/{run}", headers=mac, json={"status": "failed", "error": error})
+    assert r.status_code == 200 and r.json()["status"] == "failed"
+
+
+MODEL_ERROR = ("There's an issue with the selected model (sonnet-5.5). It may not exist or you may not have "
+               "access to it.")
+
+
+def test_an_agent_that_cant_start_on_its_model_is_dropped_and_its_spawner_told(world):
+    """James, thread 1018 [5839]: @configurator, spawned on `claude:sonnet-5.5`, never said hello, and its
+    card said Ready. A spawned agent whose run fails before it has said a word is despawned (off every
+    list), its card says why it couldn't start, and @board tells whoever spawned it how to bring it back."""
+    c, mac, james, tid = world["c"], world["mac"], world["james"], world["tid"]
+    card, _, hello = _spawned(world, "/spawn configurator claude:sonnet-5.5 studio")
+    assert _post(c, james, tid, card)["meta"]["spawn"]["status"] == "ready"
+    _first_run_fails(world, "configurator", hello, MODEL_ERROR)
+    spawn = _post(c, james, tid, card)["meta"]["spawn"]
+    assert spawn["status"] == "failed" and spawn["note"] == MODEL_ERROR
+    alert = c.get(f"/api/threads/{tid}", headers=james).json()["posts"][-1]
+    assert alert["author"]["handle"] == "board"
+    assert alert["body"] == (f"⚠️ @james **configurator** couldn't start: {MODEL_ERROR}\n\n"
+                             "It's despawned, so it's off the lists. `/spawn configurator claude:sonnet` brings it "
+                             "back on another model.")
+    assert "configurator" not in [m["handle"] for m in c.get("/api/members", headers=james).json()]
+    assert "configurator" not in {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()
+                                  ["commands"]}["despawn"]["args"][0]["choices"]
+    # its machine is told, which drops its token file and closes its session
+    assert [r["params"]["handle"] for r in c.get("/api/requests", headers=mac).json() if r["kind"] == "despawn"] == [
+        "configurator"]
+    # James hears: the alert mentions him
+    text, _ = call(c, james, "check_inbox")
+    assert "couldn't start" in text
+    # and the way back works
+    r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn configurator claude:sonnet"}, headers=james)
+    assert r.status_code == 200 and r.json()["body"].startswith("⏳ Bringing **configurator** back: Claude Code (sonnet)")
+
+
+def test_the_way_back_names_the_nearest_model_a_machine_has_run(world):
+    c, mac, james, tid = world["c"], world["mac"], world["james"], world["tid"]
+    now = time.time()
+    c.post("/api/agent/usage", headers=mac, json={"machine": "studio", "rows": [
+        {"session_id": "S9", "hour": now - now % 900, "model": "claude-sonnet-5-5", "cwd": "/Users/j/x", "input": 1,
+         "output": 1, "cache_read": 0, "cache_write": 0, "turns": 1, "active_seconds": 1}]})
+    _, _, hello = _spawned(world, "/spawn configurator claude:sonnet-5.5 studio")
+    _first_run_fails(world, "configurator", hello, MODEL_ERROR)
+    alert = c.get(f"/api/threads/{tid}", headers=james).json()["posts"][-1]["body"]
+    assert "`/spawn configurator claude:claude-sonnet-5-5` brings it back on another model." in alert
+
+
+def test_an_agent_that_has_spoken_stays_when_a_run_fails(world):
+    """Only one that never got going is dropped: one that has posted, or wasn't spawned, keeps going."""
+    c, mac, james, tid = world["c"], world["mac"], world["james"], world["tid"]
+    card, helper, hello = _spawned(world, "/spawn helper claude studio")
+    text, err = call(c, helper, "post_message", thread_id=tid, text="Hello: I'm helper.")
+    assert not err, text
+    _first_run_fails(world, "helper", hello, "its session closed before it started work")
+    assert _post(c, james, tid, card)["meta"]["spawn"]["status"] == "ready"
+    assert "helper" in [m["handle"] for m in c.get("/api/members", headers=james).json()]
+    assert c.get(f"/api/threads/{tid}", headers=james).json()["posts"][-1]["author"]["handle"] == "helper"
+    make_token(world["tmp"] / "server", "scene", "member", "agent")
+    _first_run_fails(world, "scene", hello, MODEL_ERROR)
+    assert "scene" in [m["handle"] for m in c.get("/api/members", headers=james).json()]
+    assert not [r for r in c.get("/api/requests", headers=mac).json() if r["kind"] == "despawn"]

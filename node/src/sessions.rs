@@ -959,7 +959,7 @@ impl Sessions {
             found.pane.pane_id,
             if exited { "" } else { "; closed with its tab" }
         );
-        Ok(json!({"ok": true}))
+        Ok(json!({"ok": true, "stopped": true}))
     }
 
     /// Ends a session and closes its tab. Ctrl-C ends a turn, then Claude Code itself ("Press Ctrl-C

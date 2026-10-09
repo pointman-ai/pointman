@@ -12,8 +12,13 @@ Each spawn and despawn is a card in the thread (a post of kind 'spawn', meta['sp
 its type and machine, and its state: spawning, ready, failed or despawned), which the apps draw.
 Who may despawn: a person, any spawned agent; an agent, only those it spawned itself (so agents a
 person spawned are theirs to remove). Its posts stay; its token and wake entry go.
+
+A type can name its model (`claude:haiku`), and the "/" menu suggests the ones its client knows
+(models). A spawned agent whose run fails before it has said a word (a model Claude Code doesn't know)
+is despawned, its card says why, and @board tells whoever spawned it (never_started).
 """
 
+import difflib
 import re
 
 from . import agent_registry, board, db
@@ -22,6 +27,10 @@ TYPES = {"claude": "Claude Code", "codex": "Codex CLI", "gemini": "Gemini CLI"}
 ALIASES = {"claude-code": "claude", "claudecode": "claude", "cc": "claude", "codex-cli": "codex",
            "gemini-cli": "gemini"}
 HANDLE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+# a client's own names for the latest of each model (`claude --help`: "an alias for the latest model");
+# the full names /spawn suggests come from what the machines have run (models)
+LATEST = {"claude": ["fable", "opus", "sonnet", "haiku"]}
+RUN_MODEL = re.compile(r"^[a-z0-9][a-z0-9.-]{0,99}$")     # as clients report them: not "<synthetic>" or "?"
 
 
 class SpawnError(board.BoardError):
@@ -32,6 +41,27 @@ def machines(conn) -> list[str]:
     """Computers whose Mac agent has checked in, most recently seen first."""
     return [r[0] for r in conn.execute("SELECT machine FROM machine_sessions GROUP BY machine "
                                        "ORDER BY MAX(seen_at) DESC")]
+
+
+def models(conn, days: int = 30, limit: int = 8) -> dict[str, list[str]]:
+    """What /spawn suggests after a type and a colon (`claude:` …), by type: its client's names for the
+    latest of each model, then the full names that client has run on the machines in the last 30 days
+    (their usage), most recently run first (James, thread 1018 [5839]). Suggestions, not a check: a
+    model no one has run yet still spawns, and an agent that can't start on it is dropped
+    (never_started)."""
+    ran: dict[str, list[str]] = {kind: [] for kind in TYPES}
+    for tool, model in conn.execute("SELECT tool, model FROM usage WHERE hour > ? GROUP BY tool, model "
+                                    "ORDER BY MAX(hour) DESC", (db.now() - days * 86400,)):
+        names = ran.get(ALIASES.get(tool, tool))
+        if names is not None and RUN_MODEL.match(model or ""):
+            names.append(model)
+    return {kind: LATEST.get(kind, []) + [m for m in ran[kind] if m not in LATEST.get(kind, [])][:limit]
+            for kind in TYPES}
+
+
+def type_choices(conn) -> list[str]:
+    """/spawn's type as the apps suggest it: each type, then each with a model (`claude:opus`)."""
+    return [*TYPES, *(f"{kind}:{m}" for kind, names in models(conn).items() for m in names)]
 
 
 HOME = re.compile(r"^/(?:Users|home)/[^/]+(?=/|$)")
@@ -295,15 +325,67 @@ def despawn(conn, actor_id: int, name: str, *, thread_id: int | None = None, cha
         channel_id = channel_id or board.resolve_channel(conn, "#general", actor_id)["id"]
     if not board.can_see(conn, board.channel(conn, channel_id), actor_id):
         raise SpawnError("that's someone else's DM")
-    t = db.now()
-    conn.execute("UPDATE members SET despawned_at = ?, wake = 0 WHERE id = ?", (t, m["id"]))
-    conn.execute("DELETE FROM tokens WHERE member_id = ?", (m["id"],))
     card = {"handle": handle, "machine": m["spawned_machine"], "status": "despawned", "by": actor["handle"]}
     mid = board.post(conn, channel_id, actor_id, f"🛑 Despawned **{handle}**: no more sessions; its posts stay.",
                      thread_id=thread_id, kind="spawn", meta={"spawn": card},
                      title=None if thread_id else f"Despawned: {handle}")
-    rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at)
-                          VALUES ('despawn', ?, ?, ?, ?, ?, ?) RETURNING id""",
-                       (db.dumps({"handle": handle}), actor["handle"], actor_id, m["spawned_machine"], t, t)).fetchone()[0]
+    rid = _take_away(conn, m, actor)
     return {"handle": handle, "machine": m["spawned_machine"], "message_id": mid, "request_id": rid,
             "thread_id": thread_id or mid}
+
+
+def _take_away(conn, m, actor) -> int:
+    """A despawn itself: no more wakes, its token revoked, and its machine told (the 'despawn' job, which
+    drops its token file and closes its session). The job's id."""
+    t = db.now()
+    conn.execute("UPDATE members SET despawned_at = ?, wake = 0 WHERE id = ?", (t, m["id"]))
+    conn.execute("DELETE FROM tokens WHERE member_id = ?", (m["id"],))
+    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at)
+                           VALUES ('despawn', ?, ?, ?, ?, ?, ?) RETURNING id""",
+                        (db.dumps({"handle": m["handle"]}), actor["handle"], actor["id"], m["spawned_machine"],
+                         t, t)).fetchone()[0]
+
+
+def never_started(conn, member_id: int, error: str | None) -> int | None:
+    """One of its runs failed: if the agent was spawned and hasn't said a word since (Claude Code didn't
+    know the model it was spawned on: James, thread 1018 [5839]), it's despawned, so no list offers it,
+    its card says why it couldn't start, and @board tells whoever spawned it, with the /spawn that brings
+    it back. The alert's id, or None for any other agent or run."""
+    from . import audit, thread_status
+
+    m = board.member(conn, member_id)
+    if m["kind"] != "agent" or m["spawned_by"] is None or m["despawned_at"] is not None:
+        return None
+    row = conn.execute(f"""SELECT params FROM requests WHERE kind = 'spawn' AND status = 'done'
+                           AND {db.json_text('params', 'handle')} = ? ORDER BY id DESC LIMIT 1""",
+                       (m["handle"],)).fetchone()
+    p = db.loads(row["params"], {}) if row else {}
+    card = conn.execute("SELECT created_at FROM messages WHERE id = ? AND kind = 'spawn'",
+                        (p.get("card_id") or 0,)).fetchone()
+    if card is None or conn.execute("SELECT 1 FROM messages WHERE author_id = ? AND created_at >= ? LIMIT 1",
+                                    (member_id, card["created_at"])).fetchone():
+        return None
+    me = thread_status.board_member(conn)
+    if me is None:
+        return None
+    why = " ".join((error or "its first session failed before it started work").split())
+    _take_away(conn, m, board.member(conn, me))
+    _card(conn, p["card_id"], status="failed", note=why[:200])
+    audit.record(conn, me, "agent.despawn", f"@{m['handle']}", {"why": why[:200]})
+    kind, model = p.get("type") or "claude", p.get("model")
+    # bringing it back with no model keeps this one, so the way back names another: the nearest it knows
+    again = f"/spawn {m['handle']}" + (f" {kind}:{_nearest(conn, kind, model) or '<model>'}" if model else "")
+    spawner = board.member(conn, p["spawned_by"])
+    return board.post(conn, p["channel_id"], me,
+                      f"⚠️ @{spawner['handle']} **{m['handle']}** couldn't start: {why[:300]}\n\n"
+                      f"It's despawned, so it's off the lists. `{again}` brings it back"
+                      + (" on another model." if model else "."), thread_id=p["thread_id"])
+
+
+def _nearest(conn, kind: str, model: str) -> str | None:
+    """The model this client knows that's nearest what was typed: `sonnet-5.5` → claude-sonnet-5-5 once
+    a machine has run it, else sonnet."""
+    known = {re.sub(r"^claude-", "", k): k for k in models(conn).get(kind, [])}
+    near = difflib.get_close_matches(re.sub(r"^claude-", "", model.lower().replace(".", "-")), list(known), n=1,
+                                     cutoff=0)
+    return known[near[0]] if near else None

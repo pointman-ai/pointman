@@ -3214,6 +3214,10 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         if fields:
             sets = ", ".join(f"{k} = ?" for k in fields)
             conn.execute(f"UPDATE agent_runs SET {sets} WHERE id = ?", [*fields.values(), rid])
+        if fields.get("status") == "failed" and r["status"] != "failed":
+            # a spawned agent that never got going is dropped, and its spawner told
+            with db.transaction(conn):
+                spawning.never_started(conn, r["member_id"], fields.get("error"))
         return one_run(conn, rid)
 
     @app.get("/api/runs")
