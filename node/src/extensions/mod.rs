@@ -15,6 +15,8 @@
 //!   extension, its progress PATCHed, and its answer is the job's result (a slash command's or a
 //!   panel's `{text, blocks}` as is). A command with `ready_when` is offered only while its status
 //!   says so (Resolve's `connected`), as the Python node took Resolve's jobs only then.
+//!   A board file it's given is fetched first, a part of a render split across machines answers
+//!   with its frames, and `render.join` joins them ([`splits`]).
 //! - **Agents' runs:** [`Extensions::prepare_session`] and [`Extensions::session_ended`] call the
 //!   extensions with `[sessions]` (rota) around every run the waker starts.
 //! - **Panes** (docs/dev/panes.md): `pane.open` is taken while a running extension has `[[panes]]`, and
@@ -30,6 +32,7 @@ pub mod manifest;
 pub mod mcp;
 pub mod outputs; // MB-353
 pub mod panes;
+pub mod splits; // MB-356
 pub mod version;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -99,6 +102,15 @@ pub trait Files: Send + Sync {
     fn publish<'a>(&'a self, body: Value, roots: &'a [PathBuf]) -> BoxFuture<'a, anyhow::Result<Value>>;
     /// A JSON body sent gzipped (`PUT /v1/node/agent/index`), over HTTPS: (status, body).
     fn put_gzip<'a>(&'a self, path: &'a str, body: &'a Value) -> BoxFuture<'a, anyhow::Result<(u16, Value)>>;
+    /// One file uploaded: its sha256 (a split render's part, for the join).
+    fn upload<'a>(&'a self, path: &'a Path, mime: &'a str) -> BoxFuture<'a, anyhow::Result<String>>;
+    /// A file core links to, saved at `dest`; checked against `sha256` when it's given.
+    fn download<'a>(
+        &'a self,
+        url: &'a str,
+        dest: &'a Path,
+        sha256: Option<&'a str>,
+    ) -> BoxFuture<'a, anyhow::Result<()>>;
 }
 
 impl Files for crate::files::Files {
@@ -107,6 +119,18 @@ impl Files for crate::files::Files {
     }
     fn put_gzip<'a>(&'a self, path: &'a str, body: &'a Value) -> BoxFuture<'a, anyhow::Result<(u16, Value)>> {
         Box::pin(crate::files::Files::put_gzip(self, path, body))
+    }
+    fn upload<'a>(&'a self, path: &'a Path, mime: &'a str) -> BoxFuture<'a, anyhow::Result<String>> {
+        fn quiet(_: f64) {}
+        Box::pin(crate::files::Files::upload(self, path, Some(mime), &quiet))
+    }
+    fn download<'a>(
+        &'a self,
+        url: &'a str,
+        dest: &'a Path,
+        sha256: Option<&'a str>,
+    ) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(crate::files::Files::download(self, url, dest, sha256))
     }
 }
 
@@ -565,6 +589,9 @@ impl Extensions {
         if running.iter().any(|h| !h.manifest.panes.is_empty()) {
             out.insert(panes::OPEN_KIND.to_string());
         }
+        if running.iter().any(|h| Self::splittable(h)) {
+            out.insert(splits::JOIN.to_string());
+        }
         for h in running {
             for c in &h.manifest.commands {
                 if c.ready_when.as_deref().is_some_and(|field| !h.says(field)) {
@@ -627,7 +654,13 @@ impl Extensions {
             || install::KINDS.contains(&kind)
             || kind == panes::OPEN_KIND
             || mcp::KINDS.contains(&kind)
+            || (kind == splits::JOIN && self.hosts.lock().unwrap().values().any(|h| Self::splittable(h)))
             || self.host_for(kind).is_some()
+    }
+
+    /// Whether it takes a kind core may split across machines (whose parts this node may join).
+    fn splittable(h: &Host) -> bool {
+        h.manifest.commands.iter().any(|c| splits::SPLITTABLE.contains(&c.kind.as_str()))
     }
 
     /// What the node reports of each in its heartbeat (`extensions`): {id, version, state, error,
@@ -844,6 +877,9 @@ impl Extensions {
                 Err(e) => Outcome { status: "failed", message: e.chars().take(300).collect(), result: None },
             };
         }
+        if cmd.kind == splits::JOIN {
+            return self.join(cmd).await;
+        }
         let Some((host, kind)) = self.host_for(&cmd.kind) else {
             return Outcome {
                 status: "failed",
@@ -860,6 +896,23 @@ impl Extensions {
         let _going = Going { jobs: self.jobs.clone(), id: host.id.clone() };
         let path = format!("/v1/node/requests/{}", cmd.id);
         self.patch(&path, json!({"message": format!("starting in {name}")})).await;
+        let failed = |message: String| Outcome { status: "failed", message, result: None };
+        let mut params = cmd.params.clone();
+        // one part of a render split across machines (splits.py)
+        let part = params.as_object_mut().and_then(|p| p.remove("part"));
+        if let Some(link) = params["file"].as_str().filter(|f| splits::asset_link(f).is_some()).map(str::to_string) {
+            self.patch(&path, json!({"message": "fetching the file from the board"})).await;
+            match self.fetch(&link, &host).await {
+                Ok(local) => params["file"] = json!(local),
+                Err(e) => return failed(format!("{e:#}")),
+            }
+        }
+        if part.is_some() {
+            match splits::part_folder(&host.state_dir, &params) {
+                Ok(folder) => params["output"] = json!(folder),
+                Err(e) => return failed(format!("{e:#}")),
+            }
+        }
         let (progress_tx, mut progress_rx) = mpsc::unbounded_channel::<Value>();
         let progress = move |fraction: Option<f64>, stage: Option<String>, detail: Value| {
             let pct = ((fraction.unwrap_or(0.0) * 1000.0).round() / 10.0).clamp(0.0, 100.0);
@@ -880,7 +933,6 @@ impl Extensions {
         // the job's task is aborted when it's cancelled: the guard tells the extension to stop
         let (cancel_tx, cancel_rx) = watch::channel(false);
         let guard = CancelOnDrop { host: host.clone(), cid: format!("req-{}", cmd.id), armed: true };
-        let mut params = cmd.params.clone();
         if kind != cmd.kind {
             // core's share_file job, as the Python node passed it on: which request, and who asked
             if let Some(p) = params.as_object_mut() {
@@ -916,6 +968,25 @@ impl Extensions {
         drop(cancel_tx);
         reporter.abort();
         match out {
+            Ok(done) if part.is_some() => {
+                // a part posts nothing of its own: its frames go up as a short video for the join
+                let files = self.files.lock().unwrap().clone();
+                let Some(files) = files else { return failed("this node can't upload files yet".into()) };
+                let got = splits::part_result(
+                    files.as_ref(),
+                    &done,
+                    &params,
+                    part.as_ref().unwrap_or(&Value::Null),
+                    &self.opts.node,
+                )
+                .await;
+                match got {
+                    Ok(result) => {
+                        Outcome { status: "done", message: summary(&kind, &done.result), result: Some(result) }
+                    }
+                    Err(e) => failed(format!("{e:#}")),
+                }
+            }
             Ok(done) => {
                 let mut result = done.result.clone();
                 let mains: Vec<&host::Output> = done.outputs.iter().filter(|o| o.role == "main").collect();
@@ -939,7 +1010,39 @@ impl Extensions {
                 }
             }
             Err(e) if e.cancelled => Outcome { status: "cancelled", message: "cancelled".into(), result: None },
+            // the extension stopped mid-job: back in the queue, and it carries on from its checkpoint
+            Err(e) if e.retry && host.manifest.command(&kind).is_some_and(|c| c.resumable) => {
+                Outcome { status: "queued", message: format!("resuming: {}", e.message), result: None }
+            }
             Err(e) => Outcome { status: "failed", message: e.message, result: None },
+        }
+    }
+
+    /// A board file a job names (`pointman://asset/<id>`), fetched into its extension's folder.
+    async fn fetch(&self, link: &str, host: &Host) -> anyhow::Result<PathBuf> {
+        let files = self.files.lock().unwrap().clone();
+        let Some(files) = files else { anyhow::bail!("this node can't fetch board files yet") };
+        let Some((id, query)) = splits::asset_link(link) else { anyhow::bail!("{link} isn't a board file") };
+        let (status, asset) =
+            self.core("GET", &format!("/v1/node/assets/{id}"), Map::new(), None).await.map_err(anyhow::Error::msg)?;
+        if status >= 400 {
+            let why = asset["detail"].as_str().map(str::to_string).unwrap_or_else(|| asset.to_string());
+            anyhow::bail!("couldn't get board file {id} ({status}): {why}");
+        }
+        splits::fetch(files.as_ref(), &asset, &query, &host.state_dir).await
+    }
+
+    /// `render.join`: a split render's parts as one video, published as the render's file.
+    async fn join(&self, cmd: &Command) -> Outcome {
+        let files = self.files.lock().unwrap().clone();
+        let Some(files) = files else {
+            return Outcome { status: "failed", message: "this node can't publish files yet".into(), result: None };
+        };
+        let path = format!("/v1/node/requests/{}", cmd.id);
+        let say = |message: String| self.patch(&path, json!({"message": message}));
+        match splits::join(files.as_ref(), cmd, &self.opts.node, say).await {
+            Ok((caption, published)) => Outcome { status: "done", message: caption, result: Some(published) },
+            Err(e) => Outcome { status: "failed", message: format!("{e:#}"), result: None },
         }
     }
 
@@ -1386,6 +1489,26 @@ pub fn describe(stage: Option<&str>, d: &Value) -> String {
 
 /// A finished job's message (extensions.py's `summary`, for the kinds it names).
 pub fn summary(kind: &str, result: &Value) -> String {
+    let r = result.as_object().filter(|r| !r.is_empty());
+    if let (Some(r), "blender.render") = (r, kind) {
+        // said only when it's there and not 0 or empty, as Python's truthiness has it
+        let said = |k: &str| r.get(k).filter(|v| !matches!(v, Value::Null | Value::Bool(false)) && !is_empty(v));
+        let count = |k: &str| said(k).map(|v| v.as_array().map_or(0, Vec::len));
+        let mut line = format!("Rendered {} frames", r.get("rendered").map_or("0".into(), py_str));
+        if let Some(kept) = said("kept") {
+            line += &format!(", kept {} already there", py_str(kept));
+        }
+        if let Some(n) = count("claimed_elsewhere") {
+            line += &format!(", {n} claimed elsewhere");
+        }
+        if let Some(n) = count("missing") {
+            line += &format!(", {n} missing");
+        }
+        if let Some(secs) = said("seconds").and_then(Value::as_f64) {
+            line += &format!(" in {secs:.0} s");
+        }
+        return line;
+    }
     if kind == "opendesign.make" {
         if let Some(project) = result.get("project").and_then(Value::as_str) {
             let took = result
@@ -1412,6 +1535,22 @@ pub fn summary(kind: &str, result: &Value) -> String {
         "opendesign.make" => "Open Design".into(),
         _ => kind.into(),
     }
+}
+
+/// Python's falsy 0, "" and empty lists and dicts.
+fn is_empty(v: &Value) -> bool {
+    match v {
+        Value::Number(n) => n.as_f64() == Some(0.0),
+        Value::String(s) => s.is_empty(),
+        Value::Array(a) => a.is_empty(),
+        Value::Object(o) => o.is_empty(),
+        _ => false,
+    }
+}
+
+/// A value as Python's `str()` writes it in an f-string.
+fn py_str(v: &Value) -> String {
+    v.as_str().map_or_else(|| v.to_string(), str::to_string)
 }
 
 #[cfg(test)]
@@ -1521,5 +1660,15 @@ for line in sys.stdin:
         );
         assert_eq!(describe(None, &json!({})), "working");
         assert_eq!(summary("rota.status", &json!({"text": "x"})), "rota.status");
+        // extensions.py's summary for a render, from what the Blender extension answers
+        assert_eq!(summary("blender.render", &json!({})), "Blender render");
+        assert_eq!(summary("blender.render", &json!({"rendered": 3, "seconds": 1.4})), "Rendered 3 frames in 1 s");
+        assert_eq!(
+            summary(
+                "blender.render",
+                &json!({"rendered": 10, "kept": 4, "claimed_elsewhere": [5, 6], "missing": [9], "seconds": 0})
+            ),
+            "Rendered 10 frames, kept 4 already there, 2 claimed elsewhere, 1 missing"
+        );
     }
 }

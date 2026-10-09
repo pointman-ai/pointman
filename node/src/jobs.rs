@@ -54,6 +54,13 @@ impl Seen {
         }
         true
     }
+
+    /// Takes an id out, so it's taken again when core sends it again: a job back in core's queue.
+    pub fn forget(&mut self, id: i64) {
+        if self.ids.remove(&id) {
+            self.order.retain(|x| *x != id);
+        }
+    }
 }
 
 /// A report's message is cut to this many characters (as the Python node's `_finish`).
@@ -175,14 +182,14 @@ pub fn undeclared(kind: &str) -> Outcome {
 
 /// Takes what core asks as it arrives: each new job runs as its own task; a cancel stops one.
 pub async fn run(ctx: Ctx, mut orders: mpsc::UnboundedReceiver<Order>) {
-    let mut seen = Seen::new(10_000);
+    let seen = Arc::new(Mutex::new(Seen::new(10_000)));
     let (stream, name) = (ctx.stream.clone(), ctx.name.clone());
     // jobs still being done (not yet reporting), so a cancel can stop them
     let running: Running = Arc::default();
     while let Some(order) = orders.recv().await {
         match order {
             Order::Run(cmd) => {
-                if !seen.insert(cmd.id) {
+                if !seen.lock().unwrap().insert(cmd.id) {
                     info!("command {} ({}) again: already taken, not run twice", cmd.id, cmd.kind);
                     continue;
                 }
@@ -195,7 +202,7 @@ pub async fn run(ctx: Ctx, mut orders: mpsc::UnboundedReceiver<Order>) {
                     continue;
                 }
                 info!("command {} ({}) for machine {}", cmd.id, cmd.kind, cmd.machine.as_deref().unwrap_or("any"));
-                start(&ctx, &running, cmd);
+                start(&ctx, &running, &seen, cmd);
             }
             Order::Cancel(id) => {
                 let job = running.lock().unwrap().remove(&id);
@@ -218,7 +225,7 @@ pub async fn run(ctx: Ctx, mut orders: mpsc::UnboundedReceiver<Order>) {
     }
 }
 
-fn start(ctx: &Ctx, running: &Running, cmd: Command) {
+fn start(ctx: &Ctx, running: &Running, seen: &Arc<Mutex<Seen>>, cmd: Command) {
     let started = Instant::now();
     let (id, kind) = (cmd.id, cmd.kind.clone());
     let job = {
@@ -228,7 +235,7 @@ fn start(ctx: &Ctx, running: &Running, cmd: Command) {
     // in `running` before the job can take itself out: its supervisor only starts after this
     running.lock().unwrap().insert(id, job.abort_handle());
     let stream = ctx.stream.clone();
-    let running = running.clone();
+    let (running, seen) = (running.clone(), seen.clone());
     tokio::spawn(async move {
         let out = match job.await {
             Ok(out) => out,
@@ -248,6 +255,11 @@ fn start(ctx: &Ctx, running: &Running, cmd: Command) {
         } else {
             // a failure's message says why (pointman-vault's never hold a value)
             warn!("command {id} ({kind}) {} in {ms:.1} ms: {}", out.status, out.message);
+        }
+        if out.status == "queued" {
+            // back in core's queue (a resumable job its extension stopped mid-way): taken again when
+            // core sends it again, here or elsewhere; forgotten first, since core may send it at once
+            seen.lock().unwrap().forget(id);
         }
         report(&stream, id, &out).await;
     });
@@ -307,6 +319,12 @@ mod tests {
         assert!(s.insert(2) && s.insert(3) && s.insert(4)); // 1 falls out
         assert!(!s.insert(4));
         assert!(s.insert(1));
+        // a job back in core's queue is taken again
+        s.forget(4);
+        assert!(s.insert(4));
+        assert!(!s.insert(4));
+        s.forget(99); // never seen: nothing changes
+        assert!(!s.insert(1));
     }
 
     fn ctx() -> Ctx {

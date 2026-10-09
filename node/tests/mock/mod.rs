@@ -53,10 +53,15 @@ pub struct Opts {
     pub questions: Arc<std::sync::atomic::AtomicUsize>,
     /// The review notes `GET /v1/node/notes` answers with (a test sets them).
     pub notes: Arc<Mutex<Value>>,
-    /// Files the node PUT to `/v1/node/blobs/{sha256}` over HTTP, by the sha256 in the path (MB-353).
+    /// Files the node PUT to `/v1/node/blobs/{sha256}` over HTTP, by the sha256 in the path (MB-353),
+    /// and what `GET /media/{sha256}/{name}` sends (a test may put files here for the node to fetch).
     pub blobs: Arc<Mutex<std::collections::BTreeMap<String, Vec<u8>>>>,
     /// Core's side of MCP servers' sign-ins (MB-352): whose tokens are whose, states, codes, tokens.
     pub oauth: Arc<Mutex<MockOAuth>>,
+    /// Board files `GET /v1/node/assets/{id}` answers with, by id (MB-356); 404 for any other.
+    pub assets: Arc<Mutex<serde_json::Map<String, Value>>>,
+    /// How long `GET /media/…` waits before it answers (a slow line).
+    pub media_delay: Duration,
 }
 
 /// Core's OAuth sign-ins for extensions (server/oauth.py), as far as the node uses them.
@@ -92,6 +97,8 @@ impl Default for Opts {
             notes: Arc::new(Mutex::new(json!([]))),
             blobs: Arc::default(),
             oauth: Arc::default(),
+            assets: Arc::default(),
+            media_delay: Duration::ZERO,
         }
     }
 }
@@ -195,6 +202,10 @@ async fn connection(
     if matches!(tcp.peek(&mut head).await, Ok(4)) && &head == b"PUT " {
         return blob(tcp, &want, &opts.blobs, &history).await;
     }
+    // a signed link to a file (`/media/{sha256}/{name}?e=…&s=…`), fetched over HTTP
+    if peeked(&tcp, 11).await.starts_with(b"GET /media/") {
+        return media(tcp, &opts.blobs, &history, opts.media_delay).await;
+    }
     let ws = tokio_tungstenite::accept_hdr_async(tcp, |req: &Request, resp: Response| {
         let got = req.headers().get("authorization").and_then(|v| v.to_str().ok()).map(str::to_string);
         auth = got.clone();
@@ -240,11 +251,12 @@ async fn connection(
                         let questions = opts.questions.clone();
                         let notes = opts.notes.clone();
                         let oauth = opts.oauth.clone();
+                        let assets = opts.assets.clone();
                         tokio::spawn(async move {
                             if hang {
                                 return;
                             }
-                            if let Some((delay, status, body)) = answer(&f, &vault, &questions, &notes, &oauth) {
+                            if let Some((delay, status, body)) = answer(&f, &vault, &questions, &notes, &oauth, &assets) {
                                 tokio::time::sleep(delay).await;
                                 let _ = out_tx.send(json!({"t": "reply", "id": f["id"], "status": status, "body": body}).to_string());
                             }
@@ -316,6 +328,54 @@ async fn blob(
     let _ = r.get_mut().write_all(reply.as_bytes()).await;
 }
 
+/// The first `n` bytes sent (fewer if the peer stops first).
+async fn peeked(tcp: &tokio::net::TcpStream, n: usize) -> Vec<u8> {
+    let mut buf = vec![0u8; n];
+    for _ in 0..200 {
+        match tcp.peek(&mut buf).await {
+            Ok(got) if got >= n => return buf,
+            Ok(0) | Err(_) => break,
+            Ok(_) => tokio::time::sleep(Duration::from_millis(5)).await,
+        }
+    }
+    let got = tcp.peek(&mut buf).await.unwrap_or(0);
+    buf.truncate(got);
+    buf
+}
+
+/// `GET /media/{sha256}/{name}`: the bytes held under that sha256 (`Opts.blobs`), else 404, after
+/// `delay`; the call in the history as `{"t": "http", "line"}`.
+async fn media(
+    tcp: tokio::net::TcpStream,
+    blobs: &Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
+    history: &Mutex<Vec<Value>>,
+    delay: Duration,
+) {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let mut r = BufReader::new(tcp);
+    let mut first = String::new();
+    let _ = r.read_line(&mut first).await;
+    loop {
+        let mut line = String::new();
+        if r.read_line(&mut line).await.unwrap_or(0) == 0 || line.trim().is_empty() {
+            break;
+        }
+    }
+    history.lock().unwrap().push(json!({"t": "http", "line": first.trim_end()}));
+    tokio::time::sleep(delay).await;
+    let path = first.split_whitespace().nth(1).unwrap_or("");
+    let sha = path.strip_prefix("/media/").and_then(|rest| rest.split('/').next()).unwrap_or("");
+    let body = blobs.lock().unwrap().get(sha).cloned();
+    let (status, body) = match body {
+        Some(b) => ("200 OK", b),
+        None => ("404 Not Found", b"{}".to_vec()),
+    };
+    let head = format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
+    let w = r.get_mut();
+    let _ = w.write_all(head.as_bytes()).await;
+    let _ = w.write_all(&body).await;
+}
+
 /// What core would answer a call with: (delay, status, body), or None to never answer.
 fn answer(
     call: &Value,
@@ -323,6 +383,7 @@ fn answer(
     questions: &std::sync::atomic::AtomicUsize,
     notes: &Mutex<Value>,
     oauth: &Mutex<MockOAuth>,
+    assets: &Mutex<serde_json::Map<String, Value>>,
 ) -> Option<(Duration, u16, Value)> {
     // core serves a node's routes at /v1/node/X and (until it goes) /api/X, with the same handlers
     let path = call["path"].as_str().unwrap_or("");
@@ -396,6 +457,14 @@ fn answer(
     }
     if method == "PATCH" && path.starts_with("/api/questions/") {
         return Some((Duration::ZERO, 200, json!({"state": body["state"]})));
+    }
+    // a board file (MB-356): the test's, by id
+    if method == "GET" && path.starts_with("/api/assets/") {
+        let id = path.trim_start_matches("/api/assets/");
+        return Some(match assets.lock().unwrap().get(id) {
+            Some(asset) => (Duration::ZERO, 200, asset.clone()),
+            None => (Duration::ZERO, 404, json!({"detail": "no such asset"})),
+        });
     }
     // publishing (files.rs): small files came in one PUT (blob), so core has every one it's asked about,
     // and takes the publish

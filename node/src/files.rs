@@ -53,6 +53,8 @@ const CHUNK_TRIES: u32 = 20;
 /// A part or chunk of 8 MiB over a slow line: minutes, not seconds.
 const PUT_TIMEOUT: Duration = Duration::from_secs(600);
 const SMALL_TIMEOUT: Duration = Duration::from_secs(120);
+/// A download's longest wait for its next bytes (the Python node's `timeout=600`).
+const DOWNLOAD_READ_TIMEOUT: Duration = Duration::from_secs(600);
 /// A JSON call over HTTPS: core stitching a big upload's parts together takes a while.
 const JSON_TIMEOUT: Duration = Duration::from_secs(900);
 
@@ -149,6 +151,69 @@ impl Files {
         progress(1.0);
         info!("uploaded {name} ({size} bytes) in {:.1} s", started.elapsed().as_secs_f64());
         Ok(sha)
+    }
+
+    /// A file core links to (a signed `/media/…` link, or a full URL), saved at `dest` by way of
+    /// `<dest>.part`; with `sha256`, kept only if its bytes match (extensions.py's `_download`). Each
+    /// read may wait up to 10 minutes, as the Python node's did; the whole may take as long as it takes.
+    pub async fn download(&self, url: &str, dest: &Path, sha256: Option<&str>) -> Result<()> {
+        let name = file_name(dest);
+        // a signed link carries its own auth, and a full URL may be a bucket's: no token goes with either
+        let full = if url.starts_with("http://") || url.starts_with("https://") {
+            url.to_string()
+        } else {
+            format!("{}{url}", self.server)
+        };
+        let mut r = self
+            .http
+            .get(&full)
+            .send()
+            .await
+            .map_err(|e| anyhow::anyhow!("couldn't fetch {name} from the board: {}", e.without_url()))?;
+        if r.status().as_u16() != 200 {
+            bail!("couldn't fetch {name} from the board ({})", r.status().as_u16());
+        }
+        let tmp = dest.with_file_name(format!("{name}.part"));
+        // written and hashed off the async threads, as it arrives
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(16);
+        let to = tmp.clone();
+        let writer = tokio::task::spawn_blocking(move || -> Result<String> {
+            let mut f = std::fs::File::create(&to).with_context(|| format!("creating {}", to.display()))?;
+            let mut h = Sha256::new();
+            while let Some(chunk) = rx.blocking_recv() {
+                h.update(&chunk);
+                f.write_all(&chunk).with_context(|| format!("writing {}", to.display()))?;
+            }
+            f.flush()?;
+            Ok(format!("{:x}", h.finalize()))
+        });
+        let got = loop {
+            match tokio::time::timeout(DOWNLOAD_READ_TIMEOUT, r.chunk()).await {
+                Ok(Ok(Some(chunk))) => {
+                    if tx.send(chunk.to_vec()).await.is_err() {
+                        break Ok(()); // the writer stopped: its error says why
+                    }
+                }
+                Ok(Ok(None)) => break Ok(()),
+                Ok(Err(e)) => break Err(anyhow::anyhow!("fetching {name} from the board: {}", e.without_url())),
+                Err(_) => break Err(anyhow::anyhow!("fetching {name}: the board sent nothing for 10 minutes")),
+            }
+        };
+        drop(tx);
+        let written = writer.await?;
+        let hash = match (got, written) {
+            (Ok(()), Ok(hash)) => hash,
+            (Err(e), _) | (_, Err(e)) => {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(e);
+            }
+        };
+        if sha256.is_some_and(|want| want != hash) {
+            let _ = std::fs::remove_file(&tmp);
+            bail!("{name} didn't match its hash; not used");
+        }
+        std::fs::rename(&tmp, dest).with_context(|| format!("moving {} into place", tmp.display()))?;
+        Ok(())
     }
 
     /// `body` is `/v1/node/publish`'s payload, except that each `files[]` entry has `file` (a path
