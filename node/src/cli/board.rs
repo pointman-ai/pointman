@@ -1,7 +1,6 @@
 //! P3 of the CLI's switch to Rust (MB-332, docs/dev/rust-cli-switch.md): the board and file verbs,
 //! with the Python `pointman`'s arguments, help and printed lines (cli.py's `cmd_push`, `cmd_sync`,
-//! `cmd_projects`, `cmd_tasks`, `cmd_pair`, and agent/channel.py). What stays on Python passes
-//! through: `pair` where core's data is on this machine.
+//! `cmd_projects`, `cmd_tasks`, `cmd_pair`, and agent/channel.py).
 
 pub mod channel;
 
@@ -88,14 +87,12 @@ const DEFAULT_PORT: u16 = 8787;
 
 #[derive(Args)]
 pub struct PairArgs {
-    #[arg(long, help = "URL the phone uses (default http://<this mac>.local:8787)")]
+    #[arg(long, help = "URL the phone uses (default: core's, or http://<this mac>.local:<port> for one here)")]
     pub url: Option<String>,
     #[arg(long, default_value = "iphone")]
     pub name: String,
-    #[arg(long, default_value_t = DEFAULT_PORT)]
+    #[arg(long, default_value_t = DEFAULT_PORT, help = "a core on this Mac: the port the phone reaches it on")]
     pub port: u16,
-    #[arg(long)]
-    pub data: Option<String>,
 }
 
 #[derive(Args)]
@@ -1008,19 +1005,13 @@ pub fn tasks(a: TasksArgs) -> Result<()> {
 /// `pointman pair`: a member token for a phone, and its QR code. Where core's data is on this machine
 /// (--data, a server on localhost or .local, or no agent.toml), the Python `pointman` makes it there.
 pub fn pair(a: PairArgs) -> Result<()> {
-    let board = match (&a.data, super::board()) {
-        (None, Ok(b)) if !local_host(&b.server) => b,
-        _ => {
-            let mut args = vec!["pair".to_string(), "--name".into(), a.name, "--port".into(), a.port.to_string()];
-            for (flag, v) in [("--url", a.url), ("--data", a.data)] {
-                if let Some(v) = v {
-                    args.extend([flag.to_string(), v]);
-                }
-            }
-            return super::python(&args);
-        }
+    let board = super::board()?;
+    let url = match a.url {
+        Some(u) => u.trim_end_matches('/').to_string(),
+        // a core on this Mac: the phone reaches it by the Mac's name, not localhost
+        None if local_host(&board.server) => local_url(a.port),
+        None => board.server.clone(),
     };
-    let url = a.url.map(|u| u.trim_end_matches('/').to_string()).unwrap_or_else(|| board.server.clone());
     let core = board.as_person()?;
     let (status, out) = core.request(
         "POST",
@@ -1038,7 +1029,7 @@ pub fn pair(a: PairArgs) -> Result<()> {
     Ok(())
 }
 
-/// A server on this machine or its network, whose data the Python `pointman` reaches directly.
+/// A server on this machine or its network.
 fn local_host(server: &str) -> bool {
     let rest = server.split_once("://").map(|(_, r)| r).unwrap_or(server);
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
@@ -1049,6 +1040,21 @@ fn local_host(server: &str) -> bool {
     };
     let host = host.to_lowercase();
     ["localhost", "127.0.0.1", "::1"].contains(&host.as_str()) || host.ends_with(".local")
+}
+
+/// Where a phone reaches a core on this Mac (cli.py's `local_url`): its Bonjour name, else localhost.
+fn local_url(port: u16) -> String {
+    let host = std::process::Command::new("scutil")
+        .args(["--get", "LocalHostName"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|h| !h.is_empty());
+    match host {
+        Some(h) => format!("http://{h}.local:{port}"),
+        None => format!("http://localhost:{port}"),
+    }
 }
 
 pub(super) fn pairing_link(url: &str, token: &str, name: Option<&str>) -> String {

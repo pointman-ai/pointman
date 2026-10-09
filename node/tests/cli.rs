@@ -319,8 +319,8 @@ fn pointman_fingerprint(key: &str) -> String {
     format!("{}-{}-{}-{}", &hex[..4], &hex[4..8], &hex[8..12], &hex[12..])
 }
 
-/// One name per command (James, thread 868 [5730]): an old name is refused here, never handed to the
-/// Python `pointman-py`, which still has some; core's own commands aren't handed to it either (MB-379).
+/// One name per command (James, thread 868 [5730]): an old name is refused here. Nothing is handed to the
+/// Python `pointman-py` (MB-379): one on the PATH would say so.
 #[test]
 fn old_names_and_cores_commands_never_reach_python() {
     let dir = std::env::temp_dir().join(format!("pointman-cli-names-{}", std::process::id()));
@@ -333,8 +333,7 @@ fn old_names_and_cores_commands_never_reach_python() {
             .args(args)
             .env_clear()
             .env("HOME", &dir)
-            .env("PATH", "/usr/bin:/bin")
-            .env("POINTMAN_PYTHON_CLI", &py)
+            .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
             .env("POINTMAN_AGENT_CONFIG", dir.join("agent.toml"))
             .output()
             .unwrap();
@@ -363,6 +362,9 @@ fn old_names_and_cores_commands_never_reach_python() {
         &["token", "keep"],
         &["run", "--takeover"],
         &["post", "#general", "hi", "--thread", "5"],
+        // core's data is never read from here: `pair` asks core over the API
+        &["pair", "--data", "/x"],
+        &["pair"],
     ] {
         let (ok, said) = run(old);
         assert!(!ok && !said.contains("PYTHON"), "{old:?}: {said}");

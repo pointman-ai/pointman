@@ -108,7 +108,6 @@ fn pointman(dir: &Path, args: &[&str], stdin: &str) -> std::process::Output {
         .args(args)
         .env("POINTMAN_AGENT_CONFIG", dir.join("agent.toml"))
         .env_remove("MB_AGENT_CONFIG")
-        .env_remove("POINTMAN_PYTHON_CLI")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -309,11 +308,9 @@ fn allow_and_disallow_each_handle() {
 fn nothing_passes_through_to_python_any_more() {
     let core = Core::start(vec![]);
     let dir = scratch("unknown", &core);
-    // a Python CLI that would say so if it were run
     let out = Command::new(env!("CARGO_BIN_EXE_pointman"))
         .args(["secrets", "rotate", "X"])
         .env("POINTMAN_AGENT_CONFIG", dir.join("agent.toml"))
-        .env("POINTMAN_PYTHON_CLI", "/usr/bin/false")
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(2), "clap's own error: {}", text(&out.stderr));

@@ -543,7 +543,7 @@ that method.
 
 `core token` and `core ext` call core as you. Core's own commands (`core serve`, `backup`, `db`,
 `storage`, `setup-local`, `token device`, and `launchd`) run where core is, so here they only say so.
-`pair` against a local board is handed to the Python `pointman-py` with the same arguments.
+Nothing is handed to Python: a node needs only this binary.
 
 ### Updating the node
 
@@ -576,5 +576,4 @@ The `POINTMAN_` ones also work with the older `MB_` prefix.
 | `POINTMAN_AGENT_STATE` | this machine's key for secrets (`secrets run`, `machine fingerprint`) |
 | `MB_BOARD_URL`, `MB_BOARD_TOKEN` | `channel` |
 | `MB_NODE_LOG` | the node's log level (`error` … `trace`) |
-| `POINTMAN_PYTHON_CLI` | where core's commands find `pointman-py` |
 | `MB_DATA`, `MB_DATABASE_URL`, `MB_STORAGE`, `PORT` | `core serve`, `backup`, `storage`, `db` ([Server](server.md), [Postgres](postgres.md)) |

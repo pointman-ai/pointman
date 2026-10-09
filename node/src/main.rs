@@ -45,12 +45,7 @@ use tracing::{info, warn};
 use tracing_subscriber::filter::LevelFilter;
 
 #[derive(Parser)]
-#[command(
-    name = "pointman",
-    version,
-    about = "Pointman: this machine's node, and the board from the command line",
-    after_help = "`pair` for a core on this machine runs on the Python `pointman-py`, which this hands it to."
-)]
+#[command(name = "pointman", version, about = "Pointman: this machine's node, and the board from the command line")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,

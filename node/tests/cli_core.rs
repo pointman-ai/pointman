@@ -126,7 +126,6 @@ fn pointman(dir: &Path, args: &[&str], stdin: &str) -> std::process::Output {
         .env("PATH", format!("{}:/bin", dir.join("bin").display()))
         .env("TZ", "UTC")
         .env("POINTMAN_AGENT_CONFIG", dir.join("agent.toml"))
-        .env("POINTMAN_PYTHON_CLI", dir.join("bin/pointman-py"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
