@@ -10,10 +10,10 @@
 //! - **The join** (`render.join`, taken wherever a splittable kind is): every part's video, fetched,
 //!   joined as one, and published as the render's file under Blender.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{bail, Context, Result};
 use regex::Regex;
@@ -41,20 +41,40 @@ pub fn asset_link(s: &str) -> Option<(i64, String)> {
     Some((c[1].parse().ok()?, c.get(2).map_or("", |m| m.as_str()).to_string()))
 }
 
+/// Each board file's fetch, by its sha256, one at a time: a split render's parts arrive together,
+/// and a second part waits for the first's download and unpack, then finds them there.
+static FETCHING: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+
 /// The board file `asset` (core's `GET /v1/node/assets/{id}`) holds, in the extension's folder
 /// (`<state>/files/<sha256>/<name>`): fetched once per version and checked against its hash. A .zip
 /// gives its one .blend, unpacked beside it once.
 pub async fn fetch(files: &dyn Files, asset: &Value, query: &str, state_dir: &Path) -> Result<PathBuf> {
     let (sha, name, url) = original(asset, query)?;
-    let folder = state_dir.join("files").join(&sha);
-    let dest = folder.join(&name);
+    let lock = FETCHING.get_or_init(Mutex::default).lock().unwrap().entry(sha.clone()).or_default().clone();
+    let got = {
+        let _one = lock.lock().await;
+        fetch_one(files, &sha, &name, &url, state_dir).await
+    };
+    // the last one waiting takes the lock away
+    let mut all = FETCHING.get_or_init(Mutex::default).lock().unwrap();
+    if Arc::strong_count(&lock) == 2 {
+        all.remove(&sha);
+    }
+    got
+}
+
+/// [`fetch`], once it's this file's turn.
+async fn fetch_one(files: &dyn Files, sha: &str, name: &str, url: &str, state_dir: &Path) -> Result<PathBuf> {
+    let folder = state_dir.join("files").join(sha);
+    let dest = folder.join(name);
     if !dest.exists() {
         std::fs::create_dir_all(&folder).with_context(|| format!("making {}", folder.display()))?;
-        files.download(&url, &dest, Some(&sha)).await?;
+        files.download(url, &dest, Some(sha)).await?;
     }
     if !dest.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
         return Ok(dest);
     }
+    let name = name.to_string();
     tokio::task::spawn_blocking(move || unpacked(&dest, &name)).await?
 }
 

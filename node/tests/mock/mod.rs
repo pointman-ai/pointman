@@ -60,6 +60,8 @@ pub struct Opts {
     pub oauth: Arc<Mutex<MockOAuth>>,
     /// Board files `GET /v1/node/assets/{id}` answers with, by id (MB-356); 404 for any other.
     pub assets: Arc<Mutex<serde_json::Map<String, Value>>>,
+    /// How long `GET /media/…` waits before it answers (a slow line).
+    pub media_delay: Duration,
 }
 
 /// Core's OAuth sign-ins for extensions (server/oauth.py), as far as the node uses them.
@@ -96,6 +98,7 @@ impl Default for Opts {
             blobs: Arc::default(),
             oauth: Arc::default(),
             assets: Arc::default(),
+            media_delay: Duration::ZERO,
         }
     }
 }
@@ -201,7 +204,7 @@ async fn connection(
     }
     // a signed link to a file (`/media/{sha256}/{name}?e=…&s=…`), fetched over HTTP
     if peeked(&tcp, 11).await.starts_with(b"GET /media/") {
-        return media(tcp, &opts.blobs).await;
+        return media(tcp, &opts.blobs, &history, opts.media_delay).await;
     }
     let ws = tokio_tungstenite::accept_hdr_async(tcp, |req: &Request, resp: Response| {
         let got = req.headers().get("authorization").and_then(|v| v.to_str().ok()).map(str::to_string);
@@ -340,8 +343,14 @@ async fn peeked(tcp: &tokio::net::TcpStream, n: usize) -> Vec<u8> {
     buf
 }
 
-/// `GET /media/{sha256}/{name}`: the bytes held under that sha256 (`Opts.blobs`), else 404.
-async fn media(tcp: tokio::net::TcpStream, blobs: &Mutex<std::collections::BTreeMap<String, Vec<u8>>>) {
+/// `GET /media/{sha256}/{name}`: the bytes held under that sha256 (`Opts.blobs`), else 404, after
+/// `delay`; the call in the history as `{"t": "http", "line"}`.
+async fn media(
+    tcp: tokio::net::TcpStream,
+    blobs: &Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
+    history: &Mutex<Vec<Value>>,
+    delay: Duration,
+) {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let mut r = BufReader::new(tcp);
     let mut first = String::new();
@@ -352,6 +361,8 @@ async fn media(tcp: tokio::net::TcpStream, blobs: &Mutex<std::collections::BTree
             break;
         }
     }
+    history.lock().unwrap().push(json!({"t": "http", "line": first.trim_end()}));
+    tokio::time::sleep(delay).await;
     let path = first.split_whitespace().nth(1).unwrap_or("");
     let sha = path.strip_prefix("/media/").and_then(|rest| rest.split('/').next()).unwrap_or("");
     let body = blobs.lock().unwrap().get(sha).cloned();

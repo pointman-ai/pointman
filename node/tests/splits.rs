@@ -432,6 +432,56 @@ async fn parts_render_into_one_folder_and_answer_with_their_frames() {
 }
 
 #[tokio::test]
+async fn parts_arriving_together_fetch_their_file_once() {
+    if !have_ffmpeg() {
+        return;
+    }
+    // a split render starts with its parts at once, the file not here yet, over a slow line: the
+    // second waits for the first's download and unpack instead of racing it
+    let dir = Scratch::new("together");
+    setup(&dir);
+    let template = dir.path("frame.png");
+    ffmpeg(&["-f", "lavfi", "-i", "testsrc=size=320x180", "-frames:v", "1", template.to_str().unwrap()]);
+    let opts = Opts { media_delay: std::time::Duration::from_secs(1), ..Default::default() };
+    let sum = board_file(&opts, 41, "shot.zip", &zip_of_a_blend(), None);
+    let mut core = Mock::start(opts).await;
+    let node = start(&dir, &core);
+    let (ctl, _) = running(&mut core, &node).await;
+    for (id, index, frames) in [(941, 1, "1-2"), (942, 2, "3-4")] {
+        let params = json!({"file": "pointman://asset/41", "frames": frames, "template": template,
+                            "part": {"of": 940, "index": index, "count": 2}});
+        let cmd = json!({"t": "command", "id": id, "kind": "blender.render", "params": params, "created_by": "james"});
+        ctl.send(Ctl::Send(cmd)).unwrap();
+    }
+    let mut ends = std::collections::BTreeMap::new();
+    while ends.len() < 2 {
+        let end = core
+            .call(180.0, |f| {
+                f["path"].as_str().is_some_and(|p| p.starts_with("/v1/node/requests/94"))
+                    && matches!(f["body"]["status"].as_str(), Some("done" | "failed" | "queued"))
+            })
+            .await
+            .unwrap_or_else(|| panic!("the parts never ended:\n{}", node.log_text()));
+        ends.insert(end["path"].as_str().unwrap().to_string(), end);
+    }
+    for end in ends.values() {
+        assert_eq!(end["body"]["status"], "done", "{end}\n{}", node.log_text());
+        let file = end["body"]["result"]["file_was"].as_str().unwrap();
+        assert!(file.ends_with("unpacked/shot/shot.blend"), "{file}");
+    }
+    let asked = core
+        .history
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|f| {
+            f["t"] == "http" && f["line"].as_str().is_some_and(|l| l.starts_with(&format!("GET /media/{sum}/")))
+        })
+        .count();
+    assert_eq!(asked, 1, "core was asked for the file {asked} times");
+}
+
+#[tokio::test]
 async fn a_join_publishes_the_parts_as_one_video() {
     if !have_ffmpeg() {
         return;
