@@ -369,13 +369,13 @@ def themes() -> list[dict]:
                                  "`themes/<id>.toml`, and your own in `~/.config/pointman/themes/`",
                                  "Edit the file; `pointman themes check` checks it", keys,
                                  (note + "." if note and not note.endswith(".") else note)))
-    files = sorted((REPO / "themes").glob("*.toml"))
+    files = [f for f in (REPO / "themes").glob("*.toml") if f.name != "schema.toml"]
+    built_in = sorted(((tomllib.loads(f.read_text(encoding="utf-8")).get("theme", {}), f) for f in files),
+                      key=lambda tf: (tf[0].get("order", 100), tf[1].stem))     # as the picker has them
     listed = []
-    for f in files:
-        if f.name == "schema.toml":
-            continue
-        t = tomllib.loads(f.read_text(encoding="utf-8")).get("theme", {})
-        listed.append(key(t.get("id", f.stem), t.get("scheme", ""), t.get("summary", "") or t.get("name", ""),
+    for t, f in built_in:
+        doc = ": ".join(x for x in (t.get("name"), t.get("summary")) if x)
+        listed.append(key(t.get("id", f.stem), t.get("scheme", ""), doc if doc.endswith(".") else doc + ".",
                           [(f.relative_to(REPO).as_posix(), None)], unlock=t.get("unlock")))
     if listed:
         out.insert(0, group("themes-builtin", THEMES, "🖼️", "Built-in themes", "`themes/*.toml`",
