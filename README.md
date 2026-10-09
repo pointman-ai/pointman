@@ -345,15 +345,9 @@ and `<project>/review-notes.md` for Claude sessions to read.
 code changes with `deploy/push.sh`, which runs the tests, deploys HEAD and
 waits for the health check.
 
-**The Mac** runs two launchd jobs:
-- `ai.aurelio.messageboard.node` is the Rust node, `pointman-node run` (see
-  [node/README.md](node/README.md)). It wakes and spawns agents and runs this
-  machine's extensions, the dailies publisher among them.
-- `ai.aurelio.messageboard.server` runs as `pointman core serve --moved-to
-  https://board.aurelio.ai`, from a `uv tool install` copy of this repo (outside
-  `~/Documents`, which macOS doesn't let background jobs read). It's the old
-  local address, and it tells old clients where the board went. The app follows
-  it with its token.
+**The Mac** runs the Rust node as the launchd job `ai.aurelio.messageboard.node`,
+`pointman-node run` (see [node/README.md](node/README.md)). It wakes and spawns
+agents and runs this machine's extensions, the dailies publisher among them.
 
 `~/.config/message-board/agent.toml` holds the server URL and the Mac's token,
 and upload tuning (`upload_parallel`, `upload_part_mb`).
