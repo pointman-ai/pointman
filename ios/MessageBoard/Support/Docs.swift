@@ -74,10 +74,16 @@ enum Docs {
 /// puts that element in the reply below (PageRefs).
 struct PagePane: View {
     @Environment(Navigator.self) private var nav
+    @Environment(\.panelBar) private var panelBar
     let thread: Int
     let open: OpenPage
     /// in a Tiles panel beside the thread: the panel's strip zooms and closes it
     var inPanel = false
+
+    /// In a panel its corners are the panel's (James, 5966 [5967]: the page's square ones showed outside the
+    /// panel's rounded edge): its bar's top two, unless the panel's strip is above it, and the page's bottom two.
+    private var corner: CGFloat { inPanel ? Radius.card : 0 }
+    private var barCorner: CGFloat { inPanel && panelBar != .always ? Radius.card : 0 }
 
     var body: some View {
         let page = open.page
@@ -113,9 +119,9 @@ struct PagePane: View {
             }
             .buttonStyle(.plain).foregroundStyle(.secondary)
             .padding(.horizontal, 12).padding(.vertical, 5)
-            .background(.bar)
+            .background(.bar, in: UnevenRoundedRectangle(topLeadingRadius: barCorner, topTrailingRadius: barCorner, style: .continuous))
             .overlay(alignment: .bottom) { Divider() }
-            DocWebView(page: page, url: open.url) { pick, url in
+            DocWebView(page: page, url: open.url, bottomCorners: corner) { pick, url in
                 NotificationCenter.default.post(name: .addToReply, object: PageAddition(thread: thread, pick: pick, page: url))
             }
         }
@@ -272,11 +278,24 @@ class KeptViewHost: NSView {
 /// Holds the page's web view (WebPageModel's), so moving the page between views moves that one view.
 final class PageHost: KeptViewHost {
     func show(_ web: WKWebView, force: Bool = true) { keep(web, force: force) }
+
+    /// Rounds its two bottom corners (a panel's; 0: square). The layer clips the web view, which draws in
+    /// its own process, where a SwiftUI clip doesn't reach.
+    func round(bottom radius: CGFloat) {
+        wantsLayer = true
+        guard let layer, layer.cornerRadius != radius || layer.masksToBounds != (radius > 0) else { return }
+        layer.cornerRadius = radius
+        layer.cornerCurve = .continuous
+        layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]      // the bottom two: an NSView's layer counts y up
+        layer.masksToBounds = radius > 0
+    }
 }
 
 struct DocWebView: NSViewRepresentable {
     let page: WebPageModel
     let url: URL
+    /// its bottom corners' radius, in a panel
+    var bottomCorners: CGFloat = 0
     /// Right-click › Add to Chat: the element, and the page it's on. Without it, only Copy.
     var addToChat: ((PagePick, URL) -> Void)? = nil
 
@@ -294,6 +313,7 @@ struct DocWebView: NSViewRepresentable {
         web.uiDelegate = context.coordinator
         web.addToChat = addToChat
         host.show(web, force: context.coordinator.made)   // made just now: it takes the page; after, only if no one on screen has it
+        host.round(bottom: bottomCorners)
         context.coordinator.made = false
     }
 

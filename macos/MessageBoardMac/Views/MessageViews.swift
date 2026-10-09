@@ -591,6 +591,8 @@ struct Composer: View {
     @Environment(Navigator.self) private var nav: Navigator?
     /// in the focused panel (always, with one): only that reply box takes the keys
     @Environment(\.panelFocused) private var panelFocused
+    /// one of several panels: its foot has the panel's rounded corners
+    @Environment(\.inPanel) private var inPanel
     @Binding var text: String
     @Binding var pending: [PendingUpload]
     var placeholder: String
@@ -688,7 +690,10 @@ struct Composer: View {
                 .stroke(focused ? Color.accentColor.opacity(0.6) : Color.secondary.opacity(0.25)))
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
-        .background(SkyEdge.bottomEdge)                   // the foot of the thread's sky (MB-178)
+        // the foot of the thread's sky (MB-178); in a panel, with the panel's corners (James, 5966 [5967])
+        .background(SkyEdge.bottomEdge, in: UnevenRoundedRectangle(bottomLeadingRadius: inPanel ? Radius.card : 0,
+                                                                   bottomTrailingRadius: inPanel ? Radius.card : 0,
+                                                                   style: .continuous))
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard let api = model.api, let urls = try? result.get() else { return }
             for url in urls { Uploader.start(url, api: api, into: $pending) }
