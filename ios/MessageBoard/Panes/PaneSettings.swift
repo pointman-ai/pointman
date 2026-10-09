@@ -1,77 +1,64 @@
 import SwiftUI
 
 // Settings › Panes (docs/dev/panes.md, "Agents drive panes"; MB-345): agents arrange the panes of the
-// person they work for unless that person turns it off, for all of them or for some. Kept in core
-// (/v1/me/panes), so it's the same on each of your devices; an agent's tools then say so. Shared with
-// the Mac.
-
-struct PaneSettings: Codable, Hashable {
-    /// agents may open, move and close your panes
-    var agents = true
-    /// handles of agents that may not
-    var blocked: [String] = []
-}
+// person they work for unless that person turns it off, for all of them or for some. Two of your
+// settings (`app.panes.agents`, `app.panes.blocked`; docs/dev/config.md, MB-367), kept in core, so it's
+// the same on each of your devices and in app.toml; an agent's tools then say so. Shared with the Mac.
 
 struct PanesSection: View {
     @Environment(AppModel.self) private var model
-    @State private var settings: PaneSettings?
-    @State private var problem: String?
 
     var body: some View {
         Section {
-            if let settings {
-                Toggle("Let agents arrange my panes", isOn: Binding(get: { settings.agents }, set: { on in
-                    save { $0.agents = on }
+            if let settings = model.config {
+                Toggle("Let agents arrange my panes", isOn: Binding(get: { settings.panesAgents }, set: { on in
+                    save { _ in [AppConfig.agentsKey: .bool(on)] }
                 }))
                 .accessibilityIdentifier("panes-agents")
-                if settings.agents {
-                    ForEach(settings.blocked, id: \.self) { handle in
+                if settings.panesAgents {
+                    ForEach(settings.panesBlocked, id: \.self) { handle in
                         LabeledContent("@\(handle)") {
-                            Button("Allow") { save { $0.blocked.removeAll { $0 == handle } } }
+                            Button("Allow") { save { blocked($0.panesBlocked.filter { $0 != handle }) } }
                         }
                     }
                     if !agents.isEmpty {
                         Menu("Not this agent…") {
                             ForEach(agents, id: \.self) { handle in
-                                Button("@\(handle)") { save { $0.blocked.append(handle) } }
+                                Button("@\(handle)") { save { blocked($0.panesBlocked + [handle]) } }
                             }
                         }
                     }
                 }
-            } else if let problem {
-                Text(problem).foregroundStyle(.secondary)
+                Picker("When a terminal ends", selection: Binding(get: { settings.terminalOnExit }, set: { pick in
+                    save { _ in [AppConfig.onExitKey: .string(pick.rawValue)] }
+                })) {
+                    Text("Close its pane").tag(AppConfig.OnExit.close)
+                    Text("Back to Open a terminal").tag(AppConfig.OnExit.retry)
+                }
+                .accessibilityIdentifier("panes-terminal-on-exit")
             } else {
                 ProgressView()
             }
         } header: {
             Text("Panes")
         } footer: {
-            Text("Agents you work with open, move and close panes beside their work, each change with Undo. They never see what's in a pane, and a shell still needs this device to sign.")
+            Text("Agents you work with open, move and close panes beside their work, each change with Undo. They never see what's in a pane, and a shell still needs this device to sign. These follow you to each of your devices and to ~/.config/pointman/app.toml.")
         }
-        .task { await load() }
+        .task { await model.refreshConfig() }
     }
 
     /// agents in the workspace that aren't blocked yet
     private var agents: [String] {
-        model.members.filter { $0.isAgent && !(settings?.blocked.contains($0.handle) ?? false) }.map(\.handle).sorted()
+        let blocked = model.config?.panesBlocked ?? []
+        return model.members.filter { $0.isAgent && !blocked.contains($0.handle) }.map(\.handle).sorted()
     }
 
-    private func load() async {
-        guard let api = model.api else { return }
-        do { settings = try await api.paneSettings() } catch { problem = "This board doesn't keep pane settings yet." }
+    private func blocked(_ handles: [String]) -> [String: JSONValue] {
+        [AppConfig.blockedKey: .array(handles.map(JSONValue.string))]
     }
 
-    /// shown at once, then saved; put back if core says no
-    private func save(_ change: (inout PaneSettings) -> Void) {
-        guard let api = model.api, var next = settings else { return }
-        let before = next
-        change(&next)
-        settings = next
-        Task {
-            do { settings = try await api.savePaneSettings(next) } catch {
-                settings = before
-                model.notice = "Couldn't save that: \(LoadFailure(error).message)"
-            }
-        }
+    /// shown at once, then saved with the version it was read at; put back if core says no
+    private func save(_ change: @escaping (AppConfig) -> [String: JSONValue]) {
+        Task { await model.setConfig(change) }
     }
 }

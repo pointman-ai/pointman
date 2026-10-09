@@ -2877,7 +2877,7 @@ final class PageAboveThreadTests: XCTestCase {
     }
 }
 
-/// A GitHub link's diff in a panel beside its thread (649 [4424]), as a page is.
+/// A GitHub link in a panel beside its thread (649 [4424]), as a page is: the github extension's view pane.
 @MainActor
 final class GitHubPanelTests: XCTestCase {
     private let pr = URL(string: "https://github.com/pointman-ai/pointman/pull/42")!
@@ -2910,16 +2910,13 @@ final class GitHubPanelTests: XCTestCase {
         XCTAssertEqual(nav.panels.count, 2)
         XCTAssertEqual(nav.panels.focusedPanel?.content, .thread(40))   // the thread keeps the focus
         XCTAssertEqual(PanelTitles.title(github?.content, model: AppModel()), "PR #42 · pointman")
-        let view = nav.panels.gitHubView(github!)
-        XCTAssertEqual(view?.url, pr)
+        let id = github?.id
 
         let file = URL(string: "https://github.com/pointman-ai/pointman/blob/69d21dd/macos/Panels.swift#L10-L20")!
-        XCTAssertTrue(nav.handle(file))                           // the next link: the same panel, asked again
+        XCTAssertTrue(nav.handle(file))                           // the next link: the same panel, its pane asked again
         XCTAssertEqual(nav.panels.count, 2)
+        XCTAssertEqual(github?.id, id)
         XCTAssertEqual(github?.content?.url, file.absoluteString)
-        XCTAssertTrue(nav.panels.gitHubView(github!) === view)
-        XCTAssertEqual(view?.url, file)
-        XCTAssertEqual(view?.state, .loading)
         let issue = URL(string: "https://github.com/pointman-ai/pointman/issues/7")!
         XCTAssertTrue(nav.handle(issue))                          // an issue's conversation, in the same panel
         XCTAssertEqual(nav.panels.count, 2)

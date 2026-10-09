@@ -25,6 +25,13 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /apps/{app}`.
     /// - Remark: Generated from `#/paths//apps/{app}/delete(signOutApp)`.
     func signOutApp(_ input: Operations.SignOutApp.Input) async throws -> Operations.SignOutApp.Output
+    /// Config Schema
+    ///
+    /// Every setting: what it takes, its default, and what it does.
+    ///
+    /// - Remark: HTTP `GET /config/schema`.
+    /// - Remark: Generated from `#/paths//config/schema/get(configSchema)`.
+    func configSchema(_ input: Operations.ConfigSchema.Input) async throws -> Operations.ConfigSchema.Output
     /// List Extensions
     ///
     /// Every extension the caller can install: what it adds (commands, tools for agents) and its
@@ -107,6 +114,22 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /me/avatar`.
     /// - Remark: Generated from `#/paths//me/avatar/delete(removeAvatar)`.
     func removeAvatar(_ input: Operations.RemoveAvatar.Input) async throws -> Operations.RemoveAvatar.Output
+    /// Get Config
+    ///
+    /// Your settings, every key with its default filled in where you set none.
+    ///
+    /// - Remark: HTTP `GET /me/config`.
+    /// - Remark: Generated from `#/paths//me/config/get(getConfig)`.
+    func getConfig(_ input: Operations.GetConfig.Input) async throws -> Operations.GetConfig.Output
+    /// Put Config
+    ///
+    /// Change some of your settings, with the version you read: 409 with `current` if another device of
+    /// yours changed them since; 400 for a key there's no such setting for, or a value it doesn't take. Your
+    /// apps get `config.updated`.
+    ///
+    /// - Remark: HTTP `PUT /me/config`.
+    /// - Remark: Generated from `#/paths//me/config/put(putConfig)`.
+    func putConfig(_ input: Operations.PutConfig.Input) async throws -> Operations.PutConfig.Output
     /// List Devices
     ///
     /// Your devices' keys, oldest first.
@@ -126,7 +149,7 @@ internal protocol APIProtocol: Sendable {
     /// Remove Device
     ///
     /// Forget one of your devices' keys here. Nodes that pinned it keep it until it's unpinned there
-    /// (`pointman-node allow --device-remove`). A device's app only; audited.
+    /// (`pointman devices remove`). A device's app only; audited.
     ///
     /// - Remark: HTTP `DELETE /me/devices/{device}`.
     /// - Remark: Generated from `#/paths//me/devices/{device}/delete(removeDevice)`.
@@ -139,20 +162,6 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /me/pairings`.
     /// - Remark: Generated from `#/paths//me/pairings/post(newPairing)`.
     func newPairing(_ input: Operations.NewPairing.Input) async throws -> Operations.NewPairing.Output
-    /// Get Pane Settings
-    ///
-    /// Whether agents may arrange your panes (docs/dev/panes.md, "Agents drive panes").
-    ///
-    /// - Remark: HTTP `GET /me/panes`.
-    /// - Remark: Generated from `#/paths//me/panes/get(getPaneSettings)`.
-    func getPaneSettings(_ input: Operations.GetPaneSettings.Input) async throws -> Operations.GetPaneSettings.Output
-    /// Put Pane Settings
-    ///
-    /// Let agents arrange your panes, or not; or not these ones.
-    ///
-    /// - Remark: HTTP `PUT /me/panes`.
-    /// - Remark: Generated from `#/paths//me/panes/put(putPaneSettings)`.
-    func putPaneSettings(_ input: Operations.PutPaneSettings.Input) async throws -> Operations.PutPaneSettings.Output
     /// My Progress
     ///
     /// Your days on the board, your current streak (in your time zone), decisions you've answered and
@@ -1323,6 +1332,15 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Config Schema
+    ///
+    /// Every setting: what it takes, its default, and what it does.
+    ///
+    /// - Remark: HTTP `GET /config/schema`.
+    /// - Remark: Generated from `#/paths//config/schema/get(configSchema)`.
+    internal func configSchema(headers: Operations.ConfigSchema.Input.Headers = .init()) async throws -> Operations.ConfigSchema.Output {
+        try await configSchema(Operations.ConfigSchema.Input(headers: headers))
+    }
     /// List Extensions
     ///
     /// Every extension the caller can install: what it adds (commands, tools for agents) and its
@@ -1451,6 +1469,32 @@ extension APIProtocol {
     internal func removeAvatar(headers: Operations.RemoveAvatar.Input.Headers = .init()) async throws -> Operations.RemoveAvatar.Output {
         try await removeAvatar(Operations.RemoveAvatar.Input(headers: headers))
     }
+    /// Get Config
+    ///
+    /// Your settings, every key with its default filled in where you set none.
+    ///
+    /// - Remark: HTTP `GET /me/config`.
+    /// - Remark: Generated from `#/paths//me/config/get(getConfig)`.
+    internal func getConfig(headers: Operations.GetConfig.Input.Headers = .init()) async throws -> Operations.GetConfig.Output {
+        try await getConfig(Operations.GetConfig.Input(headers: headers))
+    }
+    /// Put Config
+    ///
+    /// Change some of your settings, with the version you read: 409 with `current` if another device of
+    /// yours changed them since; 400 for a key there's no such setting for, or a value it doesn't take. Your
+    /// apps get `config.updated`.
+    ///
+    /// - Remark: HTTP `PUT /me/config`.
+    /// - Remark: Generated from `#/paths//me/config/put(putConfig)`.
+    internal func putConfig(
+        headers: Operations.PutConfig.Input.Headers = .init(),
+        body: Operations.PutConfig.Input.Body
+    ) async throws -> Operations.PutConfig.Output {
+        try await putConfig(Operations.PutConfig.Input(
+            headers: headers,
+            body: body
+        ))
+    }
     /// List Devices
     ///
     /// Your devices' keys, oldest first.
@@ -1480,7 +1524,7 @@ extension APIProtocol {
     /// Remove Device
     ///
     /// Forget one of your devices' keys here. Nodes that pinned it keep it until it's unpinned there
-    /// (`pointman-node allow --device-remove`). A device's app only; audited.
+    /// (`pointman devices remove`). A device's app only; audited.
     ///
     /// - Remark: HTTP `DELETE /me/devices/{device}`.
     /// - Remark: Generated from `#/paths//me/devices/{device}/delete(removeDevice)`.
@@ -1505,30 +1549,6 @@ extension APIProtocol {
         body: Operations.NewPairing.Input.Body
     ) async throws -> Operations.NewPairing.Output {
         try await newPairing(Operations.NewPairing.Input(
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Get Pane Settings
-    ///
-    /// Whether agents may arrange your panes (docs/dev/panes.md, "Agents drive panes").
-    ///
-    /// - Remark: HTTP `GET /me/panes`.
-    /// - Remark: Generated from `#/paths//me/panes/get(getPaneSettings)`.
-    internal func getPaneSettings(headers: Operations.GetPaneSettings.Input.Headers = .init()) async throws -> Operations.GetPaneSettings.Output {
-        try await getPaneSettings(Operations.GetPaneSettings.Input(headers: headers))
-    }
-    /// Put Pane Settings
-    ///
-    /// Let agents arrange your panes, or not; or not these ones.
-    ///
-    /// - Remark: HTTP `PUT /me/panes`.
-    /// - Remark: Generated from `#/paths//me/panes/put(putPaneSettings)`.
-    internal func putPaneSettings(
-        headers: Operations.PutPaneSettings.Input.Headers = .init(),
-        body: Operations.PutPaneSettings.Input.Body
-    ) async throws -> Operations.PutPaneSettings.Output {
-        try await putPaneSettings(Operations.PutPaneSettings.Input(
             headers: headers,
             body: body
         ))

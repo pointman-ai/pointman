@@ -217,10 +217,8 @@ private struct PanelFrame: View {
             }
             Spacer(minLength: Space.s)
             Group {
-                if panel.content?.kind == .github, let view = panels.gitHubView(panel) {
-                    Button { view.reload() } label: { Image(systemName: "arrow.clockwise") }
-                        .help("Ask GitHub again")
-                    Button { GitHubViewer.openOutside(view.url) } label: { Image(systemName: "safari") }
+                if panel.content?.kind == .github, let url = panel.content?.url.flatMap(URL.init(string:)) {
+                    Button { GitHubViewer.openOutside(url) } label: { Image(systemName: "safari") }
                         .help("Open on GitHub")
                         .accessibilityLabel("Open on GitHub")
                 }
@@ -311,11 +309,9 @@ private struct PanelBody: View {
         case .artifact?:
             if let asset = panel.content?.asset { ArtifactPanel(asset: asset) }
         case .accounts?:
-            // rota's own pane where a node runs it (P5), else the app's
-            PaneOrNative(slot: panel.id, request: .accounts(source: panel.content?.source),
-                         isGone: { [panels = nav.panels, id = panel.id] in panels.tree.panel(id) == nil }) {
-                AccountsPanel(source: panel.content?.source)
-            }
+            // rota's own pane (P5), and only that (James, 5179 [5635])
+            ExtensionPane(slot: panel.id, request: .accounts(source: panel.content?.source),
+                          isGone: { [panels = nav.panels, id = panel.id] in panels.tree.panel(id) == nil })
         case .terminal?:
             TerminalPanel(panel: panel)
         case .page?:
@@ -327,46 +323,11 @@ private struct PanelBody: View {
             PanePanel(panel: panel)
         case .github?:
             if let url = panel.content?.url.flatMap(URL.init(string:)) {
-                // the github extension's view pane where a node runs it (P5), else the app's own viewer
-                PaneOrNative(slot: panel.id, request: .gitHub(url),
-                             isGone: { [panels = nav.panels, id = panel.id] in panels.tree.panel(id) == nil }) { gitHubViewer }
+                // the github extension's view pane (P5), and only that (James, 5179 [5635])
+                ExtensionPane(slot: panel.id, request: .gitHub(url),
+                              isGone: { [panels = nav.panels, id = panel.id] in panels.tree.panel(id) == nil })
             }
         }
-    }
-}
-
-extension PanelBody {
-    @ViewBuilder var gitHubViewer: some View {
-        if let view = nav.panels.gitHubView(panel) {
-            GitHubViewerView(load: view) { url in        // the GitHub App can't see it: GitHub's own page instead
-                GitHubViewer.openOutside(url)
-                withAnimation(.snappy(duration: 0.2)) { nav.panels.close(panel.id) }
-            }
-            .safeAreaInset(edge: .top, spacing: 0) { if !inPanel { GitHubAloneBar(view: view) } }
-            .id(ObjectIdentifier(view))
-        }
-    }
-}
-
-/// A GitHub panel left on its own (no strip): Ask Again and Open on GitHub above the diff.
-private struct GitHubAloneBar: View {
-    let view: GitHubViewLoad
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: PanelKind.github.symbol).foregroundStyle(.secondary)
-            Text(GitHubViewer.label(view.url)).font(.callout.weight(.semibold)).lineLimit(1)
-            Spacer(minLength: 8)
-            Button { view.reload() } label: { Image(systemName: "arrow.clockwise").hoverTarget() }
-                .help("Ask GitHub again")
-            Button { GitHubViewer.openOutside(view.url) } label: { Image(systemName: "safari").hoverTarget() }
-                .help("Open on GitHub")
-                .accessibilityLabel("Open on GitHub")
-        }
-        .buttonStyle(.plain).foregroundStyle(.secondary)
-        .padding(.horizontal, 12).padding(.vertical, 5)
-        .background(.bar)
-        .overlay(alignment: .bottom) { Divider() }
     }
 }
 

@@ -957,7 +957,7 @@ struct WorkingRow: View {
                     }
                 }
                 if !typeSize.isAccessibilitySize { Spacer() }
-                OpenSessionButton(handle: run.handle, thread: run.threadId)
+                OpenSessionButton(handle: run.handle)
                 if run.status == "running" {
                     Button("Stop", role: .destructive, action: onStop)
                         .buttonStyle(.bordered).controlSize(.small)
@@ -973,7 +973,7 @@ struct WorkingRow: View {
         .accessibilityAction(named: "Stop") { if run.status == "running" { onStop() } }
         .accessibilityAction(named: "What it's been doing") { history = true }
         .accessibilityAction(named: "Open session") {
-            if model.canOpenTerminals { Task { await model.openSession(run.handle, thread: run.threadId) } }
+            if model.canOpenTerminals { Task { await model.openSession(run.handle) } }
         }
         .popover(isPresented: $history) { RunHistory(run: run.id, name: run.name) }
     }

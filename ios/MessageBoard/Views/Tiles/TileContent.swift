@@ -2,8 +2,8 @@ import SwiftUI
 
 // What a panel shows on the iPad and iPhone (MB-290, MB-342), each kind its native view: a thread is
 // the thread view, a terminal the terminal (or its opener), an extension's pane PaneView through the
-// hub, and Inbox, a file or artifact, a page, a GitHub link and the Claude accounts their own. Shared
-// by the iPad's tiles and the iPhone's stack.
+// hub (a GitHub link and the Claude accounts too: github's and rota's panes), and Inbox, a file or
+// artifact and a page their own. Shared by the iPad's tiles and the iPhone's stack.
 
 struct TileContent: View {
     @Environment(AppModel.self) private var model
@@ -43,10 +43,8 @@ struct TileContent: View {
                 AssetDetailView(assetId: asset, initialVersion: panel.content?.version)
             }
         case .accounts?:
-            PaneOrNative(slot: panel.id, request: .accounts(source: panel.content?.source),     // rota's pane (P5)
-                         isGone: { [tiles, id = panel.id] in tiles.tree.panel(id) == nil }) {
-                TileAccounts(source: panel.content?.source)
-            }
+            ExtensionPane(slot: panel.id, request: .accounts(source: panel.content?.source),    // rota's pane only (P5)
+                          isGone: { [tiles, id = panel.id] in tiles.tree.panel(id) == nil })
         case .terminal?:
             TerminalTile(panel: panel)
         case .page?:
@@ -55,8 +53,8 @@ struct TileContent: View {
             }
         case .github?:
             if let url = panel.content?.url.flatMap(URL.init(string:)) {
-                PaneOrNative(slot: panel.id, request: .gitHub(url),                                   // github's pane (P5)
-                             isGone: { [tiles, id = panel.id] in tiles.tree.panel(id) == nil }) { TileGitHub(url: url).id(url) }
+                ExtensionPane(slot: panel.id, request: .gitHub(url),                                  // github's pane only (P5)
+                              isGone: { [tiles, id = panel.id] in tiles.tree.panel(id) == nil })
             }
         case .pane?:
             PaneTile(panel: panel)
@@ -220,34 +218,52 @@ struct TerminalTile: View {
     }
 
     var body: some View {
-        if let session {
-            VStack(spacing: 0) {
-                TerminalLiveBanner(session: session)
-                    .padding(.horizontal, Space.m).padding(.vertical, Space.s)
-                TerminalCanvas(session: session, box: screen)
-                    .clipShape(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
-                    .padding(.horizontal, Space.s)
-                if session.isLive && session.target.kind == .session && TerminalTyping.allowed {
-                    HStack {
-                        Spacer()
-                        Button(session.keysOn ? "Give back the keys" : "Take the keys") {
-                            session.takeKeys(!session.keysOn)
-                            if session.keysOn { screen.view?.becomeFirstResponder() } else { screen.view?.resignFirstResponder() }
-                        }
-                        .buttonStyle(.bordered)
+        Group {
+            if let session { live(session) } else { opener }
+        }
+        .onChange(of: session?.ended ?? false, initial: true) { _, ended in if ended { exited() } }
+    }
+
+    private func live(_ session: TerminalSession) -> some View {
+        VStack(spacing: 0) {
+            TerminalLiveBanner(session: session)
+                .padding(.horizontal, Space.m).padding(.vertical, Space.s)
+            TerminalCanvas(session: session, box: screen)
+                .clipShape(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
+                .padding(.horizontal, Space.s)
+            if session.isLive && session.target.kind == .session && TerminalTyping.allowed {
+                HStack {
+                    Spacer()
+                    Button(session.keysOn ? "Give back the keys" : "Take the keys") {
+                        session.takeKeys(!session.keysOn)
+                        if session.keysOn { screen.view?.becomeFirstResponder() } else { screen.view?.resignFirstResponder() }
                     }
-                    .padding(Space.s)
+                    .buttonStyle(.bordered)
                 }
+                .padding(Space.s)
             }
-            .background { SkyBackground() }
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(role: .destructive) { session.close() } label: { Image(systemName: "xmark.circle") }
-                        .accessibilityLabel("End the terminal")
-                }
+        }
+        .background { SkyBackground() }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(role: .destructive) { session.close() } label: { Image(systemName: "xmark.circle") }
+                    .accessibilityLabel("End the terminal")
             }
-        } else {
-            opener
+        }
+    }
+
+    /// Its shell exited or its agent's session ended: the panel closes, or goes back to Open a terminal
+    /// with no line to open the same one again (`app.panes.terminal.on_exit`; James, 4841 [5609]).
+    private func exited() {
+        guard let s = session else { return }
+        model.dismissTerminal(s)
+        switch (model.config ?? AppConfig()).terminalOnExit {
+        case .close where tiles.tree.leaves.count > 1:
+            withAnimation(.snappy(duration: 0.2)) { tiles.close(panel.id) }
+        case .close:
+            tiles.set(panel.id, content: nil)               // the last panel stays, asking what goes in it
+        case .retry:
+            tiles.set(panel.id, content: PanelContent(kind: .terminal))
         }
     }
 
@@ -261,8 +277,7 @@ struct TerminalTile: View {
     /// what the layout says this panel opened, when it isn't open now
     private var saved: TerminalTarget? {
         guard case .object(let t)? = panel.content?.pane?.raw["terminal"], let machine = t["machine"]?.string else { return nil }
-        let thread = t["thread"]?.string.flatMap { Int($0.replacingOccurrences(of: "thr_", with: "")) }
-        if t["kind"]?.string == "session", let handle = t["handle"]?.string { return .session(handle, on: machine, thread: thread) }
+        if t["kind"]?.string == "session", let handle = t["handle"]?.string { return .session(handle, on: machine) }
         return .shell(on: machine, in: t["folder"]?.string)
     }
 
@@ -305,36 +320,3 @@ struct TerminalTile: View {
     }
 }
 
-/// A GitHub link's diff in a panel: its viewer, kept while the panel shows that link.
-private struct TileGitHub: View {
-    let url: URL
-    @State private var load: GitHubViewLoad?
-
-    var body: some View {
-        Group {
-            if let load { GitHubViewerView(load: load) { GitHubViewer.openOutside($0) } }
-            else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
-        }
-        .onAppear { if load == nil { load = GitHubViewLoad(url: url) } }
-    }
-}
-
-/// The Claude accounts (rota) on the machine its source names, or the first that has them.
-private struct TileAccounts: View {
-    @Environment(AppModel.self) private var model
-    let source: String?
-
-    private var machine: String? {
-        if let s = source, let at = s.lastIndex(of: "@") { return String(s[s.index(after: at)...]) }
-        return model.machines.first?.machine
-    }
-
-    var body: some View {
-        List {
-            if let machine { RotaAccountsSection(machine: machine) }
-            else { ProgressView() }
-        }
-        .scrollContentBackground(.hidden)
-        .background { SkyBackground() }
-    }
-}

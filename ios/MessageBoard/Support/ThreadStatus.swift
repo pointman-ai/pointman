@@ -126,7 +126,7 @@ struct ThreadStatusLines: View {
         #endif
         .contextMenu {
             if model.canOpenTerminals {
-                Button { Task { await model.openSession(line.handle, thread: line.thread ?? here) } } label: {
+                Button { Task { await model.openSession(line.handle) } } label: {
                     TerminalButtonLabel(title: "Open session", symbol: "apple.terminal")
                 }
             }

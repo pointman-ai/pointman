@@ -23,16 +23,15 @@ struct TerminalTarget: Hashable, Identifiable {
     enum Kind: String { case session, shell }
     let kind: Kind
     let machine: String
-    /// a session: the agent, and the thread its session is for
+    /// a session: the agent (it has one session, whatever thread it's at work in; thread 1018 [5655])
     var handle: String? = nil
-    var thread: Int? = nil
     /// a shell: where it starts (the login shell's home when nil)
     var folder: String? = nil
 
-    var id: String { [kind.rawValue, machine, handle ?? "", thread.map(String.init) ?? "", folder ?? ""].joined(separator: "|") }
+    var id: String { [kind.rawValue, machine, handle ?? "", folder ?? ""].joined(separator: "|") }
 
-    static func session(_ handle: String, on machine: String, thread: Int?) -> TerminalTarget {
-        TerminalTarget(kind: .session, machine: machine, handle: handle, thread: thread)
+    static func session(_ handle: String, on machine: String) -> TerminalTarget {
+        TerminalTarget(kind: .session, machine: machine, handle: handle)
     }
 
     static func shell(on machine: String, in folder: String?) -> TerminalTarget {
@@ -315,6 +314,13 @@ enum TermFrame {
         default: return code.prefix(1).uppercased() + code.dropFirst() + (code.hasSuffix(".") ? "" : ".")
         }
     }
+
+    /// The node closed it because what ran in it ended by itself: the shell exited ("the shell exited (0)")
+    /// or the agent's session ended. Not a close you asked for, a drop or an error.
+    static func ended(_ code: String?) -> Bool {
+        let code = code?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
+        return code == "exited" || code == "exit" || code.hasPrefix("the shell exited") || code == "the agent's session ended"
+    }
 }
 
 /// Where a terminal's frames go when it's open in your own terminal app: the app's end of
@@ -442,6 +448,9 @@ final class TerminalSession: Identifiable {
     /// a session's pane, as the node said it is (the view draws it at that size)
     private(set) var paneSize: Size?
     private(set) var openedAt: Date?
+    /// its shell exited or its agent's session ended (TermFrame.ended): a pane then does what
+    /// `app.panes.terminal.on_exit` says (James, 4841 [5609])
+    private(set) var ended = false
     private(set) var bytesIn = 0
     private(set) var bytesOut = 0
 
@@ -706,7 +715,7 @@ final class TerminalSession: Identifiable {
         case "closed", "close":
             let reason: String? = TermFrame.field(frame, "reason")
             socket?.close()
-            finish(TermFrame.reason(reason))
+            finish(TermFrame.reason(reason), ended: TermFrame.ended(reason))
         default:
             break
         }
@@ -758,7 +767,7 @@ final class TerminalSession: Identifiable {
             let reason: String? = TermFrame.field(frame, "reason")
             socket?.close()
             outside?.close()
-            finish(TermFrame.reason(reason))
+            finish(TermFrame.reason(reason), ended: TermFrame.ended(reason))
         }
     }
 
@@ -819,7 +828,7 @@ final class TerminalSession: Identifiable {
         finish("Closed in \(outsideApp ?? "your terminal").")
     }
 
-    private func finish(_ why: String) {
+    private func finish(_ why: String, ended: Bool = false) {
         reader?.cancel()
         reader = nil
         heartbeat?.cancel()
@@ -827,7 +836,10 @@ final class TerminalSession: Identifiable {
         socket = nil
         connect = nil
         queued = []
-        if phase.isOpen { phase = .closed(why) }
+        if phase.isOpen {
+            self.ended = ended
+            phase = .closed(why)
+        }
     }
 }
 
@@ -910,7 +922,7 @@ extension AppModel {
 }
 
 extension AppModel {
-    /// Debug builds: `-MBTerminal "shell studio ~/x"` or `-MBTerminal "session scene studio 868"` opens
+    /// Debug builds: `-MBTerminal "shell studio ~/x"` or `-MBTerminal "session scene studio"` opens
     /// one at launch, for renders and UI tests (with `-MBSkipUnlock YES`).
     func openTerminalFromLaunch() async {
         #if DEBUG
@@ -920,7 +932,7 @@ extension AppModel {
         if words.first == "shell", words.count >= 2 {
             await openTerminal(.shell(on: words[1], in: words.count > 2 ? words[2...].joined(separator: " ") : nil))
         } else if words.first == "session", words.count >= 3 {
-            await openTerminal(.session(words[1], on: words[2], thread: words.count > 3 ? Int(words[3]) : nil))
+            await openTerminal(.session(words[1], on: words[2]))
         }
         #endif
     }
@@ -1074,7 +1086,7 @@ extension MachineNodes {
 extension AppModel {
     /// "Open session" on an agent's status line or run row: its machine from core's agent registry,
     /// then the terminal. Only an agent whose session stays open (resident, in herdr) has one to watch.
-    func openSession(_ handle: String, thread: Int?) async {
+    func openSession(_ handle: String) async {
         guard let api else { return }
         let v1 = BoardV1(api)
         do {
@@ -1088,7 +1100,7 @@ extension AppModel {
                 notice = "@\(handle)'s session isn't kept open between posts, so there's nothing to watch."
                 return
             }
-            await openTerminal(.session(handle, on: machine, thread: thread))
+            await openTerminal(.session(handle, on: machine))
         } catch {
             notice = "Couldn't open @\(handle)'s session: \(LoadFailure(error).message)"
         }
@@ -1099,11 +1111,10 @@ extension AppModel {
 struct OpenSessionButton: View {
     @Environment(AppModel.self) private var model
     let handle: String
-    let thread: Int?
 
     var body: some View {
         if model.canOpenTerminals {
-            Button { Task { await model.openSession(handle, thread: thread) } } label: {
+            Button { Task { await model.openSession(handle) } } label: {
                 Image(systemName: "apple.terminal")
                     .font(.subheadline.weight(.medium))
                     #if os(iOS)

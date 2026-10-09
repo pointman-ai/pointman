@@ -5,20 +5,16 @@ import AppKit
 import UIKit
 #endif
 
-// GitHub links in the apps' own viewer (James, 649 [4424], [4500]): a PR, an issue, a commit, or a file
-// at a commit (#L10-L20) opens in a `.github` panel beside its thread on the Mac instead of in the
-// browser. Files: the PR's state, each file's diff with its lines coloured and its header folding, and
-// for a file link the file itself, scrolled to the lines it points at, with its PR's change to it below.
-// Conversation, beside it on a PR and alone on an issue: the description, comments, reviews and their
-// comments on lines (GitHubConversation.swift). What it shows comes through one function
-// (GitHubViewer.fetch: a node's `github` extension, by a job); a link no machine shows opens on GitHub,
-// as before. The views are shared, so the iPad can show them as a pane later (MB-301); for now only
-// the Mac opens them, and on the iPhone and iPad links open on GitHub.
+// GitHub links in the apps (James, 649 [4424], [4500]): a PR, an issue, a commit, or a file at a commit
+// (#L10-L20) opens in a `.github` panel beside its thread on the Mac, which is the `github` extension's
+// view pane (ExtensionPane; no viewer of the app's own: James, 5179 [5635]). Here: which links those are,
+// and the boxes the pane's `code` and `diff` blocks are drawn in (PaneBlocksView), each file's lines
+// coloured, a long one folded, and a file link's lines picked out.
 
 enum GitHubViewer {
-    /// A machine of the workspace runs the `github` extension, which answers the viewer's job. Until one
-    /// does (MB-299), GitHub links open on GitHub at once, as before, not in a panel that would only wait
-    /// for no one and close again. Set from the extensions list (AppModel.refreshExtensionLinks).
+    /// A machine of the workspace runs the `github` extension, whose pane shows the link. Until one does
+    /// (MB-299), GitHub links open on GitHub at once, not in a panel that would only say no node runs
+    /// it. Set from the extensions list (AppModel.refreshExtensionLinks).
     nonisolated(unsafe) static var offered = false
 
     /// Whether the extensions list has `github` on some node. Core's GitHub App and the extension are one
@@ -94,16 +90,6 @@ enum GitHubViewer {
         GitHubLinks.parse(url.absoluteString)?.label ?? "GitHub"
     }
 
-    /// What the viewer shows for a link (649 [4444]: one function, whatever it comes from; the shape
-    /// stays). Nil when no machine shows it: open it on GitHub.
-    @MainActor
-    static func fetch(_ url: URL, model: AppModel) async throws -> GitHubView? {
-        guard let api = model.api else { throw APIError.notPaired }
-        let v1 = BoardV1(api)
-        guard let ws = try await model.workspaceID(v1) else { return nil }
-        return try await v1.gitHubView(url.absoluteString, in: ws)
-    }
-
     /// On GitHub itself, in the browser, past the app's own link handling.
     @MainActor
     static func openOutside(_ url: URL) {
@@ -146,35 +132,6 @@ enum GitHubViewer {
         return from...to
     }
 
-    /// The viewer's tabs, GitHub's way: a PR's Conversation (its description, comments and reviews;
-    /// James, 649 [4500]) and Files; an issue's conversation alone, a commit's or a file's files alone.
-    enum Tab: String, Hashable {
-        case conversation = "Conversation"
-        case files = "Files"
-    }
-
-    static func tabs(_ view: GitHubView) -> [Tab] {
-        (view.thread == nil ? [] : [.conversation]) + (view.kind == "issue" ? [] : [.files])
-    }
-
-    /// The tab a link opens on, as on GitHub: a PR's own link its conversation, its /files (or a commit
-    /// in it) the files.
-    static func firstTab(_ url: URL, _ view: GitHubView) -> Tab {
-        let tabs = tabs(view)
-        let p = url.path.split(separator: "/")
-        let files = view.kind == "commit" || view.kind == "file" || (p.count >= 5 && ["files", "changes", "commits"].contains(p[4]))
-        let tab: Tab = files ? .files : .conversation
-        return tabs.contains(tab) ? tab : tabs.first ?? .files
-    }
-
-    /// The number beside a tab's name: the comments, or the files changed.
-    static func count(_ tab: Tab, _ view: GitHubView) -> Int? {
-        switch tab {
-        case .conversation: view.thread.map { $0.comments.count + $0.reviewComments.count }
-        case .files: view.files.count
-        }
-    }
-
     /// The panel's scrolled content, where a file link's lines are measured to scroll to them.
     static let content = "github-viewer-content"
 
@@ -183,6 +140,32 @@ enum GitHubViewer {
     #else
     static let font = Font.system(.footnote, design: .monospaced)
     #endif
+}
+
+// MARK: - what the boxes draw
+
+/// A file at a commit: its text, or the part of it around the lines a link points at (`start`).
+struct GitHubFile: Equatable {
+    var path: String
+    var text: String
+    var language: String?
+    /// only the start of a long file came
+    var truncated = false
+    /// the line `text` starts at, when it's only the part around the lines
+    var start: Int?
+}
+
+/// One changed file of a PR or a commit.
+struct GitHubFileDiff: Equatable, Identifiable {
+    var path: String
+    var previousPath: String?
+    var status: String          // added, removed, modified, renamed…
+    var additions: Int
+    var deletions: Int
+    /// GitHub's unified diff for the file; nil for a binary file or one too big to show
+    var patch: String?
+
+    var id: String { path }
 }
 
 // MARK: - a diff as lines
@@ -236,299 +219,12 @@ enum GitHubDiff {
     static let long = 300
 }
 
-// MARK: - loading
-
-/// One viewer's link and what it shows: asked for when it's drawn, again on Try Again, and anew when
-/// another link comes to the same panel. Each file's diff is split into lines once per answer.
-@MainActor
-@Observable
-final class GitHubViewLoad: Identifiable {
-    enum State: Equatable {
-        case loading
-        case shown(GitHubView)
-        /// no machine shows it: the viewer goes, and it opens on GitHub
-        case unseen
-        case failed(String)
-    }
-
-    private(set) var url: URL
-    private(set) var state: State = .loading
-    /// bumped by another link or Try Again: the view asks again
-    private(set) var ask = 0
-    /// each file's diff as lines, by its path
-    @ObservationIgnored private(set) var diffs: [String: [DiffLine]] = [:]
-    @ObservationIgnored private let fixture: GitHubView?
-
-    init(url: URL) {
-        self.url = url
-        fixture = nil
-    }
-
-    /// Showing a view it already has (renders, tests).
-    init(url: URL, showing view: GitHubView) {
-        self.url = url
-        fixture = view
-        show(view)
-    }
-
-    /// Another link in the same viewer.
-    func open(_ url: URL) {
-        guard url != self.url || state != .loading else { return }
-        self.url = url
-        state = .loading
-        ask += 1
-    }
-
-    func reload() {
-        state = .loading
-        ask += 1
-    }
-
-    func load(_ model: AppModel?) async {
-        if let fixture { show(fixture); return }
-        guard let model else { return }
-        let asked = url
-        do {
-            let view = try await GitHubViewer.fetch(asked, model: model)
-            guard asked == url, !Task.isCancelled else { return }
-            if let view { show(view) } else { state = .unseen }
-        } catch is CancellationError {
-        } catch {
-            guard asked == url, !Task.isCancelled else { return }
-            state = .failed(error.localizedDescription)
-        }
-    }
-
-    private func show(_ view: GitHubView) {
-        diffs = Dictionary(view.files.map { ($0.path, $0.patch.map(GitHubDiff.lines) ?? []) }, uniquingKeysWith: { a, _ in a })
-        state = .shown(view)
-    }
-}
-
-// MARK: - the viewer
-
-/// A GitHub link's view: its title and PR state, its tabs, then (Files) a file link's file around its
-/// lines and each changed file's diff. Monospaced on the theme's surfaces; a wide line scrolls sideways
-/// inside its file's box, so a narrow panel (or a phone) still reads. `unseen` opens it on GitHub and closes the viewer.
-struct GitHubViewerView: View {
-    @Environment(AppModel.self) private var model: AppModel?
-    let load: GitHubViewLoad
-    var unseen: (URL) -> Void = { _ in }
-    /// files folded by a tap on their header, and long ones opened
-    @State private var folded: Set<String> = []
-    @State private var opened: Set<String> = []
-    /// the tab picked; nil for the one its link opens on
-    @State private var tab: GitHubViewer.Tab?
-    /// where it's scrolled: a file link's lines are scrolled to by their height (GitHubFileBox)
-    @State private var position = ScrollPosition(edge: .top)
-    /// the top of the lines a file link points at, in the content, once laid out
-    @State private var lineTop: CGFloat?
-    /// how far the content scrolls: the lines are scrolled to once it reaches them
-    @State private var room: CGFloat = 0
-    /// the link whose lines it scrolled to (once each, so it's left where you scroll it)
-    @State private var scrolledTo: URL?
-
-    var body: some View {
-        Group {
-            switch load.state {
-            case .loading:
-                ProgressView("Asking GitHub…").frame(maxWidth: .infinity, maxHeight: .infinity)
-            case .unseen:
-                ContentUnavailableView("Opening on GitHub", systemImage: "safari",
-                                       description: Text("None of the board's machines can show this one."))
-            case .failed(let why):
-                ContentUnavailableView {
-                    Label("Can't show it here", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(why)
-                } actions: {
-                    Button("Try Again") { load.reload() }
-                    Button("Open on GitHub") { GitHubViewer.openOutside(load.url) }
-                }
-            case .shown(let view):
-                content(view)
-            }
-        }
-        .task(id: load.ask) { await load.load(model) }
-        .onChange(of: load.state == .unseen) { _, gone in if gone { unseen(load.url) } }
-        .onChange(of: load.url) {
-            tab = nil
-            lineTop = nil
-            position.scrollTo(edge: .top)
-        }
-    }
-
-    private func content(_ view: GitHubView) -> some View {
-        let link = GitHubViewer.link(load.url)
-        let lines = GitHubViewer.span(view.lines) ?? link?.lines
-        let shown = tab ?? GitHubViewer.firstTab(load.url, view)
-        let picked = Binding { shown } set: { tab = $0 }
-        return ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: Space.m) {
-                    GitHubViewHead(view: view)
-                    GitHubTabs(tabs: GitHubViewer.tabs(view), count: { GitHubViewer.count($0, view) }, picked: picked)
-                    if shown == .conversation, let thread = view.thread {
-                        GitHubConversation(thread: thread, isPull: view.kind != "issue", diffs: load.diffs)
-                    } else {
-                        files(view, lines: lines) { y in
-                            lineTop = y
-                            revealLines()
-                        }
-                    }
-                }
-                .padding(Space.m)
-                .coordinateSpace(.named(GitHubViewer.content))
-                .textSelection(.enabled)
-            }
-            .scrollPosition($position)
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height - $0.containerSize.height } action: { _, now in
-                room = now
-                revealLines()
-            }
-            .task(id: view.url) {
-                if shown == .conversation, let thread = view.thread,
-                   let id = GitHubTimeline.target(GitHubTimeline.entries(thread), fragment: load.url.fragment) {
-                    try? await Task.sleep(for: .milliseconds(80))
-                    proxy.scrollTo(id, anchor: UnitPoint(x: 0, y: 0.1))
-                    return
-                }
-            }
-        }
-    }
-
-    /// A file link's lines, scrolled to near the top once they're laid out and the content reaches
-    /// them (it grows over a few passes; scrolling sooner stops short).
-    private func revealLines() {
-        guard let lineTop, scrolledTo != load.url, room >= lineTop - 80 else { return }
-        scrolledTo = load.url
-        position.scrollTo(y: max(0, lineTop - 80))
-    }
-
-    /// The Files tab: a file link's file, then each changed file's diff. `measured` has the top of
-    /// the lines a file link points at, in the panel's content.
-    @ViewBuilder private func files(_ view: GitHubView, lines: ClosedRange<Int>?, measured: @escaping (CGFloat) -> Void) -> some View {
-        if let file = view.file {
-            GitHubFileBox(file: file, lines: lines, measured: measured)
-            if !view.files.isEmpty {
-                Text(view.pull.map { "Changed in #\($0.number)" } ?? "Changed in this commit")
-                    .font(.headline).padding(.top, Space.s)
-            }
-        }
-        ForEach(view.files) { f in
-            GitHubDiffBox(file: f, lines: load.diffs[f.path] ?? [], folded: isFolded(f)) {
-                withAnimation(.snappy(duration: 0.2)) { toggle(f) }
-            }
-        }
-        if view.file == nil && view.files.isEmpty {
-            Text("No changes to show.").foregroundStyle(.secondary)
-        }
-    }
-
-    /// A long diff starts folded; a tap on any header folds or opens it.
-    private func isFolded(_ f: GitHubView.FileDiff) -> Bool {
-        let long = (load.diffs[f.path]?.count ?? 0) > GitHubDiff.long
-        return folded.contains(f.path) || (long && !opened.contains(f.path))
-    }
-
-    private func toggle(_ f: GitHubView.FileDiff) {
-        if isFolded(f) {
-            folded.remove(f.path)
-            opened.insert(f.path)
-        } else {
-            folded.insert(f.path)
-            opened.remove(f.path)
-        }
-    }
-}
-
-/// The viewer's tabs as GitHub draws them: each name with its count, the one showing underlined.
-private struct GitHubTabs: View {
-    let tabs: [GitHubViewer.Tab]
-    let count: (GitHubViewer.Tab) -> Int?
-    @Binding var picked: GitHubViewer.Tab
-
-    var body: some View {
-        HStack(spacing: Space.l) {
-            ForEach(tabs, id: \.self) { tab in
-                let on = tab == picked
-                Button { picked = tab } label: {
-                    HStack(spacing: Space.xs) {
-                        Text(tab.rawValue).font(.callout.weight(on ? .semibold : .regular))
-                        if let n = count(tab) {
-                            Text("\(n)").font(.caption.weight(.semibold).monospacedDigit())
-                                .padding(.horizontal, 6).padding(.vertical, 1)
-                                .background(Color.primary.opacity(0.08), in: Capsule())
-                        }
-                    }
-                    .padding(.vertical, Space.xs)
-                    .overlay(alignment: .bottom) {
-                        if on { Rectangle().fill(Tone.working).frame(height: 2).offset(y: Space.xs) }
-                    }
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(on ? .primary : .secondary)
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.bottom, Space.xs)
-        .overlay(alignment: .bottom) { Divider() }
-    }
-}
-
-/// The title, then the PR's state, the repo and what changed in all: "+120 −30 · 4 files".
-private struct GitHubViewHead: View {
-    @Environment(\.colorScheme) private var scheme
-    let view: GitHubView
-
-    var body: some View {
-        let palette = ActiveLook.shared.syntax
-        VStack(alignment: .leading, spacing: Space.s) {
-            Text(view.title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: Space.s) {
-                let (kind, it) = view.issue.map { ("issue", $0) } ?? ("pull", view.pull)
-                if let it, let look = GitHub.look(BoardV1.GitHubLink(checks: nil, kind: kind, number: it.number,
-                                                                      repo: view.repo, state: it.state, title: it.title)) {
-                    let tone = PillText.color(look.tone, dark: scheme == .dark)
-                    Label(look.words.capitalized, systemImage: look.icon)
-                        .font(.caption.weight(.semibold)).foregroundStyle(tone)
-                        .padding(.horizontal, Space.s).padding(.vertical, 3)
-                        .background(tone.opacity(Fill.chip), in: Capsule())
-                        .accessibilityLabel("\(kind == "issue" ? "Issue" : "PR") \(look.words)")
-                }
-                Text(where_).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 0)
-            }
-            if !view.files.isEmpty {
-                let added = view.files.reduce(0) { $0 + $1.additions }, removed = view.files.reduce(0) { $0 + $1.deletions }
-                HStack(spacing: Space.s) {
-                    Text("+\(added)").foregroundStyle(palette.added)
-                    Text("\u{2212}\(removed)").foregroundStyle(palette.removed)
-                    Text("· \(view.files.count) file\(view.files.count == 1 ? "" : "s")").foregroundStyle(.secondary)
-                }
-                .font(.callout.monospacedDigit())
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(added) lines added, \(removed) removed, in \(view.files.count) files")
-            }
-        }
-    }
-
-    /// "pointman-ai/pointman #42", "… @ 69d21dd"
-    private var where_: String {
-        var parts = [view.repo]
-        if let it = view.pull ?? view.issue { parts.append("#\(it.number)") }
-        if let ref = view.ref, view.kind != "pull" { parts.append("@ " + (GitHubViewer.isSHA(ref) ? String(ref.prefix(7)) : ref)) }
-        return parts.joined(separator: " ")
-    }
-}
-
 /// A file at a commit with its line numbers, the lines its link points at picked out; a long one
 /// shows the part around them, the rest a tap away. `measured` has the first of those lines' top in
 /// the panel's content, so the panel can scroll there: their row is inside the box's sideways
 /// ScrollView, where ScrollViewReader doesn't reach.
 struct GitHubFileBox: View {
-    let file: GitHubView.File
+    let file: GitHubFile
     let lines: ClosedRange<Int>?
     let measured: (CGFloat) -> Void
     @State private var whole = false
@@ -582,7 +278,7 @@ struct GitHubFileBox: View {
 
 /// One changed file: a header that folds it (its status, path and +/− counts), then its diff.
 struct GitHubDiffBox: View {
-    let file: GitHubView.FileDiff
+    let file: GitHubFileDiff
     let lines: [DiffLine]
     let folded: Bool
     let toggle: () -> Void

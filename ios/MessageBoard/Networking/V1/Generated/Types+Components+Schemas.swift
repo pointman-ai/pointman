@@ -1248,6 +1248,186 @@ extension Components {
                 case text
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ConfigIn`.
+        internal struct ConfigIn: Codable, Hashable, Sendable {
+            /// only these keys change; null puts one back to its default
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfigIn/values`.
+            internal struct ValuesPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `ValuesPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// only these keys change; null puts one back to its default
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfigIn/values`.
+            internal var values: Components.Schemas.ConfigIn.ValuesPayload
+            /// the version you read (0 for none yet): 409 with `current` if it moved on
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfigIn/version`.
+            internal var version: Swift.Int
+            /// Creates a new `ConfigIn`.
+            ///
+            /// - Parameters:
+            ///   - values: only these keys change; null puts one back to its default
+            ///   - version: the version you read (0 for none yet): 409 with `current` if it moved on
+            internal init(
+                values: Components.Schemas.ConfigIn.ValuesPayload,
+                version: Swift.Int
+            ) {
+                self.values = values
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case values
+                case version
+            }
+        }
+        /// One setting: what it takes, its default, and what it does (`pointman config show --defaults`).
+        ///
+        /// - Remark: Generated from `#/components/schemas/ConfigKeyOut`.
+        internal struct ConfigKeyOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ConfigKeyOut/default`.
+            internal var _default: OpenAPIRuntime.OpenAPIValueContainer?
+            /// - Remark: Generated from `#/components/schemas/ConfigKeyOut/doc`.
+            internal var doc: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ConfigKeyOut/key`.
+            internal var key: Swift.String
+            /// enum | bool
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfigKeyOut/type`.
+            internal var _type: Swift.String
+            /// an enum's
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfigKeyOut/values`.
+            internal var values: [Swift.String]?
+            /// Creates a new `ConfigKeyOut`.
+            ///
+            /// - Parameters:
+            ///   - _default:
+            ///   - doc:
+            ///   - key:
+            ///   - _type: enum | bool
+            ///   - values: an enum's
+            internal init(
+                _default: OpenAPIRuntime.OpenAPIValueContainer? = nil,
+                doc: Swift.String,
+                key: Swift.String,
+                _type: Swift.String,
+                values: [Swift.String]? = nil
+            ) {
+                self._default = _default
+                self.doc = doc
+                self.key = key
+                self._type = _type
+                self.values = values
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case _default = "default"
+                case doc
+                case key
+                case _type = "type"
+                case values
+            }
+        }
+        /// A person's settings (MB-364): the same on every device of theirs, and in ~/.config/pointman/app.toml.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ConfigOut`.
+        internal struct ConfigOut: Codable, Hashable, Sendable {
+            /// the keys they set themselves
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfigOut/set`.
+            internal var set: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/ConfigOut/updated_at`.
+            internal var updatedAt: Swift.String?
+            /// who changed them last (a handle)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfigOut/updated_by`.
+            internal var updatedBy: Swift.String?
+            /// every key, its default filled in where they set none
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfigOut/values`.
+            internal struct ValuesPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `ValuesPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// every key, its default filled in where they set none
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfigOut/values`.
+            internal var values: Components.Schemas.ConfigOut.ValuesPayload
+            /// 0: none set yet
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfigOut/version`.
+            internal var version: Swift.Int
+            /// Creates a new `ConfigOut`.
+            ///
+            /// - Parameters:
+            ///   - set: the keys they set themselves
+            ///   - updatedAt:
+            ///   - updatedBy: who changed them last (a handle)
+            ///   - values: every key, its default filled in where they set none
+            ///   - version: 0: none set yet
+            internal init(
+                set: [Swift.String]? = nil,
+                updatedAt: Swift.String? = nil,
+                updatedBy: Swift.String? = nil,
+                values: Components.Schemas.ConfigOut.ValuesPayload,
+                version: Swift.Int
+            ) {
+                self.set = set
+                self.updatedAt = updatedAt
+                self.updatedBy = updatedBy
+                self.values = values
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case set
+                case updatedAt = "updated_at"
+                case updatedBy = "updated_by"
+                case values
+                case version
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ConfigSchemaOut`.
+        internal struct ConfigSchemaOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ConfigSchemaOut/keys`.
+            internal var keys: [Components.Schemas.ConfigKeyOut]
+            /// Creates a new `ConfigSchemaOut`.
+            ///
+            /// - Parameters:
+            ///   - keys:
+            internal init(keys: [Components.Schemas.ConfigKeyOut]) {
+                self.keys = keys
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case keys
+            }
+        }
         /// A post that asks a person to choose (an agent's options and its pick).
         ///
         /// - Remark: Generated from `#/components/schemas/DecisionOut`.
@@ -1304,7 +1484,7 @@ extension Components {
             }
         }
         /// An app's own key, made in its Secure Enclave: a node trusts it once it's pinned there by fingerprint
-        /// (`pointman-node allow --device`).
+        /// (`pointman devices add`).
         ///
         /// - Remark: Generated from `#/components/schemas/DeviceOut`.
         internal struct DeviceOut: Codable, Hashable, Sendable {
@@ -1482,6 +1662,10 @@ extension Components {
             internal var at: Swift.String
             /// - Remark: Generated from `#/components/schemas/EventOut/channel`.
             internal var channel: Swift.String?
+            /// config.updated (yours): your settings as they are now
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/config`.
+            internal var config: Components.Schemas.ConfigOut?
             /// thread.created, post.created, post.deleted, thread.read: your badges after it, so the apps needn't ask
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/counts`.
@@ -1538,7 +1722,7 @@ extension Components {
             internal var status: [Components.Schemas.StatusLineOut]?
             /// - Remark: Generated from `#/components/schemas/EventOut/thread`.
             internal var thread: Swift.String?
-            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (yours: your panes' layout, saved from another device or by an agent of yours)
+            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (yours: your panes' layout, saved from another device or by an agent of yours) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/type`.
             internal var _type: Swift.String
@@ -1554,6 +1738,7 @@ extension Components {
             ///   - agent: agent.updated: its settings as they are now
             ///   - at:
             ///   - channel:
+            ///   - config: config.updated (yours): your settings as they are now
             ///   - counts: thread.created, post.created, post.deleted, thread.read: your badges after it, so the apps needn't ask
             ///   - cursor: pass back as `after` to continue from here
             ///   - item: item.created / item.updated / item.moved: the item as it is now
@@ -1569,13 +1754,14 @@ extension Components {
             ///   - run: run.updated: the run as it is now
             ///   - status: thread.status: what's going on in the thread now
             ///   - thread:
-            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (yours: your panes' layout, saved from another device or by an agent of yours)
+            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (yours: your panes' layout, saved from another device or by an agent of yours) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml)
             ///   - work: work.updated: that agent at work now, as GET …/at-work shows it (empty: it's stopped)
             ///   - workspace:
             internal init(
                 agent: Components.Schemas.AgentOut? = nil,
                 at: Swift.String,
                 channel: Swift.String? = nil,
+                config: Components.Schemas.ConfigOut? = nil,
                 counts: Components.Schemas.EventCounts? = nil,
                 cursor: Swift.String,
                 item: Components.Schemas.ItemOut? = nil,
@@ -1598,6 +1784,7 @@ extension Components {
                 self.agent = agent
                 self.at = at
                 self.channel = channel
+                self.config = config
                 self.counts = counts
                 self.cursor = cursor
                 self.item = item
@@ -1621,6 +1808,7 @@ extension Components {
                 case agent
                 case at
                 case channel
+                case config
                 case counts
                 case cursor
                 case item
@@ -5748,7 +5936,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NewTerminal/folder`.
             internal var folder: Swift.String?
-            /// session: the agent
+            /// session: the agent (its one session)
             ///
             /// - Remark: Generated from `#/components/schemas/NewTerminal/handle`.
             internal var handle: Swift.String?
@@ -5771,76 +5959,22 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NewTerminal/sealed_key`.
             internal var sealedKey: Swift.String
-            /// op "terminal.open", kind, handle, thread, folder, open_id and sealed_key_sha256 (of its 92 bytes, lowercase hex)
+            /// op "terminal.open", kind, handle, folder, open_id and sealed_key_sha256 (of its 92 bytes, lowercase hex)
             ///
             /// - Remark: Generated from `#/components/schemas/NewTerminal/signed`.
             internal var signed: Components.Schemas.Signed?
-            /// session: which of its sessions (thr_…); else its only one
-            ///
-            /// - Remark: Generated from `#/components/schemas/NewTerminal/thread`.
-            internal struct ThreadPayload: Codable, Hashable, Sendable {
-                /// - Remark: Generated from `#/components/schemas/NewTerminal/thread/value1`.
-                internal var value1: Swift.Int?
-                /// - Remark: Generated from `#/components/schemas/NewTerminal/thread/value2`.
-                internal var value2: Swift.String?
-                /// Creates a new `ThreadPayload`.
-                ///
-                /// - Parameters:
-                ///   - value1:
-                ///   - value2:
-                internal init(
-                    value1: Swift.Int? = nil,
-                    value2: Swift.String? = nil
-                ) {
-                    self.value1 = value1
-                    self.value2 = value2
-                }
-                internal init(from decoder: any Swift.Decoder) throws {
-                    var errors: [any Swift.Error] = []
-                    do {
-                        self.value1 = try decoder.decodeFromSingleValueContainer()
-                    } catch {
-                        errors.append(error)
-                    }
-                    do {
-                        self.value2 = try decoder.decodeFromSingleValueContainer()
-                    } catch {
-                        errors.append(error)
-                    }
-                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
-                        [
-                            self.value1,
-                            self.value2
-                        ],
-                        type: Self.self,
-                        codingPath: decoder.codingPath,
-                        errors: errors
-                    )
-                }
-                internal func encode(to encoder: any Swift.Encoder) throws {
-                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
-                        self.value1,
-                        self.value2
-                    ])
-                }
-            }
-            /// session: which of its sessions (thr_…); else its only one
-            ///
-            /// - Remark: Generated from `#/components/schemas/NewTerminal/thread`.
-            internal var thread: Components.Schemas.NewTerminal.ThreadPayload?
             /// Creates a new `NewTerminal`.
             ///
             /// - Parameters:
             ///   - cols:
             ///   - folder: shell: where it starts; default home
-            ///   - handle: session: the agent
+            ///   - handle: session: the agent (its one session)
             ///   - kind:
             ///   - machine:
             ///   - openId: a random id the app picks, in its signature: the node binds the terminal to it
             ///   - rows:
             ///   - sealedKey: a fresh random 32-byte key, sealed to the machine's key (docs/dev/terminals.md)
-            ///   - signed: op "terminal.open", kind, handle, thread, folder, open_id and sealed_key_sha256 (of its 92 bytes, lowercase hex)
-            ///   - thread: session: which of its sessions (thr_…); else its only one
+            ///   - signed: op "terminal.open", kind, handle, folder, open_id and sealed_key_sha256 (of its 92 bytes, lowercase hex)
             internal init(
                 cols: Swift.Int,
                 folder: Swift.String? = nil,
@@ -5850,8 +5984,7 @@ extension Components {
                 openId: Swift.String? = nil,
                 rows: Swift.Int,
                 sealedKey: Swift.String,
-                signed: Components.Schemas.Signed? = nil,
-                thread: Components.Schemas.NewTerminal.ThreadPayload? = nil
+                signed: Components.Schemas.Signed? = nil
             ) {
                 self.cols = cols
                 self.folder = folder
@@ -5862,7 +5995,6 @@ extension Components {
                 self.rows = rows
                 self.sealedKey = sealedKey
                 self.signed = signed
-                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
                 case cols
@@ -5874,7 +6006,6 @@ extension Components {
                 case rows
                 case sealedKey = "sealed_key"
                 case signed
-                case thread
             }
         }
         /// A title alone starts a thread (James, thread 1018 [2216]); text and files are optional.
@@ -6755,32 +6886,6 @@ extension Components {
                 case snapshot
                 case state
                 case title
-            }
-        }
-        /// Whether agents may arrange your panes (open, move, close them), for the agents you work with. On
-        /// unless you turn it off; `blocked`: agents that may not, by handle.
-        ///
-        /// - Remark: Generated from `#/components/schemas/PaneSettings`.
-        internal struct PaneSettings: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/PaneSettings/agents`.
-            internal var agents: Swift.Bool?
-            /// - Remark: Generated from `#/components/schemas/PaneSettings/blocked`.
-            internal var blocked: [Swift.String]?
-            /// Creates a new `PaneSettings`.
-            ///
-            /// - Parameters:
-            ///   - agents:
-            ///   - blocked:
-            internal init(
-                agents: Swift.Bool? = nil,
-                blocked: [Swift.String]? = nil
-            ) {
-                self.agents = agents
-                self.blocked = blocked
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case agents
-                case blocked
             }
         }
         /// What a blocks or board pane last showed, kept by core: drawn at once while the node sends the live
@@ -8268,6 +8373,8 @@ extension Components {
                 case to
             }
         }
+        /// An agent's one session on the node (James, thread 1018 [5655]): what it's working on is its run's.
+        ///
         /// - Remark: Generated from `#/components/schemas/ResidentSessionOut`.
         internal struct ResidentSessionOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ResidentSessionOut/handle`.
@@ -8278,31 +8385,25 @@ extension Components {
             internal var state: Swift.String
             /// - Remark: Generated from `#/components/schemas/ResidentSessionOut/state_since`.
             internal var stateSince: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/ResidentSessionOut/thread`.
-            internal var thread: Swift.String
             /// Creates a new `ResidentSessionOut`.
             ///
             /// - Parameters:
             ///   - handle:
             ///   - state: working | idle | blocked | exited | missing | stopping
             ///   - stateSince:
-            ///   - thread:
             internal init(
                 handle: Swift.String,
                 state: Swift.String,
-                stateSince: Swift.String? = nil,
-                thread: Swift.String
+                stateSince: Swift.String? = nil
             ) {
                 self.handle = handle
                 self.state = state
                 self.stateSince = stateSince
-                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
                 case handle
                 case state
                 case stateSince = "state_since"
-                case thread
             }
         }
         /// One change in what a run was doing.
@@ -9472,8 +9573,6 @@ extension Components {
             internal var machine: Swift.String
             /// - Remark: Generated from `#/components/schemas/TerminalOut/opened_at`.
             internal var openedAt: Swift.String
-            /// - Remark: Generated from `#/components/schemas/TerminalOut/thread`.
-            internal var thread: Swift.String?
             /// Creates a new `TerminalOut`.
             ///
             /// - Parameters:
@@ -9483,15 +9582,13 @@ extension Components {
             ///   - kind: session | shell
             ///   - machine:
             ///   - openedAt:
-            ///   - thread:
             internal init(
                 folder: Swift.String? = nil,
                 handle: Swift.String? = nil,
                 id: Swift.String,
                 kind: Swift.String,
                 machine: Swift.String,
-                openedAt: Swift.String,
-                thread: Swift.String? = nil
+                openedAt: Swift.String
             ) {
                 self.folder = folder
                 self.handle = handle
@@ -9499,7 +9596,6 @@ extension Components {
                 self.kind = kind
                 self.machine = machine
                 self.openedAt = openedAt
-                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
                 case folder
@@ -9508,7 +9604,6 @@ extension Components {
                 case kind
                 case machine
                 case openedAt = "opened_at"
-                case thread
             }
         }
         /// - Remark: Generated from `#/components/schemas/ThreadChanges`.

@@ -124,6 +124,9 @@ final class AppModel {
     /// your layout as core has it last (Panes/PaneLayout.swift): read at launch, saved, and moved on by
     /// layout.updated when another of your apps or an agent changes it
     var paneLayout: PaneLayout?
+    /// your settings as core has them last (Support/AppConfig.swift): nil until read
+    var config: AppConfig?
+    @ObservationIgnored var configAskedAt: Date?
     /// a machine key the person is checking before anything is sealed to it (Support/TerminalSigning.swift)
     var keyCheck: MachineKeyCheck?
     private var following: URL?
@@ -461,6 +464,7 @@ final class AppModel {
                 if page.gap {                            // too far behind to catch up from events
                     for id in channels.map(\.id) { channelRevs[id] = eventCursor }
                     gaps += 1
+                    Task { await refreshConfig(force: true) }   // a config.updated may be in the gap
                     boardRev += 1
                     reloadBoardSoon()
                     continue
@@ -497,6 +501,10 @@ final class AppModel {
             }
             if e._type == "layout.updated" {
                 if let l = e.layout.flatMap(PaneLayout.init(core:)), l.version > (paneLayout?.version ?? -1) { paneLayout = l }
+                continue
+            }
+            if e._type == "config.updated" {                // your settings, changed on another device or in app.toml
+                if let c = e.config.flatMap(AppConfig.init(core:)) { adoptConfig(c) }
                 continue
             }
             guard let thread = BoardV1.number(e.thread) else { continue }
@@ -628,6 +636,7 @@ final class AppModel {
         Keychain.delete("token")
         api = nil
         status = nil
+        config = nil
         me = nil
         channels = []
         members = []
@@ -651,6 +660,7 @@ final class AppModel {
         await refreshDocs()
         await refreshExtensionLinks()
         await refreshProjectKeys()
+        await refreshConfig()
         do {
             async let runs = try? api.recentRuns(limit: 30)
             async let keys = try? api.machineKeys()
