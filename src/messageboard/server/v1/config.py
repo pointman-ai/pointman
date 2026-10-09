@@ -10,7 +10,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, Request
 
 from .. import node_binding, person_config
-from .common import ApiError, conn, iso, person
+from .common import ApiError, caller, conn, iso, person
 from .health import node
 from .models import ConfigIn, ConfigOut, ConfigSchemaOut
 
@@ -22,8 +22,9 @@ def config_out(cfg: dict) -> ConfigOut:
 
 
 @router.get("/config/schema", response_model=ConfigSchemaOut, tags=["config"])
-def config_schema(p=Depends(person)):
-    """Every setting: what it takes, its default, and what it does."""
+def config_schema(p=Depends(caller)):
+    """Every setting: what it takes, its default, and what it does. Any token: a node renders app.toml
+    from it, the CLI checks `set` against it."""
     return ConfigSchemaOut(keys=person_config.schema())
 
 

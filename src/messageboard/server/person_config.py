@@ -24,6 +24,9 @@ KEYS: tuple[Key, ...] = (
     Key("app.panes.terminal.on_exit", "enum", "close",
         "What a terminal pane does when its session ends: `retry` goes back to Open a terminal, `close` "
         "closes the pane.", ("close", "retry")),
+    Key("app.panes.bar", "enum", "always",
+        "A pane's bar (its title and buttons): `always` shown, shown on `hover`, or `hidden`. The pane's content "
+        "takes the rest (James, thread 4841 [5719]).", ("always", "hover", "hidden")),
     Key("app.panes.agents", "bool", True,
         "Whether agents may open, move and close your panes (docs/dev/panes.md, \"Agents drive panes\")."),
     Key("app.panes.blocked", "handles", [],

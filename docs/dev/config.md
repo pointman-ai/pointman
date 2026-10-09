@@ -20,7 +20,7 @@ settings change, and sends an edit of it to core (pm-cli's MB-366).
 
 | Route | Who | What |
 |---|---|---|
-| `GET /v1/config/schema` | anyone signed in | every key: `type` (enum, bool, handles), `values` (an enum's), `default`, `doc` |
+| `GET /v1/config/schema` | any token (apps, nodes, the CLI) | every key: `type` (enum, bool, handles), `values` (an enum's), `default`, `doc` |
 | `GET /v1/me/config` | you | `{version, values (every key, defaults filled in), set (keys you set), updated_at, updated_by}` |
 | `PUT /v1/me/config` | you | `{version, values}`: only the keys given change, `null` puts one back to its default. 409 with `current` when another device saved since; 400 for an unknown key or a bad value |
 | `GET`/`PUT /v1/node/config` | a node | the same, as the person who approved the node's machine key (404 until someone has) |
@@ -34,6 +34,7 @@ approved, which then read them.
 | Key | Takes | Default | What it does |
 |---|---|---|---|
 | `app.panes.terminal.on_exit` | `close`, `retry` | `close` | When a terminal pane's session ends: close the pane, or go back to Open a terminal (no "Open Shell on …" line) |
+| `app.panes.bar` | `always`, `hover`, `hidden` | `always` | A pane's bar (title and buttons): always shown, on hover, or hidden |
 | `app.panes.agents` | true, false | true | Whether agents may open, move and close your panes |
 | `app.panes.blocked` | a list of handles | `[]` | Agents that may not, even while `app.panes.agents` is on |
 
