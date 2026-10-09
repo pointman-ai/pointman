@@ -288,9 +288,11 @@ def needs_you(conn, member_id: int, limit: int = 50) -> list[tuple[dict, str]]:
                           (since,)):
         if member_id in ((db.loads(r["meta"], {}) or {}).get("needs") or []):
             asked[r["id"]] = (r, "request")
-    # agents' questions and requests that @mention them
+    # agents' questions and requests that @mention them: only what's needed to tell, the whole post for those
+    # kept (3.5 to 2.6 ms for James's 200 in core; optimisation sprint, thread 6216)
     for r in conn.execute(
-            """SELECT m.* FROM mentions x JOIN messages m ON m.id = x.message_id JOIN members a ON a.id = m.author_id
+            """SELECT m.id, m.thread_id, m.author_id, m.body, m.meta FROM mentions x
+               JOIN messages m ON m.id = x.message_id JOIN members a ON a.id = m.author_id
                WHERE x.member_id = ? AND a.kind = 'agent' AND m.deleted = 0 AND m.created_at > ?
                ORDER BY m.id DESC LIMIT 200""", (member_id, since)):
         if r["id"] not in asked and not (db.loads(r["meta"], {}) or {}).get("decision") \
@@ -311,7 +313,12 @@ def needs_you(conn, member_id: int, limit: int = 50) -> list[tuple[dict, str]]:
         for r in conn.execute(f"""SELECT * FROM messages WHERE id IN ({','.join('?' * len(stuck))})
                                   AND deleted = 0 AND author_id = ?""", (*stuck, member_id)):
             items[r["id"]] = (r, stuck[r["id"]])
-    return [items[k] for k in sorted(items, reverse=True)[:limit]]
+    keep = sorted(items, reverse=True)[:limit]
+    if keep:
+        whole = {r["id"]: r for r in conn.execute(f"SELECT * FROM messages WHERE id IN ({','.join('?' * len(keep))})",
+                                                  keep)}
+        return [(whole[k], items[k][1]) for k in keep if k in whole]
+    return []
 
 
 def mark_done(conn, member_id: int, message_id: int) -> None:
