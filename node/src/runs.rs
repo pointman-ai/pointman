@@ -816,7 +816,7 @@ impl Runs {
                     }
                 }
                 if seen.result.is_some() && open.swap(false, std::sync::atomic::Ordering::Relaxed) {
-                    say(&p("in"), END_INPUT); // its turn is over: closing its input ends the session
+                    say_now(&p("in"), END_INPUT); // its turn is over: closing its input ends the session
                 }
             }
             if !more.is_empty() {
@@ -1162,6 +1162,17 @@ fn read_from(path: &Path, pos: u64) -> Vec<u8> {
 }
 
 /// One line into a run's input pipe, without waiting: false when its keeper isn't there to read it.
+/// A short line into a run's input from the runtime's own threads: never waits (a full pipe refuses it).
+fn say_now(fifo: &Path, line: &str) -> bool {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let Ok(mut f) = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(fifo) else {
+        return false;
+    };
+    f.write_all(format!("{line}\n").as_bytes()).is_ok()
+}
+
+/// A line into a run's input, written whole: on the blocking pool only ([`Runs::say_to`]).
 fn say(fifo: &Path, line: &str) -> bool {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;

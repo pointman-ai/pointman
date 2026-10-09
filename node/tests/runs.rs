@@ -881,6 +881,7 @@ const LIVES_ON: &str = r#"#!/bin/sh
 here="$(dirname "$0")"
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$here/input"
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"/x/a.md"}}]}}'
   echo '{"type":"result","is_error":false,"result":"Done.","total_cost_usd":0.01}'
 done
 sleep 30
@@ -897,7 +898,10 @@ async fn posts_for_a_run_that_lives_on_after_its_turn_are_given_back() {
         .unwrap();
     let report = core.call(10.0, |f| f["path"] == "/v1/node/requests/91").await.expect("the wake's report");
     assert_eq!(report["body"]["status"], "done", "{report}");
-    tokio::time::sleep(Duration::from_secs(1)).await; // its turn's over; it lives on
+    core.call(10.0, |f| f["path"] == "/v1/node/runs/9" && body_of(f)["activity"].is_string())
+        .await
+        .unwrap_or_else(|| panic!("run 9 isn't working:\n{}", node.log_text()));
+    tokio::time::sleep(Duration::from_millis(500)).await; // its turn's over; it lives on
 
     let asked = std::time::Instant::now();
     ctl.send(Ctl::Send(json!({"t": "command", "id": 92, "kind": "agent.prompt",
