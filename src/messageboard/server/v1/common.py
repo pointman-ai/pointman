@@ -29,7 +29,8 @@ PREFIXES = {"workspace": "ws", "member": "mem", "channel": "ch", "thread": "thr"
             "file": "file", "version": "ver", "app": "app", "node": "node", "event": "evt", "run": "run", "note": "note", "job": "job", "sync": "sync", "item": "item", "move": "move", "sprint": "sprint",
             "milestone": "milestone", "secret": "sec", "sign_in": "sgn", "timing": "tim",
             "question": "q", "terminal": "term", "device": "dev",
-            "permission": "perm", "pane": "pane"}
+            "permission": "perm", "pane": "pane",
+            "folder": "fold"}
 CODES = {400: "invalid_request", 401: "unauthenticated", 403: "forbidden", 404: "not_found",
          405: "method_not_allowed", 409: "conflict", 422: "invalid_request", 429: "rate_limited"}
 

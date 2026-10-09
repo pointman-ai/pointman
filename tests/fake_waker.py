@@ -53,10 +53,11 @@ class FakeNode:
     def __exit__(self, *exc):
         self.close()
 
-    def take(self, kind: str | None = None, timeout: float = 10, fail: str | None = None) -> dict:
+    def take(self, kind: str | None = None, timeout: float = 10, fail: str | None = None,
+             result: dict | None = None) -> dict:
         """The next command (of `kind`, if given), done as the Rust node does it: a wake, prompt or stop is
         reported done ("started"); a spawn gets the agent's token and says it's ready, which closes the job
-        in core; a despawn or rename is done. With `fail`, the job fails with that message instead."""
+        in core; a despawn or rename is done. With `fail`, the job fails with that message (and `result`) instead."""
         deadline = time.time() + timeout
         while True:
             cmd = next((c for c in self.held if kind is None or c["kind"] == kind), None)
@@ -68,7 +69,7 @@ class FakeNode:
             except queue.Empty:
                 raise AssertionError(f"no {kind or 'command'} from core; {self.queued()}") from None
         if fail:
-            self.report(cmd["id"], "failed", fail)
+            self.report(cmd["id"], "failed", fail, result)
         elif cmd["kind"] == "spawn":
             rid = cmd["id"]
             token = self.http.post(f"/v1/node/agent/spawns/{rid}/token", headers=self.headers).json()["token"]
@@ -94,9 +95,9 @@ class FakeNode:
             return
         raise AssertionError(f"core sent {cmd}")
 
-    def report(self, rid: int, status: str, message: str = "") -> None:
+    def report(self, rid: int, status: str, message: str = "", result: dict | None = None) -> None:
         r = self.http.patch(f"/v1/node/requests/{rid}", headers=self.headers,
-                            json={"status": status, "message": message})
+                            json={"status": status, "message": message, **({"result": result} if result else {})})
         assert r.status_code == 200, r.text
 
     def run(self, run_id: int, **fields) -> dict:
