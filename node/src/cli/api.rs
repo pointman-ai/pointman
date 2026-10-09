@@ -65,7 +65,6 @@ pub const PATHS: &[(&str, &str)] = &[
     ("GET", "/v1/extensions"),
     ("GET", "/v1/extensions/{ext}/versions"),
     ("GET", "/v1/extensions/{ext}/package"),
-    ("GET", "/v1/node/package"),
     ("GET", "/v1/node/binary/{platform}"),
     ("POST", "/v1/workspaces/{ws}/extensions"),
     ("POST", "/v1/workspaces/{ws}/extensions/{ext}/install"),
