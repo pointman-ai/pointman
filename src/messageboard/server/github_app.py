@@ -22,6 +22,7 @@ import json
 import os
 import re
 import secrets
+import logging
 import threading
 import time
 from dataclasses import dataclass
@@ -40,6 +41,7 @@ WEB = "https://github.com"
 FILE = "github-app.json"
 STATE_SECONDS = 3600
 LINK_SECONDS = 60                     # a link's state (open, merged, CI) is asked again after this
+LINK_STALE_SECONDS = 600              # until then an older answer is given at once, and asked again behind it
 EVENTS = ["pull_request", "pull_request_review", "issues", "issue_comment", "push", "workflow_run", "release"]
 # what the App may do: read code, CI and statuses; write on PRs and issues, so a thread can reply on GitHub
 PERMISSIONS = {"metadata": "read", "contents": "read", "pull_requests": "write", "issues": "write",
@@ -50,7 +52,9 @@ LINK = re.compile(r"^https://github\.com/(?P<owner>[A-Za-z0-9-]{1,39})/(?P<repo>
 
 _data_dir: Path | None = None
 _lock = threading.Lock()
+log = logging.getLogger("messageboard.github")
 _tokens: dict[int, tuple[str, float]] = {}       # installation -> (token, expires), in memory only
+_refreshing: set = set()       # links being asked again in the background
 _links: dict[tuple[int, str], tuple[float, dict]] = {}
 
 
@@ -475,9 +479,10 @@ def repos(conn, workspace_id: int) -> list[dict]:
 
 def link_state(conn, workspace_id: int, url: str) -> dict:
     """What a GitHub link is now: a PR's or issue's state and title, its CI, and the lines it adds and
-    removes. Asked as the
-    workspace's installation on the repo's owner, so only repos the workspace was given answer;
-    kept for a minute."""
+    removes. Asked as the workspace's installation on the repo's owner, so only repos the workspace was
+    given answer. Kept for a minute; after that, for up to LINK_STALE_SECONDS, the answer kept is given at
+    once and GitHub is asked again behind it: the apps ask once a minute for each pill on screen, and every
+    one waited 0.8-2 s for GitHub as the minute ran out (loupe, optimisation sprint, thread 6216)."""
     m = LINK.match(url or "")
     if not m:
         raise GitHubError("that isn't a link to a GitHub PR, issue or commit", 400)
@@ -487,20 +492,57 @@ def link_state(conn, workspace_id: int, url: str) -> dict:
     key = (inst["id"], f"{m['owner']}/{m['repo']}/{m['kind']}/{m['ref']}".lower())
     with _lock:
         got = _links.get(key)
-        if got and got[0] > time.time():
+    if got:
+        age = time.time() - got[0]
+        if age < LINK_SECONDS:
             return got[1]
+        if age < LINK_STALE_SECONDS:
+            _refresh_soon(key, m, inst["id"])
+            return got[1]
+    out = _link_fetch(m, inst["id"])
+    _link_keep(key, out)
+    return out
+
+
+def _link_keep(key, out: dict) -> None:
+    with _lock:
+        if len(_links) > 5000:
+            _links.clear()
+        _links[key] = (time.time(), out)
+
+
+def _refresh_soon(key, m, installation: int) -> None:
+    """GitHub asked again for a link, in the background, once at a time per link."""
+    with _lock:
+        if key in _refreshing:
+            return
+        _refreshing.add(key)
+
+    def run() -> None:
+        try:
+            _link_keep(key, _link_fetch(m, installation))
+        except Exception as e:  # noqa: BLE001 - the answer kept stays until the next ask
+            log.info("github: refreshing %s failed: %s", key[1], e)
+        finally:
+            with _lock:
+                _refreshing.discard(key)
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+def _link_fetch(m, installation: int) -> dict:
     repo, kind, ref = f"{m['owner']}/{m['repo']}", m["kind"], m["ref"]
     if kind == "pull":
-        r = call("GET", f"/repos/{repo}/pulls/{ref}", installation=inst["id"])
+        r = call("GET", f"/repos/{repo}/pulls/{ref}", installation=installation)
         if r.status_code != 200:
             raise GitHubError("GitHub doesn't show that PR to this workspace", 404)
         d = r.json()
         state = "merged" if d.get("merged") else "draft" if d.get("draft") and d.get("state") == "open" else d.get("state")
         out = {"kind": "pull", "state": state, "title": d.get("title"), "number": d.get("number"),
-               "checks": _checks(repo, (d.get("head") or {}).get("sha"), inst["id"]),
+               "checks": _checks(repo, (d.get("head") or {}).get("sha"), installation),
                "additions": d.get("additions"), "deletions": d.get("deletions"), "changed_files": d.get("changed_files")}
     elif kind == "issues":
-        r = call("GET", f"/repos/{repo}/issues/{ref}", installation=inst["id"])
+        r = call("GET", f"/repos/{repo}/issues/{ref}", installation=installation)
         if r.status_code != 200:
             raise GitHubError("GitHub doesn't show that issue to this workspace", 404)
         d = r.json()
@@ -509,20 +551,16 @@ def link_state(conn, workspace_id: int, url: str) -> dict:
                "state": "not_planned" if closed_unplanned else d.get("state"), "title": d.get("title"),
                "checks": None}
     else:
-        r = call("GET", f"/repos/{repo}/commits/{ref}", installation=inst["id"])
+        r = call("GET", f"/repos/{repo}/commits/{ref}", installation=installation)
         if r.status_code != 200:
             raise GitHubError("GitHub doesn't show that commit to this workspace", 404)
         d = r.json()
         stats = d.get("stats") or {}
         out = {"kind": "commit", "state": None, "title": ((d.get("commit") or {}).get("message") or "").split("\n")[0],
-               "sha": (d.get("sha") or "")[:7] or None, "checks": _checks(repo, d.get("sha"), inst["id"]),
+               "sha": (d.get("sha") or "")[:7] or None, "checks": _checks(repo, d.get("sha"), installation),
                "additions": stats.get("additions"), "deletions": stats.get("deletions"),
                "changed_files": len(d["files"]) if isinstance(d.get("files"), list) else None}
     out["repo"] = repo
-    with _lock:
-        if len(_links) > 5000:
-            _links.clear()
-        _links[key] = (time.time() + LINK_SECONDS, out)
     return out
 
 

@@ -287,6 +287,18 @@ def test_repos_and_live_link_state(made):
     fake.checks = [{"status": "completed", "conclusion": "success"}]
     again = c.get("/v1/workspaces/ws_1/github/link", params={"url": url + "#discussion"}, headers=made["james"]).json()
     assert again["checks"] == "failing" and len(fake.calls) == asked        # kept for a minute
+    # after the minute the kept answer comes at once, and GitHub is asked again behind it (optimisation
+    # sprint, thread 6216: every pill waited 0.8-2 s for GitHub as its minute ran out)
+    for k, (fetched, out) in list(github_app._links.items()):
+        github_app._links[k] = (fetched - github_app.LINK_SECONDS - 1, out)
+    stale = c.get("/v1/workspaces/ws_1/github/link", params={"url": url}, headers=made["james"]).json()
+    assert stale["checks"] == "failing"                                     # the kept one, at once
+    import time as _time
+    deadline = _time.time() + 5
+    while _time.time() < deadline and not any(o["checks"] == "passing" for _, o in github_app._links.values()):
+        _time.sleep(0.05)
+    fresh = c.get("/v1/workspaces/ws_1/github/link", params={"url": url}, headers=made["james"]).json()
+    assert fresh["checks"] == "passing"                                     # the refreshed one, next time
 
     # a merged PR keeps its CI; a commit shows its short hash, CI and lines, in the toml's order
     merged = c.get("/v1/workspaces/ws_1/github/link", params={"url": url.replace("/42/files", "/43")},
