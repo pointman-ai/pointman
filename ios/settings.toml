@@ -1,0 +1,244 @@
+# The apps' own settings: what each iPhone, iPad and Mac keeps for itself in UserDefaults, not in core
+# (MB-384; docs/dev/config.md, "Settings docs come from the code"). The Settings page is built from this file
+# (docs/dev/tools/settings.py), and tests/test_app_settings.py fails when the Swift in ios/ or macos/ reads a
+# key (@AppStorage, UserDefaults, the environment) that isn't here, or this lists one nothing reads.
+#
+# Each [[group.setting]]: key (a <placeholder> stands for any text), type, default (a literal, or default_doc
+# when it's worked out), values (an enum's), doc, source (where it's read), and optionally debug (only in
+# Debug builds) and platforms. Your settings that follow you to every device are core's (app.*), not here.
+
+# read by the apps but not settings: what they keep between launches
+[unlisted]
+serverURL = "the board it's paired with (Settings › Sign out clears it)"
+deviceName = "this device's name, given when it pairs"
+machinesSeenAt = "when Machines was last opened, for its dot"
+projectKeys = "the project keys the board has, for linking MB-123 in posts"
+lastNotifiedMessage = "the newest post a notification was shown for"
+drafts = "unsent posts, per thread"
+deviceKeyRegistered = "the device key's fingerprint core has"
+extensionLinkRules = "which links extensions open, from core"
+extensionLinkPanes = "the pane each extension link opens in"
+extensionMenuPanes = "the extensions' panes for the + menu"
+"panels.touch.v1" = "the iPad's panels as they were left"
+"panels.touch.tests" = "the panels the app's tests leave"
+"panels.window.v1" = "the Mac's panels as they were left"
+"panels.window.tests" = "the panels the app's tests leave"
+terminalFolders = "the last folder a terminal opened in, per machine"
+pageSplit = "where the page above a thread was split from it"
+themesEarned = "themes earned so far (core counts them)"
+backgroundMigrated = "the first backgrounds' settings moved once"
+"background.version" = "the first backgrounds' (moved once)"
+"background.<theme>" = "the first backgrounds' (moved once)"
+
+[[group]]
+id = "app-theme"
+title = "Theme"
+emoji = "🎨"
+path = "UserDefaults on each iPhone, iPad and Mac"
+how = "Settings › Theme (on the Mac, ⌘,)"
+notes = "Kept on each device, so each can look different. Any of them can also be given at launch, like `-look dusk`."
+
+[[group.setting]]
+key = "look"
+type = "enum"
+default = "automatic"
+values = ["automatic", "dawn", "pulse", "dusk", "aurora", "loft", "hackerman", "catppuccin"]
+doc = "The app's theme. Dusk is earned at 7 days in a row, Aurora at 30 days on the board, Loft at 50 decisions answered."
+source = "ios/MessageBoard/Support/Looks.swift"
+
+[[group.setting]]
+key = "lookDay"
+type = "enum"
+default = "dawn"
+values = ["dawn", "catppuccin.latte"]
+doc = "The theme by day (light mode) while `look` is `automatic`."
+source = "ios/MessageBoard/Support/Looks.swift"
+
+[[group.setting]]
+key = "lookNight"
+type = "enum"
+default = "pulse"
+values = ["pulse", "dusk", "aurora", "loft", "hackerman", "catppuccin.frappe", "catppuccin.macchiato", "catppuccin.mocha"]
+doc = "The theme by night (dark mode) while `look` is `automatic`."
+source = "ios/MessageBoard/Support/Looks.swift"
+
+[[group.setting]]
+key = "catppuccin"
+type = "enum"
+default = "mocha"
+values = ["latte", "frappe", "macchiato", "mocha"]
+doc = "The Catppuccin flavour while `look` is `catppuccin`."
+source = "ios/MessageBoard/Support/Looks.swift"
+
+[[group.setting]]
+key = "backgroundOn.<theme>"
+type = "bool"
+default = false
+doc = "The theme's scene behind Today (iPhone) and the Mac's list panes. With Automatic, the day and night themes' switches are set together."
+source = "ios/MessageBoard/Support/Backdrops.swift"
+
+[[group]]
+id = "app-mac"
+title = "Mac settings"
+emoji = "💻"
+path = "UserDefaults on the Mac"
+how = "Pointman › Settings (⌘,)"
+
+[[group.setting]]
+key = "notify"
+type = "bool"
+default = true
+doc = "Banners for mentions, DMs and replies in your threads."
+source = "macos/MessageBoardMac/App/Notifier.swift"
+platforms = ["Mac"]
+
+[[group.setting]]
+key = "terminalApp"
+type = "enum"
+default = "pointman"
+values = ["pointman", "ghostty", "iterm2", "terminal", "wezterm", "kitty"]
+doc = "Where terminals open: in a Pointman pane, or your own terminal app. Only installed ones are offered, and it goes back to `pointman` when the app has gone."
+source = "macos/MessageBoardMac/Support/TerminalApps.swift"
+platforms = ["Mac"]
+
+[[group]]
+id = "app-views"
+title = "Project views"
+emoji = "🗂️"
+path = "UserDefaults on each device"
+how = "The pickers on a project's board, kept between launches"
+
+[[group.setting]]
+key = "projectView"
+type = "enum"
+default = "board"
+values = ["board", "timeline"]
+doc = "A project's view: the kanban board, or the timeline (the Schedule on an upright iPhone)."
+source = "ios/MessageBoard/Support/ProjectBoard.swift"
+
+[[group.setting]]
+key = "ganttDays"
+type = "enum"
+default = 35
+values = [14, 35, 91, 160]
+doc = "The timeline's zoom, in days across: a week 14, a month 35, a quarter 91, the roadmap 160. Pinch, or ⌘+ and ⌘−, to go between them."
+source = "ios/MessageBoard/Support/ProjectBoard.swift"
+
+[[group]]
+id = "app-hidden"
+title = "Hidden switches"
+emoji = "🧪"
+path = "UserDefaults: `defaults write <bundle id> <key> …`, or `-<key> <value>` at launch"
+how = "No screen: `defaults write`, or a launch argument"
+notes = "For developers and support. Ones marked debug are only in Debug builds."
+
+[[group.setting]]
+key = "MBTerminalTyping"
+type = "bool"
+default = true
+doc = "Off switch for typing into terminals (shells and sessions' keys). Watching them and their cards stay."
+source = "ios/MessageBoard/Support/Terminals.swift"
+
+[[group.setting]]
+key = "MBLiveEvents"
+type = "bool"
+default = true
+doc = "`NO` reloads instead of following the live event stream."
+source = "ios/MessageBoard/App/AppModel.swift"
+
+[[group.setting]]
+key = "GanttToday"
+type = "string"
+doc = "Pins today's date (`YYYY-MM-DD`) in the timeline, for screenshots."
+source = "ios/MessageBoard/Support/Gantt.swift"
+
+[[group.setting]]
+key = "DailiesServer"
+type = "url"
+doc = "With `DailiesToken`: a test board to connect to instead of the paired one."
+source = "ios/MessageBoard/App/AppModel.swift"
+debug = true
+
+[[group.setting]]
+key = "DailiesToken"
+type = "string"
+doc = "The token for `DailiesServer`."
+source = "ios/MessageBoard/App/AppModel.swift"
+debug = true
+
+[[group.setting]]
+key = "DailiesTab"
+type = "enum"
+values = ["today", "board", "inbox", "projects", "mac"]
+doc = "The tab to open at launch."
+source = "ios/MessageBoard/App/AppModel.swift"
+debug = true
+
+[[group.setting]]
+key = "DailiesAsset"
+type = "int"
+default = 0
+doc = "A file to open at launch, by id."
+source = "ios/MessageBoard/App/AppModel.swift"
+debug = true
+
+[[group.setting]]
+key = "DailiesChannel"
+type = "int"
+default = 0
+doc = "A channel to open at launch, by id."
+source = "ios/MessageBoard/App/AppModel.swift"
+debug = true
+
+[[group.setting]]
+key = "DailiesThread"
+type = "int"
+default = 0
+doc = "A thread to open at launch, by id."
+source = "ios/MessageBoard/App/AppModel.swift"
+debug = true
+
+[[group.setting]]
+key = "DailiesNotifyNow"
+type = "bool"
+default = false
+doc = "Posts the notifications right after launch (UI tests)."
+source = "ios/MessageBoard/App/MessageBoardApp.swift"
+debug = true
+
+[[group.setting]]
+key = "MBSkipUnlock"
+type = "bool"
+default = false
+doc = "Skips Face ID and Touch ID for terminals."
+source = "ios/MessageBoard/Support/Terminals.swift"
+debug = true
+
+[[group.setting]]
+key = "MBTerminal"
+type = "string"
+doc = "Opens a terminal at launch: `shell <machine> [folder]` or `session <handle> <machine>`."
+source = "ios/MessageBoard/Support/Terminals.swift"
+debug = true
+
+[[group.setting]]
+key = "MBNoDeviceKey"
+type = "bool"
+default = false
+doc = "Acts as if there were no Secure Enclave, so nothing asks for Touch ID."
+source = "ios/MessageBoard/Support/DeviceKey.swift"
+debug = true
+
+[[group.setting]]
+key = "ComposerLeftovers"
+type = "bool"
+default = false
+doc = "Acts as if the keyboard put sent text back (UI tests)."
+source = "ios/MessageBoard/Views/MessageViews.swift"
+debug = true
+
+[[group.setting]]
+key = "MB_TESTS_USE_PAIRED_BOARD"
+type = "bool"
+doc = "An environment variable: `1` lets the apps' tests use the device's paired board. Without it they never act as you."
+source = "ios/MessageBoard/App/AppModel.swift"
