@@ -102,7 +102,6 @@
 		89C3BB0853B280367CF62E52 /* Pane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32228D9D3C4BC2954AFECE03 /* Pane.swift */; };
 		8A74A5D46C938A2A31B8C749 /* MessageViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58C888252E89623C4685B517 /* MessageViews.swift */; };
 		8C8290044533D5CA92D04911 /* JumpToLatest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DDC374EB112072F42430DCE /* JumpToLatest.swift */; };
-		8CCBE04E8F4F45F879259931 /* PagePanelCornerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E44118B289CF8E22F29EE954 /* PagePanelCornerTests.swift */; };
 		9B18414FA6488210CDA8C375 /* Throttled.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69F50EFE76B968577D1635DA /* Throttled.swift */; };
 		9CC927943AAB52346BA3989A /* ProjectItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CE30A0543AC783A94F513DA /* ProjectItem.swift */; };
 		9E0C87DE3F04AD1641FB8535 /* PaneSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B59B16931E4A3A7EC920BFAA /* PaneSession.swift */; };
@@ -354,7 +353,6 @@
 		DE11BBFFDC5C0BC08148937E /* LayoutSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutSyncTests.swift; sourceTree = "<group>"; };
 		E17857428500AA6F137155A5 /* DeviceKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DeviceKey.swift; path = ../ios/MessageBoard/Support/DeviceKey.swift; sourceTree = "<group>"; };
 		E213E406427BFCA2A1169C9F /* ProjectPaneTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectPaneTests.swift; sourceTree = "<group>"; };
-		E44118B289CF8E22F29EE954 /* PagePanelCornerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PagePanelCornerTests.swift; sourceTree = "<group>"; };
 		E67C20857FD817C042F1419D /* BoardV1.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardV1.swift; sourceTree = "<group>"; };
 		E87DDDE737325E38C90019CA /* PaneHub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneHub.swift; sourceTree = "<group>"; };
 		EBCDBABE66D63B88AF3443AE /* PanelLayoutBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelLayoutBridge.swift; sourceTree = "<group>"; };
@@ -649,7 +647,6 @@
 				AECB357D1B36A1E4B19FCF4A /* ExtensionPaneTests.swift */,
 				DE11BBFFDC5C0BC08148937E /* LayoutSyncTests.swift */,
 				9A055C72C216CF7414F2FFAB /* MacAppTests.swift */,
-				E44118B289CF8E22F29EE954 /* PagePanelCornerTests.swift */,
 				BFFB47D4AC834B517636F91A /* PaneBarTests.swift */,
 				50BEBC535C728263EDC00243 /* PaneLiveTests.swift */,
 				5BA8B6C36DCEF8ABCFFD377F /* PanelLayoutBridgeTests.swift */,
@@ -836,7 +833,6 @@
 				760DB37D0E6BF9C400BD32A1 /* LayoutSyncTests.swift in Sources */,
 				AD9247741DF442ACD847F9E3 /* LinkPanesTests.swift in Sources */,
 				208D9D3884CEA5A4F8E92AF9 /* MacAppTests.swift in Sources */,
-				8CCBE04E8F4F45F879259931 /* PagePanelCornerTests.swift in Sources */,
 				E5B2D10C8FDAF7F918BD597C /* PaneBarTests.swift in Sources */,
 				C85B3DE9A5B5A758C5A439D7 /* PaneBlocksTests.swift in Sources */,
 				FE00D713BAAD3BBF0675BC83 /* PaneBlocksViewTests.swift in Sources */,

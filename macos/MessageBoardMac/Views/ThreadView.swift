@@ -401,14 +401,9 @@ struct ThreadView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
-        // the panel's top corners when it's the panel's top (James, 5966 [5967]: square ones showed past them)
-        .background(SkyEdge.topEdge, in: UnevenRoundedRectangle(topLeadingRadius: topCorner, topTrailingRadius: topCorner,
-                                                                style: .continuous))
+        .background(SkyEdge.topEdge)
         .overlay(alignment: .bottom) { Divider() }
     }
-
-    /// in a panel with no strip always above it, the title bar is the panel's top
-    private var topCorner: CGFloat { inPanel && bar != .always ? Radius.card : 0 }
 
     /// The posts drawn from `start`: under a task card, all but the first (the item's words, which the card shows).
     private func shownPosts(from start: Int) -> [Message] {
