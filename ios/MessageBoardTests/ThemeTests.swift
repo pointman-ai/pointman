@@ -423,11 +423,19 @@ final class ThemeTests: XCTestCase {
         let registry = ThemeRegistry(cache: nil)
         let entries = ThemeEntry.list(registry)
         let open = { (e: ThemeEntry) in e.open(nil, earned: []) }
-        XCTAssertEqual(ThemeKeyStop.order(entries, look: .automatic, open: open, background: true),
-                       [.row("automatic"), .day, .night, .row("dawn"), .row("pulse"), .row("hackerman"), .row("family:catppuccin"),
-                        .background, .motion])
+        // the built-in themes change; the order's shape doesn't: Automatic and its pickers, the themes you can
+        // pick in the list's order, then Background and Motion
+        let automatic = ThemeKeyStop.order(entries, look: .automatic, open: open, background: true)
+        XCTAssertEqual(Array(automatic.prefix(3)), [.row("automatic"), .day, .night])
+        XCTAssertEqual(Array(automatic.suffix(2)), [.background, .motion])
+        let rows = automatic.dropFirst(3).dropLast(2)
+        XCTAssertEqual(Array(rows.prefix(4)), [.row("dawn"), .row("pulse"), .row("hackerman"), .row("family:catppuccin")])
+        XCTAssertTrue(rows.contains(.row("flow")) && rows.contains(.row("riso")), "the newer built-ins are stops too")
+        XCTAssertTrue(rows.allSatisfy { if case .row = $0 { true } else { false } })
         let catppuccin = ThemeKeyStop.order(entries, look: Look("catppuccin-mocha"), open: open, background: false)
-        XCTAssertEqual(Array(catppuccin.suffix(3)), [.row("family:catppuccin"), .family, .motion])
+        let picked = try XCTUnwrap(catppuccin.firstIndex(of: .row("family:catppuccin")))
+        XCTAssertEqual(catppuccin[picked + 1], .family, "the flavour picker comes right after the picked family")
+        XCTAssertEqual(catppuccin.last, .motion)
         XCTAssertFalse(catppuccin.contains(.row("dusk")), "locked: not a stop")
         XCTAssertEqual(ThemeKeyStop.row("automatic").step(-1, in: catppuccin), nil)
         XCTAssertEqual(ThemeKeyStop.motion.step(1, in: catppuccin), nil)
