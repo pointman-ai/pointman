@@ -641,7 +641,9 @@ class EventOut(BaseModel):
                                   "gone) | permission.updated (a permission card approved, added, failed or "
                                   "declined) | layout.updated (yours: your panes' layout, saved from another device "
                                   "or by an agent of yours) | config.updated (yours: your settings, changed on "
-                                  "another device, by the CLI or in app.toml) | folder.updated (a spawn's folder "
+                                  "another device, by the CLI or in app.toml) | themes.updated (yours: a theme of "
+                                  "yours added, changed or deleted, on another device or in "
+                                  "~/.config/pointman/themes/) | folder.updated (a spawn's folder "
                                   "card allowed, declined or given up on) | project.updated (a project made, "
                                   "connected or gone: `projects` is the workspace's list now)")
     at: str
@@ -669,6 +671,8 @@ class EventOut(BaseModel):
                                                            "your badges after it, so the apps needn't ask")
     layout: "LayoutOut | None" = Field(None, description="layout.updated (yours): your layout as it is now")
     config: "ConfigOut | None" = Field(None, description="config.updated (yours): your settings as they are now")
+    themes: "ThemesVersion | None" = Field(None, description="themes.updated (yours): your themes' version now; "
+                                                      "GET /v1/me/themes has them")
     projects: "list[ConnectedProject] | None" = Field(None, description="project.updated: the workspace's projects "
                                                        "as GET /v1/workspaces/{ws}/projects lists them now")
 
@@ -1566,6 +1570,35 @@ class ConfigOut(BaseModel):
 class ConfigIn(BaseModel):
     version: int = Field(description="the version you read (0 for none yet): 409 with `current` if it moved on")
     values: dict[str, Any] = Field(description="only these keys change; null puts one back to its default")
+
+
+class ThemeOut(BaseModel):
+    """One of a person's own theme files (MB-382, docs/dev/themes.md)."""
+    id: str = Field(examples=["my-outrun"], description="its file's name, and [theme] id in it")
+    toml: str = Field(description="the file, as written: checked against themes/schema.toml")
+    updated_at: str
+
+
+class ThemesOut(BaseModel):
+    """A person's own themes (MB-382): the same on every device of theirs, and in ~/.config/pointman/themes/
+    on the machines they approved. The built-in ones aren't here: the apps bundle themes/."""
+    version: int = Field(description="0: none yet. One version for all of them: any change moves it on")
+    themes: list[ThemeOut] = Field(description="by id")
+    updated_at: str | None = None
+    updated_by: str | None = Field(None, description="who changed them last (a handle)")
+
+
+class ThemeIn(BaseModel):
+    version: int = Field(description="the version you read (0 for none yet): 409 with `current` if it moved on")
+    toml: str = Field(description="the whole file. 400 names each problem (`problems`: path, line, message)")
+
+
+class ThemeDeleteIn(BaseModel):
+    version: int = Field(description="the version you read: 409 with `current` if it moved on")
+
+
+class ThemesVersion(BaseModel):
+    version: int
 
 
 class ConnectedProject(BaseModel):

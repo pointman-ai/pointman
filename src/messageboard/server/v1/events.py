@@ -21,7 +21,7 @@ from .. import board
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, workspace
 from .conversations import actor, posts_out, present_out, status_out
-from .models import EventCounts, EventOut, EventPage
+from .models import EventCounts, EventOut, EventPage, ThemesVersion
 
 router = APIRouter()
 GAP_AFTER = 5000      # (runs' progress makes many events: an hour away mustn't mean a reload)
@@ -158,7 +158,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) 
                             post_id=None if r["kind"] in ("thread.read", "thread.present", "thread.status",
                                                           "run.updated", "agent.updated", "job.updated",
                                                           "work.updated", "layout.updated", "config.updated",
-                                                          "project.updated")
+                                                          "themes.updated", "project.updated")
                             or r["kind"].startswith("item.")
                             else encode("post", r["subject"]),
                             run=run, agent=agents.get(r["subject"]) if r["kind"] == "agent.updated" else None,
@@ -178,6 +178,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) 
                             else None, counts=counts,
                             layout=layouts.get(r["workspace_id"]) if r["kind"] == "layout.updated" else None,
                             config=config if r["kind"] == "config.updated" else None,
+                            themes=ThemesVersion(version=r["subject"]) if r["kind"] == "themes.updated" else None,
                             projects=projects.get(r["workspace_id"]) if r["kind"] == "project.updated" else None))
     return out
 
