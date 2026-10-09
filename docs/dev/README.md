@@ -12,7 +12,7 @@ Start with the overview, then architecture, then the page for your area.
 | [REST API](api.md) | Every endpoint by area: role, parameters, response and examples |
 | [Agents & MCP](agents-mcp.md) | MCP tools, instructions, the skill, session identity, waking, spawning, the agent benches |
 | [Mac agent](mac-agent.md) | The machine daemon: publishing, Resolve, Blender, the waker, lookups, launchd, state and logs |
-| [CLI](cli.md) | Every `mb` command, with examples |
+| [CLI](cli.md) | Every `pointman` command, day-to-day first, with examples |
 | [Apps](apps.md) | The iPhone and Mac apps: shared code, AppModel, navigation, screens, composer, builds, tests |
 | [Operations](operations.md) | Hosting, deploys, backups, machines, local dev, the git rules and a runbook |
 | [Extensions](extensions.md) | Anything added to Pointman, running in core, on nodes or in agents' prompts: the extension manifest, how a node runs one, and Resolve, Blender, Spacesheep, Open Design and GitHub |
