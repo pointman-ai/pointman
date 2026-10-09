@@ -3,7 +3,7 @@
 //! `status`, `restart` and `run`, with the Python CLI's arguments, help and printed lines (cli.py's
 //! cmd_init, cmd_wake, cmd_spawn, cmd_status, …, and agent/wake.py's wake.toml). The service `init` and
 //! `node service install` set up is the Rust node's, as node/packaging's installers write it with
-//! `--alone`; the Python node's is stopped (MB-283).
+//! `--alone`.
 //!
 //! What these do to the machine beyond their own files (launchctl, systemctl, scutil, loginctl, a
 //! question at the terminal, a wait) goes through [`Machine`], so tests fake every one: a test once
@@ -79,10 +79,6 @@ pub struct Places {
     /// launchd's (a Mac), else systemd's
     pub mac: bool,
     pub uid: u32,
-    /// This process's /proc/self/cgroup (Linux): which systemd unit it runs in
-    pub cgroup: String,
-    /// `$POINTMAN_SWITCHING`: already re-run outside the Python node's unit ([`outside_python_node`])
-    pub switching: bool,
 }
 
 impl Places {
@@ -95,8 +91,6 @@ impl Places {
             mac: cfg!(target_os = "macos"),
             // SAFETY: getuid has no preconditions and can't fail
             uid: unsafe { libc::getuid() },
-            cgroup: std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default(),
-            switching: std::env::var_os("POINTMAN_SWITCHING").is_some(),
         }
     }
 }
@@ -469,16 +463,9 @@ fn trust_devices(
 
 // ------------------------------------------------------------------------------- the background service
 
-/// The Python node's launchd job, retired (MB-283): `init` and `node service install` stop it and keep its
-/// plist as `.off`.
-const AGENT_LABEL: &str = "ai.aurelio.messageboard.agent";
 /// The Rust node's launchd job, and its systemd user unit off a Mac (node/packaging's installers').
-const RUST_LABEL: &str = "ai.aurelio.messageboard.node";
-const RUST_UNIT: &str = "pointman-rust-node";
-/// The Python node's systemd units: the one `pointman init` described, else nixos's hand-made one from before.
-const PYTHON_UNITS: [&str; 2] = ["pointman-node", "mb-agent"];
-/// nixos's hourly timer that upgraded and restarted the Python node.
-const PYTHON_UPDATER: &str = "mb-update.timer";
+pub(crate) const RUST_LABEL: &str = "ai.aurelio.messageboard.node";
+pub(crate) const RUST_UNIT: &str = "pointman-rust-node";
 
 /// The jobs the Rust node takes when it runs the machine alone (install-macos.sh --alone's kinds, MB-283):
 /// the vault's, wakes, terminals and agents' questions, devices and permissions, then spawning agents,
@@ -649,103 +636,15 @@ fn bootout(p: &Places, m: &mut dyn Machine, label: &str) {
     }
 }
 
-/// `<file>.off`, where the Python node's job or unit is kept.
-fn off(file: &Path) -> PathBuf {
-    let mut name = file.as_os_str().to_owned();
-    name.push(".off");
-    PathBuf::from(name)
-}
-
-/// The Python node, if it's still installed, goes first, so the two never both report or run one
-/// extension (MB-283): its launchd job or systemd unit stopped, and its file kept as `<file>.off`. Undo:
-/// move it back and start it (`launchctl bootstrap gui/$UID <plist>`, `systemctl --user enable --now`).
-fn retire_python_node(p: &Places, m: &mut dyn Machine, out: &mut dyn Write) -> Result<()> {
-    if p.mac {
-        let plist = launch_agents(p).join(format!("{AGENT_LABEL}.plist"));
-        if plist.exists() {
-            bootout(p, m, AGENT_LABEL);
-            std::fs::rename(&plist, off(&plist))?;
-            writeln!(out, "stopped the Python node ({AGENT_LABEL}); its plist is {}", off(&plist).display())?;
-        }
-        return Ok(());
-    }
-    for unit in PYTHON_UNITS {
-        let file = systemd_units(p).join(format!("{unit}.service"));
-        if !file.exists() {
-            continue;
-        }
-        let _ = m.run(&strings(&[&"systemctl", &"--user", &"disable", &"--now", &unit]));
-        std::fs::rename(&file, off(&file))?;
-        writeln!(out, "stopped the Python node ({unit}); its unit is {}", off(&file).display())?;
-    }
-    // its hourly updater (uv tool upgrade + restart-if-idle) would bring the Python node back, as
-    // install-linux.sh --alone says (514d50c)
-    let enabled = m.run(&strings(&[&"systemctl", &"--user", &"is-enabled", &PYTHON_UPDATER]));
-    if enabled.is_ok_and(|r| r.ok) {
-        let _ = m.run(&strings(&[&"systemctl", &"--user", &"disable", &"--now", &PYTHON_UPDATER]));
-        writeln!(out, "stopped the Python node's hourly updater ({PYTHON_UPDATER})")?;
-    }
-    Ok(())
-}
-
-/// Run by an agent the Python node started (in its systemd unit's cgroup), stopping that node would stop
-/// this too, half way, and leave the machine with no node (shipwright, thread 868 [5575]). So the service
-/// step goes on in a unit of its own, `pointman-alone`, as install-linux.sh --alone does (cc0b177). True
-/// when it was handed over there.
-fn outside_python_node(p: &Places, m: &mut dyn Machine, bin: &Path, out: &mut dyn Write) -> Result<bool> {
-    let inside = p.cgroup.lines().any(|l| PYTHON_UNITS.iter().any(|u| l.ends_with(&format!("/{u}.service"))));
-    if p.mac || p.switching || !inside {
-        return Ok(false);
-    }
-    // the user manager's environment isn't this one: the PATH, and where this node's files are
-    let path = std::env::var("PATH").unwrap_or_default();
-    let set = |k: &str, v: &dyn std::fmt::Display| format!("--setenv={k}={v}");
-    let mut argv = strings(&[&"systemd-run", &"--user", &"--collect", &"--unit=pointman-alone"]);
-    argv.push(set("POINTMAN_SWITCHING", &1));
-    argv.push(set("PATH", &path));
-    argv.push(set("POINTMAN_AGENT_CONFIG", &p.agent_toml.display()));
-    argv.push(set("POINTMAN_WAKE_CONFIG", &p.wake_toml.display()));
-    argv.push(format!("--working-directory={}", p.home.display()));
-    argv.extend(strings(&[&bin, &"node", &"service", &"install"]));
-    checked(m, &argv)?;
-    writeln!(
-        out,
-        "this runs inside the Python node, which the switch stops: `pointman node service install` goes on in a \
-         unit of its own (journalctl --user -u pointman-alone -f)"
-    )?;
-    Ok(true)
-}
-
-/// agent.toml's `moved` (the Python node's extensions moved to the Rust one, MB-191) goes: alone, the
-/// Rust node runs every extension in it. The rest of the file stays as it was.
-fn unmove(p: &Places, out: &mut dyn Write) -> Result<()> {
-    let Ok(text) = std::fs::read_to_string(&p.agent_toml) else {
-        return Ok(());
-    };
-    let mut doc: toml_edit::DocumentMut =
-        text.parse().with_context(|| format!("reading {}", p.agent_toml.display()))?;
-    if doc.remove("moved").is_some() {
-        std::fs::write(&p.agent_toml, doc.to_string())
-            .with_context(|| format!("writing {}", p.agent_toml.display()))?;
-        writeln!(out, "{}: moved removed, this node runs every extension in it", p.agent_toml.display())?;
-    }
-    Ok(())
-}
-
 /// `pointman node service install`, and `init`'s last step: the Rust node as this machine's background
 /// service (MB-283), set up as node/packaging's installers do with --alone. It starts at login and again
-/// if it stops: launchd's job on a Mac, a systemd user unit on Linux. The Python node's goes first.
+/// if it stops: launchd's job on a Mac, a systemd user unit on Linux.
 pub fn service_install(p: &Places, m: &mut dyn Machine, out: &mut dyn Write) -> Result<()> {
     let bin = node_bin(p);
     if !bin.is_file() {
         bail!("no {}: `pointman upgrade` puts the Rust node there, then run this again", bin.display());
     }
-    if outside_python_node(p, m, &bin, out)? {
-        return Ok(());
-    }
     let name = service_node_name(p, m);
-    retire_python_node(p, m, out)?;
-    unmove(p, out)?;
     // `pointman` is this build from now on, as the installers' --alone links it (MB-329)
     let bin_dir = bin.parent().unwrap_or(&p.home);
     let linked = super::extensions::is_rust_link(&bin_dir.join("pointman"));
@@ -834,47 +733,26 @@ pub fn service(action: &str, p: &Places, m: &mut dyn Machine, out: &mut dyn Writ
 
 // ------------------------------------------------------------------------------- restart, status
 
-/// cli.py's `_node_services`: the command that restarts each of this machine's node services, the
-/// Python node's ("python") and the Rust node's ("rust"), each there when its plist or unit is; with
-/// neither, the Rust node's (what `init` sets up), so its own error says so.
-fn node_services(p: &Places) -> Vec<(&'static str, Vec<String>)> {
+/// The command that restarts this machine's node: launchd's job on a Mac, else the systemd user unit
+/// (what `init` sets up; where it isn't, its own error says so).
+fn restart_command(p: &Places) -> Vec<String> {
     if p.mac {
-        let kick = |label: &str| strings(&[&"launchctl", &"kickstart", &"-k", &format!("gui/{}/{label}", p.uid)]);
-        let mut found: Vec<(&'static str, Vec<String>)> = [("python", AGENT_LABEL), ("rust", RUST_LABEL)]
-            .into_iter()
-            .filter(|(_, label)| std::fs::read(launch_agents(p).join(format!("{label}.plist"))).is_ok())
-            .map(|(node, label)| (node, kick(label)))
-            .collect();
-        if found.is_empty() {
-            found.push(("rust", kick(RUST_LABEL)));
-        }
-        return found;
+        return strings(&[&"launchctl", &"kickstart", &"-k", &format!("gui/{}/{RUST_LABEL}", p.uid)]);
     }
-    let units = systemd_units(p);
-    let restart = |unit: &str| strings(&[&"systemctl", &"--user", &"restart", &unit]);
-    let mut found = vec![];
-    if let Some(unit) = PYTHON_UNITS.iter().find(|u| units.join(format!("{u}.service")).exists()) {
-        found.push(("python", restart(unit)));
-    }
-    if found.is_empty() || units.join(format!("{RUST_UNIT}.service")).exists() {
-        found.push(("rust", restart(RUST_UNIT)));
-    }
-    found
+    strings(&[&"systemctl", &"--user", &"restart", &RUST_UNIT])
 }
 
-/// `pointman restart [--node NAME]` (cmd_restart): this machine's node services, Python's and Rust's,
-/// each restarted by launchd or systemd; woken runs carry on through it.
+/// `pointman restart [--node NAME]` (cmd_restart): this machine's node, restarted by launchd or systemd;
+/// woken runs carry on through it.
 pub fn restart(node: Option<&str>, p: &Places, m: &mut dyn Machine, out: &mut dyn Write) -> Result<()> {
     if let Some(node) = node.filter(|n| !n.is_empty()) {
         here_only(&node_here(&p.agent_toml)?, node, "restart")?;
     }
-    for (_, argv) in node_services(p) {
-        let r = m.run(&argv).map_err(|e| anyhow!("pointman restart: {e}"))?;
-        if !r.ok {
-            let said = if r.stderr.is_empty() { &r.stdout } else { &r.stderr };
-            let said = said.trim();
-            bail!("pointman restart: {}", if said.is_empty() { "it failed" } else { said });
-        }
+    let r = m.run(&restart_command(p)).map_err(|e| anyhow!("pointman restart: {e}"))?;
+    if !r.ok {
+        let said = if r.stderr.is_empty() { &r.stdout } else { &r.stderr };
+        let said = said.trim();
+        bail!("pointman restart: {}", if said.is_empty() { "it failed" } else { said });
     }
     writeln!(out, "The node is restarting: it's back in about 10 s, and woken runs carry on.")?;
     Ok(())
@@ -1888,8 +1766,6 @@ mod tests {
             allow_file: home.join(".config/message-board/node-allow.toml"),
             mac,
             uid: 501,
-            cgroup: String::new(),
-            switching: false,
         }
     }
 
@@ -2055,11 +1931,7 @@ mod tests {
         let bin = home.join(".local/bin/pointman-node");
         std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
         std::fs::write(&bin, "").unwrap();
-        // the Python node's job, still installed
         let agents = home.join("Library/LaunchAgents");
-        let python_job = agents.join("ai.aurelio.messageboard.agent.plist");
-        std::fs::create_dir_all(&agents).unwrap();
-        std::fs::write(&python_job, "x").unwrap();
         let (mut listed, mut pin) = no_devices();
         let mut m = Fake { said: vec![("scutil --get".into(), "studio\n".into())], ..Default::default() };
         let mut out = Vec::new();
@@ -2086,34 +1958,28 @@ mod tests {
         assert_eq!(std::fs::metadata(&p.agent_toml).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(node_here(&p.agent_toml).unwrap(), "render-2");
 
-        // the Python node stopped and its job kept as .off, then the Rust node's job, as the installers' --alone
+        // the Rust node's job, as the installers' --alone
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        let (python, rust) = ("gui/501/ai.aurelio.messageboard.agent", "gui/501/ai.aurelio.messageboard.node");
+        let rust = "gui/501/ai.aurelio.messageboard.node";
         let job = agents.join("ai.aurelio.messageboard.node.plist");
         assert_eq!(
             m.ran,
             [
                 s(&["scutil", "--get", "LocalHostName"]),
-                s(&["launchctl", "bootout", python]),
-                s(&["launchctl", "print", python]),
                 s(&["launchctl", "bootout", rust]),
                 s(&["launchctl", "print", rust]),
                 s(&["launchctl", "bootstrap", "gui/501", job.to_str().unwrap()]),
             ]
         );
-        let off = agents.join("ai.aurelio.messageboard.agent.plist.off");
-        assert!(!python_job.exists() && std::fs::read_to_string(&off).unwrap() == "x");
         assert_eq!(std::fs::read_to_string(&job).unwrap(), node_plist(&p, "studio-rust"));
         assert!(home.join("Library/Logs").is_dir());
         assert_eq!(
             text(out),
             format!(
                 "wrote {}\nNo phone or Mac of yours has its app set up yet. Once one has: pointman devices add \
-                 <fingerprint> here (it's under Settings › This device)\nstopped the Python node \
-                 (ai.aurelio.messageboard.agent); its plist is {}\nrunning ai.aurelio.messageboard.node: {}, taking \
-                 {}; log: {}\n",
+                 <fingerprint> here (it's under Settings › This device)\nrunning ai.aurelio.messageboard.node: {}, \
+                 taking {}; log: {}\n",
                 p.agent_toml.display(),
-                off.display(),
                 bin.display(),
                 NODE_KINDS.join(","),
                 home.join("Library/Logs/message-board-node.log").display()
@@ -2170,62 +2036,6 @@ mod tests {
     }
 
     #[test]
-    fn inside_the_python_nodes_unit_the_service_step_goes_on_in_a_unit_of_its_own() {
-        let home = scratch("cgroup");
-        let mut p = places(&home, false);
-        std::fs::create_dir_all(p.agent_toml.parent().unwrap()).unwrap();
-        std::fs::write(&p.agent_toml, "server = \"https://c\"\n").unwrap();
-        let bin = home.join(".local/bin/pointman-node");
-        std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
-        std::fs::write(&bin, "").unwrap();
-        let units = home.join(".config/systemd/user");
-        std::fs::create_dir_all(&units).unwrap();
-        std::fs::write(units.join("pointman-node.service"), "x").unwrap();
-        // an agent the Python node started, running the switch
-        p.cgroup = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/pointman-node.service\n".into();
-        let mut m = Fake::default();
-        let mut out = Vec::new();
-        service("install", &p, &mut m, &mut out).unwrap();
-        let path = std::env::var("PATH").unwrap_or_default();
-        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        assert_eq!(
-            m.ran,
-            [s(&[
-                "systemd-run",
-                "--user",
-                "--collect",
-                "--unit=pointman-alone",
-                "--setenv=POINTMAN_SWITCHING=1",
-                &format!("--setenv=PATH={path}"),
-                &format!("--setenv=POINTMAN_AGENT_CONFIG={}", p.agent_toml.display()),
-                &format!("--setenv=POINTMAN_WAKE_CONFIG={}", p.wake_toml.display()),
-                &format!("--working-directory={}", home.display()),
-                bin.to_str().unwrap(),
-                "node",
-                "service",
-                "install",
-            ])]
-        );
-        assert!(text(out).contains("goes on in a unit of its own (journalctl --user -u pointman-alone -f)"));
-        // nothing stopped or written from inside it
-        assert!(units.join("pointman-node.service").exists() && !units.join("pointman-rust-node.service").exists());
-
-        // re-run there (or in the Rust node's own unit): the switch itself
-        let rust_unit = "0::/user.slice/pointman-rust-node.service\n".to_string();
-        for (cgroup, switching) in [(p.cgroup.clone(), true), (rust_unit, false)] {
-            std::fs::write(units.join("pointman-node.service"), "x").unwrap();
-            let p = Places { cgroup, switching, ..places(&home, false) };
-            let mut m = Fake::default();
-            service("install", &p, &mut m, &mut Vec::new()).unwrap();
-            assert_eq!(m.ran[0], s(&["systemctl", "--user", "disable", "--now", "pointman-node"]));
-            assert!(units.join("pointman-rust-node.service").exists());
-        }
-        // on a Mac there's no cgroup to be in
-        let p = Places { cgroup: "0::/x/pointman-node.service\n".into(), ..places(&home, true) };
-        assert!(!outside_python_node(&p, &mut Fake::default(), &bin, &mut Vec::new()).unwrap());
-    }
-
-    #[test]
     fn init_asks_for_the_root_and_on_linux_installs_the_unit() {
         let home = scratch("init-linux");
         let p = places(&home, false);
@@ -2261,13 +2071,10 @@ mod tests {
         assert_eq!(r.unwrap_err().to_string(), no_bin);
         assert!(p.agent_toml.exists() && m.ran.is_empty());
 
-        // with it: the Python node's units (either name) stopped and kept as .off, then the Rust node's
+        // with it: the Rust node's unit
         std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
         std::fs::write(&bin, "").unwrap();
         let units = home.join(".config/systemd/user");
-        std::fs::create_dir_all(&units).unwrap();
-        std::fs::write(units.join("pointman-node.service"), "x").unwrap();
-        std::fs::write(units.join("mb-agent.service"), "y").unwrap();
         let mut m = Fake { said: vec![("loginctl show-user".into(), "yes\n".into())], ..Default::default() };
         let mut out = Vec::new();
         let a = Init { force: true, root: Some("~/work"), ..a };
@@ -2276,10 +2083,6 @@ mod tests {
         assert_eq!(
             m.ran,
             [
-                s(&["systemctl", "--user", "disable", "--now", "pointman-node"]),
-                s(&["systemctl", "--user", "disable", "--now", "mb-agent"]),
-                s(&["systemctl", "--user", "is-enabled", "mb-update.timer"]),
-                s(&["systemctl", "--user", "disable", "--now", "mb-update.timer"]),
                 s(&["systemctl", "--user", "daemon-reload"]),
                 s(&["systemctl", "--user", "enable", "pointman-rust-node"]),
                 s(&["systemctl", "--user", "restart", "pointman-rust-node"]),
@@ -2288,29 +2091,17 @@ mod tests {
         );
         let name = format!("{}-rust", config::short_hostname().unwrap());
         assert_eq!(std::fs::read_to_string(units.join("pointman-rust-node.service")).unwrap(), systemd_unit(&name));
-        let (old, older) = (units.join("pointman-node.service.off"), units.join("mb-agent.service.off"));
-        assert_eq!(
-            (std::fs::read_to_string(&old).unwrap(), std::fs::read_to_string(&older).unwrap()),
-            ("x".into(), "y".into())
-        );
-        assert!(!units.join("pointman-node.service").exists() && !units.join("mb-agent.service").exists());
         assert!(text(out).ends_with(&format!(
-            "stopped the Python node (pointman-node); its unit is {}\nstopped the Python node (mb-agent); its unit is \
-             {}\nstopped the Python node's hourly updater (mb-update.timer)\nrunning pointman-rust-node: {}, taking {}; \
-             log: journalctl --user -u pointman-rust-node -f\n",
-            old.display(),
-            older.display(),
+            "running pointman-rust-node: {}, taking {}; log: journalctl --user -u pointman-rust-node -f\n",
             bin.display(),
             NODE_KINDS.join(",")
         )));
 
-        // again, as `node service install`: nothing left to stop (the timer's off), and with lingering off, a note
-        let off_timer = vec![("systemctl --user is-enabled".into(), "disabled\n".into())];
-        let mut m = Fake { fail: off_timer, ..Default::default() };
+        // again, as `node service install`, and with lingering off, a note
+        let mut m = Fake::default();
         let mut out = Vec::new();
         service("install", &p, &mut m, &mut out).unwrap();
-        assert_eq!(m.ran.len(), 5);
-        assert_eq!(m.ran[0], s(&["systemctl", "--user", "is-enabled", "mb-update.timer"]));
+        assert_eq!(m.ran.len(), 4);
         let user = std::env::var("USER").unwrap_or_else(|_| "you".into());
         assert!(text(out).ends_with(&format!(
             "-f\nnote: lingering is off, so it stops when you log out (NixOS: users.users.{user}.linger = true)\n"
@@ -2394,12 +2185,7 @@ mod tests {
         let err = service("install", &p, &mut m, &mut Vec::new()).unwrap_err().to_string();
         assert!(err.starts_with("No agent config at "), "{err}");
         std::fs::create_dir_all(p.agent_toml.parent().unwrap()).unwrap();
-        // the extensions the Python node had moved to the Rust one: alone, it runs every one
-        std::fs::write(
-            &p.agent_toml,
-            "server = \"https://c\"\nmoved = [\"dailies\", \"rota\"]\n\n[video]\nheight = 1080\n",
-        )
-        .unwrap();
+        std::fs::write(&p.agent_toml, "server = \"https://c\"\n\n[video]\nheight = 1080\n").unwrap();
         let err = service("install", &p, &mut m, &mut Vec::new()).unwrap_err().to_string();
         assert_eq!(
             err,
@@ -2422,9 +2208,8 @@ mod tests {
         assert_eq!(
             text(out),
             format!(
-                "{}: moved removed, this node runs every extension in it\n`pointman` is the Rust build now; core's \
-                 verbs go to `pointman-py`\nrunning ai.aurelio.messageboard.node: {}, taking {}; log: {}\n",
-                p.agent_toml.display(),
+                "`pointman` is the Rust build now; core's verbs go to `pointman-py`\nrunning \
+                 ai.aurelio.messageboard.node: {}, taking {}; log: {}\n",
                 bin.display(),
                 NODE_KINDS.join(","),
                 home.join("Library/Logs/message-board-node.log").display()
@@ -2477,21 +2262,12 @@ mod tests {
         let home = scratch("restart");
         let mut p = places(&home, true);
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        // no job at all: the Rust node's (what init sets up), so its own error says so
+        // the Rust node's job (with none, what init sets up, so its own error says so)
         let mut m = Fake::default();
         let mut out = Vec::new();
         restart(None, &p, &mut m, &mut out).unwrap();
         assert_eq!(m.ran, [s(&["launchctl", "kickstart", "-k", "gui/501/ai.aurelio.messageboard.node"])]);
         assert_eq!(text(out), "The node is restarting: it's back in about 10 s, and woken runs carry on.\n");
-        let agents = home.join("Library/LaunchAgents");
-        std::fs::create_dir_all(&agents).unwrap();
-        std::fs::write(agents.join("ai.aurelio.messageboard.node.plist"), "x").unwrap();
-        // the Python node's job, retired: only the Rust one's
-        std::fs::write(agents.join("ai.aurelio.messageboard.agent.plist.off"), "x").unwrap();
-        let mut m = Fake::default();
-        restart(None, &p, &mut m, &mut Vec::new()).unwrap();
-        assert_eq!(m.ran, [s(&["launchctl", "kickstart", "-k", "gui/501/ai.aurelio.messageboard.node"])]);
-        std::fs::write(agents.join("ai.aurelio.messageboard.agent.plist"), "x").unwrap();
         let mut m = Fake {
             fail: vec![("launchctl kickstart".into(), "Could not find service\n".into())],
             ..Default::default()
@@ -2504,24 +2280,6 @@ mod tests {
         let mut m = Fake::default();
         restart(None, &p, &mut m, &mut Vec::new()).unwrap();
         assert_eq!(m.ran, [s(&["systemctl", "--user", "restart", "pointman-rust-node"])]);
-        let units = home.join(".config/systemd/user");
-        std::fs::create_dir_all(&units).unwrap();
-        // nixos's hand-made unit from before, alone
-        std::fs::write(units.join("mb-agent.service"), "x").unwrap();
-        let mut m = Fake::default();
-        restart(None, &p, &mut m, &mut Vec::new()).unwrap();
-        assert_eq!(m.ran, [s(&["systemctl", "--user", "restart", "mb-agent"])]);
-        std::fs::write(units.join("pointman-node.service"), "x").unwrap();
-        std::fs::write(units.join("pointman-rust-node.service"), "x").unwrap();
-        let mut m = Fake::default();
-        restart(None, &p, &mut m, &mut Vec::new()).unwrap();
-        assert_eq!(
-            m.ran,
-            [
-                s(&["systemctl", "--user", "restart", "pointman-node"]),
-                s(&["systemctl", "--user", "restart", "pointman-rust-node"])
-            ]
-        );
         // another node: not from here, yet
         std::fs::create_dir_all(p.agent_toml.parent().unwrap()).unwrap();
         std::fs::write(&p.agent_toml, "name = \"mac\"\n").unwrap();

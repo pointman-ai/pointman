@@ -26,6 +26,7 @@ use sha2::{Digest, Sha256};
 use ureq::http::{HeaderMap, Method, Request};
 
 use super::api::{self, Core};
+use super::setup::{RUST_LABEL, RUST_UNIT};
 use super::Board;
 use crate::config;
 use crate::extensions::manifest::Manifest;
@@ -1622,10 +1623,6 @@ pub fn agent(a: AgentArgs) -> Result<()> {
 
 // ------------------------------------------------------------------------------- the node itself
 
-/// launchd's labels for this machine's node services, Python's and Rust's (cli.py's NODE_LABELS).
-const NODE_LABELS: [(&str, &str); 2] =
-    [("python", "ai.aurelio.messageboard.agent"), ("rust", "ai.aurelio.messageboard.node")];
-
 /// Where uv keeps its tools, as uv works it out.
 fn uv_tools() -> PathBuf {
     if let Some(d) = std::env::var_os("UV_TOOL_DIR") {
@@ -1858,51 +1855,31 @@ fn install_pm(bin_dir: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink("pointman", &link)
 }
 
-/// One of this machine's node services: the command that restarts it, and the program it runs where
-/// that can be read.
+/// This machine's node service: the command that restarts it, and the program it runs where that can be
+/// read.
 struct Service {
-    node: &'static str,
     restart: Vec<String>,
     runs: Option<PathBuf>,
 }
 
-/// This machine's node services, Python's and Rust's (MB-191) (cli.py's `_node_services`): launchd's
-/// jobs on a Mac, systemd's user units elsewhere, each there when its file is. The Python node's goes when
-/// it's retired here (MB-283: the installers keep it as .off), and then isn't restarted.
-fn node_services(home: &Path) -> Vec<Service> {
+/// This machine's node service, where its file is: launchd's job on a Mac, the systemd user unit elsewhere.
+fn node_service(home: &Path) -> Option<Service> {
     if cfg!(target_os = "macos") {
+        let plist = home.join("Library/LaunchAgents").join(format!("{RUST_LABEL}.plist"));
+        if !plist.is_file() {
+            return None;
+        }
         // SAFETY: getuid has no preconditions and can't fail
         let uid = unsafe { libc::getuid() };
-        let kick =
-            |label: &str| vec!["launchctl".into(), "kickstart".into(), "-k".into(), format!("gui/{uid}/{label}")];
-        let mut found = vec![];
-        for (node, label) in NODE_LABELS {
-            let plist = home.join("Library/LaunchAgents").join(format!("{label}.plist"));
-            if !plist.is_file() {
-                continue;
-            }
-            // the Python node's job starts it through a helper app: only the Rust one's program is its own
-            let runs = if node == "rust" { program_of(&plist) } else { None };
-            found.push(Service { node, restart: kick(label), runs });
-        }
-        return found;
+        let restart = vec!["launchctl".into(), "kickstart".into(), "-k".into(), format!("gui/{uid}/{RUST_LABEL}")];
+        return Some(Service { restart, runs: program_of(&plist) });
     }
-    let units = home.join(".config/systemd/user");
-    let systemctl = |unit: &str| vec!["systemctl".into(), "--user".into(), "restart".into(), unit.to_string()];
-    let mut found = vec![];
-    // the Python node's: the unit `pointman init` described, else nixos's hand-made one from before
-    let python = ["pointman-node", "mb-agent"].into_iter().find(|u| units.join(format!("{u}.service")).is_file());
-    if let Some(unit) = python {
-        found.push(Service { node: "python", restart: systemctl(unit), runs: None });
-    }
-    if let Ok(text) = std::fs::read_to_string(units.join("pointman-rust-node.service")) {
-        let start = text
-            .lines()
-            .find_map(|l| l.strip_prefix("ExecStart=").and_then(|v| v.split_whitespace().next()))
-            .map(|p| PathBuf::from(p.replace("%h", &home.display().to_string())));
-        found.push(Service { node: "rust", restart: systemctl("pointman-rust-node"), runs: start });
-    }
-    found
+    let text = std::fs::read_to_string(home.join(format!(".config/systemd/user/{RUST_UNIT}.service"))).ok()?;
+    let runs = text
+        .lines()
+        .find_map(|l| l.strip_prefix("ExecStart=").and_then(|v| v.split_whitespace().next()))
+        .map(|p| PathBuf::from(p.replace("%h", &home.display().to_string())));
+    Some(Service { restart: vec!["systemctl".into(), "--user".into(), "restart".into(), RUST_UNIT.into()], runs })
 }
 
 /// The first of a launchd job's ProgramArguments (plutil reads any plist).
@@ -1919,8 +1896,8 @@ fn program_of(plist: &Path) -> Option<PathBuf> {
 }
 
 /// `pointman upgrade`'s last line (James, thread 4555 [4564]): when core runs another build than this node,
-/// core's package goes over it and its Rust `pointman-node` beside it, and each node service here whose
-/// build changed restarts; woken runs carry on. Asked by headers, so a node that's level fetches nothing.
+/// core's package goes over it and its Rust `pointman-node` beside it, and the node restarts when its
+/// build changed; woken runs carry on. Asked by headers, so a node that's level fetches nothing.
 /// One installed from a checkout is left as it is, as a development copy of an extension is. Returns
 /// whether it went wrong.
 fn upgrade_node(here: &Here) -> bool {
@@ -1929,7 +1906,7 @@ fn upgrade_node(here: &Here) -> bool {
         return false;
     };
     let mine7 = first7(&mine);
-    let services = node_services(&config::home());
+    let service = node_service(&config::home());
     let bin_dir = tool_bin_dir();
     let binary = bin_dir.join("pointman-node");
     let was_linked = is_rust_link(&bin_dir.join("pointman"));
@@ -1949,7 +1926,6 @@ fn upgrade_node(here: &Here) -> bool {
     };
     // "": core runs from a checkout, with no package to give
     let newer = !core.is_empty() && core != mine;
-    let mut restart: Vec<&str> = vec![];
     if !newer && rust.is_none() {
         if core.is_empty() {
             println!("node {mine7}: core runs from a checkout, so it has no node to give");
@@ -1968,25 +1944,19 @@ fn upgrade_node(here: &Here) -> bool {
         } else {
             println!("node {mine7}: up to date, and its Rust build → {}", first7(rust.as_deref().unwrap_or("?")));
         }
-        restart = services
-            .iter()
-            .filter(|s| (s.node == "python" && newer) || (s.node == "rust" && rust.is_some()))
-            .map(|s| s.node)
-            .collect();
     }
-    // MB-329: once the Python node is retired here, `pointman` is this build. uv's install writes the
-    // package's own `pointman` over the link, so it goes back each time; said only when it's new
-    if !services.iter().any(|s| s.node == "python") {
-        match link_rust_cli(&bin_dir) {
-            Ok(true) if !was_linked => println!("  `pointman` is the Rust build now; core's verbs go to `pointman-py`"),
-            Ok(_) => {}
-            Err(e) => println!("  `pointman` stays the Python one: {e}"),
-        }
+    // MB-329: `pointman` is this build. uv's install writes the package's own `pointman` over the link, so
+    // it goes back each time; said only when it's new
+    match link_rust_cli(&bin_dir) {
+        Ok(true) if !was_linked => println!("  `pointman` is the Rust build now; core's verbs go to `pointman-py`"),
+        Ok(_) => {}
+        Err(e) => println!("  `pointman` stays the Python one: {e}"),
     }
+    let mut restart = rust.is_some();
     // before MB-286 the Rust node's job ran ~/.local/bin/mb-node: what's installed beside it isn't what runs
-    if let Some(runs) = services.iter().find(|s| s.node == "rust").and_then(|s| s.runs.as_ref()) {
+    if let Some(runs) = service.as_ref().and_then(|s| s.runs.as_ref()) {
         if *runs != binary && sha256_of(runs) != sha256_of(&binary) {
-            restart.retain(|n| *n != "rust");
+            restart = false;
             println!(
                 "  the Rust node's service runs {}, an older build than {}: node/packaging/install-macos.sh (or \
                  -linux.sh) moves it over (MB-286)",
@@ -1995,8 +1965,8 @@ fn upgrade_node(here: &Here) -> bool {
             );
         }
     }
-    if !restart.is_empty() {
-        restart_nodes(&services, &restart, "pointman upgrade");
+    if let Some(s) = service.filter(|_| restart) {
+        restart_node(&s, "pointman upgrade");
         println!("  The node is restarting: it's back in about 10 s, and woken runs carry on.");
     }
     false
@@ -2024,17 +1994,15 @@ pub(crate) fn link_rust_cli(bin_dir: &Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
-/// Restart those node services: launchd or systemd starts each again, and woken runs carry on through it.
-fn restart_nodes(services: &[Service], which: &[&str], said: &str) {
-    for s in services.iter().filter(|s| which.contains(&s.node)) {
-        match run(&s.restart, None, Duration::from_secs(60)) {
-            Err(e) => exit(format!("{said}: {e:#}")),
-            Ok(o) if !o.status.success() => {
-                let why = tail(&o, usize::MAX);
-                exit(format!("{said}: {}", if why.is_empty() { "it failed".into() } else { why }))
-            }
-            Ok(_) => {}
+/// Restart the node: launchd or systemd starts it again, and woken runs carry on through it.
+fn restart_node(s: &Service, said: &str) {
+    match run(&s.restart, None, Duration::from_secs(60)) {
+        Err(e) => exit(format!("{said}: {e:#}")),
+        Ok(o) if !o.status.success() => {
+            let why = tail(&o, usize::MAX);
+            exit(format!("{said}: {}", if why.is_empty() { "it failed".into() } else { why }))
         }
+        Ok(_) => {}
     }
 }
 
@@ -2544,10 +2512,10 @@ mod tests {
     }
 
     #[test]
-    fn the_node_services_here() {
+    fn the_node_service_here() {
         let home = scratch("services");
-        // none installed (the Python node's retired, MB-283): nothing to restart
-        assert!(node_services(&home).is_empty());
+        // none installed: nothing to restart
+        assert!(node_service(&home).is_none());
         if cfg!(target_os = "macos") {
             let agents = home.join("Library/LaunchAgents");
             std::fs::create_dir_all(&agents).unwrap();
@@ -2558,22 +2526,20 @@ mod tests {
                  </array></dict></plist>\n",
             )
             .unwrap();
-            let services = node_services(&home);
-            assert_eq!(services.iter().map(|s| s.node).collect::<Vec<_>>(), ["rust"]);
-            assert_eq!(services[0].runs.as_deref(), Some(Path::new("/Users/x/.local/bin/mb-node")));
-            assert_eq!(services[0].restart[..3], ["launchctl", "kickstart", "-k"]);
+            let service = node_service(&home).unwrap();
+            assert_eq!(service.runs.as_deref(), Some(Path::new("/Users/x/.local/bin/mb-node")));
+            assert_eq!(service.restart[..3], ["launchctl", "kickstart", "-k"]);
         } else {
             let units = home.join(".config/systemd/user");
             std::fs::create_dir_all(&units).unwrap();
-            std::fs::write(units.join("mb-agent.service"), "").unwrap();
-            assert_eq!(node_services(&home)[0].restart, ["systemctl", "--user", "restart", "mb-agent"]);
             std::fs::write(
                 units.join("pointman-rust-node.service"),
                 "[Service]\nExecStart=%h/.local/bin/pointman-node run\n",
             )
             .unwrap();
-            let services = node_services(&home);
-            assert_eq!(services[1].runs, Some(home.join(".local/bin/pointman-node")));
+            let service = node_service(&home).unwrap();
+            assert_eq!(service.restart, ["systemctl", "--user", "restart", "pointman-rust-node"]);
+            assert_eq!(service.runs, Some(home.join(".local/bin/pointman-node")));
         }
         std::fs::remove_dir_all(home).ok();
     }

@@ -225,7 +225,7 @@ struct NodeArgs {
 enum NodeCmd {
     // P2 (MB-331)
     /// install | remove: the Rust node as this machine's background service, which starts it at login and again if it
-    /// stops (launchd on a Mac, systemd on Linux); install stops the Python node's
+    /// stops (launchd on a Mac, systemd on Linux)
     Service {
         #[arg(value_parser = ["install", "remove"], default_value = "install")]
         action: String,

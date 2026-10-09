@@ -517,32 +517,10 @@ fn upgrade_does_extensions_then_the_node() {
     assert_eq!(std::fs::metadata(&binary).unwrap().permissions().mode() & 0o777, 0o755);
     assert_eq!(args("launchctl") + &args("systemctl"), "");
 
-    // the Python node's service: it restarts, and `pointman` stays the Python one while it's here
+    // `pointman` is the Rust build from then on, said once (MB-329)
     let bin = m.dir.join("home/.local/bin");
     std::fs::write(bin.join("pointman-py"), "#!python").unwrap();
     std::fs::write(bin.join("pointman"), "#!python").unwrap();
-    let python_service = if cfg!(target_os = "macos") {
-        m.dir.join("home/Library/LaunchAgents/ai.aurelio.messageboard.agent.plist")
-    } else {
-        m.dir.join("home/.config/systemd/user/mb-agent.service")
-    };
-    std::fs::create_dir_all(python_service.parent().unwrap()).unwrap();
-    std::fs::write(&python_service, "").unwrap();
-    let restarting = "  The node is restarting: it's back in about 10 s, and woken runs carry on.\n";
-    assert_eq!(
-        m.ok(&["upgrade"]),
-        format!("No extensions here yet: pointman add <name>\nnode ccccccc → ddddddd\n{restarting}")
-    );
-    if cfg!(target_os = "macos") {
-        let uid = String::from_utf8(Command::new("/usr/bin/id").arg("-u").output().unwrap().stdout).unwrap();
-        assert_eq!(args("launchctl"), format!("kickstart\n-k\ngui/{}/ai.aurelio.messageboard.agent\n", uid.trim()));
-    } else {
-        assert_eq!(args("systemctl"), "--user\nrestart\nmb-agent\n");
-    }
-    assert!(std::fs::read_link(bin.join("pointman")).is_err());
-
-    // retired (MB-283): `pointman` is the Rust build from then on, said once
-    std::fs::remove_file(&python_service).unwrap();
     assert_eq!(
         m.ok(&["upgrade"]),
         "No extensions here yet: pointman add <name>\nnode ccccccc → ddddddd\n  `pointman` is the Rust build now; \
@@ -557,6 +535,36 @@ fn upgrade_does_extensions_then_the_node() {
     .unwrap();
     assert_eq!(m.ok(&["upgrade"]), "No extensions here yet: pointman add <name>\nnode ccccccc → ddddddd\n");
     assert_eq!(std::fs::read_link(bin.join("pointman")).unwrap(), Path::new("pointman-node"));
+
+    // the node's service restarts when its build changes, never for the package alone
+    let service = if cfg!(target_os = "macos") {
+        let plist = format!(
+            "<?xml version=\"1.0\"?>\n<plist version=\"1.0\"><dict><key>ProgramArguments</key><array>\
+             <string>{}</string><string>run</string></array></dict></plist>\n",
+            binary.display()
+        );
+        (m.dir.join("home/Library/LaunchAgents/ai.aurelio.messageboard.node.plist"), plist)
+    } else {
+        let unit = "[Service]\nExecStart=%h/.local/bin/pointman-node run\n".to_string();
+        (m.dir.join("home/.config/systemd/user/pointman-rust-node.service"), unit)
+    };
+    std::fs::create_dir_all(service.0.parent().unwrap()).unwrap();
+    std::fs::write(&service.0, &service.1).unwrap();
+    assert_eq!(m.ok(&["upgrade"]), "No extensions here yet: pointman add <name>\nnode ccccccc → ddddddd\n");
+    assert_eq!(args("launchctl") + &args("systemctl"), "");
+    core.set(&format!("GET /v1/node/binary/{platform}"), bytes(b"rust build 2".to_vec(), &"f".repeat(40), "pointman"));
+    let restarting = "  The node is restarting: it's back in about 10 s, and woken runs carry on.\n";
+    assert_eq!(
+        m.ok(&["upgrade"]),
+        format!("No extensions here yet: pointman add <name>\nnode ccccccc → ddddddd\n{restarting}")
+    );
+    if cfg!(target_os = "macos") {
+        let uid = String::from_utf8(Command::new("/usr/bin/id").arg("-u").output().unwrap().stdout).unwrap();
+        assert_eq!(args("launchctl"), format!("kickstart\n-k\ngui/{}/ai.aurelio.messageboard.node\n", uid.trim()));
+    } else {
+        assert_eq!(args("systemctl"), "--user\nrestart\npointman-rust-node\n");
+    }
+    assert_eq!(std::fs::read(&binary).unwrap(), b"rust build 2");
 
     // level with core: nothing fetched, nothing restarted
     std::fs::remove_file(m.dir.join("home/launchctl-args")).ok();
