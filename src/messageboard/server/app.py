@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, docs, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, node_binding, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, terminals, thread_status, usage, v1, vault, waking
+from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, node_binding, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, terminals, thread_status, usage, v1, vault, waking
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -1765,8 +1765,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                       p: Principal = Depends(viewer), conn=Depends(get_db)):
         # the parts of a split render are its own business: an app sees the render, a node every part; a
         # terminal's jobs (terminals.py) are the node's that took them, over the stream, never a listing's
-        whole = (" AND substr(kind, 1, 9) <> 'terminal.' AND substr(kind, 1, 8) <> 'session.'"
-                 " AND substr(kind, 1, 11) <> 'permission.' AND substr(kind, 1, 5) <> 'pane.'"
+        whole = (f" AND NOT {terminals.CORE_KINDS_SQL}"
                  + ("" if node_binding.is_node(p) else " AND parent_id IS NULL"))
         if status == "open":
             rows = conn.execute(f"SELECT * FROM requests WHERE status IN ('queued', 'running'){whole} "
@@ -1782,8 +1781,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def claim_request(body: ClaimIn, p: Principal = Depends(agent), conn=Depends(get_db)):
         speaks_for(conn, p, body.machine)
         # a terminal's jobs go to a node on the stream, bound to its machine (stream.py), never by a claim
-        where, args = ("status = 'queued' AND substr(kind, 1, 9) <> 'terminal.' AND substr(kind, 1, 8) <> 'session.' "
-                       "AND substr(kind, 1, 11) <> 'permission.' AND substr(kind, 1, 5) <> 'pane.'"), []
+        where, args = f"status = 'queued' AND NOT {terminals.CORE_KINDS_SQL}", []
         if body.kinds is not None:
             # kinds a stream node on this machine has taken over are its alone (docs/dev/stream.md)
             kinds = [k for k in body.kinds if k not in streams.kinds_on(body.machine)]
@@ -1893,6 +1891,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             conn.execute("""INSERT INTO agents (name, last_seen, info) VALUES (?, ?, ?)
                             ON CONFLICT(name) DO UPDATE SET last_seen = excluded.last_seen, info = excluded.info""",
                          (p.name, db.now(), info))
+        if "devices" in body.info and (machine := node_binding.machine_of(conn, p.token_id)):
+            # the devices its node has pinned, for the machine its token speaks for (devices.py, D2): one
+            # that doesn't say leaves the last list
+            devices.pinned_report(conn, machine, body.info["devices"])
         return {"ok": True, "time": db.now()}
 
     # ------------------------------------------------------------ secrets (vault.py): sealed only

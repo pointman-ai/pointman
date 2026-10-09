@@ -720,3 +720,153 @@ def test_a_signed_answer_is_checked_and_passed_through(core):
         signed = sign(k, fp, **asked)
         assert c.post(url, headers=james, json={"key": "1", "signed": signed}).status_code == 200
         assert next_of(node, "command")["params"]["signed"] == signed
+
+
+# ---------------------------------------------------------------- a trusted device approves another (D2, MB-322)
+
+
+TRUSTING = {**NODE, "kinds": [*NODE["kinds"], "device.allow", "device.remove"]}
+
+
+def untrust(c, headers, url, signed):
+    return c.request("DELETE", url, headers=headers, json={"signed": signed})
+
+
+def test_a_trusted_device_approves_another_through_the_machines_node(core):
+    """The phone studio trusts signs `device.allow` for the Mac: core checks it, sends studio's node the job
+    with `signed` unchanged, audits it, and the app follows the job; then the same for `device.remove`."""
+    c, james = core["c"], core["james"]
+    k, public = device_key()
+    phone = c.post("/v1/me/devices", headers=james, json={"name": "iPhone", "key": public}).json()["fingerprint"]
+    mac = c.post("/v1/me/devices", headers=james, json={"name": "Mac", "key": device_key()[1]}).json()["fingerprint"]
+    url = "/v1/workspaces/ws_1/machines/studio/devices"
+    with stream(c, core["mac"], TRUSTING) as node:
+        signed = sign(k, phone, op="device.allow", ws="ws_1", machine="studio", device=mac)
+        r = c.post(url, headers=james, json={"signed": signed})
+        assert r.status_code == 202, r.text
+        job = r.json()
+        assert job["kind"] == "device.allow" and job["machine"] == "studio" and job["status"] == "queued"
+        assert job["params"] == {"signed": signed}
+        cmd = next_of(node, "command")
+        assert (cmd["kind"], cmd["params"], f"job_{cmd['id']}") == ("device.allow", {"signed": signed}, job["id"])
+        done = c.patch(f"/v1/node/requests/{cmd['id']}", headers=core["mac"],
+                       json={"status": "done", "message": "studio trusts Mac now"})
+        assert done.status_code == 200, done.text
+        followed = c.get(f"/v1/workspaces/ws_1/jobs/{job['id']}", headers=james).json()
+        assert followed["status"] == "done" and followed["message"] == "studio trusts Mac now"
+
+        signed = sign(k, phone, op="device.remove", ws="ws_1", machine="studio", device=mac)
+        r = untrust(c, james, f"{url}/{mac}", signed)
+        assert r.status_code == 202 and r.json()["kind"] == "device.remove", r.text
+        cmd = next_of(node, "command")
+        assert cmd["kind"] == "device.remove" and cmd["params"] == {"signed": signed}
+        # a lost phone, its key forgotten in core already, is still unpinned from the Mac
+        signed = sign(k, phone, op="device.remove", ws="ws_1", machine="studio", device="0000-0000-0000-0001")
+        assert untrust(c, james, f"{url}/0000-0000-0000-0001", signed).status_code == 202
+    # core's own commands: never another way, nor in the old listing
+    assert c.post("/v1/workspaces/ws_1/jobs", headers=james, json={"kind": "device.allow", "params": {}}).status_code == 400
+    assert c.post("/api/requests", headers=james, json={"kind": "device.remove", "params": {}}).status_code == 400
+    assert not [r for r in c.get("/api/requests", headers=core["mac"]).json() if r["kind"].startswith("device.")]
+    audited = rows(core, "SELECT action, target, detail FROM audit WHERE action LIKE 'device.%\\_asked' ORDER BY id")
+    assert [(a["action"], a["target"]) for a in audited] == [
+        ("device.allow_asked", mac), ("device.remove_asked", mac), ("device.remove_asked", "0000-0000-0000-0001")]
+    assert json.loads(audited[0]["detail"]) == {"machine": "studio", "by": phone, "job": job["id"]}
+
+
+def test_only_your_own_devices_from_a_devices_app_on_a_machine_there_is(core):
+    c, james = core["c"], core["james"]
+    k, public = device_key()
+    phone = c.post("/v1/me/devices", headers=james, json={"name": "iPhone", "key": public}).json()["fingerprint"]
+    mac = c.post("/v1/me/devices", headers=james, json={"name": "Mac", "key": device_key()[1]}).json()["fingerprint"]
+    # another owner, with her own device
+    ada = make_token(core["data"], "ada", "member", "human")
+    cx = db.connect(core["data"] / "board.db")
+    cx.execute("UPDATE workspace_members SET role = 'owner' WHERE member_id = (SELECT id FROM members WHERE handle = 'ada')")
+    cx.close()
+    device(core["data"], "ada")
+    ka, public = device_key()
+    hers = c.post("/v1/me/devices", headers=ada, json={"name": "Ada's iPhone", "key": public}).json()["fingerprint"]
+    url = "/v1/workspaces/ws_1/machines/studio/devices"
+
+    def allow(headers=james, by=(k, phone), at="studio", **over):
+        fields = {"op": "device.allow", "ws": "ws_1", "machine": at, "device": mac, **over}
+        return c.post(f"/v1/workspaces/ws_1/machines/{at}/devices", headers=headers,
+                      json={"signed": sign(*by, **fields)})
+
+    with stream(c, core["mac"], TRUSTING):
+        # the wrong token: a person's made over the API, an agent's, a node's, a member's
+        admin = make_token(core["data"], "agent-toml", "admin", "human")
+        cx = db.connect(core["data"] / "board.db")
+        cx.execute("UPDATE tokens SET member_id = (SELECT id FROM members WHERE handle = 'james') WHERE name = 'agent-toml'")
+        cx.close()
+        for who in (admin, core["scene"], core["mac"], core["editor"]):
+            r = allow(headers=who)
+            assert r.status_code == 403, r.text
+        assert "device" in allow(headers=admin).json()["error"]["message"]
+        # someone else's device: not signed by one of yours, and not one you trust or untrust
+        r = allow(by=(ka, hers))
+        assert r.status_code == 400 and "not one of your devices" in r.json()["error"]["message"]
+        r = allow(device=hers)
+        assert r.status_code == 403 and "someone else's" in r.json()["error"]["message"]
+        r = untrust(c, james, f"{url}/{hers}",
+                    sign(k, phone, op="device.remove", ws="ws_1", machine="studio", device=hers))
+        assert r.status_code == 403
+        assert allow(headers=ada, by=(ka, hers), device=hers).status_code == 202    # she trusts her own
+        # a machine that doesn't exist, here or anywhere
+        r = allow(at="nowhere")
+        assert r.status_code == 404 and r.json()["error"]["message"] == "no such machine"
+        # a fingerprint that's no device's can't be trusted (its node takes the key from core's list)
+        assert allow(device="0000-0000-0000-0001").status_code == 400
+        assert allow(device="0000-0000-0000-000g").status_code == 400
+        # the signature says exactly what's asked
+        for over, why in (({"op": "device.remove"}, "op"), ({"machine": "nixos"}, "machine"), ({"ws": "ws_2"}, "ws")):
+            r = allow(**over)
+            assert r.status_code == 400 and why in r.json()["error"]["message"], (over, r.text)
+        r = untrust(c, james, f"{url}/{mac}", sign(k, phone, op="device.remove", ws="ws_1", machine="studio",
+                                                    device=phone))
+        assert r.status_code == 400 and "device" in r.json()["error"]["message"]
+        r = untrust(c, james, f"{url}/{mac}", sign(k, phone, op="device.allow", ws="ws_1", machine="studio", device=mac))
+        assert r.status_code == 400 and "op" in r.json()["error"]["message"]
+    # a node that doesn't take device approvals (or none there): the app hears at once, nothing waits
+    with stream(c, core["mac"], NODE):
+        r = allow()
+        assert r.status_code == 409 and "pointman allow --device" in r.json()["error"]["message"]
+    assert rows(core, "SELECT COUNT(*) AS n FROM requests WHERE kind LIKE 'device.%'")[0]["n"] == 1   # ada's
+
+
+def test_heartbeats_say_where_each_device_is_trusted(core):
+    """A node's heartbeat names the devices it has pinned; the last list stays when a heartbeat (the other node
+    on the same token) doesn't say, and each machine gives its own in GET …/machines."""
+    c, james, mac = core["c"], core["james"], core["mac"]
+    _, machine = sealed_key()
+    public = base64.b64encode(machine.public_key().public_bytes_raw()).decode()
+    assert c.put("/api/agent/machine-key", headers=mac, json={"machine": "studio", "public_key": public}).status_code == 200
+
+    def pinned():
+        [m] = c.get("/v1/workspaces/ws_1/machines", headers=james).json()
+        return m["devices"]
+
+    assert pinned() == []
+    two = ["293E-0000-0000-0000", "1A2B-3C4D-5E6F-7A8B"]
+    assert c.post("/v1/node/agent/heartbeat", headers=mac,
+                  json={"info": {"hostname": "studio", "node": "rust", "devices": two}}).status_code == 200
+    assert pinned() == two
+    written = rows(core, "SELECT updated_at FROM machine_devices WHERE machine = 'studio'")
+    c.post("/api/agent/heartbeat", headers=mac, json={"info": {"hostname": "studio", "version": "py"}})   # the Python node
+    c.post("/v1/node/agent/heartbeat", headers=mac, json={"info": {"hostname": "studio", "devices": two}})
+    assert pinned() == two
+    assert rows(core, "SELECT updated_at FROM machine_devices WHERE machine = 'studio'") == written   # unchanged: not written
+    c.post("/v1/node/agent/heartbeat", headers=mac, json={"info": {"devices": "293E-0000-0000-0000"}})
+    assert pinned() == two                                       # not a list: not a report
+    c.post("/v1/node/agent/heartbeat", headers=mac,
+           json={"info": {"devices": ["293e00000000 0000", "not a fingerprint", 7, "293E-0000-0000-0000"]}})
+    assert pinned() == two[:1]                                   # as core shows them, once each
+    c.post("/v1/node/agent/heartbeat", headers=mac, json={"info": {"devices": two}})
+    c.post("/v1/node/agent/heartbeat", headers=mac, json={"info": {"devices": two[:1]}})
+    assert pinned() == two[:1]
+    c.post("/v1/node/agent/heartbeat", headers=mac, json={"info": {"devices": []}})
+    assert pinned() == []
+    # a node token bound to no machine says nothing about any
+    other = make_token(core["data"], "nixos", "agent")
+    c.post("/v1/node/agent/heartbeat", headers=other, json={"info": {"hostname": "studio", "devices": two}})
+    assert pinned() == [] and [r["machine"] for r in rows(core, "SELECT machine FROM machine_devices")] == ["studio"]

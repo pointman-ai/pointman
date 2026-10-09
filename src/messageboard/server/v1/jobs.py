@@ -4,6 +4,8 @@ result; whoever asked, or a person, cancels it. Every change is an event (`job.u
 
 Core's own commands to a node (a wake, a secret's, a sign-in's, a terminal's) are jobs too, but never shown here:
 what they carry is only the node's.
+A device approval (`device.allow`, `device.remove`) is one of core's own too, sent only from
+…/machines/{machine}/devices (v1/terminals.py), but shown, so the app that asked follows it.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, Header, Query, Request
 
 from .. import db as core_db
-from .. import ext_commands, splits
+from .. import ext_commands, splits, terminals
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, once
 from .models import JobOut, NewJob, Page
@@ -89,7 +91,7 @@ def new_job(body: NewJob, request: Request, idempotency_key: str | None = Header
     if w.role == "guest":
         raise ApiError(403, "forbidden", "guests can't ask machines for work")
     # an extension's commands, core's own or from its own repo (rota.status: MB-44's buttons, MB-276)
-    if body.kind.startswith(HIDDEN) or (body.kind not in ctx.request_kinds
+    if body.kind.startswith(HIDDEN + terminals.CORE_KINDS) or (body.kind not in ctx.request_kinds
                                         and body.kind not in ext_commands.kinds(ctx.registry, c, w.id)):
         raise ApiError(400, "invalid_request", f"unknown kind {body.kind!r}: see GET /v1/extensions")
 

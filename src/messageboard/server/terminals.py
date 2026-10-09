@@ -34,8 +34,13 @@ log = logging.getLogger("messageboard.terminals")
 
 OPEN_KIND = "terminal.open"
 ANSWER_KIND = "session.answer"
-CORE_KINDS = ("terminal.", "session.", "permission.", "pane.")   # core's own commands: never asked for as jobs
-                                                        # (owners only: here, permissions.py; panes.py's)
+# core's own commands to a node, sent only by its own routes (owners' devices only: here, permissions.py,
+# panes.py's) and only to a node bound to that machine, never claimed over HTTP: a terminal's, an answer's, a
+# permission rule's, a pane's and a device approval's (devices.py)
+CORE_KINDS = ("terminal.", "session.", "permission.", "pane.", "device.")
+CORE_KINDS_SQL = ("(substr(kind, 1, 9) = 'terminal.' OR substr(kind, 1, 8) = 'session.'"
+                  " OR substr(kind, 1, 11) = 'permission.' OR substr(kind, 1, 5) = 'pane.'"
+                  " OR substr(kind, 1, 7) = 'device.')")
 KINDS = ("permission", "question")
 TERMINAL_KINDS = ("session", "shell")
 SEALED_KEY_BYTES = 32 + 12 + 32 + 16      # the vault's v1 seal of a 32-byte key: ephemeral key, nonce, key, tag

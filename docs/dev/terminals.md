@@ -238,6 +238,28 @@ Touch ID, and registers the public half:
   keystrokes, `0x01` before a control's JSON. Core keeps relaying plaintext `resize` and `close`, which
   are harmless, and unsigned terminals keep plaintext `keys` until the apps sign (MB-274).
 
+**A trusted device approves another** (terminals-signing.md D2, MB-322). A device a machine trusts trusts
+the next one there, or stops trusting one, without anyone at the machine:
+
+- `POST /v1/workspaces/{ws}/machines/{machine}/devices {signed}` with `op: "device.allow"`, and
+  `DELETE …/machines/{machine}/devices/{fingerprint} {signed}` with `op: "device.remove"`. Beyond `ws`,
+  `machine`, `ts` and `nonce`, the payload has `device`: the other device's fingerprint (for a remove, the
+  one in the path).
+- Only an owner's device app (B2), and only for your own devices: one that's someone else's is 403, and
+  an allow for a fingerprint that's no device's is 400 (its node takes the key from core's list). A remove
+  may name a fingerprint core has forgotten, for a lost phone removed here first.
+- Core checks the signature as above, then sends the machine's node a `device.allow` or `device.remove` job
+  with `params: {signed}` unchanged, and audits it (`device.allow_asked`, `device.remove_asked`, with the
+  signer's fingerprint). The answer is 202 with that job (JobOut): follow it as any job (`GET …/jobs/{job}`,
+  `job.updated`), and its result says what the node did. 404 for a machine that isn't the workspace's;
+  409 while its node isn't on the stream taking that kind (a signature is good for 60 s, so it can't wait).
+- Like a terminal's, these jobs go only to a node bound to that machine, never by a claim, and can't be
+  asked for through `POST …/jobs`. They do show in `GET …/jobs`, for the app to follow.
+- **Where each device is trusted:** a node's heartbeat may carry `info.devices`, the fingerprints it has
+  pinned. Core keeps the last list for the machine its token speaks for (a heartbeat without the key, from
+  the other node on the same token, leaves it), and `GET …/machines` gives each machine's `devices`
+  (empty when it pins none or doesn't say).
+
 ## Safety
 
 - **Owners only, from a device:** answering and opening are refused (403) for anyone but the

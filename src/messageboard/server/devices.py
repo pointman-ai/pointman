@@ -6,6 +6,11 @@ pins the devices allowed to drive it, by fingerprint, on the machine itself (`po
 Terminal opens and answers carry the device's signature over what they ask (`signed`). Core checks it
 before relaying, so a mistake shows at once in the app, and passes it to the node unchanged: the node's
 check is the one that counts.
+
+A device a machine trusts approves the next one there (terminals-signing.md, D2): its app signs
+`device.allow` or `device.remove` with the other device's fingerprint, and core sends the machine's node
+that job with `signed` unchanged. Each node's heartbeat says which devices it has pinned (`devices`,
+fingerprints only), so the apps know where to offer **Trust on …**.
 """
 
 from __future__ import annotations
@@ -28,6 +33,10 @@ PREFIX = b"pointman-sig-v1\n"       # what every signature covers, before the pa
 CLOCK_SECONDS = 60                  # a signature's `ts` within this of core's clock
 MAX_DEVICES = 20                    # per person
 NONCE = re.compile(r"[0-9a-f]{32}")
+FINGERPRINT = re.compile(r"[0-9A-F]{4}(?:-[0-9A-F]{4}){3}")
+ALLOW_KIND = "device.allow"         # a machine's node: pin this device (by fingerprint), as a pinned one signed
+REMOVE_KIND = "device.remove"       # and unpin it
+MAX_PINNED = 100                    # fingerprints kept from a heartbeat
 
 
 class Refused(Exception):
@@ -116,3 +125,37 @@ def check(conn, member_id: int, signed, expected: dict) -> str:
 def sealed_key_sha256(sealed_key: str) -> str:
     """What a signed open names its sealed key by: SHA-256 of its 92 bytes, lowercase hex."""
     return hashlib.sha256(base64.b64decode(sealed_key)).hexdigest()
+
+
+# ---------------------------------------------------------------- where each device is trusted (D2)
+
+
+def normalized(fp) -> str | None:
+    """A fingerprint as a node may write it (any case, with or without dashes or spaces), as core shows
+    them; None for anything else."""
+    h = fp.replace("-", "").replace(" ", "").upper() if isinstance(fp, str) else ""
+    return "-".join(h[i:i + 4] for i in range(0, 16, 4)) if re.fullmatch(r"[0-9A-F]{16}", h) else None
+
+
+def pinned_report(conn, machine: str, value) -> None:
+    """A machine's node said which devices it has pinned: kept as its last list, written only when it
+    changed (every write wakes every long poll). A heartbeat that doesn't say (the other node on the same
+    token) leaves the list as it was, and so does one that isn't a list; an entry that isn't a fingerprint
+    is left out."""
+    if not isinstance(value, list):
+        return
+    pinned = json.dumps(list(dict.fromkeys(n for n in map(normalized, value) if n))[:MAX_PINNED])
+    row = conn.execute("SELECT devices FROM machine_devices WHERE machine = ?", (machine,)).fetchone()
+    if row is not None and row["devices"] == pinned:
+        return
+    conn.execute("""INSERT INTO machine_devices (machine, devices, updated_at) VALUES (?, ?, ?)
+                    ON CONFLICT (machine) DO UPDATE SET devices = excluded.devices, updated_at = excluded.updated_at""",
+                 (machine, pinned, db.now()))
+
+
+def pinned_on(conn, machines: list[str]) -> dict[str, list[str]]:
+    """The devices each of these machines' nodes last said it has pinned (none for one that never said)."""
+    if not machines:
+        return {}
+    return {r["machine"]: json.loads(r["devices"]) for r in conn.execute(
+        f"SELECT machine, devices FROM machine_devices WHERE machine IN ({','.join('?' * len(machines))})", machines)}
