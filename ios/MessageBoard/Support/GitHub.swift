@@ -109,7 +109,9 @@ enum GitHub {
 
 /// What GitHub links are now, for their pills (core's GET …/github/link): asked as the workspace's own
 /// installation, so only for accounts it's installed on (anything else can't answer), at most once a
-/// minute a link while it's on screen (ten for one that's settled), and kept for the session.
+/// minute a link while it's on screen (ten for one that's settled), and kept on this device between
+/// launches (github-links.json in the board's cache folder): after a launch every pill on screen was
+/// plain until asked again, 13 asks in the sprint thread's first seconds (thread 6216).
 ///
 /// Each link has a box of its own, so news of one link re-draws only the posts showing it. In one
 /// shared dictionary, every answer re-laid out every pill post on screen, once per link asked: a
@@ -124,6 +126,17 @@ final class GitHubLinkStates {
 
     @ObservationIgnored private var boxes: [String: Box] = [:]
     @ObservationIgnored private var asked: [String: Date] = [:]
+    /// where they're kept between launches, read on the first refresh
+    @ObservationIgnored private var file: URL?
+    @ObservationIgnored private var read = false
+    @ObservationIgnored private var saving: Task<Void, Never>?
+    /// links kept, the most recently asked
+    static let most = 300
+
+    struct Kept: Codable {
+        var link: BoardV1.GitHubLink
+        var asked: Date
+    }
     @ObservationIgnored private var accounts: Task<Set<String>, Never>?
     @ObservationIgnored private var accountsAt = Date.distantPast
 
@@ -135,6 +148,41 @@ final class GitHubLinkStates {
     func record(_ live: BoardV1.GitHubLink, key: String) {
         let b = box(key)
         if b.link != live { b.link = live }
+        saveSoon()
+    }
+
+    /// What this device kept from before, once: the pills show it at once, and a settled link isn't
+    /// asked again until its ten minutes are up.
+    func readKept(from file: URL?) {
+        guard !read else { return }
+        read = true
+        self.file = file
+        guard let file, let data = try? Data(contentsOf: file),
+              let kept = try? JSONDecoder().decode([String: Kept].self, from: data) else { return }
+        for (key, k) in kept where boxes[key]?.link == nil {
+            box(key).link = k.link
+            asked[key] = k.asked
+        }
+    }
+
+    /// Written a moment after the last answer, off the main thread.
+    private func saveSoon() {
+        guard let file, saving == nil else { return }
+        saving = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard let self else { return }
+            self.saving = nil
+            var kept: [String: Kept] = [:]
+            for (key, b) in self.boxes { if let link = b.link { kept[key] = Kept(link: link, asked: self.asked[key] ?? Date()) } }
+            if kept.count > Self.most {
+                for (old, _) in kept.sorted(by: { $0.value.asked > $1.value.asked }).dropFirst(Self.most) { kept[old] = nil }
+            }
+            guard let data = try? JSONEncoder().encode(kept) else { return }
+            await Task.detached(priority: .utility) {
+                try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? data.write(to: file, options: [.atomic])
+            }.value
+        }
     }
 
     private func box(_ key: String) -> Box {
@@ -150,6 +198,7 @@ final class GitHubLinkStates {
     func refresh(_ urls: [URL], model: AppModel) async {
         let wanted = urls.compactMap { u in GitHub.linkKey(u.absoluteString).map { (u.absoluteString, $0) } }
         guard !wanted.isEmpty, let api = model.api else { return }
+        readKept(from: model.disk?.folder.appending(path: "github-links.json"))
         let v1 = BoardV1(api)
         guard let ws = try? await model.workspaceID(v1) else { return }
         if accounts == nil || Date().timeIntervalSince(accountsAt) > 600 {
