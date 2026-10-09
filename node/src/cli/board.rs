@@ -55,9 +55,9 @@ pub struct ProjectsArgs {
     pub force: bool,
     #[arg(long, help = "apply: don't write the applied file (refs, states) back")]
     pub no_write: bool,
-    #[arg(long, help = "a person's or agent's token (default $MB_TOKEN)")]
+    #[arg(long, help = "a person's or agent's token (default $POINTMAN_TOKEN, else agent.toml's projects_token)")]
     pub token: Option<String>,
-    #[arg(long, help = "core's URL (default $MB_SERVER, else this machine's agent.toml)")]
+    #[arg(long, help = "core's URL (default $POINTMAN_SERVER, else this machine's agent.toml)")]
     pub server: Option<String>,
 }
 

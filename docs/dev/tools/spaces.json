@@ -82,5 +82,9 @@
  "switch-on": {
   "url": "https://spacesheep.dev/@james/message-board-switch-on",
   "space": "fbf7f7a2-1891-4e9b-b4dc-89e3414a2b1a"
+ },
+ "settings": {
+  "url": "https://spacesheep.dev/@james/pointman-settings",
+  "space": "fa4f1c98-f04e-4d39-a965-588c4e5b96fc"
  }
 }

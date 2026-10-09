@@ -367,3 +367,19 @@ def test_a_projects_goal_and_its_outcome():
                             "what it's for goes in goal")]
     pf = parse_project(HEAD + 'state = "Done"\noutcome = "completed"\n')
     assert pf.project["outcome"] == "completed"
+
+
+def test_every_field_has_a_doc():
+    """The Settings page documents the files from model.FIELD_DOCS (MB-384): one for each field, none for a field
+    that's gone. A kind's own keys are the ones parse_workspace reads, not kept under its x."""
+    from messageboard.projects import model, syntax
+
+    fields = {"project": model.PROJECT_FIELDS, "milestone": model.MILESTONE_FIELDS, "item": model.ITEM_FIELDS,
+              "team": syntax.TEAM_FIELDS, "initiative": syntax.INITIATIVE_FIELDS, "kind": syntax.KIND_FIELDS}
+    assert set(model.FIELD_DOCS) == set(fields)
+    for table, names in fields.items():
+        assert set(model.FIELD_DOCS[table]) == set(names), table
+        assert all(doc.endswith(".") for doc in model.FIELD_DOCS[table].values()), table
+    kinds = syntax.parse_workspace('[kind.chore]\nlike = "task"\nstale_after = "3d"\ndone_when = ["pr.merged"]\n'
+                                   'level = "task"\nstates = [{ name = "Todo", category = "todo" }]\nsize = 3\n')["kinds"]
+    assert kinds["chore"]["x"] == {"size": 3}

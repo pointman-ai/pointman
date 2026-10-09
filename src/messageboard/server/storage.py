@@ -15,6 +15,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from ..env import env
+from . import settings
 
 
 class LocalStorage:
@@ -270,7 +271,7 @@ def from_env(data_dir: Path, kind: str | None = None):
             region=env("S3_REGION"),
             access_key=env("S3_ACCESS_KEY"),
             secret_key=env("S3_SECRET_KEY"),
-            path_style=env("S3_PATH_STYLE", "") in ("1", "true", "yes"),   # MinIO, local test servers
+            path_style=settings.on("S3_PATH_STYLE"),   # MinIO, local test servers
         )
     raise ValueError(f"unknown MB_STORAGE {kind!r}")
 

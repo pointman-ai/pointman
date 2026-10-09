@@ -89,6 +89,104 @@ MILESTONE_FIELDS: dict[str, str] = {
     "x": "table",
 }
 
+# What each field of the project and workspace files does, for the Settings page (docs/dev/tools/settings.py).
+# tests/test_projects_syntax.py keeps them in step with the fields above and syntax.py's TEAM_FIELDS,
+# INITIATIVE_FIELDS and KIND_FIELDS: a field with no doc, or a doc for no field, fails it.
+_DATES = {
+    "start": "When work is planned to begin (a timeline bar's left end), like `2026-10-05`.",
+    "target": "When it should be done: a soft date.",
+    "deadline": "When it must be done: a hard date.",
+    "why": "Why the deadline is hard.",
+}
+FIELD_DOCS: dict[str, dict[str, str]] = {
+    "project": {
+        "key": "The project's key: 2-10 capitals and digits, starting with a letter, like `MB`. Required.",
+        "title": "The project's title. Required.",
+        "kind": "A kind whose level is project. Left out: `project`.",
+        "state": "One of its kind's states. Setting it is a manual move; left out, the board owns the state.",
+        "owner": "Who is accountable for it, as an `@handle`.",
+        "lead": "Who leads it, as an `@handle`.",
+        "team": "The workspace file's team it belongs to; that team's sprints name the project's.",
+        "initiative": "The workspace file's initiative it's part of.",
+        "goal": "What the project is for, in a line.",
+        "outcome": "How it closed: `completed`, `not_planned` or `duplicate`. Needs a done or dropped state.",
+        **_DATES,
+        "appetite": "Its time budget, like `6w`.",
+        "links": "Links: PRs, threads, files, URLs.",
+        "body": "Markdown notes.",
+        "x": "Tools' own fields, kept as written: `x.<tool>`.",
+    },
+    "milestone": {
+        "title": "The milestone's name. Required.",
+        "target": _DATES["target"],
+        "deadline": _DATES["deadline"],
+        "why": _DATES["why"],
+        "body": "Markdown notes.",
+        "ref": "Its global ref, which the board fills in.",
+        "x": "Tools' own fields, kept as written: `x.<tool>`.",
+    },
+    "item": {
+        "title": "One line. Required.",
+        "kind": "A kind of its level (epic or task), which sets its states, done_when and stale_after. Left out: the "
+                "level's name.",
+        "state": "One of its kind's states, matched ignoring case. Setting it is a manual move; left out, the board "
+                 "owns the state.",
+        "outcome": "How it closed: `completed`, `not_planned` or `duplicate`. Needs a done or dropped state.",
+        "held": "A deliberate pause, with its reason.",
+        "owner": "The one person or agent accountable, as an `@handle`.",
+        "doers": "Who does the work, as `@handles`.",
+        "reviewers": "Who must approve it, as `@handles`.",
+        "parent": "A slug or ref: an epic's parent is an epic, a task's an epic or a task. Left out: the project.",
+        "sprint": "A sprint's name, which must exist or follow the team's cadence.",
+        "milestone": "A milestone in this file, by slug.",
+        "needs": "What it's blocked by, as slugs or refs. No cycles.",
+        "relates": "What it relates to, as slugs or refs.",
+        "duplicates": "What it duplicates, as slugs or refs.",
+        **_DATES,
+        "appetite": "Its time budget, like `3w`.",
+        "hill": "Where it is on the hill: `uphill`, `crest` or `downhill`.",
+        "priority": "`urgent`, `high`, `normal` or `low`.",
+        "estimate": "A number, carried for Linear and Jira.",
+        "labels": "Free tags.",
+        "links": "PRs, threads, files and URLs. A GitHub issue's URL makes the item follow that issue.",
+        "done_when": "Evidence rules that finish it, like `pr.merged` or `link.added host=youtube.com`. Left out: its "
+                     "kind's.",
+        "body": "Markdown notes.",
+        "ref": "Its global ref, like `MB-14`, which the board fills in.",
+        "x": "Tools' own fields, kept as written: `x.<tool>`.",
+    },
+    "team": {
+        "title": "The team's name.",
+        "members": "Its members, as `@handles`.",
+        "led_by": "Which tool leads its projects: `board`, `linear`, `github` or `jira`. Anything but board decides "
+                  "when parents close.",
+        "sprints": "Its sprints: `{ length = \"2w\", first = 2026-10-05, name = \"Sprint {n}\" }`, the same in every "
+                   "mirrored tool.",
+        "body": "Markdown notes.",
+        "x": "Tools' own fields, kept as written: `x.<tool>`.",
+    },
+    "initiative": {
+        "title": "The initiative's title. Required.",
+        "kind": "A kind whose level is initiative. Left out: `initiative`.",
+        "state": "One of its kind's states. Setting it is a manual move; left out, the board owns the state.",
+        "outcome": "How it closed: `completed`, `not_planned` or `duplicate`. Needs a done or dropped state.",
+        "owner": "Who is accountable for it, as an `@handle`.",
+        **_DATES,
+        "body": "Markdown notes.",
+        "links": "Links: PRs, threads, files, URLs.",
+        "ref": "Its global ref, which the board fills in.",
+        "x": "Tools' own fields, kept as written: `x.<tool>`.",
+    },
+    "kind": {
+        "like": "Another kind to start from: it takes that kind's fields, then its own.",
+        "level": "The level it's for: `initiative`, `project`, `epic` or `task`. Required unless `like` gives it.",
+        "states": "Its states, in order, each `{ name, category }` with a category from triage, backlog, todo, "
+                  "active, review, done, dropped. Required unless `like` gives them.",
+        "done_when": "Evidence rules that move an item to done, each an event and `key=value` filters.",
+        "stale_after": "How long with nothing happening before an item counts as stale, like `5d`.",
+    },
+}
+
 REF = re.compile(r"^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$")
 KEY = re.compile(r"^[A-Z][A-Z0-9]{1,9}$")
 SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]*$")

@@ -128,12 +128,23 @@ Every option has one source in the code, with its type, default and doc, and the
 (https://spacesheep.dev/@james/pointman-settings) is built from those on every push to main with the rest of
 these docs. A test fails when the code reads an option its source doesn't list.
 
-| Scope | Its source |
-|---|---|
-| `app.*` (yours, in core) | `person_config.KEYS` |
-| `node.extensions.<id>.*` | each extension's manifest `[settings]` |
-| Themes | [themes.md](themes.md)'s format and `themes/*.toml` |
-| Core's environment | `SETTINGS` in `src/messageboard/server/settings.py` |
-| A node's files, environment and flags | `node/settings.toml` (the node embeds it) |
-| The apps' own settings (each device) | `ios/settings.toml` |
-| Workspace and project files | the projects module's models |
+| Scope | Its source | The test that keeps it whole |
+|---|---|---|
+| `app.*` (yours, in core) | `person_config.KEYS` | it's what core checks values against |
+| `node.extensions.<id>.*` | each extension's manifest `[settings]` | the node checks the file against it |
+| Themes | [themes.md](themes.md)'s format and `themes/*.toml` | the apps, core and the CLI check files against it |
+| Core's environment | `SETTINGS` in `src/messageboard/server/settings.py` | `tests/test_settings.py`: an AST scan of src for `env()` and `os.environ` reads, defaults too |
+| A node's files, environment and flags | `node/settings.toml` (the node embeds it) | the node's settings test: its env reads, config structs and `run` flags |
+| The apps' own settings (each device) | `ios/settings.toml` | `tests/test_app_settings.py`: ios/ and macos/ for `@AppStorage`, `UserDefaults` and environment keys |
+| Workspace and project files | the projects module's fields, with `FIELD_DOCS` (projects/model.py) | `tests/test_projects_syntax.py` |
+
+Each test also fails on a setting its source lists that nothing reads. State that isn't a setting (the paired
+board, drafts, window frames) is listed in its source's `[unlisted]`, with why.
+
+`docs/dev/tools/settings.py` builds the page (`build.py` runs it with the other pages, and the docs publish
+puts it in its space, `spaces.json`'s `settings`). Its links point at the newest commit that changed one of the
+sources, so a push that changes no setting builds the same page and nothing is redeployed.
+
+Core's on/off switches (`MB_STREAM`, `MB_CORE_WAKES`, `MB_AGENT_REST`, `MB_S3_PATH_STYLE`) take `1`, `true`,
+`yes`, `on` or `0`, `false`, `no`, `off`, empty, read with `settings.on()`; core checks them all as it starts,
+and anything else stops it with the variable's name.

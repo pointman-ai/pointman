@@ -6,6 +6,8 @@ from typing import Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, Field, model_validator
 
+from .. import board
+
 T = TypeVar("T")
 
 
@@ -44,10 +46,13 @@ class SessionOut(BaseModel):
 
 
 class MeChanges(BaseModel):
-    """Only what's sent changes."""
-    name: str | None = Field(None, min_length=1, max_length=80)
-    handle: str | None = Field(None, min_length=2, max_length=40, description="unique; at most once a day")
-    description: str | None = Field(None, max_length=2000)
+    """Only what's sent changes. board checks each, trimmed (rename, set_description): one it doesn't take is a
+    400 that says why."""
+    name: str | None = Field(None, description=f"your display name, up to {board.NAME_MAX} characters")
+    handle: str | None = Field(None, description=f"unique: 1-{board.HANDLE_MAX} lowercase letters, digits, - or _, "
+                                                 "starting with a letter or digit; at most once a day")
+    description: str | None = Field(None, description=f"your profile's, up to {board.DESCRIPTION_MAX} characters; "
+                                                      "empty clears it")
 
 
 class AppOut(BaseModel):

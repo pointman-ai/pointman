@@ -395,6 +395,8 @@ TEAM_FIELDS = {"title": "str", "members": "members", "led_by": "str", "sprints":
 INITIATIVE_FIELDS = {"title": "str", "kind": "str", "state": "str", "outcome": "str", "owner": "member",
                      "start": "date", "target": "date", "deadline": "date", "why": "str", "body": "str",
                      "links": "strs", "ref": "str", "x": "table"}
+# a [kind.<name>] table's own keys (any other is kept under its x)
+KIND_FIELDS = {"like": "str", "level": "str", "states": "states", "done_when": "strs", "stale_after": "duration"}
 
 
 def parse_workspace(text: str) -> dict:

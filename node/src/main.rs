@@ -27,6 +27,7 @@ mod reports;
 mod runs;
 mod secrets;
 mod sessions;
+mod settings_doc;
 mod signed;
 mod socket;
 mod spawns;
@@ -396,7 +397,7 @@ struct UpdateArgs {
 
 #[derive(Args)]
 struct RunArgs {
-    /// The node's config (server, token, name) [default: $MB_AGENT_CONFIG or ~/.config/message-board/agent.toml]
+    /// The node's config (server, token, name) [default: $POINTMAN_AGENT_CONFIG or ~/.config/message-board/agent.toml]
     #[arg(long)]
     config: Option<PathBuf>,
     /// Core's URL, e.g. https://board.example (replaces the config's `server`)
@@ -421,7 +422,7 @@ struct RunArgs {
     /// The local socket for sessions [default: ~/.local/state/message-board/node.sock]
     #[arg(long)]
     socket: Option<PathBuf>,
-    /// This machine's key for secrets, shared with the Python node [default: $MB_AGENT_STATE/secret.key,
+    /// This machine's key for secrets, shared with the Python node [default: $POINTMAN_AGENT_STATE/secret.key,
     /// else ~/Library/Application Support/message-board/agent/secret.key on a Mac]
     #[arg(long)]
     key_file: Option<PathBuf>,

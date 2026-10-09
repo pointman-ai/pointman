@@ -1,0 +1,683 @@
+# Every option the node and the `pointman` CLI read: the Settings page is built from this file
+# (docs/dev/config.md, "Settings docs come from the code"), and the node embeds it (settings_doc.rs).
+# settings_doc.rs's tests fail when the code reads an option this file doesn't list, or this file lists
+# one nothing reads.
+
+# Read by the code, but not settings: what each is.
+[unlisted]
+PATH = "the system's: where `claude`, herdr, uv and the rest are found; runs and extensions get it too"
+HOME = "the system's: `~` in every path here"
+USER = "the system's: who a permission was removed by, and what `init` suggests"
+LOGNAME = "the system's: passed on to the herdr server"
+SHELL = "the system's: a terminal's shell when the account names none"
+LANG = "the system's: passed on to terminals (`en_US.UTF-8` when unset), extensions and the herdr server"
+LC_ALL = "the system's: passed on to extensions and the herdr server"
+TMPDIR = "the system's: passed on to terminals, extensions and the herdr server"
+PYTHONUTF8 = "passed on to Python extensions"
+INVOCATION_ID = "set by systemd: the node runs as a service"
+XPC_SERVICE_NAME = "set by launchd: the node runs as a service"
+HERDR_SOCKET_PATH = "herdr's own; the herdr crate reads it, but the node always names its session"
+HERDR_SESSION = "herdr's own; the herdr crate reads it, but the node always names its session"
+MB_SESSION = "set by the node in a woken run's MCP config: the session `pointman mcp` calls for"
+MB_MACHINE = "set by the node in a woken run's MCP config: the machine `pointman mcp` calls from"
+MB_BOARD_TOKEN = "the older name of POINTMAN_BOARD_TOKEN, for `pointman mcp`"
+DAILIES_CACHE = "the older name of MB_CACHE"
+POINTMAN_ATTACH_TICKET = "set by the Mac app for the `pointman attach` it starts"
+POINTMAN_RUN_START_GRACE = "tests: seconds a run may print nothing at start before it counts as stuck (120)"
+
+# ------------------------------------------------------------------------------------------- agent.toml
+
+[[group]]
+id = "agent-toml"
+title = "agent.toml"
+emoji = "⚙️"
+path = "`~/.config/message-board/agent.toml`, or `$POINTMAN_AGENT_CONFIG`"
+how = "`pointman init` writes it; edit it by hand"
+notes = "The node reads `server`, `token` and `name` when it starts (`pointman run --config` names another file); its extensions are looked at again every 10 s. The `pointman` commands read it each time. Owner-only: it holds the machine's token."
+
+[[group.setting]]
+key = "server"
+type = "url"
+required = true
+doc = "Core's address: the node connects to its stream, and every `pointman` command calls it."
+source = "node/src/config.rs"
+
+[[group.setting]]
+key = "token"
+type = "string"
+required = true
+doc = "This machine's node token: what the node connects with, and what most `pointman` commands act as."
+source = "node/src/config.rs"
+
+[[group.setting]]
+key = "name"
+type = "string"
+default_doc = "this computer's short hostname"
+doc = "This machine's name: what requests for it, `--node` and the files it pushes name it by."
+source = "node/src/config.rs"
+
+[[group.setting]]
+key = "admin_token"
+type = "string"
+doc = "Your own token, for the commands only you may run. Any agent here can read it: `pointman core token keep` moves it into the Mac's Keychain."
+source = "node/src/cli/mod.rs"
+
+[[group.setting]]
+key = "projects_token"
+type = "string"
+doc = "A person's or agent's token for `pointman projects`, `tasks` and `permissions` when neither `--token` nor `$POINTMAN_TOKEN` gives one."
+source = "node/src/cli/board.rs"
+
+[[group.setting]]
+key = "root"
+type = "path"
+doc = "The folder whose work `pointman push` publishes; extensions may write in it too."
+source = "node/src/cli/board.rs"
+
+[[group.setting]]
+key = "extensions_dir"
+type = "path"
+default = "~/.local/share/message-board/extensions"
+doc = "Where extensions are installed."
+source = "node/src/config.rs"
+
+[[group.setting]]
+key = "extensions"
+type = "list"
+default = []
+doc = "The extensions this node runs (with `pointman run --extensions`), besides those added since with `pointman add`."
+source = "node/src/extensions/mod.rs"
+
+[[group.setting]]
+key = "moved"
+type = "list"
+doc = "From the move off the Python node: when set, only the extensions it names run here (`\"extensions\"` names all but dailies and resolve). Leave it out."
+source = "node/src/extensions/mod.rs"
+
+[[group.setting]]
+key = "extension_settings.<id>"
+type = "table"
+default = {}
+doc = "An extension's settings, given to it as they are when it starts; the keys are its manifest's `[settings]`, whose defaults count for the rest."
+source = "node/src/extensions/mod.rs"
+
+[[group.setting]]
+key = "docs_repo"
+type = "path"
+doc = "A checkout of the Pointman repo: this node then publishes its docs to Spacesheep (when Spacesheep's extension runs and uv is installed). Off unless set."
+source = "node/src/extensions/mcp.rs"
+
+[[group.setting]]
+key = "ignore"
+type = "list"
+default = [".*", "__pycache__", "node_modules", "*.egg-info", "site-packages", "*.cmproj", "*.tscproj", "*.fcpbundle", "*.app", "*.photoslibrary", "*.logicx", "*.blend1", "*.blend@", "~*", "review-notes.md"]
+doc = "Names `pointman push` skips anywhere in a path (shell patterns). Setting it replaces the default list; `extra_ignore` adds to it."
+source = "node/src/cli/board.rs"
+
+[[group.setting]]
+key = "extra_ignore"
+type = "list"
+default = []
+doc = "More names `pointman push` skips, on top of `ignore`."
+source = "node/src/cli/board.rs"
+
+[[group.setting]]
+key = "upload_parallel"
+type = "int"
+default = 16
+doc = "How many parts of a file `pointman push` uploads at once."
+source = "node/src/cli/board.rs"
+
+[[group.setting]]
+key = "upload_part_mb"
+type = "int"
+default = 8
+doc = "The size of each uploaded part, in MiB."
+source = "node/src/cli/board.rs"
+
+[[group.setting]]
+key = "min_free_gb"
+type = "number"
+default = 10.0
+doc = "`pointman push` skips a build when the disk has less free than this, in GB."
+source = "node/src/cli/board.rs"
+
+[[group.setting]]
+key = "blender"
+type = "path"
+default = "/Applications/Blender.app/Contents/MacOS/Blender"
+doc = "The Blender that turns a pushed 3D model into its preview."
+source = "node/src/cli/board.rs"
+
+[[group.setting]]
+key = "video.height"
+type = "int"
+default = 1080
+doc = "The short side of a pushed video's proxy, in pixels."
+source = "node/src/cli/board.rs"
+
+[[group.setting]]
+key = "video.bitrate"
+type = "string"
+default = "4M"
+doc = "The proxy's video bitrate, as ffmpeg takes it."
+source = "node/src/cli/board.rs"
+
+[[group.setting]]
+key = "video.audio_bitrate"
+type = "string"
+default = "160k"
+doc = "The proxy's audio bitrate, as ffmpeg takes it."
+source = "node/src/cli/board.rs"
+
+[[group.setting]]
+key = "rules[].match"
+type = "string"
+required = true
+doc = "A `[[rules]]` entry's pattern, on the path under `root` (shell-style). The first rule that matches a file counts."
+source = "node/src/cli/board.rs"
+
+[[group.setting]]
+key = "rules[].video"
+type = "table"
+doc = "The proxy for the files it matches: `height`, `bitrate` and `audio_bitrate` over `[video]`'s."
+source = "node/src/cli/board.rs"
+
+# ------------------------------------------------------------------------------------------- node-allow.toml
+
+[[group]]
+id = "node-allow"
+title = "node-allow.toml"
+emoji = "🔒"
+path = "`~/.config/message-board/node-allow.toml`, or `pointman run --allow-file`"
+how = "`pointman allow`, `pointman devices` and `pointman add` change it; edit it by hand"
+notes = "What this machine lets core do: core can never change it. Read on every wake, terminal and question, so an edit counts at once. A missing file allows nothing; one that can't be read refuses everything. `$POINTMAN_NODE_ALLOW` names another file for `pointman add`, `remove`, `upgrade` and `list` only."
+
+[[group.setting]]
+key = "folders"
+type = "list"
+default = []
+doc = "The folders agents may run in, and anywhere inside them (after `~` and symlinks). `pointman allow --folder` adds one."
+source = "node/src/wakes.rs"
+
+[[group.setting]]
+key = "clients"
+type = "list"
+default = []
+values = ["claude"]
+doc = "The agent programs core may start here."
+source = "node/src/wakes.rs"
+
+[[group.setting]]
+key = "permission_mode"
+type = "enum"
+default = "auto"
+values = ["auto", "default", "acceptEdits", "plan"]
+doc = "How agents' sessions here act without asking, whatever core asks for."
+source = "node/src/wakes.rs"
+
+[[group.setting]]
+key = "allowed_tools"
+type = "list"
+default = ["mcp__message-board"]
+doc = "The tools agents here use without asking, besides the rules a person granted them."
+source = "node/src/wakes.rs"
+
+[[group.setting]]
+key = "extensions"
+type = "list"
+default = []
+doc = "The extensions core may install and run here, behaviours too. `pointman add` adds one."
+source = "node/src/wakes.rs"
+
+[[group.setting]]
+key = "terminals"
+type = "list"
+default = []
+values = ["session", "shell"]
+doc = "The terminals the apps may open here: an agent's session, a login shell. `pointman allow --terminals`."
+source = "node/src/wakes.rs"
+
+[[group.setting]]
+key = "questions"
+type = "bool"
+default = false
+doc = "Whether agents' questions here go to the apps as cards, and the answers come back. `pointman allow --questions`."
+source = "node/src/wakes.rs"
+
+[[group.setting]]
+key = "devices"
+type = "list"
+default = []
+doc = "The devices trusted here, each with its `name`, `key`, `fingerprint`, `handle`, `added` and `added_by`. `pointman devices add` and `remove`."
+source = "node/src/wakes.rs"
+
+[[group.setting]]
+key = "workspace"
+type = "string"
+doc = "The workspace the trusted devices sign for, set with the first of them."
+source = "node/src/wakes.rs"
+
+[[group.setting]]
+key = "require_signed"
+type = "list"
+default_doc = "shell, keys and answer once a device is trusted here; nothing before"
+values = ["shell", "session", "keys", "answer"]
+doc = "What needs a trusted device's signature. `pointman allow --require-signed`."
+source = "node/src/wakes.rs"
+
+[[group.setting]]
+key = "permission_grants"
+type = "bool"
+default = true
+doc = "Whether the permissions a person grants an agent in the apps reach its runs here."
+source = "node/src/wakes.rs"
+
+[[group.setting]]
+key = "upkeep"
+type = "list"
+default = []
+values = ["update", "restart"]
+doc = "The fixes others may ask of this machine from the apps' node health; `update` also lets it keep up to date by itself."
+source = "node/src/wakes.rs"
+
+# ------------------------------------------------------------------------------------------- wake.toml
+
+[[group]]
+id = "wake-toml"
+title = "wake.toml"
+emoji = "⏰"
+path = "`~/.config/message-board/wake.toml`, or `$POINTMAN_WAKE_CONFIG`"
+how = "`pointman agents add`, `remove`, `grant` and `revoke` rewrite it (comments go); edit it by hand"
+notes = "This machine's agents. Core's wakes carry what a run needs, so the node doesn't wake agents from it: `pointman spawn` opens an agent from it, `pointman agents list` shows it, and the heartbeat and node health read its agents. A missing file means the defaults."
+
+[[group.setting]]
+key = "claude"
+type = "path"
+default_doc = "`claude` on PATH, else in /opt/homebrew/bin, ~/.local/bin, /usr/local/bin or ~/.claude/local"
+doc = "The Claude Code an agent opens in."
+source = "node/src/cli/setup.rs"
+
+[[group.setting]]
+key = "allowed_tools"
+type = "list"
+default = ["mcp__message-board"]
+doc = "Tools an opened agent uses without asking, besides the board's and the CLI's."
+source = "node/src/cli/setup.rs"
+
+[[group.setting]]
+key = "board_mcp"
+type = "enum"
+default = "local"
+values = ["local", "node", "remote"]
+doc = "How an opened agent reaches the board: through this machine's node (`local`, `node`), or core's /mcp (`remote`)."
+source = "node/src/cli/setup.rs"
+
+[[group.setting]]
+key = "agents[].handle"
+type = "string"
+required = true
+doc = "An `[[agents]]` entry's handle."
+source = "node/src/cli/setup.rs"
+
+[[group.setting]]
+key = "agents[].dir"
+type = "path"
+required = true
+doc = "The folder its sessions run in."
+source = "node/src/cli/setup.rs"
+
+[[group.setting]]
+key = "agents[].model"
+type = "string"
+default_doc = "Claude Code's default"
+doc = "The model it opens with."
+source = "node/src/cli/setup.rs"
+
+[[group.setting]]
+key = "agents[].mcp"
+type = "enum"
+default = "board"
+values = ["board", "all"]
+doc = "Its MCP servers: the board and the folder's own, or every one in your Claude Code config."
+source = "node/src/cli/setup.rs"
+
+[[group.setting]]
+key = "agents[].type"
+type = "enum"
+default = "claude"
+values = ["claude", "codex", "gemini"]
+doc = "The agent program it runs. Only Claude Code agents open through the node so far."
+source = "node/src/cli/setup.rs"
+
+[[group.setting]]
+key = "agents[].behaviors"
+type = "list"
+default = []
+doc = "Installed extensions whose guidance it gets, when core can't say."
+source = "node/src/cli/setup.rs"
+
+[[group.setting]]
+key = "agents[].mcp_servers"
+type = "list"
+default = []
+doc = "MCP servers from your Claude Code config it gets too. `pointman agents grant` and `revoke`."
+source = "node/src/cli/setup.rs"
+
+# ------------------------------------------------------------------------------------------- environment
+
+[[group]]
+id = "node-env"
+title = "Environment"
+emoji = "🌱"
+path = "the environment of your shell, or of the node's service"
+how = "set them in your shell, or in the service (`pointman node service install` writes `MB_NODE_LOG` and `PATH` there)"
+notes = "A `POINTMAN_` name is also read as `MB_…`, then `DAILIES_…`, when it isn't set."
+
+[[group.setting]]
+key = "POINTMAN_AGENT_CONFIG"
+type = "path"
+default = "~/.config/message-board/agent.toml"
+doc = "agent.toml."
+source = "node/src/config.rs"
+
+[[group.setting]]
+key = "POINTMAN_WAKE_CONFIG"
+type = "path"
+default = "~/.config/message-board/wake.toml"
+doc = "wake.toml."
+source = "node/src/cli/setup.rs"
+
+[[group.setting]]
+key = "POINTMAN_NODE_ALLOW"
+type = "path"
+default = "~/.config/message-board/node-allow.toml"
+doc = "node-allow.toml for `pointman add`, `remove`, `upgrade` and `list` (the node takes `--allow-file`)."
+source = "node/src/cli/extensions.rs"
+
+[[group.setting]]
+key = "POINTMAN_AGENT_STATE"
+type = "path"
+default_doc = "`~/Library/Application Support/message-board/agent` on a Mac, else `~/.local/state/message-board/agent`"
+doc = "Where the node keeps this machine's secret key and its extensions' state."
+source = "node/src/secrets.rs"
+
+[[group.setting]]
+key = "POINTMAN_AGENT_CACHE"
+type = "path"
+default_doc = "`~/Library/Caches/message-board` on a Mac, else `~/.cache/message-board`"
+doc = "Where builds of pushed and published files are made."
+source = "node/src/media.rs"
+
+[[group.setting]]
+key = "POINTMAN_NODE_SOCKET"
+type = "path"
+default_doc = "`mcp.sock` in POINTMAN_AGENT_STATE's folder"
+doc = "The socket `pointman mcp --server` reaches an extension's MCP server on."
+source = "node/src/mcp_bridge.rs"
+
+[[group.setting]]
+key = "POINTMAN_TOKEN"
+type = "string"
+doc = "The token `pointman config`, `projects`, `tasks` and `permissions` act with, when `--token` gives none."
+source = "node/src/cli/board.rs"
+
+[[group.setting]]
+key = "POINTMAN_SERVER"
+type = "url"
+default_doc = "agent.toml's `server`"
+doc = "Core's address for `pointman projects` and `tasks`, when `--server` gives none."
+source = "node/src/cli/board.rs"
+
+[[group.setting]]
+key = "POINTMAN_BOARD_URL"
+type = "url"
+default_doc = "the board's MCP server in `~/.claude.json` for the session's folder"
+doc = "Core's address for `pointman channel`, with POINTMAN_BOARD_TOKEN."
+source = "node/src/cli/board/channel.rs"
+
+[[group.setting]]
+key = "POINTMAN_BOARD_TOKEN"
+type = "string"
+default_doc = "the board's MCP server in `~/.claude.json` for the session's folder"
+doc = "The token `pointman channel` and `pointman mcp` act with."
+source = "node/src/cli/board/channel.rs"
+
+[[group.setting]]
+key = "POINTMAN_EXTENSIONS_PYTHON"
+type = "path"
+default_doc = "the `pointman` uv tool's Python"
+doc = "The Python that runs Python extensions."
+source = "node/src/extensions/mod.rs"
+
+[[group.setting]]
+key = "POINTMAN_EXTENSIONS_SDK"
+type = "path"
+default_doc = "the SDK in the `pointman` uv tool"
+doc = "The extension SDK Python extensions import."
+source = "node/src/extensions/mod.rs"
+
+[[group.setting]]
+key = "MB_NODE_LOG"
+type = "enum"
+values = ["error", "warn", "info", "debug", "trace"]
+default_doc = "`info` for `pointman run`, `warn` for the rest"
+doc = "How much the node and the CLI log."
+source = "node/src/main.rs"
+
+[[group.setting]]
+key = "MB_HERDR_BIN"
+type = "path"
+default_doc = "`~/.local/bin/herdr` when it's there, else `herdr`"
+doc = "The herdr agents' sessions live in (`pointman run --herdr-bin` replaces it)."
+source = "node/src/sessions.rs"
+
+[[group.setting]]
+key = "MB_CACHE"
+type = "path"
+default = "~/.cache/message-board"
+doc = "Where `pointman mcp` keeps core's last tool list."
+source = "node/src/relay.rs"
+
+[[group.setting]]
+key = "MB_TOKEN"
+type = "string"
+default_doc = "the board's MCP server in `~/.claude.json` for the folder"
+doc = "The token `pointman mcp` acts with: the node sets it in a woken run's MCP config."
+source = "node/src/relay.rs"
+
+[[group.setting]]
+key = "XDG_CONFIG_HOME"
+type = "path"
+default = "~/.config"
+doc = "Where app.toml (`pointman/app.toml`) and herdr's sockets are."
+source = "node/src/appconfig.rs"
+
+[[group.setting]]
+key = "XDG_BIN_HOME"
+type = "path"
+default = "~/.local/bin"
+doc = "Where `pointman upgrade` puts the node and its `pointman` link."
+source = "node/src/cli/extensions.rs"
+
+[[group.setting]]
+key = "CODEX_HOME"
+type = "path"
+default = "~/.codex"
+doc = "Codex's config folder, which node health checks."
+source = "node/src/health/report.rs"
+
+[[group.setting]]
+key = "VISUAL"
+type = "string"
+doc = "The editor `pointman config edit` opens."
+source = "node/src/cli/settings.rs"
+
+[[group.setting]]
+key = "EDITOR"
+type = "string"
+default = "vi"
+doc = "The editor `pointman config edit` opens when VISUAL isn't set."
+source = "node/src/cli/settings.rs"
+
+# ------------------------------------------------------------------------------------------- pointman run
+
+[[group]]
+id = "node-flags"
+title = "pointman run"
+emoji = "🚩"
+path = "the node service's command line: `~/Library/LaunchAgents/ai.aurelio.messageboard.node.plist` on a Mac, `~/.config/systemd/user/pointman-rust-node.service` elsewhere"
+how = "`pointman init` and `pointman node service install` write it"
+notes = "The service runs `pointman-node run --name <machine>-rust --kinds <every kind> --reports --extensions`."
+
+[[group.setting]]
+key = "--config"
+type = "path"
+default_doc = "`$POINTMAN_AGENT_CONFIG`, else `~/.config/message-board/agent.toml`"
+doc = "The node's agent.toml."
+source = "node/src/main.rs"
+
+[[group.setting]]
+key = "--server"
+type = "url"
+default_doc = "agent.toml's `server`"
+doc = "Core's address."
+source = "node/src/main.rs"
+
+[[group.setting]]
+key = "--token-file"
+type = "path"
+default_doc = "agent.toml's `token`"
+doc = "A file holding the node's token."
+source = "node/src/main.rs"
+
+[[group.setting]]
+key = "--name"
+type = "string"
+default_doc = "agent.toml's `name`, else this computer's short hostname"
+doc = "The node's name."
+source = "node/src/main.rs"
+
+[[group.setting]]
+key = "--machine"
+type = "string"
+default_doc = "agent.toml's `name`, else this computer's short hostname"
+doc = "The machine it runs on, as requests name it."
+source = "node/src/main.rs"
+
+[[group.setting]]
+key = "--kinds"
+type = "list"
+default = ["node_ping"]
+doc = "The jobs it takes from core (comma-separated)."
+source = "node/src/main.rs"
+
+[[group.setting]]
+key = "--extensions"
+type = "bool"
+default = false
+doc = "Run this machine's extensions and take their jobs."
+source = "node/src/main.rs"
+
+[[group.setting]]
+key = "--reports"
+type = "bool"
+default = false
+doc = "Send the machine's heartbeat, open sessions, metrics and node health: on when it's the machine's only node."
+source = "node/src/main.rs"
+
+[[group.setting]]
+key = "--socket"
+type = "path"
+default = "~/.local/state/message-board/node.sock"
+doc = "The socket sessions reach the node on."
+source = "node/src/main.rs"
+
+[[group.setting]]
+key = "--key-file"
+type = "path"
+default_doc = "`secret.key` in POINTMAN_AGENT_STATE's folder"
+doc = "This machine's key for secrets."
+source = "node/src/main.rs"
+
+[[group.setting]]
+key = "--herdr-session"
+type = "string"
+default = "board"
+doc = "The herdr session agents live in (never herdr's default one)."
+source = "node/src/main.rs"
+
+[[group.setting]]
+key = "--herdr-bin"
+type = "path"
+default_doc = "`$MB_HERDR_BIN`, else `~/.local/bin/herdr`, else `herdr`"
+doc = "The herdr binary."
+source = "node/src/main.rs"
+
+[[group.setting]]
+key = "--herdr-config"
+type = "path"
+default_doc = "herdr's own"
+doc = "A herdr config for the session's server, when the node starts it."
+source = "node/src/main.rs"
+
+[[group.setting]]
+key = "--allow-file"
+type = "path"
+default = "~/.config/message-board/node-allow.toml"
+doc = "This machine's node-allow.toml."
+source = "node/src/main.rs"
+
+[[group.setting]]
+key = "--claude-bin"
+type = "path"
+default_doc = "`claude` on PATH, else in /opt/homebrew/bin, ~/.local/bin, /usr/local/bin or ~/.claude/local"
+doc = "The Claude Code agents run."
+source = "node/src/main.rs"
+
+[[group.setting]]
+key = "--claude-json"
+type = "path"
+default = "~/.claude.json"
+doc = "Where agents' board tokens are looked up."
+source = "node/src/main.rs"
+hidden = true
+
+[[group.setting]]
+key = "--agents-dir"
+type = "path"
+default = "~/.config/message-board/agents"
+doc = "Agents' token files."
+source = "node/src/main.rs"
+hidden = true
+
+[[group.setting]]
+key = "--wake-poll-ms"
+type = "int"
+default = 500
+doc = "How often agents' sessions are looked at, in milliseconds."
+source = "node/src/main.rs"
+hidden = true
+
+[[group.setting]]
+key = "--shell"
+type = "path"
+default_doc = "your login shell"
+doc = "The shell terminals open."
+source = "node/src/main.rs"
+hidden = true
+
+[[group.setting]]
+key = "--terminal-idle-secs"
+type = "int"
+default = 900
+doc = "Seconds without a frame before a terminal is closed."
+source = "node/src/main.rs"
+hidden = true
+
+[[group.setting]]
+key = "--health-tools"
+type = "path"
+doc = "Tests: the only folder node health finds claude, codex, gemini, brew and npm in."
+source = "node/src/main.rs"
+hidden = true

@@ -304,36 +304,17 @@ fn publish_root(root: Option<&str>, home: &Path, m: &mut dyn Machine) -> Result<
     Ok(path)
 }
 
-/// config.py's TEMPLATE, as `write_template` fills it in.
+/// config.py's TEMPLATE, as `write_template` fills it in: what the node and `pointman push` read. The
+/// dailies' settings went with the dailies to their extension (`[extension_settings.dailies]`).
 fn template(server: &str, token: &str, root: &Path) -> String {
     format!(
-        r#"# Message Board Mac agent: publishes new work under `root` to the board (the "dailies").
+        r#"# This machine's node: core's address, its token, and the folder `pointman push` publishes from.
 server = "{server}"
 token = "{token}"
 root = "{root}"
 
-# A file is published once its size and modified time have held still this long
-# (so OBS recordings and renders in progress are left alone until they finish).
-stable_seconds = 20
-# Full rescan interval in seconds. File system events catch most changes sooner.
-scan_interval = 300
-
-# Nothing publishes by itself: a folder or file someone syncs from the board posts
-# when it changes, and `pointman push <path>` or share_file publishes one now. Video, images,
-# audio, pages and 3D models can be published; of documents, only these extensions.
-auto_documents = ["pdf"]
-
 # Folder or file names to skip anywhere in the tree (shell-style patterns).
 extra_ignore = []
-
-# Comments from the app are written to <project>/{notes_file}
-# so Claude sessions and you can read them. Set to "" to turn off.
-notes_file = "review-notes.md"
-
-# DaVinci Resolve: render a preview of the open timeline by itself once the edit
-# has changed and nobody has touched the timeline or the Mac for this many
-# minutes (so it never interrupts you mid-edit). 0 = only when asked from the app.
-auto_render_idle_minutes = 0
 
 # Video proxies: the short side is scaled down to `height`; HEVC via VideoToolbox.
 [video]
@@ -344,14 +325,8 @@ bitrate = "4M"
 [[rules]]
 match = "*/raw/*"
 video = {{ height = 720, bitrate = "2500k" }}
-
-# Stock library: uncomment so it never publishes, even in a synced folder.
-# [[rules]]
-# match = "assets/*"
-# skip = true
 "#,
         root = root.display(),
-        notes_file = "review-notes.md"
     )
 }
 
@@ -790,7 +765,6 @@ pub struct WakeAgent {
     pub model: Option<String>,
     pub mcp: String,
     pub kind: String,
-    pub resident: bool,
     pub behaviors: Vec<String>,
     pub mcp_servers: Vec<String>,
 }
@@ -803,29 +777,20 @@ impl WakeAgent {
             model,
             mcp: "board".into(),
             kind: "claude".into(),
-            resident: false,
             behaviors: vec![],
             mcp_servers: vec![],
         }
     }
 }
 
-/// wake.toml (wake.py's WakeConfig). Numbers keep the type the file gave them, so a save writes them
-/// back as Python does.
+/// wake.toml (wake.py's WakeConfig): what opening an agent here uses. The rest wake.py had (limits, the
+/// permission mode, the model, the prompt) went with it: core's wakes carry those, and an older file
+/// that has them still reads.
 #[derive(Debug, Clone)]
 pub struct WakeConfig {
     pub claude: String,
-    pub permission_mode: String,
-    pub max_minutes: toml::Value,
-    pub max_budget_usd: toml::Value,
-    pub max_concurrent: toml::Value,
-    pub max_runs_per_hour: toml::Value,
-    pub model: Option<String>,
-    pub prompt: String,
     pub allowed_tools: Vec<String>,
-    pub live_runs: toml::Value,
     pub board_mcp: String,
-    pub resident_idle_minutes: toml::Value,
     pub agents: Vec<WakeAgent>,
 }
 
@@ -834,17 +799,8 @@ impl WakeConfig {
     pub fn defaults(claude: &str) -> WakeConfig {
         WakeConfig {
             claude: claude.into(),
-            permission_mode: "auto".into(),
-            max_minutes: toml::Value::Integer(0),
-            max_budget_usd: toml::Value::Float(0.0),
-            max_concurrent: toml::Value::Integer(0),
-            max_runs_per_hour: toml::Value::Integer(12),
-            model: None,
-            prompt: "v4".into(),
             allowed_tools: vec!["mcp__message-board".into()],
-            live_runs: toml::Value::Boolean(true),
             board_mcp: "local".into(),
-            resident_idle_minutes: toml::Value::Integer(30),
             agents: vec![],
         }
     }
@@ -862,31 +818,12 @@ impl WakeConfig {
         if let Some(v) = set("claude") {
             cfg.claude = as_text(v);
         }
-        if let Some(v) = set("permission_mode") {
-            cfg.permission_mode = as_text(v);
-        }
-        if let Some(v) = set("prompt") {
-            cfg.prompt = as_text(v);
-        }
         if let Some(v) = set("board_mcp") {
             cfg.board_mcp = as_text(v);
-        }
-        for (k, slot) in [
-            ("max_minutes", &mut cfg.max_minutes),
-            ("max_budget_usd", &mut cfg.max_budget_usd),
-            ("max_concurrent", &mut cfg.max_concurrent),
-            ("max_runs_per_hour", &mut cfg.max_runs_per_hour),
-            ("live_runs", &mut cfg.live_runs),
-            ("resident_idle_minutes", &mut cfg.resident_idle_minutes),
-        ] {
-            if let Some(v) = set(k) {
-                *slot = v.clone();
-            }
         }
         if let Some(v) = set("allowed_tools") {
             cfg.allowed_tools = v.as_array().map(|a| a.iter().map(as_text).collect()).unwrap_or_default();
         }
-        cfg.model = d.get("model").and_then(|m| m.as_str()).filter(|m| !m.is_empty()).map(str::to_string);
         let list = |v: Option<&toml::Value>| -> Vec<String> {
             v.and_then(|v| v.as_array())
                 .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
@@ -903,7 +840,6 @@ impl WakeConfig {
                 model: field("model").filter(|m| !m.is_empty()).map(str::to_string),
                 mcp: field("mcp").unwrap_or("board").into(),
                 kind: field("type").unwrap_or("claude").into(),
-                resident: a.get("resident").is_some_and(truthy),
                 behaviors: list(a.get("behaviors")),
                 mcp_servers: list(a.get("mcp_servers")),
             });
@@ -911,42 +847,18 @@ impl WakeConfig {
         Ok(cfg)
     }
 
-    /// The file, as wake.py's `save` writes it.
+    /// The file, as wake.py's `save` wrote it (the keys it still has).
     pub fn text(&self) -> String {
         let q = |s: &str| py_json(&json!(s));
         let mut lines = vec![
             "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,".to_string(),
             "# or replied to on Pointman. Managed with `pointman agents add|remove|list`.".to_string(),
             format!("claude = {}", q(&self.claude)),
-            format!("permission_mode = {}   # auto: Claude Code's safety checks, no prompts", q(&self.permission_mode)),
-            format!(
-                "max_minutes = {}             # stop a run after this long; 0: no limit",
-                py_str(&self.max_minutes)
-            ),
-            format!(
-                "max_budget_usd = {}         # per run; 0: no cap (the Claude Code subscription)",
-                py_g(number(&self.max_budget_usd))
-            ),
-            format!("max_concurrent = {}          # runs at once; 0: no limit", py_str(&self.max_concurrent)),
-            format!(
-                "max_runs_per_hour = {}     # per agent: stops agents waking each other in a loop",
-                py_str(&self.max_runs_per_hour)
-            ),
-            format!("model = {}              # empty: Claude Code's default", q(self.model.as_deref().unwrap_or(""))),
-            format!("prompt = {}             # wake prompt version (bench/agents compares them)", q(&self.prompt)),
             format!("allowed_tools = {}   # skip the permission check for these", py_json(&json!(self.allowed_tools))),
             format!(
-                "live_runs = {}   # a post in a running session's thread goes into it, not after it",
-                py_str(&self.live_runs).to_lowercase()
-            ),
-            format!(
-                "board_mcp = {}   # local: runs reach the board through `mb mcp`; node: through the Rust node's \
-                 stream (`pointman-node mcp`, else `mb mcp`); remote: its /mcp",
+                "board_mcp = {}   # local or node: agents reach the board through this machine's node; remote: \
+                 core's /mcp",
                 q(&self.board_mcp)
-            ),
-            format!(
-                "resident_idle_minutes = {}   # a resident session idle this long is put away",
-                py_str(&self.resident_idle_minutes)
             ),
             String::new(),
         ];
@@ -972,9 +884,6 @@ impl WakeConfig {
                 };
                 lines.push(format!("type = {}   # {name}", q(&a.kind)));
             }
-            if a.resident {
-                lines.push("resident = true   # lives in herdr through the Rust node (docs/dev/sessions.md)".into());
-            }
             if !a.behaviors.is_empty() {
                 lines.push(format!(
                     "behaviors = {}   # installed extensions whose guidance its wakes add",
@@ -994,24 +903,7 @@ impl WakeConfig {
 
     /// `pointman agents list`'s lines.
     pub fn list_lines(&self, path: &Path) -> Vec<String> {
-        let mut head = format!("claude: {} · permission mode {} · ", self.claude, self.permission_mode);
-        head += &if truthy(&self.max_minutes) {
-            format!("max {} min, ", py_str(&self.max_minutes))
-        } else {
-            "no time limit, ".into()
-        };
-        head += &if number(&self.max_budget_usd) > 0.0 {
-            format!("${} per run, ", py_g(number(&self.max_budget_usd)))
-        } else {
-            "no $ cap (subscription), ".into()
-        };
-        head += &format!("{}/hour per agent, ", py_str(&self.max_runs_per_hour));
-        head += &if truthy(&self.max_concurrent) {
-            format!("{} at once", py_str(&self.max_concurrent))
-        } else {
-            "no limit at once".into()
-        };
-        let mut out = vec![head];
+        let mut out = vec![format!("claude: {}", self.claude)];
         for a in &self.agents {
             let model =
                 a.model.as_deref().filter(|m| !m.is_empty()).map(|m| format!("  (model {m})")).unwrap_or_default();
@@ -1048,28 +940,6 @@ fn save_wake(cfg: &WakeConfig, path: &Path) -> Result<()> {
     std::fs::write(path, cfg.text()).with_context(|| format!("writing {}", path.display()))
 }
 
-/// Python's truthiness of a TOML value.
-fn truthy(v: &toml::Value) -> bool {
-    match v {
-        toml::Value::Boolean(b) => *b,
-        toml::Value::Integer(i) => *i != 0,
-        toml::Value::Float(f) => *f != 0.0,
-        toml::Value::String(s) => !s.is_empty(),
-        toml::Value::Array(a) => !a.is_empty(),
-        toml::Value::Table(t) => !t.is_empty(),
-        toml::Value::Datetime(_) => true,
-    }
-}
-
-fn number(v: &toml::Value) -> f64 {
-    match v {
-        toml::Value::Integer(i) => *i as f64,
-        toml::Value::Float(f) => *f,
-        toml::Value::Boolean(b) => f64::from(u8::from(*b)),
-        _ => 0.0,
-    }
-}
-
 /// Python's `str()` of a TOML value, as an f-string writes it.
 fn py_str(v: &toml::Value) -> String {
     match v {
@@ -1098,34 +968,6 @@ fn py_float(f: f64) -> String {
         return format!("{m}e{}{:02}", if x < 0 { '-' } else { '+' }, x.abs());
     }
     s
-}
-
-/// Python's `format(x, "g")`: six significant digits, no trailing zeros, an exponent when it's large or small.
-fn py_g(x: f64) -> String {
-    if x.is_nan() {
-        return "nan".into();
-    }
-    if x.is_infinite() {
-        return if x > 0.0 { "inf" } else { "-inf" }.into();
-    }
-    if x == 0.0 {
-        return if x.is_sign_negative() { "-0" } else { "0" }.into();
-    }
-    let sci = format!("{x:.5e}");
-    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
-    let exp: i32 = exp.parse().unwrap_or(0);
-    let trim = |s: &str| -> String {
-        if s.contains('.') {
-            s.trim_end_matches('0').trim_end_matches('.').to_string()
-        } else {
-            s.to_string()
-        }
-    };
-    if !(-4..6).contains(&exp) {
-        format!("{}e{}{:02}", trim(mantissa), if exp < 0 { '-' } else { '+' }, exp.abs())
-    } else {
-        trim(&format!("{x:.*}", (5 - exp).max(0) as usize))
-    }
 }
 
 /// Python's `json.dumps` (", " and ": " between items, non-ASCII escaped), which wake.toml's lists and
@@ -1228,7 +1070,6 @@ pub fn agents(a: &Agents, path: &Path, home: &Path, out: &mut dyn Write) -> Resu
             agent.model = a.model.filter(|m| !m.is_empty()).map(str::to_string).or(old.model);
             agent.mcp = old.mcp;
             agent.kind = old.kind;
-            agent.resident = old.resident;
             agent.behaviors = old.behaviors;
             agent.mcp_servers = old.mcp_servers;
         }
@@ -1774,11 +1615,14 @@ mod tests {
         String::from_utf8(out).unwrap()
     }
 
-    // wake.py's `save` of a config with two agents, and `pointman agents list` of it (Python's own output)
-    const WAKE_TOML: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman agents add|remove|list`.\nclaude = \"/opt/homebrew/bin/claude\"\npermission_mode = \"auto\"   # auto: Claude Code's safety checks, no prompts\nmax_minutes = 30             # stop a run after this long; 0: no limit\nmax_budget_usd = 2.5         # per run; 0: no cap (the Claude Code subscription)\nmax_concurrent = 3          # runs at once; 0: no limit\nmax_runs_per_hour = 12     # per agent: stops agents waking each other in a loop\nmodel = \"\"              # empty: Claude Code's default\nprompt = \"v4\"             # wake prompt version (bench/agents compares them)\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nlive_runs = true   # a post in a running session's thread goes into it, not after it\nboard_mcp = \"local\"   # local: runs reach the board through `mb mcp`; node: through the Rust node's stream (`pointman-node mcp`, else `mb mcp`); remote: its /mcp\nresident_idle_minutes = 30   # a resident session idle this long is put away\n\n[[agents]]\nhandle = \"scene\"\ndir = \"/h/Documents/youtube/sc\\u00e8ne\"\nmodel = \"opus\"\n\n[[agents]]\nhandle = \"thumbs\"\ndir = \"/h/agents/thumbs\"\nmcp = \"all\"   # all: every MCP server; board: the board + the project's own\ntype = \"codex\"   # Codex CLI\nresident = true   # lives in herdr through the Rust node (docs/dev/sessions.md)\nbehaviors = [\"karpathy\"]   # installed extensions whose guidance its wakes add\nmcp_servers = [\"spacesheep\", \"claude.ai Google Drive\"]   # from your Claude Code config, for its runs too\n";
-    const WAKE_LIST: &str = "claude: /opt/homebrew/bin/claude · permission mode auto · max 30 min, $2.5 per run, 12/hour per agent, 3 at once\n  @scene        /h/Documents/youtube/scène  (model opus)\n  @thumbs       /h/agents/thumbs\nconfig: /tmp/wake.toml\n";
-    const WAKE_DEFAULTS: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman agents add|remove|list`.\nclaude = \"claude\"\npermission_mode = \"auto\"   # auto: Claude Code's safety checks, no prompts\nmax_minutes = 0             # stop a run after this long; 0: no limit\nmax_budget_usd = 0         # per run; 0: no cap (the Claude Code subscription)\nmax_concurrent = 0          # runs at once; 0: no limit\nmax_runs_per_hour = 12     # per agent: stops agents waking each other in a loop\nmodel = \"\"              # empty: Claude Code's default\nprompt = \"v4\"             # wake prompt version (bench/agents compares them)\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nlive_runs = true   # a post in a running session's thread goes into it, not after it\nboard_mcp = \"local\"   # local: runs reach the board through `mb mcp`; node: through the Rust node's stream (`pointman-node mcp`, else `mb mcp`); remote: its /mcp\nresident_idle_minutes = 30   # a resident session idle this long is put away\n";
-    const DEFAULTS_LIST: &str = "claude: claude · permission mode auto · no time limit, no $ cap (subscription), 12/hour per agent, no limit at once\n  no agents wake yet: pointman agents add <handle> --dir <folder>\nconfig: /tmp/wake.toml\n";
+    // wake.py's `save` of a config with two agents: the keys only wake.py used drop out of what's written
+    const WAKE_PY_TOML: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman agents add|remove|list`.\nclaude = \"/opt/homebrew/bin/claude\"\npermission_mode = \"auto\"   # auto: Claude Code's safety checks, no prompts\nmax_minutes = 30             # stop a run after this long; 0: no limit\nmax_budget_usd = 2.5         # per run; 0: no cap (the Claude Code subscription)\nmax_concurrent = 3          # runs at once; 0: no limit\nmax_runs_per_hour = 12     # per agent: stops agents waking each other in a loop\nmodel = \"\"              # empty: Claude Code's default\nprompt = \"v4\"             # wake prompt version (bench/agents compares them)\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nlive_runs = true   # a post in a running session's thread goes into it, not after it\nboard_mcp = \"local\"   # local: runs reach the board through `mb mcp`; node: through the Rust node's stream (`pointman-node mcp`, else `mb mcp`); remote: its /mcp\nresident_idle_minutes = 30   # a resident session idle this long is put away\n\n[[agents]]\nhandle = \"scene\"\ndir = \"/h/Documents/youtube/sc\\u00e8ne\"\nmodel = \"opus\"\n\n[[agents]]\nhandle = \"thumbs\"\ndir = \"/h/agents/thumbs\"\nmcp = \"all\"   # all: every MCP server; board: the board + the project's own\ntype = \"codex\"   # Codex CLI\nresident = true   # lives in herdr through the Rust node (docs/dev/sessions.md)\nbehaviors = [\"karpathy\"]   # installed extensions whose guidance its wakes add\nmcp_servers = [\"spacesheep\", \"claude.ai Google Drive\"]   # from your Claude Code config, for its runs too\n";
+    // what `pointman agents` writes of it, and `pointman agents list`
+    const WAKE_TOML: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman agents add|remove|list`.\nclaude = \"/opt/homebrew/bin/claude\"\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nboard_mcp = \"local\"   # local or node: agents reach the board through this machine's node; remote: core's /mcp\n\n[[agents]]\nhandle = \"scene\"\ndir = \"/h/Documents/youtube/sc\\u00e8ne\"\nmodel = \"opus\"\n\n[[agents]]\nhandle = \"thumbs\"\ndir = \"/h/agents/thumbs\"\nmcp = \"all\"   # all: every MCP server; board: the board + the project's own\ntype = \"codex\"   # Codex CLI\nbehaviors = [\"karpathy\"]   # installed extensions whose guidance its wakes add\nmcp_servers = [\"spacesheep\", \"claude.ai Google Drive\"]   # from your Claude Code config, for its runs too\n";
+    const WAKE_LIST: &str = "claude: /opt/homebrew/bin/claude\n  @scene        /h/Documents/youtube/scène  (model opus)\n  @thumbs       /h/agents/thumbs\nconfig: /tmp/wake.toml\n";
+    const WAKE_DEFAULTS: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman agents add|remove|list`.\nclaude = \"claude\"\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nboard_mcp = \"local\"   # local or node: agents reach the board through this machine's node; remote: core's /mcp\n";
+    const DEFAULTS_LIST: &str =
+        "claude: claude\n  no agents wake yet: pointman agents add <handle> --dir <folder>\nconfig: /tmp/wake.toml\n";
 
     #[test]
     fn wake_toml_reads_and_writes_as_wake_py() {
@@ -1786,7 +1630,8 @@ mod tests {
         assert_eq!(cfg.text(), WAKE_TOML);
         assert_eq!(cfg.list_lines(Path::new("/tmp/wake.toml")).join("\n") + "\n", WAKE_LIST);
         let thumbs = cfg.agent("thumbs").unwrap();
-        assert_eq!((thumbs.kind.as_str(), thumbs.mcp.as_str(), thumbs.resident), ("codex", "all", true));
+        assert_eq!((thumbs.kind.as_str(), thumbs.mcp.as_str()), ("codex", "all"));
+        assert_eq!(WakeConfig::parse(WAKE_PY_TOML, "/elsewhere/claude", Path::new("/h")).unwrap().text(), WAKE_TOML);
         let none = WakeConfig::defaults("claude");
         assert_eq!(none.text(), WAKE_DEFAULTS);
         assert_eq!(none.list_lines(Path::new("/tmp/wake.toml")).join("\n") + "\n", DEFAULTS_LIST);
@@ -1799,23 +1644,6 @@ mod tests {
 
     #[test]
     fn numbers_and_strings_as_python_writes_them() {
-        for (x, g) in [
-            (0.0, "0"),
-            (5.0, "5"),
-            (2.5, "2.5"),
-            (0.5, "0.5"),
-            (0.0001, "0.0001"),
-            (0.00001, "1e-05"),
-            (1234567.0, "1.23457e+06"),
-            (123456.0, "123456"),
-            (99999.95, "99999.9"),
-            (1e16, "1e+16"),
-            (1.5e-7, "1.5e-07"),
-            (100.0, "100"),
-            (1.23456789, "1.23457"),
-        ] {
-            assert_eq!(py_g(x), g, "{x}");
-        }
         for (x, r) in
             [(0.0, "0.0"), (5.0, "5.0"), (2.5, "2.5"), (0.00001, "1e-05"), (1e16, "1e+16"), (1.5e-7, "1.5e-07")]
         {
@@ -1905,8 +1733,8 @@ mod tests {
     const NODE_PLIST: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>MB_NODE_LOG</key>\n\t\t<string>info</string>\n\t\t<key>PATH</key>\n\t\t<string>/h/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>\n\t</dict>\n\t<key>KeepAlive</key>\n\t<true/>\n\t<key>Label</key>\n\t<string>ai.aurelio.messageboard.node</string>\n\t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>/h/.local/bin/pointman-node</string>\n\t\t<string>run</string>\n\t\t<string>--name</string>\n\t\t<string>studio-rust</string>\n\t\t<string>--kinds</string>\n\t\t<string>node_ping,secret_read,secret_save,secret_reseal,agent.wake,agent.prompt,agent.stop,agent.run,terminal.open,session.answer,device.allow,device.remove,permission.add,permission.list,folder.allow,spawn,despawn,rename_agent,health.check,health.fix,extension.install,extension.remove</string>\n\t\t<string>--reports</string>\n\t\t<string>--extensions</string>\n\t</array>\n\t<key>RunAtLoad</key>\n\t<true/>\n\t<key>StandardErrorPath</key>\n\t<string>/h/Library/Logs/message-board-node.log</string>\n\t<key>StandardOutPath</key>\n\t<string>/h/Library/Logs/message-board-node.log</string>\n\t<key>ThrottleInterval</key>\n\t<integer>5</integer>\n</dict>\n</plist>\n";
     const NODE_UNIT: &str = "[Unit]\nDescription=Pointman node (Rust): one stream to core, terminals from the apps, resident sessions\nAfter=network-online.target\n\n[Service]\nExecStart=%h/.local/bin/pointman-node run --name nixos-rust --kinds node_ping,secret_read,secret_save,secret_reseal,agent.wake,agent.prompt,agent.stop,agent.run,terminal.open,session.answer,device.allow,device.remove,permission.add,permission.list,folder.allow,spawn,despawn,rename_agent,health.check,health.fix,extension.install,extension.remove --reports --extensions\nEnvironment=MB_NODE_LOG=info\nEnvironment=PATH=%h/.local/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin:/usr/local/bin:/usr/bin:/bin\nRestart=always\nRestartSec=5\n# only the node: a herdr it started (resident sessions) outlives a restart, as it does on a Mac\nKillMode=process\n\n[Install]\nWantedBy=default.target\n";
     // config.py's write_template
-    const AGENT_TOML_HEAD: &str = "# Message Board Mac agent: publishes new work under `root` to the board (the \"dailies\").\nserver = \"https://core.example\"\ntoken = \"mbn_t\"\nroot = \"/h/work\"\n\n# A file is published once its size and modified time have held still this long\n";
-    const AGENT_TOML_TAIL: &str = "# Raw camera footage is long and heavy: smaller proxies.\n[[rules]]\nmatch = \"*/raw/*\"\nvideo = { height = 720, bitrate = \"2500k\" }\n\n# Stock library: uncomment so it never publishes, even in a synced folder.\n# [[rules]]\n# match = \"assets/*\"\n# skip = true\n";
+    const AGENT_TOML_HEAD: &str = "# This machine's node: core's address, its token, and the folder `pointman push` publishes from.\nserver = \"https://core.example\"\ntoken = \"mbn_t\"\nroot = \"/h/work\"\n\n# Folder or file names to skip anywhere in the tree (shell-style patterns).\nextra_ignore = []\n";
+    const AGENT_TOML_TAIL: &str = "# Raw camera footage is long and heavy: smaller proxies.\n[[rules]]\nmatch = \"*/raw/*\"\nvideo = { height = 720, bitrate = \"2500k\" }\n";
 
     #[test]
     fn service_files_as_the_installers_write_them() {
@@ -1916,7 +1744,7 @@ mod tests {
         assert!(escaped.contains("<string>/h/work &amp; &lt;stuff&gt;</string>"), "{escaped}");
         let t = template("https://core.example", "mbn_t", Path::new("/h/work"));
         assert!(t.starts_with(AGENT_TOML_HEAD) && t.ends_with(AGENT_TOML_TAIL), "{t}");
-        assert_eq!(t.len(), 1625);
+        assert_eq!(t.len(), 508);
     }
 
     fn no_devices() -> (impl FnMut() -> Option<Vec<Value>>, impl FnMut(&str) -> bool) {

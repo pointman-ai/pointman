@@ -4665,24 +4665,29 @@ extension Components {
                 case status
             }
         }
-        /// Only what's sent changes.
+        /// Only what's sent changes. board checks each, trimmed (rename, set_description): one it doesn't take is a
+        /// 400 that says why.
         ///
         /// - Remark: Generated from `#/components/schemas/MeChanges`.
         internal struct MeChanges: Codable, Hashable, Sendable {
+            /// your profile's, up to 600 characters; empty clears it
+            ///
             /// - Remark: Generated from `#/components/schemas/MeChanges/description`.
             internal var description: Swift.String?
-            /// unique; at most once a day
+            /// unique: 1-32 lowercase letters, digits, - or _, starting with a letter or digit; at most once a day
             ///
             /// - Remark: Generated from `#/components/schemas/MeChanges/handle`.
             internal var handle: Swift.String?
+            /// your display name, up to 64 characters
+            ///
             /// - Remark: Generated from `#/components/schemas/MeChanges/name`.
             internal var name: Swift.String?
             /// Creates a new `MeChanges`.
             ///
             /// - Parameters:
-            ///   - description:
-            ///   - handle: unique; at most once a day
-            ///   - name:
+            ///   - description: your profile's, up to 600 characters; empty clears it
+            ///   - handle: unique: 1-32 lowercase letters, digits, - or _, starting with a letter or digit; at most once a day
+            ///   - name: your display name, up to 64 characters
             internal init(
                 description: Swift.String? = nil,
                 handle: Swift.String? = nil,

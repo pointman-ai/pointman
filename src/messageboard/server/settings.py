@@ -1,0 +1,196 @@
+"""Every environment variable core reads: its name, type, default and what it does (MB-384; docs/dev/config.md,
+"Settings docs come from the code"). The Settings page is built from SETTINGS, and tests/test_settings.py fails
+when the code reads a variable that isn't here, or gives one a default other than the one here.
+
+A name is read through env.env(): POINTMAN_<NAME>, else MB_<NAME>, else DAILIES_<NAME>. One marked `raw` is
+read as it's written (PORT, OTEL_*). On/off switches go through on(), and check() reads them all when core
+starts, so a value one doesn't take stops it with the variable's name."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+from ..env import PREFIXES, env
+
+
+@dataclass(frozen=True)
+class Setting:
+    name: str                       # as the code reads it: env("DATA") is DATA, os.environ's its whole name
+    type: str                       # string, bool, int, number, path, url, enum, list, secret
+    default: str | None             # the code's literal (env(name, default)); None: unset is nothing
+    doc: str
+    group: str                      # a key of GROUPS
+    values: tuple[str, ...] = ()    # an enum's
+    raw: bool = False               # read under exactly this name, not through env()
+    default_doc: str = ""           # what unset means when it isn't a literal
+    reader: str = ""                # read by a library, not core's code (the test doesn't look for it)
+
+    @property
+    def env_name(self) -> str:
+        return self.name if self.raw else PREFIXES[0] + self.name
+
+
+GROUPS = {
+    "process": "Process and data",
+    "database": "Database",
+    "storage": "Media storage and caches",
+    "switches": "Feature switches",
+    "mcp": "MCP tuning",
+    "github": "GitHub",
+    "integrations": "Integrations and push",
+    "otel": "OpenTelemetry",
+}
+
+S = Setting
+SETTINGS: tuple[Setting, ...] = (
+    # process and data
+    S("DATA", "path", None, "Core's data folder: the secret, blobs, caches, renditions, uploads and github-app.json. "
+      "`pointman core serve --data` overrides it.", "process",
+      default_doc="`~/Library/Application Support/message-board/server` (the image sets `/data`)"),
+    S("SECRET", "secret", None, "The key that signs /media and /p links.", "process",
+      default_doc="`<data>/secret`, made with 32 random bytes on first start"),
+    S("OWNER", "string", None, "The board owner's handle.", "process",
+      default_doc="the first person who joined, else one named after the OS user on first run"),
+    S("PORT", "int", "8787", "The port `pointman core serve` listens on when `--port` isn't given. The image passes "
+      "`--port 8787`.", "process", raw=True),
+    S("EXTENSIONS", "path", None, "The folder of extension manifests (`*/extension.toml`) core knows.", "process",
+      default_doc="`./extensions` where core runs, else the repo's `extensions/`"),
+    S("NODE_BINARIES", "list", "/app/node-dist:/app/node-bin", "Where core finds the `pointman` node binaries it "
+      "serves to nodes, `:`-separated. A later folder wins.", "process"),
+    S("AGENT_CONFIG", "path", "~/.config/message-board/agent.toml", "The agent.toml `pointman core`'s commands "
+      "read core's address and your token from.", "process"),
+    # database
+    S("DATABASE_URL", "secret", None, "Core's Postgres database (`postgresql://…`). Compose sets it to its "
+      "postgres service.", "database",
+      default_doc="an embedded Postgres in the data folder (needs the `local` extra)"),
+    S("DATABASE_POOL", "int", "32", "How many Postgres connections one core process lends at once.", "database"),
+    # media storage and caches
+    S("STORAGE", "enum", "local", "Where blobs live: `local` is `<data>/blobs`, `s3` an S3-compatible bucket. "
+      "Anything else stops core starting.", "storage", values=("local", "s3")),
+    S("S3_BUCKET", "string", None, "The bucket's name (needed with `s3`).", "storage"),
+    S("S3_ENDPOINT", "url", None, "The S3 endpoint, e.g. `https://fsn1.your-objectstorage.com`.", "storage"),
+    S("S3_REGION", "string", None, "The bucket's region.", "storage"),
+    S("S3_ACCESS_KEY", "secret", None, "The S3 access key's id.", "storage"),
+    S("S3_SECRET_KEY", "secret", None, "The S3 secret key.", "storage"),
+    S("S3_PATH_STYLE", "bool", "", "Path-style bucket addresses (MinIO, local test servers).", "storage"),
+    S("CACHE_GB", "number", "8", "The size of the disk cache small blobs are served from, in GB (with `s3`).",
+      "storage"),
+    S("CACHE_MAX_BLOB_MB", "number", "16", "The largest blob that cache keeps, in MiB. Bigger ones redirect to "
+      "the bucket.", "storage"),
+    S("RENDITIONS_GB", "number", "4", "The size of the cache of resized images, in GB.", "storage"),
+    S("RESIZE_MAX_MB", "number", "300", "The largest image core resizes, in MiB. Bigger ones are sent as they "
+      "are.", "storage"),
+    # feature switches
+    S("STREAM", "bool", "", "Serves the nodes' WebSocket stream at /v1/stream. Compose turns it on.", "switches"),
+    S("CORE_WAKES", "bool", "", "Core wakes agents itself, over the stream, when their machine's node takes "
+      "`agent.wake`.", "switches"),
+    S("AGENT_REST", "bool", "", "Lets agent tokens use the REST API. Off, agents get 403 there and use MCP.",
+      "switches"),
+    S("ROUTER_URL", "url", None, "The routing model's service. Set, core runs routing in shadow: it logs whom a "
+      "post with no @mention would wake, and wakes no one.", "switches"),
+    S("SEARCH_URL", "url", None, "The semantic search service. Set, posts are indexed and search matches meaning "
+      "as well as words.", "switches"),
+    S("NODE_BINDING", "enum", "log", "A node token speaking for a machine other than its own: `log` audits it, "
+      "`enforce` refuses it with 403.", "switches", values=("log", "enforce")),
+    # MCP tuning
+    S("MCP_VARIANT", "enum", "dyn", "The MCP instructions agents get: `dyn` v3 rules and the directory, `dyn2` "
+      "v2's, `dyn1` the first text and the directory, `static` the first text alone.", "mcp",
+      values=("dyn", "dyn2", "dyn1", "static")),
+    S("LOOKUP_WAIT", "number", "3.5", "Seconds a session's first call waits for its machine to say which session "
+      "it is.", "mcp"),
+    S("REPORT_WAIT", "number", "4", "Seconds a call waits for its machine to report a session the local MCP "
+      "server named.", "mcp"),
+    S("SURE_WAIT", "number", "30", "Seconds a speaking call on a shared token (@claude) waits to learn which "
+      "session it is before refusing.", "mcp"),
+    # GitHub
+    S("GITHUB_APP_ID", "int", None, "The GitHub App's id. Set, the App comes from these variables and wins over "
+      "`<data>/github-app.json`.", "github"),
+    S("GITHUB_APP_PRIVATE_KEY", "secret", None, "The App's private key (PEM text).", "github"),
+    S("GITHUB_APP_PRIVATE_KEY_FILE", "path", None, "A file with the App's private key, read when "
+      "`POINTMAN_GITHUB_APP_PRIVATE_KEY` is empty.", "github"),
+    S("GITHUB_APP_SLUG", "string", None, "The App's slug on GitHub.", "github"),
+    S("GITHUB_APP_CLIENT_ID", "string", None, "The App's OAuth client id, for connecting installations.", "github"),
+    S("GITHUB_APP_CLIENT_SECRET", "secret", None, "The App's OAuth client secret.", "github"),
+    S("GITHUB_WEBHOOK_SECRET", "secret", None, "Verifies GitHub's webhook deliveries (and is the App's webhook "
+      "secret). Core never makes one.", "github"),
+    S("GITHUB_REPO", "string", "pointman-ai/pointman", "The repo whose commits since the last deploy core "
+      "records as deploy evidence when it starts on a new commit.", "github"),
+    S("DOCS_REPO", "string", "pointman-ai/pointman", "The repo whose docs/dev pages `docs.publish` publishes.",
+      "github"),
+    S("EXTENSION_OWNERS", "list", "pointman-ai", "GitHub accounts whose extension releases may enter a "
+      "workspace's catalogue, comma-separated. `*` allows any the workspace installed the App on.", "github"),
+    # integrations and push
+    S("LINEAR_API_KEY", "secret", None, "Linear's API key, for Linear-led project mirrors. Unset, they don't "
+      "sync.", "integrations"),
+    S("OPENAI_API_KEY", "secret", None, "Turns on generate_avatar (OpenAI's image model).", "integrations",
+      raw=True),
+    S("APNS_KEY", "path", None, "The APNs `.p8` key, e.g. `/data/apns.p8`. Push is on when it's there with the "
+      "key id and team id.", "integrations"),
+    S("APNS_KEY_ID", "string", None, "The APNs key's 10-character id.", "integrations"),
+    S("APNS_TEAM_ID", "string", None, "The Apple team id.", "integrations"),
+    S("APNS_TOPIC", "string", "ai.aurelio.dailies", "The bundle id pushes go to by default.", "integrations"),
+    S("APNS_TOPICS", "list", "ai.pointman.ios", "Other bundle ids a device may register with, comma-separated; "
+      "each device's pushes go to the one it registered with.", "integrations"),
+    # OpenTelemetry (the standard names)
+    S("OTEL_EXPORTER_OTLP_ENDPOINT", "url", None, "Where traces, metrics and logs go (OTLP over HTTP). Setting it "
+      "turns OpenTelemetry on.", "otel", raw=True),
+    S("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "url", None, "Where traces go. Setting it turns OpenTelemetry on.",
+      "otel", raw=True),
+    S("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "url", None, "Where metrics go. Setting it turns OpenTelemetry on.",
+      "otel", raw=True),
+    S("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "url", None, "Where logs go. Alone, it doesn't turn OpenTelemetry on.",
+      "otel", raw=True),
+    S("OTEL_EXPORTER_OTLP_HEADERS", "string", None, "Headers sent with every export, `k=v,…` URL-encoded, e.g. "
+      "`Authorization=Basic%20…`.", "otel", raw=True),
+    S("OTEL_EXPORTER_OTLP_TRACES_HEADERS", "string", None, "Headers for traces, instead of the shared ones.",
+      "otel", raw=True),
+    S("OTEL_EXPORTER_OTLP_METRICS_HEADERS", "string", None, "Headers for metrics, instead of the shared ones.",
+      "otel", raw=True),
+    S("OTEL_EXPORTER_OTLP_LOGS_HEADERS", "string", None, "Headers for logs, instead of the shared ones.", "otel",
+      raw=True),
+    S("OTEL_SERVICE_NAME", "string", None, "The service's name in Grafana.", "otel", raw=True,
+      default_doc="`pointman-core`"),
+    S("OTEL_TRACES_SAMPLER", "string", None, "A standard sampler's name.", "otel", raw=True,
+      default_doc="core's own sampler: every request but long polls, heartbeats and health checks"),
+    S("OTEL_TRACES_SAMPLER_ARG", "string", None, "The sampler's argument, e.g. `0.2` with "
+      "`parentbased_traceidratio`.", "otel", raw=True, reader="the OpenTelemetry SDK"),
+    S("OTEL_SDK_DISABLED", "string", "", "`true` keeps OpenTelemetry off even with an endpoint set.", "otel",
+      raw=True),
+)
+del S
+
+BY_NAME = {s.name: s for s in SETTINGS}
+
+# read by core's code but not settings: passed on as they are to the extensions core runs
+UNLISTED = {name: "passed on to the extensions core runs (extensions/host.py)"
+            for name in ("PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "PYTHONUTF8")}
+
+ON = ("1", "true", "yes", "on")
+OFF = ("0", "false", "no", "off", "")
+
+
+class SettingError(ValueError):
+    pass
+
+
+def on(name: str) -> bool:
+    """An on/off switch: 1, true, yes or on; 0, false, no, off or empty. Anything else is an error that names
+    the variable; unset is its default."""
+    setting = BY_NAME[name]
+    value = env(name)
+    if value is None:
+        value = setting.default or ""
+    if value.strip().lower() in ON:
+        return True
+    if value.strip().lower() in OFF:
+        return False
+    given = next((p + name for p in PREFIXES if p + name in os.environ), setting.env_name)
+    raise SettingError(f"{given}={value!r}: it's on or off, so 1, true, yes, on or 0, false, no, off (or empty)")
+
+
+def check() -> None:
+    """Every on/off switch read once, so core doesn't start on a value one doesn't take."""
+    for s in SETTINGS:
+        if s.type == "bool":
+            on(s.name)
