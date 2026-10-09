@@ -120,17 +120,48 @@ fn find_f64(text: &str, before: &str, after: &str) -> Option<f64> {
     rest[..end].parse().ok()
 }
 
-/// A Mac's: CPU over a second (top's second sample), memory as Activity Monitor counts it (active,
-/// wired and compressed pages), GPU use, the battery's temperature, and the load.
+/// The CPUs' ticks (user, system, idle, nice), all cores together, as the kernel counts them for top.
+/// Read straight from it, since `top -l 2` walks every process: 13–16 s and 2.4 s of CPU each minute
+/// with ~1,150 processes on the Mac (9 Oct, thread 6216).
+#[cfg(target_os = "macos")]
+fn mac_cpu_ticks() -> Option<[u32; 4]> {
+    static HOST: std::sync::OnceLock<libc::mach_port_t> = std::sync::OnceLock::new();
+    // one send right, kept: libc points at the mach2 crate for this, which one call doesn't need
+    #[allow(deprecated)]
+    let host = *HOST.get_or_init(|| unsafe { libc::mach_host_self() });
+    let mut info = libc::host_cpu_load_info { cpu_ticks: [0; libc::CPU_STATE_MAX as usize] };
+    let mut count = libc::HOST_CPU_LOAD_INFO_COUNT;
+    let got = unsafe {
+        libc::host_statistics(
+            host,
+            libc::HOST_CPU_LOAD_INFO,
+            &mut info as *mut libc::host_cpu_load_info as libc::host_info_t,
+            &mut count,
+        )
+    };
+    (got == libc::KERN_SUCCESS).then_some(info.cpu_ticks)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn mac_cpu_ticks() -> Option<[u32; 4]> {
+    None
+}
+
+/// The share of the ticks between two readings that weren't idle, in percent to one place. The counts
+/// are 32-bit and all cores' together, so a Mac up for weeks wraps them: each is taken modulo.
+fn busy_between(a: [u32; 4], b: [u32; 4]) -> Option<f64> {
+    let d: Vec<u64> = a.iter().zip(b).map(|(x, y)| u64::from(y.wrapping_sub(*x))).collect();
+    let total: u64 = d.iter().sum();
+    let idle = d[2]; // CPU_STATE_IDLE
+    (total > 0).then(|| ((total - idle) as f64 * 1000.0 / total as f64).round() / 10.0)
+}
+
+/// A Mac's: CPU over a second, memory as Activity Monitor counts it (active, wired and compressed pages),
+/// GPU use, the battery's temperature, and the load.
 pub fn mac_sample() -> Value {
-    let top = run("top", &["-l", "2", "-n", "0", "-s", "1"]);
-    let cpu = top
-        .lines()
-        .filter(|l| l.starts_with("CPU usage:"))
-        .next_back()
-        .and_then(|l| l.split(", ").find(|p| p.ends_with("idle")))
-        .and_then(|p| p.trim().trim_end_matches("% idle").trim().parse::<f64>().ok())
-        .map(|idle| ((100.0 - idle) * 10.0).round() / 10.0);
+    let first = mac_cpu_ticks();
+    std::thread::sleep(Duration::from_secs(1));
+    let cpu = first.zip(mac_cpu_ticks()).and_then(|(a, b)| busy_between(a, b));
     let total: Option<f64> = run("sysctl", &["-n", "hw.memsize"]).trim().parse().ok();
     let vm = run("vm_stat", &[]);
     let page = find_f64(&vm, "page size of ", "");
@@ -516,5 +547,15 @@ mod tests {
         assert_eq!(thermal(""), None);
         let s = if cfg!(target_os = "macos") { mac_sample() } else { linux_sample() };
         assert!(s["t"].as_f64().is_some() && s.get("cpu").is_some() && s.get("mem_total").is_some());
+        if cfg!(target_os = "macos") {
+            assert!(s["cpu"].as_f64().is_some_and(|c| (0.0..=100.0).contains(&c)), "{s}");
+        }
+    }
+
+    #[test]
+    fn a_macs_cpu_is_the_ticks_that_werent_idle_and_counts_that_wrapped_still_add_up() {
+        assert_eq!(busy_between([100, 50, 800, 50], [130, 60, 850, 60]), Some(50.0));
+        assert_eq!(busy_between([u32::MAX - 9, 0, u32::MAX - 29, 0], [10, 0, 10, 0]), Some(33.3));
+        assert_eq!(busy_between([5, 5, 5, 5], [5, 5, 5, 5]), None, "no time passed");
     }
 }
