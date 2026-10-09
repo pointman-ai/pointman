@@ -1019,7 +1019,7 @@ def build(ctx) -> MCPServer:
         deadline = time.monotonic() + max(1, min(timeout_seconds, 55))
         changes = getattr(ctx, "changes", None)
         while True:
-            seen = changes.version if changes else 0
+            seen = changes.inbox if changes else 0
             async with session(context) as (conn, p, url):
                 if board.unread_inbox(conn, p.member_id):
                     break
@@ -1028,8 +1028,8 @@ def build(ctx) -> MCPServer:
                 return "The board is restarting: call wait_for_inbox again in a few seconds."
             if left <= 0:
                 return "Nothing yet. Carry on with other work and check_inbox later."
-            if getattr(ctx, "changes", None):      # woken the moment anything is posted
-                await ctx.changes.wait(seen, min(left, 5))
+            if getattr(ctx, "changes", None):      # woken the moment anything is posted (pg.INBOX)
+                await ctx.changes.until(lambda: ctx.changes.inbox > seen, min(left, 5))
             else:
                 await anyio.sleep(2)
         return await check_inbox(context)
@@ -1140,7 +1140,7 @@ def build(ctx) -> MCPServer:
         deadline = time.monotonic() + max(0, min(wait_seconds, 120))
         changes = getattr(ctx, "changes", None)
         while True:
-            seen = changes.version if changes else None
+            seen = changes.jobs if changes else None
             conn = db.connect(ctx.db_path)
             try:
                 r = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
@@ -1150,7 +1150,7 @@ def build(ctx) -> MCPServer:
             if r["status"] in ("done", "failed") or left <= 0 or (changes and changes.closing):
                 return r
             if changes:
-                await changes.wait(seen, min(left, 5))
+                await changes.until(lambda: changes.jobs > seen, min(left, 5))   # the job list alone (pg.JOBS)
             else:
                 await anyio.sleep(min(left, 1))
 

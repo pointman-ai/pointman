@@ -34,6 +34,7 @@ SLOW_LOCK = 0.2           # seconds: a write that waits for the writer lock, or 
 CHANNEL = "mb_changes"     # what every commit that changed a table NOTIFYs (db.changes)
 EVENTS = "mb_events"       # an event added, with its workspace's id (MB-164: app streams wake for their own)
 JOBS = "mb_jobs"           # the job list (requests) changed: node streams wake for that alone
+INBOX = "mb_inbox"         # a post, a mention or a DM's members changed: what an inbox can gain from
 BOOKKEEPING = ("events_head", "messages_fts")      # tables of its own, filled by Postgres itself
 # a /v1 request's time in the database and its statements, for its Server-Timing header (app.py,
 # MB-198, MB-204): [seconds, statements], a list so statements in worker threads (which get a copy
@@ -365,7 +366,7 @@ async def changes(url: str) -> AsyncIterator[None]:
         yield
 
 
-async def feed(url: str, channels: tuple[str, ...] = (CHANNEL, EVENTS, JOBS)) -> AsyncIterator[dict[str, set[str]]]:
+async def feed(url: str, channels: tuple[str, ...] = (CHANNEL, EVENTS, JOBS, INBOX)) -> AsyncIterator[dict[str, set[str]]]:
     """Yields what each burst of commits changed: each channel notified, with its payloads (mb_events
     carries the workspace an event is in, so streams wake only for their own: MB-164). A burst yields
     once, when it's over (QUIET, BURST_MAX). Reconnects if the server goes away."""
@@ -2033,6 +2034,19 @@ BEGIN
 END $$;
 CREATE OR REPLACE TRIGGER mb_jobs_changed AFTER INSERT OR UPDATE OR DELETE ON requests
     FOR EACH STATEMENT EXECUTE FUNCTION mb_jobs_changed();
+-- what an inbox can gain from (board.inbox: posts, their mentions, a DM's members), so a session's channel
+-- and wait_for_inbox look again for that alone, not for every commit (optimisation sprint, thread 6216)
+CREATE OR REPLACE FUNCTION mb_inbox_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pg_notify('mb_inbox', '');
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER mb_inbox_changed AFTER INSERT OR UPDATE ON messages
+    FOR EACH STATEMENT EXECUTE FUNCTION mb_inbox_changed();
+CREATE OR REPLACE TRIGGER mb_inbox_changed AFTER INSERT OR UPDATE ON mentions
+    FOR EACH STATEMENT EXECUTE FUNCTION mb_inbox_changed();
+CREATE OR REPLACE TRIGGER mb_inbox_changed AFTER INSERT OR UPDATE ON channel_members
+    FOR EACH STATEMENT EXECUTE FUNCTION mb_inbox_changed();
 DO $$
 DECLARE t text;
 BEGIN

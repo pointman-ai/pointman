@@ -383,6 +383,7 @@ class ChangeWatcher:
         # the job list
         self.spaces: dict[int, int] = {}
         self.jobs = 0
+        self.inbox = 0                # posts, mentions or a DM's members changed (pg.INBOX): inboxes may have more
         self._cond: asyncio.Condition | None = None
         self.on_change: list = []     # quick callbacks after each change (e.g. the MCP directory)
         self.closing = False
@@ -404,6 +405,8 @@ class ChangeWatcher:
                         self.spaces[int(w)] = self.spaces.get(int(w), 0) + 1
                 if pg.JOBS in got:
                     self.jobs += 1
+                if pg.INBOX in got:
+                    self.inbox += 1
                 self.cond.notify_all()
             for callback in self.on_change:
                 try:
@@ -3098,12 +3101,14 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                     "cursor": conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0]}
         deadline = time.monotonic() + wait
         while True:
-            seen = changes.version
+            seen = changes.inbox
             after, items = await asyncio.to_thread(board.channel_take, conn, mid, after)
             left = deadline - time.monotonic()
             if items or left <= 0 or changes.closing:
                 return {"handle": handle, "items": items, "cursor": after}
-            await changes.wait(seen, min(left, 10))
+            # only a post, a mention or a DM's members can add to it: every session's channel looked again
+            # at every commit before (optimisation sprint, thread 6216)
+            await changes.until(lambda: changes.inbox > seen, min(left, 10))
 
     @app.delete("/api/channel/{session_id}")
     def channel_closed(session_id: str, p: Principal = Depends(token_principal), conn=Depends(get_db)):

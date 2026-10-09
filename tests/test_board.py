@@ -499,6 +499,34 @@ def test_shutdown_releases_long_polls(tmp_path):
     asyncio.run(scenario())
 
 
+def test_inbox_waits_wake_for_posts_not_for_every_commit(env):
+    """A session's channel and wait_for_inbox look again when a post, a mention or a DM's members change
+    (pg.INBOX), not at every commit anywhere (optimisation sprint, thread 6216)."""
+    import time as _time
+
+    from messageboard.server import db
+
+    c, changes = env["client"], env["app"].state.changes
+
+    def moved(check, seconds=10):
+        deadline = _time.monotonic() + seconds
+        while not check() and _time.monotonic() < deadline:
+            _time.sleep(0.02)
+        return check()
+
+    version, inbox = changes.version, changes.inbox
+    cx = db.connect(env["data"] / "board.db")
+    try:
+        cx.execute("UPDATE members SET last_seen = ? WHERE handle = 'scene'", (db.now(),))   # not an inbox's
+    finally:
+        cx.close()
+    assert moved(lambda: changes.version > version) and changes.inbox == inbox
+    general = channel_id(c, env["james"], "general")
+    r = c.post(f"/api/channels/{general}/messages", json={"body": "@scene a look?"}, headers=env["james"])
+    assert r.status_code in (200, 201), r.text
+    assert moved(lambda: changes.inbox > inbox)
+
+
 def test_mcp_waits_end_when_the_server_shuts_down(env):
     """A deploy mid-wait: wait_for_inbox returns at once instead of spinning the event loop."""
     import threading
