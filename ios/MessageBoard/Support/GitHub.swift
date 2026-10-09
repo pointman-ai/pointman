@@ -67,9 +67,12 @@ enum GitHub {
         return ("+\(a)", "\u{2212}\(d)", "\(a) line\(a == 1 ? "" : "s") added, \(d) removed")
     }
 
-    /// Whether a state can still change, so it's worth asking again soon.
+    /// Whether a state can still change, so it's worth asking again soon. A commit never changes,
+    /// only its checks: one whose checks are done (or has none) was asked about every minute while on
+    /// screen, ~10 calls a minute in a thread of commit links (sprint, thread 6216).
     static func settled(_ live: BoardV1.GitHubLink) -> Bool {
-        ["merged", "closed", "not_planned"].contains(live.state ?? "") && live.checks != "pending"
+        guard live.checks != "pending" else { return false }
+        return live.kind == "commit" || ["merged", "closed", "not_planned"].contains(live.state ?? "")
     }
 
     /// Followed repos first, then the rest, each by name.

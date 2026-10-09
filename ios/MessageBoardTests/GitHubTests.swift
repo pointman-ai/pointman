@@ -58,6 +58,9 @@ final class GitHubTests: XCTestCase {
         XCTAssertTrue(GitHub.settled(live("pull", "merged")))
         XCTAssertFalse(GitHub.settled(live("pull", "closed", checks: "pending")))
         XCTAssertFalse(GitHub.settled(live("pull", "open")))
+        XCTAssertTrue(GitHub.settled(live("commit", nil, checks: "passing")), "a commit doesn't change")
+        XCTAssertTrue(GitHub.settled(live("commit", nil)), "nor one without checks")
+        XCTAssertFalse(GitHub.settled(live("commit", nil, checks: "pending")), "its checks still may")
     }
 
     func testPillsShowWhatTheTomlSays() {
