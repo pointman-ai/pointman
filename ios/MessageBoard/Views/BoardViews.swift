@@ -683,6 +683,10 @@ struct ThreadView: View {
                 if let changed = ThreadPages.changed(posts, edited: [], removed: now ?? []) { withAnimation { posts = changed } }
             }
             .onChange(of: model.runRevs[threadId]) { _, _ in runsChanged += 1 }
+            .onChange(of: model.liveRuns[threadId]) { old, new in          // the runs as their events say
+                let now = LiveRuns.merged(runs, with: LiveRuns.changed(old, new))
+                if now != runs { runs = now }
+            }
             // your post came in on the stream before core answered the send: shown once (MB-310)
             .onChange(of: posts.last?.id) { _, _ in model.settleOutbox(threadId, with: posts.suffix(8)) }
             .task(id: runsChanged) {

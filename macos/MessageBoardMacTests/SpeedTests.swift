@@ -188,6 +188,47 @@ final class CachedOpenTests: XCTestCase {
     }
 }
 
+/// A thread's agents at work from run events, which carry the run (sprint, thread 6216): no request
+/// after each, and a run that ended goes.
+@MainActor
+final class LiveRunsTests: XCTestCase {
+    private func run(_ id: Int, _ status: String, at: Double = 100) -> AgentRun {
+        AgentRun(id: id, handle: "scene", name: "Scene", channelId: 3, threadId: 9, triggerMessageId: nil, status: status,
+                 sessionId: nil, startedAt: at, finishedAt: nil, costUsd: nil, error: nil, summary: nil, activity: nil, steps: nil)
+    }
+
+    func testRunsComeGoAndChangeInPlace() {
+        let working = [run(1, "running", at: 100)]
+        XCTAssertEqual(LiveRuns.merged(working, with: [run(2, "running", at: 50)]).map(\.id), [2, 1], "a new one, by when it started")
+        XCTAssertEqual(LiveRuns.merged(working, with: [run(1, "cancelling")]).first?.status, "cancelling", "stopping is still at work")
+        XCTAssertTrue(LiveRuns.merged(working, with: [run(1, "done")]).isEmpty, "an ended one goes")
+        XCTAssertTrue(LiveRuns.merged([], with: [run(3, "failed")]).isEmpty)
+    }
+
+    func testOnlyWhatChangedSinceTheLastEventApplies() {
+        let before = [run(1, "running")], after = [run(1, "running"), run(2, "running")]
+        XCTAssertEqual(LiveRuns.changed(before, after).map(\.id), [2], "run 1's old news isn't applied again")
+        XCTAssertEqual(LiveRuns.changed(nil, before).map(\.id), [1])
+    }
+
+    func testARunEventCarriesItsRunSoNothingIsAsked() throws {
+        let model = AppModel(api: API(baseURL: URL(string: "https://runs-\(UUID().uuidString).example")!, token: "mb_test"))
+        let json: [String: Any] = ["at": "2026-10-09T18:00:00Z", "cursor": "ev_7", "workspace": "ws_1", "type": "run.updated",
+                                   "channel": "ch_3", "thread": "thr_9",
+                                   "run": ["id": "run_5", "status": "running", "channel": "ch_3", "thread": "thr_9",
+                                           "started_at": "2026-10-09T17:59:00Z",
+                                           "agent": ["id": "mem_4", "handle": "scene", "name": "Scene", "kind": "agent"]]]
+        model.apply([try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: json))])
+        XCTAssertEqual(model.liveRuns[9]?.map(\.id), [5])
+        XCTAssertNil(model.runRevs[9], "the thread doesn't ask for its runs")
+        var bare = json
+        bare["run"] = nil
+        bare["cursor"] = "ev_8"
+        model.apply([try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: bare))])
+        XCTAssertEqual(model.runRevs[9], "ev_8", "an older core's event without its run: the thread asks, as before")
+    }
+}
+
 /// MB-334: a panel that holds a kept AppKit view (a page's web view, a terminal) shows it. SwiftUI made a
 /// second host as the panel appeared and dropped it, and the view went with it: the panel was blank.
 @MainActor

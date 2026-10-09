@@ -142,3 +142,22 @@ struct EarlierPostsRow: View {
         .accessibilityIdentifier("earlier-posts")
     }
 }
+
+/// A thread's agents at work, kept current from run events (AppModel.liveRuns): a run that changed and
+/// is still going (running or stopping, as core counts them) is put in or brought up to date, and one
+/// that ended goes. Only what changed since the last event is applied, so an event from before the
+/// thread loaded doesn't bring back a run its load already saw end.
+enum LiveRuns {
+    static func changed(_ old: [AgentRun]?, _ new: [AgentRun]?) -> [AgentRun] {
+        (new ?? []).filter { run in !(old ?? []).contains(run) }
+    }
+
+    static func merged(_ runs: [AgentRun], with news: [AgentRun]) -> [AgentRun] {
+        var out = runs
+        for run in news {
+            out.removeAll { $0.id == run.id }
+            if ["running", "cancelling"].contains(run.status) { out.append(run) }
+        }
+        return out.sorted { $0.startedAt < $1.startedAt }
+    }
+}

@@ -167,6 +167,11 @@ final class AppModel {
     var edited: [Int: [Message]] = [:]
     var removed: [Int: Set<Int>] = [:]
     var runRevs: [Int: String] = [:]
+    /// Each thread's runs as their events last said (run.updated carries the run): the open thread keeps
+    /// its agents at work from these (LiveRuns) rather than asking core after each, which was 5-7 requests
+    /// a minute while agents worked in it (sprint, thread 6216). runRevs moves only when an event comes
+    /// without its run (an older core), and the thread asks as before.
+    var liveRuns: [Int: [AgentRun]] = [:]
     /// how many times events fell too far behind to follow: open screens load again
     var gaps = 0
     @ObservationIgnored private var eventCursor: String?
@@ -537,7 +542,14 @@ final class AppModel {
             case "post.deleted":
                 if let id = BoardV1.number(e.postId) { removed[thread, default: []].insert(id) }
             case "run.updated":
-                runRevs[thread] = e.cursor
+                if let r = e.run, let run = V1Models.run(r) {
+                    var list = liveRuns[thread] ?? []
+                    list.removeAll { $0.id == run.id }
+                    list.append(run)
+                    liveRuns[thread] = Array(list.suffix(LivePosts.keep))
+                } else {
+                    runRevs[thread] = e.cursor
+                }
             default:
                 break
             }
