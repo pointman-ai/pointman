@@ -51,7 +51,11 @@ struct PanelsView: View {
                     PanelKeys.frames = frames.mapValues { $0.offsetBy(dx: global.minX, dy: global.minY) }
                 }
                 .onChange(of: frames) { _, now in PanelKeys.frames = now.mapValues { $0.offsetBy(dx: PanelKeys.origin.x, dy: PanelKeys.origin.y) } }
-                .onChange(of: frames, initial: true) { _, now in panels.moving.frames = now }
+                .onChange(of: frames, initial: true) { _, now in
+                    panels.moving.frames = now
+                    // the held panel went mid-drag (a layout from core): its gesture never ends, so the drag does
+                    if let held = panels.moving.panel, now[held] == nil { panels.moving.end() }
+                }
                 .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { PanelKeys.origin = $0 }
             }
             if multi { PanelStatusLine() }
