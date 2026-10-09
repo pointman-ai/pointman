@@ -137,6 +137,21 @@ final class GitHubLinkStates {
     struct Kept: Codable {
         var link: BoardV1.GitHubLink
         var asked: Date
+        /// answers in a row with no checks (a commit's): `quiet`
+        var quiet: Int?
+    }
+    /// a commit's answers in a row with no checks: after `quietAfter` it's taken as one without CI
+    @ObservationIgnored private var quiet: [String: Int] = [:]
+    static let quietAfter = 3
+
+    /// Whether a link can wait ten minutes before it's asked again: settled (GitHub.settled), or a
+    /// commit still without checks after three answers, about three minutes. The repos' commits mostly
+    /// have none the GitHub App sees (9 Oct), so asking each every minute for checks that never come was
+    /// ~10 calls a minute in a thread of them; one just pushed whose CI starts within that is still seen.
+    func canWait(_ key: String) -> Bool {
+        guard let live = boxes[key]?.link else { return false }
+        if GitHub.settled(live) { return true }
+        return live.kind == "commit" && live.checks == nil && (quiet[key] ?? 0) >= Self.quietAfter
     }
     @ObservationIgnored private var accounts: Task<Set<String>, Never>?
     @ObservationIgnored private var accountsAt = Date.distantPast
@@ -149,6 +164,7 @@ final class GitHubLinkStates {
     func record(_ live: BoardV1.GitHubLink, key: String) {
         let b = box(key)
         if b.link != live { b.link = live }
+        quiet[key] = live.kind == "commit" && live.checks == nil ? (quiet[key] ?? 0) + 1 : 0
         saveSoon()
     }
 
@@ -163,6 +179,7 @@ final class GitHubLinkStates {
         for (key, k) in kept where boxes[key]?.link == nil {
             box(key).link = k.link
             asked[key] = k.asked
+            quiet[key] = k.quiet
         }
     }
 
@@ -174,7 +191,9 @@ final class GitHubLinkStates {
             guard let self else { return }
             self.saving = nil
             var kept: [String: Kept] = [:]
-            for (key, b) in self.boxes { if let link = b.link { kept[key] = Kept(link: link, asked: self.asked[key] ?? Date()) } }
+            for (key, b) in self.boxes {
+                if let link = b.link { kept[key] = Kept(link: link, asked: self.asked[key] ?? Date(), quiet: self.quiet[key]) }
+            }
             if kept.count > Self.most {
                 for (old, _) in kept.sorted(by: { $0.value.asked > $1.value.asked }).dropFirst(Self.most) { kept[old] = nil }
             }
@@ -211,7 +230,7 @@ final class GitHubLinkStates {
         }
         guard let installed = await accounts?.value, !installed.isEmpty else { return }
         for (url, link) in wanted where installed.contains(link.owner) {
-            let wait: TimeInterval = box(link.key).link.map(GitHub.settled) == true ? 600 : 60
+            let wait: TimeInterval = canWait(link.key) ? 600 : 60
             if let at = asked[link.key], Date().timeIntervalSince(at) < wait { continue }
             asked[link.key] = Date()
             if let live = try? await v1.gitHubLink(url, in: ws) { record(live, key: link.key) }

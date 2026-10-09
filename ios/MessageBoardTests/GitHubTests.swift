@@ -81,6 +81,24 @@ final class GitHubTests: XCTestCase {
         withExtendedLifetime(first) {}
     }
 
+    /// A commit with no checks is asked every minute for its first answers (its CI may just be starting),
+    /// then every ten, as one without CI; one whose checks came is asked as its state says.
+    @MainActor
+    func testACommitWithoutChecksWaitsOnceItsQuiet() {
+        let states = GitHubLinkStates()
+        let key = "pointman-ai/pointman/commit/67d0bb5d"
+        for _ in 1..<GitHubLinkStates.quietAfter {
+            states.record(live("commit", nil), key: key)
+            XCTAssertFalse(states.canWait(key), "its CI may still be starting")
+        }
+        states.record(live("commit", nil), key: key)
+        XCTAssertTrue(states.canWait(key), "quiet three times: a commit without CI")
+        states.record(live("commit", nil, checks: "pending"), key: key)
+        XCTAssertFalse(states.canWait(key), "its checks started after all")
+        states.record(live("commit", nil, checks: "passing"), key: key)
+        XCTAssertTrue(states.canWait(key))
+    }
+
     func testPillsShowWhatTheTomlSays() {
         var pr = live("pull", "open", checks: "pending")
         XCTAssertNil(GitHub.show(pr))                                           // a core that doesn't say: today's pill
