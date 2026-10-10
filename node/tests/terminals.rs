@@ -1690,3 +1690,89 @@ async fn the_listener_comes_back_on_its_port() {
         ctl_frame(&mut core, id, "closed", 5.0).await;
     }
 }
+
+// ------------------------------------------------------------------------------- iroh
+
+/// The app's side of iroh: its own endpoint (no relay, on localhost), a stream to the node opened with an
+/// empty line, then the attach, one message a line.
+struct IrohPath {
+    _ep: iroh::Endpoint,
+    send: iroh::endpoint::SendStream,
+    lines: tokio::io::Lines<BufReader<iroh::endpoint::RecvStream>>,
+}
+
+impl IrohPath {
+    async fn open(id: &str, port: u16) -> IrohPath {
+        let ep = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .relay_mode(iroh::RelayMode::Disabled)
+            .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled)
+            .clear_ip_transports()
+            .bind_addr("127.0.0.1:0")
+            .unwrap()
+            .bind()
+            .await
+            .unwrap();
+        let addr = iroh::EndpointAddr::new(id.parse().unwrap()).with_ip_addr(([127, 0, 0, 1], port).into());
+        let conn = ep.connect(addr, b"pointman/term/1").await.expect("the node's endpoint");
+        let (mut send, recv) = conn.open_bi().await.unwrap();
+        send.write_all(b"\n").await.unwrap();
+        IrohPath { _ep: ep, send, lines: BufReader::new(recv).lines() }
+    }
+
+    async fn line(&mut self, v: &Value) {
+        self.send.write_all(format!("{v}\n").as_bytes()).await.unwrap();
+    }
+
+    async fn next(&mut self, secs: f64) -> Option<Value> {
+        match tokio::time::timeout(Duration::from_secs_f64(secs), self.lines.next_line()).await {
+            Ok(Ok(Some(l))) => Some(serde_json::from_str(&l).unwrap()),
+            _ => None,
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_path_over_iroh_attaches_and_carries_the_frames() {
+    let dir = Scratch::new("tiroh");
+    let port = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut core = Mock::start(Opts::default()).await;
+    let node = node(&dir, &core, r#"["shell"]"#, &["--iroh", &format!("127.0.0.1:{port}")]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let (id, mut app) = ("term_q1", App::new(&dir.path("secret.key"), 95, "shell"));
+    ctl.send(Ctl::Send(open_shell(915, id, &app, &dir.0))).unwrap();
+    let opened = ctl_frame(&mut core, id, "opened", 10.0).await;
+    let node_id = opened["direct"]["iroh"].as_str().expect("opened says its iroh ID").to_string();
+    assert!(node_id.len() == 64 && node_id.chars().all(|c| c.is_ascii_hexdigit()), "{node_id}");
+    assert!(opened["direct"].get("relay").is_none(), "no relay here: {opened}");
+
+    // the app opens a stream with an empty line; the node says hello, and the attach is the listener's
+    let mut path = IrohPath::open(&node_id, port).await;
+    let hello = path.next(5.0).await.expect("hello");
+    assert_eq!(hello["t"], "hello");
+    let theirs = B64.decode(hello["challenge"].as_str().unwrap()).unwrap();
+    let ours = [0x6b; 16];
+    let p = proof(&attach_key(&app.key), "app", &theirs, id);
+    path.line(&json!({"t": "term_attach", "id": id, "challenge": B64.encode(ours), "proof": B64.encode(p)})).await;
+    let attached = path.next(5.0).await.expect("term_attached");
+    assert_eq!(
+        B64.decode(attached["proof"].as_str().unwrap()).unwrap(),
+        proof(&attach_key(&app.key), "node", &ours, id)
+    );
+    assert_eq!(ctl_frame(&mut core, id, "direct", 5.0).await["on"], true);
+
+    // frames both ways, one a line
+    path.line(&app.frame(id, "echo IROH_$((5*5))\n")).await;
+    let mut out = String::new();
+    while !out.contains("IROH_25") {
+        let m = path.next(10.0).await.unwrap_or_else(|| panic!("no IROH_25 over iroh; so far:\n{out}"));
+        if m["t"] == "term" {
+            out.push_str(&String::from_utf8_lossy(&app.open(&m)));
+            path.line(&json!({"t": "term_ack", "id": id, "seq": m["seq"]})).await;
+        }
+    }
+    // the node's key, made at its first start, owner-only, in the person's config (the scratch one here)
+    use std::os::unix::fs::PermissionsExt;
+    let key = dir.path("xdg/pointman/iroh.key");
+    assert_eq!(std::fs::metadata(&key).unwrap().permissions().mode() & 0o777, 0o600);
+    assert!(node.log_text().contains(&format!("iroh: up as {node_id}")), "{}", node.log_text());
+}

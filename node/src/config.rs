@@ -201,33 +201,60 @@ pub fn extensions_dir(config: Option<&Path>) -> PathBuf {
 }
 
 /// agent.toml's `[terminals]`.
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct Terminals {
     direct_port: Option<toml::Value>,
+    iroh: Option<toml::Value>,
 }
 
-/// agent.toml's `[terminals] direct_port`: where terminals' direct listener listens, on every interface
-/// (docs/dev/terminals.md, "Direct paths"); [`crate::direct::DEFAULT_PORT`] when it doesn't say, 0 for no
-/// direct paths. One that isn't a port (or a file that isn't TOML) leaves them off, rather than open a port
-/// nobody asked for. The config named by `--config`, else the default one.
-pub fn direct_port(config: Option<&Path>) -> u16 {
+/// agent.toml's `[terminals]` table, from the config named by `--config` (else the default one): empty when
+/// there's no file or no table; Err (why) for a file that isn't TOML or a `terminals` that isn't a table.
+fn terminals(config: Option<&Path>) -> (PathBuf, Result<Terminals, String>) {
     #[derive(Deserialize)]
     struct Top {
         terminals: Option<toml::Value>,
     }
     let path = config.map(expand).unwrap_or_else(default_config_path);
-    let Ok(text) = std::fs::read_to_string(&path) else { return crate::direct::DEFAULT_PORT };
+    let Ok(text) = std::fs::read_to_string(&path) else { return (path, Ok(Terminals::default())) };
+    let read = match toml::from_str::<Top>(&text) {
+        Err(_) => Err("not valid TOML".to_string()),
+        Ok(Top { terminals: None }) => Ok(Terminals::default()),
+        Ok(Top { terminals: Some(t) }) => {
+            t.try_into::<Terminals>().map_err(|_| "[terminals] isn't a table".to_string())
+        }
+    };
+    (path, read)
+}
+
+/// agent.toml's `[terminals] direct_port`: where terminals' direct listener listens, on every interface
+/// (docs/dev/terminals.md, "Direct paths"); [`crate::direct::DEFAULT_PORT`] when it doesn't say, 0 for no
+/// direct paths. One that isn't a port (or a file that isn't TOML) leaves them off, rather than open a port
+/// nobody asked for.
+pub fn direct_port(config: Option<&Path>) -> u16 {
+    let (path, read) = terminals(config);
     let off = |why: String| {
         tracing::warn!("{}: {why}; no direct paths for terminals", path.display());
         0
     };
-    let Ok(top) = toml::from_str::<Top>(&text) else { return off("not valid TOML".into()) };
-    let Some(t) = top.terminals else { return crate::direct::DEFAULT_PORT };
-    let Ok(t) = t.try_into::<Terminals>() else { return off("[terminals] isn't a table".into()) };
-    match t.direct_port {
-        None => crate::direct::DEFAULT_PORT,
-        Some(toml::Value::Integer(n)) if (0..=65535).contains(&n) => n as u16,
-        Some(other) => off(format!("[terminals] direct_port {other} isn't a port")),
+    match read.map(|t| t.direct_port) {
+        Err(why) => off(why),
+        Ok(None) => crate::direct::DEFAULT_PORT,
+        Ok(Some(toml::Value::Integer(n))) if (0..=65535).contains(&n) => n as u16,
+        Ok(Some(other)) => off(format!("[terminals] direct_port {other} isn't a port")),
+    }
+}
+
+/// agent.toml's `[terminals] iroh`: whether terminals' frames can take iroh, from anywhere (true when it
+/// doesn't say). Anything but `true` or `false`, or a file that isn't TOML, leaves it off.
+pub fn iroh(config: Option<&Path>) -> bool {
+    let (path, read) = terminals(config);
+    match read.map(|t| t.iroh) {
+        Ok(None) => true,
+        Ok(Some(toml::Value::Boolean(on))) => on,
+        _ => {
+            tracing::warn!("{}: [terminals] iroh isn't true or false; terminals go without iroh", path.display());
+            false
+        }
     }
 }
 
@@ -356,6 +383,26 @@ mod tests {
             assert_eq!(direct_port(Some(&cfg)), 0, "{bad}");
         }
         assert_eq!(direct_port(Some(&dir.join("missing.toml"))), 7744);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn iroh_is_on_unless_agent_toml_says() {
+        let dir = std::env::temp_dir().join(format!("pointman-node-iroh-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("agent.toml");
+        assert!(iroh(Some(&dir.join("missing.toml"))));
+        for (text, on) in [
+            ("server = \"x\"\n", true),
+            ("[terminals]\ndirect_port = 7744\n", true),
+            ("[terminals]\niroh = false\n", false),
+            ("[terminals]\niroh = true\n", true),
+            ("[terminals]\niroh = \"yes\"\n", false),
+            ("[x", false),
+        ] {
+            std::fs::write(&cfg, text).unwrap();
+            assert_eq!(iroh(Some(&cfg)), on, "{text}");
+        }
         std::fs::remove_dir_all(dir).ok();
     }
 

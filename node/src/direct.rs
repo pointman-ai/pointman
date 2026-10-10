@@ -31,7 +31,9 @@ use hmac::{Hmac, Mac};
 use rand_core::{OsRng, RngCore};
 use serde_json::{json, Value};
 use sha2::Sha256;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
+use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::StatusCode;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
@@ -264,20 +266,43 @@ impl Drop for Listener {
     }
 }
 
-// ------------------------------------------------------------------------------- one attach
+// ------------------------------------------------------------------------------- what carries a path
+
+/// What a path hears: a message, or a sign the far side is there (a WebSocket ping or pong).
+#[derive(Debug, PartialEq)]
+pub enum Heard {
+    Text(String),
+    Alive,
+}
+
+/// A path's two ways, whatever carries them (a WebSocket's text messages, or an iroh stream's lines):
+/// what it hears comes on `rx` (closed once it's gone), and what's sent on `tx` is written in order.
+/// Dropping it ends both ways.
+pub struct Wire {
+    pub rx: mpsc::Receiver<Heard>,
+    pub tx: mpsc::UnboundedSender<Arc<str>>,
+    /// Whether the far side pings (an app does on a WebSocket, every 5 s): only then is a silence it's gone.
+    /// An iroh connection finds that out itself.
+    pub pings: bool,
+    tasks: [tokio::task::JoinHandle<()>; 2],
+}
+
+impl Drop for Wire {
+    fn drop(&mut self) {
+        for t in &self.tasks {
+            t.abort();
+        }
+    }
+}
 
 fn ws_config() -> WebSocketConfig {
     WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE))
 }
 
-/// The attach on a new connection, as the doc says: the WebSocket at `/term`, `hello`, the app's
-/// `term_attach`, its proof checked under the key `find` gives for its terminal (None: not open here).
-/// Gives the WebSocket, what `find` found and the `term_attached` to send; None for anything else, and
-/// the connection is closed without a word when it's dropped. The caller limits it to
-/// [`ATTACH_WITHIN`].
-pub async fn attach<T>(tcp: TcpStream, find: impl FnOnce(&str) -> Option<(T, [u8; 32])>) -> Option<(Ws, T, String)> {
+/// The WebSocket at `/term` on a new connection. None for any other path, or a request with an `Origin`
+/// header: only a browser sends one, so no web page reaches it (a page at 127.0.0.1:7744 could try).
+pub async fn accept_ws(tcp: TcpStream) -> Option<Ws> {
     let _ = tcp.set_nodelay(true);
-    // only the apps: a browser always sends Origin, so no web page reaches it (a page at 127.0.0.1:7744 could);
     // the callback's error is tungstenite's response, by value
     #[allow(clippy::result_large_err)]
     let only_term = |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
@@ -292,18 +317,99 @@ pub async fn attach<T>(tcp: TcpStream, find: impl FnOnce(&str) -> Option<(T, [u8
         *no.status_mut() = refused;
         Err(no)
     };
-    let mut ws = tokio_tungstenite::accept_hdr_async_with_config(tcp, only_term, Some(ws_config())).await.ok()?;
+    tokio_tungstenite::accept_hdr_async_with_config(tcp, only_term, Some(ws_config())).await.ok()
+}
+
+/// A WebSocket's text messages as a path's (a binary one, or a close, ends it).
+pub fn ws_wire(ws: Ws) -> Wire {
+    let (mut sink, mut source) = ws.split();
+    let (heard, rx) = mpsc::channel(16);
+    let (tx, mut out) = mpsc::unbounded_channel::<Arc<str>>();
+    let reading = tokio::spawn(async move {
+        // a ping's pong goes as the next read starts (tungstenite's)
+        while let Some(Ok(m)) = source.next().await {
+            let h = match m {
+                Message::Text(t) => Heard::Text(t.as_str().to_string()),
+                Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => Heard::Alive,
+                Message::Close(_) | Message::Binary(_) => break,
+            };
+            if heard.send(h).await.is_err() {
+                break;
+            }
+        }
+    });
+    let writing = tokio::spawn(async move {
+        while let Some(t) = out.recv().await {
+            if sink.send(Message::text(t.to_string())).await.is_err() {
+                break;
+            }
+        }
+    });
+    Wire { rx, tx, pings: true, tasks: [reading, writing] }
+}
+
+/// A byte stream's lines as a path's, each one message (an iroh stream's): a line over [`MAX_MESSAGE`], or
+/// one that isn't UTF-8, ends it.
+pub fn lines_wire<R, W>(read: R, mut write: W) -> Wire
+where
+    R: AsyncRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    let (heard, rx) = mpsc::channel(16);
+    let (tx, mut out) = mpsc::unbounded_channel::<Arc<str>>();
+    let reading = tokio::spawn(async move {
+        let mut read = BufReader::new(read);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            match (&mut read).take(MAX_MESSAGE as u64 + 1).read_until(b'\n', &mut line).await {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+            if line.last() == Some(&b'\n') {
+                line.pop();
+            } else if line.len() > MAX_MESSAGE {
+                break;
+            }
+            let Ok(text) = String::from_utf8(std::mem::take(&mut line)) else { break };
+            if heard.send(Heard::Text(text)).await.is_err() {
+                break;
+            }
+        }
+    });
+    let writing = tokio::spawn(async move {
+        while let Some(t) = out.recv().await {
+            let mut b = Vec::with_capacity(t.len() + 1);
+            b.extend_from_slice(t.as_bytes());
+            b.push(b'\n');
+            if write.write_all(&b).await.is_err() {
+                break;
+            }
+        }
+        let _ = write.shutdown().await;
+    });
+    Wire { rx, tx, pings: false, tasks: [reading, writing] }
+}
+
+// ------------------------------------------------------------------------------- one attach
+
+/// The attach on a new path, as the doc says: `hello`, the app's `term_attach` (empty lines before it are
+/// skipped: on iroh the app opens its stream with one), its proof checked under the key `find` gives for
+/// its terminal (None: not open here). Gives what `find` found and the `term_attached` to send; None for
+/// anything else, and the path is closed without a word when it's dropped. The caller limits it to
+/// [`ATTACH_WITHIN`].
+pub async fn attach<T>(wire: &mut Wire, find: impl FnOnce(&str) -> Option<(T, [u8; 32])>) -> Option<(T, String)> {
     let ours = challenge();
     let hello = json!({"t": "hello", "v": 1, "challenge": B64.encode(ours)}).to_string();
-    ws.send(Message::text(hello)).await.ok()?;
+    wire.tx.send(hello.into()).ok()?;
     let text = loop {
-        match ws.next().await?.ok()? {
-            Message::Text(t) => break t,
-            Message::Ping(_) | Message::Pong(_) => continue,
-            _ => return None,
+        match wire.rx.recv().await? {
+            Heard::Text(t) if t.trim().is_empty() => continue,
+            Heard::Text(t) => break t,
+            Heard::Alive => continue,
         }
     };
-    let v: Value = serde_json::from_str(text.as_str()).ok()?;
+    let v: Value = serde_json::from_str(&text).ok()?;
     if v["t"] != "term_attach" {
         return None;
     }
@@ -315,7 +421,7 @@ pub async fn attach<T>(tcp: TcpStream, find: impl FnOnce(&str) -> Option<(T, [u8
         return None;
     }
     let reply = json!({"t": "term_attached", "id": id, "proof": B64.encode(proof(&attach, "node", &theirs, id))});
-    Some((ws, found, reply.to_string()))
+    Some((found, reply.to_string()))
 }
 
 #[cfg(test)]

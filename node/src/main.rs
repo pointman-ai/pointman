@@ -11,6 +11,7 @@ mod cli;
 mod config;
 mod connectors;
 mod direct;
+mod irohpaths;
 mod docs_publish;
 mod extensions;
 mod files;
@@ -464,6 +465,10 @@ struct RunArgs {
     /// agent.toml's `[terminals] direct_port`]
     #[arg(long, hide = true)]
     direct_listen: Option<std::net::SocketAddr>,
+    /// Terminals' iroh endpoint: off, n0 (n0's relays), or only on an address with no relay (tests)
+    /// [default: n0, unless agent.toml's `[terminals] iroh` is false]
+    #[arg(long, hide = true)]
+    iroh: Option<String>,
     /// Send the machine's heartbeat, its open Claude Code sessions and its metrics, as the Python node
     /// did (reports.rs): on once this is the machine's only node
     #[arg(long)]
@@ -742,6 +747,13 @@ async fn run(a: RunArgs) -> Result<()> {
     let extensions_dir = config::extensions_dir(a.config.as_deref());
     // --direct-listen (tests) replaces agent.toml's port
     let direct_port = if a.direct_listen.is_some() { 0 } else { config::direct_port(a.config.as_deref()) };
+    let iroh_mode = match a.iroh.as_deref() {
+        Some("off") => irohpaths::Mode::Off,
+        Some("n0") => irohpaths::Mode::N0,
+        Some(addr) => irohpaths::Mode::Local(anyhow::Context::with_context(addr.parse(), || format!("--iroh {addr}"))?),
+        None if config::iroh(a.config.as_deref()) => irohpaths::Mode::N0,
+        None => irohpaths::Mode::Off,
+    };
     let agent_config = a.config.as_ref().map(|p| config::expand(p)).unwrap_or_else(config::default_config_path);
     let cfg = config::load(&config::Overrides {
         config: a.config,
@@ -946,6 +958,8 @@ async fn run(a: RunArgs) -> Result<()> {
             nonces: nonces.clone(),
             direct_port,
             direct_listen: a.direct_listen,
+            iroh: iroh_mode,
+            iroh_key: irohpaths::key_file(),
         },
         stream.clone(),
         sessions.clone(),

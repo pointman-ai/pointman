@@ -50,18 +50,17 @@ use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
-use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use tokio::io::unix::AsyncFd;
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Notify};
 use tokio::time::Instant;
-use tokio_tungstenite::tungstenite::Message;
 use tracing::{debug, info, warn};
 
 use crate::config;
 use crate::direct;
+use crate::irohpaths;
 use crate::jobs::Outcome;
 use crate::proto::Command;
 use crate::secrets::Vault;
@@ -668,6 +667,9 @@ pub struct Options {
     pub direct_port: u16,
     /// Listen only here instead (tests: `127.0.0.1:0`).
     pub direct_listen: Option<SocketAddr>,
+    /// How the iroh endpoint reaches out (agent.toml's `[terminals] iroh`), and its key's file.
+    pub iroh: irohpaths::Mode,
+    pub iroh_key: PathBuf,
 }
 
 pub struct Terminals {
@@ -684,6 +686,8 @@ pub struct Terminals {
     direct: Mutex<Option<direct::Listener>>,
     /// Connections to it now.
     live: Arc<AtomicUsize>,
+    /// The iroh endpoint, from the first terminal on (none when it's off or couldn't start).
+    iroh: tokio::sync::OnceCell<Option<irohpaths::Iroh>>,
 }
 
 /// An id being opened; let go when the open's done, whichever way.
@@ -710,6 +714,7 @@ impl Terminals {
             used: Mutex::new(used),
             direct: Mutex::default(),
             live: Arc::default(),
+            iroh: tokio::sync::OnceCell::new(),
         })
     }
 
@@ -991,54 +996,53 @@ impl Terminals {
         }
     }
 
-    /// One connection to the listener: attached as direct.rs says within [`direct::ATTACH_WITHIN`], then
-    /// the terminal's frames both ways until it drops, the terminal closes or the node gives up on it.
-    async fn path(self: Arc<Self>, tcp: TcpStream, _conn: direct::Conn) {
+    /// One connection to the listener: the WebSocket at `/term`, then a path as any other.
+    async fn path(self: Arc<Self>, tcp: TcpStream, conn: direct::Conn) {
         let peer = tcp.peer_addr().map(|a| a.to_string()).unwrap_or_default();
+        let deadline = Instant::now() + direct::ATTACH_WITHIN;
+        let Ok(Some(ws)) = tokio::time::timeout_at(deadline, direct::accept_ws(tcp)).await else {
+            debug!("direct paths: {peer} closed before its WebSocket");
+            return;
+        };
+        self.run_path(direct::ws_wire(ws), peer, deadline, conn).await;
+    }
+
+    /// A path, whatever carries it: attached as direct.rs says by `deadline`, then the terminal's frames
+    /// both ways until it drops, the terminal closes or the node gives up on it.
+    async fn run_path(self: Arc<Self>, mut wire: direct::Wire, peer: String, deadline: Instant, _conn: direct::Conn) {
         let find = |id: &str| {
             let term = self.open.lock().unwrap().get(id).cloned()?;
             let key = term.attach;
             Some((term, key))
         };
-        let Ok(Some((ws, term, attached))) =
-            tokio::time::timeout(direct::ATTACH_WITHIN, direct::attach(tcp, find)).await
+        let Ok(Some((term, attached))) = tokio::time::timeout_at(deadline, direct::attach(&mut wire, find)).await
         else {
             debug!("direct paths: {peer} closed without attaching");
             return;
         };
-        let (mut sink, mut source) = ws.split();
-        let (tx, mut rx) = mpsc::unbounded_channel::<Arc<str>>();
         // its proof first, then what the last path carried without an ack, then what's new
+        let tx = wire.tx.clone();
         let _ = tx.send(attached.into());
         let Some((n, kill)) = self.attach_path(&term, tx.clone()) else {
-            debug!("terminal {}: {peer} turned away ({} paths at most)", term.id, direct::PER_TERMINAL);
+            debug!("terminal {}: {peer} turned away", term.id);
             return;
         };
         info!("terminal {}: path {n} attached from {peer}", term.id);
         let mut closed = term.closed.subscribe();
         let heard = Mutex::new(Instant::now());
-        let writer = async {
-            while let Some(text) = rx.recv().await {
-                if sink.send(Message::text(text.to_string())).await.is_err() {
-                    break;
-                }
-            }
-        };
+        let pings = wire.pings;
         let reader = async {
-            while let Some(Ok(msg)) = source.next().await {
+            while let Some(h) = wire.rx.recv().await {
                 *heard.lock().unwrap() = Instant::now();
-                match msg {
-                    Message::Text(t) => match serde_json::from_str::<Value>(t.as_str()) {
-                        // a path is one terminal's, and one with a frame that doesn't open goes
-                        Ok(f) if f["id"] == term.id.as_str() => {
-                            if !self.from_app(&term, &f, true) {
-                                break;
-                            }
+                let direct::Heard::Text(t) = h else { continue };
+                match serde_json::from_str::<Value>(&t) {
+                    // a path is one terminal's, and one with a frame that doesn't open goes
+                    Ok(f) if f["id"] == term.id.as_str() => {
+                        if !self.from_app(&term, &f, true) {
+                            break;
                         }
-                        _ => break,
-                    },
-                    Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
-                    Message::Close(_) | Message::Binary(_) => break,
+                    }
+                    _ => break,
                 }
             }
         };
@@ -1053,14 +1057,13 @@ impl Terminals {
                     let _ = tx.send(json!({"t": "term_ack", "id": term.id, "seq": taken - 1}).to_string().into());
                 }
                 self.check_stall(&term, n);
-                if heard.lock().unwrap().elapsed() >= SILENT {
+                if pings && heard.lock().unwrap().elapsed() >= SILENT {
                     warn!("terminal {}: path {n} silent for {} s: dropped", term.id, SILENT.as_secs());
                     return;
                 }
             }
         };
         tokio::select! {
-            _ = writer => {}
             _ = reader => {}
             _ = acks => {}
             _ = kill.notified() => {}
@@ -1458,13 +1461,40 @@ impl Terminals {
         }
     }
 
-    /// `opened`'s fields: the size, and where the app can reach the node directly while it listens.
+    /// `opened`'s fields: the size, and where the app can reach the node directly while it listens: the
+    /// port and the machine's addresses, and its iroh ID and relay.
     async fn opened(self: &Arc<Self>, cols: u16, rows: u16) -> Value {
         let mut v = json!({"cols": cols, "rows": rows});
         if let Some(port) = self.listening().await {
-            v["direct"] = json!({"port": port, "addrs": direct::addresses()});
+            let mut d = json!({"port": port, "addrs": direct::addresses()});
+            if let Some(i) = self.iroh().await {
+                d["iroh"] = json!(i.id());
+                if let Some(relay) = i.relay() {
+                    d["relay"] = json!(relay);
+                }
+            }
+            v["direct"] = d;
         }
         v
+    }
+
+    /// The iroh endpoint, started with the first terminal and up from then on: each stream it's given is a
+    /// path as the listener's are.
+    async fn iroh(self: &Arc<Self>) -> Option<&irohpaths::Iroh> {
+        self.iroh
+            .get_or_init(|| async {
+                let me = Arc::downgrade(self);
+                let on: Arc<dyn Fn(direct::Wire, String, direct::Conn) + Send + Sync> =
+                    Arc::new(move |wire, peer, conn| {
+                        if let Some(me) = me.upgrade() {
+                            let deadline = Instant::now() + direct::ATTACH_WITHIN;
+                            tokio::spawn(me.run_path(wire, peer, deadline, conn));
+                        }
+                    });
+                irohpaths::try_start(&self.opts.iroh, &self.opts.iroh_key, self.live.clone(), on).await
+            })
+            .await
+            .as_ref()
     }
 
     fn register(

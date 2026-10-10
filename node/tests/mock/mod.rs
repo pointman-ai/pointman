@@ -788,6 +788,8 @@ impl Node {
             })
             // terminals' direct listener on loopback, on a port of its own: never 7744 on every interface
             .args(if extra.contains(&"--direct-listen") { &[][..] } else { &["--direct-listen", "127.0.0.1:0"][..] })
+            // no iroh unless a test asks: never n0's relays from a test
+            .args(if extra.contains(&"--iroh") { &[][..] } else { &["--iroh", "off"][..] })
             .arg("--token-file")
             .arg(&token_file)
             .args(extra)
