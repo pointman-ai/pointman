@@ -192,6 +192,11 @@ enum MacTerminalViewCache {
 
     /// Its terminal is done with (AppModel.dismissTerminal).
     static func forget(_ session: UUID) { kept[session] = nil }
+
+    /// Its terminal takes the keys (⌥⌘→ into its panel).
+    static func focus(_ session: UUID) {
+        if let view = kept[session] { view.window?.makeFirstResponder(view) }
+    }
 }
 
 /// SwiftTerm's view, with the theme's colours it has.

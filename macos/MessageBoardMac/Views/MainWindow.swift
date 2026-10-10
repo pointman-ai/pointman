@@ -269,6 +269,35 @@ struct BoardSplitView: View {
             }
         case "go.next_channel": stepChannel(1)
         case "go.previous_channel": stepChannel(-1)
+        case "panels.focus_left": focusAcross(.left)
+        case "panels.focus_right": focusAcross(.right)
+        default: break
+        }
+    }
+
+    /// ⌥⌘← → and ctrl+w h/l, as Neovim's windows: the sidebar, the thread list, then the panels, left to
+    /// right. Across the panels while one has the keys, and past the leftmost to the list (or the sidebar
+    /// where there's no list).
+    private func focusAcross(_ d: PanelDirection) {
+        switch (nav.keysIn, d) {
+        case (.sidebar?, .left): break
+        case (.sidebar?, _): if middleList { keyAction("focus.threads") } else { enterPanel() }
+        case (.list?, .left): keyAction("focus.sidebar")
+        case (.list?, _): enterPanel()
+        case (nil, _):
+            if nav.panels.moveFocus(d) || d != .left { return }
+            keyAction(middleList ? "focus.threads" : "focus.sidebar")
+        }
+    }
+
+    /// The keys into the focused panel: a thread's posts (its newest selected), a terminal's lines; else
+    /// out of the sidebar and the list.
+    private func enterPanel() {
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        guard let content = nav.panels.focusedPanel?.content else { return }
+        switch content.kind {
+        case .thread where nav.detailPath.isEmpty: nav.postsFocus = true
+        case .terminal: if let id = content.session.flatMap(UUID.init(uuidString:)) { MacTerminalViewCache.focus(id) }
         default: break
         }
     }
@@ -410,6 +439,13 @@ struct Sidebar: View {
     private var channels: [Channel] { model.channels.filter { !$0.isDM } }
     private var dms: [Channel] { model.channels.filter(\.isDM) }
 
+    /// what it lists, top to bottom
+    private var items: [SidebarItem] {
+        var out: [SidebarItem] = [.today, .needsYou, .inbox, .usage, .machines]
+        if !model.projects.projects.isEmpty { out += [.roadmap] + model.projects.projects.map { .project($0.ref ?? $0.id) } }
+        return out + (channels + dms).map { .channel($0.id) }
+    }
+
     var body: some View {
         @Bindable var nav = nav
         List(selection: $nav.sidebar) {
@@ -469,10 +505,8 @@ struct Sidebar: View {
             nav.sidebarFocus = false
             focused = true
         }
-        .onKeyPress(.return) {                     // on to its list (focus.threads), where there is one
-            NotificationCenter.default.post(name: .keyAction, object: "focus.threads")
-            return .handled
-        }
+        .onChange(of: focused) { _, now in nav.keys(in: .sidebar, now) }
+        .onKeyPress(phases: [.down, .repeat]) { sidebarKey($0) }
         .onChange(of: nav.sidebar) { _, _ in nav.search = "" }
         .task {
             guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }
@@ -491,6 +525,38 @@ struct Sidebar: View {
             }
         }
     }
+}
+
+extension Sidebar {
+    /// Its own keys while it has the focus (keys.toml's sidebar.*, yours over them): J/K and gg/G select,
+    /// which opens; L, → or Return goes on to the list (focus.threads), where there is one; / searches.
+    /// ↑↓ stay the list's own. Held down, only J/K go on.
+    private func sidebarKey(_ press: KeyPress) -> KeyPress.Result {
+        let outcome = Keys.shared.pressed(in: "sidebar")
+        guard case .act(let id) = outcome else {
+            guard case .pass = outcome, press.key == .return, press.phase == .down else { return outcome.unacted }
+            open()
+            return .handled
+        }
+        if press.phase == .repeat, id != "sidebar.next", id != "sidebar.previous" { return .handled }
+        let here = items.firstIndex { $0 == nav.sidebar }
+        switch id {
+        case "sidebar.next": pick(.next, from: here)
+        case "sidebar.previous": pick(.previous, from: here)
+        case "sidebar.first": pick(.first, from: here)
+        case "sidebar.last": pick(.last, from: here)
+        case "sidebar.open": open()
+        case "sidebar.search": NotificationCenter.default.post(name: .focusSearch, object: nil)
+        default: return .ignored
+        }
+        return .handled
+    }
+
+    private func pick(_ m: ListKeys.Move, from here: Int?) {
+        if let i = m.index(from: here, count: items.count) { nav.sidebar = items[i] }
+    }
+
+    private func open() { NotificationCenter.default.post(name: .keyAction, object: "focus.threads") }
 }
 
 struct SidebarChannelRow: View {

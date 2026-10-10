@@ -14,6 +14,11 @@ enum SidebarItem: Hashable {
     case roadmap                // every project's plan, the Gantt view zoomed out (MB-81)
 }
 
+/// The main window's parts that say when they have the keys (Navigator.keysIn).
+enum WindowPart {
+    case sidebar, list
+}
+
 /// A file opened in a window of its own.
 struct FileWindow: Codable, Hashable {
     let asset: Int
@@ -59,6 +64,14 @@ final class Navigator {
     var listFocus = false
     /// The sidebar should take the keys (⌥⌘1): ↑↓ move through it, Return goes on to the list.
     var sidebarFocus = false
+    /// The sidebar or the thread list while it has the keys; nil while neither has (a panel, or nothing).
+    /// ⌥⌘← → go on from where they are (BoardSplitView).
+    @ObservationIgnored private(set) var keysIn: WindowPart?
+
+    /// The sidebar or the list got the keys, or lost them.
+    func keys(in part: WindowPart, _ has: Bool) {
+        if has { keysIn = part } else if keysIn == part { keysIn = nil }
+    }
     /// The open thread's posts should take the keys, the newest selected (⇧Tab in the reply box,
     /// → in the list, ⌥⌘↑): PostKeys.swift.
     var postsFocus = false

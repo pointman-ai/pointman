@@ -602,10 +602,10 @@ struct ThreadView: View {
     private func postKey(_ press: KeyPress, _ proxy: ScrollViewProxy) -> KeyPress.Result {
         let ids = posts.map(\.id)
         guard let m = posts.first(where: { $0.id == selected }) ?? posts.last else { return .ignored }
-        func move(_ by: Int) -> KeyPress.Result {
+        func select(_ id: Int?) -> KeyPress.Result {
             reacting = false
-            selected = PostKeys.step(ids, from: selected, by: by)
-            if let selected { withAnimation(.snappy(duration: 0.15)) { proxy.scrollTo(selected) } }
+            selected = id
+            if let id { withAnimation(.snappy(duration: 0.15)) { proxy.scrollTo(id) } }
             return .handled
         }
         let plain = !press.modifiers.contains(.command)                  // menu shortcuts go through
@@ -619,9 +619,16 @@ struct ThreadView: View {
             return .handled
         }
         let mine = m.author?.id == model.me?.id && !m.deleted && !m.isDailies
-        switch Keys.shared.pressed(in: "post") {
-        case "post.next": return move(1)
-        case "post.previous": return move(-1)
+        let outcome = Keys.shared.pressed(in: "post")
+        guard case .act(let id) = outcome else {
+            if case .hold = outcome { return .handled }                  // d of dd: waiting for the next
+            return plain ? cardKey(press, m) : .ignored
+        }
+        switch id {
+        case "post.next": return select(PostKeys.step(ids, from: selected, by: 1))
+        case "post.previous": return select(PostKeys.step(ids, from: selected, by: -1))
+        case "post.first": return select(ids.first)
+        case "post.last": return select(ids.last)
         case "post.react": reacting = true
         case "post.edit":
             if mine { editing = m } else { model.notice = "You can only edit your own posts" }
@@ -643,14 +650,16 @@ struct ThreadView: View {
         case "post.to_list":
             postsFocused = false
             nav?.listFocus = true
+        case "post.search": NotificationCenter.default.post(name: .focusSearch, object: nil)
+        case "post.shortcuts": NotificationCenter.default.post(name: .keyMap, object: nil)
         default:
-            return plain ? otherKey(press, m) : .ignored
+            return .ignored
         }
         return .handled
     }
 
-    /// A selected post's keys that aren't keys.toml's: a card's answer, and ? for every key.
-    private func otherKey(_ press: KeyPress, _ m: Message) -> KeyPress.Result {
+    /// A selected post's keys that aren't keys.toml's: a card's answer.
+    private func cardKey(_ press: KeyPress, _ m: Message) -> KeyPress.Result {
         switch press.characters.lowercased() {
         case "a" where m.folder?.isOpen == true || m.permission?.isOpen == true,
              "n" where m.folder?.isOpen == true || m.permission?.isOpen == true:
@@ -658,8 +667,6 @@ struct ThreadView: View {
             let allow = press.characters.lowercased() == "a"
             if m.folder?.isOpen == true { NotificationCenter.default.post(name: .folderCardKey, object: FolderCardKey(message: m.id, allow: allow)) }
             if m.permission?.isOpen == true { NotificationCenter.default.post(name: .permissionCardKey, object: FolderCardKey(message: m.id, allow: allow)) }
-        case "?":
-            NotificationCenter.default.post(name: .keyMap, object: nil)
         default:
             return .ignored
         }

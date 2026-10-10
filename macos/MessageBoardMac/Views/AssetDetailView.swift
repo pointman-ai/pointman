@@ -659,11 +659,11 @@ struct AssetPager: View {
             .focusable()
             .focusEffectDisabled()
             .focused($focused)
-            .onKeyPress(phases: [.down, .repeat]) { _ in  // ← → (keys.toml's files.*, yours over them)
+            .onKeyPress(phases: [.down, .repeat]) { _ in  // H/L, ← → (keys.toml's files.*, yours over them)
                 switch Keys.shared.pressed(in: "files") {
-                case "files.next": step(1) ? .handled : .ignored
-                case "files.previous": step(-1) ? .handled : .ignored
-                default: .ignored
+                case .act("files.next"): step(1) ? .handled : .ignored
+                case .act("files.previous"): step(-1) ? .handled : .ignored
+                case let other: other.unacted
                 }
             }
             // a three-column window doesn't show toolbar items or titles from views pushed in the
