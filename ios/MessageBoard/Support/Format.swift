@@ -172,7 +172,7 @@ enum BoardLinks {
             if let place, let here, place.channel != here, let c = channel(place.channel) { name = "\(c) › \(name)" }
             return focus.map { "\(name)\u{00A0}·\u{00A0}[\($0)]" } ?? name     // the post stays with the thread's name
         case .channel(let id, _):
-            return channelName(id) ?? "channel \(id)"
+            return channel(id) ?? "channel \(id)"
         case .profile(let handle):
             return "@\(handle)"
         default:

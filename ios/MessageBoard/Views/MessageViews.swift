@@ -60,12 +60,14 @@ struct MessageText: View {
     }
 
     var body: some View {
-        let attributed = Self.attributed(text, titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
-                                                                  uniquingKeysWith: { a, _ in a }),
-                                         me: model?.me?.handle, thread: { model?.knownThread($0) }, here: channel,
-                                         links: model?.linkRules ?? ExtensionLinks.rules, tasks: taskKeys)
+        let made = TextMemo.attributed(text, .init(titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
+                                                                      uniquingKeysWith: { a, _ in a }),
+                                                   me: model?.me?.handle, here: channel,
+                                                   links: model?.linkRules ?? ExtensionLinks.rules, tasks: taskKeys),
+                                       thread: { model?.knownThread($0) })
+        let attributed = made.text
         Group {
-            if PillText.has(attributed) {       // GitHub links drawn as pills (copy from the post's menu)
+            if made.pills {                     // GitHub links drawn as pills (copy from the post's menu)
                 LivePillText(attributed: attributed)
             } else if selectable {
                 Text(attributed).textSelection(.enabled)
@@ -78,12 +80,14 @@ struct MessageText: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// `thread` gives a thread the app has loaded and `here` the post's channel, for its links (BoardLinks).
+    /// `thread` gives a thread the app has loaded and `here` the post's channel, for its links (BoardLinks),
+    /// and `channel` a channel's name.
     static func attributed(_ text: String, titles: [Int: String] = [:], me: String? = nil,
                            thread: (Int) -> BoardLinks.Place? = { _ in nil }, here: Int? = nil,
                            links: [ExtensionLinks.Rule] = ExtensionLinks.rules,
-                           tasks: Set<String> = TaskRefs.keys) -> AttributedString {
-        let board = BoardLinks.linkify(linkify(text, titles: titles), thread: thread, here: here)
+                           tasks: Set<String> = TaskRefs.keys,
+                           channel: (Int) -> String? = BoardLinks.channelName) -> AttributedString {
+        let board = BoardLinks.linkify(linkify(text, titles: titles), thread: thread, here: here, channel: channel)
         let linked = TaskRefs.linkify(ThreadRefs.linkify(GitHubLinks.linkify(ExtensionLinks.linkify(board, rules: links))),
                                       keys: tasks)
         let bolded = linked.replacingOccurrences(of: #"(?<![\w@/.`*\[])@([A-Za-z0-9][A-Za-z0-9_-]*)"#,
@@ -110,6 +114,59 @@ struct MessageText: View {
             out.replaceSubrange(range, with: "[↗ \(name)](\(url))")
         }
         return out
+    }
+}
+
+/// MessageText's text, made once per text and what it's made with (iothread, thread 7376): a thread's
+/// rows draw again and again as it scrolls and updates, and every draw ran each linkify pass and the
+/// Markdown parser again. A link to a thread or a channel is named from what the app has loaded, so an
+/// entry holds only while those lookups still give what they gave.
+@MainActor
+enum TextMemo {
+    /// what the text is made with, besides itself and the lookups
+    struct Context: Equatable {
+        let titles: [Int: String]
+        let me: String?
+        let here: Int?
+        let links: [ExtensionLinks.Rule]
+        let tasks: Set<String>
+    }
+
+    private struct Made {
+        let context: Context
+        let threads: [Int: BoardLinks.Place?]
+        let channels: [Int: String?]
+        let text: AttributedString
+        /// it links to GitHub or an extension's service (PillText draws it)
+        let pills: Bool
+    }
+
+    private static var made: [String: Made] = [:]
+    /// texts kept; past it, they're all let go and made again as they're drawn
+    static let limit = 3000
+
+    static func attributed(_ text: String, _ context: Context,
+                           thread: (Int) -> BoardLinks.Place?) -> (text: AttributedString, pills: Bool) {
+        if let m = made[text], m.context == context, m.threads.allSatisfy({ thread($0.key) == $0.value }),
+           m.channels.allSatisfy({ BoardLinks.channelName($0.key) == $0.value }) {
+            return (m.text, m.pills)
+        }
+        var threads: [Int: BoardLinks.Place?] = [:]
+        var channels: [Int: String?] = [:]
+        let out = MessageText.attributed(text, titles: context.titles, me: context.me,
+                                         thread: { id in let place = thread(id); threads.updateValue(place, forKey: id); return place },
+                                         here: context.here, links: context.links, tasks: context.tasks,
+                                         channel: { id in let name = BoardLinks.channelName(id); channels.updateValue(name, forKey: id); return name })
+        let pills = PillText.has(out, links: context.links)
+        if made.count >= limit { made.removeAll(keepingCapacity: true) }
+        made[text] = Made(context: context, threads: threads, channels: channels, text: out, pills: pills)
+        return (out, pills)
+    }
+
+    /// Made as MessageText.attributed makes it by default: a list's preview of a post.
+    static func attributed(_ text: String) -> AttributedString {
+        attributed(text, .init(titles: [:], me: nil, here: nil, links: ExtensionLinks.rules, tasks: TaskRefs.keys),
+                   thread: { _ in nil }).text
     }
 }
 
