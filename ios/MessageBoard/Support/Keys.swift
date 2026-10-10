@@ -196,8 +196,8 @@ struct KeyTrigger: Hashable, CustomStringConvertible {
     func continues(_ steps: [KeyStroke]) -> Bool { self.steps.count > steps.count && Array(self.steps.prefix(steps.count)) == steps }
 }
 
-/// What a key pressed does: an action, a key spent on a sequence (it waits for the next, or a wrong one
-/// just dropped it), or nothing here (the key goes on).
+/// What a key pressed does: an action, a key spent on a sequence (it waits for the next, or it's the Esc
+/// that dropped one), or nothing here (the key goes on).
 enum KeyOutcome: Equatable {
     case act(String)
     case hold
@@ -399,9 +399,12 @@ struct KeyAction: Identifiable, Equatable {
             pending = nil
             return .act(exact.id)
         }
-        if waiting != nil {                     // a press that isn't the next of any: the sequence is dropped, and the press with it
+        if waiting != nil {
+            // a press that isn't the next of any drops the sequence: Esc only that, any other then does what
+            // it does on its own (⌃W then a letter types the letter)
             pending = nil
-            return .hold
+            if stroke.key == "escape", stroke.modifiers.isEmpty { return .hold }
+            return feed(stroke, scope: scope, several: several, terminal: terminal, on: platform, now: now)
         }
         return .pass                            // another scope's waiting sequence stays
     }

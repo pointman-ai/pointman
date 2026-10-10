@@ -1,0 +1,281 @@
+import AppKit
+import SwiftTerm
+import SwiftUI
+
+// A real-key smoke test of your keys on the Mac (configurate, thread 5827 [6887]; run.sh builds and runs it): the main window off screen
+// (fixtures, a core that isn't there), real keyDown events posted to the app's own queue, so the local
+// monitor (PanelKeys), the views' onKeyPress and the text fields take them as they would from a keyboard.
+// Accessory app, never activated; its own bundle id; nothing typed reaches another app.
+
+final class SmokeWindow: NSWindow {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+}
+
+/// What reached the terminal: the bytes it would send its shell.
+final class TerminalBytes: NSObject, TerminalViewDelegate {
+    var sent: [[UInt8]] = []
+    func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {}
+    func setTerminalTitle(source: TerminalView, title: String) {}
+    func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
+    func send(source: TerminalView, data: ArraySlice<UInt8>) { sent.append(Array(data)) }
+    func scrolled(source: TerminalView, position: Double) {}
+    func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {}
+    func bell(source: TerminalView) {}
+    func clipboardCopy(source: TerminalView, content: Data) {}
+    func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
+    func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+}
+
+var results: [(String, Bool, String)] = []
+func check(_ what: String, _ ok: Bool, _ detail: String = "") {
+    results.append((what, ok, detail))
+    print(ok ? "PASS" : "FAIL", what, detail)
+}
+
+let codes: [String: UInt16] = [
+    "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14,
+    "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "-": 27,
+    "8": 28, "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41,
+    "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "`": 50,
+    "enter": 36, "escape": 53, "left": 123, "right": 124, "down": 125, "up": 126, "tab": 48, "space": 49, "delete": 51,
+]
+let named: [String: String] = ["enter": "\r", "escape": "\u{1b}", "left": "\u{F702}", "right": "\u{F703}", "down": "\u{F701}",
+                               "up": "\u{F700}", "tab": "\t", "space": " ", "delete": "\u{7F}"]
+let shifted: [String: String] = ["/": "?", ",": "<", ".": ">", "=": "+", "-": "_", "1": "!"]
+
+/// A keyDown and keyUp as the keyboard makes them, for "ctrl+w", "shift+g", "cmd+d", "j", "enter".
+func events(_ spec: String, window: NSWindow) -> [NSEvent] {
+    var parts = spec.split(separator: "+").map(String.init)
+    let key = parts.removeLast()
+    var flags: NSEvent.ModifierFlags = []
+    for m in parts {
+        switch m {
+        case "ctrl": flags.insert(.control)
+        case "opt": flags.insert(.option)
+        case "shift": flags.insert(.shift)
+        case "cmd": flags.insert(.command)
+        default: fatalError(m)
+        }
+    }
+    if ["left", "right", "up", "down"].contains(key) { flags.formUnion([.function, .numericPad]) }
+    let code = codes[key]!
+    var plain = named[key] ?? key
+    if flags.contains(.shift), named[key] == nil { plain = shifted[key] ?? key.uppercased() }
+    var typed = plain
+    if flags.contains(.control), key.count == 1, let c = key.unicodeScalars.first, c.properties.isAlphabetic {
+        typed = String(UnicodeScalar(UInt8(c.value - 96)))
+    }
+    return [NSEvent.EventType.keyDown, .keyUp].map {
+        NSEvent.keyEvent(with: $0, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                         windowNumber: window.windowNumber, context: nil, characters: typed,
+                         charactersIgnoringModifiers: plain, isARepeat: false, keyCode: code)!
+    }
+}
+
+@MainActor func settle(_ seconds: Double) async {
+    let end = Date().addingTimeInterval(seconds)
+    while Date() < end { try? await Task.sleep(for: .milliseconds(20)) }
+}
+
+/// Presses keys one after another, through the app's own queue (the local monitor, then the window).
+@MainActor func press(_ specs: String..., window: NSWindow, gap: Double = 0.12) async {
+    for spec in specs {
+        for e in events(spec, window: window) { NSApp.postEvent(e, atStart: false) }
+        await settle(gap)
+    }
+}
+
+func member(_ id: Int, _ handle: String, _ name: String, kind: String = "agent") -> [String: Any] {
+    ["id": id, "handle": handle, "name": name, "kind": kind]
+}
+func decode<T: Decodable>(_ type: T.Type, _ json: [String: Any]) -> T {
+    try! API.decoder.decode(T.self, from: JSONSerialization.data(withJSONObject: json))
+}
+
+func textView(_ window: NSWindow) -> NSTextView? { window.firstResponder as? NSTextView }
+
+@MainActor func splitItems(_ view: NSView) -> [NSSplitView] {
+    (view as? NSSplitView).map { [$0] } ?? [] + view.subviews.flatMap(splitItems)
+}
+
+Task { @MainActor in
+    let now = Date().timeIntervalSince1970
+    // its own settings only, and none from the last run (a draft kept in the reply box, panels, yours)
+    if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
+    UserDefaults.standard.set("pulse", forKey: Look.key)
+    UserDefaults.standard.removeObject(forKey: Panels.key)
+    ActiveLook.shared.reload()
+    WrappingFields.install()
+    PostTextMenus.install()
+
+    let model = AppModel(api: API(baseURL: URL(string: "http://127.0.0.1:9")!, token: ""))
+    let james = member(9, "james", "James Briggs", kind: "human")
+    model.me = decode(Member.self, james)
+    model.members = [james, member(5, "configurate", "Configurate")].map { decode(Member.self, $0) }
+    Directory.shared.learn(members: model.members)
+    model.channels = [3, 4, 5].map { id in
+        decode(Channel.self, ["id": id, "name": "c\(id)", "kind": "channel", "created_at": now - 86_400, "unread": 0,
+                              "last_read": 0, "mentions": 0, "title": "channel \(id)"])
+    }
+    let threads = (0..<6).map { i in
+        decode(ForumThread.self, ["id": 100 + i, "channel_id": 3, "title": "Thread \(i)", "author": james,
+                                  "created_at": now - 86_400, "kind": "thread", "last_post_at": now - Double(i * 60), "reply_count": 1,
+                                  "unread": 0, "mentions": 0, "preview": "", "attachments": [], "attachment_count": 0])
+    }
+    model.channelCache[3] = threads
+    for t in threads {
+        let post = decode(Message.self, ["id": t.id * 10, "channel_id": 3, "thread_id": t.id, "author": james, "body": "post in \(t.title)",
+                                         "kind": "message", "meta": [:], "created_at": now - 600, "deleted": false, "reply_count": 0,
+                                         "attachments": [], "attachment_count": 0, "reactions": [], "mentions": []])
+        model.threadCache[t.id] = ThreadDetail(thread: t, posts: [post])
+    }
+
+    let nav = Navigator()
+    nav.sidebar = .channel(3)
+    nav.show(thread: 100)
+    PanelKeys.install { model } nav: { nav }
+
+    let size = CGSize(width: 1400, height: 860)
+    let rect = NSRect(x: -9000, y: 200, width: size.width, height: size.height)
+    let window = SmokeWindow(contentRect: rect, styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+    window.identifier = NSUserInterfaceItemIdentifier("main-smoke")        // PanelKeys takes the main window's keys
+    window.isReleasedWhenClosed = false
+    let host = NSHostingView(rootView: MainWindow().environment(model).environment(nav).lookScheme()
+        .frame(width: size.width, height: size.height))
+    let box = NSView(frame: NSRect(origin: .zero, size: size))
+    host.frame = box.bounds
+    box.addSubview(host)
+    let terminal = TerminalView(frame: NSRect(x: 0, y: 0, width: 300, height: 120))   // under the window's own content
+    let bytes = TerminalBytes()
+    terminal.terminalDelegate = bytes
+    box.addSubview(terminal, positioned: .below, relativeTo: host)
+    window.contentView = box
+    window.setFrame(rect, display: true)
+    window.orderFrontRegardless()
+    window.makeKey()
+    await settle(1.5)
+    print("active:", NSApp.isActive, "key window is ours:", NSApp.keyWindow === window, "panels:", nav.panels.count)
+
+    // 1. the reply box: letters type; ⌃W then a letter drops the ⌃W and types the letter
+    nav.replyFocus = true
+    await settle(0.6)
+    let reply = textView(window)
+    check("the reply box has the keys", reply != nil, "first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
+    let before = reply?.string ?? ""
+    await press("j", "k", "g", "d", "y", "i", "o", "h", "l", "/", "shift+/", window: window)
+    let typed = String((textView(window)?.string ?? "").dropFirst(before.count))
+    check("j k g d y i o h l / ? type in the reply box", typed == "jkgdyiohl/?", "typed \(typed.debugDescription)")
+    let panes = nav.panels.count
+    await press("ctrl+w", "x", window: window)
+    let after = textView(window)?.string ?? ""
+    check("⌃W then x: the ⌃W drops and x is typed", after.hasSuffix("?x") && nav.panels.count == panes && Keys.shared.pending == nil,
+          "text ends \(String(after.suffix(3)).debugDescription), panels \(nav.panels.count)")
+    textView(window)?.string = before
+
+    // 2. the thread list
+    nav.listFocus = true
+    await settle(0.6)
+    check("the thread list has the keys", nav.keysIn == .list, "first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
+    nav.show(thread: 102)
+    await settle(0.2)
+    await press("j", window: window)
+    let j = nav.thread
+    await press("k", "k", window: window)
+    let k = nav.thread
+    check("j / k move down and up the list", j == 103 && k == 101, "j → \(j.map(String.init) ?? "nil"), k k → \(k.map(String.init) ?? "nil")")
+    await press("shift+g", window: window)
+    let bottom = nav.thread
+    await press("g", "g", window: window)
+    let top = nav.thread
+    check("G goes to the bottom, gg to the top", bottom == 105 && top == 100, "G → \(bottom ?? -1), gg → \(top ?? -1)")
+    await press("l", window: window)
+    await settle(0.4)
+    let posts = window.firstResponder
+    check("l goes into the thread's posts", nav.keysIn == nil && !(posts is NSTextView),
+          "keys in \(String(describing: nav.keysIn)), first responder \(String(describing: posts.map { type(of: $0) }))")
+    nav.listFocus = true
+    await settle(0.5)
+    await press("enter", window: window)
+    await settle(0.5)
+    check("↩ in the list goes to the reply box", textView(window) != nil, "first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
+
+    // 3. ⌃W v splits, ⌃W h moves left
+    window.makeFirstResponder(nil)
+    await settle(0.3)
+    let one = nav.panels.count
+    await press("ctrl+w", "v", window: window)
+    await settle(0.4)
+    let leaves = nav.panels.tree.leaves.map(\.id)
+    check("⌃W v splits", nav.panels.count == one + 1, "panels \(one) → \(nav.panels.count)")
+    let right = nav.panels.focused
+    window.makeFirstResponder(nil)
+    await settle(0.3)
+    await press("ctrl+w", "h", window: window)
+    await settle(0.3)
+    check("⌃W h moves to the panel on the left", right == leaves.last && nav.panels.focused == leaves.first,
+          "focused \(right == leaves.last ? "right" : "?") → \(nav.panels.focused == leaves.first ? "left" : "not left")")
+
+    // 4. ⌘B shows and hides the sidebar, ⌘D splits
+    @MainActor func sidebarShown() -> Bool? {
+        guard let split = splitItems(window.contentView!).first, let first = split.arrangedSubviews.first else { return nil }
+        return !split.isSubviewCollapsed(first) && first.frame.width > 1
+    }
+    let shown = sidebarShown()
+    await press("cmd+b", window: window)
+    await settle(0.8)
+    let hidden = sidebarShown()
+    await press("cmd+b", window: window)
+    await settle(0.8)
+    let again = sidebarShown()
+    check("⌘B hides the sidebar and shows it again", shown == true && hidden == false && again == true,
+          "\(String(describing: shown)) → \(String(describing: hidden)) → \(String(describing: again))")
+    let two = nav.panels.count
+    await press("cmd+d", window: window)
+    await settle(0.3)
+    check("⌘D splits", nav.panels.count == two + 1, "panels \(two) → \(nav.panels.count)")
+
+    // 5. a terminal with the focus keeps ⌃W and ⌃C; ⌘D still splits
+    var stopped = 0
+    let watch = NotificationCenter.default.addObserver(forName: .threadCommand, object: nil, queue: .main) { _ in stopped += 1 }
+    window.makeFirstResponder(terminal)
+    await settle(0.2)
+    check("a terminal has the keys", window.firstResponder === terminal)
+    bytes.sent = []
+    let three = nav.panels.count
+    await press("ctrl+w", window: window)
+    await settle(0.2)
+    check("⌃W reaches the terminal", bytes.sent.contains([0x17]) && Keys.shared.pending == nil, "sent \(bytes.sent)")
+    await press("ctrl+c", window: window)
+    await settle(0.2)
+    check("⌃C reaches the terminal, and stops no agent", bytes.sent.contains([0x03]) && stopped == 0, "sent \(bytes.sent), stops \(stopped)")
+    await press("cmd+d", window: window)
+    await settle(0.3)
+    check("⌘D still splits from a terminal", nav.panels.count == three + 1 && !bytes.sent.contains { $0.contains(0x64) },
+          "panels \(three) → \(nav.panels.count)")
+    NotificationCenter.default.removeObserver(watch)
+
+    // 6. yours: Split Right on ⌘E, and ⌘D no longer
+    window.makeFirstResponder(nil)
+    model.adoptConfig(AppConfig(version: 99, values: ["app.keys.panels.split_right": .array([.string("cmd+e")])]))
+    await settle(0.3)
+    let four = nav.panels.count
+    await press("cmd+e", window: window)
+    await settle(0.3)
+    let withE = nav.panels.count
+    await press("cmd+d", window: window)
+    await settle(0.3)
+    check("a config change: ⌘E splits right, ⌘D doesn't", withE == four + 1 && nav.panels.count == withE
+          && Keys.shared.shortcut("panels.split_right") == KeyboardShortcut("e", modifiers: .command),
+          "⌘E: \(four) → \(withE), ⌘D: → \(nav.panels.count), menu key \(Keys.shared.menuKey("panels.split_right")?.symbol ?? "none")")
+
+    let failed = results.filter { !$0.1 }
+    print("\(results.count - failed.count) of \(results.count) passed")
+    window.orderOut(nil)
+    exit(failed.isEmpty ? 0 : 1)
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+app.run()

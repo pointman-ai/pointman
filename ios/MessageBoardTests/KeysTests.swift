@@ -292,7 +292,8 @@ final class KeysTests: XCTestCase {
 
         // the several-panels ones only with several
         XCTAssertEqual(try press(keys, "ctrl+w", at: t + 2), .hold)
-        XCTAssertEqual(try press(keys, "o", at: t + 2.1), .hold, "one panel: nothing zooms, and the o is spent")
+        XCTAssertEqual(try press(keys, "o", at: t + 2.1), .pass, "one panel: nothing zooms, and the o goes on, typed")
+        XCTAssertNil(keys.pending)
         XCTAssertEqual(try press(keys, "ctrl+w", at: t + 3), .hold)
         XCTAssertEqual(try press(keys, "o", several: true, at: t + 3.1), .act("panels.zoom"))
 
@@ -301,13 +302,18 @@ final class KeysTests: XCTestCase {
         XCTAssertFalse(keys.waiting(in: "window", now: t + 5.2))
         XCTAssertEqual(try press(keys, "h", at: t + 5.2), .pass)
 
-        // a press that's no key's next drops it, spent; Esc too
+        // a press that's no key's next drops it and goes on as itself; Esc only drops it
         XCTAssertEqual(try press(keys, "ctrl+w", at: t + 6), .hold)
         XCTAssertEqual(try press(keys, "escape", at: t + 6.1), .hold)
         XCTAssertNil(keys.pending)
+        XCTAssertEqual(try press(keys, "ctrl+w", at: t + 6.5), .hold)
+        XCTAssertEqual(try press(keys, "cmd+d", at: t + 6.6), .act("panels.split_right"), "dropped, then a key of its own")
+        XCTAssertEqual(try press(keys, "ctrl+w", at: t + 6.8), .hold)
+        XCTAssertEqual(try press(keys, "ctrl+w", at: t + 6.9), .hold, "⌃W again starts over")
+        XCTAssertEqual(try press(keys, "v", at: t + 7.0), .act("panels.split_right"))
 
         // one press keys act at once, a place's sequences wait in their place
-        XCTAssertEqual(try press(keys, "cmd+d", at: t + 7), .act("panels.split_right"))
+        XCTAssertEqual(try press(keys, "cmd+d", at: t + 7.5), .act("panels.split_right"))
         XCTAssertEqual(try press(keys, "g", "list", at: t + 8), .hold)
         XCTAssertEqual(try press(keys, "g", at: t + 8.1), .pass, "the window's own look doesn't drop the list's")
         XCTAssertEqual(try press(keys, "g", "list", at: t + 8.2), .act("list.first"))

@@ -12,6 +12,9 @@ enum Notifier {
     }
 
     static func requestPermission() async {
+        // only Pointman itself asks: an app built from its sources under another bundle id (an off-screen
+        // harness) would put the system's prompt on the screen of whoever's working
+        guard Bundle.main.bundleIdentifier == "ai.aurelio.messageboard.mac" else { return }
         _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
     }
 
