@@ -1784,3 +1784,141 @@ async fn a_path_over_iroh_attaches_and_carries_the_frames() {
     assert_eq!(std::fs::metadata(&key).unwrap().permissions().mode() & 0o777, 0o600);
     assert!(node.log_text().contains(&format!("iroh: up as {node_id}")), "{}", node.log_text());
 }
+
+/// A stranger's endpoint: no relay, on localhost.
+async fn stranger() -> iroh::Endpoint {
+    iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .relay_mode(iroh::RelayMode::Disabled)
+        .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled)
+        .clear_ip_transports()
+        .bind_addr("127.0.0.1:0")
+        .unwrap()
+        .bind()
+        .await
+        .unwrap()
+}
+
+async fn iroh_id(node: &Node) -> String {
+    for _ in 0..100 {
+        if let Some(rest) = node.log_text().split("iroh: up as ").nth(1) {
+            return rest.chars().take(64).collect();
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("no iroh: {}", node.log_text());
+}
+
+fn rss_kb(pid: u32) -> u64 {
+    let out = std::process::Command::new("ps").args(["-o", "rss=", "-p", &pid.to_string()]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().parse().unwrap_or(0)
+}
+
+/// shipwright's review (6653 [7003]): anyone with the node's ID reaches iroh before attaching, so a stranger
+/// can't make the node hold their bytes: no unidirectional streams, a few small bidirectional ones, and a
+/// connection with nothing attached closed after 5 s.
+#[tokio::test]
+async fn a_stranger_on_iroh_cant_grow_the_node() {
+    let dir = Scratch::new("trmem");
+    let port = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let core = Mock::start(Opts::default()).await;
+    let node = node(&dir, &core, r#"["shell"]"#, &["--iroh", &format!("127.0.0.1:{port}")]);
+    let id = iroh_id(&node).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let before = rss_kb(node.child.id());
+    let chunk = vec![b'x'; 1_200_000];
+    let mut conns = Vec::new();
+    for _ in 0..2 {
+        let ep = stranger().await;
+        let addr = iroh::EndpointAddr::new(id.parse().unwrap()).with_ip_addr(([127, 0, 0, 1], port).into());
+        let conn = ep.connect(addr, b"pointman/term/1").await.expect("connect");
+        // unidirectional streams aren't taken at all; bidirectional ones only a few, a small window each
+        let uni = tokio::time::timeout(Duration::from_millis(500), conn.open_uni()).await;
+        assert!(!matches!(uni, Ok(Ok(_))), "a unidirectional stream was given credit");
+        for _ in 0..100 {
+            let Ok(Ok((mut s, _r))) = tokio::time::timeout(Duration::from_millis(300), conn.open_bi()).await else {
+                break;
+            };
+            let _ = tokio::time::timeout(Duration::from_millis(300), s.write_all(&chunk)).await;
+            std::mem::forget(s);
+        }
+        conns.push((ep, conn));
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let after = rss_kb(node.child.id());
+    assert!(after < before + 30_000, "a stranger grew the node from {before} KB to {after} KB");
+    // nothing attached on them: closed by the node
+    for (_, conn) in &conns {
+        assert!(tokio::time::timeout(Duration::from_secs(8), conn.closed()).await.is_ok(), "still open");
+    }
+}
+
+/// shipwright's review (6653 [7003]): iroh's streams have a budget of their own, so a stranger holding every
+/// one of them never turns away the app's path on the home network.
+#[tokio::test]
+async fn a_stranger_on_iroh_cant_block_the_home_path() {
+    let dir = Scratch::new("trslot");
+    let port = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut core = Mock::start(Opts::default()).await;
+    let node = node(&dir, &core, r#"["shell"]"#, &["--iroh", &format!("127.0.0.1:{port}")]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let nid = iroh_id(&node).await;
+    let (id, app) = ("term_r1", App::new(&dir.path("secret.key"), 96, "shell"));
+    let ws_port = open_direct(&mut core, &ctl, 916, id, &app, &dir).await;
+
+    // as many connections and streams as the node takes, each sending only its empty line
+    let mut held = Vec::new();
+    for _ in 0..20 {
+        let ep = stranger().await;
+        let addr = iroh::EndpointAddr::new(nid.parse().unwrap()).with_ip_addr(([127, 0, 0, 1], port).into());
+        let Ok(Ok(conn)) = tokio::time::timeout(Duration::from_secs(2), ep.connect(addr, b"pointman/term/1")).await
+        else {
+            break;
+        };
+        for _ in 0..8 {
+            let Ok(Ok((mut s, r))) = tokio::time::timeout(Duration::from_millis(300), conn.open_bi()).await else {
+                break;
+            };
+            let _ = s.write_all(b"\n").await;
+            held.push((s, r));
+        }
+        held.len();
+        std::mem::forget((ep, conn));
+    }
+    // the app on the home network, with the key, still attaches
+    let mut path = attach(ws_port, &app, id).await;
+    path.send(json!({"t": "term_ack", "id": id, "seq": 0})).await;
+    assert!(node.log_text().contains(&format!("terminal {id}: path 1 attached from 127.0.0.1")), "{}", node.log_text());
+}
+
+/// shipwright's review (6653 [7003]): the listener and iroh are switched each on its own; with the listener
+/// off, `opened.direct` still says where iroh is, and the app attaches there.
+#[tokio::test]
+async fn iroh_alone_is_said_and_attaches() {
+    let dir = Scratch::new("tirohonly");
+    let port = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut core = Mock::start(Opts::default()).await;
+    let _node = node(&dir, &core, r#"["shell"]"#, &["--direct-listen", "off", "--iroh", &format!("127.0.0.1:{port}")]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let (id, app) = ("term_q2", App::new(&dir.path("secret.key"), 97, "shell"));
+    ctl.send(Ctl::Send(open_shell(917, id, &app, &dir.0))).unwrap();
+    let opened = ctl_frame(&mut core, id, "opened", 10.0).await;
+    let direct = &opened["direct"];
+    assert!(direct.get("port").is_none() && direct.get("addrs").is_none(), "no listener: {direct}");
+    let node_id = direct["iroh"].as_str().expect("iroh is said").to_string();
+    let mut path = IrohPath::open(&node_id, port).await;
+    let hello = path.next(5.0).await.expect("hello");
+    let theirs = B64.decode(hello["challenge"].as_str().unwrap()).unwrap();
+    let p = proof(&attach_key(&app.key), "app", &theirs, id);
+    path.line(&json!({"t": "term_attach", "id": id, "challenge": B64.encode([1u8; 16]), "proof": B64.encode(p)})).await;
+    assert_eq!(path.next(5.0).await.expect("term_attached")["t"], "term_attached");
+
+    // and with iroh off and the listener on, only the listener is said
+    let dir = Scratch::new("tlistenonly");
+    let mut core = Mock::start(Opts::default()).await;
+    let _node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let app = App::new(&dir.path("secret.key"), 98, "shell");
+    ctl.send(Ctl::Send(open_shell(918, "term_q3", &app, &dir.0))).unwrap();
+    let opened = ctl_frame(&mut core, "term_q3", "opened", 10.0).await;
+    assert!(opened["direct"]["port"].is_u64() && opened["direct"].get("iroh").is_none(), "{opened}");
+}

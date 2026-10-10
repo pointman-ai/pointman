@@ -11,15 +11,21 @@
 //!   line first (QUIC shows a stream to its accepting side only once something's written on it); then the
 //!   same messages as on the listener, one a line, and the same attach. An iroh connection finds a dead peer
 //!   itself, so its paths aren't dropped for a silence.
-//! - **Counted with the listener's:** every stream is one of the 64 connections, and each terminal's 8 paths.
+//! - **A stranger holds nothing:** anyone with the node's ID can reach it before attaching (through the relay
+//!   or a forwarded port), so no unidirectional streams and no datagrams, at most [`STREAMS_EACH`]
+//!   bidirectional streams a connection with small receive windows, at most [`CONNECTIONS`] connections, and
+//!   a connection with no attached stream after [`direct::ATTACH_WITHIN`] is closed. iroh's streams have
+//!   their own budget ([`STREAMS`]), so they never crowd out the listener's (the home network's path); an
+//!   attached one is still one of its terminal's 8 paths. No port is opened on the router (no portmapper).
+//! - **The node stopping** closes the endpoint, so apps see the drop at once.
 
 use std::net::SocketAddr;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use iroh::endpoint::presets;
+use iroh::endpoint::{presets, PortmapperConfig, QuicTransportConfig, VarInt};
 use iroh::{Endpoint, RelayMode, SecretKey};
 use tracing::{debug, info, warn};
 
@@ -27,6 +33,15 @@ use crate::config;
 use crate::direct::{self, Conn, Wire};
 
 pub const ALPN: &[u8] = b"pointman/term/1";
+/// iroh connections at once.
+pub const CONNECTIONS: usize = 16;
+/// Bidirectional streams a connection may have open.
+pub const STREAMS_EACH: u32 = 8;
+/// iroh streams at once, attached or not: iroh's own budget, apart from the listener's.
+pub const STREAMS: usize = 32;
+/// What a stream, and a connection, may have in flight to the node.
+const STREAM_WINDOW: u32 = 256 * 1024;
+const CONNECTION_WINDOW: u32 = 2 << 20;
 
 /// How the node's iroh endpoint reaches out.
 #[derive(Debug, Clone, PartialEq)]
@@ -34,7 +49,7 @@ pub enum Mode {
     Off,
     /// n0's relays and address lookup (agent.toml's `[terminals] iroh`, on by default).
     N0,
-    /// No relay, no lookup, no port mapping: only this address (tests: `pointman run --iroh-local`).
+    /// No relay, no lookup: only this address (tests: `pointman run --iroh 127.0.0.1:0`).
     Local(SocketAddr),
 }
 
@@ -45,11 +60,19 @@ pub fn key_file() -> PathBuf {
 
 /// This node's iroh key: the file's 32 bytes, else new ones written there first (owner-only, in an
 /// owner-only folder), so its ID is the same from one start to the next.
+/// One that others can read is made owner-only again, and said so. A new one is written whole to a file of
+/// its own, then renamed, so a crash never leaves half a key.
 pub fn key(path: &Path) -> Result<SecretKey, String> {
     let shown = path.display();
     match std::fs::read(path) {
         Ok(bytes) => {
             let raw: [u8; 32] = bytes.as_slice().try_into().map_err(|_| format!("{shown} isn't an iroh key"))?;
+            let mode = std::fs::metadata(path).map(|m| m.permissions().mode() & 0o777).unwrap_or(0o600);
+            if mode & 0o077 != 0 {
+                warn!("iroh: {shown} was readable by others ({mode:o}); owner-only now");
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+                    .map_err(|e| format!("{shown}: {e}"))?;
+            }
             return Ok(SecretKey::from_bytes(&raw));
         }
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("{shown}: {e}")),
@@ -59,19 +82,34 @@ pub fn key(path: &Path) -> Result<SecretKey, String> {
     if let Some(dir) = path.parent() {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(|e| format!("{shown}: {e}"))?;
     }
+    let tmp = path.with_extension("key.new");
+    let _ = std::fs::remove_file(&tmp);
     use std::io::Write as _;
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(path)
+        .open(&tmp)
         .and_then(|mut f| {
             f.write_all(&key.to_bytes())?;
             f.sync_all()
         })
+        .and_then(|_| std::fs::rename(&tmp, path))
         .map_err(|e| format!("{shown}: {e}"))?;
     info!("iroh: a new key in {shown}");
     Ok(key)
+}
+
+/// QUIC as a terminal's paths need it: no unidirectional streams, no datagrams, a few bidirectional ones,
+/// small windows (over iroh's own defaults for keep-alives and paths).
+fn transport() -> QuicTransportConfig {
+    QuicTransportConfig::builder()
+        .max_concurrent_uni_streams(VarInt::from_u32(0))
+        .max_concurrent_bidi_streams(VarInt::from_u32(STREAMS_EACH))
+        .stream_receive_window(VarInt::from_u32(STREAM_WINDOW))
+        .receive_window(VarInt::from_u32(CONNECTION_WINDOW))
+        .datagram_receive_buffer_size(None)
+        .build()
 }
 
 /// The endpoint while it's up: each stream it's given goes to `on` as a path.
@@ -98,46 +136,82 @@ impl Iroh {
             Mode::N0 => Endpoint::builder(presets::N0),
             Mode::Local(addr) => Endpoint::builder(presets::Minimal)
                 .relay_mode(RelayMode::Disabled)
-                .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled)
                 .clear_ip_transports()
                 .bind_addr(*addr)
                 .map_err(|e| format!("iroh on {addr}: {e}"))?,
         };
-        let endpoint =
-            builder.secret_key(key).alpns(vec![ALPN.to_vec()]).bind().await.map_err(|e| format!("iroh: {e}"))?;
+        // never a port opened on the router (UPnP, PCP, NAT-PMP)
+        let endpoint = builder
+            .portmapper_config(PortmapperConfig::Disabled)
+            .transport_config(transport())
+            .secret_key(key)
+            .alpns(vec![ALPN.to_vec()])
+            .bind()
+            .await
+            .map_err(|e| format!("iroh: {e}"))?;
         if *mode == Mode::N0 {
             // the first terminal's `opened` says its relay, once it has one
             let _ = tokio::time::timeout(std::time::Duration::from_secs(3), endpoint.online()).await;
         }
         info!("iroh: up as {} on {:?}", endpoint.id(), endpoint.bound_sockets());
         let ep = endpoint.clone();
+        let connections = Arc::new(AtomicUsize::new(0));
         let accepting = tokio::spawn(async move {
             while let Some(incoming) = ep.accept().await {
+                let Some(slot) = Conn::take_up_to(&connections, CONNECTIONS) else {
+                    incoming.refuse();
+                    debug!("iroh: a connection turned away, {CONNECTIONS} open");
+                    continue;
+                };
                 let (live, on) = (live.clone(), on.clone());
                 tokio::spawn(async move {
+                    let _slot = slot;
                     let conn = match incoming.await {
                         Ok(c) => c,
                         Err(e) => return debug!("iroh: a connection that didn't come: {e}"),
                     };
                     let peer = format!("iroh {}", conn.remote_id().fmt_short());
                     if conn.alpn() != ALPN {
-                        return conn.close(iroh::endpoint::VarInt::from_u32(0), b"");
+                        return conn.close(VarInt::from_u32(0), b"");
                     }
-                    // one stream a terminal, each a path; past 64 in all, one is turned away
+                    // a connection none of whose streams has attached by then goes, and its streams with it
+                    let attached = Arc::new(AtomicBool::new(false));
+                    {
+                        let (conn, attached, peer) = (conn.clone(), attached.clone(), peer.clone());
+                        tokio::spawn(async move {
+                            tokio::time::sleep(direct::ATTACH_WITHIN).await;
+                            if !attached.load(Ordering::SeqCst) {
+                                debug!("{peer}: nothing attached; closed");
+                                conn.close(VarInt::from_u32(0), b"");
+                            }
+                        });
+                    }
+                    // one stream a terminal, each a path; past iroh's budget, one is turned away
                     loop {
                         let (send, recv) = match conn.accept_bi().await {
                             Ok(s) => s,
                             Err(e) => return debug!("{peer}: gone ({e})"),
                         };
-                        match Conn::take(&live) {
-                            Some(c) => on(direct::lines_wire(recv, send), peer.clone(), c),
-                            None => debug!("{peer}: a stream turned away, {} connections open", direct::IN_ALL),
+                        match Conn::take_up_to(&live, STREAMS) {
+                            Some(c) => {
+                                let mut wire = direct::lines_wire(recv, send);
+                                let attached = attached.clone();
+                                wire.on_attach = Some(Box::new(move || attached.store(true, Ordering::SeqCst)));
+                                on(wire, peer.clone(), c)
+                            }
+                            None => debug!("{peer}: a stream turned away, {STREAMS} open"),
                         }
                     }
                 });
             }
         });
         Ok(Iroh { endpoint, accepting })
+    }
+
+    /// Closes it: its connections end at once, so apps see their paths go.
+    pub async fn close(&self) {
+        self.accepting.abort();
+        self.endpoint.close().await;
     }
 
     /// Its ID, as `opened.direct.iroh` says it: 64 lowercase hex characters.
@@ -190,9 +264,13 @@ mod tests {
         let file = dir.join("pointman/iroh.key");
         let made = key(&file).unwrap();
         assert_eq!(key(&file).unwrap().public(), made.public(), "the same ID from one start to the next");
-        use std::os::unix::fs::PermissionsExt;
         assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::metadata(file.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+        // one others can read is made owner-only again, the same key
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(key(&file).unwrap().public(), made.public());
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(!file.with_extension("key.new").exists(), "no half-written key left beside it");
         std::fs::write(&file, b"short").unwrap();
         assert!(key(&file).unwrap_err().contains("isn't an iroh key"));
         let id = made.public().to_string();

@@ -699,7 +699,7 @@ hidden = true
 key = "--direct-listen"
 type = "string"
 default_doc = "every interface, on agent.toml's `[terminals] direct_port`"
-doc = "Tests: terminals' direct listener only on this address, e.g. `127.0.0.1:0`."
+doc = "Tests: terminals' direct listener only on this address, e.g. `127.0.0.1:0`, or `off` for none."
 source = "node/src/main.rs"
 hidden = true
 

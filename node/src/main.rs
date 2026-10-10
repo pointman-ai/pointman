@@ -11,11 +11,11 @@ mod cli;
 mod config;
 mod connectors;
 mod direct;
-mod irohpaths;
 mod docs_publish;
 mod extensions;
 mod files;
 mod health;
+mod irohpaths;
 mod jobs;
 mod logs;
 mod lookups;
@@ -461,10 +461,10 @@ struct RunArgs {
     /// Seconds without a frame before a terminal is closed
     #[arg(long, default_value_t = terminals::IDLE.as_secs(), hide = true)]
     terminal_idle_secs: u64,
-    /// Terminals' direct listener only on this address, e.g. 127.0.0.1:0 [default: every interface, on
+    /// Terminals' direct listener only on this address, e.g. 127.0.0.1:0, or off for none [default: every interface, on
     /// agent.toml's `[terminals] direct_port`]
     #[arg(long, hide = true)]
-    direct_listen: Option<std::net::SocketAddr>,
+    direct_listen: Option<String>,
     /// Terminals' iroh endpoint: off, n0 (n0's relays), or only on an address with no relay (tests)
     /// [default: n0, unless agent.toml's `[terminals] iroh` is false]
     #[arg(long, hide = true)]
@@ -745,8 +745,12 @@ async fn run(a: RunArgs) -> Result<()> {
         }
     }
     let extensions_dir = config::extensions_dir(a.config.as_deref());
-    // --direct-listen (tests) replaces agent.toml's port
-    let direct_port = if a.direct_listen.is_some() { 0 } else { config::direct_port(a.config.as_deref()) };
+    // --direct-listen (tests) replaces agent.toml's port: an address, or off
+    let (direct_listen, direct_port) = match a.direct_listen.as_deref() {
+        Some("off") => (None, 0),
+        Some(addr) => (Some(anyhow::Context::with_context(addr.parse(), || format!("--direct-listen {addr}"))?), 0),
+        None => (None, config::direct_port(a.config.as_deref())),
+    };
     let iroh_mode = match a.iroh.as_deref() {
         Some("off") => irohpaths::Mode::Off,
         Some("n0") => irohpaths::Mode::N0,
@@ -957,7 +961,7 @@ async fn run(a: RunArgs) -> Result<()> {
             max_life: terminals::MAX_LIFE,
             nonces: nonces.clone(),
             direct_port,
-            direct_listen: a.direct_listen,
+            direct_listen,
             iroh: iroh_mode,
             iroh_key: irohpaths::key_file(),
         },
@@ -966,6 +970,7 @@ async fn run(a: RunArgs) -> Result<()> {
         vault.clone(),
     );
     terminals.start();
+    let terminals_iroh = terminals.clone();
     // the person's app settings, kept in step with ~/.config/pointman/app.toml (MB-366)
     appconfig::follow(
         stream.clone(),
@@ -1022,6 +1027,7 @@ async fn run(a: RunArgs) -> Result<()> {
 
     stopped(stop).await;
     info!("stopping");
+    let _ = tokio::time::timeout(Duration::from_secs(2), terminals_iroh.close_iroh()).await;
     if let Some(x) = &extensions {
         x.stop();
     }

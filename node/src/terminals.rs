@@ -688,6 +688,8 @@ pub struct Terminals {
     live: Arc<AtomicUsize>,
     /// The iroh endpoint, from the first terminal on (none when it's off or couldn't start).
     iroh: tokio::sync::OnceCell<Option<irohpaths::Iroh>>,
+    /// Its streams now: a budget of their own, apart from the listener's.
+    iroh_live: Arc<AtomicUsize>,
 }
 
 /// An id being opened; let go when the open's done, whichever way.
@@ -715,6 +717,7 @@ impl Terminals {
             direct: Mutex::default(),
             live: Arc::default(),
             iroh: tokio::sync::OnceCell::new(),
+            iroh_live: Arc::default(),
         })
     }
 
@@ -1036,6 +1039,9 @@ impl Terminals {
             return;
         };
         info!("terminal {}: path {n} attached from {peer}", term.id);
+        if let Some(attached) = wire.on_attach.take() {
+            attached();
+        }
         let mut closed = term.closed.subscribe();
         let heard = Mutex::new(Instant::now());
         let pings = wire.pings;
@@ -1473,17 +1479,29 @@ impl Terminals {
     /// port and the machine's addresses, and its iroh ID and relay.
     async fn opened(self: &Arc<Self>, cols: u16, rows: u16) -> Value {
         let mut v = json!({"cols": cols, "rows": rows});
+        // each on its own: the listener off (or its port taken) leaves iroh, and the other way round
+        let mut d = Map::new();
         if let Some(port) = self.listening().await {
-            let mut d = json!({"port": port, "addrs": direct::addresses()});
-            if let Some(i) = self.iroh().await {
-                d["iroh"] = json!(i.id());
-                if let Some(relay) = i.relay() {
-                    d["relay"] = json!(relay);
-                }
+            d.insert("port".into(), json!(port));
+            d.insert("addrs".into(), json!(direct::addresses()));
+        }
+        if let Some(i) = self.iroh().await {
+            d.insert("iroh".into(), json!(i.id()));
+            if let Some(relay) = i.relay() {
+                d.insert("relay".into(), json!(relay));
             }
-            v["direct"] = d;
+        }
+        if !d.is_empty() {
+            v["direct"] = Value::Object(d);
         }
         v
+    }
+
+    /// The node is stopping: its iroh endpoint closes, so apps see their paths over it go at once.
+    pub async fn close_iroh(&self) {
+        if let Some(Some(i)) = self.iroh.get() {
+            i.close().await;
+        }
     }
 
     /// The iroh endpoint, started with the node when it takes terminals (else with the first one) and up from
@@ -1499,7 +1517,7 @@ impl Terminals {
                             tokio::spawn(me.run_path(wire, peer, deadline, conn));
                         }
                     });
-                irohpaths::try_start(&self.opts.iroh, &self.opts.iroh_key, self.live.clone(), on).await
+                irohpaths::try_start(&self.opts.iroh, &self.opts.iroh_key, self.iroh_live.clone(), on).await
             })
             .await
             .as_ref()

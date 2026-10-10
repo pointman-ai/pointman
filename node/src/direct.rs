@@ -207,7 +207,12 @@ pub struct Conn(Arc<AtomicUsize>);
 impl Conn {
     /// One more, unless [`IN_ALL`] are open.
     pub fn take(live: &Arc<AtomicUsize>) -> Option<Conn> {
-        live.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < IN_ALL).then_some(n + 1))
+        Conn::take_up_to(live, IN_ALL)
+    }
+
+    /// One more, unless `most` are open.
+    pub fn take_up_to(live: &Arc<AtomicUsize>, most: usize) -> Option<Conn> {
+        live.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < most).then_some(n + 1))
             .ok()
             .map(|_| Conn(live.clone()))
     }
@@ -284,6 +289,8 @@ pub struct Wire {
     /// Whether the far side pings (an app does on a WebSocket, every 5 s): only then is a silence it's gone.
     /// An iroh connection finds that out itself.
     pub pings: bool,
+    /// Told once the path attaches (an iroh connection with no attached stream is closed after 5 s).
+    pub on_attach: Option<Box<dyn FnOnce() + Send>>,
     tasks: [tokio::task::JoinHandle<()>; 2],
 }
 
@@ -345,7 +352,7 @@ pub fn ws_wire(ws: Ws) -> Wire {
             }
         }
     });
-    Wire { rx, tx, pings: true, tasks: [reading, writing] }
+    Wire { rx, tx, pings: true, on_attach: None, tasks: [reading, writing] }
 }
 
 /// A byte stream's lines as a path's, each one message (an iroh stream's): a line over [`MAX_MESSAGE`], or
@@ -388,7 +395,7 @@ where
         }
         let _ = write.shutdown().await;
     });
-    Wire { rx, tx, pings: false, tasks: [reading, writing] }
+    Wire { rx, tx, pings: false, on_attach: None, tasks: [reading, writing] }
 }
 
 // ------------------------------------------------------------------------------- one attach
