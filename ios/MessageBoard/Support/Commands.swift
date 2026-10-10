@@ -9,6 +9,8 @@ struct CommandSuggestions: View {
     @Binding var text: String
     @State private var commands: [BoardCommand]?
     @State private var loadedAt = Date.distantPast
+    /// how tall the list of commands gets before it scrolls: four and a half rows
+    @ScaledMetric(relativeTo: .subheadline) private var listCap: CGFloat = 260
 
     private var typing: CommandInput.Typing? { CommandInput.typing(text, commands: commands ?? []) }
 
@@ -19,12 +21,22 @@ struct CommandSuggestions: View {
             case .name(let prefix):
                 let shown = (commands ?? []).filter { prefix.isEmpty || $0.name.hasPrefix(prefix) }
                 if !shown.isEmpty {
-                    VStack(spacing: 0) {
+                    let rows = VStack(spacing: 0) {
                         // by place, not name: two entries sharing a name drew as copies of one (patchbay, 2255 [4170])
                         ForEach(Array(shown.enumerated()), id: \.offset) { i, cmd in
                             commandRow(cmd)
                             if i < shown.count - 1 { Divider().padding(.leading, 10) }
                         }
+                    }
+                    Group {
+                        #if os(iOS)
+                        // above the keyboard every command was taller than the room: the list ran up under the
+                        // bars and pushed the reply box below the keyboard (iobugs, thread 7376). As tall as its
+                        // rows up to a few, then it scrolls, as @'s list does
+                        UpTo(most: min(listCap, 300)) { ScrollView { rows }.scrollBounceBehavior(.basedOnSize) }
+                        #else
+                        rows
+                        #endif
                     }
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .accessibilityIdentifier("command-suggestions")
@@ -384,5 +396,21 @@ enum CommandInput {
         let partialWords = max(1, partial.split(separator: " ", omittingEmptySubsequences: false).count)
         let kept = words.dropLast(partialWords)
         return "/" + (kept + [choice]).joined(separator: " ") + (last ? "" : " ")
+    }
+}
+
+/// Its content as tall as it would be, up to `most`: a scroll view in it is only as tall as what it holds
+/// until that's more than `most`, then scrolls.
+struct UpTo: Layout {
+    let most: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let ideal = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: proposal.width ?? ideal.width, height: min(ideal.height, most))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
