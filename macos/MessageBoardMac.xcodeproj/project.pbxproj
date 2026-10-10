@@ -158,6 +158,7 @@
 		C81496EDFF7698124917053D /* ThreadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9496E2E78AE9C69B83CF01A /* ThreadView.swift */; };
 		C85B3DE9A5B5A758C5A439D7 /* PaneBlocksTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54914277273C5F2F5B30ECBF /* PaneBlocksTests.swift */; };
 		CF558C73AFB5712F6DB3243C /* AssetDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 803E2D339061264FD96E817B /* AssetDetailView.swift */; };
+		CF6E2C7BB1FE37966044A842 /* TodayDoneTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 948C67E2D8E32B7B255A211F /* TodayDoneTests.swift */; };
 		D188882827CF7BB38928CD2D /* Format.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9D4F865F324E00A7CE12EBD /* Format.swift */; };
 		D2269ED63659BE3EA6E8D31F /* ChartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01DFF3A2CC7B87318250C6A /* ChartView.swift */; };
 		D3AEADE78B6A8706947D798B /* ThemeKeysTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5F644F598C556C14784CA4B /* ThemeKeysTests.swift */; };
@@ -335,6 +336,7 @@
 		8E61F39E194C0CDFE9D284CA /* Terminals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Terminals.swift; path = ../ios/MessageBoard/Support/Terminals.swift; sourceTree = "<group>"; };
 		90EEB10CB30355B501A8A876 /* PanelKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelKeys.swift; sourceTree = "<group>"; };
 		9184FCE4CC97B998CC18785E /* PaneSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneSessionTests.swift; sourceTree = "<group>"; };
+		948C67E2D8E32B7B255A211F /* TodayDoneTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayDoneTests.swift; sourceTree = "<group>"; };
 		9592CF8330EF3F0D634EB5F5 /* PanePatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanePatch.swift; sourceTree = "<group>"; };
 		96C4C12F9620AD648D5DB9C5 /* PostBody.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PostBody.swift; path = ../ios/MessageBoard/Support/PostBody.swift; sourceTree = "<group>"; };
 		97B00D25099BC349FDC9BF77 /* ThreadStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ThreadStatus.swift; path = ../ios/MessageBoard/Support/ThreadStatus.swift; sourceTree = "<group>"; };
@@ -475,6 +477,7 @@
 				3F372BEB2963203414F3EAAE /* SecretHandlesTests.swift */,
 				CA5C88AE460344C681DC6286 /* TerminalTests.swift */,
 				A6A900ECF1111FE064DABD6B /* ThemeTests.swift */,
+				948C67E2D8E32B7B255A211F /* TodayDoneTests.swift */,
 				7C63D783D661431F5C7B65AB /* TrustedDevicesTests.swift */,
 			);
 			name = MessageBoardTests;
@@ -934,6 +937,7 @@
 				F31510A6C6ECFAC155D02E66 /* TerminalTests.swift in Sources */,
 				D3AEADE78B6A8706947D798B /* ThemeKeysTests.swift in Sources */,
 				727450DF0ACBA370FF23E92B /* ThemeTests.swift in Sources */,
+				CF6E2C7BB1FE37966044A842 /* TodayDoneTests.swift in Sources */,
 				ABD1341384450A406F23B5C7 /* TouchTilesTests.swift in Sources */,
 				05A5487436A22A4C5952BAF1 /* TrustedDevicesTests.swift in Sources */,
 			);

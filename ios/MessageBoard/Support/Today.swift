@@ -202,7 +202,7 @@ struct TodayView: View {
                 case .working: showWorking = true
                 case .machines: go(.machines)
                 }
-            })
+            }, done: { item in Task { await done(item) } })
         }
         .background { TodayBackdrop() }             // a background image, if the theme has one (Backdrops.swift)
         .lookSky()
@@ -293,6 +293,20 @@ struct TodayView: View {
         loaded = true
     }
 
+    /// Done, as on the Needs you page (James, 649 [6608]): off the page at once, then core is told; if it
+    /// says no, the page loads again and it's back.
+    private func done(_ item: NeedsYouItem) async {
+        withAnimation { state.needs.removeAll { $0.id == item.id } }
+        model.needsYouCache?.removeAll { $0.id == item.id }     // before the count, which Today follows
+        model.needsYou = max(0, model.needsYou - 1)
+        do {
+            try await model.api?.needsYouDone(item.id)
+        } catch {
+            model.notice = "Couldn't mark it done: \(error.localizedDescription)"
+            await load()
+        }
+    }
+
     /// Every done task, to pick today's from (core has no "closed since" filter yet).
     private func closedTasks(_ api: API) async -> [BoardV1.Item]? {
         let v1 = BoardV1(api)
@@ -332,6 +346,8 @@ struct TodayContent: View {
     let loaded: Bool
     let open: (Route) -> Void
     var ring: (TodayRingKind) -> Void = { _ in }
+    /// Done on something waiting on you (nil in renders)
+    var done: ((NeedsYouItem) -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showAllDone = false
 
@@ -387,6 +403,14 @@ struct TodayContent: View {
                         .background(LookSurface(), in: RoundedRectangle(cornerRadius: Radius.card))
                 }
                 .buttonStyle(.plain)
+                // Done as on the Needs you page (James, 649 [6608]): right-click or a long press, and a swipe on iOS
+                .contextMenu {
+                    if let done { Button { done(item) } label: { Label("Done", systemImage: "checkmark") } }
+                }
+                .accessibilityAction(named: "Done") { done?(item) }
+                #if os(iOS)
+                .modifier(SwipeToDone(on: done != nil) { done?(item) })
+                #endif
             }
         }
     }
@@ -418,6 +442,59 @@ struct TodayContent: View {
                     .hoverTarget()
             }
         }
+    }
+}
+
+/// A card swiped left for Done, as the Needs you list's rows are (James, 649 [6608]): Today's cards sit in a
+/// scroll view, not a list, so it's drawn here. Sideways drags only, beside the page's scrolling; a green
+/// tick shows behind as it goes. Past `goes`, it slides off and is done; short of it, it springs back.
+struct SwipeToDone: ViewModifier {
+    var on = true
+    let done: () -> Void
+    @State private var dx: CGFloat = 0
+    @State private var sideways: Bool?
+    @State private var width: CGFloat = 1
+
+    /// Swiped far enough (`moved` and where it was headed, `flung`, both left as negative): two fifths of the
+    /// card, or a flick headed past four fifths.
+    static func goes(moved: CGFloat, flung: CGFloat, width: CGFloat) -> Bool {
+        -moved > width * 0.4 || (-flung > width * 0.8 && -moved > 24)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: dx)
+            .background(alignment: .trailing) {
+                if dx < 0 {
+                    RoundedRectangle(cornerRadius: Radius.card).fill(Tone.done)
+                        .overlay(alignment: .trailing) {
+                            Image(systemName: "checkmark").font(.title3.weight(.semibold)).foregroundStyle(.white)
+                                .padding(.trailing, Space.l)
+                        }
+                        .accessibilityHidden(true)
+                }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = max(1, $0) }
+            .simultaneousGesture(DragGesture(minimumDistance: 12)
+                .onChanged { v in
+                    guard on else { return }
+                    if sideways == nil { sideways = abs(v.translation.width) > abs(v.translation.height) * 1.5 }
+                    if sideways == true { dx = min(0, v.translation.width) }
+                }
+                .onEnded { v in
+                    defer { sideways = nil }
+                    guard on, sideways == true else { return }
+                    if Self.goes(moved: v.translation.width, flung: v.predictedEndTranslation.width, width: width) {
+                        withAnimation(.easeOut(duration: 0.18)) { dx = -width - 40 }
+                        Task {
+                            try? await Task.sleep(for: .milliseconds(180))
+                            done()
+                            dx = 0
+                        }
+                    } else {
+                        withAnimation(.snappy(duration: 0.25)) { dx = 0 }
+                    }
+                })
     }
 }
 
