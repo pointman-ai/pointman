@@ -6,7 +6,7 @@ from typing import Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, Field, model_validator
 
-from .. import board
+from .. import agent_registry, board, decisions, projects, vault
 
 T = TypeVar("T")
 
@@ -409,13 +409,13 @@ class EditPost(BaseModel):
 
 
 class Settle(BaseModel):
-    choice: int | None = Field(None, description="the option it came to, from 1")
+    choice: int | None = Field(None, ge=1, le=decisions.MAX_OPTIONS, description="the option it came to, from 1")
     text: str | None = Field(None, max_length=2000, description="or what was decided, in words")
 
 
 class Answer(BaseModel):
     """Choose an option (from 1), or answer in your own words."""
-    choice: int | None = Field(None, ge=1)
+    choice: int | None = Field(None, ge=1, le=decisions.MAX_OPTIONS)
     text: str | None = Field(None, max_length=2000)
 
 
@@ -599,9 +599,9 @@ class NewRendition(BaseModel):
     role: str | None = Field(None, pattern=r"^[a-z_]{1,20}$",
                              description="image | video | audio | document | file …; default from the type")
     mime: str | None = Field(None, max_length=200)
-    width: int | None = Field(None, ge=1)
-    height: int | None = Field(None, ge=1)
-    duration: float | None = Field(None, ge=0)
+    width: int | None = Field(None, ge=1, le=board.PX_MAX)
+    height: int | None = Field(None, ge=1, le=board.PX_MAX)
+    duration: float | None = Field(None, ge=0, le=board.SECONDS_MAX, description="seconds")
 
 
 class NewVersion(BaseModel):
@@ -806,9 +806,11 @@ class AvailableOut(BaseModel):
 
 
 class AgentLimits(BaseModel):
-    max_minutes: float | None = Field(None, ge=0, description="stop a run after this long (0: no limit)")
-    max_budget_usd: float | None = Field(None, ge=0, description="per run (0: no cap)")
-    max_runs_per_hour: float | None = Field(None, ge=0)
+    max_minutes: float | None = Field(None, ge=0, le=agent_registry.LIMIT_TOPS["max_minutes"],
+                                      description="stop a run after this long (0: no limit)")
+    max_budget_usd: float | None = Field(None, ge=0, le=agent_registry.LIMIT_TOPS["max_budget_usd"],
+                                         description="per run (0: no cap)")
+    max_runs_per_hour: float | None = Field(None, ge=0, le=agent_registry.LIMIT_TOPS["max_runs_per_hour"])
 
 
 class AgentOut(BaseModel):
@@ -895,7 +897,7 @@ class NoteOut(BaseModel):
 class NewNote(BaseModel):
     text: str = Field(min_length=1, max_length=10_000)
     version: str | None = Field(None, description="the version it's about (default: none in particular)")
-    timecode: float | None = Field(None, ge=0)
+    timecode: float | None = Field(None, ge=0, le=board.SECONDS_MAX, description="seconds in")
     x: float | None = Field(None, ge=0, le=1)
     y: float | None = Field(None, ge=0, le=1)
 
@@ -929,7 +931,7 @@ class NewSecret(BaseModel):
     has the value."""
     name: str = Field(min_length=1, max_length=64, examples=["GRAFANA_API_KEY"])
     access: list[str] = Field([], description="handles that may use it besides you")
-    expires_hours: float | None = Field(None, gt=0, le=24 * 365, description="only for something short-lived")
+    expires_hours: float | None = Field(None, gt=0, le=vault.HOURS_MAX, description="only for something short-lived")
     note: str = Field("", max_length=300)
     request: str | None = Field(None, description="the post of an agent's request_secret, which this answers")
     thread: str | None = Field(None, examples=["thr_649"],
@@ -1326,7 +1328,7 @@ class NewItem(BaseModel):
     sprint: str | None = None
     milestone: str | None = Field(None, description="its slug, in this item's project")
     priority: str | None = None
-    estimate: float | None = None
+    estimate: float | None = Field(None, description=f"0 to {projects.ESTIMATE_MAX} (points or hours)")
     start: str | None = Field(None, description="YYYY-MM-DD: when work is planned to begin")
     target: str | None = None
     deadline: str | None = None
@@ -1360,7 +1362,7 @@ class ItemChanges(BaseModel):
     sprint: str | None = None
     milestone: str | None = None
     priority: str | None = None
-    estimate: float | None = None
+    estimate: float | None = Field(None, description=f"0 to {projects.ESTIMATE_MAX} (points or hours)")
     start: str | None = Field(None, description="YYYY-MM-DD: when work is planned to begin")
     target: str | None = None
     deadline: str | None = None

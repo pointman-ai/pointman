@@ -106,7 +106,7 @@ too: "Sprint 41" is "Sprint 41" in GitHub's iteration field and in Linear's cycl
 | `appetite` | A time budget for projects and epics (`"3w"`). |
 | `hill` | For epics and scopes: `uphill`, `crest` or `downhill`. |
 | `priority` | `urgent`, `high`, `normal`, `low` or none. |
-| `estimate` | A number, carried for Linear and Jira. |
+| `estimate` | A number from 0 to 1000, carried for Linear and Jira: core refuses any other, however it comes in (`estimate_problem`; the apps draw it on the card), and leaves out one from Linear. |
 | `labels` | Free tags. |
 | `ref` | The item's global key (`MB-13`, or Linear's `ALA-1893` in Linear-led projects). The board adds it. |
 | `x.<tool>.*` | Tool fields we don't map, kept intact. |

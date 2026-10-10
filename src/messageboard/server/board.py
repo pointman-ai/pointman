@@ -972,6 +972,26 @@ def discussion_thread(conn, asset_id: int) -> tuple[int, int | None]:
     return channel_for_project(conn, slug), None
 
 
+# numbers the apps size, draw and loop with (iobugs, thread 7376: an image 5e18 px wide crashed them): a
+# picture or video is 1 to PX_MAX pixels each way, and a duration or a moment in one at most a week
+PX_MAX = 16384
+SECONDS_MAX = 7 * 24 * 3600
+
+
+def within(value, low: float, high: float) -> bool:
+    """A real number (not a bool, NaN or infinity) from low to high."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and low <= value <= high
+
+
+def media_problem(field: str, value) -> str | None:
+    """Why a file's width, height or duration (seconds) can't be this, else None (none is fine)."""
+    if value is None:
+        return None
+    if field == "duration":
+        return None if within(value, 0, SECONDS_MAX) else f"duration: seconds from 0 to {SECONDS_MAX} (a week)"
+    return None if within(value, 1, PX_MAX) and value == int(value) else f"{field}: whole pixels from 1 to {PX_MAX}"
+
+
 def add_note(conn, asset_id: int, author_id: int, author_handle: str, body: str, *, version_id: int | None = None,
              timecode: float | None = None, x: float | None = None, y: float | None = None) -> int:
     """A review note on a file. If it @mentions anyone, it's also posted on the board (with the
@@ -982,6 +1002,11 @@ def add_note(conn, asset_id: int, author_id: int, author_handle: str, body: str,
     body = (body or "").strip()
     if not body:
         raise BoardError("a note needs some text")
+    if timecode is not None and not within(timecode, 0, SECONDS_MAX):
+        raise BoardError(f"timecode: seconds from 0 to {SECONDS_MAX} (a week)")
+    for name, v in (("x", x), ("y", y)):
+        if v is not None and not within(v, 0, 1):
+            raise BoardError(f"{name}: a fraction of the picture, from 0 to 1")
     version_id = version_id or a["latest_version_id"]
     t = db.now()
     nid = conn.execute("""INSERT INTO notes (asset_id, version_id, body, timecode, x, y, author, created_at, updated_at)

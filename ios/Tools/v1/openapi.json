@@ -63,17 +63,20 @@
     "properties": {
      "max_budget_usd": {
       "description": "per run (0: no cap)",
+      "maximum": 10000.0,
       "minimum": 0.0,
       "title": "Max Budget Usd",
       "type": "number"
      },
      "max_minutes": {
       "description": "stop a run after this long (0: no limit)",
+      "maximum": 10080.0,
       "minimum": 0.0,
       "title": "Max Minutes",
       "type": "number"
      },
      "max_runs_per_hour": {
+      "maximum": 3600.0,
       "minimum": 0.0,
       "title": "Max Runs Per Hour",
       "type": "number"
@@ -200,6 +203,7 @@
     "description": "Choose an option (from 1), or answer in your own words.",
     "properties": {
      "choice": {
+      "maximum": 4.0,
       "minimum": 1.0,
       "title": "Choice",
       "type": "integer"
@@ -2606,6 +2610,7 @@
       "type": "array"
      },
      "estimate": {
+      "description": "0 to 1000 (points or hours)",
       "title": "Estimate",
       "type": "number"
      },
@@ -3994,6 +3999,7 @@
       "type": "array"
      },
      "estimate": {
+      "description": "0 to 1000 (points or hours)",
       "title": "Estimate",
       "type": "number"
      },
@@ -4245,6 +4251,8 @@
       "type": "string"
      },
      "timecode": {
+      "description": "seconds in",
+      "maximum": 604800.0,
       "minimum": 0.0,
       "title": "Timecode",
       "type": "number"
@@ -4422,11 +4430,14 @@
    "NewRendition": {
     "properties": {
      "duration": {
+      "description": "seconds",
+      "maximum": 604800.0,
       "minimum": 0.0,
       "title": "Duration",
       "type": "number"
      },
      "height": {
+      "maximum": 16384.0,
       "minimum": 1.0,
       "title": "Height",
       "type": "integer"
@@ -4455,6 +4466,7 @@
       "type": "string"
      },
      "width": {
+      "maximum": 16384.0,
       "minimum": 1.0,
       "title": "Width",
       "type": "integer"
@@ -6954,6 +6966,8 @@
     "properties": {
      "choice": {
       "description": "the option it came to, from 1",
+      "maximum": 4.0,
+      "minimum": 1.0,
       "title": "Choice",
       "type": "integer"
      },

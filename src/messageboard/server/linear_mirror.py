@@ -155,8 +155,12 @@ def remote(issue: dict) -> dict:
                     if lb["name"].lower() not in epic_labels and lb["name"].lower() not in KIND_LABELS.values())
     st = issue.get("state") or {}
     mapped = import_state(st.get("type") or "", st.get("name") or "")
+    estimate = issue.get("estimate")
+    if why := projects.estimate_problem(estimate):         # left out, so the board's copy has none (and sends none)
+        log.warning("linear: %s's estimate %.40r left out: %s", issue.get("identifier"), estimate, why)
+        estimate = None
     return {"title": issue.get("title") or "", "body": issue.get("description") or "",
-            "priority": PRIORITY_IN.get(issue.get("priority") or 0), "estimate": issue.get("estimate"),
+            "priority": PRIORITY_IN.get(issue.get("priority") or 0), "estimate": estimate,
             "target": issue.get("dueDate"), "labels": labels,
             "assignee": (issue.get("assignee") or {}).get("id"),
             "parent": (issue.get("parent") or {}).get("id"),

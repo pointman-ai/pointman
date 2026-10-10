@@ -22,11 +22,13 @@ from __future__ import annotations
 
 import re
 
-from . import db
+from . import board, db
 
 CLIENTS = ("claude", "codex", "gemini")
 MCP_MODES = ("board", "all")
-LIMITS = ("max_minutes", "max_budget_usd", "max_runs_per_hour")
+# each limit is 0 to its top (iobugs, thread 7376): a run of a week, a budget no run comes near, a run a second
+LIMIT_TOPS = {"max_minutes": 7 * 24 * 60, "max_budget_usd": 10_000, "max_runs_per_hour": 3600}
+LIMITS = tuple(LIMIT_TOPS)
 FIELDS = ("machine", "folder", "client", "model", "mcp", "resident", "limits", "behaviors", "mcp_servers",
           "permissions")
 MODEL = re.compile(r"^[A-Za-z0-9._:\[\]/-]{1,100}$")
@@ -101,8 +103,8 @@ def check(changes: dict) -> dict:
                 if not isinstance(value, dict) or set(value) - set(LIMITS):
                     raise Invalid(f"limits: any of {', '.join(LIMITS)}")
                 for k, v in value.items():
-                    if v is not None and (not isinstance(v, (int, float)) or v < 0):
-                        raise Invalid(f"limits.{k}: a number, 0 or more")
+                    if v is not None and not board.within(v, 0, LIMIT_TOPS[k]):
+                        raise Invalid(f"limits.{k}: a number from 0 to {LIMIT_TOPS[k]}")
                 value = db.dumps({k: v for k, v in value.items() if v is not None}) or None
         elif key == "behaviors":
             if value is not None:
@@ -130,6 +132,12 @@ def check(changes: dict) -> dict:
             raise Invalid(f"{key}: not a setting")
         out[key] = value
     return out
+
+
+def limits(value: str | None) -> dict:
+    """A row's limits, those within bounds (one stored before limits had tops is left out)."""
+    return {k: v for k, v in (db.loads(value, {}) or {}).items()
+            if k in LIMIT_TOPS and board.within(v, 0, LIMIT_TOPS[k])}
 
 
 def behaviors(value: str | None) -> list[str]:

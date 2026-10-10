@@ -25,6 +25,7 @@ from . import board, db
 
 ITEM_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 TICKET_SECONDS = 300
+HOURS_MAX = 24 * 365          # an expiry is at most a year away (none: it lasts until revoked)
 
 
 def fingerprint(public: str) -> str:
@@ -39,6 +40,8 @@ def fingerprint(public: str) -> str:
 def create(conn, *, shared_by: int, machine: str, recipients: list[int], channel_id: int | None,
            thread_id: int | None, title: str | None, text: str, hours: float | None,
            item: str | None = None, version: int | None = None) -> int:
+    if hours and not board.within(hours, 0, HOURS_MAX):
+        raise board.BoardError(f"expires_hours: from 0 to {HOURS_MAX} (a year), or none to last until revoked")
     t = db.now()
     return conn.execute("""INSERT INTO secrets (shared_by, machine, recipients, channel_id, thread_id, title,
                                                 text, created_at, expires_at, item, version)

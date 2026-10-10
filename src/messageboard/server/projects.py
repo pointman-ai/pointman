@@ -60,6 +60,17 @@ def sprint_dates_problem(start: str, finish: str, today: dt.date | None = None) 
     return None
 
 
+ESTIMATE_MAX = 1000     # an item's estimate is 0 to this (points or hours: no tracker comes near it)
+
+
+def estimate_problem(value) -> str | None:
+    """Why an item can't have this estimate, else None (none is fine): a real number from 0 to ESTIMATE_MAX.
+    The apps draw it on the item's card, and 1e19 crashed them (iobugs, thread 7376)."""
+    if value is None or board.within(value, 0, ESTIMATE_MAX):
+        return None
+    return f"estimate: a number from 0 to {ESTIMATE_MAX}"
+
+
 class Conflict(ProjectError):
     def __init__(self, message: str, revision: int):
         super().__init__(message)
@@ -207,6 +218,8 @@ def _check(conn, workspace_id: int, level: str, fields: dict) -> dict:
         raise ProjectError(f"hill: one of {', '.join(HILLS)}")
     if "slug" in out and (out["slug"] is None or not SLUG.match(out["slug"])):
         raise ProjectError("slug: lowercase letters, digits, dashes and underscores (core-model)")
+    if "estimate" in out and (why := estimate_problem(out["estimate"])):
+        raise ProjectError(why)
     for d in ("start", "target", "deadline"):
         if out.get(d) is not None and not DATE.match(str(out[d])):
             raise ProjectError(f"{d}: a date, YYYY-MM-DD")

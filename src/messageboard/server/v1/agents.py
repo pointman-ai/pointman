@@ -397,7 +397,7 @@ def agent_out(r: sqlite3.Row) -> AgentOut:
     return AgentOut(id=encode("member", r["id"]), handle=r["handle"], name=r["name"], description=r["description"],
                     machine=r["machine"], folder=r["folder"], client=r["client"] or "claude", model=r["model"],
                     mcp=r["mcp"] or "board", resident=bool(r["resident"]),
-                    limits=AgentLimits(**(core_db.loads(r["limits"], {}) or {})),
+                    limits=AgentLimits(**agent_registry.limits(r["limits"])),
                     behaviors=agent_registry.behaviors(r["behaviors"]),
                     mcp_servers=agent_registry.behaviors(r["mcp_servers"]),
                     permissions=agent_registry.behaviors(r["permissions"]), source=r["source"],

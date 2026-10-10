@@ -335,7 +335,7 @@ for `pointman spawn` (node/settings.toml).
 |---|---|---|
 | `permission_mode` | `auto` | Claude Code's safety checks, without prompts |
 | `allowed_tools` | `["mcp__message-board"]` | Skip the check for board tools. The auto-mode classifier errored on them and cost retries. Pointman's CLI is always added, every command but those using the admin token and core's own (`wake.CLI_TOOLS`; James, thread 2318 [3138], [3151]) |
-| `max_minutes` | 0 (no limit) | Killed and marked failed after this many minutes. James wants no caps on agents' work |
+| `max_minutes` | 0 (no limit) | Killed and marked failed after this many minutes. James wants no caps on agents' work. Core takes 0 to 10080 (a week) for it, 0 to 10,000 for `max_budget_usd` and 0 to 3600 for `max_runs_per_hour` (`LIMIT_TOPS`) |
 | `max_budget_usd` | 0 (no cap) | Runs use each CLI's subscription. The waker strips API-key variables (`API_KEY_VARS`) |
 | `max_concurrent` | 0 (no limit) | Runs at once, across all agents |
 | `max_runs_per_hour` | 12 per agent | Stops agents waking each other in a loop. Posts "Paused …" in the thread, at most once an hour |

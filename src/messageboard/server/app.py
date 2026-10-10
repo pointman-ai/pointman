@@ -33,7 +33,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTe
                                StreamingResponse)
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.routing import Mount
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from .. import __version__
 from ..env import env
@@ -107,6 +107,16 @@ class FileIn(BaseModel):
     width: int | None = None
     height: int | None = None
     duration: float | None = None
+
+    @field_validator("width", "height", "duration", mode="before")
+    @classmethod
+    def measured(cls, value, info):
+        """Measured from the file (ffprobe, the image), so one out of bounds is left out and logged: the file
+        still publishes, and the apps never size a frame from 5e18 (iobugs, thread 7376)."""
+        if why := board.media_problem(info.field_name, value):
+            log.warning("publish: %s %.40r left out: %s", info.field_name, value, why)
+            return None
+        return value
 
 
 class PublishIn(BaseModel):
@@ -1305,6 +1315,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             w, h = im.size
             if im.getexif().get(0x0112, 1) in (5, 6, 7, 8):       # rotated a quarter turn: as shown, it's the other way
                 w, h = h, w
+        if why := board.media_problem("width", w) or board.media_problem("height", h):
+            log.warning("%s is %d×%d px, so its size is left out: %s", sha[:12], w, h, why)
+            return
         conn.execute("UPDATE files SET width = ?, height = ? WHERE sha256 = ? AND width IS NULL", (w, h, sha))
 
     def own_deploy() -> None:
