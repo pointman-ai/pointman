@@ -87,7 +87,7 @@ struct MainTabs: View {
             if model.columns {
                 SplitView().safeAreaInset(edge: .top, spacing: 0) { TerminalBannerInset() }
             } else {
-                tabs.terminalAccessory(model)
+                PaneStackView { tabs.terminalAccessory(model) }     // the Board, then the panes as cards
             }
         }
         .onChange(of: wantsColumns, initial: true) { _, on in model.useColumns(on) }
@@ -108,14 +108,9 @@ struct MainTabs: View {
             tiles.surfaced = nil
         }
         .overlay(alignment: .bottom) {
-            if !tiles.stackShown {
-                ArrangedToast(sync: tiles.sync(model))
-                    .padding(.bottom, model.columns ? 0 : 56)            // over the tab bar
-                    .animation(.smooth, value: tiles.sync(model).arranged?.by)
-            }
-        }
-        .fullScreenCover(isPresented: Binding(get: { tiles.stackShown && !model.columns }, set: { tiles.stackShown = $0 })) {
-            PaneStackView()
+            ArrangedToast(sync: tiles.sync(model))
+                .padding(.bottom, model.columns || tiles.stackShown ? 0 : 56)     // over the tab bar
+                .animation(.smooth, value: tiles.sync(model).arranged?.by)
         }
         .task {
             // keep the board, the Mac's status and the badges fresh while the app is open: core's

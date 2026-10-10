@@ -254,7 +254,10 @@ GET/PUT /v1/workspaces/{ws}/layout
 - `version` guards against two devices saving over each other: a 409 carries the newer layout.
 - Limits: 8 windows, 20 tabs each, 64 panes in all, 8 splits deep, 64 KiB.
 - On the iPhone and iPad, the windows' tabs show as one tab strip, and a tab as a stack: one pane at a
-  time, the rest a swipe away.
+  time, the rest a swipe away. On the iPhone (and an iPad window too narrow for tiles) the stack is
+  cards over the app's tabs: a swipe in from the right edge brings the next pane, from the left edge
+  the one before, and the tabs from the first; only the screen's edges, so swipes inside a pane stay
+  its own, and the left edge is iOS's back swipe while a pane has a screen pushed (thread 7235).
 
 ## Agents drive panes
 

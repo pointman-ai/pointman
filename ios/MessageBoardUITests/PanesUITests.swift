@@ -53,6 +53,24 @@ final class PanesUITests: XCTestCase {
         add(a)
     }
 
+    /// A swipe in from the screen's left or right edge, `share` of the width across: at a finger's pace,
+    /// `slow` enough to see the card follow it, or a quick flick. (iOS's own back swipe doesn't take the
+    /// slow one: it's let go standing still.)
+    private func edgeSwipe(_ app: XCUIApplication, fromRight: Bool, _ share: CGFloat, slow: Bool = false, flick: Bool = false) {
+        let frame = app.windows.firstMatch.frame
+        let start = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: fromRight ? frame.width - 2 : 2, dy: frame.height * 0.55))
+        let end = start.withOffset(CGVector(dx: (fromRight ? -1 : 1) * frame.width * share, dy: 0))
+        let velocity: XCUIGestureVelocity = flick ? .fast : slow ? XCUIGestureVelocity(400) : .default
+        start.press(forDuration: flick ? 0.05 : 0.1, thenDragTo: end, withVelocity: velocity, thenHoldForDuration: flick ? 0 : 0.15)
+    }
+
+    /// The pane whose card is in front (its chip in the strip is lit), or nil for the Board.
+    private func front(_ app: XCUIApplication, of count: Int) -> Int? {
+        guard app.descendants(matching: .any)["pane-stack"].exists else { return nil }
+        return (1...count).first { app.buttons["pane-chip-\($0)"].isSelected }
+    }
+
     private static let thread1 = #"{"pane": {"kind": "thread", "thread": "thr_1"}}"#
     private static let thread5 = #"{"pane": {"kind": "thread", "thread": "thr_5"}}"#
     private static let terminal = #"{"pane": {"kind": "terminal", "opened_by": "cairn", "terminal": {"kind": "session", "handle": "cairn", "machine": "mac-m4"}}}"#
@@ -110,7 +128,7 @@ final class PanesUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["pane-stack"].waitForExistence(timeout: 5))
         sleep(2)
         shot(app, "iphone-2-stack")
-        app.swipeLeft()
+        edgeSwipe(app, fromRight: true, 0.6)
         sleep(1)
         shot(app, "iphone-3-swiped")
         app.buttons["pane-stack-close"].tap()
@@ -156,5 +174,117 @@ final class PanesUITests: XCTestCase {
         XCTAssertTrue(app.buttons["pane-chip-2"].waitForExistence(timeout: 5), "beside the thread pane")
         sleep(2)
         shot(app, "new-pane-3-stack")
+    }
+
+    /// The Board and the panes as cards (James, thread 7235 [7239]): a right-edge swipe from the tabs pulls
+    /// the focused pane in, then the next; one that's let go early springs back; the last pane stretches;
+    /// left-edge swipes go back to the first pane and the tabs; a flick goes on; a chip jumps. Paced for a
+    /// screen recording. The board needs threads thr_1 and thr_2.
+    @MainActor
+    func testIPhoneCards() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's") }
+        try setLayout(#"{"split": "h", "children": [\#(Self.thread1), {"pane": {"kind": "thread", "thread": "thr_2"}}, {"pane": {"kind": "inbox"}}]}"#)
+        let app = try launch()
+        let board = app.tabBars.buttons["Board"]
+        XCTAssertTrue(board.waitForExistence(timeout: 15))
+        board.tap()
+        XCTAssertTrue(app.buttons["panes-button"].waitForExistence(timeout: 15), "core's layout is in")
+        sleep(2)
+        shot(app, "cards-0-board")
+
+        edgeSwipe(app, fromRight: true, 0.15, slow: true)     // let go early: it springs back
+        sleep(1)
+        XCTAssertNil(front(app, of: 3), "springs back to the tabs")
+        edgeSwipe(app, fromRight: true, 0.6, slow: true)
+        XCTAssertTrue(app.descendants(matching: .any)["pane-stack"].waitForExistence(timeout: 3))
+        sleep(1)
+        XCTAssertEqual(front(app, of: 3), 1, "the focused pane over the tabs")
+        shot(app, "cards-1-first-pane")
+
+        edgeSwipe(app, fromRight: true, 0.6, slow: true)
+        sleep(1)
+        XCTAssertEqual(front(app, of: 3), 2, "next")
+        shot(app, "cards-2-next")
+        edgeSwipe(app, fromRight: true, 0.6, slow: true)
+        sleep(1)
+        XCTAssertEqual(front(app, of: 3), 3)
+        edgeSwipe(app, fromRight: true, 0.5, slow: true)      // past the last: it stretches and stays
+        sleep(1)
+        XCTAssertEqual(front(app, of: 3), 3, "the last pane stretches")
+        shot(app, "cards-3-last")
+
+        edgeSwipe(app, fromRight: false, 0.6, slow: true)
+        sleep(1)
+        XCTAssertEqual(front(app, of: 3), 2, "previous")
+        edgeSwipe(app, fromRight: false, 0.6, slow: true)
+        sleep(1)
+        XCTAssertEqual(front(app, of: 3), 1)
+        edgeSwipe(app, fromRight: false, 0.6, slow: true)
+        sleep(1)
+        XCTAssertNil(front(app, of: 3), "back to the tabs from the first pane")
+        XCTAssertTrue(board.isHittable)
+        shot(app, "cards-4-board-again")
+
+        edgeSwipe(app, fromRight: true, 0.12, flick: true)    // a flick goes on
+        sleep(1)
+        XCTAssertEqual(front(app, of: 3), 1, "a flick brings the pane in")
+        app.buttons["pane-chip-3"].tap()                       // a chip jumps straight there
+        sleep(1)
+        XCTAssertEqual(front(app, of: 3), 3, "the chip's pane")
+        shot(app, "cards-5-chip")
+        app.buttons["pane-stack-close"].tap()
+        sleep(1)
+        XCTAssertNil(front(app, of: 3), "the chevron goes back to the tabs")
+    }
+
+    /// What the cards leave alone: a swipe across the middle of a pane is the pane's (no paging), and while
+    /// a pane has a screen pushed its left edge is iOS's back swipe; with nothing pushed it's the cards' again.
+    @MainActor
+    func testIPhoneCardsLeaveSwipesAndBackToPanes() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's") }
+        try setLayout(#"{"split": "h", "children": [\#(Self.thread1), {"pane": {"kind": "thread", "thread": "thr_2"}}]}"#)
+        let app = try launch()
+        XCTAssertTrue(app.buttons["panes-button"].waitForExistence(timeout: 15))
+        sleep(1)
+
+        app.tabBars.buttons["Board"].firstMatch.tap()          // the tabs' own back swipe works under the cards
+        let general = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "general")).firstMatch
+        XCTAssertTrue(general.waitForExistence(timeout: 5))
+        general.tap()
+        sleep(2)
+        XCTAssertFalse(app.staticTexts["Channels"].exists, "the channel is pushed")
+        edgeSwipe(app, fromRight: false, 0.6)
+        sleep(2)
+        XCTAssertTrue(app.staticTexts["Channels"].exists, "the left edge on the tabs went back")
+        XCTAssertNil(front(app, of: 2))
+
+        edgeSwipe(app, fromRight: true, 0.6)
+        XCTAssertTrue(app.descendants(matching: .any)["pane-stack"].waitForExistence(timeout: 3))
+        sleep(1)
+        XCTAssertEqual(front(app, of: 2), 1)
+
+        app.swipeLeft()                                        // across the middle: no paging
+        sleep(1)
+        XCTAssertEqual(front(app, of: 2), 1, "a swipe across the middle is the pane's")
+        app.swipeRight()
+        sleep(1)
+        XCTAssertEqual(front(app, of: 2), 1, "either way")
+
+        let post = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "A first post")).firstMatch
+        XCTAssertTrue(post.waitForExistence(timeout: 10), "the thread's post")
+        let author = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "James Briggs")).firstMatch
+        XCTAssertTrue(author.waitForExistence(timeout: 5))
+        author.tap()                                           // their profile, pushed in the pane
+        let about = app.staticTexts["About"]
+        XCTAssertTrue(about.waitForExistence(timeout: 5), "the profile is pushed")
+        shot(app, "cards-back-1-pushed")
+        edgeSwipe(app, fromRight: false, 0.6)
+        sleep(2)
+        XCTAssertEqual(front(app, of: 2), 1, "the left edge popped the profile, not the card")
+        XCTAssertFalse(about.exists, "back on the thread")
+        shot(app, "cards-back-2-popped")
+        edgeSwipe(app, fromRight: false, 0.6)
+        sleep(1)
+        XCTAssertNil(front(app, of: 2), "nothing pushed: the left edge goes back to the tabs")
     }
 }

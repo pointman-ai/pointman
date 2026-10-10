@@ -482,7 +482,10 @@ struct ThreadView: View {
     var title: String? = nil
     @State private var thread: ForumThread?
     @State private var posts: [Message] = []
-    @State private var onScreen = false
+    @State private var appeared = false
+    /// the Board's tabs are under a pane's card (PaneStackView): a thread there is off screen too
+    @Environment(\.underCards) private var underCards
+    private var onScreen: Bool { appeared && !underCards }
     @State private var text = ""
     @State private var pending: [PendingUpload] = []
     @State private var failure: LoadFailure?
@@ -666,8 +669,9 @@ struct ThreadView: View {
         }
         .modifier(LiveThreadState(thread: threadId, status: $status, present: $present))
         // back to it (from a post's sheet, a pushed screen): loaded again; its first time, .task loads it
-        .onAppear { if appearedBefore { Task { await load() } }; appearedBefore = true; onScreen = true }
-        .onDisappear { onScreen = false }
+        .onAppear { if appearedBefore { Task { await load() } }; appearedBefore = true; appeared = true }
+        .onDisappear { appeared = false }
+        .onChange(of: underCards) { _, under in if !under && appeared { Task { await load() } } }   // back from the panes
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(model.liveUpdates ? 60 : 4))
