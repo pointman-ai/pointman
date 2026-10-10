@@ -48,6 +48,7 @@ struct ProjectItemView: View {
             await load()
             while !Task.isCancelled {                 // moves on evidence (a PR, a deploy) show while it's open
                 try? await Task.sleep(for: .seconds(20))
+                await model.untilBack()
                 if !Task.isCancelled { await load() }
             }
         }

@@ -105,4 +105,22 @@ final class LiveEventsTests: XCTestCase {
         model.cameBack()
         XCTAssertFalse(model.away)
     }
+
+    /// A screen's refresh loop waits while the app is away and goes on once it's back (iolaunch, thread 7376:
+    /// Machines asked core every 5 s in the background).
+    func testScreenLoopsWaitWhileAway() async throws {
+        let model = AppModel()
+        await model.untilBack()                          // in front: at once
+        model.wentAway()
+        var ticks = 0
+        let loop = Task { @MainActor in
+            await model.untilBack()
+            ticks += 1
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(ticks, 0, "nothing while away")
+        model.cameBack()
+        await loop.value
+        XCTAssertEqual(ticks, 1, "on again once back")
+    }
 }

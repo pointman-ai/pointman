@@ -45,6 +45,7 @@ struct ExtensionPane: View {
         .task(id: request) {
             // until a node runs it, asked again each minute; the hub keeps an opened one going itself
             while !Task.isCancelled {
+                await model.untilBack()
                 await open()
                 if refused || (pane.map { !$0.unopened } ?? false) { return }
                 try? await Task.sleep(for: .seconds(60))

@@ -201,6 +201,7 @@ struct RunHistory: View {
         #endif
         .task {
             while !Task.isCancelled {
+                await model.untilBack()
                 await load()
                 try? await Task.sleep(for: .seconds(10))
             }

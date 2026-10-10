@@ -303,6 +303,7 @@ struct UpkeepSection: View {
         }
         .task {
             while !Task.isCancelled {
+                await model.untilBack()
                 if let (api, ws) = await session() { await upkeep.load(api, ws: ws) }
                 try? await Task.sleep(for: .seconds(30))
             }

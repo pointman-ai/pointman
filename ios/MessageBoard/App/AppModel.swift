@@ -587,8 +587,10 @@ final class AppModel {
         for w in waiting { w.resume() }
     }
 
-    /// Returns once the app is in front (at once if it is).
-    private func untilBack() async {
+    /// Returns once the app is in front (at once if it is): the events wait on it, and so does each screen's
+    /// own refresh loop, so nothing asks core while the app is in the background (iolaunch, thread 7376:
+    /// the Machines tab asked for the machines every 5 s there, 68 requests in 90 s).
+    func untilBack() async {
         guard away else { return }
         await withCheckedContinuation { backAgain.append($0) }
     }

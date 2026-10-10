@@ -66,6 +66,7 @@ struct MachinesView: View {
         .onDisappear { onScreen = false; model.sawMachines() }
         .task {
             while !Task.isCancelled {
+                await model.untilBack()
                 if onScreen { await model.refreshStatus(); await model.refreshNewAgents() }
                 try? await Task.sleep(for: .seconds(5))
             }
@@ -141,6 +142,7 @@ struct MacView: View {
         .refreshable { await refresh() }
         .task {
             while !Task.isCancelled {
+                await model.untilBack()
                 await refresh()
                 try? await Task.sleep(for: .seconds(3))
             }
@@ -362,6 +364,7 @@ struct RequestsView: View {
             .navigationTitle("Requests")
             .task {
                 while !Task.isCancelled {
+                    await model.untilBack()
                     if let api = model.api, let r = try? await api.requests() { requests = r }
                     try? await Task.sleep(for: .seconds(3))
                 }

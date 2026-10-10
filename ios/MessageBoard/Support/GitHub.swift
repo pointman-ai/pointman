@@ -255,6 +255,7 @@ struct LivePillText: View {
                 let urls = attributed.runs[\.link].compactMap { url, _ in url }
                 guard urls.contains(where: { GitHub.linkKey($0.absoluteString) != nil }) else { return }
                 while !Task.isCancelled {
+                    await model.untilBack()
                     await model.gitHubLinks.refresh(urls, model: model)
                     try? await Task.sleep(for: .seconds(60))
                 }
