@@ -102,7 +102,10 @@ POST /v1/workspaces/{ws}/terminals
 ```
 
 - **`kind`:** `session` (an agent's herdr pane: `handle`, its one session) or `shell` (a PTY with the
-  person's login shell in `folder`, home by default).
+  person's login shell in `folder`, home by default). A shell gets a small environment of its own, never
+  the node's: `HOME`, `USER`, `PATH`, `LANG`, `TERM=xterm-256color`, and `COLORTERM=truecolor` with
+  `TERM_PROGRAM=Pointman`, as Ghostty says it, so Neovim and the like use 24-bit colour, which the apps
+  draw.
 - **`sealed_key`:** a fresh random 32-byte key, sealed to the machine's approved vault key in the
   vault's v1 format with secret id `0`. That's exactly how `/secrets add` seals a value, so the
   associated data is `"0"`, and the node opens it with `pointman_vault::unseal(sealed, key, 0)`. The key to

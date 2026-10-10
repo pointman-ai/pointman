@@ -202,6 +202,9 @@ async fn a_shell_types_resizes_and_closes_without_logging_a_byte() {
     ctl.send(Ctl::Send(app.frame("term_s1", ""))).unwrap();
     ctl.send(Ctl::Send(app.frame("term_s1", "echo YES_$((2+2))\n"))).unwrap();
     screen.until(&mut core, &app, "term_s1", "YES_4", 5.0).await.unwrap();
+    // 24-bit colour, said as Ghostty says it, so Neovim turns on termguicolors (James, thread 4841 [6896])
+    ctl.send(Ctl::Send(app.frame("term_s1", "echo COLOURS_$((1+1)) $TERM $COLORTERM $TERM_PROGRAM\n"))).unwrap();
+    screen.until(&mut core, &app, "term_s1", "COLOURS_2 xterm-256color truecolor Pointman", 5.0).await.unwrap();
 
     // resize: the shell sees the new size
     ctl.send(Ctl::Send(json!({"t": "term_ctl", "id": "term_s1", "op": "resize", "cols": 50, "rows": 20}))).unwrap();

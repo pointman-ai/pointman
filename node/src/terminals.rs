@@ -454,6 +454,10 @@ fn spawn_shell(shell: &Path, folder: &Path, slave: OwnedFd) -> std::io::Result<t
         .env("SHELL", shell)
         .env("PATH", wakes::session_path())
         .env("TERM", "xterm-256color")
+        // 24-bit colour, which the apps' terminals draw: without it Neovim can't tell, and a colorscheme
+        // with only hex colours shows none (James, thread 4841 [6896])
+        .env("COLORTERM", "truecolor")
+        .env("TERM_PROGRAM", "Pointman")
         .env("LANG", std::env::var("LANG").ok().filter(|l| !l.is_empty()).unwrap_or_else(|| "en_US.UTF-8".into()))
         .stdin(std::process::Stdio::from(slave.try_clone()?))
         .stdout(std::process::Stdio::from(slave.try_clone()?))
