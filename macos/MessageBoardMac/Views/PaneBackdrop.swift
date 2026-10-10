@@ -4,67 +4,7 @@ import SwiftUI
 // Inbox, Needs you, Machines and Telemetry had the system's flat background in every theme, while
 // the iPhone has the theme's sky. James picked the scene ([2493], [2499]): with the theme's Background
 // on, the sky with its horizon softly along the bottom; with it off, the sky alone. Flat is kept for
-// the renders that compared them (testRenderPanes).
-
-enum PaneStyle: String, CaseIterable {
-    case flat, sky, scene
-}
-
-/// What sits behind a pane's list: the scene while the theme's Background is on, else its sky.
-struct PaneBackdrop: View {
-    /// a given look (the renders); nil follows the theme's Background switch
-    var style: PaneStyle? = nil
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.look) private var look
-
-    var body: some View {
-        if let style {
-            drawn(style)
-        } else {
-            let theme = look.resolved(scheme)
-            FollowsBackground(theme: theme) { on in drawn(on && theme.scene != nil ? .scene : .sky) }.id(theme.id)
-        }
-    }
-
-    @ViewBuilder private func drawn(_ style: PaneStyle) -> some View {
-        switch style {
-        case .flat:
-            Color.clear
-        case .sky:
-            SkyBackground()
-        case .scene:
-            // the sky, with the scene's horizon (its ridges, sun or lights) along the bottom of the
-            // pane, softly blurred and fading up into the sky, so the rows above stay on the plain sky
-            GeometryReader { geo in
-                ZStack(alignment: .bottom) {
-                    SkyBackground()
-                    BackdropScene(theme: look.resolved(scheme))
-                        .frame(width: geo.size.width, height: max(geo.size.height * 0.55, 260))
-                        .blur(radius: 6)
-                        .opacity(0.6)                      // under rows of text: there, not loud
-                        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.7), location: 0.45),
-                                                     .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom))
-                }
-                .frame(width: geo.size.width, height: geo.size.height)
-                .clipped()
-            }
-            .accessibilityHidden(true)
-        }
-    }
-}
-
-/// The theme's Background switch (Settings › Theme), read for one theme.
-private struct FollowsBackground<Content: View>: View {
-    @AppStorage private var on: Bool
-    let content: (Bool) -> Content
-
-    init(theme: Theme, @ViewBuilder content: @escaping (Bool) -> Content) {
-        _on = AppStorage(wrappedValue: Backdrop.defaultOn, Backdrop.key(theme.id))
-        self.content = content
-    }
-
-    var body: some View { content(on) }
-}
+// the renders that compared them (testRenderPanes). PaneBackdrop itself is shared (Backdrops.swift).
 
 extension View {
     /// A pane's list on the theme: its own background hidden, the theme's sky or scene behind it

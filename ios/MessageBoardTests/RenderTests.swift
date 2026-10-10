@@ -476,6 +476,88 @@ final class RenderTests: XCTestCase {
         .padding(16)
         try render("uploads", view)
     }
+
+    /// See-through panes in Miami (James, thread 5827 [6494]): the iPad's tiles, a thread and a shell, as
+    /// `app.panes.opacity` and `app.panes.terminal.opacity` change (followed live, as config.updated does), as
+    /// PNGs in PANE_PROOF_DIR (TEST_RUNNER_PANE_PROOF_DIR). Skipped without it.
+    func testRenderSeeThroughPanes() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["PANE_PROOF_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("PANE_PROOF_DIR not set")
+        }
+        let defaults = UserDefaults.standard
+        defaults.set("miami", forKey: Look.key)
+        ActiveLook.shared.reload()
+        defer {
+            defaults.removeObject(forKey: Look.key)
+            ActiveLook.shared.reload()
+        }
+
+        let model = try model()
+        let posts = [
+            message(1, by: james, "can we also have an opacity config for each pane? In particular I want that for the terminal pane background.", ago: 900),
+            message(2, by: shipwright, "On it: `app.panes.opacity` for every pane, `app.panes.terminal.opacity` for the terminal's own, and its theme.", ago: 600),
+            message(3, by: boardsmith, "The sky shows through both now. Slide them in Settings › Panes.", ago: 60),
+        ]
+        let thread: [String: Any] = ["id": 649, "channel_id": 3, "title": "Feature Requests", "created_at": now - 86400,
+                                     "kind": "message", "last_post_at": now, "reply_count": 2, "unread": 0, "mentions": 0,
+                                     "preview": "", "attachments": [], "attachment_count": 0]
+        model.threadCache[649] = try API.decoder.decode(ThreadDetail.self, from: JSONSerialization.data(
+            withJSONObject: ["thread": thread, "posts": posts]))
+        let session = TerminalSession(.shell(on: "mac-m4", in: "~/Documents/message-board"))
+        model.terminal = session
+        model.terminals = [session]
+        let kept = try XCTUnwrap(UserDefaults(suiteName: "pane-proof"))
+        kept.removePersistentDomain(forName: "pane-proof")
+        let tiles = TouchTiles(defaults: kept, key: "tiles")
+        tiles.set(tiles.focused, content: .thread(649))
+        tiles.split(.h, content: PanelContent(kind: .terminal, session: session.id.uuidString,
+                                              pane: PanelLayoutBridge.terminalSpec(session.target)))
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        window.rootViewController = UIHostingController(rootView: NavigationStack { TilesView() }
+            .environment(model).environment(tiles).lookScheme())
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .seconds(1.5))
+        let e = "\u{1b}["
+        let text = "\(e)1;36mjames@mac-m4\(e)0m \(e)34m~/Documents/message-board\(e)0m \(e)35m(main)\(e)0m\r\n"
+            + "$ git log --oneline -4\r\n"
+            + "\(e)33m0710ef44\(e)0m Miami's city stands on the far shore\r\n"
+            + "\(e)33meeef2057\(e)0m A theme's Background is on until you turn it off\r\n"
+            + "\(e)33mc263fb5a\(e)0m Posts a refused wake gave back reach the agent\r\n"
+            + "\(e)33m0f0f022b\(e)0m Themes sync from ~/.config/pointman/themes\r\n"
+            + "$ ls\r\n\(e)1;34mcore\(e)0m  \(e)1;34mios\(e)0m  \(e)1;34mmacos\(e)0m  \(e)1;34mnode\(e)0m  \(e)1;34mthemes\(e)0m  README.md  \(e)32mdeploy.sh\(e)0m\r\n"
+            + "$ cargo test\r\n\(e)32m   Compiling\(e)0m pointman-node v0.9.1\r\n\(e)32m    Finished\(e)0m test in 41.2s\r\n"
+            + "test result: \(e)32mok\(e)0m. 214 passed; \(e)31m0 failed\(e)0m\r\n"
+            + "\(e)7m NORMAL \(e)0m paneglass/panes \(e)41;97m 2 \(e)0m\r\n$ "
+        session.output?(Data(text.utf8))
+        for (panes, terminal) in [(0.8, 0.6), (0.6, 0.6), (1.0, 1.0)] {
+            model.config = AppConfig(version: 1, values: [AppConfig.opacityKey: .number(panes),
+                                                          AppConfig.terminalOpacityKey: .number(terminal)])
+            try await Task.sleep(for: .seconds(1))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let url = dir.appendingPathComponent("miami-panes-\(Int(panes * 100))-terminal-\(Int(terminal * 100)).png")
+            try XCTUnwrap(image.pngData()).write(to: url)
+            print("render:", url.path)
+        }
+
+        // and Settings › Panes, where they're set
+        model.config = AppConfig(version: 1, values: [AppConfig.opacityKey: .number(0.8), AppConfig.terminalOpacityKey: .number(0.6),
+                                                      AppConfig.terminalThemeKey: .string("outrun")])
+        window.rootViewController = UIHostingController(rootView: NavigationStack { Form { PanesSection() }.lookSky() }
+            .environment(model).lookScheme())
+        try await Task.sleep(for: .seconds(1))
+        let settings = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let url = dir.appendingPathComponent("settings-panes.png")
+        try XCTUnwrap(settings.pngData()).write(to: url)
+        print("render:", url.path)
+    }
 }
 
 /// The real thread view on a long thread, in a window: at the newest post, the keyboard coming up

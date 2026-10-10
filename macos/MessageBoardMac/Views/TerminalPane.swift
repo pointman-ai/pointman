@@ -128,6 +128,7 @@ struct TerminalPane: View {
 /// with the text inset from it.
 struct MacTerminalCanvas: View {
     let session: TerminalSession
+    @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
     /// where its dark ends: a card's rounded corners, or a panel's (square under its bar)
     var shape = Self.card
@@ -138,6 +139,9 @@ struct MacTerminalCanvas: View {
     static let inset: CGFloat = Space.s
 
     var body: some View {
+        // your settings' colours and opacity, followed live (config.updated, the theme)
+        let look = TerminalLook.of(model.config, scheme)
+        let dark = Color(nsColor: MacTerminalScreen.background(look))
         GeometryReader { geo in
             if session.target.kind == .session, let pane = session.paneSize {
                 let scroller = MacTerminalScreen.scroller
@@ -146,17 +150,17 @@ struct MacTerminalCanvas: View {
                 ScrollView([.horizontal, .vertical]) {
                     // SwiftTerm takes its scroller's width off the frame before counting columns, and rounds its
                     // cells to the pixel: the scroller added, and half a cell more each way, so none goes short
-                    MacTerminalScreen(session: session, fontSize: size)
+                    MacTerminalScreen(session: session, fontSize: size, look: look)
                         .frame(width: (CGFloat(pane.cols) + 0.5) * cell.width + scroller, height: (CGFloat(pane.rows) + 0.5) * cell.height)
                         .padding(Self.inset)
-                        .background(Color(nsColor: MacTerminalScreen.background(scheme)), in: shape)
+                        .terminalBackground(dark, look, in: shape, inset: Self.inset)
                         .frame(minWidth: geo.size.width, minHeight: geo.size.height, alignment: .top)   // at the top, not mid-pane
                 }
                 .scrollBounceBehavior(.basedOnSize)
             } else {
-                MacTerminalScreen(session: session, fontSize: Self.font)
+                MacTerminalScreen(session: session, fontSize: Self.font, look: look)
                     .padding(Self.inset)
-                    .background(Color(nsColor: MacTerminalScreen.background(scheme)), in: shape)
+                    .terminalBackground(dark, look, in: shape, inset: Self.inset)
             }
         }
         .accessibilityIdentifier("terminal-screen")
@@ -192,8 +196,8 @@ enum MacTerminalViewCache {
 
 /// SwiftTerm's view, with the theme's colours it has.
 final class ThemedTerminalView: TerminalView {
-    /// ActiveLook's revision and the colour scheme it was painted for, and whether a theme's 16 colours are installed
-    var painted = -1
+    /// the look it was painted in, and whether a theme's 16 colours are installed
+    var painted: TerminalLook?
     var themePalette = false
 }
 
@@ -202,21 +206,21 @@ struct MacTerminalScreen: NSViewRepresentable {
     static let standardBackground = NSColor(red: 0.055, green: 0.063, blue: 0.082, alpha: 1)
     static let standardForeground = NSColor(white: 0.9, alpha: 1)
 
-    /// The theme's terminal background in a colour scheme (Automatic: its day or night theme's), or today's.
-    static func background(_ scheme: ColorScheme) -> NSColor {
-        ActiveLook.shared.terminal(scheme).map { NSColor($0.background.color) } ?? standardBackground
+    /// A terminal's background, solid: its colours' (the theme's, or the one your settings name), or today's.
+    static func background(_ look: TerminalLook) -> NSColor {
+        look.palette.map { NSColor($0.background.color) } ?? standardBackground
     }
 
-    /// The theme's terminal colours on SwiftTerm's view, as it's made and when the theme or the colour
-    /// scheme changes. Its 16 only once a theme has given some (Terminal.app's put back after), so a view
-    /// no theme coloured draws as it always has.
-    static func paint(_ tv: ThemedTerminalView, _ scheme: ColorScheme) {
-        let look = ActiveLook.shared
-        let key = look.revision * 2 + (scheme == .dark ? 1 : 0)
-        guard tv.painted != key else { return }
-        tv.painted = key
-        let t = look.terminal(scheme)
-        tv.nativeBackgroundColor = background(scheme)
+    /// The terminal's colours on SwiftTerm's view, as it's made and when they change (the theme, the colour
+    /// scheme, your settings). Its 16 only once a theme has given some (Terminal.app's put back after), so a
+    /// view no theme coloured draws as it always has. See-through, SwiftTerm fills each line at the
+    /// opacity (AppKit's fill replaces what's under it, so once) over a clear layer.
+    static func paint(_ tv: ThemedTerminalView, _ look: TerminalLook) {
+        guard tv.painted != look else { return }
+        tv.painted = look
+        let t = look.palette
+        tv.nativeBackgroundColor = background(look).withAlphaComponent(look.opacity)
+        tv.layer?.backgroundColor = NSColor.clear.cgColor     // SwiftTerm made it its first background's
         tv.nativeForegroundColor = t.map { NSColor($0.foreground.color) } ?? standardForeground
         tv.caretColor = t.map { NSColor($0.cursor.color) } ?? NSColor(Tone.working)
         tv.selectedTextBackgroundColor = t.map { NSColor($0.selection.color) } ?? .selectedTextBackgroundColor
@@ -231,6 +235,7 @@ struct MacTerminalScreen: NSViewRepresentable {
 
     let session: TerminalSession
     let fontSize: CGFloat
+    let look: TerminalLook
 
     /// the width SwiftTerm's view keeps for its scroller (MacTerminalView: a legacy-style one)
     static var scroller: CGFloat { NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) }
@@ -252,7 +257,7 @@ struct MacTerminalScreen: NSViewRepresentable {
     func makeNSView(context: Context) -> KeptViewHost {
         let (tv, _) = MacTerminalViewCache.view(for: session.id) {
             let tv = ThemedTerminalView(frame: .zero, font: .monospacedSystemFont(ofSize: fontSize, weight: .regular))
-            Self.paint(tv, context.environment.colorScheme)
+            Self.paint(tv, look)
             tv.optionAsMetaKey = true
             return tv
         }
@@ -269,7 +274,7 @@ struct MacTerminalScreen: NSViewRepresentable {
     func updateNSView(_ host: KeptViewHost, context: Context) {
         guard let tv = context.coordinator.view else { return }
         host.keep(tv, force: false)
-        if let themed = tv as? ThemedTerminalView { Self.paint(themed, context.environment.colorScheme) }
+        if let themed = tv as? ThemedTerminalView { Self.paint(themed, look) }
         if context.coordinator.fontSize != fontSize {
             context.coordinator.fontSize = fontSize
             tv.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)

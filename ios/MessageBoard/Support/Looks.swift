@@ -104,6 +104,9 @@ extension BoardV1 {
 extension EnvironmentValues {
     /// The theme picked in Settings (`.lookScheme()` sets it for a window), or the one a render draws.
     @Entry var look: Look = .automatic
+    /// In a pane that draws its own sky see-through (`app.panes.opacity` under 1), how much of it: the skies
+    /// of what's in the pane are left out, so the pane's is the one sky there (nil: anywhere else).
+    @Entry var paneSky: Double? = nil
 }
 
 /// A theme's sky and surfaces.
@@ -169,10 +172,19 @@ struct LookTrack: ShapeStyle {
 struct SkyBackground: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.look) private var look
+    @Environment(\.paneSky) private var paneSky
 
     var body: some View {
+        if paneSky != nil {
+            Color.clear.ignoresSafeArea()          // the pane's own see-through sky is behind it (PaneSky)
+        } else {
+            drawn
+        }
+    }
+
+    private var drawn: some View {
         let sky = Sky.of(scheme, look: look)
-        LinearGradient(stops: sky.stops, startPoint: .top, endPoint: .bottom)
+        return LinearGradient(stops: sky.stops, startPoint: .top, endPoint: .bottom)
             .overlay {
                 GeometryReader { size in
                     ForEach(Array(sky.glows.enumerated()), id: \.offset) { _, glow in
@@ -184,6 +196,17 @@ struct SkyBackground: View {
                 }
             }
             .ignoresSafeArea()
+    }
+}
+
+/// A pane's own sky, `opacity` of it (`app.panes.opacity`; James, thread 5827 [6494]): what's behind the
+/// pane shows through. Put the pane's content in `.environment(\.paneSky, opacity)`, so its own skies
+/// step aside for this one.
+struct PaneSky: View {
+    let opacity: Double
+
+    var body: some View {
+        SkyBackground().environment(\.paneSky, nil).opacity(opacity)
     }
 }
 
@@ -342,6 +365,63 @@ struct Hues {
 
     /// Its terminals' colours in a colour scheme (nil: today's dark terminal).
     func terminal(_ scheme: ColorScheme) -> TerminalPalette? { shown(scheme).terminal }
+
+    /// A terminal's colours as `app.panes.terminal.theme` says, in a colour scheme.
+    func terminal(_ scheme: ColorScheme, theme id: String) -> TerminalPalette? {
+        Self.terminal(id, in: ThemeRegistry.shared) { terminal(scheme) }
+    }
+
+    /// A terminal's colours for `app.panes.terminal.theme` (James, thread 5827 [6494]): "auto" is the theme
+    /// showing's (what `auto` gives), a theme's id that theme's own (nil: today's dark terminal, if it has
+    /// no [terminal]), and an id the app doesn't know is "auto".
+    static func terminal(_ id: String, in themes: ThemeRegistry, auto: () -> TerminalPalette?) -> TerminalPalette? {
+        guard id != AppConfig.automaticTerminal, let theme = themes.theme(id) else { return auto() }
+        return theme.terminal
+    }
+}
+
+/// How a terminal is drawn: its colours (nil: today's dark terminal) and how opaque its background is,
+/// the sky showing through the rest (`app.panes.terminal.*`).
+struct TerminalLook: Equatable {
+    var palette: TerminalPalette?
+    var opacity: Double = 1
+
+    /// As your settings say, in a colour scheme (no settings yet: the theme showing's, solid).
+    static func of(_ config: AppConfig?, _ scheme: ColorScheme) -> TerminalLook {
+        let settings = config ?? AppConfig()
+        return TerminalLook(palette: ActiveLook.shared.terminal(scheme, theme: settings.terminalTheme),
+                            opacity: settings.terminalOpacity)
+    }
+
+    /// whether the sky shows through it
+    var seeThrough: Bool { opacity < 1 }
+}
+
+/// A terminal's background around its text, where it's see-through: its card less the terminal's own
+/// frame (`inset` in), which SwiftTerm fills at the same opacity; filled under it as well, the two would
+/// add up to a darker one.
+struct TerminalMargin<S: Shape>: Shape {
+    let shape: S
+    let inset: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var path = shape.path(in: rect)
+        path.addRect(rect.insetBy(dx: inset, dy: inset))
+        return path
+    }
+}
+
+extension View {
+    /// A terminal's background in its card: solid as it's always been, or see-through around its text.
+    func terminalBackground<S: Shape>(_ color: Color, _ look: TerminalLook, in shape: S, inset: CGFloat) -> some View {
+        background {
+            if look.seeThrough {
+                TerminalMargin(shape: shape, inset: inset).fill(color.opacity(look.opacity), style: FillStyle(eoFill: true))
+            } else {
+                shape.fill(color)
+            }
+        }
+    }
 }
 
 extension Color {
