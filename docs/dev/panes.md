@@ -373,10 +373,14 @@ terminal app they already use, beside Pointman and linked to it.
      socket in a 0700 folder and runs `<absolute path>/pointman attach --socket <path>` in the chosen
      terminal app.
   2. It takes one connection only, checks the peer is the same user (`getpeereid`), deletes the
-     socket, and sends one line: `{"v":1,"terminal":"term_7","key":"<b64>","signed":true,"seq_up":0,
-     "cols":120,"rows":40}`.
+     socket, and sends one line: `{"v":1,"terminal":"term_7","key":"<b64>","epoch":0,"signed":true,
+     "seq_up":0,"cols":120,"rows":40}`. `key` is the terminal's own; `epoch` is the one it's in, so a
+     terminal its node has resumed before seals under that epoch's key ([terminals.md](terminals.md), Resume).
   3. Both sides then send NDJSON `term` and `term_ctl` frames exactly as on the stream, which the app
-     forwards unchanged; attach seals and opens them itself.
+     forwards unchanged; attach seals and opens them itself. The app keeps any direct path and its acks,
+     and passes attach only the node's frames, in order. On a relayed `away`, attach holds what's typed;
+     on `resumed {epoch}`, it switches to that epoch's key both ways, counts from 0 again, and for 10 s
+     drops a frame still sealed under the old epoch rather than closing.
   4. attach exits on `closed`; when its socket drops (or the app quits), the app sends `close`.
   Attaching straight to a session on the same Mac, without core, is a later step. loupe added details
   for the app's side in 5179 (attach speaks first with its pid and tty, which the app checks); the

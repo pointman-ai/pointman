@@ -6,11 +6,16 @@
 //! 1. attach connects and says hello: `{"v": 1, "pid", "tty"}` (and `"ticket"`, from
 //!    `$POINTMAN_ATTACH_TICKET`, when it's `--port` on 127.0.0.1 rather than a socket).
 //! 2. The app checks it's this user and this process, deletes the socket, and sends one line:
-//!    `{"v": 1, "terminal", "key", "signed", "seq_up", "cols", "rows"}` (and `kind`, `machine`, `handle`
-//!    when it has them).
+//!    `{"v": 1, "terminal", "key", "epoch", "signed", "seq_up", "cols", "rows"}` (and `kind`, `machine`,
+//!    `handle` when it has them).
 //! 3. From then on, `term` and `term_ctl` frames both ways, one a line, exactly as on the stream: the app
 //!    forwards them unchanged. Sealing is here (terminals.rs's: ChaCha20-Poly1305 under the key, the nonce
 //!    the direction and the seq), so core and the node don't change.
+//!
+//! Resume (docs/dev/terminals.md, "Resume"): while the node is away (`term_ctl away`) what's typed waits;
+//! on `term_ctl resumed {epoch}` both ways switch to that epoch's key and count from 0 again, and for 10 s a
+//! frame still sealed under the old one is dropped rather than closing the terminal. The app keeps the
+//! direct paths and their acks, so attach only ever sees the node's frames in order.
 //!
 //! What's typed goes to the node raw, but for `Ctrl-]`, which starts one of attach's own: `.` closes,
 //! `k` takes (or gives back) a session's keys, `Ctrl-]` again types one. Nothing goes up before the node
@@ -31,7 +36,7 @@ use clap::Args;
 use serde_json::{json, Map, Value};
 use zeroize::Zeroize;
 
-use crate::terminals::{Sealer, TO_APP, TO_NODE};
+use crate::terminals::{epoch_key, Sealer, TO_APP, TO_NODE};
 
 #[derive(Args)]
 #[command(
@@ -61,11 +66,16 @@ const CHUNK: usize = 16 * 1024;
 const MAX_QUEUED: usize = 64 * 1024;
 /// A line from the app longer than this isn't a frame (the stream's own limit is 1 MiB).
 const MAX_LINE: usize = 4 << 20;
+/// How long after a resume a frame sealed under the epoch before is dropped rather than closing.
+const OLD_EPOCH_GRACE: Duration = Duration::from_secs(10);
 
 /// The app's key line. (No Debug: it holds the key.)
 pub struct Handoff {
     pub terminal: String,
+    /// the terminal's own key (epoch 0's)
     pub key: [u8; 32],
+    /// the epoch the terminal is in when attach starts (0 until its node has resumed it)
+    pub epoch: u32,
     pub signed: bool,
     pub seq_up: u64,
     /// `shell` or `session` (a shell, when the app doesn't say)
@@ -94,6 +104,7 @@ pub fn handoff(line: &[u8]) -> Result<Handoff> {
     Ok(Handoff {
         terminal: terminal.to_string(),
         key,
+        epoch: v["epoch"].as_u64().and_then(|e| u32::try_from(e).ok()).unwrap_or(0),
         signed: v["signed"].as_bool().unwrap_or(false),
         seq_up: v["seq_up"].as_u64().unwrap_or(0),
         kind: text("kind").unwrap_or_else(|| "shell".into()),
@@ -105,6 +116,7 @@ pub fn handoff(line: &[u8]) -> Result<Handoff> {
 /// attach's side of the frames: sealed in order, one seq each, tagged when the terminal is signed.
 pub struct Up<W: Write> {
     out: W,
+    key: zeroize::Zeroizing<[u8; 32]>,
     sealer: Sealer,
     id: String,
     seq: u64,
@@ -113,7 +125,14 @@ pub struct Up<W: Write> {
 
 impl<W: Write> Up<W> {
     pub fn new(out: W, h: &Handoff) -> Self {
-        Up { out, sealer: Sealer::new(&h.key), id: h.terminal.clone(), seq: h.seq_up, signed: h.signed }
+        let sealer = Sealer::new(&zeroize::Zeroizing::new(epoch_key(&h.key, h.epoch)));
+        Up { out, key: zeroize::Zeroizing::new(h.key), sealer, id: h.terminal.clone(), seq: h.seq_up, signed: h.signed }
+    }
+
+    /// The node resumed the terminal: from now on, `epoch`'s key, counting from 0.
+    pub fn resume(&mut self, epoch: u32) {
+        self.sealer = Sealer::new(&zeroize::Zeroizing::new(epoch_key(&self.key, epoch)));
+        self.seq = 0;
     }
 
     fn line(&mut self, v: &Value) -> io::Result<()> {
@@ -187,6 +206,10 @@ pub enum Down {
         rows: Option<u64>,
     },
     Closed(String),
+    /// its node went: the terminal waits for it (`term_ctl away`)
+    Away,
+    /// its node came back and took the terminal up again, in this epoch
+    Resumed(u32),
     /// a frame out of turn, or one that doesn't open: someone else's, so the terminal closes
     Broken(String),
     Other,
@@ -194,17 +217,38 @@ pub enum Down {
 
 /// The node's frames, as the app passes them on: each opened in turn, from seq 0.
 pub struct Reader {
+    key: zeroize::Zeroizing<[u8; 32]>,
+    epoch: u32,
     sealer: Sealer,
+    /// the epoch before the last resume's sealer, until when its stragglers are dropped
+    old: Option<(Sealer, Instant)>,
     id: String,
     next: u64,
 }
 
 impl Reader {
     pub fn new(h: &Handoff) -> Self {
-        Reader { sealer: Sealer::new(&h.key), id: h.terminal.clone(), next: 0 }
+        let sealer = Sealer::new(&zeroize::Zeroizing::new(epoch_key(&h.key, h.epoch)));
+        Reader {
+            key: zeroize::Zeroizing::new(h.key),
+            epoch: h.epoch,
+            sealer,
+            old: None,
+            id: h.terminal.clone(),
+            next: 0,
+        }
     }
 
     pub fn take(&mut self, line: &[u8]) -> Down {
+        self.take_at(line, Instant::now())
+    }
+
+    /// A frame sealed under the epoch before the last resume, within [`OLD_EPOCH_GRACE`] of it.
+    fn straggler(&self, seq: u64, data: &str, now: Instant) -> bool {
+        self.old.as_ref().is_some_and(|(s, until)| now < *until && s.open(TO_APP, seq, data).is_some())
+    }
+
+    pub fn take_at(&mut self, line: &[u8], now: Instant) -> Down {
         let Ok(f) = serde_json::from_slice::<Value>(line) else { return Down::Other };
         if f["id"] != self.id.as_str() {
             return Down::Other;
@@ -219,17 +263,18 @@ impl Reader {
                 let (Some(seq), Some(data)) = (f["seq"].as_u64(), f["data"].as_str()) else {
                     return Down::Broken("a frame from the node without its seq".into());
                 };
-                if seq != self.next {
-                    return Down::Broken(format!(
-                        "the node's frame {seq} came when {} was due: some of what it sent went missing",
-                        self.next
-                    ));
-                }
-                match self.sealer.open(TO_APP, seq, data) {
+                let opened = (seq == self.next).then(|| self.sealer.open(TO_APP, seq, data)).flatten();
+                match opened {
                     Some(bytes) => {
                         self.next += 1;
                         Down::Output(bytes)
                     }
+                    // still in flight from before the resume: not this epoch's, and not a reason to close
+                    None if self.straggler(seq, data, now) => Down::Other,
+                    None if seq != self.next => Down::Broken(format!(
+                        "the node's frame {seq} came when {} was due: some of what it sent went missing",
+                        self.next
+                    )),
                     None => Down::Broken("a frame from the node didn't open with this terminal's key".into()),
                 }
             }
@@ -238,6 +283,18 @@ impl Reader {
                 Some("closed" | "close") => {
                     Down::Closed(field("reason").as_str().filter(|r| !r.is_empty()).unwrap_or("closed").to_string())
                 }
+                Some("away") => Down::Away,
+                Some("resumed") => match field("epoch").as_u64().and_then(|e| u32::try_from(e).ok()) {
+                    Some(epoch) if epoch > self.epoch => {
+                        let new = Sealer::new(&zeroize::Zeroizing::new(epoch_key(&self.key, epoch)));
+                        let old = std::mem::replace(&mut self.sealer, new);
+                        self.old = Some((old, now + OLD_EPOCH_GRACE));
+                        self.epoch = epoch;
+                        self.next = 0;
+                        Down::Resumed(epoch)
+                    }
+                    _ => Down::Other,
+                },
                 _ => Down::Other,
             },
             _ => Down::Other,
@@ -525,6 +582,8 @@ fn attach(conn: Box<dyn Duplex>) -> Result<i32> {
     });
 
     let mut opened = false;
+    // its node is away: what's typed waits until it's back (core drops what's sent meanwhile)
+    let mut away = false;
     let mut keys_on = !session;
     let mut queued: Vec<u8> = vec![];
     let mut hinted = false;
@@ -540,13 +599,13 @@ fn attach(conn: Box<dyn Duplex>) -> Result<i32> {
             ended(&mut up, "its window closed");
             break 0;
         }
-        if WINCH.swap(false, Ordering::Relaxed) && opened && !session {
+        if opened && !session && !away && WINCH.swap(false, Ordering::Relaxed) {
             if let Some((cols, rows)) = tty_size() {
                 let _ = up.control("resize", json!({"cols": cols, "rows": rows}));
                 last_up = Instant::now();
             }
         }
-        if opened && last_up.elapsed() >= BEAT {
+        if opened && !away && last_up.elapsed() >= BEAT {
             if up.beat().is_err() {
                 say("the Pointman app is gone, so this terminal closed");
                 break 1;
@@ -578,6 +637,23 @@ fn attach(conn: Box<dyn Duplex>) -> Result<i32> {
                 say(&format!("closed: {reason}"));
                 break 0;
             }
+            Event::Down(Down::Away) => {
+                if !away {
+                    away = true;
+                    say("its node went away (an update?): waiting up to a minute for it, the shell still there");
+                }
+            }
+            Event::Down(Down::Resumed(epoch)) => {
+                up.resume(epoch);
+                if away {
+                    away = false;
+                    say("back: the same shell carries on");
+                }
+                if opened && !queued.is_empty() && up.keys(&std::mem::take(&mut queued)).is_err() {
+                    break 1;
+                }
+                last_up = Instant::now();
+            }
             Event::Down(Down::Broken(why)) => {
                 say(&format!("{why}, so it was closed"));
                 ended(&mut up, "a frame out of turn");
@@ -603,7 +679,7 @@ fn attach(conn: Box<dyn Duplex>) -> Result<i32> {
                             }
                             drop(k);
                         }
-                        Typed::Keys(k) if !opened => {
+                        Typed::Keys(k) if !opened || away => {
                             if queued.len() + k.len() <= MAX_QUEUED {
                                 queued.extend_from_slice(&k);
                             }
@@ -746,6 +822,75 @@ mod tests {
             r.take(br#"{"t": "term_ctl", "id": "term_7", "op": "close", "close": {"reason": "idle"}}"#),
             Down::Closed("idle".into())
         );
+    }
+
+    /// Terminal resume (docs/dev/terminals.md, "Resume"): the epoch's key both ways, from seq 0, and the old
+    /// epoch's stragglers dropped for a while. Key and vector are ttydirect's (thread 6653 [6739]).
+    #[test]
+    fn a_resumed_terminal_goes_on_under_the_epochs_key() {
+        let key = [9u8; 32];
+        let hex = |k: [u8; 32]| k.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert_eq!(hex(epoch_key(&key, 1)), "09f407ba72fbe37969293c0c5b86af4a6fe4bd12dd75c2245343ddd95c213ec2");
+        let line = |epoch: Option<u32>| {
+            let mut v = json!({"v": 1, "terminal": "term_7", "key": B64.encode(key), "signed": false, "seq_up": 4});
+            if let Some(e) = epoch {
+                v["epoch"] = e.into();
+            }
+            serde_json::to_vec(&v).unwrap()
+        };
+        assert_eq!(handoff(&line(None)).unwrap().epoch, 0, "a terminal never resumed");
+        let h = handoff(&line(Some(0))).unwrap();
+        let frame = |epoch: u32, seq: u64, text: &str| {
+            let s = Sealer::new(&epoch_key(&key, epoch));
+            serde_json::to_vec(
+                &json!({"t": "term", "id": "term_7", "seq": seq, "data": s.seal(TO_APP, seq, text.as_bytes())}),
+            )
+            .unwrap()
+        };
+        let ctl = |op: &str, more: Value| {
+            let mut v = json!({"t": "term_ctl", "id": "term_7", "op": op});
+            v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            serde_json::to_vec(&v).unwrap()
+        };
+
+        let mut r = Reader::new(&h);
+        assert_eq!(r.take(&frame(0, 0, "$ ")), Down::Output(b"$ ".to_vec()));
+        assert_eq!(r.take(&frame(0, 1, "a")), Down::Output(b"a".to_vec()));
+        assert_eq!(r.take(&ctl("away", json!({}))), Down::Away);
+        let t = Instant::now();
+        assert_eq!(r.take_at(&ctl("resumed", json!({"epoch": 1})), t), Down::Resumed(1));
+        // what the keeper held, under epoch 1 from seq 0
+        assert_eq!(r.take_at(&frame(1, 0, "held"), t), Down::Output(b"held".to_vec()));
+        // one still in flight from epoch 0 is dropped, not a reason to close, even at the seq that's due
+        assert_eq!(r.take_at(&frame(0, 2, "old"), t), Down::Other);
+        assert_eq!(r.take_at(&frame(0, 1, "old"), t + Duration::from_secs(9)), Down::Other);
+        assert_eq!(r.take_at(&frame(1, 1, "new"), t), Down::Output(b"new".to_vec()));
+        // after the grace, or a frame no epoch here sealed, it's broken as before
+        assert!(matches!(r.take_at(&frame(0, 3, "late"), t + Duration::from_secs(11)), Down::Broken(_)));
+        // a resume that isn't newer changes nothing
+        assert_eq!(r.take_at(&ctl("resumed", json!({"epoch": 1})), t), Down::Other);
+
+        // attach's side: epoch 1's key, counting from 0 again
+        let mut buf = vec![];
+        let mut up = Up::new(&mut buf, &h);
+        up.keys(b"x").unwrap();
+        up.resume(1);
+        up.keys(b"y").unwrap();
+        let f = sent(&buf);
+        assert_eq!((f[0]["seq"].as_u64(), f[1]["seq"].as_u64()), (Some(4), Some(0)));
+        let open_up = |epoch: u32, f: &Value| {
+            Sealer::new(&epoch_key(&key, epoch)).open(TO_NODE, f["seq"].as_u64().unwrap(), f["data"].as_str().unwrap())
+        };
+        assert_eq!(open_up(0, &f[0]).as_deref(), Some(&b"x"[..]));
+        assert_eq!(open_up(1, &f[1]).as_deref(), Some(&b"y"[..]));
+        assert_eq!(open_up(0, &f[1]), None, "never the old key from seq 0 again");
+
+        // attaching to a terminal resumed before: its epoch from the first line, both ways
+        let h2 = handoff(&line(Some(2))).unwrap();
+        assert_eq!(Reader::new(&h2).take(&frame(2, 0, "hi")), Down::Output(b"hi".to_vec()));
+        let mut buf = vec![];
+        Up::new(&mut buf, &h2).keys(b"z").unwrap();
+        assert_eq!(open_up(2, &sent(&buf)[0]).as_deref(), Some(&b"z"[..]));
     }
 
     #[test]
