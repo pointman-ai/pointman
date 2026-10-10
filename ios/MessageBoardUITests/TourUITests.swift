@@ -1,0 +1,184 @@
+import XCTest
+
+/// Every main screen of the iPhone and iPad app, for checking by eye (iobugs, thread 7376): Today, the Board
+/// and a channel, a thread with images and its long one, the composer's @ and / suggestions, Inbox,
+/// Projects, Machines and Settings, upright and on its side. Screenshots are the test's attachments.
+/// `TEST_RUNNER_TOUR_TEXT` sets the text size (a UIContentSizeCategory name, e.g.
+/// UICTContentSizeCategoryAccessibilityXL); the scheme (light or dark) is the simulator's. The board
+/// needs #general's "general topic 1" (with images), #pm-ios's "Long thread: 150 posts" and a member @bob.
+final class TourUITests: XCTestCase {
+    private var env: [String: String] { ProcessInfo.processInfo.environment }
+    private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+
+    private func launch() throws -> XCUIApplication {
+        guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else {
+            throw XCTSkip("set TEST_RUNNER_DAILIES_SERVER and TEST_RUNNER_DAILIES_TOKEN")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token]
+        if let size = env["TOUR_TEXT"] { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
+        app.launch()
+        return app
+    }
+
+    private func shot(_ app: XCUIApplication, _ name: String) {
+        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+
+    private func tab(_ app: XCUIApplication, _ name: String) {
+        if phone {
+            let b = app.tabBars.buttons[name]
+            XCTAssertTrue(b.waitForExistence(timeout: 15), name)
+            b.tap()
+        } else {
+            let b = app.buttons[name].firstMatch.exists ? app.buttons[name].firstMatch : app.staticTexts[name].firstMatch
+            XCTAssertTrue(b.waitForExistence(timeout: 15), name)
+            b.tap()
+        }
+    }
+
+    private func open(_ app: XCUIApplication, _ text: String) {
+        let e = app.staticTexts[text].firstMatch
+        XCTAssertTrue(e.waitForExistence(timeout: 15), text)
+        e.tap()
+    }
+
+    private func back(_ app: XCUIApplication) {
+        let b = app.navigationBars.buttons.element(boundBy: 0)
+        if b.exists { b.tap() }
+    }
+
+    /// Saves your layout in the board (as PanesUITests does): its front tab's tree.
+    private func setLayout(_ root: String) throws {
+        guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else { throw XCTSkip("no board") }
+        func call(_ method: String, _ body: Data?) -> [String: Any] {
+            var req = URLRequest(url: URL(string: server + "/v1/workspaces/ws_1/layout")!)
+            req.httpMethod = method
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = body
+            var out: [String: Any] = [:]
+            let done = expectation(description: method)
+            URLSession.shared.dataTask(with: req) { data, _, _ in
+                out = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+                done.fulfill()
+            }.resume()
+            wait(for: [done], timeout: 10)
+            return out
+        }
+        let version = call("GET", nil)["version"] as? Int ?? 0
+        _ = call("PUT", Data(#"{"version": \#(version), "windows": [{"tab": 0, "tabs": [{"title": "Panes", "root": \#(root)}]}]}"#.utf8))
+    }
+
+    /// The iPad's tiles: with two up, the long thread in the first still scrolls under a finger (each tile
+    /// takes a touch to focus it), and the second's Inbox too.
+    @MainActor
+    func testIPadTilesScroll() throws {
+        guard !phone else { throw XCTSkip("the iPad's") }
+        try setLayout(#"{"split": "h", "children": [{"pane": {"kind": "thread", "thread": "thr_21"}}, {"pane": {"kind": "inbox"}}]}"#)
+        let app = try launch()
+        XCTAssertTrue(app.descendants(matching: .any)["tile-2"].waitForExistence(timeout: 20), "two tiles")
+        sleep(4)
+        shot(app, "pad-01-tiles")
+        let tile = app.descendants(matching: .any)["tile-1"].firstMatch
+        let before = tile.screenshot().pngRepresentation
+        for _ in 0..<3 { tile.swipeDown(velocity: .fast) }
+        sleep(2)
+        shot(app, "pad-02-tile-scrolled")
+        XCTAssertNotEqual(tile.screenshot().pngRepresentation, before, "the thread in a tile scrolls")
+        let inbox = app.descendants(matching: .any)["tile-2"].firstMatch
+        let inboxBefore = inbox.screenshot().pngRepresentation
+        inbox.swipeUp(velocity: .fast)
+        sleep(2)
+        XCTAssertNotEqual(inbox.screenshot().pngRepresentation, inboxBefore, "the Inbox in a tile scrolls")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(2)
+        shot(app, "pad-03-landscape")
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    @MainActor
+    func testTour() throws {
+        let app = try launch()
+        XCUIDevice.shared.orientation = .portrait
+        sleep(3)
+        shot(app, "01-today")
+
+        tab(app, "Board")
+        sleep(1)
+        shot(app, "02-board")
+        open(app, "general")
+        sleep(2)
+        shot(app, "03-general")
+        open(app, "general topic 1")
+        sleep(3)
+        shot(app, "04-thread-images")
+
+        // the composer: @ then /
+        let box = app.textFields["composer"].exists ? app.textFields["composer"] : app.textViews["composer"]
+        if box.waitForExistence(timeout: 10) {
+            box.tap()
+            box.typeText("@")
+            sleep(2)
+            shot(app, "05-mention-suggestions")
+            if app.buttons["mention-bob"].waitForExistence(timeout: 5) { app.buttons["mention-bob"].tap() }
+            box.typeText("tour reply with an attachment-free body")
+            shot(app, "06-composed")
+            app.buttons["send"].tap()
+            sleep(2)
+            shot(app, "07-sent")
+            box.tap()
+            box.typeText("/")
+            sleep(2)
+            shot(app, "08-commands")
+            box.typeText(XCUIKeyboardKey.delete.rawValue)
+        }
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(2)
+        shot(app, "09-thread-landscape")
+        XCUIDevice.shared.orientation = .portrait
+        sleep(2)
+
+        back(app)
+        back(app)
+        open(app, "pm-ios")
+        open(app, "Long thread: 150 posts")
+        sleep(3)
+        shot(app, "10-long-thread")
+        for _ in 0..<6 { app.swipeDown(velocity: .fast) }
+        sleep(3)
+        shot(app, "11-long-thread-earlier")
+
+        tab(app, "Inbox")
+        sleep(2)
+        shot(app, "12-inbox")
+        tab(app, "Projects")
+        sleep(2)
+        shot(app, "13-projects")
+        tab(app, "Machines")
+        sleep(2)
+        shot(app, "14-machines")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(2)
+        shot(app, "15-machines-landscape")
+        XCUIDevice.shared.orientation = .portrait
+        sleep(2)
+
+        tab(app, "Today")
+        let settings = app.buttons["Settings"].firstMatch
+        if settings.waitForExistence(timeout: 10) {
+            settings.tap()
+            sleep(2)
+            shot(app, "16-settings")
+            for i in 0..<4 {
+                app.swipeUp()
+                sleep(1)
+                shot(app, "17-settings-\(i)")
+            }
+        }
+    }
+}

@@ -8,6 +8,12 @@ import XCTest
 final class PanesUITests: XCTestCase {
     private let env = ProcessInfo.processInfo.environment
 
+    /// Each test starts upright, whatever the one before left (MessageBoardUITests).
+    override func setUp() {
+        super.setUp()
+        XCUIDevice.shared.orientation = .portrait
+    }
+
     private func board() throws -> (String, String) {
         guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else {
             throw XCTSkip("set TEST_RUNNER_DAILIES_SERVER and TEST_RUNNER_DAILIES_TOKEN")
@@ -259,7 +265,8 @@ final class PanesUITests: XCTestCase {
         sleep(1)
 
         app.tabBars.buttons["Board"].firstMatch.tap()          // the tabs' own back swipe works under the cards
-        let general = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "general")).firstMatch
+        // the channel's row, not a pane's chip whose thread's title has the word ("Pane 1: general topic 1")
+        let general = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "general")).firstMatch
         XCTAssertTrue(general.waitForExistence(timeout: 5))
         general.tap()
         sleep(2)

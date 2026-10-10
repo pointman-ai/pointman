@@ -7,6 +7,13 @@ import XCTest
 final class MessageBoardUITests: XCTestCase {
     private var env: [String: String] { ProcessInfo.processInfo.environment }
 
+    /// Each test starts upright: one that turned the device and failed before turning it back left the
+    /// rest on their side, with buttons below the fold and presses in the wrong place.
+    override func setUp() {
+        super.setUp()
+        XCUIDevice.shared.orientation = .portrait
+    }
+
     private func launch(_ extra: [String] = []) throws -> XCUIApplication {
         guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else {
             throw XCTSkip("set TEST_RUNNER_DAILIES_SERVER and TEST_RUNNER_DAILIES_TOKEN")
@@ -52,9 +59,9 @@ final class MessageBoardUITests: XCTestCase {
         return out
     }
 
-    private func get(_ path: String) throws -> [String: Any] {
+    private func get(_ path: String, token: String? = nil) throws -> [String: Any] {
         var req = URLRequest(url: URL(string: env["DAILIES_SERVER"]! + path)!)
-        req.setValue("Bearer \(env["DAILIES_TOKEN"]!)", forHTTPHeaderField: "Authorization")
+        req.setValue("Bearer \(token ?? env["DAILIES_TOKEN"]!)", forHTTPHeaderField: "Authorization")
         var out: [String: Any] = [:]
         let done = expectation(description: "got")
         URLSession.shared.dataTask(with: req) { data, _, _ in
@@ -73,7 +80,19 @@ final class MessageBoardUITests: XCTestCase {
 
     private func stamp() -> Int { Int(Date().timeIntervalSince1970 * 10) % 1_000_000 }
 
+    /// Types into a field that may hold a kept draft (a reply box's, a new thread's): the draft goes first.
+    private func typeAfresh(_ field: XCUIElement, _ text: String) {
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.95)).tap()      // the cursor at its end
+        let kept = (field.value as? String).map { $0 == field.placeholderValue ? 0 : $0.count } ?? 0
+        if kept > 0 { field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: kept)) }
+        field.typeText(text)
+    }
+
     private func openGeneral(_ app: XCUIApplication) {
+        // the app opens on Today: the channels are the Board tab's (the iPad's sidebar has them anyway)
+        if UIDevice.current.userInterfaceIdiom == .phone, app.tabBars.buttons["Board"].waitForExistence(timeout: 15) {
+            app.tabBars.buttons["Board"].tap()
+        }
         XCTAssertTrue(app.staticTexts["general"].waitForExistence(timeout: 10))
         app.staticTexts["general"].tap()
     }
@@ -590,6 +609,7 @@ final class MessageBoardUITests: XCTestCase {
 
     /// Projects on the iPad: the board's columns side by side in the right-hand column.
     func testProjectsIPad() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad only") }
         let app = try launch(["-look", env["DAILIES_LOOK"] ?? "dawn"])
         XCUIDevice.shared.orientation = .landscapeLeft
         let projects = app.cells.containing(.staticText, identifier: "Projects").firstMatch
@@ -644,9 +664,9 @@ final class MessageBoardUITests: XCTestCase {
         let title = "Thread \(stamp())"
         let titleField = app.textFields["thread-title-field"]
         XCTAssertTrue(titleField.waitForExistence(timeout: 5))
-        titleField.typeText(title)
-        app.textFields["thread-body-field"].tap()
-        app.textFields["thread-body-field"].typeText("What do we think of the loft lighting?")
+        // a draft kept from a post that failed (testNewThreadErrorShows leaves one) goes first
+        typeAfresh(titleField, title)
+        typeAfresh(app.textFields["thread-body-field"], "What do we think of the loft lighting?")
         shot(app, "new-thread")
         app.buttons["thread-post"].tap()
         // lands in the new thread
@@ -862,11 +882,12 @@ final class MessageBoardUITests: XCTestCase {
         composer.typeText("@")
         let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'mention-'")).firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 5))
-        XCTAssertEqual(first.identifier, "mention-scene")
+        let them = try XCTUnwrap(try get("/v1/me", token: other)["handle"] as? String)   // whoever the other token is
+        XCTAssertEqual(first.identifier, "mention-\(them)")
         XCTAssertTrue(first.label.contains("Posted in this thread"), first.label)
         shot(app, "mention-active-here")
         first.tap()
-        XCTAssertEqual(composer.value as? String, "@scene ")
+        XCTAssertEqual(composer.value as? String, "@\(them) ")
     }
 
     /// Live updates: a thread someone else starts shows up in the open channel, and their reply
@@ -1177,6 +1198,24 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "video-4-file-page")
     }
 
+    /// "/" in a reply box lists the commands between the bar and the box, which stays above the keyboard:
+    /// every command was taller than the room, so the list ran under the bars and pushed the box below the
+    /// keyboard (iobugs, thread 7376).
+    func testCommandsLeaveTheReplyBoxInView() throws {
+        let app = try launch(["-DailiesThread", env["DAILIES_THREAD"] ?? "1"])
+        let box = app.descendants(matching: .any)["composer"]
+        XCTAssertTrue(box.waitForExistence(timeout: 15))
+        typeAfresh(box, "/")
+        let list = app.descendants(matching: .any)["command-suggestions"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 10))
+        sleep(1)
+        shot(app, "commands-over-the-keyboard")
+        XCTAssertLessThanOrEqual(box.frame.maxY, app.keyboards.firstMatch.frame.minY + 1, "the reply box is above the keyboard")
+        let bar = app.navigationBars.firstMatch
+        XCTAssertGreaterThanOrEqual(list.frame.minY, bar.frame.maxY - 1, "the list starts below the bar")
+        box.typeText(XCUIKeyboardKey.delete.rawValue)
+    }
+
     func testPostActions() throws {
         let app = try launch(["-DailiesThread", env["DAILIES_THREAD"] ?? "1"])
         let last = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'swipe me right'")).firstMatch
@@ -1204,6 +1243,21 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Copy text"].exists)
         shot(app, "post-actions-3-menu")
         app.buttons["Copy link"].tap()
+    }
+
+    /// The iPad's columns have one Settings gear, the sidebar's: Today and Machines drew their own beside it
+    /// (iobugs, thread 7376), as Inbox no longer did.
+    func testIPadOneSettingsGear() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad only") }
+        let app = try launch()
+        let gears = app.buttons.matching(NSPredicate(format: "label == 'Settings'"))
+        for screen in ["Today", "Inbox", "Machines"] {
+            let row = app.staticTexts[screen].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 15), screen)
+            row.tap()
+            sleep(2)
+            XCTAssertEqual(gears.count, 1, "one gear on \(screen)")
+        }
     }
 
     /// The iPad: three columns. Picking a channel lists its threads in the middle; picking a thread
@@ -1302,7 +1356,8 @@ final class MessageBoardUITests: XCTestCase {
     func testTablesInAThread() throws {
         for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityXXXL"] {
             let app = try launch(["-DailiesThread", env["DAILIES_THREAD"] ?? "1", "-UIPreferredContentSizeCategoryName", size])
-            let cell = app.staticTexts["Today (PyTorch)"]
+            // a cell reads with its column's header ("Run: Today (PyTorch)")
+            let cell = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Today (PyTorch)'")).firstMatch
             for _ in 0..<8 where !(cell.exists && cell.isHittable) { app.swipeDown() }
             XCTAssertTrue(cell.waitForExistence(timeout: 15), "the table's cells are text")
             shot(app, "tables-\(size)")
