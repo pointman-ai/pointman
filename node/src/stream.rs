@@ -366,7 +366,7 @@ impl Stream {
         let mut busiest: Vec<(String, (u64, f64, f64))> = std::mem::take(&mut calls.1).into_iter().collect();
         calls.0 = Instant::now();
         drop(calls);
-        busiest.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
+        busiest.sort_by_key(|b| std::cmp::Reverse(b.1 .0));
         let total: u64 = busiest.iter().map(|(_, c)| c.0).sum();
         let top: Vec<String> = busiest
             .iter()

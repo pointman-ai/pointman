@@ -1,0 +1,5 @@
+# The Rust the node builds with where rustup runs (a Mac): the same as the Dockerfile's image and nixos's
+# nixpkgs, so clippy says the same everywhere (shipwright, thread 6653 [6825]).
+[toolchain]
+channel = "1.98"
+components = ["clippy", "rustfmt"]

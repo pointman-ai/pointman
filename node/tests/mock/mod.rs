@@ -204,6 +204,8 @@ impl Mock {
     }
 }
 
+// tungstenite's handshake callback returns its error response by value
+#[allow(clippy::result_large_err)]
 async fn connection(
     tcp: tokio::net::TcpStream,
     conn: usize,

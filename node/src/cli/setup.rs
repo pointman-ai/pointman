@@ -387,7 +387,8 @@ fn trust_devices(
 ) -> Result<bool> {
     if !named.is_empty() {
         // every one, even after one fails
-        return Ok(named.iter().fold(true, |ok, fp| (trust.pin)(fp) && ok));
+        let pinned: Vec<bool> = named.iter().map(|fp| (trust.pin)(fp)).collect();
+        return Ok(pinned.iter().all(|ok| *ok));
     }
     let Some(listed) = (trust.listed)() else {
         writeln!(out, "(core didn't list your devices: pointman devices add <fingerprint> trusts one here later)")?;

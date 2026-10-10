@@ -719,7 +719,6 @@ fn encode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
-    use std::io::Read as _;
     use std::sync::atomic::AtomicUsize;
     use std::sync::Mutex;
 
@@ -1209,7 +1208,7 @@ mod tests {
         let stream = Stream::with_wait(Duration::from_millis(200), Offer::default());
         let core = http(Duration::ZERO, |r| {
             let mut text = String::new();
-            flate2::read::GzDecoder::new(&r.body[..]).read_to_string(&mut text).unwrap();
+            std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&r.body[..]), &mut text).unwrap();
             let got: Value = serde_json::from_str(&text).unwrap();
             if r.method == "PUT" && r.target == "/v1/node/agent/index" && got["root"] == "~/dailies" {
                 (200, json!({"files": got["files"].as_array().unwrap().len()}).to_string())

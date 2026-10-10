@@ -277,7 +277,9 @@ fn ws_config() -> WebSocketConfig {
 /// [`ATTACH_WITHIN`].
 pub async fn attach<T>(tcp: TcpStream, find: impl FnOnce(&str) -> Option<(T, [u8; 32])>) -> Option<(Ws, T, String)> {
     let _ = tcp.set_nodelay(true);
-    // only the apps: a browser always sends Origin, so no web page reaches it (a page at 127.0.0.1:7744 could)
+    // only the apps: a browser always sends Origin, so no web page reaches it (a page at 127.0.0.1:7744 could);
+    // the callback's error is tungstenite's response, by value
+    #[allow(clippy::result_large_err)]
     let only_term = |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
         let refused = if req.headers().contains_key("origin") {
             StatusCode::FORBIDDEN

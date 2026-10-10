@@ -4,7 +4,7 @@
 # `pointman` for Linux, which core serves to nodes (GET /v1/node/binary/{platform}; MB-191): static
 # (musl), so it runs on any Linux, NixOS too. Rebuilt only when node/, crates/, themes/ or the extensions'
 # SDK change.
-FROM rust:1.89-alpine AS pointman
+FROM rust:1.98-alpine AS pointman
 RUN apk add --no-cache musl-dev
 WORKDIR /build
 COPY crates ./crates

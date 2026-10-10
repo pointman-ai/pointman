@@ -810,7 +810,8 @@ impl Sessions {
                     }
                 }
                 _ if info.agent.is_some() => {
-                    if quiet_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(2) {
+                    let quiet = quiet_since.get_or_insert_with(Instant::now).elapsed();
+                    if quiet > Duration::from_secs(2) {
                         return (State::Working, None);
                     }
                 }

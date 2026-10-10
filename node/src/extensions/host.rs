@@ -683,7 +683,7 @@ impl Host {
                 let _ = tx.send(Err(error.clone()));
             }
         }
-        for (_, tx) in i.runs.iter() {
+        for tx in i.runs.values() {
             let _ = tx.send(RunMsg::Failed(error.clone()));
         }
         // a pane whose notes are full hears it as its notes ending, once it's taken them
