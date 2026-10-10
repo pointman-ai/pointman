@@ -166,69 +166,6 @@ internal struct Client: APIProtocol {
             }
         )
     }
-    /// Config Schema
-    ///
-    /// Every setting: what it takes, its default, and what it does. Any token: a node renders app.toml
-    /// from it, the CLI checks `set` against it.
-    ///
-    /// - Remark: HTTP `GET /config/schema`.
-    /// - Remark: Generated from `#/paths//config/schema/get(configSchema)`.
-    internal func configSchema(_ input: Operations.ConfigSchema.Input) async throws -> Operations.ConfigSchema.Output {
-        try await client.send(
-            input: input,
-            forOperation: Operations.ConfigSchema.id,
-            serializer: { input in
-                let path = try converter.renderedPath(
-                    template: "/config/schema",
-                    parameters: []
-                )
-                var request: HTTPTypes.HTTPRequest = .init(
-                    soar_path: path,
-                    method: .get
-                )
-                suppressMutabilityWarning(&request)
-                converter.setAcceptHeader(
-                    in: &request.headerFields,
-                    contentTypes: input.headers.accept
-                )
-                return (request, nil)
-            },
-            deserializer: { response, responseBody in
-                switch response.status.code {
-                case 200:
-                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
-                    let body: Operations.ConfigSchema.Output.Ok.Body
-                    let chosenContentType = try converter.bestContentType(
-                        received: contentType,
-                        options: [
-                            "application/json"
-                        ]
-                    )
-                    switch chosenContentType {
-                    case "application/json":
-                        body = try await converter.getResponseBodyAsJSON(
-                            Components.Schemas.ConfigSchemaOut.self,
-                            from: responseBody,
-                            transforming: { value in
-                                .json(value)
-                            }
-                        )
-                    default:
-                        preconditionFailure("bestContentType chose an invalid content type.")
-                    }
-                    return .ok(.init(body: body))
-                default:
-                    return .undocumented(
-                        statusCode: response.status.code,
-                        .init(
-                            headerFields: response.headerFields,
-                            body: responseBody
-                        )
-                    )
-                }
-            }
-        )
-    }
     /// List Extensions
     ///
     /// Every extension the caller can install: what it adds (commands, tools for agents) and its
@@ -965,7 +902,7 @@ internal struct Client: APIProtocol {
     }
     /// Get Config
     ///
-    /// Your settings, every key with its default filled in where you set none.
+    /// Your settings: the ones you set (the apps and the CLI know every setting's default).
     ///
     /// - Remark: HTTP `GET /me/config`.
     /// - Remark: Generated from `#/paths//me/config/get(getConfig)`.
@@ -1028,8 +965,9 @@ internal struct Client: APIProtocol {
     /// Put Config
     ///
     /// Change some of your settings, with the version you read: 409 with `current` if another device of
-    /// yours changed them since; 400 for a key there's no such setting for, or a value it doesn't take. Your
-    /// apps get `config.updated`.
+    /// yours changed them since; 400 for a key that isn't an `app.*` name, or a value too big or of no kind
+    /// core keeps. Core doesn't know the settings: the clients check a value before they send it. Your apps
+    /// get `config.updated`.
     ///
     /// - Remark: HTTP `PUT /me/config`.
     /// - Remark: Generated from `#/paths//me/config/put(putConfig)`.

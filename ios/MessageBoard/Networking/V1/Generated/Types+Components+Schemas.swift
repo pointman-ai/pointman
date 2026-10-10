@@ -1295,69 +1295,6 @@ extension Components {
                 case version
             }
         }
-        /// One setting: what it takes, its default, and what it does (`pointman config list --defaults`).
-        ///
-        /// - Remark: Generated from `#/components/schemas/ConfigKeyOut`.
-        internal struct ConfigKeyOut: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/ConfigKeyOut/default`.
-            internal var _default: OpenAPIRuntime.OpenAPIValueContainer?
-            /// - Remark: Generated from `#/components/schemas/ConfigKeyOut/doc`.
-            internal var doc: Swift.String
-            /// - Remark: Generated from `#/components/schemas/ConfigKeyOut/key`.
-            internal var key: Swift.String
-            /// a number's most
-            ///
-            /// - Remark: Generated from `#/components/schemas/ConfigKeyOut/max`.
-            internal var max: Swift.Double?
-            /// a number's least
-            ///
-            /// - Remark: Generated from `#/components/schemas/ConfigKeyOut/min`.
-            internal var min: Swift.Double?
-            /// enum | bool | handles | number | theme | keys
-            ///
-            /// - Remark: Generated from `#/components/schemas/ConfigKeyOut/type`.
-            internal var _type: Swift.String
-            /// an enum's
-            ///
-            /// - Remark: Generated from `#/components/schemas/ConfigKeyOut/values`.
-            internal var values: [Swift.String]?
-            /// Creates a new `ConfigKeyOut`.
-            ///
-            /// - Parameters:
-            ///   - _default:
-            ///   - doc:
-            ///   - key:
-            ///   - max: a number's most
-            ///   - min: a number's least
-            ///   - _type: enum | bool | handles | number | theme | keys
-            ///   - values: an enum's
-            internal init(
-                _default: OpenAPIRuntime.OpenAPIValueContainer? = nil,
-                doc: Swift.String,
-                key: Swift.String,
-                max: Swift.Double? = nil,
-                min: Swift.Double? = nil,
-                _type: Swift.String,
-                values: [Swift.String]? = nil
-            ) {
-                self._default = _default
-                self.doc = doc
-                self.key = key
-                self.max = max
-                self.min = min
-                self._type = _type
-                self.values = values
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case _default = "default"
-                case doc
-                case key
-                case max
-                case min
-                case _type = "type"
-                case values
-            }
-        }
         /// A person's settings (MB-364): the same on every device of theirs, and in ~/.config/pointman/app.toml.
         ///
         /// - Remark: Generated from `#/components/schemas/ConfigOut`.
@@ -1372,7 +1309,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ConfigOut/updated_by`.
             internal var updatedBy: Swift.String?
-            /// every key, its default filled in where they set none
+            /// the keys they set; a key not here is at its default, which the clients know
             ///
             /// - Remark: Generated from `#/components/schemas/ConfigOut/values`.
             internal struct ValuesPayload: Codable, Hashable, Sendable {
@@ -1392,7 +1329,7 @@ extension Components {
                     try encoder.encodeAdditionalProperties(additionalProperties)
                 }
             }
-            /// every key, its default filled in where they set none
+            /// the keys they set; a key not here is at its default, which the clients know
             ///
             /// - Remark: Generated from `#/components/schemas/ConfigOut/values`.
             internal var values: Components.Schemas.ConfigOut.ValuesPayload
@@ -1406,7 +1343,7 @@ extension Components {
             ///   - set: the keys they set themselves
             ///   - updatedAt:
             ///   - updatedBy: who changed them last (a handle)
-            ///   - values: every key, its default filled in where they set none
+            ///   - values: the keys they set; a key not here is at its default, which the clients know
             ///   - version: 0: none set yet
             internal init(
                 set: [Swift.String]? = nil,
@@ -1427,21 +1364,6 @@ extension Components {
                 case updatedBy = "updated_by"
                 case values
                 case version
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/ConfigSchemaOut`.
-        internal struct ConfigSchemaOut: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/ConfigSchemaOut/keys`.
-            internal var keys: [Components.Schemas.ConfigKeyOut]
-            /// Creates a new `ConfigSchemaOut`.
-            ///
-            /// - Parameters:
-            ///   - keys:
-            internal init(keys: [Components.Schemas.ConfigKeyOut]) {
-                self.keys = keys
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case keys
             }
         }
         /// - Remark: Generated from `#/components/schemas/ConnectProject`.

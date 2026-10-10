@@ -117,7 +117,7 @@ def test_a_shell_is_a_request_and_nobody_elses_panes_move(woken):
     assert c.get("/v1/workspaces/ws_1/layout", headers=olive).json()["version"] == 0
     # off for scene only, then for every agent (their settings: app.panes.blocked, app.panes.agents)
     r = c.put("/v1/me/config", headers=james, json={"version": 0, "values": {"app.panes.blocked": ["@Scene"]}})
-    assert r.json()["values"]["app.panes.blocked"] == ["scene"]
+    assert r.json()["values"]["app.panes.blocked"] == ["@Scene"]           # kept as it came: core reads it leniently
     text, err = call(c, scene, "read_layout")
     assert err and "turned off" in text
     c.put("/v1/me/config", headers=james, json={"version": 1, "values": {"app.panes.agents": False,

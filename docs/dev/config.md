@@ -19,11 +19,17 @@ Your phone and iPad can't read a file on your Mac, so your app settings are kept
 every device. `app.toml` is a copy: the node of each machine whose key you approved writes it when your
 settings change, and sends an edit of it to core (pm-cli's MB-366).
 
+**Core keeps no list of them** (James, thread 649 [7053]): it stores `app.*` values as they come, checking a
+key's shape and a value's size, so a new setting needs no core deploy. The list, each setting's type, default,
+range and doc, ships with the clients that use it: `settings/app.toml` (and `keys/keys.toml` for `app.keys.*`),
+bundled in the apps and built into the CLI and node, which check every value before they send it, render
+app.toml's commented defaults and build the Settings page from it. **A new setting is an entry in
+settings/app.toml and the app that reads it.**
+
 | Route | Who | What |
 |---|---|---|
-| `GET /v1/config/schema` | any token (apps, nodes, the CLI) | every key: `type` (enum, bool, handles, number, theme, keys), `values` (an enum's), `min`/`max` (a number's), `default`, `doc` |
-| `GET /v1/me/config` | you | `{version, values (every key, defaults filled in), set (keys you set), updated_at, updated_by}` |
-| `PUT /v1/me/config` | you | `{version, values}`: only the keys given change, `null` puts one back to its default. 409 with `current` when another device saved since; 400 for an unknown key or a bad value |
+| `GET /v1/me/config` | you | `{version, values (the keys you set; the rest are at their defaults, which the clients know), set, updated_at, updated_by}` |
+| `PUT /v1/me/config` | you | `{version, values}`: only the keys given change, `null` puts one back to its default. 409 with `current` when another device saved since; 400 for a key that isn't `app.` then 1–6 lowercase parts (128 characters at most), or a value that isn't a bool, a finite number, a string (2000 characters at most) or a list of up to 64 strings (200 characters each); 400 past 1000 settings or 64 KiB in all |
 | `GET`/`PUT /v1/node/config` | a node | the same, as the person who approved the node's machine key (404 until someone has) |
 
 A change is a `config.updated` event for your apps only (with `config`, your settings as they are now), an
@@ -46,14 +52,16 @@ approved, which then read them.
 There are no other routes for these: the panes switch that was `/v1/me/panes` is these two settings, and its
 rows moved here once (James, [5634]: a full switch, no old routes).
 
-A new key is a line in `person_config.KEYS` (server/person_config.py), with its doc.
+The table follows settings/app.toml. Core reads two of them itself, `app.panes.agents` and `app.panes.blocked`
+(whether agents may arrange your panes), and reads them as the list says: unset is yes and nobody blocked, a value
+of another kind is the default, a handle with or without its @ in any case.
 
 ### The apps' keys: `app.keys.*`
 
 Every key the apps have is a setting of yours too (James, thread 5827 [6735], [6746]): one per action,
 `app.keys.<id>`, 98 of them, from the menus to the panel keys, ⌘1–9, the saved layouts, the sidebar, and the
 thread list's, a post's and a file's own keys. `keys/keys.toml` lists them, each with its name, what it does and
-its keys by default, and core (`server/keybindings.py`), the apps and the Settings page read it. A new action is
+its keys by default, and the apps, the CLI and node and the Settings page read it. A new action is
 an entry there.
 
 The defaults follow Neovim first, then Ghostty, then the keys most keyboard-first tools share (James, [6771]):
@@ -95,8 +103,9 @@ pointman config unset app.keys.panels.split_right     # the default again
   (or is `f1` to `f12`) and never takes what you type. The keys of a place, `list.*`, `post.*`, `sidebar.*`
   and `files.*`, work only while it has the focus, so they can be a key on its own. A terminal keeps every key
   without `cmd`, as in Ghostty: there `ctrl+w`, `ctrl+c` and `ctrl+h` are the shell's and Neovim's.
-- **A key does one thing.** Core refuses a change that would give two actions the same key, or one a key that
-  starts another's (`g` and `g>g`), naming both; to swap two, change both in one `PUT`. The exceptions act at
+- **A key does one thing.** The apps (Settings › Keys) and the CLI refuse a change that would give two actions
+  the same key, or one a key that starts another's (`g` and `g>g`), naming both, before it's sent; to swap two,
+  change both at once. The exceptions act at
   different times: an action marked `several` in keys.toml (only with two or more panels open) and one that
   isn't, as ⌥⌘↑ moves to the panel above with several panels and selects a post with one; and two in
   different places, as E marks a thread done in the list and edits a selected post.
@@ -190,7 +199,7 @@ these docs. A test fails when the code reads an option its source doesn't list.
 
 | Scope | Its source | The test that keeps it whole |
 |---|---|---|
-| `app.*` (yours, in core) | `person_config.KEYS` | it's what core checks values against |
+| `app.*` (yours, in core) | `settings/app.toml`, and `keys/keys.toml` for `app.keys.*` | the apps and the CLI check values against it; `tests/test_config.py` checks each default and name |
 | `node.extensions.<id>.*` | each extension's manifest `[settings]` | the node checks the file against it |
 | Themes | [themes.md](themes.md)'s format and `themes/*.toml` | the apps, core and the CLI check files against it |
 | Core's environment | `SETTINGS` in `src/messageboard/server/settings.py` | `tests/test_settings.py`: an AST scan of src for `env()` and `os.environ` reads, defaults too |

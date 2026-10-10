@@ -74,11 +74,17 @@ def person_for(conn, agent_id: int) -> int | None:
 
 def allowed(conn, person: int, agent_handle: str) -> bool:
     """Whether the person lets this agent arrange their panes (their settings app.panes.agents and
-    app.panes.blocked): yes, unless they turned it off."""
+    app.panes.blocked): yes, unless they turned it off. Core keeps settings as they come (person_config), so
+    it reads these two as settings/app.toml says: unset is yes and nobody blocked, a handle with or without
+    its @ in any case."""
     from . import person_config
 
     values = person_config.get(conn, person)["values"]
-    return values["app.panes.agents"] and agent_handle not in values["app.panes.blocked"]
+    if values.get("app.panes.agents", True) is False:
+        return False
+    blocked = values.get("app.panes.blocked", [])
+    names = {h.strip().lstrip("@").lower() for h in blocked if isinstance(h, str)} if isinstance(blocked, list) else set()
+    return agent_handle.lower() not in names
 
 
 # ---------------------------------------------------------------- a tab's tree (paths like "1.0")

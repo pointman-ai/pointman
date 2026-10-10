@@ -922,55 +922,6 @@
     "title": "ConfigIn",
     "type": "object"
    },
-   "ConfigKeyOut": {
-    "description": "One setting: what it takes, its default, and what it does (`pointman config list --defaults`).",
-    "properties": {
-     "default": {
-      "title": "Default"
-     },
-     "doc": {
-      "title": "Doc",
-      "type": "string"
-     },
-     "key": {
-      "examples": [
-       "app.panes.terminal.on_exit"
-      ],
-      "title": "Key",
-      "type": "string"
-     },
-     "max": {
-      "description": "a number's most",
-      "title": "Max",
-      "type": "number"
-     },
-     "min": {
-      "description": "a number's least",
-      "title": "Min",
-      "type": "number"
-     },
-     "type": {
-      "description": "enum | bool | handles | number | theme | keys",
-      "title": "Type",
-      "type": "string"
-     },
-     "values": {
-      "description": "an enum's",
-      "items": {
-       "type": "string"
-      },
-      "title": "Values",
-      "type": "array"
-     }
-    },
-    "required": [
-     "key",
-     "type",
-     "doc"
-    ],
-    "title": "ConfigKeyOut",
-    "type": "object"
-   },
    "ConfigOut": {
     "description": "A person's settings (MB-364): the same on every device of theirs, and in ~/.config/pointman/app.toml.",
     "properties": {
@@ -993,7 +944,7 @@
      },
      "values": {
       "additionalProperties": true,
-      "description": "every key, its default filled in where they set none",
+      "description": "the keys they set; a key not here is at its default, which the clients know",
       "title": "Values",
       "type": "object"
      },
@@ -1008,22 +959,6 @@
      "values"
     ],
     "title": "ConfigOut",
-    "type": "object"
-   },
-   "ConfigSchemaOut": {
-    "properties": {
-     "keys": {
-      "items": {
-       "$ref": "#/components/schemas/ConfigKeyOut"
-      },
-      "title": "Keys",
-      "type": "array"
-     }
-    },
-    "required": [
-     "keys"
-    ],
-    "title": "ConfigSchemaOut",
     "type": "object"
    },
    "ConnectProject": {
@@ -8235,33 +8170,6 @@
     ]
    }
   },
-  "/config/schema": {
-   "get": {
-    "description": "Every setting: what it takes, its default, and what it does. Any token: a node renders app.toml\nfrom it, the CLI checks `set` against it.",
-    "operationId": "configSchema",
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ConfigSchemaOut"
-        }
-       }
-      },
-      "description": "Successful Response"
-     }
-    },
-    "security": [
-     {
-      "HTTPBearer": []
-     }
-    ],
-    "summary": "Config Schema",
-    "tags": [
-     "config"
-    ]
-   }
-  },
   "/extensions": {
    "get": {
     "description": "Every extension the caller can install: what it adds (commands, tools for agents) and its\nsettings, as a JSON Schema the apps draw as a form. Core's own, then those from their own repos\nin the caller's workspaces (MB-37), each with its `source`. `version` is the latest.",
@@ -8622,7 +8530,7 @@
   },
   "/me/config": {
    "get": {
-    "description": "Your settings, every key with its default filled in where you set none.",
+    "description": "Your settings: the ones you set (the apps and the CLI know every setting's default).",
     "operationId": "getConfig",
     "responses": {
      "200": {
@@ -8647,7 +8555,7 @@
     ]
    },
    "put": {
-    "description": "Change some of your settings, with the version you read: 409 with `current` if another device of\nyours changed them since; 400 for a key there's no such setting for, or a value it doesn't take. Your\napps get `config.updated`.",
+    "description": "Change some of your settings, with the version you read: 409 with `current` if another device of\nyours changed them since; 400 for a key that isn't an `app.*` name, or a value too big or of no kind\ncore keeps. Core doesn't know the settings: the clients check a value before they send it. Your apps\nget `config.updated`.",
     "operationId": "putConfig",
     "requestBody": {
      "content": {

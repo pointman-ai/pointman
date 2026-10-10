@@ -1,7 +1,7 @@
 """Build the Settings page from the code: every setting Pointman has, by where it lives (MB-384; docs/dev/config.md,
 "Settings docs come from the code"). Each scope has one source, which a test keeps in step with what the code reads:
 
-    yours (app.*)            src/messageboard/server/person_config.py KEYS
+    yours (app.*)            settings/app.toml, and keys/keys.toml for app.keys.*
     each device's            ios/settings.toml
     the workspace's files    src/messageboard/projects/model.py FIELD_DOCS (and syntax.py's fields)
     each machine's           node/settings.toml
@@ -26,12 +26,13 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from typing import NamedTuple
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "src"))
 
 from messageboard.projects import model as projects_model, syntax as projects_syntax  # noqa: E402
-from messageboard.server import person_config, settings as core_settings  # noqa: E402
+from messageboard.server import settings as core_settings  # noqa: E402
 
 GITHUB = "https://github.com/pointman-ai/pointman"
 NAME = "settings"
@@ -39,7 +40,7 @@ ENTRY = {"name": NAME, "title": "Pointman · Settings", "emoji": "⚙️",
          "description": "Every setting Pointman has, by where it lives, with its default and what it does",
          "source": "docs/dev/tools/settings.py"}
 # the files the page is built from: the newest commit that changed one is the page's version
-SOURCES = ["src/messageboard/server/settings.py", "src/messageboard/server/person_config.py",
+SOURCES = ["src/messageboard/server/settings.py", "settings/app.toml", "keys/keys.toml",
            "src/messageboard/projects/model.py", "src/messageboard/projects/syntax.py", "node/settings.toml",
            "ios/settings.toml", "extensions", "themes", "docs/dev/tools/settings.py"]
 
@@ -246,16 +247,42 @@ def takes(k) -> str | None:
     return None
 
 
+class AppSetting(NamedTuple):
+    """One of settings/app.toml's, or an app.keys.* from keys/keys.toml."""
+    key: str
+    type: str
+    default: object
+    doc: str
+    values: tuple = ()
+    min: float | None = None
+    max: float | None = None
+    source: tuple = ("", None)
+
+
+def app_settings() -> list[AppSetting]:
+    """Your app settings as the clients know them (James, thread 649 [7053]: core keeps no list): settings/app.toml's,
+    then one app.keys.<id> per action in keys/keys.toml."""
+    out = []
+    src = "settings/app.toml"
+    for s in tomllib.loads(read(src))["setting"]:
+        out.append(AppSetting(s["key"], s["type"], s["default"], s["doc"], tuple(s.get("values", ())), s.get("min"),
+                              s.get("max"), (src, line_of(src, rf'key = "{re.escape(s["key"])}"'))))
+    src = "keys/keys.toml"
+    for a in tomllib.loads(read(src))["action"]:
+        out.append(AppSetting(f"app.keys.{a['id']}", "keys", a["keys"], f"{a['name']}: {a['doc']}.",
+                              source=(src, line_of(src, rf'id = "{re.escape(a["id"])}"'))))
+    return out
+
+
 def you() -> list[dict]:
-    src = "src/messageboard/server/person_config.py"
-    keys = [key(k.key, k.type, k.doc, [(src, line_of(src, rf'Key\("{re.escape(k.key)}"'))],
+    keys = [key(k.key, k.type, k.doc, [k.source],
                 default=k.default, values=list(k.values) or ([True, False] if k.type == "bool" else None),
-                takes=takes(k), set=f"pointman config set {k.key} {example(k)}") for k in person_config.KEYS]
+                takes=takes(k), set=f"pointman config set {k.key} {example(k)}") for k in app_settings()]
     return [group("app", YOU, "🧑", "App settings", "core, with a copy in `~/.config/pointman/app.toml`",
                   "`pointman config set <key> <value>`, app.toml, or the apps' settings", keys,
-                  "Kept in core and checked against its schema (`GET /v1/config/schema`), so they're the same on every "
-                  "device of yours. Each machine whose key you approved keeps app.toml in step both ways. An unknown key "
-                  "or a value one doesn't take is an error, not ignored.")]
+                  "Kept in core, the same on every device of yours; each machine whose key you approved keeps app.toml "
+                  "in step both ways. The apps and the CLI check a value against this list before they send it (core "
+                  "stores them as they come), so an unknown key or a value one doesn't take is an error, not ignored.")]
 
 
 def from_toml(rel: str, tier: str) -> list[dict]:

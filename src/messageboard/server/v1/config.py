@@ -1,6 +1,7 @@
 """/v1 settings (MB-364/365; James, thread 4841 [5626]): a person's app settings as dotted keys, the same on
-every device of theirs, and the schema that says what each key takes. A node keeps ~/.config/pointman/app.toml
-in step as the person who approved its machine's key (pm-cli's MB-366)."""
+every device of theirs. Core stores `app.*` values as they come (James, thread 649 [7053]); what each setting
+takes and its default ship with the clients (settings/app.toml, keys/keys.toml). A node keeps
+~/.config/pointman/app.toml in step as the person who approved its machine's key (pm-cli's MB-366)."""
 
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from fastapi import APIRouter, Depends, Request
 from .. import node_binding, person_config
 from .common import ApiError, caller, conn, iso, person
 from .health import node
-from .models import ConfigIn, ConfigOut, ConfigSchemaOut
+from .models import ConfigIn, ConfigOut
 
 router = APIRouter()
 
@@ -21,16 +22,9 @@ def config_out(cfg: dict) -> ConfigOut:
     return ConfigOut(**{**cfg, "updated_at": iso(cfg["updated_at"]) if cfg["updated_at"] else None})
 
 
-@router.get("/config/schema", response_model=ConfigSchemaOut, tags=["config"])
-def config_schema(p=Depends(caller)):
-    """Every setting: what it takes, its default, and what it does. Any token: a node renders app.toml
-    from it, the CLI checks `set` against it."""
-    return ConfigSchemaOut(keys=person_config.schema())
-
-
 @router.get("/me/config", response_model=ConfigOut, tags=["config"])
 def get_config(p=Depends(person), c: sqlite3.Connection = Depends(conn)):
-    """Your settings, every key with its default filled in where you set none."""
+    """Your settings: the ones you set (the apps and the CLI know every setting's default)."""
     return config_out(person_config.get(c, p.member_id))
 
 
@@ -58,8 +52,9 @@ async def save(request: Request, c, member_id: int, body: ConfigIn, by: int) -> 
 @router.put("/me/config", response_model=ConfigOut, tags=["config"])
 async def put_config(body: ConfigIn, request: Request, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
     """Change some of your settings, with the version you read: 409 with `current` if another device of
-    yours changed them since; 400 for a key there's no such setting for, or a value it doesn't take. Your
-    apps get `config.updated`."""
+    yours changed them since; 400 for a key that isn't an `app.*` name, or a value too big or of no kind
+    core keeps. Core doesn't know the settings: the clients check a value before they send it. Your apps
+    get `config.updated`."""
     return await save(request, c, p.member_id, body, p.member_id)
 
 

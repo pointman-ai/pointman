@@ -25,14 +25,6 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /apps/{app}`.
     /// - Remark: Generated from `#/paths//apps/{app}/delete(signOutApp)`.
     func signOutApp(_ input: Operations.SignOutApp.Input) async throws -> Operations.SignOutApp.Output
-    /// Config Schema
-    ///
-    /// Every setting: what it takes, its default, and what it does. Any token: a node renders app.toml
-    /// from it, the CLI checks `set` against it.
-    ///
-    /// - Remark: HTTP `GET /config/schema`.
-    /// - Remark: Generated from `#/paths//config/schema/get(configSchema)`.
-    func configSchema(_ input: Operations.ConfigSchema.Input) async throws -> Operations.ConfigSchema.Output
     /// List Extensions
     ///
     /// Every extension the caller can install: what it adds (commands, tools for agents) and its
@@ -117,7 +109,7 @@ internal protocol APIProtocol: Sendable {
     func removeAvatar(_ input: Operations.RemoveAvatar.Input) async throws -> Operations.RemoveAvatar.Output
     /// Get Config
     ///
-    /// Your settings, every key with its default filled in where you set none.
+    /// Your settings: the ones you set (the apps and the CLI know every setting's default).
     ///
     /// - Remark: HTTP `GET /me/config`.
     /// - Remark: Generated from `#/paths//me/config/get(getConfig)`.
@@ -125,8 +117,9 @@ internal protocol APIProtocol: Sendable {
     /// Put Config
     ///
     /// Change some of your settings, with the version you read: 409 with `current` if another device of
-    /// yours changed them since; 400 for a key there's no such setting for, or a value it doesn't take. Your
-    /// apps get `config.updated`.
+    /// yours changed them since; 400 for a key that isn't an `app.*` name, or a value too big or of no kind
+    /// core keeps. Core doesn't know the settings: the clients check a value before they send it. Your apps
+    /// get `config.updated`.
     ///
     /// - Remark: HTTP `PUT /me/config`.
     /// - Remark: Generated from `#/paths//me/config/put(putConfig)`.
@@ -1426,16 +1419,6 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Config Schema
-    ///
-    /// Every setting: what it takes, its default, and what it does. Any token: a node renders app.toml
-    /// from it, the CLI checks `set` against it.
-    ///
-    /// - Remark: HTTP `GET /config/schema`.
-    /// - Remark: Generated from `#/paths//config/schema/get(configSchema)`.
-    internal func configSchema(headers: Operations.ConfigSchema.Input.Headers = .init()) async throws -> Operations.ConfigSchema.Output {
-        try await configSchema(Operations.ConfigSchema.Input(headers: headers))
-    }
     /// List Extensions
     ///
     /// Every extension the caller can install: what it adds (commands, tools for agents) and its
@@ -1566,7 +1549,7 @@ extension APIProtocol {
     }
     /// Get Config
     ///
-    /// Your settings, every key with its default filled in where you set none.
+    /// Your settings: the ones you set (the apps and the CLI know every setting's default).
     ///
     /// - Remark: HTTP `GET /me/config`.
     /// - Remark: Generated from `#/paths//me/config/get(getConfig)`.
@@ -1576,8 +1559,9 @@ extension APIProtocol {
     /// Put Config
     ///
     /// Change some of your settings, with the version you read: 409 with `current` if another device of
-    /// yours changed them since; 400 for a key there's no such setting for, or a value it doesn't take. Your
-    /// apps get `config.updated`.
+    /// yours changed them since; 400 for a key that isn't an `app.*` name, or a value too big or of no kind
+    /// core keeps. Core doesn't know the settings: the clients check a value before they send it. Your apps
+    /// get `config.updated`.
     ///
     /// - Remark: HTTP `PUT /me/config`.
     /// - Remark: Generated from `#/paths//me/config/put(putConfig)`.

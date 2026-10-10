@@ -1,58 +1,27 @@
 """A person's app settings (James, thread 4841 [5610], [5626]; MB-365): one hierarchy of dotted keys, the same
-on every device of theirs. Core keeps them, checks each against KEYS (its type, the values it takes, its
-default and what it does) and tells their apps (`config.updated`) and the nodes of the machines they
-approved, which keep ~/.config/pointman/app.toml in step (pm-cli's MB-366). Every setting is here and only
-here: the panes switch is `app.panes.agents` and `app.panes.blocked` (James, [5634]: no old routes)."""
+on every device of theirs. Core keeps them and tells their apps (`config.updated`) and the nodes of the machines
+they approved, which keep ~/.config/pointman/app.toml in step (pm-cli's MB-366).
+
+Core stores `app.*` values as they come (James, thread 649 [7053]): it checks a key's shape and a value's size,
+never a list of settings, so a new setting needs no core deploy. What each setting takes, its default and what
+it does ship with the clients that use them: settings/app.toml and keys/keys.toml, read by the apps, the CLI and
+node, and the Settings page, which check every value before they send it."""
 
 from __future__ import annotations
 
+import json
 import math
 import re
-from dataclasses import dataclass
 
-from . import audit, db, keybindings
+from . import audit, db
 
-
-@dataclass(frozen=True)
-class Key:
-    key: str
-    type: str                   # "enum" | "bool" | "handles" | "number" | "theme" | "keys"
-    default: object
-    doc: str
-    values: tuple = ()          # an enum's
-    min: float | None = None    # a number's
-    max: float | None = None
-
-
-KEYS: tuple[Key, ...] = (
-    Key("app.panes.terminal.on_exit", "enum", "close",
-        "What a terminal pane does when its session ends: `retry` goes back to Open a terminal, `close` "
-        "closes the pane.", ("close", "retry")),
-    Key("app.panes.bar", "enum", "hover",
-        "A pane's bar (its title and buttons): `always` shown, shown on `hover`, or `hidden`. The pane's content "
-        "takes the rest.", ("always", "hover", "hidden")),
-    Key("app.panes.agents", "bool", True,
-        "Whether agents may open, move and close your panes."),
-    Key("app.panes.blocked", "handles", [],
-        "Agents that may not arrange your panes even while app.panes.agents is on, by handle."),
-    # James, thread 5827 [6494]: panes you can see the theme through, and a terminal in a theme of its own
-    Key("app.panes.opacity", "number", 1.0,
-        "How solid every pane's background is, from 0.1 to 1: lower lets the theme's sky show through. What's "
-        "in the pane stays solid.", min=0.1, max=1.0),
-    Key("app.panes.terminal.opacity", "number", 1.0,
-        "How solid a terminal pane's background is, from 0.1 to 1: lower shows the theme's sky behind the text.",
-        min=0.1, max=1.0),
-    Key("app.panes.terminal.theme", "theme", "auto",
-        "Whose colours terminals take: `auto`, the Pointman theme showing; or a theme's id, a built-in one like "
-        "`miami` or one of yours, whose `[terminal]` they wear (today's dark terminal if it has none)."),
-    # James, thread 649 [6942]: for the app through VR or AR glasses, no edges, just panels floating
-    Key("app.vignette", "number", 0.0,
-        "How strongly the background darkens toward the window's edges, from 0 (off) to 1 (black at the edges). "
-        "Only the theme's sky and scene: panels, cards and text stay as they are.", min=0.0, max=1.0),
-    # James, thread 5827 [6735]: every key the apps have, one setting each, from keys/keys.toml
-    *(Key(f"app.keys.{a.id}", "keys", list(a.keys), f"{a.name}: {a.doc}.") for a in keybindings.actions()),
-)
-BY_KEY = {k.key: k for k in KEYS}
+KEY = re.compile(r"app(\.[a-z][a-z0-9_]{0,31}){1,6}")
+MOST_KEY = 128              # characters in a key
+MOST_STRING = 2000          # characters in a string value
+MOST_LIST = 64              # strings in a list value
+MOST_ITEM = 200             # characters in each of them
+MOST_KEYS = 1000            # settings a person has
+MOST_BYTES = 64 << 10       # all of them, as JSON
 
 
 class Refused(Exception):
@@ -62,68 +31,37 @@ class Refused(Exception):
 
 
 def check(key: str, value):
-    """The value, if `key` takes it (None: back to its default)."""
-    k = BY_KEY.get(key)
-    if k is None:
-        raise Refused(400, f"no setting called {key}: `pointman config list --defaults` lists them")
-    if value is None:
-        return None
-    if k.type == "bool" and not isinstance(value, bool):
-        raise Refused(400, f"{key} is true or false, not {value!r}")
-    if k.type == "enum" and value not in k.values:
-        raise Refused(400, f"{key} is one of {', '.join(k.values)}, not {value!r}")
-    if k.type == "handles":
-        if not isinstance(value, list) or not all(isinstance(h, str) for h in value) or len(value) > 200:
-            raise Refused(400, f"{key} is a list of handles, like [\"scene\"]")
-        return sorted({h.strip().lstrip("@").lower() for h in value if h.strip()})
-    if k.type == "number":
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
-                or not k.min <= value <= k.max:
-            raise Refused(400, f"{key} is a number from {k.min:g} to {k.max:g}, not {value!r}")
-        return float(value)
-    if k.type == "theme":
-        if not isinstance(value, str) or not (value == "auto" or THEME_ID.fullmatch(value)):
-            raise Refused(400, f"{key} is auto or a theme's id, like \"miami\", not {value!r}")
+    """The value, if it's one core keeps for `key` (None: back to the default, which the clients know)."""
+    if not isinstance(key, str) or len(key) > MOST_KEY or not KEY.fullmatch(key):
+        raise Refused(400, f"{key!r} isn't an app setting's name: app. then lowercase parts, like app.panes.bar")
+    if value is None or isinstance(value, bool):
         return value
-    if k.type == "keys":
-        try:
-            return keybindings.check(value, alone=keybindings.place(key.removeprefix("app.keys.")) is not None)
-        except ValueError as e:
-            raise Refused(400, f"{key}: {e}") from None
-    return value
-
-
-THEME_ID = re.compile(r"[a-z][a-z0-9-]{1,31}")
-
-
-def known_theme(conn, member_id: int, theme_id: str) -> bool:
-    """A theme this person can wear: a built-in one, or one of theirs."""
-    from . import themes
-
-    if theme_id in themes.builtin_ids():
-        return True
-    return conn.execute("SELECT 1 FROM person_theme_files WHERE member_id = ? AND id = ?",
-                        (member_id, theme_id)).fetchone() is not None
-
-
-def schema() -> list[dict]:
-    return [{"key": k.key, "type": k.type, "default": k.default, "doc": k.doc,
-             **({"values": list(k.values)} if k.values else {}),
-             **({"min": k.min, "max": k.max} if k.min is not None else {})} for k in KEYS]
+    if isinstance(value, (int, float)):
+        if not math.isfinite(value):
+            raise Refused(400, f"{key}: a number has to be finite")
+        return value
+    if isinstance(value, str):
+        if len(value) > MOST_STRING:
+            raise Refused(400, f"{key}: a string of at most {MOST_STRING} characters")
+        return value
+    if isinstance(value, list):
+        if len(value) > MOST_LIST or not all(isinstance(v, str) and len(v) <= MOST_ITEM for v in value):
+            raise Refused(400, f"{key}: a list of at most {MOST_LIST} strings, each at most {MOST_ITEM} characters")
+        return value
+    raise Refused(400, f"{key}: a setting is true or false, a number, a string or a list of strings")
 
 
 def get(conn, member_id: int) -> dict:
-    """{version, values (every key, defaults filled in), set (the keys they set), updated_at, updated_by}."""
+    """{version, values (the keys they set: the clients know the defaults), set (the same keys), updated_at,
+    updated_by}."""
     row = conn.execute("SELECT * FROM person_config WHERE member_id = ?", (member_id,)).fetchone()
-    own = (db.loads(row["config"], {}) or {}) if row else {}
-    own = {k: v for k, v in own.items() if k in BY_KEY}
-    values = {k.key: k.default for k in KEYS} | own
+    values = (db.loads(row["config"], {}) or {}) if row else {}
     by = None
     if row and row["updated_by"]:
         m = conn.execute("SELECT handle FROM members WHERE id = ?", (row["updated_by"],)).fetchone()
         by = m["handle"] if m else None
     return {"version": row["version"] if row else 0, "values": values,
-            "set": sorted(own),
+            "set": sorted(values),
             "updated_at": row["updated_at"] if row else None, "updated_by": by}
 
 
@@ -133,9 +71,6 @@ def save(conn, member_id: int, version: int, changes: dict, by: int) -> dict:
     if not isinstance(changes, dict) or not changes:
         raise Refused(400, "values: the settings to change, like {\"app.panes.terminal.on_exit\": \"close\"}")
     checked = {k: check(k, v) for k, v in changes.items()}
-    for k, v in checked.items():
-        if BY_KEY[k].type == "theme" and v not in (None, "auto") and not known_theme(conn, member_id, v):
-            raise Refused(400, f"{k}: there's no theme called {v} (`pointman themes list` has them)")
     t = db.now()
     with db.transaction(conn):
         row = conn.execute("SELECT version, config FROM person_config WHERE member_id = ? FOR UPDATE",
@@ -148,11 +83,9 @@ def save(conn, member_id: int, version: int, changes: dict, by: int) -> dict:
                 own.pop(k, None)
             else:
                 own[k] = v
-        if any(BY_KEY[k].type == "keys" for k in checked):
-            # one key does one thing: what these keys and the ones kept say together
-            prefix = "app.keys."
-            if problem := keybindings.clash({k[len(prefix):]: v for k, v in own.items() if k.startswith(prefix)}):
-                raise Refused(400, problem)
+        if len(own) > MOST_KEYS or len(json.dumps(own)) > MOST_BYTES:
+            raise Refused(400, f"your settings would be more than core keeps ({MOST_KEYS} settings, "
+                               f"{MOST_BYTES >> 10} KiB): unset some first")
         if row is None:
             conn.execute("""INSERT INTO person_config (member_id, version, config, updated_at, updated_by)
                             VALUES (?, 1, ?, ?, ?)""", (member_id, db.dumps(own), t, by))

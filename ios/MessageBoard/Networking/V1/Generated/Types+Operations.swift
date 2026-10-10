@@ -288,119 +288,6 @@ internal enum Operations {
             }
         }
     }
-    /// Config Schema
-    ///
-    /// Every setting: what it takes, its default, and what it does. Any token: a node renders app.toml
-    /// from it, the CLI checks `set` against it.
-    ///
-    /// - Remark: HTTP `GET /config/schema`.
-    /// - Remark: Generated from `#/paths//config/schema/get(configSchema)`.
-    internal enum ConfigSchema {
-        internal static let id: Swift.String = "configSchema"
-        internal struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/config/schema/GET/header`.
-            internal struct Headers: Sendable, Hashable {
-                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ConfigSchema.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ConfigSchema.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            internal var headers: Operations.ConfigSchema.Input.Headers
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - headers:
-            internal init(headers: Operations.ConfigSchema.Input.Headers = .init()) {
-                self.headers = headers
-            }
-        }
-        internal enum Output: Sendable, Hashable {
-            internal struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/config/schema/GET/responses/200/content`.
-                internal enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/config/schema/GET/responses/200/content/application\/json`.
-                    case json(Components.Schemas.ConfigSchemaOut)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    internal var json: Components.Schemas.ConfigSchemaOut {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                internal var body: Operations.ConfigSchema.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                internal init(body: Operations.ConfigSchema.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// Successful Response
-            ///
-            /// - Remark: Generated from `#/paths//config/schema/get(configSchema)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.ConfigSchema.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            internal var ok: Operations.ConfigSchema.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        internal enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            internal init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            internal var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            internal static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
     /// List Extensions
     ///
     /// Every extension the caller can install: what it adds (commands, tools for agents) and its
@@ -1811,7 +1698,7 @@ internal enum Operations {
     }
     /// Get Config
     ///
-    /// Your settings, every key with its default filled in where you set none.
+    /// Your settings: the ones you set (the apps and the CLI know every setting's default).
     ///
     /// - Remark: HTTP `GET /me/config`.
     /// - Remark: Generated from `#/paths//me/config/get(getConfig)`.
@@ -1924,8 +1811,9 @@ internal enum Operations {
     /// Put Config
     ///
     /// Change some of your settings, with the version you read: 409 with `current` if another device of
-    /// yours changed them since; 400 for a key there's no such setting for, or a value it doesn't take. Your
-    /// apps get `config.updated`.
+    /// yours changed them since; 400 for a key that isn't an `app.*` name, or a value too big or of no kind
+    /// core keeps. Core doesn't know the settings: the clients check a value before they send it. Your apps
+    /// get `config.updated`.
     ///
     /// - Remark: HTTP `PUT /me/config`.
     /// - Remark: Generated from `#/paths//me/config/put(putConfig)`.

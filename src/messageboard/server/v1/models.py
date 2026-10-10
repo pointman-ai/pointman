@@ -1550,25 +1550,10 @@ class LayoutOut(BaseModel):
     updated_by: str | None = Field(None, description="who saved it last (a handle: you, or an agent of yours)")
 
 
-class ConfigKeyOut(BaseModel):
-    """One setting: what it takes, its default, and what it does (`pointman config list --defaults`)."""
-    key: str = Field(examples=["app.panes.terminal.on_exit"])
-    type: str = Field(description="enum | bool | handles | number | theme | keys")
-    default: Any = None
-    doc: str
-    values: list[str] | None = Field(None, description="an enum's")
-    min: float | None = Field(None, description="a number's least")
-    max: float | None = Field(None, description="a number's most")
-
-
-class ConfigSchemaOut(BaseModel):
-    keys: list[ConfigKeyOut]
-
-
 class ConfigOut(BaseModel):
     """A person's settings (MB-364): the same on every device of theirs, and in ~/.config/pointman/app.toml."""
     version: int = Field(description="0: none set yet")
-    values: dict[str, Any] = Field(description="every key, its default filled in where they set none")
+    values: dict[str, Any] = Field(description="the keys they set; a key not here is at its default, which the clients know")
     set: list[str] = Field(default_factory=list, description="the keys they set themselves")
     updated_at: str | None = None
     updated_by: str | None = Field(None, description="who changed them last (a handle)")

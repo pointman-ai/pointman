@@ -7,7 +7,7 @@ import tomllib
 from pathlib import Path
 
 from messageboard.projects import model as projects_model
-from messageboard.server import person_config, settings as core_settings
+from messageboard.server import settings as core_settings
 
 REPO = Path(__file__).resolve().parent.parent
 TOOLS = REPO / "docs" / "dev" / "tools"
@@ -24,7 +24,8 @@ def test_every_source_is_on_the_page():
     page = generator()
     groups = page.groups()
     keys = {k["key"] for g in groups for k in g["keys"]}
-    assert {k.key for k in person_config.KEYS} <= keys
+    assert {s['key'] for s in tomllib.loads((REPO / 'settings/app.toml').read_text())['setting']} <= keys
+    assert {f"app.keys.{a['id']}" for a in tomllib.loads((REPO / 'keys/keys.toml').read_text())['action']} <= keys
     assert {s.env_name for s in core_settings.SETTINGS} <= keys
     for rel in ("ios/settings.toml", "node/settings.toml"):
         listed = tomllib.loads((REPO / rel).read_text(encoding="utf-8"))
