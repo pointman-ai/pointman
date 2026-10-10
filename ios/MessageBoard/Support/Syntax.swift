@@ -209,7 +209,9 @@ enum Syntax {
             }
             // numbers
             if ch.isNumber, i == s.startIndex || !(s[s.index(before: i)].isLetter || s[s.index(before: i)] == "_") {
-                var j = i
+                // on from the numeral after this one: "²", "½" and "三" are numbers but not hex digits, and
+                // starting here took none of them and went round for ever (a code block froze the app)
+                var j = s.index(after: i)
                 while j < s.endIndex, s[j].isHexDigit || s[j] == "." || s[j] == "_" || s[j] == "x" || s[j] == "e" { j = s.index(after: j) }
                 add(s[i..<j], .number); i = j; lineStart = false; continue
             }
