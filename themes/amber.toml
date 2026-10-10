@@ -67,7 +67,7 @@ color = ["#FFB000", "#FF8C00CC", "#FFB00080"]
 amplitude = 0.07
 length = 0.6
 line = 2.2
-speed = 1.2
+speed = 0.2                         # a slow trace (James, 5827 [6495]: it was 1.2)
 
 [[scene.layer]]
 kind = "grain"

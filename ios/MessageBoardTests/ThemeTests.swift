@@ -75,7 +75,7 @@ final class ThemeTests: XCTestCase {
 
     func testSchemaHasEveryKind() throws {
         let schema = try ThemeSchema.bundled.get()
-        XCTAssertEqual(Set(schema.sections.keys), ["theme", "sky", "hues", "syntax", "terminal", "scene"])
+        XCTAssertEqual(Set(schema.sections.keys), ["theme", "sky", "hues", "syntax", "terminal", "glow", "scene"])
         XCTAssertTrue(schema.sections["theme"]!.required)
         XCTAssertFalse(schema.sections["scene"]!.required)
         // every kind the schema has draws, and every kind that draws is in the schema
