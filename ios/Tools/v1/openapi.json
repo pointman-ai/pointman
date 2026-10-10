@@ -1105,6 +1105,12 @@
      "name": {
       "title": "Name",
       "type": "string"
+     },
+     "shares": {
+      "default": false,
+      "description": "shares its panes with the person's other devices that share (PUT /v1/me/devices/{id})",
+      "title": "Shares",
+      "type": "boolean"
      }
     },
     "required": [
@@ -1115,6 +1121,20 @@
      "created_at"
     ],
     "title": "DeviceOut",
+    "type": "object"
+   },
+   "DeviceSettings": {
+    "properties": {
+     "share_panes": {
+      "description": "on: this device moves onto the shared layout (its own becomes it when there's none yet); off: it gets a copy of the shared one as its own",
+      "title": "Share Panes",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "share_panes"
+    ],
+    "title": "DeviceSettings",
     "type": "object"
    },
    "DocOut": {
@@ -1258,7 +1278,7 @@
      },
      "layout": {
       "$ref": "#/components/schemas/LayoutOut",
-      "description": "layout.updated (yours): your layout as it is now"
+      "description": "layout.updated: this device's layout as it is now"
      },
      "move": {
       "$ref": "#/components/schemas/MoveOut",
@@ -1322,7 +1342,7 @@
       "type": "string"
      },
      "type": {
-      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (yours: your panes' layout, saved from another device or by an agent of yours) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now)",
+      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now)",
       "examples": [
        "post.created"
       ],
@@ -3172,8 +3192,12 @@
     "type": "object"
    },
    "LayoutOut": {
-    "description": "A person's layout in a workspace: the same on each of their devices (docs/dev/panes.md).",
+    "description": "A device's layout in a workspace: its own, or the one its person's devices that share use\n(docs/dev/panes.md, thread 7235).",
     "properties": {
+     "device": {
+      "$ref": "#/components/schemas/PaneDevice",
+      "description": "the device whose layout this is, the caller's; null for a token with no device (the CLI, a node), which reads the shared one"
+     },
      "updated_at": {
       "title": "Updated At",
       "type": "string"
@@ -5094,6 +5118,34 @@
      "expires_at"
     ],
     "title": "PairingOut",
+    "type": "object"
+   },
+   "PaneDevice": {
+    "description": "One of a person's devices, as its panes go (James, thread 7235): its own layout, or the one it shares\nwith their other devices that share.",
+    "properties": {
+     "id": {
+      "examples": [
+       "dev_3"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "shares": {
+      "description": "uses the layout shared by the person's devices that share; off by default",
+      "title": "Shares",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "shares"
+    ],
+    "title": "PaneDevice",
     "type": "object"
    },
    "PaneOut": {
@@ -8712,6 +8764,62 @@
      }
     ],
     "summary": "Remove Device",
+    "tags": [
+     "you"
+    ]
+   },
+   "put": {
+    "description": "One of your devices' settings: `share_panes` (James, thread 7235). Each device keeps its own panes\nunless you share them: on, it moves onto the layout your devices that share use (its own becomes it when\nthere's none yet); off, it gets a copy of that as its own. Its apps get `layout.updated`. Yours only;\naudited.",
+    "operationId": "setDevice",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "device",
+      "required": true,
+      "schema": {
+       "title": "Device",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DeviceSettings"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PaneDevice"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Set Device",
     "tags": [
      "you"
     ]
@@ -13580,7 +13688,7 @@
   },
   "/workspaces/{ws}/layout": {
    "get": {
-    "description": "Your layout in this workspace: which panes, where. The same on each of your devices.",
+    "description": "This device's layout in this workspace: which panes, where. Its own, unless it shares (PUT\n/v1/me/devices/{id}); a token with no device reads the shared one.",
     "operationId": "getLayout",
     "parameters": [
      {
@@ -13626,7 +13734,7 @@
     ]
    },
    "put": {
-    "description": "Save your layout, with the version you read (0 for none): 409 with the newer one when another of\nyour devices (or an agent of yours) saved since. Your other apps get `layout.updated`.",
+    "description": "Save this device's layout, with the version you read (0 for none): 409 with the newer one when\nanother device sharing it (or an agent of yours) saved since. The other apps that use it get\n`layout.updated`.",
     "operationId": "putLayout",
     "parameters": [
      {

@@ -121,6 +121,7 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
 | `GET`/`POST /v1/workspaces/{ws}/jobs` · `GET …/jobs/{job}` · `POST …/jobs/{job}/cancel` | work for machines (renders, stills, extensions' commands): ask, follow, cancel |
 | `GET /v1/workspaces/{ws}/machines` · `POST …/machines/{machine}/approve` · `…/reject` | machines' keys for secrets; approve by the fingerprint you compared (owners, admins). Each with the devices its node has pinned (`devices`) |
 | `POST /v1/workspaces/{ws}/machines/{machine}/devices` · `DELETE …/devices/{fingerprint}` | a device the machine trusts trusts another of yours there, or stops trusting one: a signed `device.allow`/`device.remove` job to its node (owners' device apps, audited; terminals.md) |
+| `GET`/`PUT /v1/workspaces/{ws}/layout` · `GET`/`POST /v1/me/devices` · `PUT`/`DELETE /v1/me/devices/{dev}` | this device's panes' layout: its own, or the one your devices that share use (`device` says which; [panes.md](panes.md), thread 7235). Your devices' keys, and `share_panes` to move one onto the shared layout or give it its own again (yours only, audited) |
 
 A post attaches files by id (`files` on a new thread or reply; text, files, or both). A post
 that's a command does it, as on every surface: `/spawn`, `/despawn`, `/pin`, `/unpin`, `/secrets allow|disallow`

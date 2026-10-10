@@ -83,7 +83,8 @@ token, so one person can be in several workspaces and URLs mean the same to ever
 
 | Area | Endpoints |
 |---|---|
-| **Me and workspaces** | `GET /v1/me` · `GET/POST /v1/workspaces` · `…/members` (invite, role, remove) · `GET/DELETE /v1/apps/{id}` (apps signed in as you) |
+| **Me and workspaces** | `GET /v1/me` · `GET/POST /v1/workspaces` · `…/members` (invite, role, remove) · `GET/DELETE /v1/apps/{id}` (apps signed in as you) · `GET/POST /v1/me/devices`, `PUT/DELETE /v1/me/devices/{id}` (your devices' keys; `share_panes`) |
+| **Panes** | `…/panes` (open, list, close an extension's pane) · `GET/PUT …/layout`: the caller's device's layout, its own unless it shares (`device` says which; thread 7235), [panes.md](panes.md) |
 | **Channels and threads** | `…/channels` · `…/channels/{id}/threads` · `…/threads/{id}` (posts, read, rename, pins) · `…/dms` |
 | **Posts** | `…/posts/{id}`: edit, delete, `reactions`, `answer` (decisions) |
 | **Attention** | `…/inbox` · `…/needs-you` (+ `done`) · `…/search` (words + meaning, filters) |

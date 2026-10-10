@@ -228,9 +228,8 @@ terminal pane moves to its agent's session. Context is ids only: `thread`, `item
 
 ## Layouts
 
-A layout is data, kept per person in core, so the Mac and the iPad open the same panes and a relaunch
-brings them back. It's windows, each with tabs, each tab a tree of splits and panes (James, 5179
-[5226]):
+A layout is data, kept in core for each of a person's devices, so a relaunch brings its panes back. It's
+windows, each with tabs, each tab a tree of splits and panes (James, 5179 [5226]):
 
 ```json
 GET/PUT /v1/workspaces/{ws}/layout
@@ -251,7 +250,24 @@ GET/PUT /v1/workspaces/{ws}/layout
   is safe to share, and an agent can arrange one for a task ("this thread, its PR, its agent's
   terminal"; [Agents drive panes](#agents-drive-panes)).
 - Native kinds, core's own data drawn by the apps: `thread`, `project` (the Project pane: `{project: key}`, a native project or one an extension serves, MB-376; none while it's picking), `terminal`, `inbox`, `asset` (a file or artifact on the board) and `page` (a docs or Spacesheep page by its https:// url, until the spacesheep extension serves pages as panes; loupe, 5179 [5264]).
-- `version` guards against two devices saving over each other: a 409 carries the newer layout.
+- `version` guards against two saves crossing (two devices that share, or a device and an agent): a 409
+  carries the newer layout.
+- **Each device keeps its own panes** (James, thread 7235 [7331]). Only the devices their person set to
+  share use one layout between them, and by default none share:
+  - A device is the one its app's token registered (`POST /v1/me/devices`, `devices.token_id`; the same
+    key from a new token moves the device onto it). `GET`/`PUT …/layout` act on the caller's device's
+    layout and say which: `device: {id, name, shares}`. A token with no device (the CLI, a node) reads
+    and saves the shared one, with `device: null`.
+  - `PUT /v1/me/devices/{id}` with `{"share_panes": true}` moves the device onto the shared layout, or
+    makes its own the shared one when there's none yet. `false` gives it a copy of the shared one as its
+    own. The device's own person only, audited, and its version never goes back. Settings › Panes ›
+    "Share panes with my other devices" in the apps.
+  - `layout.updated` reaches only the apps whose device uses that layout. Its `subject` in the event
+    log is the device's id, or 0 for the shared layout.
+  - Before this, each person had one layout. At the deploy it belongs to nobody (`unclaimed`), and each
+    device still shows it until the first one reads it or saves to it. That device keeps it (in
+    practice James's Mac). The others start empty and not sharing. Core can't tell which device saved
+    it last: layouts kept no token.
 - Limits: 8 windows, 20 tabs each, 64 panes in all, 8 splits deep, 64 KiB.
 - On the iPhone and iPad, the windows' tabs show as one tab strip, and a tab as a stack: one pane at a
   time, the rest a swipe away. On the iPhone (and an iPad window too narrow for tiles) the stack is
@@ -268,23 +284,30 @@ can't: a person's panes are theirs alone.
   run; else whoever mentioned it last in the past 6 hours (a resident session the channel pushes posts
   to has no run); else whoever spawned it; else its workspace's owner. So an agent always has someone's
   screen to show things on (James, thread 4815 [5541]), and only one person's at a time.
-- **Its tools** (MCP, MB-344), which change the person's layout in core. Places are addresses
-  (`w1:t2:p3`; `t2` a whole tab):
+- **Which device.** Each device keeps its own panes, so the agent picks one (James, thread 7235 [7335]).
+  `read_layout` lists each of the person's devices, whether its app is open now, and its panes.
+  Addresses start with a short name made from the device's name (`iphone:w1:t1:p2`: "James's
+  iPhone" is `iphone`, "Pointman on this iPad" is `ipad`). `open_pane` takes `device=`, which it needs
+  when the person has more than one; the error lists them. With one device it's that one. A person
+  with no device yet has only the shared layout, and its addresses name none. A pane moves only
+  within one device.
+- **Its tools** (MCP, MB-344), which change the device's layout in core. Places are addresses
+  (`iphone:w1:t2:p3`; `iphone:t2` a whole tab):
 
   | Tool | Does |
   |---|---|
-  | `open_pane(extension, pane, target \| thread_id \| terminal_of \| project \| page, at?, split?, new_tab?)` | Opens one: an extension's pane, a thread, a terminal on an agent's session, a project's board (its key), or a web page by its https:// link (the apps' own `page` pane, as a Spacesheep page an agent made; thread 6914). Beside `at` (a pane, or into a tab), else beside the thread the agent is working in, else in the front tab; `new_tab` puts it in a new tab. Answers its address |
-  | `move_pane(pane, to, split?)` | Moves one beside another, or into a tab |
+  | `open_pane(extension, pane, target \| thread_id \| terminal_of \| project \| page, device?, at?, split?, new_tab?)` | Opens one on `device`: an extension's pane, a thread, a terminal on an agent's session, a project's board (its key), or a web page by its https:// link (the apps' own `page` pane, as a Spacesheep page an agent made; thread 6914). Beside `at` (a pane, or into a tab), else beside the thread the agent is working in, else in the front tab; `new_tab` puts it in a new tab. Answers its address and whether that device's app is open now |
+  | `move_pane(pane, to, split?)` | Moves one beside another, or into a tab, on the same device |
   | `close_pane(pane)` | Closes one |
-  | `read_layout()` | Each pane's address, tab and what it is, never what's in it |
+  | `read_layout()` | Each device (open now or not), then each of its panes' address, tab and what it is, never what's in it |
 
   The person's switch is two settings ([config.md](config.md)): `app.panes.agents` (all agents) and
   `app.panes.blocked` (some, by handle). A web page also needs `app.links.open` at `pane`, the default: at
   `browser` the person opens links in their browser, and `open_pane(page=)` tells the agent to post the link
   instead (thread 5404).
 
-- **How it shows.** Core saves the layout (a new `version`) and sends `layout.updated` to the person's
-  apps, which open, move or close panes to match. A pane an agent opened says so ("opened by @cairn"),
+- **How it shows.** Core saves the device's layout (a new `version`) and sends `layout.updated` to the
+  apps that use it, which open, move or close panes to match. A pane an agent opened says so ("opened by @cairn"),
   and each change comes with an Undo. On the iPhone, where one pane shows at a time, an agent's new
   pane waits behind a badge unless the person is in the thread that agent is working in.
 - **An off switch.** A person can turn it off for themselves (Settings › Panes › "Let agents arrange
