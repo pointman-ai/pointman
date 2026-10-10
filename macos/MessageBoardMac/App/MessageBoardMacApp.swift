@@ -26,6 +26,9 @@ struct MessageBoardMacApp: App {
                 }
         }
         .defaultSize(width: 1280, height: 820)
+        // the Mac's tests run inside this app: its window stays shut there, as it opened on James's screen for
+        // each run (and signed in, before PairedBoard.usable); the tests make the windows they need
+        .defaultLaunchBehavior(NSClassFromString("XCTestCase") == nil ? .automatic : .suppressed)
         .commands {
             BoardCommands(model: model, nav: nav)
             PanelCommands(model: model, nav: nav)
