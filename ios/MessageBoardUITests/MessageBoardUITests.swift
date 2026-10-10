@@ -1333,7 +1333,7 @@ final class MessageBoardUITests: XCTestCase {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad only") }
         let app = try launch()
         let gears = app.buttons.matching(NSPredicate(format: "label == 'Settings'"))
-        for screen in ["Today", "Inbox", "Machines"] {
+        for screen in ["Today", "Inbox", "Projects", "Machines"] {
             let row = app.staticTexts[screen].firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 15), screen)
             row.tap()

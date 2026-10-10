@@ -224,6 +224,23 @@ final class TourUITests: XCTestCase {
         field.typeText(text)
     }
 
+    /// The gear opens Settings, from Today, the Board, Inbox, Projects and Machines (iPhone).
+    @MainActor
+    func testTheGearOpensSettings() throws {
+        let app = try launch()
+        for tab in ["Today", "Board", "Inbox", "Projects", "Machines"] {
+            self.tab(app, tab)
+            sleep(1)
+            let gear = app.navigationBars.buttons["Settings"].firstMatch
+            XCTAssertTrue(gear.waitForExistence(timeout: 10), "\(tab): a gear")
+            gear.tap()
+            let done = app.buttons["Done"].firstMatch
+            XCTAssertTrue(done.waitForExistence(timeout: 5), "\(tab): Settings opens")
+            shot(app, "gear-\(tab)")
+            if done.exists { done.tap(); sleep(1) }
+        }
+    }
+
     @MainActor
     func testABigTextFileOpens() throws {
         guard let asset = env["TOUR_LOG_ASSET"] else { throw XCTSkip("set TEST_RUNNER_TOUR_LOG_ASSET") }

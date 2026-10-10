@@ -51,6 +51,8 @@ struct ProjectsView: View {
         }
         .lookSky()
         .navigationTitle("Projects")
+        // the gear, as every other tab has (Projects had none: Settings was a tab away; iobugs, thread 7376)
+        .toolbar { if !model.columns { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } } }   // the iPad's sidebar has it
         .task { await load() }
         .refreshable { await load() }
     }
