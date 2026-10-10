@@ -530,6 +530,7 @@ final class MessageBoardUITests: XCTestCase {
     /// every project's lane; a pinch back in returns to the project. Then a bar's end dragged to a new
     /// day, with Undo. In DAILIES_LOOK.
     func testGanttZoomIPad() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad only") }
         let look = env["DAILIES_LOOK"] ?? "dawn"
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = try ganttLaunch(look)
@@ -630,6 +631,7 @@ final class MessageBoardUITests: XCTestCase {
     /// The iPad in landscape, in the look DAILIES_LOOK: Today in the middle column. Screenshot it with
     /// `xcrun simctl io <device> screenshot` while DAILIES_HOLD keeps it up (rotate it by 90°).
     func testLooksIPad() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad only") }
         let app = try launch(["-look", env["DAILIES_LOOK"] ?? "pulse"])
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(app.staticTexts["Today"].firstMatch.waitForExistence(timeout: 15))
