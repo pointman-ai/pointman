@@ -62,10 +62,14 @@ final class AppModel {
     /// why the last board refresh failed (offline or not), until one works
     var boardError: LoadFailure?
 
-    // live updates (API v1's events): a revision per channel that open views watch
+    // live updates (API v1's events): a revision per channel that open views watch, moved by what changes
+    // its list of threads (not a run's step or a reaction)
     var channelRevs: [Int: String] = [:]
     /// goes up with every page of events: lists across channels (inbox, Needs you) reload on it
     var boardRev = 0
+    /// goes up with the events that can change your inbox (its count moved, a read, a post gone, a
+    /// decision or question changed): the Inbox reloads on these only
+    var inboxRev = 0
     var liveUpdates = false
     /// each thread's files in order, for swiping between them (kept from the thread's own view)
     var threadMedia: [Int: [ThreadMedia]] = [:]
@@ -175,9 +179,17 @@ final class AppModel {
     /// The same, for every run in the workspace (a thread's or not): Today's agents at work move with
     /// them rather than every 30 s.
     var liveRunsAll: [AgentRun] = []
+    /// Projects' items as their events last said (item.created, item.updated, item.moved): Today's tasks
+    /// done move with them rather than being asked for again.
+    var liveItems: [BoardV1.Item] = []
+    /// goes up when Needs you's list changes (keepNeedsYou), for the screens that show it
+    var needsYouRev = 0
     /// how many times events fell too far behind to follow: open screens load again
     var gaps = 0
     @ObservationIgnored private var eventCursor: String?
+    /// the app is in the background (or the Mac asleep): events aren't followed until it's back
+    @ObservationIgnored private(set) var away = false
+    @ObservationIgnored private var backAgain: [CheckedContinuation<Void, Never>] = []
 
     /// your role in it: owner | admin | member | guest
     @ObservationIgnored private(set) var workspaceRole: String?
@@ -458,6 +470,7 @@ final class AppModel {
         if defaults.object(forKey: "MBLiveEvents") != nil && !defaults.bool(forKey: "MBLiveEvents") { return }
         var pause = 2.0
         while !Task.isCancelled {
+            await untilBack()
             guard let api else {
                 try? await Task.sleep(for: .seconds(5))
                 continue
@@ -494,21 +507,50 @@ final class AppModel {
             } catch {
                 // a failed request (a 429, a stalled connection) keeps live updates on while it retries:
                 // turning them off made the open thread reload every 4 s and the board every 10 s, more
-                // requests, more 429s (patchbay, thread 1018 [3055]). Screens poll every 60 s meanwhile.
+                // requests, more 429s (patchbay, thread 1018 [3055]). Nothing is lost meanwhile: the next
+                // ask goes on from the same cursor, or core says there's a gap. A poll stopped because the
+                // app went away waits for it to come back instead.
+                if away { continue }
                 try? await Task.sleep(for: .seconds(pause))
                 pause = min(pause * 2, 60)
             }
         }
     }
 
+    /// The app went to the background (or the Mac to sleep): its long poll stops now, rather than when
+    /// the system suspends it, and no other is asked until it's back; its connection goes after a while
+    /// (Wire). Nothing is lost: the events are followed on from the same cursor.
+    func wentAway() {
+        away = true
+        Wire.shared.wentAway()
+    }
+
+    /// Back in front: a new connection if it was away long (Wire), and the events followed again.
+    func cameBack() {
+        Wire.shared.cameBack()
+        away = false
+        let waiting = backAgain
+        backAgain = []
+        for w in waiting { w.resume() }
+    }
+
+    /// Returns once the app is in front (at once if it is).
+    private func untilBack() async {
+        guard away else { return }
+        await withCheckedContinuation { backAgain.append($0) }
+    }
+
     /// What a page of events changes: the channels they happened in, the badges, the machines.
     func apply(_ events: [BoardV1.Event]) {
         guard !events.isEmpty else { return }
         boardRev += 1
+        var unknown = false
         for e in events {
-            // a thread's status and faces change in place (LiveThreadState): nothing a channel lists
-            if let ch = BoardV1.number(e.channel), e._type != "thread.status", e._type != "thread.present" {
+            // only what changes a channel's list: a run's step, a reaction, a thread's status or faces
+            // change in place (LiveRuns, LiveThreadState), and reloaded an open channel's list each time
+            if let ch = BoardV1.number(e.channel), Self.listEvents.contains(e._type) {
                 channelRevs[ch] = e.cursor
+                if !channels.isEmpty, !channels.contains(where: { $0.id == ch }) { unknown = true }
             }
             if e._type == "layout.updated" {
                 if var l = e.layout.flatMap(PaneLayout.init(core:)), l.version > (paneLayout?.version ?? -1) {
@@ -528,6 +570,12 @@ final class AppModel {
             if e._type == "themes.updated" {                // your themes, changed on another device or in ~/.config/pointman/themes
                 Task { await refreshThemes(force: true) }
                 continue
+            }
+            if e._type.hasPrefix("item."), let item = e.item {
+                var all = liveItems
+                all.removeAll { $0.id == item.id }
+                all.append(item)
+                liveItems = Array(all.suffix(50))
             }
             if e._type == "run.updated", let r = e.run, let run = V1Models.run(r) {
                 var all = liveRunsAll
@@ -572,10 +620,15 @@ final class AppModel {
             }
         }
         badges(from: events)
+        if unknown { reloadBoardSoon() }                    // a channel this app hasn't listed yet (new, or a new DM)
         if events.contains(where: { $0._type == "run.updated" || $0._type == "job.updated" }) {
             refreshStatusSoon()
         }
     }
+
+    /// The events that change what a channel's list of threads shows: its threads, their last posts,
+    /// titles, counts and unread dots.
+    private static let listEvents: Set<String> = ["thread.created", "post.created", "post.edited", "post.deleted", "thread.read"]
 
     /// The events that move the badges, each with `counts` from a core that sends them; the rest (a
     /// status, faces, an edit, a reaction, a run, at-work rows, items, agents) don't. Asking for any
@@ -587,8 +640,9 @@ final class AppModel {
     /// every few seconds while agents post; only Needs you is, at most every 15 s. An event that
     /// might change them without saying (an older core, a kind this app doesn't know) asks as before.
     private func badges(from events: [BoardV1.Event]) {
-        var ask = false, told = false
+        var ask = false, told = false, inbox = false
         for e in events where Self.badgeEvents.contains(e._type) {
+            if e._type == "thread.read" || e._type == "post.deleted" { inbox = true }    // a row's dot, or a row gone
             guard let c = e.counts else { ask = true; continue }
             told = true
             countsInEvents = true
@@ -600,10 +654,13 @@ final class AppModel {
             if inboxUnread != c.inbox {
                 inboxUnread = c.inbox
                 inboxMoved = true
+                inbox = true
             }
         }
+        let cards = events.contains { $0._type == "question.updated" || $0._type == "permission.updated" }
+        if ask || inbox || cards { inboxRev += 1 }
         if ask { reloadBoardSoon() }
-        else if told || events.contains(where: { $0._type == "question.updated" || $0._type == "permission.updated" }) { needsYouSoon() }
+        else if told || cards { needsYouSoon() }
     }
 
     /// Something you did may have moved the badges (read a thread, came back to the front): when core's
@@ -630,7 +687,7 @@ final class AppModel {
     /// Needs you as core sent it: its count for the badge, and the list for its screens (Today shows
     /// it when the count moves, rather than asking again: three asks at launch were one, thread 2800).
     func keepNeedsYou(_ list: [NeedsYouItem]) {
-        if list != needsYouCache { needsYouCache = list }
+        if list != needsYouCache { needsYouCache = list; needsYouRev += 1 }
         if list.count != needsYou { needsYou = list.count }
     }
 
@@ -645,6 +702,19 @@ final class AppModel {
             statusReload = nil
             if !Task.isCancelled { await refreshStatus() }
         }
+    }
+
+    /// How often what core sends no events for is asked: the machines' nodes, members' names and faces.
+    static let slowRefresh: TimeInterval = 300
+    @ObservationIgnored private var slowAt = Date()
+
+    /// The board and the machines again, for what has no events (`ifDue`: only if it's been slowRefresh).
+    func refreshSlowly(ifDue: Bool = false) async {
+        if ifDue, Date().timeIntervalSince(slowAt) < Self.slowRefresh { return }
+        slowAt = Date()
+        async let board: Void = refreshBoard()
+        async let status: Void = refreshStatus()
+        _ = await (board, status)
     }
 
     /// a board refresh is waiting (tests)

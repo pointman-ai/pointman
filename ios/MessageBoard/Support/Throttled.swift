@@ -3,6 +3,7 @@ import SwiftUI
 /// A reload set off by a value that can change many times a second (each event's revision): it runs
 /// after a short wait, then at most once per `every` while the value keeps changing, the last change
 /// always covered (MB-311: Inbox reloaded for every page of events, a channel's list for each post).
+/// Shared with the iPhone and iPad.
 private struct ThrottledReload<V: Equatable>: ViewModifier {
     let value: V
     let every: Duration

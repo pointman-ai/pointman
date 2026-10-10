@@ -111,20 +111,15 @@ struct API {
         return try V1Models.thread(t).orThrow()
     }
 
-    /// A thread with its newest posts (MB-200): `earlier` pages back (`earlierPosts`).
-    func forumThread(_ id: Int) async throws -> ThreadDetail {
-        try await v1.threadDetail(id, in: try await ws()).orThrow()
-    }
-
-    /// A thread's screen, in one request where core can (MB-313): the thread with its newest posts and
-    /// pins, and the runs going on in it (nil from an older core: ask `activeRuns` as before).
-    func threadScreen(_ id: Int) async throws -> (detail: ThreadDetail, runs: [AgentRun]?) {
+    /// A thread's screen in one request (MB-313): the thread with its newest posts (MB-200: `earlier`
+    /// pages back, `earlierPosts`) and pins, and the runs going on in it.
+    func threadScreen(_ id: Int) async throws -> (detail: ThreadDetail, runs: [AgentRun]) {
         let got = try await v1.threadScreen(id, in: try await ws())
         return (try got.detail.orThrow(), got.runs)
     }
 
-    /// The runs going on in a thread, in one request where core can; nil from an older core.
-    func threadRuns(_ id: Int) async throws -> [AgentRun]? {
+    /// The runs going on in a thread, in its head's answer.
+    func threadRuns(_ id: Int) async throws -> [AgentRun] {
         try await v1.threadRuns(id, in: try await ws())
     }
 
@@ -515,8 +510,10 @@ struct API {
     /// Marks every thread in a channel read.
     func markChannelRead(_ channel: Int) async throws { try await v1.readChannel("ch_\(channel)", in: try await ws()) }
 
-    func inboxSeen(upTo message: Int) async throws {
-        _ = try await v1.inboxSeen(through: "post_\(message)", in: try await ws())
+    /// Your inbox seen up to a post; what's unread in it now, for the badge.
+    @discardableResult
+    func inboxSeen(upTo message: Int) async throws -> Int {
+        try await v1.inboxSeen(through: "post_\(message)", in: try await ws())
     }
 
     /// What a post can start with: "/" in a composer lists these.
@@ -840,7 +837,14 @@ final class Wire: @unchecked Sendable {
     /// longer away than core keeps an idle connection (its HTTP/3 closes one after 30 s)
     static var awayLimit: TimeInterval = 30
 
-    func wentAway() { lock.withLock { awayAt = Date() } }
+    /// Away: the long polls under way stop now (AppModel.wentAway asks no more until it's back), so
+    /// nothing waits on the network in the background.
+    func wentAway() {
+        lock.withLock {
+            awayAt = Date()
+            for poll in polls { poll.task.cancel() }
+        }
+    }
 
     /// Back after longer than core keeps an idle connection: requests go on a new session (a new
     /// connection) at once, and the long poll on the old one stops and asks again, rather than each

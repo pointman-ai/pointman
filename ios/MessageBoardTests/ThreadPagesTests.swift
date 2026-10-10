@@ -172,7 +172,7 @@ final class ThreadPagesTests: XCTestCase {
             throw XCTSkip("set TEST_RUNNER_DAILIES_SERVER, _TOKEN and _LONG_THREAD")
         }
         let api = API(baseURL: server, token: token)
-        let opened = try await api.forumThread(thread)
+        let opened = try await api.threadScreen(thread).detail
         XCTAssertEqual(opened.posts.count, ThreadPages.first)
         XCTAssertNotNil(opened.earlier)
         XCTAssertEqual(opened.posts.map(\.id), opened.posts.map(\.id).sorted())

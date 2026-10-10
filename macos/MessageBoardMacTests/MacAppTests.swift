@@ -1570,7 +1570,7 @@ final class PerfTests: XCTestCase {
     /// What drawing each post costs in text work (markdown, links, pills, mentions), for a thread.
     func testPostTextCost() async throws {
         let (model, _, thread, _) = try board()
-        let detail = try await model.api!.forumThread(thread)
+        let detail = try await model.api!.threadScreen(thread).detail
         let start = Date()
         for m in detail.posts { _ = MessageText.attributed(m.body, me: "james") }
         let ms = Date().timeIntervalSince(start) * 1000

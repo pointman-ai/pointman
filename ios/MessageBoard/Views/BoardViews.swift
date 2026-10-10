@@ -304,18 +304,16 @@ struct CategoryView: View {
         .refreshable { await load() }
         .task {
             Perf.start("channel")
+            Requests.shared.clicked("channel \(channelId)")
             if threads.isEmpty, let cached = model.channelCache[channelId] { threads = cached }   // at once
             await load()
         }
-        .onChange(of: model.channelRevs[channelId]) { _, _ in if onScreen { Task { await load() } } }
+        // core's events say when its list changes, at most every 3 s while posts come (as on the Mac), and a
+        // gap in them when to load it whole: no timer
+        .reload(on: model.channelRevs[channelId]) { if onScreen { await load() } }
+        .onChange(of: model.gaps) { _, _ in if onScreen { Task { await load() } } }
         .onAppear { if loaded { Task { await load() } }; onScreen = true }
         .onDisappear { onScreen = false }
-        .task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(model.liveUpdates ? 60 : 8))
-                await load()
-            }
-        }
     }
 
     /// The first page again, keeping any older pages already loaded.
@@ -529,6 +527,8 @@ struct ThreadView: View {
     @State private var runsChanged = 0
     /// it has been on screen before (onAppear's reload is for coming back to it)
     @State private var appearedBefore = false
+    /// the read mark waiting for a burst of posts to pass (markRead)
+    @State private var readMark: Task<Void, Never>?
 
     private var mine: Bool { thread?.author?.id == model.me?.id }
 
@@ -656,7 +656,7 @@ struct ThreadView: View {
         }
         // what the app has, in the first frame rather than after it (the Mac's MB-309/310): in .task it came a
         // frame late, after the empty thread had drawn, and its timing missed that frame (sprint, thread 6216)
-        .onAppear { Perf.start("thread"); opening = model.openingFrom(threadId); showCached() }
+        .onAppear { Perf.start("thread"); Requests.shared.clicked("thread \(threadId)"); opening = model.openingFrom(threadId); showCached() }
         .task { await load() }
         .keepsDraft($text, place: "thread-\(threadId)")      // what you were writing, back when you return (649 [2420])
         .keepsDraftFiles($pending, place: "thread-\(threadId)")
@@ -671,12 +671,7 @@ struct ThreadView: View {
         .onAppear { if appearedBefore { Task { await load() } }; appearedBefore = true; appeared = true }
         .onDisappear { appeared = false }
         .onChange(of: underCards) { _, under in if !under && appeared { Task { await load() } } }   // back from the panes
-        .task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(model.liveUpdates ? 60 : 4))
-                if onScreen { await load() }
-            }
-        }
+        // and no timer: core's events say what changes here, a gap in them when to load it all (livePosts)
     }
 
     /// The posts kept current from events (MB-200; patchbay, 1018 [3055]): only what happens to them
@@ -853,7 +848,9 @@ struct ThreadView: View {
         do {
             let knownBefore = posts.last?.id   // what came after it while core answered stays (your post, say)
             let runEvents = model.liveRuns[threadId]   // and runs that started or ended meanwhile (LiveRuns)
-            let t = try await api.forumThread(threadId)
+            // the thread, its newest posts, pins and runs in one request (MB-313), as on the Mac: in
+            // parts, it was four
+            let (t, screenRuns) = try await api.threadScreen(threadId)
             let opening = readUpTo == 0        // before this load marks it read
             var page = ThreadPages.merged(.init(posts: posts, earlier: earlier), newest: .init(posts: t.posts, earlier: t.earlier),
                                           knownBefore: knownBefore)
@@ -878,8 +875,7 @@ struct ThreadView: View {
             }
             if (t.present ?? []) != present { present = t.present ?? [] }
             if (t.status ?? []) != status { status = t.status ?? [] }
-            let active = (try? await api.activeRuns(channel: t.thread.channelId))?.filter { $0.threadId == t.thread.id } ?? []
-            let current = LiveRuns.merged(active, with: LiveRuns.changed(runEvents, model.liveRuns[threadId]))
+            let current = LiveRuns.merged(screenRuns, with: LiveRuns.changed(runEvents, model.liveRuns[threadId]))
             if current != runs { runs = current }
             failure = nil
             var seen = ThreadDetail(thread: t.thread, posts: page.posts, present: t.present, status: t.status,
@@ -889,10 +885,21 @@ struct ThreadView: View {
             model.remember(seen)
             if onScreen || readUpTo == 0, let last = page.posts.last?.id, last > readUpTo {
                 readUpTo = last
-                try? await api.markThreadRead(threadId, upTo: last)
-                await model.refreshBoard()
+                markRead(last)
             }
         } catch { failure = LoadFailure(error) }
+    }
+
+    /// Read up to `post`, once a burst of posts has passed. Its thread.read event carries the badges, so
+    /// the board isn't asked for them again (a whole board refresh after each read was 4-6 requests).
+    private func markRead(_ post: Int) {
+        readMark?.cancel()
+        readMark = Task {
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled, let api = model.api else { return }
+            try? await api.markThreadRead(threadId, upTo: post)
+            model.badgesMayHaveChanged()
+        }
     }
 
     /// What's new since the newest post core gave, when one arrives: the thread's head and pins, and
@@ -921,17 +928,15 @@ struct ThreadView: View {
             model.remember(seen)
             if onScreen, let last = all.last?.id, last > readUpTo {
                 readUpTo = last
-                try? await api.markThreadRead(threadId, upTo: last)
-                await model.refreshBoard()
+                markRead(last)
             }
         } catch { failure = LoadFailure(error) }
     }
 
-    /// The agents at work here, after their runs change.
+    /// The agents at work here, after their runs change: the thread's own, in its head's answer (MB-313).
     private func loadRuns() async {
         let runEvents = model.liveRuns[threadId]
-        guard let api = model.api, let thread,
-              let active = try? await api.activeRuns(channel: thread.channelId).filter({ $0.threadId == thread.id }) else { return }
+        guard let api = model.api, let active = try? await api.threadRuns(threadId) else { return }
         let current = LiveRuns.merged(active, with: LiveRuns.changed(runEvents, model.liveRuns[threadId]))
         if current != runs { runs = current }
     }
@@ -1262,23 +1267,22 @@ struct InboxView: View {
             if !model.columns { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
         }
         .refreshable { await load() }
-        // only while on screen: loading marks the inbox seen (a covered inbox would eat new badges)
-        .onChange(of: model.boardRev) { _, _ in if onScreen { Task { await load() } } }
+        // only while on screen: loading marks the inbox seen (a covered inbox would eat new badges). Only
+        // the events that can change it, not every page of events (a run's step, someone's status), and no
+        // timer: a gap in the events says when to load it whole
+        .reload(on: model.inboxRev) { if onScreen { await load() } }
+        .onChange(of: model.gaps) { _, _ in if onScreen { Task { await load() } } }
         .onAppear {
             onScreen = true
             Perf.start("inbox")
+            Requests.shared.clicked("inbox")
             if items.isEmpty && needs.isEmpty, let cached = model.inboxCache {   // at once
                 items = cached.items
                 needs = model.needsYouCache ?? []
             }
         }
         .onDisappear { onScreen = false }
-        .task {
-            while !Task.isCancelled {
-                await load()
-                try? await Task.sleep(for: .seconds(model.liveUpdates ? 60 : 8))
-            }
-        }
+        .task { await load() }
     }
 
     private func channelTitle(_ id: Int) -> String {
@@ -1290,7 +1294,7 @@ struct InboxView: View {
         do {
             async let waiting = try? api.needsYou()
             let page = try await api.inbox()
-            items = page.items
+            if page.items != items { items = page.items }        // the same 100 rows set again drew each one again
             if let n = await waiting, n != needs { needs = n }
             model.inboxCache = page
             model.needsYouCache = needs
@@ -1299,9 +1303,9 @@ struct InboxView: View {
             failure = nil
             loaded = true
             if let newest = page.items.first?.message.id, page.unread > 0 {
-                // seen once they're on screen; the unread dots stay until the next load
-                try? await api.inboxSeen(upTo: newest)
-                await model.refreshBoard()
+                // seen once they're on screen; the unread dots stay until the next load. Core answers with
+                // the badge, so the board isn't asked for it again
+                if let unread = try? await api.inboxSeen(upTo: newest) { model.inboxUnread = unread }
             }
         } catch { failure = LoadFailure(error) }
     }

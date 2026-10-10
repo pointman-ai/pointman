@@ -179,60 +179,30 @@ struct BoardV1 {
         }
     }
 
-    /// A thread and its newest posts (`newest` of them), oldest first, as the thread screen shows them
-    /// (the apps' own models, through V1Models), with its pins and the cursor for the posts before
-    /// those (`earlier`; nil when they start at the thread's first post). The thread, its pins and its
-    /// newest posts side by side: one round trip however long the thread is (MB-200).
-    /// Whether core answers a thread with its posts, pins and runs (`include`, MB-313); nil until asked.
-    /// An older core leaves them out, and the screen is asked for in parts as before.
-    private static let screens = Flag()
-
-    /// A thread's screen in one request (MB-313): its head, newest posts, pins and the runs going on in
-    /// it. `runs` is nil from an older core, which this asks in parts (and then doesn't try again).
-    func threadScreen(_ id: Int, in ws: String, newest: Int = ThreadPages.first) async throws -> (detail: ThreadDetail?, runs: [AgentRun]?) {
-        if await Self.screens.value != false {
-            let head = try await thread("thr_\(id)", in: ws, include: "posts,pins,runs", limit: newest)
-            if let posts = head.posts {
-                await Self.screens.set(true)
-                var detail = V1Models.detail(head, posts: posts, pins: head.pins ?? [])
-                detail?.earlier = head.earlier
-                return (detail, (head.runs ?? []).compactMap(V1Models.run))
-            }
-            await Self.screens.set(false)
-        }
-        return (try await threadDetail(id, in: ws, newest: newest), nil)
-    }
-
-    func threadDetail(_ id: Int, in ws: String, newest: Int = ThreadPages.first) async throws -> ThreadDetail? {
-        let thr = "thr_\(id)"
-        async let head = thread(thr, in: ws)
-        async let pinned = pins(thr, in: ws)
-        let page = try await posts(thr, in: ws, after: nil, newest: true, limit: newest)
-        var detail = V1Models.detail(try await head, posts: Array(page.items.reversed()), pins: try await pinned)
-        detail?.earlier = page.next
-        return detail
+    /// A thread's screen in one request (MB-313): its head, its newest posts (`newest` of them, oldest
+    /// first, as the apps' own models) with the cursor for the posts before those (`earlier`; nil when
+    /// they start at the thread's first post), its pins, and the runs going on in it.
+    func threadScreen(_ id: Int, in ws: String, newest: Int = ThreadPages.first) async throws -> (detail: ThreadDetail?, runs: [AgentRun]) {
+        let head = try await thread("thr_\(id)", in: ws, include: "posts,pins,runs", limit: newest)
+        var detail = V1Models.detail(head, posts: head.posts ?? [], pins: head.pins ?? [])
+        detail?.earlier = head.earlier
+        return (detail, (head.runs ?? []).compactMap(V1Models.run))
     }
 
     /// A thread with only the posts after `post` (the newest a screen has from core), oldest first:
     /// what a new post's reload needs, not the whole thread again (MB-200). `more`: over a page of them.
+    /// Its pins come in its head's answer: two requests, not three.
     func threadDetail(_ id: Int, in ws: String, after post: Int) async throws -> (detail: ThreadDetail?, more: Bool) {
         let thr = "thr_\(id)"
-        if await Self.screens.value == true {          // its pins in its head's answer: two requests, not three
-            async let head = thread(thr, in: ws, include: "pins")
-            let page = try await posts(thr, in: ws, after: "post_\(post)")
-            let h = try await head
-            return (V1Models.detail(h, posts: page.items, pins: h.pins ?? []), page.next != nil)
-        }
-        async let head = thread(thr, in: ws)
-        async let pinned = pins(thr, in: ws)
+        async let head = thread(thr, in: ws, include: "pins")
         let page = try await posts(thr, in: ws, after: "post_\(post)")
-        return (V1Models.detail(try await head, posts: page.items, pins: try await pinned), page.next != nil)
+        let h = try await head
+        return (V1Models.detail(h, posts: page.items, pins: h.pins ?? []), page.next != nil)
     }
 
-    /// The runs going on in a thread, in its head's answer (MB-313); nil from an older core.
-    func threadRuns(_ id: Int, in ws: String) async throws -> [AgentRun]? {
-        guard await Self.screens.value == true else { return nil }
-        return (try await thread("thr_\(id)", in: ws, include: "runs").runs ?? []).compactMap(V1Models.run)
+    /// The runs going on in a thread, in its head's answer (MB-313).
+    func threadRuns(_ id: Int, in ws: String) async throws -> [AgentRun] {
+        (try await thread("thr_\(id)", in: ws, include: "runs").runs ?? []).compactMap(V1Models.run)
     }
 
     func thread(_ thr: String, in ws: String, include: String? = nil, limit: Int? = nil) async throws -> V1Models.Thread {
@@ -567,12 +537,6 @@ struct StubTransport: ClientTransport {
         let (status, data) = try await answer(request.method.rawValue, path, headers)
         return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(data))
     }
-}
-
-/// A yes, a no or not known yet, shared across tasks.
-actor Flag {
-    private(set) var value: Bool?
-    func set(_ v: Bool) { value = v }
 }
 
 /// A value behind a lock, for the clients kept across tasks.

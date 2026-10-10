@@ -11,7 +11,10 @@ struct MessageBoardApp: App {
     @State private var tiles = TouchTiles()
     @Environment(\.scenePhase) private var phase
 
-    init() { Perf.start("launch") }                   // until the first screen has content (MB-199)
+    init() {
+        Perf.start("launch")                          // until the first screen has content (MB-199)
+        Requests.shared.clicked("launch", for: 15)    // each launch request, as CLICKREQ lines (as on the Mac)
+    }
 
     var body: some Scene {
         WindowGroup {

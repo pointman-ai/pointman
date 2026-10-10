@@ -115,29 +115,30 @@ struct MainTabs: View {
                 .animation(.smooth, value: tiles.sync(model).arranged?.by)
         }
         .task {
-            // keep the board, the Mac's status and the badges fresh while the app is open: core's
-            // events reload what changed the moment it does (followEvents), and this catches up now
-            // and then, or every 10 s while events can't be followed
+            // the board, the machines and the badges at launch; from then on core's events keep them
+            // current (followEvents). What has no events yet, the machines' nodes and members' names
+            // and faces, is asked every 5 minutes while the app is in front (it was the board every
+            // 60 s and the machines every 3 minutes; ionet, thread 7376)
             await model.preferFallback()
             async let board: Void = model.refreshBoard()
             async let status: Void = model.refreshStatus()
             _ = await (board, status)
-            var tick = 0
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(model.liveUpdates ? 60 : 10))
-                await model.refreshBoard()
-                if tick % 3 == 0 {
-                    await model.refreshStatus()
-                }
-                tick += 1
+                try? await Task.sleep(for: .seconds(AppModel.slowRefresh))
+                if model.away { continue }
+                await model.refreshSlowly(ifDue: true)
             }
         }
         .task { await model.followEvents() }        // others' posts the moment they're written
         .task { await model.openTerminalFromLaunch() }
         .task { await model.registerDevice() }                // MB-271: this device's key, for signed terminals
         .onChange(of: phase) { _, new in
-            if new == .background { Wire.shared.wentAway() } else if new == .active { Wire.shared.cameBack() }   // first: a new connection
-            if new == .active { Task { await model.refreshBoard() } }
+            // first: the events stop in the background, and back, a new connection and the events again,
+            // which bring what happened meanwhile (and the slow parts, if they're due)
+            if new == .background { model.wentAway() } else if new == .active, model.away {
+                model.cameBack()
+                Task { await model.refreshSlowly(ifDue: true) }
+            }
             if new == .background { model.terminal?.wentAway() } else if new == .active { model.terminal?.cameBack() }
             // panes too: after a while away core has closed them, so they open again (shipwright, 5179 [5451])
             if new == .background { model.paneHubFor?.hub.wentAway() } else if new == .active {

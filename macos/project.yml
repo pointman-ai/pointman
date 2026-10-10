@@ -50,6 +50,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/App/AppModel.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/Throttled.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/Keychain.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Format.swift

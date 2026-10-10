@@ -174,10 +174,12 @@ struct TodayView: View {
     @State private var loaded: Bool
     @State private var showWorking = false
     /// today's inbox as read so far, so a reload asks only for what's newer (one page, not every
-    /// page back to midnight), and the done tasks; both read whole every 5 minutes and each new day
+    /// page back to midnight), and the done tasks; both read whole each new day and after a gap in events
     @State private var inboxToday: [InboxItem] = []
     @State private var closed: [BoardV1.Item] = []
     @State private var wholeAt: (day: Double, at: Date)?
+    /// the day shown (its midnight): a new day loads it whole
+    @State private var day = Calendar.current.startOfDay(for: .now).timeIntervalSince1970
 
     /// `showing`: a day to draw as it is (renders, previews), without asking core.
     init(showing: TodayState? = nil, open: @escaping (Route) -> Void, go: @escaping (TodayPlace) -> Void) {
@@ -233,11 +235,39 @@ struct TodayView: View {
                 open(route)
             }
         }
-        .task {
-            while !Task.isCancelled {
-                await load()
-                try? await Task.sleep(for: .seconds(30))
+        // and the rest from core's events too, not every 30 s (four requests each time; ionet, thread 7376):
+        // the inbox's results when it moves, tasks as they close, the machines with their refresh; whole
+        // again each new day and after a gap in the events
+        .task { await load() }
+        .task(id: day) {
+            let next = Calendar.current.date(byAdding: .day, value: 1, to: Date(timeIntervalSince1970: day)) ?? .now
+            try? await Task.sleep(for: .seconds(max(1, next.timeIntervalSinceNow + 1)))
+            guard !Task.isCancelled else { return }
+            day = Calendar.current.startOfDay(for: .now).timeIntervalSince1970
+            await load()
+        }
+        .onChange(of: model.gaps) { _, _ in Task { await load() } }
+        .onChange(of: model.inboxRev) { _, _ in if loaded { Task { await loadInbox() } } }
+        .onChange(of: model.liveItems) { old, new in
+            let changed = new.filter { !old.contains($0) }
+            guard loaded, !changed.isEmpty else { return }
+            for item in changed {
+                closed.removeAll { $0.id == item.id }
+                closed.append(item)                  // closedToday keeps only the tasks done today
             }
+            var next = state
+            next.closed = TodayState.closedToday(closed, since: day)
+            if next != state { withAnimation { state = next } }
+        }
+        .onChange(of: model.lastStatusAt) { _, _ in
+            var next = state
+            next.machines = model.machines.count
+            next.machinesOnline = model.machines.filter(\.online).count
+            if loaded, next != state { withAnimation { state = next } }
+        }
+        // Needs you's list, as its events last moved it (keepNeedsYou)
+        .onChange(of: model.needsYouRev) { _, _ in
+            if let list = model.needsYouCache, list != state.needs { state.needs = list }
         }
         // the count moved: the list came with it (keepNeedsYou), or one was dealt with here; reloading
         // the whole page for it ran three times in the launch's first 6 s (thread 2800 [5067])
@@ -290,6 +320,20 @@ struct TodayView: View {
         }
         if !loaded { Perf.end("today", "\(next.needs.count) need you") }
         loaded = true
+    }
+
+    /// Today's results since the newest one here, when the inbox moves: one page, not the whole day.
+    private func loadInbox() async {
+        guard let api = model.api else { return }
+        let newest = inboxToday.map(\.message.createdAt).max() ?? day
+        guard let items = try? await api.inbox(since: newest) else { return }
+        inboxToday = TodayState.merged(items, into: inboxToday)
+        var next = state
+        next.done = TodayState.results(inboxToday, since: day)
+        if next != state {
+            withAnimation { state = next }
+            model.disk?.save(today: KeptToday(day: day, state: next))
+        }
     }
 
     /// Done, as on the Needs you page (James, 649 [6608]): off the page at once, then core is told; if it
