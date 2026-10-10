@@ -472,6 +472,7 @@ def test_the_instructions_fit_what_claude_code_keeps(env, monkeypatch):
     ctx.refresh_instructions()
     text = server.instructions
     assert "call who_is_available first (no arguments needed)" in text and text.rstrip().endswith("#project-9")
+    assert "a web page (page=its https link" in text                     # thread 5404 [7152]
     assert "@james: a person" in text and "@thumbnails" in text and "@mac" not in text
     assert "(Work in progress" not in text        # the topics made room
 

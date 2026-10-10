@@ -105,6 +105,14 @@ def test_an_agent_opens_a_web_page_by_its_link(woken):
         "kind": "page", "url": "https://spacesheep.dev/@james/explainer", "thread": thread, "opened_by": "scene"}
     text, err = call(c, scene, "open_pane", page="http://spacesheep.dev/@james/explainer")
     assert err and "https://" in text, text
+    # James opens links in his browser (app.links.open, thread 5404 [7152]): no page, the link instead
+    c.put("/v1/me/config", headers=james, json={"version": 0, "values": {"app.links.open": "browser"}})
+    version, _ = saved(woken)
+    text, err = call(c, scene, "open_pane", page="https://spacesheep.dev/@james/explainer")
+    assert err and "browser" in text and "post the link" in text, text
+    assert saved(woken)[0] == version
+    text, err = call(c, scene, "open_pane", project="MB")                    # the rest of his panes as before
+    assert not err, text
 
 
 def test_a_shell_is_a_request_and_nobody_elses_panes_move(woken):

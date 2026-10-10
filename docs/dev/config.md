@@ -54,9 +54,10 @@ approved, which then read them.
 There are no other routes for these: the panes switch that was `/v1/me/panes` is these two settings, and its
 rows moved here once (James, [5634]: a full switch, no old routes).
 
-The table follows settings/app.toml. Core reads two of them itself, `app.panes.agents` and `app.panes.blocked`
-(whether agents may arrange your panes), and reads them as the list says: unset is yes and nobody blocked, a value
-of another kind is the default, a handle with or without its @ in any case.
+The table follows settings/app.toml. Core reads three of them itself: `app.panes.agents` and `app.panes.blocked`
+(whether agents may arrange your panes), and `app.links.open` (whether an agent may open a web page in one). It
+reads them as the list says: unset is yes, nobody blocked and `pane`, a value of another kind is the default, a
+handle with or without its @ in any case.
 
 ### The apps' keys: `app.keys.*`
 

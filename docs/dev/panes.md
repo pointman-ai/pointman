@@ -276,7 +276,9 @@ can't: a person's panes are theirs alone.
   | `read_layout()` | Each pane's address, tab and what it is, never what's in it |
 
   The person's switch is two settings ([config.md](config.md)): `app.panes.agents` (all agents) and
-  `app.panes.blocked` (some, by handle).
+  `app.panes.blocked` (some, by handle). A web page also needs `app.links.open` at `pane`, the default: at
+  `browser` the person opens links in their browser, and `open_pane(page=)` tells the agent to post the link
+  instead (thread 5404).
 
 - **How it shows.** Core saves the layout (a new `version`) and sends `layout.updated` to the person's
   apps, which open, move or close panes to match. A pane an agent opened says so ("opened by @cairn"),

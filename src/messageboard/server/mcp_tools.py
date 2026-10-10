@@ -86,7 +86,8 @@ hold threads, each with a title. It's read on a phone: keep posts short.
   (`claude:haiku` for small or watching work). Then wait_for_inbox, check and combine, /despawn each.
 - Share files: share_file(path, thread_id=...), or paste a pointman://asset/<id> link. start_sync only
   when asked.
-- Show, don't tell: open_pane puts code, a PR or usage on your person's screen.
+- Show, don't tell: open_pane puts code, a PR, usage or a web page (page=its https link, not just the
+  link) on your person's screen.
 - Numbers: post_chart(spec, thread_id=...); update_chart keeps one live.
 - Secrets move unseen: share_secret, store_secret, save_secret, use_secret. Never print one.
 - Before you @mention anyone, call who_is_available first (no arguments needed). @mention an agent in any
@@ -1567,7 +1568,8 @@ def build(ctx) -> MCPServer:
         them what you're talking about: an extension's pane (extension, pane = which of its [[panes]],
         target as it takes it, like {"url": "https://github.com/…/pull/42"}), a thread (thread_id), a project's
         board (project = its key, like MB or a Linear team's), a terminal on an agent's session (terminal_of =
-        its handle), or a web page (page = its https:// link, like a Spacesheep page you made). It goes beside
+        its handle), or a web page (page = its https:// link, like a Spacesheep page you made: anything on the
+        web you'd show them, unless they open links in their browser, when it says so). It goes beside
         `at` (w1:t2:p3, or a tab: t2), else beside the thread you're working in; split h or v; new_tab: in a
         new tab with that title. They see it at once, marked as yours, with an Undo. Returns its address."""
         async with session(context) as (conn, p, url):
@@ -1584,6 +1586,8 @@ def build(ctx) -> MCPServer:
             elif project:
                 spec = {"kind": "project", "project": project.strip().upper()}
             elif page:
+                if not pane_agents.pages_in_panes(conn, person):
+                    raise ToolError(f"@{handle} opens web links in their browser (app.links.open): post the link instead")
                 # with the thread it's for, as a link opened from a thread is: the Mac draws a page with its
                 # thread, where Add to Chat goes (thread 6914)
                 spec = {"kind": "page", "url": page.strip()} | ({"thread": working} if working else {})

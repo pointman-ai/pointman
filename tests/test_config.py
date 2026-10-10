@@ -88,6 +88,20 @@ def test_agents_may_arrange_your_panes_unless_you_say_not(env):  # noqa: F811
     assert pane_agents.allowed(conn, me, "loupe"), "a value of the wrong kind reads as the default"
 
 
+def test_agents_open_web_pages_in_a_pane_unless_links_open_in_your_browser(env):  # noqa: F811
+    """app.links.open (James, thread 5404 [7152]), read as settings/app.toml says: unset is `pane`."""
+    from messageboard.server import pane_agents
+
+    c, james = env["client"], env["james"]
+    conn = db.connect(env["data"] / "board.db")
+    me = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    assert pane_agents.pages_in_panes(conn, me)
+    c.put("/v1/me/config", headers=james, json={"version": 0, "values": {"app.links.open": "browser"}})
+    assert not pane_agents.pages_in_panes(conn, me)
+    c.put("/v1/me/config", headers=james, json={"version": 1, "values": {"app.links.open": True}})
+    assert pane_agents.pages_in_panes(conn, me), "a value of the wrong kind reads as the default"
+
+
 def test_a_node_keeps_the_settings_of_who_approved_its_machine(env):  # noqa: F811
     c, james, mac = env["client"], env["james"], env["mac"]
     assert c.get("/v1/node/config", headers=mac).status_code == 404       # not bound to a machine yet

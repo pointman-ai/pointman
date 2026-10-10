@@ -87,6 +87,14 @@ def allowed(conn, person: int, agent_handle: str) -> bool:
     return agent_handle.lower() not in names
 
 
+def pages_in_panes(conn, person: int) -> bool:
+    """Whether the person opens web links in a pane (app.links.open: `pane`, the default) rather than their
+    browser, so an agent may show them a web page in one (James, thread 5404 [7152])."""
+    from . import person_config
+
+    return person_config.get(conn, person)["values"].get("app.links.open", "pane") != "browser"
+
+
 # ---------------------------------------------------------------- a tab's tree (paths like "1.0")
 
 
