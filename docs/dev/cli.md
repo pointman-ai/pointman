@@ -329,7 +329,7 @@ pointman projects check .board/*.toml      # core checks them as apply would, an
 
 ## Secrets
 
-### `pointman config show|get|set|unset|edit`
+### `pointman config list|get|set|unset|edit`
 
 Your app settings (MB-366, epic MB-364; James, thread 4841 [5626]), which core keeps and every app follows:
 dotted keys such as `app.panes.terminal.on_exit`. `~/.config/pointman/app.toml` is a copy kept in step,
@@ -361,9 +361,9 @@ Your token ("Your token"): `--token`, `$POINTMAN_TOKEN`, else agent.toml's `proj
 without core, checks each key and value against the extension's manifest `[settings]`, and the node starts
 the extension again within 2 s of the file changing.
 
-- `pointman config show node.extensions.<id>` lists its keys and values (`(default)`, or `(not set)` for one
+- `pointman config list node.extensions.<id>` lists its keys and values (`(default)`, or `(not set)` for one
   with no default); `show node.extensions` lists every extension installed here, and `show` lists them
-  after your app settings. `show --defaults` adds each installed extension's keys after core's.
+  after your app settings. `list --defaults` adds each installed extension's keys after core's.
 - `get node.extensions.<id>.<key>` prints its value, or its default.
 - `set node.extensions.<id>.<key> <value>` takes the value as the key's type (`30`, `2.5`, `on`, `["a", "b"]`)
   and checks it against the schema (enum, minimum, maximum…) before writing the file again with every key.

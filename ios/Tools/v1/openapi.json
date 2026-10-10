@@ -923,7 +923,7 @@
     "type": "object"
    },
    "ConfigKeyOut": {
-    "description": "One setting: what it takes, its default, and what it does (`pointman config show --defaults`).",
+    "description": "One setting: what it takes, its default, and what it does (`pointman config list --defaults`).",
     "properties": {
      "default": {
       "title": "Default"

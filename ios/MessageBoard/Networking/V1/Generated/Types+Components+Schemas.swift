@@ -1295,7 +1295,7 @@ extension Components {
                 case version
             }
         }
-        /// One setting: what it takes, its default, and what it does (`pointman config show --defaults`).
+        /// One setting: what it takes, its default, and what it does (`pointman config list --defaults`).
         ///
         /// - Remark: Generated from `#/components/schemas/ConfigKeyOut`.
         internal struct ConfigKeyOut: Codable, Hashable, Sendable {

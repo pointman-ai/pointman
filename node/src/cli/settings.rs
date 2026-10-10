@@ -1,6 +1,6 @@
-//! `pointman config show | get | set | unset | edit` (MB-366, epic MB-364; James, thread 4841 [5626]): your
+//! `pointman config list | get | set | unset | edit` (MB-366, epic MB-364; James, thread 4841 [5626]): your
 //! app settings, which core keeps and every app follows, and `~/.config/pointman/app.toml`, the copy kept
-//! in step (appconfig.rs). Like Ghostty's: `show --defaults` lists every key with its default and what it
+//! in step (appconfig.rs). Like Ghostty's: `list --defaults` lists every key with its default and what it
 //! does, `set` checks the key and value, and an unknown key is an error.
 //!
 //! `node.extensions.<id>.<key>` are this machine's: each extension's settings, in
@@ -33,8 +33,8 @@ pub struct ConfigArgs {
 
 #[derive(Subcommand)]
 pub enum ConfigCmd {
-    /// Every setting and its value (the default); --defaults: what each does and its default
-    Show {
+    /// Every setting and its value (bare `pointman config` too); --defaults: what each does and its default
+    List {
         /// Only these: a key or the start of one (node.extensions.dailies)
         key: Option<String>,
         /// Every key with what it does, the values it takes and its default
@@ -122,10 +122,10 @@ fn sync(me: &Me, send: bool) -> Result<(Value, Value)> {
 }
 
 pub fn run(a: ConfigArgs) -> Result<()> {
-    let cmd = a.cmd.unwrap_or(ConfigCmd::Show { key: None, defaults: false, json: false });
+    let cmd = a.cmd.unwrap_or(ConfigCmd::List { key: None, defaults: false, json: false });
     // this machine's extensions' keys: their files, not core
     let typed = match &cmd {
-        ConfigCmd::Show { key, .. } | ConfigCmd::Edit { key } => key.as_deref(),
+        ConfigCmd::List { key, .. } | ConfigCmd::Edit { key } => key.as_deref(),
         ConfigCmd::Get { key } | ConfigCmd::Set { key, .. } | ConfigCmd::Unset { key } => Some(key.as_str()),
     };
     if let Some((id, key)) = typed.and_then(ext::split) {
@@ -133,17 +133,17 @@ pub fn run(a: ConfigArgs) -> Result<()> {
     }
     let me = connect(a.token.as_deref())?;
     match cmd {
-        ConfigCmd::Show { defaults: true, key, .. } => {
+        ConfigCmd::List { defaults: true, key, .. } => {
             let schema = me.schema().map_err(anyhow::Error::msg)?;
             let mut all = appconfig::keys(&schema, None);
             all.extend(installed().iter().flat_map(ext::keys));
             print!("{}", describe(&only(all, key.as_deref())));
         }
-        ConfigCmd::Show { json: true, .. } => {
+        ConfigCmd::List { json: true, .. } => {
             let (_, cfg) = sync(&me, false)?;
             println!("{}", serde_json::to_string_pretty(&cfg)?);
         }
-        ConfigCmd::Show { key, .. } => {
+        ConfigCmd::List { key, .. } => {
             let (schema, cfg) = sync(&me, false)?;
             print!("{}", values(&only(appconfig::keys(&schema, Some(SCOPE)), key.as_deref()), &cfg));
             if key.is_none() {
@@ -190,11 +190,11 @@ fn local(cmd: &ConfigCmd, id: &str, key: Option<&str>) -> Result<()> {
     // `show node.extensions`: every one installed here
     if id.is_empty() {
         return match cmd {
-            ConfigCmd::Show { defaults: true, .. } => {
+            ConfigCmd::List { defaults: true, .. } => {
                 print!("{}", describe(&installed().iter().flat_map(ext::keys).collect::<Vec<_>>()));
                 Ok(())
             }
-            ConfigCmd::Show { .. } => {
+            ConfigCmd::List { .. } => {
                 every_local_value();
                 Ok(())
             }
@@ -217,14 +217,14 @@ fn local(cmd: &ConfigCmd, id: &str, key: Option<&str>) -> Result<()> {
     };
     let full = |k: &str| format!("{}{id}.{k}", ext::SCOPE);
     match (cmd, key, prop) {
-        (ConfigCmd::Show { defaults: true, .. }, _, _) => {
+        (ConfigCmd::List { defaults: true, .. }, _, _) => {
             print!("{}", describe(&only(ext::keys(&m), key.map(full).as_deref())));
         }
-        (ConfigCmd::Show { json: true, .. }, _, _) => {
+        (ConfigCmd::List { json: true, .. }, _, _) => {
             let now = ext::values(&root, id).map_err(anyhow::Error::msg)?;
             println!("{}", serde_json::to_string_pretty(&Value::Object(now))?);
         }
-        (ConfigCmd::Show { .. }, Some(k), _) => {
+        (ConfigCmd::List { .. }, Some(k), _) => {
             let line = local_values(&m)?;
             print!(
                 "{}",
@@ -237,7 +237,7 @@ fn local(cmd: &ConfigCmd, id: &str, key: Option<&str>) -> Result<()> {
                     .collect::<String>()
             );
         }
-        (ConfigCmd::Show { .. }, None, _) => print!("{}", local_values(&m)?),
+        (ConfigCmd::List { .. }, None, _) => print!("{}", local_values(&m)?),
         (ConfigCmd::Get { .. }, Some(k), Some(s)) => {
             let now = ext::values(&root, id).map_err(anyhow::Error::msg)?;
             match now.get(k).or_else(|| s.get("default")) {
@@ -278,7 +278,7 @@ fn local(cmd: &ConfigCmd, id: &str, key: Option<&str>) -> Result<()> {
         (ConfigCmd::Edit { .. }, Some(_), _) => {
             bail!("edit takes the extension: pointman config edit {}{id}", ext::SCOPE)
         }
-        _ => bail!("which setting: {}{id}.<key> (`pointman config show {}{id}` lists them)", ext::SCOPE, ext::SCOPE),
+        _ => bail!("which setting: {}{id}.<key> (`pointman config list {}{id}` lists them)", ext::SCOPE, ext::SCOPE),
     }
     Ok(())
 }
@@ -378,7 +378,7 @@ fn values(keys: &[Key], cfg: &Value) -> String {
         .collect()
 }
 
-/// `show --defaults`: every key, Ghostty-style: what it does, what it takes, and its default.
+/// `list --defaults`: every key, Ghostty-style: what it does, what it takes, and its default.
 fn describe(keys: &[Key]) -> String {
     let mut out = String::new();
     for k in keys {

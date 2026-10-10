@@ -172,12 +172,12 @@ fn extension_settings_from_the_command_line() {
     assert!(text.contains("# (\"fast\" | \"slow\" · default \"fast\")\n# mode = \"fast\"\n"), "{text}");
     assert_eq!(ok(&["get", "node.extensions.demo.count"]), "5\n");
     assert_eq!(
-        ok(&["show", "node.extensions.demo"]),
+        ok(&["list", "node.extensions.demo"]),
         "node.extensions.demo.count = 5\nnode.extensions.demo.mode = \"fast\"  (default)\nnode.extensions.demo.path  (not set)\n"
     );
-    assert_eq!(ok(&["show", "node.extensions.demo.mode"]), "node.extensions.demo.mode = \"fast\"  (default)\n");
-    assert_eq!(ok(&["show", "node.extensions"]), ok(&["show", "node.extensions.demo"]), "every one installed");
-    let every = ok(&["show", "--defaults", "node.extensions.demo"]);
+    assert_eq!(ok(&["list", "node.extensions.demo.mode"]), "node.extensions.demo.mode = \"fast\"  (default)\n");
+    assert_eq!(ok(&["list", "node.extensions"]), ok(&["list", "node.extensions.demo"]), "every one installed");
+    let every = ok(&["list", "--defaults", "node.extensions.demo"]);
     assert!(every.contains("# How many\n# a whole number, at least 1\nnode.extensions.demo.count = 3\n"), "{every}");
     assert!(every.contains("# fast | slow\nnode.extensions.demo.mode = \"fast\"\n"), "{every}");
 
@@ -213,7 +213,7 @@ fn extension_settings_from_the_command_line() {
     assert_eq!(code, 0, "{out}{err}");
     assert_eq!(ok(&["get", "node.extensions.demo.count"]), "7\n");
 
-    // `show --defaults`: core's keys, then those of the extensions installed here
+    // `list --defaults`: core's keys, then those of the extensions installed here
     let core = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", core.local_addr().unwrap());
     std::thread::spawn(move || {
@@ -231,7 +231,7 @@ fn extension_settings_from_the_command_line() {
     });
     let agent = std::fs::read_to_string(dir.path("agent.toml")).unwrap();
     std::fs::write(dir.path("agent.toml"), format!("server = \"{url}\"\ntoken = \"t\"\n{agent}")).unwrap();
-    let every = ok(&["show", "--defaults"]);
+    let every = ok(&["list", "--defaults"]);
     let (app, demo) =
         (every.find("app.panes.agents = true").unwrap(), every.find("node.extensions.demo.count = 3").unwrap());
     assert!(app < demo, "{every}");

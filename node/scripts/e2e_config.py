@@ -4,7 +4,7 @@ or written.
 
 The machine's key is approved by james, so its node keeps james's app settings in
 ~/.config/pointman/app.toml: written when it connects, rewritten when the app changes one (core's
-`config` frame), and a hand edit of the file sent to core. Then the CLI: show, show --defaults, set, get,
+`config` frame), and a hand edit of the file sent to core. Then the CLI: list, list --defaults, set, get,
 unset, edit (with an editor that changes the file), and a wrong key or value refused.
 
     cargo build && PYTHONDONTWRITEBYTECODE=1 ../.venv/bin/python scripts/e2e_config.py --bin <target>/debug/pointman
@@ -93,11 +93,11 @@ def main() -> None:
         def cli(*args, **kw):
             return subprocess.run([str(a.bin), "config", *args], capture_output=True, text=True, env={**env, **kw})
 
-        out = cli("show")
+        out = cli("list")
         say(out.returncode == 0 and 'app.panes.bar = "always"' in out.stdout
             and "app.panes.agents = true  (default)" in out.stdout, f"show: {out.stdout.strip() or out.stderr}")
-        out = cli("show", "--defaults")
-        say(out.returncode == 0 and "# close | retry" in out.stdout, "show --defaults documents every key")
+        out = cli("list", "--defaults")
+        say(out.returncode == 0 and "# close | retry" in out.stdout, "list --defaults documents every key")
         out = cli("set", "panes.terminal.on_exit", "close")
         say(out.returncode == 0 and c.get("/v1/me/config", headers=james).json()["values"]
             ["app.panes.terminal.on_exit"] == "close" and '\non_exit = "close"\n' in text(),

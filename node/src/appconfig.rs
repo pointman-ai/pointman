@@ -102,7 +102,7 @@ pub fn find<'a>(keys: &'a [Key], typed: &str) -> Result<&'a Key, String> {
     let last = typed.rsplit('.').next().unwrap_or(typed);
     let near: Vec<&str> = keys.iter().map(|k| k.key.as_str()).filter(|k| k.rsplit('.').next() == Some(last)).collect();
     Err(match near.as_slice() {
-        [] => format!("no setting {typed}: `pointman config show --defaults` lists them"),
+        [] => format!("no setting {typed}: `pointman config list --defaults` lists them"),
         _ => format!("no setting {typed}; did you mean {}?", near.join(" or ")),
     })
 }
@@ -217,7 +217,7 @@ pub fn render(keys: &[Key], config: &Value) -> String {
     let mut out = format!(
         "# Your Pointman app settings. Core keeps them and every app follows them; this file is a copy kept\n\
          # in step. Uncomment a line to set it, take it out to go back to the default. `pointman config edit`\n\
-         # sends what you change, and so does the node when you save. Every key: pointman config show --defaults\n\
+         # sends what you change, and so does the node when you save. Every key: pointman config list --defaults\n\
          # version {} (core's: leave this line)\n",
         config["version"].as_i64().unwrap_or(0)
     );
@@ -697,7 +697,7 @@ pub mod tests {
     fn finds_and_coerces_keys_as_typed() {
         let all = keys(&schema(), None);
         assert_eq!(find(&all, "panes.terminal.on_exit").unwrap().key, "app.panes.terminal.on_exit");
-        assert!(find(&all, "app.panes.terminal.on_exits").unwrap_err().contains("show --defaults"));
+        assert!(find(&all, "app.panes.terminal.on_exits").unwrap_err().contains("list --defaults"));
         assert!(find(&all, "app.terminal.on_exit").unwrap_err().contains("did you mean app.panes.terminal.on_exit"));
         let on_exit = find(&all, "app.panes.terminal.on_exit").unwrap();
         assert_eq!(coerce(on_exit, "close").unwrap(), json!("close"));

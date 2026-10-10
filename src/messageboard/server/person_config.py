@@ -59,7 +59,7 @@ def check(key: str, value):
     """The value, if `key` takes it (None: back to its default)."""
     k = BY_KEY.get(key)
     if k is None:
-        raise Refused(400, f"no setting called {key}: `pointman config show --defaults` lists them")
+        raise Refused(400, f"no setting called {key}: `pointman config list --defaults` lists them")
     if value is None:
         return None
     if k.type == "bool" and not isinstance(value, bool):
