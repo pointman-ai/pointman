@@ -72,7 +72,8 @@ enum Uploader {
         guard let bigData = big.jpegData(compressionQuality: 0.88), let thumbData = thumb.jpegData(compressionQuality: 0.8)
         else { throw UploadError.unreadable }
         let name = "photo-\(Self.stamp()).jpg"
-        let sha = try await api.upload(bigData, mime: "image/jpeg") { upload.progress = $0 * 0.9 }
+        // URLSession says what's sent from its own queue: the ring moves on the main actor (as on the Mac)
+        let sha = try await api.upload(bigData, mime: "image/jpeg") { p in Task { @MainActor in upload.progress = p * 0.9 } }
         let tsha = try await api.upload(thumbData, mime: "image/jpeg")
         return try await api.createAttachment(name: name, kind: "image", files: [
             FileBody(role: "image", sha256: sha, name: name, mime: "image/jpeg", size: bigData.count,
@@ -108,7 +109,7 @@ enum Uploader {
         let size = try await AVURLAsset(url: videoURL).loadTracks(withMediaType: .video).first?.load(.naturalSize)
         let name = "video-\(Self.stamp()).\(videoURL.pathExtension.isEmpty ? "mp4" : videoURL.pathExtension)"
         let mime = videoURL.pathExtension.lowercased() == "mov" ? "video/quicktime" : "video/mp4"
-        let sha = try await api.upload(data, mime: mime) { upload.progress = 0.15 + $0 * 0.8 }
+        let sha = try await api.upload(data, mime: mime) { p in Task { @MainActor in upload.progress = 0.15 + p * 0.8 } }
         guard let posterData = poster.jpegData(compressionQuality: 0.85),
               let thumbData = poster.resized(maxPixel: 640).jpegData(compressionQuality: 0.8) else { throw UploadError.unreadable }
         let psha = try await api.upload(posterData, mime: "image/jpeg")

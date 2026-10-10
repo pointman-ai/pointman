@@ -1,3 +1,5 @@
+import Observation
+import UIKit
 import XCTest
 @testable import MessageBoard
 
@@ -41,6 +43,37 @@ final class UploadTests: XCTestCase {
         let data = random(1000)
         let sha = try await api.upload(data, mime: "image/jpeg")
         XCTAssertEqual(sha, sha256Hex(data))
+    }
+
+    /// A photo's progress moves on the main actor: URLSession says what it has sent from its own queue, and
+    /// the upload's progress was set there, changing what SwiftUI draws off the main thread (iobugs, thread
+    /// 7376). The Mac's uploader already hopped.
+    @MainActor
+    func testAPhotosProgressMovesOnTheMainThread() async throws {
+        let side = 2400, noise = random(side * side * 4)    // noise, so its JPEG is megabytes, sent in many reports
+        let cg = try XCTUnwrap(CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4,
+                                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                                       provider: try XCTUnwrap(CGDataProvider(data: noise as CFData)), decode: nil,
+                                       shouldInterpolate: false, intent: .defaultIntent))
+        let photo = try XCTUnwrap(UIImage(cgImage: cg).pngData())
+        let upload = PendingUpload(name: "photo.jpg", kind: "image")
+        final class Changes: @unchecked Sendable {
+            let lock = NSLock()
+            var main = 0, elsewhere = 0
+            func note() { lock.withLock { if Thread.isMainThread { main += 1 } else { elsewhere += 1 } } }
+        }
+        let changes = Changes()
+        func watch() {
+            withObservationTracking { _ = upload.progress } onChange: {
+                changes.note()
+                DispatchQueue.main.async { watch() }
+            }
+        }
+        watch()
+        _ = try await Uploader.image(photo, api: api, upload: upload)
+        try await Task.sleep(for: .milliseconds(300))      // the last hops land
+        XCTAssertGreaterThan(changes.main, 0, "the ring moved")
+        XCTAssertEqual(changes.elsewhere, 0, "never off the main thread")
     }
 }
 
