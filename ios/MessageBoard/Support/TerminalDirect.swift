@@ -1,49 +1,61 @@
 import CryptoKit
 import Foundation
+import IrohLib
 
 // Direct paths (docs/dev/terminals.md, "Direct paths"; James, thread 6216 [6650]; shipwright, thread 6653):
 // once core has opened a terminal, its frames take the fastest path this app can reach, the node's own
 // listener on this Mac (127.0.0.1) or on one of the machine's addresses on the same network. Core still
 // opens and closes every terminal, and carries its frames while no path is attached. Each end proves it
 // holds the terminal's key before anything flows, so a stranger on the network can't attach, and the
-// frames are the same sealed ones whichever way they go. Shared with the Mac; TerminalSession uses it.
+// frames are the same sealed ones whichever way they go. Away from home it's iroh (phase 2): a QUIC
+// stream to the node by its iroh ID, direct when the two networks allow and through n0's relay when they
+// don't. Shared with the Mac; TerminalSession uses it.
 
 /// Which way a terminal's frames go, for its header.
 enum TermPath: Equatable {
     case core, thisMac, home
+    /// iroh, straight to the node (it punched through), or through its relay
+    case peer, relayed
 
     var label: String {
         switch self {
         case .core: return "via core"
         case .thisMac: return "this Mac"
         case .home: return "home"
+        case .peer: return "direct"
+        case .relayed: return "via relay"
         }
     }
 }
 
-/// Where the node said it can be reached, with `opened`: its listener's port and up to 8 of the
-/// machine's own addresses (iroh's node ID and relay come with phase 2).
+/// Where the node said it can be reached, with `opened`: its listener's port, up to 8 of the machine's
+/// own addresses, and its iroh node ID and relay.
 struct DirectInfo: Equatable {
-    let port: Int
+    /// the node's listener, when it's on: with the listener off, or its port taken, `direct` carries only
+    /// iroh (shipwright, thread 6653 [7003]), and 127.0.0.1 and the home addresses aren't tried
+    let port: Int?
     let addrs: [String]
     var iroh: String? = nil
     var relay: String? = nil
 
-    init(port: Int, addrs: [String], iroh: String? = nil, relay: String? = nil) {
+    init(port: Int?, addrs: [String], iroh: String? = nil, relay: String? = nil) {
         self.port = port
-        self.addrs = addrs
+        self.addrs = port == nil ? [] : addrs
         self.iroh = iroh
         self.relay = relay
     }
 
-    /// `direct` on an `opened` frame, beside its op or under it; nil when it has none or no usable port.
+    /// `direct` on an `opened` frame, beside its op or under it: the listener's port and addresses, iroh's ID
+    /// and relay, or both. nil when it has none, a port that isn't one, or neither a port nor iroh.
     init?(opened frame: [String: Any]) {
-        guard let d: [String: Any] = TermFrame.field(frame, "direct"),
-              let port = (d["port"] as? NSNumber)?.intValue, (1...65535).contains(port) else { return nil }
-        self.port = port
-        addrs = ((d["addrs"] as? [Any]) ?? []).compactMap { $0 as? String }.filter { $0.count <= 64 }.prefix(8).map { $0 }
-        iroh = d["iroh"] as? String
-        relay = d["relay"] as? String
+        guard let d: [String: Any] = TermFrame.field(frame, "direct") else { return nil }
+        let port = (d["port"] as? NSNumber)?.intValue
+        if d["port"] != nil, !(1...65535).contains(port ?? 0) { return nil }
+        let iroh = (d["iroh"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        guard port != nil || iroh != nil else { return nil }
+        self.init(port: port,
+                  addrs: ((d["addrs"] as? [Any]) ?? []).compactMap { $0 as? String }.filter { $0.count <= 64 }.prefix(8).map { $0 },
+                  iroh: iroh, relay: d["relay"] as? String)
     }
 
     /// The listener on this machine: the Mac only, since no node listens on a phone, and only when the
@@ -51,7 +63,7 @@ struct DirectInfo: Equatable {
     /// another machine doesn't knock on this Mac's own node first (loupe, 6653 [6737]).
     func loopback(mine: Set<String>) -> URL? {
         #if os(macOS)
-        guard addrs.isEmpty || addrs.contains(where: { mine.contains($0.lowercased()) }) else { return nil }
+        guard port != nil, addrs.isEmpty || addrs.contains(where: { mine.contains($0.lowercased()) }) else { return nil }
         return url("127.0.0.1")
         #else
         return nil
@@ -64,7 +76,7 @@ struct DirectInfo: Equatable {
     /// `ws://192.168.1.20:7744/term`, `ws://[fd7a::1]:7744/term`: only what an address is made of (no
     /// zone, no host names), since core checks the shape and not what's in it.
     func url(_ host: String) -> URL? {
-        guard !host.isEmpty, host.allSatisfy({ $0.isHexDigit || $0 == "." || $0 == ":" }) else { return nil }
+        guard let port, !host.isEmpty, host.allSatisfy({ $0.isHexDigit || $0 == "." || $0 == ":" }) else { return nil }
         return URL(string: "ws://\(host.contains(":") ? "[\(host)]" : host):\(port)/term")
     }
 }
@@ -114,24 +126,38 @@ enum TermAttach {
         else { throw DirectRefused() }
     }
 
-    /// Tries each place together and keeps the first that attaches; the rest are closed. nil when none
-    /// did within `timeout`.
+    /// Somewhere to try: how it's reached, how long it gets to open and attach, and how to open it.
+    struct Place {
+        let path: TermPath
+        let timeout: Duration
+        let open: @Sendable () async throws -> TermSocket
+    }
+
+    /// WebSocket places, each opened with `dial`, all with the one timeout.
     static func first(_ places: [(url: URL, path: TermPath)], id: String, key: SymmetricKey, timeout: Duration,
                       dial: @escaping (URL) -> TermSocket) async -> (socket: TermSocket, path: TermPath)? {
+        await first(places.map { place in Place(path: place.path, timeout: timeout) { dial(place.url) } }, id: id, key: key)
+    }
+
+    /// Tries each place together and keeps the first that attaches; the rest are closed. nil when none did
+    /// within its time. Each ends by its deadline however its open goes (an iroh connect may not hear a
+    /// cancel), and one that opens late is closed.
+    static func first(_ places: [Place], id: String, key: SymmetricKey) async -> (socket: TermSocket, path: TermPath)? {
         await withTaskGroup(of: (socket: TermSocket, path: TermPath)?.self) { group in
             for place in places {
                 group.addTask {
-                    let socket = dial(place.url)
-                    let timer = Task { try? await Task.sleep(for: timeout); if !Task.isCancelled { socket.close() } }
+                    let held = Held()
+                    let timer = Task { try? await Task.sleep(for: place.timeout); if !Task.isCancelled { held.end() } }
                     defer { timer.cancel() }
                     do {
+                        let socket = try await held.open(place.open)
                         try await withTaskCancellationHandler {
                             try await attach(socket, id: id, key: key)
                         } onCancel: { socket.close() }
                         guard !Task.isCancelled else { socket.close(); return nil }
                         return (socket, place.path)
                     } catch {
-                        socket.close()
+                        held.end()
                         return nil
                     }
                 }
@@ -145,6 +171,145 @@ enum TermAttach {
             return nil
         }
     }
+}
+
+/// One place's socket while it's tried: its open waited for until the deadline, then given up on (closed
+/// when it comes, if it ever does), and the socket closed at the deadline once it's open.
+private final class Held: @unchecked Sendable {
+    private let lock = NSLock()
+    private var socket: TermSocket?
+    private var ended = false
+    private var waiting: CheckedContinuation<TermSocket, Error>?
+
+    func open(_ open: @escaping @Sendable () async throws -> TermSocket) async throws -> TermSocket {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<TermSocket, Error>) in
+            let gone = lock.withLock { () -> Bool in
+                if ended { return true }
+                waiting = cont
+                return false
+            }
+            if gone { cont.resume(throwing: DirectRefused()); return }
+            Task {
+                let result: Result<TermSocket, Error>
+                do { result = .success(try await open()) } catch { result = .failure(error) }
+                let cont = self.lock.withLock { () -> CheckedContinuation<TermSocket, Error>? in
+                    defer { self.waiting = nil }
+                    if case .success(let s) = result, !self.ended { self.socket = s }
+                    return self.waiting
+                }
+                if case .success(let s) = result, cont == nil { s.close() }      // too late: given up on
+                cont?.resume(with: result)
+            }
+        }
+    }
+
+    /// the deadline, or a failure: what's open closes, and a wait still going ends
+    func end() {
+        let (socket, cont) = lock.withLock { () -> (TermSocket?, CheckedContinuation<TermSocket, Error>?) in
+            ended = true
+            defer { waiting = nil }
+            return (self.socket, waiting)
+        }
+        socket?.close()
+        cont?.resume(throwing: DirectRefused())
+    }
+}
+
+/// A path that knows whether it's relayed (iroh's): the header follows it.
+protocol RelayAware: AnyObject {
+    var relayed: Bool { get }
+}
+
+/// iroh (docs/dev/terminals.md, "iroh"): one endpoint for the app, made the first time a terminal's node
+/// names its iroh ID, on n0's relays; a stream per terminal to the node by that ID, ALPN `pointman/term/1`.
+enum IrohPaths {
+    static let alpn = Data("pointman/term/1".utf8)
+
+    @MainActor private static var bound: Task<Endpoint, Error>?
+
+    /// this app's endpoint, bound once (again after a failed bind)
+    @MainActor static func endpoint() async throws -> Endpoint {
+        let task = bound ?? Task {
+            let builder = EndpointBuilder()
+            builder.applyN0()
+            return try await builder.bind()
+        }
+        bound = task
+        do { return try await task.value } catch { bound = nil; throw error }
+    }
+
+    /// A stream to the node by its iroh ID (and relay), ready for the attach.
+    static func dial(node: String, relay: String?) async throws -> TermSocket {
+        let endpoint = try await endpoint()
+        return try await IrohLink.open(endpoint, to: EndpointAddr(id: try EndpointId.fromString(s: node), relayUrl: relay, addresses: []))
+    }
+}
+
+/// One terminal's bidirectional stream to its node over iroh: the listener's messages, one JSON per line.
+/// The app opens it and writes an empty line first, since the node only sees a stream once something's
+/// written on it, then the node says hello as on the listener.
+final class IrohLink: TermSocket, RelayAware, @unchecked Sendable {
+    private let connection: Connection
+    private let sending: SendStream
+    private let receiving: RecvStream
+    /// what's read and not yet a whole line (receive has one caller at a time)
+    private var buffer = Data()
+    private let outbox: AsyncStream<Data>.Continuation
+    private var writer: Task<Void, Never>?
+
+    static func open(_ endpoint: Endpoint, to addr: EndpointAddr) async throws -> IrohLink {
+        let connection = try await endpoint.connect(addr: addr, alpn: IrohPaths.alpn)
+        let stream = try await connection.openBi()
+        let link = IrohLink(connection, stream)
+        link.write(Data("\n".utf8))
+        return link
+    }
+
+    private init(_ connection: Connection, _ stream: BiStream) {
+        self.connection = connection
+        sending = stream.send()
+        receiving = stream.recv()
+        let (lines, outbox) = AsyncStream<Data>.makeStream()
+        self.outbox = outbox
+        writer = Task { [sending, connection] in
+            for await chunk in lines {                    // in order, one at a time
+                do { try await sending.writeAll(buf: chunk) } catch {
+                    try? connection.close(errorCode: 0, reason: Data())
+                    return
+                }
+            }
+        }
+    }
+
+    private func write(_ data: Data) { outbox.yield(data) }
+
+    func send(_ frame: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: frame) else { return }
+        write(data + Data("\n".utf8))
+    }
+
+    func receive() async throws -> [String: Any] {
+        while true {
+            if let end = buffer.firstIndex(of: 0x0A) {
+                let line = buffer[buffer.startIndex..<end]
+                buffer.removeSubrange(buffer.startIndex...end)
+                if line.isEmpty { continue }
+                return (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] ?? [:]
+            }
+            let chunk = try await receiving.read(sizeLimit: 64 << 10)
+            guard !chunk.isEmpty, buffer.count + chunk.count <= 2 << 20 else { throw DirectRefused() }   // ended, or no line in 2 MiB
+            buffer.append(chunk)
+        }
+    }
+
+    func close() {
+        outbox.finish()
+        writer?.cancel()
+        try? connection.close(errorCode: 0, reason: Data())
+    }
+
+    /// iroh's selected path is a relay's (or it hasn't picked one yet)
+    var relayed: Bool { connection.paths().first(where: \.isSelected)?.isRelay ?? true }
 }
 
 /// A WebSocket to a node's direct listener: JSON text both ways, the node speaking first. A ping every

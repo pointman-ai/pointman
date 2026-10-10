@@ -26,6 +26,11 @@ packages:
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm
     exactVersion: 1.11.2
+  # terminals' iroh path (thread 6653: a path of their own away from home): n0's Swift bindings, a prebuilt
+  # XCFramework whose Mac slice is arm64 only. +12.7 MB to the app
+  IrohLib:
+    url: https://github.com/n0-computer/iroh-ffi
+    exactVersion: 1.1.0
 targets:
   MessageBoard:
     type: application
@@ -44,6 +49,8 @@ targets:
       - package: OpenAPIRuntime
       - package: OpenAPIURLSession
       - package: SwiftTerm
+      - package: IrohLib
+      - sdk: SystemConfiguration.framework      # iroh's network watching
     settings:
       base:
         # kept from v1 (Dailies) so the app updates in place and stays paired

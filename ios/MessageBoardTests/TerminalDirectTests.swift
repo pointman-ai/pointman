@@ -1,4 +1,5 @@
 import CryptoKit
+import IrohLib
 import Network
 import XCTest
 #if os(macOS)
@@ -59,6 +60,14 @@ final class TerminalDirectTests: XCTestCase {
         XCTAssertNil(DirectInfo(opened: ["op": "opened", "direct": ["port": 70000, "addrs": ["10.0.0.2"]]]))
         let many = try XCTUnwrap(DirectInfo(opened: ["op": "opened", "direct": ["port": 7744, "addrs": (1...12).map { "10.0.0.\($0)" }]]))
         XCTAssertEqual(many.addrs.count, 8)
+        // iroh alone, with the listener off or its port taken (thread 6653 [7003]): no 127.0.0.1, no home address
+        let irohOnly = try XCTUnwrap(DirectInfo(opened: ["op": "opened", "direct": ["iroh": "1c37f66e", "relay": "https://relay.example/"]]))
+        XCTAssertNil(irohOnly.port)
+        XCTAssertEqual(irohOnly.iroh, "1c37f66e")
+        XCTAssertNil(irohOnly.loopback(mine: []))
+        XCTAssertTrue(irohOnly.lan.isEmpty)
+        XCTAssertNil(DirectInfo(opened: ["op": "opened", "direct": ["relay": "https://relay.example/"]]), "neither a port nor iroh")
+        XCTAssertNil(DirectInfo(opened: ["op": "opened", "direct": ["port": 0, "iroh": "1c37f66e"]]), "a port that isn't one")
         XCTAssertEqual(TermPath.thisMac.label, "this Mac")
         XCTAssertEqual(TermPath.home.label, "home")
         XCTAssertEqual(TermPath.core.label, "via core")
@@ -462,6 +471,153 @@ final class TerminalDirectTests: XCTestCase {
         }
     }
 
+    // MARK: - iroh (phase 2)
+
+    /// iroh goes beside the home addresses, with longer to attach: away from home, the addresses don't answer
+    /// and iroh does. The header says "via relay" until iroh punches through, then "direct".
+    func testIrohAwayFromHome() async throws {
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        net.set("iroh:node-abc", .attaches())                              // 192.168.1.20 refuses: not home
+        let wire = FakeStream()
+        let session = TerminalSession(.shell(on: "nixos", in: nil), cipher: TermCipher(key: Self.key), dial: net.dial,
+                                      iroh: { try await net.iroh($0, $1, delay: .milliseconds(200)) })
+        session.resized(cols: 80, rows: 24)
+        await session.start(socket: { wire }, open: { _ in "term_7" }, sealedKey: try session.sealedKey(to: TerminalTests.pub))
+        wire.push(["t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24,
+                   "direct": ["port": 7744, "addrs": ["192.168.1.20"], "iroh": "node-abc", "relay": "https://relay.example/"]])
+        try await waitFor { session.path == .relayed }
+        XCTAssertEqual(session.path, .relayed)
+        XCTAssertTrue(TerminalLiveBanner.line(session, now: Date()).contains("via relay"))
+        let link = try XCTUnwrap(net.attached.first as? FakeIrohPath)
+        XCTAssertEqual(link.relay, "https://relay.example/", "dialled by its ID and relay")
+        session.send(Data("ls\r".utf8))
+        XCTAssertNotNil(link.sent.last { $0["t"] as? String == "term" }, "typing goes on iroh")
+        link.relayed = false
+        try await waitFor({ session.path == .peer }, seconds: 3)
+        XCTAssertEqual(session.path, .peer)
+        XCTAssertEqual(TermPath.peer.label, "direct")
+        session.close()
+    }
+
+    /// The node's listener is off (or its port taken): `direct` has only iroh, and that's all that's tried.
+    func testIrohOnly() async throws {
+        TerminalSession.ownAddresses = { ["192.168.1.20"] }               // even on the node's own Mac
+        defer { TerminalSession.ownAddresses = LocalAddresses.mine }
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        net.set("iroh:node-abc", .attaches())
+        net.set("127.0.0.1", .attaches())
+        let wire = FakeStream()
+        let session = TerminalSession(.shell(on: "studio", in: nil), cipher: TermCipher(key: Self.key), dial: net.dial,
+                                      iroh: { try await net.iroh($0, $1) })
+        session.resized(cols: 80, rows: 24)
+        await session.start(socket: { wire }, open: { _ in "term_7" }, sealedKey: try session.sealedKey(to: TerminalTests.pub))
+        wire.push(["t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24,
+                   "direct": ["iroh": "node-abc", "relay": "https://relay.example/"]])
+        try await waitFor { session.path == .relayed }
+        XCTAssertEqual(session.path, .relayed)
+        XCTAssertEqual(net.dialed.map(\.host), ["iroh:node-abc"], "no listener to knock on")
+        session.close()
+    }
+
+    /// At home the address usually wins the race; iroh, slower to connect, is let go.
+    func testHomeBeatsIroh() async throws {
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        net.set("192.168.1.20", .attaches())
+        net.set("iroh:node-abc", .attaches())
+        let wire = FakeStream()
+        let session = TerminalSession(.shell(on: "nixos", in: nil), cipher: TermCipher(key: Self.key), dial: net.dial,
+                                      iroh: { try await net.iroh($0, $1, delay: .milliseconds(300)) })
+        session.resized(cols: 80, rows: 24)
+        await session.start(socket: { wire }, open: { _ in "term_7" }, sealedKey: try session.sealedKey(to: TerminalTests.pub))
+        wire.push(["t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24,
+                   "direct": ["port": 7744, "addrs": ["192.168.1.20"], "iroh": "node-abc"]])
+        try await waitFor { session.path == .home }
+        XCTAssertEqual(session.path, .home)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertTrue(net.dialed.filter { $0.host == "iroh:node-abc" }.allSatisfy(\.closed), "iroh opened late: closed")
+        XCTAssertEqual(session.path, .home)
+        session.close()
+    }
+
+    /// A place whose open never comes back (an iroh connect that hangs) ends at its deadline, and the race
+    /// with it, rather than waiting on it.
+    func testAnOpenThatHangsEndsAtItsDeadline() async throws {
+        let start = Date()
+        let won = await TermAttach.first([TermAttach.Place(path: .relayed, timeout: .milliseconds(300)) {
+            try await Task.sleep(for: .seconds(30))
+            return FakeStream()
+        }], id: "term_7", key: TermAttach.key(Self.key))
+        XCTAssertNil(won)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2)
+    }
+
+    /// The real thing on this machine: two iroh endpoints with no relay, a node accepting on
+    /// `pointman/term/1`, and the app's IrohLink attaching over the stream after its empty first line.
+    func testIrohForReal() async throws {
+        func endpoint(_ alpns: [Data]) async throws -> Endpoint {
+            let builder = EndpointBuilder()
+            builder.applyN0DisableRelay()
+            builder.alpns(alpns: alpns)
+            return try await builder.bind()
+        }
+        let node: Endpoint
+        do { node = try await endpoint([IrohPaths.alpn]) } catch where "\(error)".contains("Operation not permitted") {
+            // the Mac app's sandbox, without network.server, can't bind iroh's UDP socket (thread 6653): the iOS run covers this
+            throw XCTSkip("This test host can't bind a UDP socket.")
+        }
+        let app = try await endpoint([])
+        let key = TermAttach.key(Self.key)
+        let serving = Task { () -> String in                                 // the node's half, as the doc has it
+            guard let incoming = await node.acceptNext() else { return "no connection" }
+            let connection = try await incoming.accept().connect()
+            let stream = try await connection.acceptBi()
+            let (recv, send) = (stream.recv(), stream.send())
+            var buffer = Data()
+            func line() async throws -> Data {
+                while true {
+                    if let end = buffer.firstIndex(of: 0x0A) {
+                        let out = buffer[buffer.startIndex..<end]
+                        buffer.removeSubrange(buffer.startIndex...end)
+                        return Data(out)
+                    }
+                    buffer.append(try await recv.read(sizeLimit: 65536))
+                }
+            }
+            func say(_ json: [String: Any]) async throws {
+                try await send.writeAll(buf: try JSONSerialization.data(withJSONObject: json) + Data("\n".utf8))
+            }
+            guard try await line().isEmpty else { return "no empty first line" }
+            let challenge = TermAttach.challenge()
+            try await say(["t": "hello", "v": 1, "challenge": challenge.base64EncodedString()])
+            let attach = try JSONSerialization.jsonObject(with: try await line()) as? [String: Any] ?? [:]
+            guard let proof = (attach["proof"] as? String).flatMap({ Data(base64Encoded: $0) }),
+                  TermAttach.verify(proof, "app", challenge: challenge, id: "term_7", key: key),
+                  let theirs = (attach["challenge"] as? String).flatMap({ Data(base64Encoded: $0) }) else { return "bad attach" }
+            try await say(["t": "term_attached", "id": "term_7",
+                           "proof": TermAttach.proof("node", challenge: theirs, id: "term_7", key: key).base64EncodedString()])
+            let frame = try JSONSerialization.jsonObject(with: try await line()) as? [String: Any] ?? [:]
+            try await say(["t": "term_ack", "id": "term_7", "seq": TermFrame.seq(frame) ?? 99])
+            return "ok"
+        }
+        let addresses = node.boundSockets().map { $0.replacingOccurrences(of: "0.0.0.0", with: "127.0.0.1")
+                                                    .replacingOccurrences(of: "[::]", with: "[::1]") }
+        let addr = EndpointAddr(id: node.id(), relayUrl: nil, addresses: addresses)
+        let won = await TermAttach.first([TermAttach.Place(path: .relayed, timeout: .seconds(8)) {
+            try await IrohLink.open(app, to: addr)
+        }], id: "term_7", key: key)
+        let link = try XCTUnwrap(won?.socket, "attached over iroh")
+        XCTAssertFalse((link as? RelayAware)?.relayed ?? true, "on this machine it's direct")
+        link.send(["t": "term", "id": "term_7", "seq": 0, "data": "AAAA"])
+        let ack = try await link.receive()
+        XCTAssertEqual(ack["t"] as? String, "term_ack")
+        XCTAssertEqual(TermFrame.seq(ack), 0)
+        let said = try await serving.value
+        XCTAssertEqual(said, "ok")
+        link.close()
+        try? await node.close()
+        try? await app.close()
+    }
+
     // MARK: - helpers
 
     private func open(_ net: FakeNetwork, addrs: [String]) async throws -> (TerminalSession, FakeStream) {
@@ -511,11 +667,32 @@ final class FakeNetwork: @unchecked Sendable {
         lock.withLock { paths.append(path) }
         return path
     }
+
+    /// iroh, by node ID: `set("iroh:<id>", …)` says how it answers, after `delay` (a relay takes a moment)
+    func iroh(_ node: String, _ relay: String?, delay: Duration = .zero) async throws -> TermSocket {
+        if delay > .zero { try await Task.sleep(for: delay) }
+        let path = FakeIrohPath(host: "iroh:" + node, node: lock.withLock { nodes["iroh:" + node] } ?? .refuses,
+                                key: key, terminal: terminal)
+        path.relay = relay
+        lock.withLock { paths.append(path) }
+        return path
+    }
+}
+
+/// An iroh stream as a test plays it: relayed until it says it punched through.
+final class FakeIrohPath: FakePath, RelayAware, @unchecked Sendable {
+    private let flag = NSLock()
+    private var _relayed = true
+    var relay: String?
+    var relayed: Bool {
+        get { flag.withLock { _relayed } }
+        set { flag.withLock { _relayed = newValue } }
+    }
 }
 
 /// The app's end of one connection to a fake listener: the node's half of the attach as the doc has
 /// it, then frames both ways (`push` is the node sending, `sent` what the app sent).
-final class FakePath: TermSocket, @unchecked Sendable {
+class FakePath: TermSocket, @unchecked Sendable {
     enum Node {
         case refuses
         case attaches(proof: Bool = true, after: Duration = .zero)

@@ -72,3 +72,10 @@ min = 0.0
 max = 1.0
 default = 0.0
 doc = "How strongly the background darkens toward the window's edges, from 0 (off) to 1 (black at the edges). Only the theme's sky and scene: panels, cards and text stay as they are."
+
+# James, thread 649 [6925]: a vim mode for the reply box, like Claude Code's, off unless you turn it on
+[[setting]]
+key = "app.compose.vim"
+type = "bool"
+default = false
+doc = "Vim keys in the Mac's reply box: Esc goes to normal mode (motions, operators, counts, visual), i back to typing, Return sends in either."

@@ -614,8 +614,11 @@ struct Composer: View {
     /// /token create …: run privately, its answer in a sheet (PrivateCommands, MB-224)
     @State private var privateRun: PrivateRun?
     @State private var picker = MentionPicker()
+    /// vim keys, while `app.compose.vim` is on (James, thread 649 [6925])
+    @State private var vim = VimKeys()
     @FocusState private var focused: Bool
 
+    private var vimOn: Bool { model.config?.composeVim ?? false }
     private var uploading: Bool { pending.contains { $0.result == nil && $0.error == nil } }
     private var failed: Int { pending.filter { $0.error != nil }.count }
     /// A thread's reply goes while its files upload (the outbox sends it once they're in: MB-242).
@@ -649,7 +652,7 @@ struct Composer: View {
                     .textFieldStyle(.plain)
                     .lineLimit(1...10)
                     .focused($focused)
-                    .onSubmit { if !takeSecret(), !takePrivate(), canSend { onSend() } }
+                    .onSubmit(submit)
                     .mentionKeys(picker, text: $text) {
                         picker.suggestions(for: text, members: model.members, me: model.me?.id)
                     }
@@ -670,13 +673,23 @@ struct Composer: View {
                         return .handled
                     }
                     .onKeyPress(.escape) {             // the draft stays; the keys go back to the list
+                        // SwiftUI asks the outer handler first, so the @ list's own Esc never came: it closes first
+                        // (vimreply, thread 649 [7078])
+                        if picker.cancel(text: &text, shown: picker.suggestions(for: text, members: model.members, me: model.me?.id)) {
+                            return .handled
+                        }
                         guard let nav else { return .ignored }
                         focused = false
                         nav.listFocus = true
                         return .handled
                     }
+                    // last, so SwiftUI asks it first; the @ list's Esc comes first, while the list shows
+                    .vimKeys(vimOn, vim, escape: {
+                        picker.cancel(text: &text, shown: picker.suggestions(for: text, members: model.members, me: model.me?.id))
+                    }, send: submit)
                     .modifier(PasteAttachments(active: focused, pending: $pending))
                     .padding(.vertical, 5)
+                if vimOn, focused { VimModeLabel(vim: vim) }
                 Button(action: { if !takeSecret(), !takePrivate() { onSend() } }) {
                     if sending || (uploading && !sendsWhileUploading) { ProgressView().controlSize(.small).frame(width: 26, height: 26) } else {
                         Image(systemName: "arrow.up.circle.fill").font(.system(size: 22))
@@ -704,11 +717,18 @@ struct Composer: View {
         // stopped after one thread. Return in the list, or clicking a row, puts you here.
         .onAppear { takeFocus() }
         .onChange(of: nav?.replyFocus) { _, _ in takeFocus() }
+        .onChange(of: focused) { _, now in if now { vim.reset() } }      // back in the box: typing
+        .onChange(of: vimOn) { _, _ in vim.reset() }
         .onReceive(NotificationCenter.default.publisher(for: .threadCommand)) { note in   // ⌘U
             if note.object as? ThreadCommand == .attach, nav?.thread == mentions.thread { importing = true }
         }
         .secretCommands($text, draft: $secret, thread: mentions.thread)
         .sheet(item: $privateRun) { PrivateCommandSheet(run: $0) }
+    }
+
+    /// Return: a command that opens a sheet, else the reply.
+    private func submit() {
+        if !takeSecret(), !takePrivate(), canSend { onSend() }
     }
 
     /// /member, /token, /machine, /pair (MB-224): run privately, the answer in a sheet, never posted.

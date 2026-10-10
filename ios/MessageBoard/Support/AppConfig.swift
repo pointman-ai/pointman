@@ -83,6 +83,10 @@ struct AppConfig: Codable, Equatable {
         return id
     }
 
+    /// Vim keys in the Mac's reply box (James, thread 649 [6925]): off unless set.
+    static let vimKey = "app.compose.vim"
+    var composeVim: Bool { values[Self.vimKey]?.bool ?? false }
+
     private static func opacity(_ value: JSONValue?) -> Double {
         guard let v = value?.double, v.isFinite else { return 1 }
         return min(1, max(leastOpacity, v))

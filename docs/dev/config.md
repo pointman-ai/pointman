@@ -48,6 +48,7 @@ approved, which then read them.
 | `app.panes.terminal.opacity` | a number, 0.1 to 1 | `1` | How solid a terminal pane's background is: lower shows the sky behind the text |
 | `app.panes.terminal.theme` | `auto`, or a theme's id | `auto` | Whose colours terminals take: the Pointman theme showing, or a theme's own `[terminal]`, a built-in one like `miami` or one of yours |
 | `app.vignette` | a number, 0 to 1 | `0` | How strongly the background darkens toward the window's edges, to black at 1 (for VR or AR glasses: no edges, just panels floating). Only the theme's sky and scene; panels, cards and text stay as they are |
+| `app.compose.vim` | true, false | false | Vim keys in the Mac's reply box: Esc for normal mode (motions, operators, counts, visual), `i` to type again, Return sends in either |
 
 There are no other routes for these: the panes switch that was `/v1/me/panes` is these two settings, and its
 rows moved here once (James, [5634]: a full switch, no old routes).
