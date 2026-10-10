@@ -177,6 +177,12 @@ fn extension_settings_from_the_command_line() {
     );
     assert_eq!(ok(&["list", "node.extensions.demo.mode"]), "node.extensions.demo.mode = \"fast\"  (default)\n");
     assert_eq!(ok(&["list", "node.extensions"]), ok(&["list", "node.extensions.demo"]), "every one installed");
+    // a path at any level (James, thread 5827 [6731]): `node` is this machine's; one nothing is under says so
+    assert_eq!(ok(&["list", "node"]), ok(&["list", "node.extensions"]));
+    let (code, out, err) = pointman(&["list", "node.extensions.demo.mo"], None);
+    assert!(code != 0 && out.is_empty() && err.contains("no setting under node.extensions.demo.mo"), "{out}{err}");
+    let one = ok(&["list", "--defaults", "node.extensions.demo.mode"]);
+    assert!(one.contains("node.extensions.demo.mode = \"fast\"") && !one.contains("count"), "{one}");
     let every = ok(&["list", "--defaults", "node.extensions.demo"]);
     assert!(every.contains("# How many\n# a whole number, at least 1\nnode.extensions.demo.count = 3\n"), "{every}");
     assert!(every.contains("# fast | slow\nnode.extensions.demo.mode = \"fast\"\n"), "{every}");
@@ -235,4 +241,9 @@ fn extension_settings_from_the_command_line() {
     let (app, demo) =
         (every.find("app.panes.agents = true").unwrap(), every.find("node.extensions.demo.count = 3").unwrap());
     assert!(app < demo, "{every}");
+    let (apps, node) = (ok(&["list", "--defaults", "app"]), ok(&["list", "--defaults", "node"]));
+    assert!(apps.contains("app.panes.agents") && !apps.contains("node.extensions"), "{apps}");
+    assert!(node.contains("node.extensions.demo.count") && !node.contains("app.panes"), "{node}");
+    let (code, _, err) = pointman(&["list", "--defaults", "app.pan"], None);
+    assert!(code != 0 && err.contains("no setting under app.pan: `pointman config list` lists them all"), "{err}");
 }

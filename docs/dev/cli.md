@@ -338,9 +338,13 @@ dotted keys such as `app.panes.terminal.on_exit`. `~/.config/pointman/app.toml` 
 with every key in it: the ones you set as values, the rest commented out with their defaults and docs.
 Uncommenting a line sets it; taking a line out puts the key back to its default.
 
-- `pointman config` (or `show`) lists each key and its value, `(default)` beside the ones you haven't set.
+- `pointman config` (or `list`) lists each key and its value, `(default)` beside the ones you haven't set.
   `--defaults` is every key with what it does, the values it takes and its default, as Ghostty's
   `+show-config --default --docs`. `--json` is core's answer as it is.
+- `pointman config list <path>` lists only what's under a path, at any level (James, thread 5827
+  [6731]): `app`, `app.panes.terminal`, `node`, `node.extensions.dailies`, or one key. A path is whole
+  parts of a key (`app.pan` matches nothing, and says so); `app.` may be left off (`panes`). It works
+  with `--defaults` too.
 - `pointman config get <key>` prints one value (a string bare), for scripts. `app.` may be left off.
 - `pointman config set <key> <value>` checks the key against core's schema and the value against its type
   (an enum's values, true/false, a number) before core checks both again. `unset <key>` puts it back.
@@ -350,7 +354,7 @@ Uncommenting a line sets it; taking a line out puts the key back to its default.
 Keeping the file in step is a three-way merge (node/src/appconfig.rs): the file, what was last written to
 it (`~/.local/state/message-board/app.toml.synced`), and core. Only the keys changed in the file since it
 was last written go to core, so a change made in an app meanwhile stays; a file made by hand sends only
-the keys it sets. `set` and `edit` send what's waiting in the file first; `show` and `get` never send,
+the keys it sets. `set` and `edit` send what's waiting in the file first; `list` and `get` never send,
 and leave a file with unsent changes as it is. The Rust node does the same by itself: it writes the file
 when it connects and when core's `{"t": "config"}` frame says the settings changed (`GET /v1/node/config`,
 the person who approved the machine), and sends what you save in it (looked at every 2 s).
@@ -364,8 +368,8 @@ without core, checks each key and value against the extension's manifest `[setti
 the extension again within 2 s of the file changing.
 
 - `pointman config list node.extensions.<id>` lists its keys and values (`(default)`, or `(not set)` for one
-  with no default); `show node.extensions` lists every extension installed here, and `show` lists them
-  after your app settings. `list --defaults` adds each installed extension's keys after core's.
+  with no default); `list node` (or `node.extensions`) lists every extension installed here, and `list`
+  lists them after your app settings. `list --defaults` adds each installed extension's keys after core's.
 - `get node.extensions.<id>.<key>` prints its value, or its default.
 - `set node.extensions.<id>.<key> <value>` takes the value as the key's type (`30`, `2.5`, `on`, `["a", "b"]`)
   and checks it against the schema (enum, minimum, maximum…) before writing the file again with every key.

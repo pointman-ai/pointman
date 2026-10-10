@@ -35,7 +35,7 @@ pub struct ConfigArgs {
 pub enum ConfigCmd {
     /// Every setting and its value (bare `pointman config` too); --defaults: what each does and its default
     List {
-        /// Only these: a key or the start of one (node.extensions.dailies)
+        /// Only those under a path: app, app.panes, node, node.extensions.dailies, or one key
         key: Option<String>,
         /// Every key with what it does, the values it takes and its default
         #[arg(long)]
@@ -128,6 +128,8 @@ pub fn run(a: ConfigArgs) -> Result<()> {
         ConfigCmd::List { key, .. } | ConfigCmd::Edit { key } => key.as_deref(),
         ConfigCmd::Get { key } | ConfigCmd::Set { key, .. } | ConfigCmd::Unset { key } => Some(key.as_str()),
     };
+    // `node` is this machine's settings: so far, its extensions' (node.extensions)
+    let typed = typed.map(|t| if t.trim().trim_end_matches('.') == "node" { "node.extensions" } else { t });
     if let Some((id, key)) = typed.and_then(ext::split) {
         return local(&cmd, id, key);
     }
@@ -137,7 +139,7 @@ pub fn run(a: ConfigArgs) -> Result<()> {
             let schema = me.schema().map_err(anyhow::Error::msg)?;
             let mut all = appconfig::keys(&schema, None);
             all.extend(installed().iter().flat_map(ext::keys));
-            print!("{}", describe(&only(all, key.as_deref())));
+            print!("{}", found(describe(&only(all, key.as_deref())), key.as_deref())?);
         }
         ConfigCmd::List { json: true, .. } => {
             let (_, cfg) = sync(&me, false)?;
@@ -145,7 +147,8 @@ pub fn run(a: ConfigArgs) -> Result<()> {
         }
         ConfigCmd::List { key, .. } => {
             let (schema, cfg) = sync(&me, false)?;
-            print!("{}", values(&only(appconfig::keys(&schema, Some(SCOPE)), key.as_deref()), &cfg));
+            let app = values(&only(appconfig::keys(&schema, Some(SCOPE)), key.as_deref()), &cfg);
+            print!("{}", found(app, key.as_deref())?);
             if key.is_none() {
                 every_local_value();
             }
@@ -164,6 +167,24 @@ pub fn run(a: ConfigArgs) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// What a list shows, or, for a path nothing is under, an error that says so.
+fn found(text: String, key: Option<&str>) -> Result<String> {
+    match key {
+        Some(k) if text.is_empty() => bail!("no setting under {k}: `pointman config list` lists them all"),
+        _ => Ok(text),
+    }
+}
+
+/// The lines of a list whose key is `path` or under it (`node.extensions.dailies.ignore`), or all of them.
+fn under(lines: &str, path: Option<&str>) -> String {
+    let Some(p) = path else { return lines.to_string() };
+    lines
+        .lines()
+        .filter(|l| l.split([' ', '=']).next().is_some_and(|k| k == p || k.starts_with(&format!("{p}."))))
+        .map(|l| format!("{l}\n"))
+        .collect()
 }
 
 /// The keys that are `key` or start with it (`app.panes`), or all of them.
@@ -187,7 +208,7 @@ fn installed() -> Vec<Manifest> {
 /// `node.extensions.<id>[.<key>]`: this machine's file for the extension, read and written here.
 fn local(cmd: &ConfigCmd, id: &str, key: Option<&str>) -> Result<()> {
     let root = ext::default_root();
-    // `show node.extensions`: every one installed here
+    // `list node.extensions` (or `node`): every one installed here
     if id.is_empty() {
         return match cmd {
             ConfigCmd::List { defaults: true, .. } => {
@@ -203,6 +224,19 @@ fn local(cmd: &ConfigCmd, id: &str, key: Option<&str>) -> Result<()> {
     }
     let m = super::extensions::installed_manifest(id)
         .map_err(|e| anyhow!("{e:#}: node.extensions.{id}.* are the settings of an extension installed here"))?;
+    let full = |k: &str| format!("{}{id}.{k}", ext::SCOPE);
+    if let ConfigCmd::List { defaults, json, .. } = cmd {
+        let text = if *json {
+            let now = ext::values(&root, id).map_err(anyhow::Error::msg)?;
+            format!("{}\n", serde_json::to_string_pretty(&Value::Object(now))?)
+        } else if *defaults {
+            describe(&only(ext::keys(&m), key.map(full).as_deref()))
+        } else {
+            under(&local_values(&m)?, key.map(full).as_deref())
+        };
+        print!("{}", found(text, Some(&key.map(full).unwrap_or_else(|| format!("{}{id}", ext::SCOPE))))?);
+        return Ok(());
+    }
     let props = ext::properties(&m);
     // the key's schema, when one is named
     let prop = match key {
@@ -215,29 +249,7 @@ fn local(cmd: &ConfigCmd, id: &str, key: Option<&str>) -> Result<()> {
         })?),
         None => None,
     };
-    let full = |k: &str| format!("{}{id}.{k}", ext::SCOPE);
     match (cmd, key, prop) {
-        (ConfigCmd::List { defaults: true, .. }, _, _) => {
-            print!("{}", describe(&only(ext::keys(&m), key.map(full).as_deref())));
-        }
-        (ConfigCmd::List { json: true, .. }, _, _) => {
-            let now = ext::values(&root, id).map_err(anyhow::Error::msg)?;
-            println!("{}", serde_json::to_string_pretty(&Value::Object(now))?);
-        }
-        (ConfigCmd::List { .. }, Some(k), _) => {
-            let line = local_values(&m)?;
-            print!(
-                "{}",
-                line.lines()
-                    .filter(|l| l.starts_with(&format!("{} ", full(k))))
-                    .map(|l| format!(
-                        "{l}
-"
-                    ))
-                    .collect::<String>()
-            );
-        }
-        (ConfigCmd::List { .. }, None, _) => print!("{}", local_values(&m)?),
         (ConfigCmd::Get { .. }, Some(k), Some(s)) => {
             let now = ext::values(&root, id).map_err(anyhow::Error::msg)?;
             match now.get(k).or_else(|| s.get("default")) {
@@ -283,7 +295,7 @@ fn local(cmd: &ConfigCmd, id: &str, key: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// `show` for every extension here; one whose file can't be read says so and the rest go on.
+/// `list` for every extension here; one whose file can't be read says so and the rest go on.
 fn every_local_value() {
     for m in installed() {
         match local_values(&m) {
@@ -293,7 +305,7 @@ fn every_local_value() {
     }
 }
 
-/// `show` for one extension here: each key and its value, those left at their default saying so.
+/// `list` for one extension here: each key and its value, those left at their default saying so.
 fn local_values(m: &Manifest) -> Result<String> {
     let now = ext::values(&ext::default_root(), m.id()).map_err(anyhow::Error::msg)?;
     Ok(ext::properties(m)
@@ -362,7 +374,7 @@ fn open_in_editor(file: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-/// `show`: each key and its value, those left at their default saying so.
+/// `list`: each key and its value, those left at their default saying so.
 fn values(keys: &[Key], cfg: &Value) -> String {
     let set: Vec<&str> =
         cfg["set"].as_array().map(Vec::as_slice).unwrap_or_default().iter().filter_map(Value::as_str).collect();
