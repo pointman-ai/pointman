@@ -226,14 +226,27 @@ def example(k) -> str:
         return "false" if k.default else "true"
     if k.type == "handles":
         return "scene,thumbs"
+    if k.type == "number":
+        return "0.8"
+    if k.type == "theme":
+        return "miami"
     return "…"
+
+
+def takes(k) -> str | None:
+    """What a number or theme key takes, as the page says it."""
+    if k.type == "number" and k.min is not None:
+        return f"{k.min:g} to {k.max:g}"
+    if k.type == "theme":
+        return "auto, or a theme's id"
+    return None
 
 
 def you() -> list[dict]:
     src = "src/messageboard/server/person_config.py"
     keys = [key(k.key, k.type, k.doc, [(src, line_of(src, rf'Key\("{re.escape(k.key)}"'))],
                 default=k.default, values=list(k.values) or ([True, False] if k.type == "bool" else None),
-                set=f"pointman config set {k.key} {example(k)}") for k in person_config.KEYS]
+                takes=takes(k), set=f"pointman config set {k.key} {example(k)}") for k in person_config.KEYS]
     return [group("app", YOU, "🧑", "App settings", "core, with a copy in `~/.config/pointman/app.toml`",
                   "`pointman config set <key> <value>`, app.toml, or the apps' settings", keys,
                   "Kept in core and checked against its schema (`GET /v1/config/schema`), so they're the same on every "
