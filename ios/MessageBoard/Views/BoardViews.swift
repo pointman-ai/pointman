@@ -800,6 +800,7 @@ struct ThreadView: View {
         }
         .onScrollPhaseChange { _, phase in          // you scrolled (not the thread placing itself as it opens)
             scroll.moving = phase != .idle
+            if phase == .idle { ScrollFrames.shared.stop() } else { ScrollFrames.shared.start("thread \(threadId)") }
             guard [.tracking, .interacting, .decelerating].contains(phase) else { return }
             scrolled = true
             if nearTop { Task { await loadEarlier() } }

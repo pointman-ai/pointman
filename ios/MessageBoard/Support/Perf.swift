@@ -58,6 +58,14 @@ enum Perf {
         log.notice("MARK \(what, privacy: .public)")
     }
 
+    /// How a stretch of scrolling drew (ScrollFrames): "FRAMES <what> <s> s: <n> frames, <h> hitches, <ms> ms
+    /// late (<ms/s> ms/s), worst <ms> ms".
+    static func frames(_ what: String, seconds: Double, frames: Int, hitches: Int, lateMs: Double, worstMs: Double) {
+        let line = String(format: "%@ %.1f s: %d frames, %d hitches, %.0f ms late (%.1f ms/s), worst %.0f ms",
+                          what, seconds, frames, hitches, lateMs, lateMs / max(seconds, 0.001), worstMs)
+        log.notice("FRAMES \(line, privacy: .public)")
+    }
+
     /// It's on screen: logs "PERF <name> <ms> ms [from <cache|prefetched|cold>] <detail>" and keeps it
     /// for core. `as`: the name to keep it under when the key is one of many ("send-<id>" as "send").
     /// The first screen with content also ends "launch", with that screen's name as its detail.
@@ -250,6 +258,59 @@ enum MainStalls {
         }
         timer = t
         t.resume()
+    }
+}
+#endif
+
+#if os(iOS)
+/// The frames a scroll view drew while it moved, by the display's own clock (iothread, thread 7376:
+/// Instruments' Animation Hitches doesn't run on the simulator): a frame that came more than half a
+/// frame after its slot is a hitch, late by the difference. Runs only while something scrolls, and
+/// logs one FRAMES line when it stops.
+@MainActor
+final class ScrollFrames: NSObject {
+    static let shared = ScrollFrames()
+    private var link: CADisplayLink?
+    private var what = ""
+    private var first: CFTimeInterval = 0
+    private var last: CFTimeInterval = 0
+    private var frames = 0
+    private var hitches = 0
+    private var lateMs = 0.0
+    private var worstMs = 0.0
+
+    /// Scrolling started (or goes on: a second start is the same stretch).
+    func start(_ what: String) {
+        guard link == nil else { return }
+        self.what = what
+        (first, last, frames, hitches, lateMs, worstMs) = (0, 0, 0, 0, 0, 0)
+        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        defer { last = link.timestamp }
+        guard last > 0 else { first = link.timestamp; return }
+        frames += 1
+        let slot = link.targetTimestamp - link.timestamp
+        let gap = link.timestamp - last
+        if gap > slot * 1.5 {
+            hitches += 1
+            lateMs += (gap - slot) * 1000
+        }
+        worstMs = max(worstMs, gap * 1000)
+    }
+
+    /// It stopped: one line for the stretch (none for a moment's touch).
+    func stop() {
+        guard let link else { return }
+        link.invalidate()
+        self.link = nil
+        let seconds = last - first
+        guard seconds > 0.25 else { return }
+        Perf.frames(what, seconds: seconds, frames: frames, hitches: hitches, lateMs: lateMs, worstMs: worstMs)
     }
 }
 #endif
