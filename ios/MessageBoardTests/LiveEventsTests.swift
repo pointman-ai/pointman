@@ -126,6 +126,22 @@ final class LiveEventsTests: XCTestCase {
         XCTAssertEqual(got.channels?.map(\.id), channels.map(\.id), "the same channels as their own route")
     }
 
+    /// A thread's answer brings who to suggest after "@" in it, so its reply box doesn't ask. Needs a board.
+    func testAThreadBringsItsMentionSuggestions() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let server = env["DAILIES_SERVER"].flatMap(URL.init(string:)), let token = env["DAILIES_TOKEN"] else {
+            throw XCTSkip("set TEST_RUNNER_DAILIES_SERVER and _TOKEN")
+        }
+        let api = API(baseURL: server, token: token)
+        guard let channel = try await api.channels().first,
+              let thread = try await api.threads(in: channel.id).threads.first else { throw XCTSkip("no thread on this board") }
+        XCTAssertNil(api.keptMentions(thread: thread.id))
+        _ = try await api.threadScreen(thread.id)
+        let kept = try XCTUnwrap(api.keptMentions(thread: thread.id))
+        let asked = try await api.mentionCandidates(thread: thread.id, channel: channel.id)
+        XCTAssertEqual(kept.map(\.handle), asked.map(\.handle), "as …/available gives them")
+    }
+
     /// Away, the long polls under way stop at once, and no other is asked until the app is back.
     func testAwayStopsTheLongPollsUntilBack() async throws {
         let model = try model()

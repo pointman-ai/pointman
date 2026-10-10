@@ -829,7 +829,7 @@ struct MentionSuggestions: View {
 
     private var suggestions: [MentionCandidate] {
         guard let q = query else { return [] }
-        let all = candidates ?? model.members.filter { $0.id != model.me?.id }.map(MentionCandidate.init)
+        let all = candidates ?? kept ?? model.members.filter { $0.id != model.me?.id }.map(MentionCandidate.init)
         func matches(_ c: MentionCandidate) -> Bool {
             q.isEmpty || c.handle.hasPrefix(q) || c.name.lowercased().hasPrefix(q) || c.handle.contains("-" + q)
         }
@@ -861,10 +861,10 @@ struct MentionSuggestions: View {
         }
         .task(id: context) {                 // when the composer appears (or moves to another board)
             candidates = nil
-            await load()
+            if context.thread == nil { await load() }      // a thread's come with it (kept)
         }
         .task(id: query != nil) {            // and again on "@" if it's gone stale
-            if query == nil || Date().timeIntervalSince(loadedAt) < 30 { return }
+            if query == nil || kept != nil || Date().timeIntervalSince(loadedAt) < 30 { return }
             await load()
         }
     }
@@ -919,6 +919,9 @@ struct MentionSuggestions: View {
         if let t = c.lastActive { return "Active \(Fmt.ago(t))" }
         return c.description ?? c.name
     }
+
+    /// A thread's, as its own answer brought them (include=available), while they're fresh.
+    private var kept: [MentionCandidate]? { context.thread.flatMap { model.api?.keptMentions(thread: $0) } }
 
     private func load() async {
         guard let api = model.api,

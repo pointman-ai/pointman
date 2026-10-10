@@ -10329,6 +10329,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/ThreadOut`.
         internal struct ThreadOut: Codable, Hashable, Sendable {
+            /// include=available: whom the reply box suggests for @, as …/available?thread=&channel= lists them for this thread
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThreadOut/available`.
+            internal var available: [Components.Schemas.AvailableOut]?
             /// - Remark: Generated from `#/components/schemas/ThreadOut/channel`.
             internal var channel: Swift.String
             /// - Remark: Generated from `#/components/schemas/ThreadOut/created_at`.
@@ -10398,6 +10402,7 @@ extension Components {
             /// Creates a new `ThreadOut`.
             ///
             /// - Parameters:
+            ///   - available: include=available: whom the reply box suggests for @, as …/available?thread=&channel= lists them for this thread
             ///   - channel:
             ///   - createdAt:
             ///   - earlier: include=posts: the cursor for the posts before those (the posts list's `after`, with order=newest), when there are more
@@ -10420,6 +10425,7 @@ extension Components {
             ///   - title:
             ///   - unread: posts from others you haven't read
             internal init(
+                available: [Components.Schemas.AvailableOut]? = nil,
                 channel: Swift.String,
                 createdAt: Swift.String,
                 earlier: Swift.String? = nil,
@@ -10442,6 +10448,7 @@ extension Components {
                 title: Swift.String? = nil,
                 unread: Swift.Int? = nil
             ) {
+                self.available = available
                 self.channel = channel
                 self.createdAt = createdAt
                 self.earlier = earlier
@@ -10465,6 +10472,7 @@ extension Components {
                 self.unread = unread
             }
             internal enum CodingKeys: String, CodingKey {
+                case available
                 case channel
                 case createdAt = "created_at"
                 case earlier

@@ -176,8 +176,19 @@ struct API {
     /// pages back, `earlierPosts`) and pins, and the runs going on in it.
     func threadScreen(_ id: Int) async throws -> (detail: ThreadDetail, runs: [AgentRun]) {
         let got = try await v1.threadScreen(id, in: try await ws())
+        API.mentions.withLock { $0[mentionKey(id)] = (Date(), got.mentions) }
         return (try got.detail.orThrow(), got.runs)
     }
+
+    /// Who to suggest after "@" in a thread, as its own answer brought them in the last 5 minutes: the
+    /// reply box needn't ask for them (it was a request a thread opened).
+    func keptMentions(thread: Int) -> [MentionCandidate]? {
+        guard let kept = API.mentions.withLock({ $0[mentionKey(thread)] }), Date().timeIntervalSince(kept.at) < 300 else { return nil }
+        return kept.list
+    }
+
+    private static let mentions = Locked<[String: (at: Date, list: [MentionCandidate])]>([:])
+    private func mentionKey(_ thread: Int) -> String { "\(baseURL.absoluteString) \(token) \(thread)" }
 
     /// The runs going on in a thread, in its head's answer.
     func threadRuns(_ id: Int) async throws -> [AgentRun] {

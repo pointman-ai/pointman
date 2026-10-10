@@ -1058,6 +1058,11 @@ final class MentionPicker {
     }
 
     func load(_ api: API?, _ context: MentionContext) async {
+        if let thread = context.thread, let kept = api?.keptMentions(thread: thread) {     // they came with the thread
+            candidates = kept
+            loadedAt = Date()
+            return
+        }
         guard let api, let got = try? await api.mentionCandidates(thread: context.thread, channel: context.channel,
                                                                   asset: context.asset) else { return }
         candidates = got

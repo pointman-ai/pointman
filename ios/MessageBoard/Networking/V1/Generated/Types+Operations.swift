@@ -31066,7 +31066,7 @@ internal enum Operations {
     /// Get Thread
     ///
     /// A thread, with what's unread for you, where you've read to, and who's in it now; with `include`, its
-    /// posts, pins and runs too, so a thread's screen is one request (MB-313).
+    /// posts, pins, runs and @ suggestions too, so a thread's screen is one request (MB-313; ionet, thread 7376).
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/get(getThread)`.
@@ -31095,7 +31095,7 @@ internal enum Operations {
             internal var path: Operations.GetThread.Input.Path
             /// - Remark: Generated from `#/paths/workspaces/{ws}/threads/{thr}/GET/query`.
             internal struct Query: Sendable, Hashable {
-                /// what else comes in the same answer, comma separated: posts (the newest `limit`), pins, runs (agents' runs going on in it)
+                /// what else comes in the same answer, comma separated: posts (the newest `limit`), pins, runs (agents' runs going on in it), available (whom the reply box suggests for @)
                 ///
                 /// - Remark: Generated from `#/paths/workspaces/{ws}/threads/{thr}/GET/query/include`.
                 internal var include: Swift.String?
@@ -31106,7 +31106,7 @@ internal enum Operations {
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
-                ///   - include: what else comes in the same answer, comma separated: posts (the newest `limit`), pins, runs (agents' runs going on in it)
+                ///   - include: what else comes in the same answer, comma separated: posts (the newest `limit`), pins, runs (agents' runs going on in it), available (whom the reply box suggests for @)
                 ///   - limit: include=posts: how many
                 internal init(
                     include: Swift.String? = nil,

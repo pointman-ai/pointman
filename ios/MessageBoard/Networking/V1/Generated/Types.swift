@@ -1316,7 +1316,7 @@ internal protocol APIProtocol: Sendable {
     /// Get Thread
     ///
     /// A thread, with what's unread for you, where you've read to, and who's in it now; with `include`, its
-    /// posts, pins and runs too, so a thread's screen is one request (MB-313).
+    /// posts, pins, runs and @ suggestions too, so a thread's screen is one request (MB-313; ionet, thread 7376).
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/get(getThread)`.
@@ -4143,7 +4143,7 @@ extension APIProtocol {
     /// Get Thread
     ///
     /// A thread, with what's unread for you, where you've read to, and who's in it now; with `include`, its
-    /// posts, pins and runs too, so a thread's screen is one request (MB-313).
+    /// posts, pins, runs and @ suggestions too, so a thread's screen is one request (MB-313; ionet, thread 7376).
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/get(getThread)`.

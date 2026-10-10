@@ -228,12 +228,14 @@ struct BoardV1 {
 
     /// A thread's screen in one request (MB-313): its head, its newest posts (`newest` of them, oldest
     /// first, as the apps' own models) with the cursor for the posts before those (`earlier`; nil when
-    /// they start at the thread's first post), its pins, and the runs going on in it.
-    func threadScreen(_ id: Int, in ws: String, newest: Int = ThreadPages.first) async throws -> (detail: ThreadDetail?, runs: [AgentRun]) {
-        let head = try await thread("thr_\(id)", in: ws, include: "posts,pins,runs", limit: newest)
+    /// they start at the thread's first post), its pins, the runs going on in it, and who to suggest after
+    /// "@" in its reply box (as …/available gives them for the thread).
+    func threadScreen(_ id: Int, in ws: String, newest: Int = ThreadPages.first)
+        async throws -> (detail: ThreadDetail?, runs: [AgentRun], mentions: [MentionCandidate]) {
+        let head = try await thread("thr_\(id)", in: ws, include: "posts,pins,runs,available", limit: newest)
         var detail = V1Models.detail(head, posts: head.posts ?? [], pins: head.pins ?? [])
         detail?.earlier = head.earlier
-        return (detail, (head.runs ?? []).compactMap(V1Models.run))
+        return (detail, (head.runs ?? []).compactMap(V1Models.run), (head.available ?? []).compactMap(V1Models.candidate))
     }
 
     /// A thread with only the posts after `post` (the newest a screen has from core), oldest first:
