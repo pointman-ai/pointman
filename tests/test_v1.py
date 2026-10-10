@@ -716,9 +716,14 @@ def test_a_threads_screen_is_one_request(env):
     assert one["pins"] == c.get(f"{base}/pins", headers=james).json() and one["pins"][0]["title"] == "Docs"
     assert [r["id"] for r in one["runs"]] == [f"run_{rid}"] and one["runs"][0]["status"] == "running"
     assert one["unread"] == c.get(base, headers=james).json()["unread"]
+    # the reply box's @ suggestions too (ionet, thread 7376): as …/available names them for this thread
+    whom = c.get(base, params={"include": "available"}, headers=james).json()["available"]
+    assert whom == c.get("/v1/workspaces/ws_1/available", params={"thread": t["id"], "channel": general},
+                         headers=james).json()
+    assert whom[0]["member"]["handle"] == "scene"                   # in the thread, so first
 
     plain = c.get(base, headers=james).json()                       # without include, as before
-    assert plain["posts"] is None and plain["pins"] is None and plain["runs"] is None
+    assert plain["posts"] is None and plain["pins"] is None and plain["runs"] is None and plain["available"] is None
     assert c.get(base, params={"include": "posts,everything"}, headers=james).status_code == 400
 
 

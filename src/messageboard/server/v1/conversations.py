@@ -397,18 +397,19 @@ def new_thread(ch: str, body: NewThread, request: Request, idempotency_key: str 
     return once(c, p, idempotency_key, make)
 
 
-INCLUDE = ("posts", "pins", "runs")
+INCLUDE = ("posts", "pins", "runs", "available")
 
 
 @router.get("/workspaces/{ws}/threads/{thr}", response_model=ThreadOut, tags=["conversations"])
 def get_thread(thr: str,
                include: str | None = Query(None, description="what else comes in the same answer, comma separated: "
-                                           "posts (the newest `limit`), pins, runs (agents' runs going on in it)"),
+                                           "posts (the newest `limit`), pins, runs (agents' runs going on in it), "
+                                           "available (whom the reply box suggests for @)"),
                limit: int = Query(50, ge=1, le=200, description="include=posts: how many"),
                w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
                x=Depends(core)):
     """A thread, with what's unread for you, where you've read to, and who's in it now; with `include`, its
-    posts, pins and runs too, so a thread's screen is one request (MB-313)."""
+    posts, pins, runs and @ suggestions too, so a thread's screen is one request (MB-313; ionet, thread 7376)."""
     want = {s.strip() for s in (include or "").split(",") if s.strip()}
     if want - set(INCLUDE):
         raise ApiError(400, "invalid_request", f"include takes {', '.join(INCLUDE)}")
@@ -427,6 +428,9 @@ def get_thread(thr: str,
         out.runs = runs_out(c, c.execute(RUN_SELECT + f" WHERE {cond} AND r.thread_id = ? AND r.status IN "
                                          "('running', 'cancelling') ORDER BY r.id DESC LIMIT 20",
                                          (*args, root["id"])).fetchall())
+    if "available" in want:          # as …/available?thread=&channel= answers for it
+        from .agents import available_out
+        out.available = available_out(c, w, p, root["id"], root["channel_id"])
     return out
 
 

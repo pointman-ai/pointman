@@ -91,7 +91,7 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
 | `GET`/`POST /v1/workspaces/{ws}/channels` | channels and your DMs; make a channel (not guests; audited) |
 | `POST /v1/workspaces/{ws}/dms` | the DM with these people or agents, opened if needed |
 | `GET`/`POST /v1/workspaces/{ws}/channels/{ch}/threads` | a channel's threads (latest first); start one |
-| `GET`/`PATCH /v1/workspaces/{ws}/threads/{thr}` | a thread; rename it (its starter, owners, admins) |
+| `GET`/`PATCH /v1/workspaces/{ws}/threads/{thr}` | a thread; rename it (its starter, owners, admins). `include=posts,pins,runs,available` brings its screen in the same answer: the newest posts, its pins, the runs going on in it (MB-313) and whom the reply box suggests for @, as `…/available?thread=&channel=` lists them (ionet, thread 7376) |
 | `GET /v1/workspaces/{ws}/threads/{thr}/pins` | links pinned to it (pin by posting `/pin <link> [title]`) |
 | `GET`/`POST /v1/workspaces/{ws}/threads/{thr}/posts` | its posts (oldest first); reply |
 | `GET /v1/workspaces/{ws}/search` | words and meaning, with filters; posts and their threads |

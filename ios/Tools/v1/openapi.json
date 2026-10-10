@@ -7668,6 +7668,14 @@
    },
    "ThreadOut": {
     "properties": {
+     "available": {
+      "description": "include=available: whom the reply box suggests for @, as \u2026/available?thread=&channel= lists them for this thread",
+      "items": {
+       "$ref": "#/components/schemas/AvailableOut"
+      },
+      "title": "Available",
+      "type": "array"
+     },
      "channel": {
       "title": "Channel",
       "type": "string"
@@ -18123,7 +18131,7 @@
   },
   "/workspaces/{ws}/threads/{thr}": {
    "get": {
-    "description": "A thread, with what's unread for you, where you've read to, and who's in it now; with `include`, its\nposts, pins and runs too, so a thread's screen is one request (MB-313).",
+    "description": "A thread, with what's unread for you, where you've read to, and who's in it now; with `include`, its\nposts, pins, runs and @ suggestions too, so a thread's screen is one request (MB-313; ionet, thread 7376).",
     "operationId": "getThread",
     "parameters": [
      {
@@ -18145,12 +18153,12 @@
       }
      },
      {
-      "description": "what else comes in the same answer, comma separated: posts (the newest `limit`), pins, runs (agents' runs going on in it)",
+      "description": "what else comes in the same answer, comma separated: posts (the newest `limit`), pins, runs (agents' runs going on in it), available (whom the reply box suggests for @)",
       "in": "query",
       "name": "include",
       "required": false,
       "schema": {
-       "description": "what else comes in the same answer, comma separated: posts (the newest `limit`), pins, runs (agents' runs going on in it)",
+       "description": "what else comes in the same answer, comma separated: posts (the newest `limit`), pins, runs (agents' runs going on in it), available (whom the reply box suggests for @)",
        "title": "Include",
        "type": "string"
       }

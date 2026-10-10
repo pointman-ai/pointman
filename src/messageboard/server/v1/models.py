@@ -364,6 +364,9 @@ class ThreadOut(BaseModel):
                                                   "list's `after`, with order=newest), when there are more")
     pins: list[PinOut] | None = Field(None, description="include=pins: links pinned to it, first first")
     runs: list[RunOut] | None = Field(None, description="include=runs: agents' runs going on in it, newest first")
+    available: "list[AvailableOut] | None" = Field(None, description="include=available: whom the reply box suggests "
+                                                                     "for @, as …/available?thread=&channel= lists "
+                                                                     "them for this thread")
 
 
 class PostInThread(BaseModel):

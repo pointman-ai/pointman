@@ -51,6 +51,9 @@ def test_hot_reads_stay_within_their_statement_budgets(env):
     }
     over = {k: (n, BUDGETS[k]) for k, n in counts.items() if n > BUDGETS[k]}
     assert not over, f"over budget (statements, budget): {over}"
+    # the @ suggestions in the thread's own answer cost no more than asking for them apart (ionet, thread 7376)
+    whole = statements(c, f"/v1/workspaces/ws_1/threads/{short}", james, include="posts,pins,runs,available")
+    assert whole <= counts["thread page"] + counts["available"], (whole, counts["thread page"], counts["available"])
 
     long = thread(150)        # and 155 posts in the inbox now
     assert statements(c, f"/v1/workspaces/ws_1/threads/{long}/posts", james, order="newest", limit=50) == counts["posts"]

@@ -283,6 +283,13 @@ def list_available(thread: str | None = None, channel: str | None = None, w: Wor
     agents that would answer now (working, live, or woken by a node when mentioned), then the rest."""
     thread_id = thread_row(c, w, p, thread)["id"] if thread else None
     channel_id = visible(c, w, p, decode("channel", channel))["id"] if channel else None
+    return available_out(c, w, p, thread_id, channel_id)
+
+
+def available_out(c: sqlite3.Connection, w: Workspace, p, thread_id: int | None,
+                  channel_id: int | None) -> list[AvailableOut]:
+    """GET …/available's answer for a thread and channel already found and checked (a thread's own answer
+    carries it too: include=available)."""
     members = {r[0] for r in c.execute("SELECT member_id FROM workspace_members WHERE workspace_id = ?", (w.id,))}
     channels = {r[0] for r in c.execute("SELECT id FROM channels WHERE workspace_id = ? AND kind = 'channel'", (w.id,))}
     out = []
