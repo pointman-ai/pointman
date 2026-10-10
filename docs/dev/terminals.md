@@ -246,7 +246,16 @@ direct terminal adds two rules (ttyapp, thread 6653 [6662]):
   - At most 1 MiB or 1,024 frames go unacked. Past that, the sender takes the path for dead and drops it.
   - **Senders slow down first:** output waits while half of that window is unacked, so fast output (a
     `cat` of a big file) can't push a healthy path past the cap.
-  - **A path with no ack for 5 s** while it has frames unacked counts as dead (ttydirect, 6653 [6711]).
+  - **A path whose acks stop moving for 5 s** while it has frames unacked counts as dead (ttydirect, 6653
+    [6711]). That's 5 s since the last ack that took anything off, not the age of the oldest frame: a slow
+    path that keeps acking is slow, not dead.
+  - **A silent path is found:** the app pings each path every 5 s (WebSocket ping), and a path that hears
+    nothing at all for 15 s, not a frame, an ack or a ping, is dropped. When a ninth attaches to a terminal,
+    the oldest path that isn't the one in use goes.
+  - **A terminal that ends drains first:** before the node says `closed`, what it sent direct and isn't acked
+    yet goes again through core, so the end of the output (the last lines, an exit message) always arrives.
+  - **A switch drains first:** when a path attaches, frames still queued for core go before new ones take the
+    path, and the node keeps them for a resend too.
 
 - **The node sends** on the path attached last. When that path drops, it sends through core again until
   the app attaches anew.
@@ -262,10 +271,13 @@ direct terminal adds two rules (ttyapp, thread 6653 [6662]):
   its own 15 minutes. The node's `closed` then carries `bytes_up` and `bytes_down`, which core records as
   it does its own counts.
 - **The listener:**
+  - refuses a request with an `Origin` header, which only a browser sends, so no web page can reach it;
   - takes only attaches for terminals the node has open;
   - takes at most 8 connections per terminal and 64 in all;
   - closes a connection that hasn't attached within 5 s.
   - No TLS: the frames are sealed already, and a resize or close in the clear says nothing about the content.
+  - Anyone on the network path can still forge the cleartext around the frames. So an ack above what was
+    sent is ignored, and a frame that doesn't open drops that path, not the terminal.
 - **iroh:** ALPN `pointman/term/1`, one bidirectional stream per terminal, carrying the same messages
   as the listener, one per line.
 
