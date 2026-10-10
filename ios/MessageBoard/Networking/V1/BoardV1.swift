@@ -156,7 +156,7 @@ struct BoardV1 {
 
         func get(_ token: String) -> Workspace? {
             if let w = known[token] { return w }
-            guard let data = UserDefaults.standard.data(forKey: Self.key(token)),
+            guard let data = UserDefaults.standard.data(forKey: Self.defaultsKey(token)),
                   let kept = try? JSONDecoder().decode(Workspace.self, from: data) else { return nil }
             known[token] = kept
             return kept
@@ -165,11 +165,13 @@ struct BoardV1 {
         func keep(_ w: Workspace, for token: String) {
             guard known[token] != w else { return }
             known[token] = w
-            UserDefaults.standard.set(try? JSONEncoder().encode(w), forKey: Self.key(token))
+            UserDefaults.standard.set(try? JSONEncoder().encode(w), forKey: Self.defaultsKey(token))
         }
 
         /// Under the token's hash, never the token.
-        private static func key(_ token: String) -> String { "workspace-" + sha256Hex(Data(token.utf8)).prefix(16) }
+        private static func defaultsKey(_ token: String) -> String { "workspace-\(hash(token))" }
+
+        private static func hash(_ token: String) -> String { String(sha256Hex(Data(token.utf8)).prefix(16)) }
 
         /// The token's workspace from `ask`, asked once however many want it meanwhile.
         func asking(_ token: String, _ ask: @escaping @Sendable () async throws -> Workspace) async throws -> Workspace {
