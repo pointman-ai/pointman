@@ -1530,7 +1530,8 @@ mod tests {
         let dir = Scratch::new("start");
         let exe = keeper_exe(&dir.0);
         // `cat` for a shell: what's typed comes back, and no profile is read
-        let spec = spec(&dir.0, "term_9", Some("/bin/cat"));
+        let cat = cat_shell(&dir.0.join("bin"));
+        let spec = spec(&dir.0, "term_9", Some(cat.as_str()));
         let terms = spec.dir.clone();
         start(&exe, &spec).await.unwrap();
         assert_eq!(std::fs::metadata(&terms).unwrap().permissions().mode() & 0o777, 0o700);
@@ -1576,7 +1577,8 @@ mod tests {
     async fn start_wont_take_a_socket_name_thats_there() {
         let dir = Scratch::new("taken");
         let exe = keeper_exe(&dir.0);
-        let spec = spec(&dir.0, "term_5", Some("/bin/cat"));
+        let cat = cat_shell(&dir.0.join("bin"));
+        let spec = spec(&dir.0, "term_5", Some(cat.as_str()));
         std::fs::create_dir_all(&spec.dir).unwrap();
         // someone's socket where the keeper's would go: nothing of theirs is touched
         let theirs = UnixListener::bind(socket_path(&spec.dir, "term_5")).unwrap();
@@ -1611,11 +1613,25 @@ mod tests {
             .ok()
     }
 
+    /// A "shell" that's `cat` (whatever folder it's in: nixos has no /bin/cat, and its multicall coreutils
+    /// won't take the login name `-cat`): a script that runs it by its full path.
+    fn cat_shell(dir: &Path) -> String {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let cat = std::env::split_paths(&path).map(|d| d.join("cat")).find(|c| c.is_file()).expect("a cat on PATH");
+        std::fs::create_dir_all(dir).unwrap();
+        let script = dir.join("cat.sh");
+        std::fs::write(&script, format!("#!/bin/sh\nexec {} \"$@\"\n", cat.display())).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script.to_string_lossy().into_owned()
+    }
+
     #[tokio::test]
     async fn another_program_is_refused_and_never_takes_the_nodes_place() {
         let dir = Scratch::new("peer");
         let exe = keeper_exe(&dir.0);
-        let spec = spec(&dir.0, "term_6", Some("/bin/cat"));
+        let cat = cat_shell(&dir.0.join("bin"));
+        let spec = spec(&dir.0, "term_6", Some(cat.as_str()));
         start(&exe, &spec).await.unwrap();
         let (mut reader, mut writer) = connect(&spec.dir, "term_6").await.unwrap();
         writer.setup(&held("term_6", "shell")).await.unwrap();
@@ -1624,10 +1640,12 @@ mod tests {
         let sock = socket_path(&spec.dir, "term_6");
         let script = r#"my $s = IO::Socket::UNIX->new(Type => SOCK_STREAM(), Peer => $ARGV[0]) or die;
             my $k = "rm -rf x\n"; print $s pack("CN", 2, length $k) . $k; my $n = sysread($s, my $b, 1 << 16);
-            print defined $n ? "read $n\n" : "error\n";"#;
+            print defined $n ? "read $n\n" : "error $!\n";"#;
         let Some(stranger) = perl(script, &sock) else { return };
         let out = tokio::task::spawn_blocking(move || stranger.wait_with_output().unwrap()).await.unwrap();
-        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "read 0", "{out:?}");
+        // nothing read: the end of it, or (Linux, as it was closed with what the stranger wrote unread) a reset
+        let said = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        assert!(said == "read 0" || said.starts_with("error Connection reset"), "{out:?}");
         // the node's still the node
         writer.keys(b"still-here\n").await.unwrap();
         let (seen, _) = until(&mut reader, &mut writer, "still-here\r\nstill-here").await;

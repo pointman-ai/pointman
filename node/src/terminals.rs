@@ -533,17 +533,27 @@ pub(crate) fn session_members(sid: u32) -> Vec<libc::pid_t> {
     if sid <= 1 {
         return Vec::new();
     }
+    all_pids()
+        .into_iter()
+        // SAFETY: getsid only reads a process's session id
+        .filter(|&p| p > 1 && unsafe { libc::getsid(p) } == sid as libc::pid_t)
+        .collect()
+}
+
+/// Every process's pid: /proc's on Linux (where `ps` may not be on the PATH a keeper has, as on nixos), `ps`'s
+/// on a Mac.
+fn all_pids() -> Vec<libc::pid_t> {
+    if cfg!(target_os = "linux") {
+        return std::fs::read_dir("/proc")
+            .map(|d| d.flatten().filter_map(|e| e.file_name().to_str()?.parse().ok()).collect())
+            .unwrap_or_default();
+    }
     let Ok(out) =
         std::process::Command::new("ps").args(["-A", "-o", "pid="]).stderr(std::process::Stdio::null()).output()
     else {
         return Vec::new();
     };
-    String::from_utf8_lossy(&out.stdout)
-        .split_whitespace()
-        .filter_map(|p| p.parse::<libc::pid_t>().ok())
-        // SAFETY: getsid only reads a process's session id
-        .filter(|&p| p > 1 && unsafe { libc::getsid(p) } == sid as libc::pid_t)
-        .collect()
+    String::from_utf8_lossy(&out.stdout).split_whitespace().filter_map(|p| p.parse().ok()).collect()
 }
 
 /// A signal to every process in a session.

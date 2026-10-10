@@ -308,10 +308,14 @@ impl Conn {
 
 /// The number after `tag` in `out` (`pid:123` and a line's end), not the `tag$!` typed.
 fn number_in(out: &str, tag: &str) -> Option<i32> {
-    out.match_indices(tag).find_map(|(i, _)| {
-        let rest = &out[i + tag.len()..];
-        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-        rest[digits.len()..].starts_with('\r').then(|| digits.parse().ok()).flatten()
+    // a tag at a line's start may follow a `\r` too (bash 5's bracketed paste ends `\e[?2004l\r`, nixos)
+    let tags = [tag.to_string(), tag.replacen('\n', "\r", 1)];
+    tags.iter().find_map(|tag| {
+        out.match_indices(tag.as_str()).find_map(|(i, _)| {
+            let rest = &out[i + tag.len()..];
+            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            rest[digits.len()..].starts_with('\r').then(|| digits.parse().ok()).flatten()
+        })
     })
 }
 
