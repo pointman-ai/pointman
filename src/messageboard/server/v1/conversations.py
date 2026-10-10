@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
 from .. import agent_extensions, audit, board, db as core_db, decisions, ext_commands, github_watch, pins, search as core_search, secret_access, secret_requests, spawning, thread_status
 from ..renditions import RESIZABLE
-from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, workspace
+from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
 from .models import (Answer, AnswerOut, CommandResult, CommandRun, AnswerResult, AttachedFileOut, AuthorOut, ChannelOut, ChannelRead,
                      CommandArgOut, CommandOut, DecisionOut, EditPost, InboxCount, InboxItem, InboxPage, InboxSeen,
                      LastPostOut, NeedsYouItem, NewChannel, NewDM, NewPost, NewThread, Page, PinOut, PostInThread,
@@ -661,14 +661,17 @@ def answer_decision(post: str, body: Answer, w: Workspace = Depends(workspace), 
 
 
 @router.get("/workspaces/{ws}/inbox", response_model=InboxPage, tags=["attention"])
-def list_inbox(after: str | None = None, limit: int = Query(50, ge=1, le=200), w: Workspace = Depends(workspace),
-               p=Depends(actor), c: sqlite3.Connection = Depends(conn), x=Depends(core)):
+def list_inbox(after: str | None = None, limit: int = Query(50, ge=1, le=200),
+               since: str | None = Query(None, description="ISO 8601: only what arrived since then (Today's "
+                                         "results since midnight)"),
+               w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
+               x=Depends(core)):
     """What's for you, newest first: mentions, DMs, and replies in threads you're in, each saying
     whether it's newer than what you've seen, with its thread's title; and how many are unread."""
     before = decode("post", after) if after else None
     # only the page, read in the workspace: reading every inbox post to keep 50 cost ~0.5 s (MB-253)
     items = board.inbox(c, p.member_id, since=0, limit=limit + 1, newest_first=True, before=before,
-                        workspace_id=w.id)
+                        workspace_id=w.id, posted_since=moment("since", since))
     seen = board.member(c, p.member_id)["inbox_cursor"]
     unread = board.inbox_count(c, p.member_id, since=seen)      # (every workspace's, as before)
     more = len(items) > limit

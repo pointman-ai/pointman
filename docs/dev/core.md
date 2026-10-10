@@ -98,7 +98,8 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
 | `PATCH`/`DELETE /v1/workspaces/{ws}/posts/{post}` | edit or delete a post (owners and admins may delete any) |
 | `PUT`/`DELETE …/posts/{post}/reactions/{emoji}` | react, or take it back (twice is the same as once) |
 | `POST …/posts/{post}/answer` | answer a decision |
-| `GET /v1/workspaces/{ws}/inbox` · `…/needs-you` · `POST …/threads/{thr}/read` | what's for you; mark a thread read |
+| `GET /v1/workspaces/{ws}/inbox` · `…/needs-you` · `POST …/threads/{thr}/read` | what's for you (`since`: only what arrived since then); mark a thread read |
+| `GET /v1/workspaces/{ws}/launch` | an app's first screen in one answer: below |
 | `GET /v1/workspaces/{ws}/audit` | who did what (owners and admins) |
 | `GET /v1/extensions` · `GET /v1/workspaces/{ws}/extensions` | the extensions core knows; which nodes have each |
 | `GET /v1/workspaces/{ws}/files` · `GET …/files/{file}` | files you can see; one with every version and signed links |
@@ -144,6 +145,30 @@ owner or admin deletes it (audited).
 
 Measured on a copy of the live board, in process: channels 4 ms, a channel's threads 3 ms, a
 thread's posts 2.5 ms, the inbox 6 ms, files 5 ms, who's available 4 ms (medians).
+
+**An app's first screen in one answer** (`GET …/launch`, `v1/launch.py`; thread 7376): what the apps
+asked in a dozen and more requests when they start. Each part is the answer of the route it replaces,
+made by that route's own code, so the apps decode it with the models they have:
+
+| Part | Model | Instead of |
+|---|---|---|
+| `cursor` | `evt_N`, read before the rest: what changes while it's built comes as events after it | `…/events` without `after` |
+| `me` · `members` · `agents` | MeOut · [MemberOut] · [AgentOut] | `/v1/me` · `…/members` · `…/agents` |
+| `channels` · `needs_you` | [ChannelOut] · [NeedsYouItem] | `…/channels` · `…/needs-you` |
+| `inbox` | InboxPage: since `since` (up to 200), else the first 100 | `…/inbox` |
+| `runs` | Page[RunOut]: at work at any time since `since` (the running ones too, up to 100), else the running ones | `…/runs` |
+| `closed` | Page[ItemOut]: tasks done since `since` (up to 500); null without it | `…/items?level=task&category=done&closed_since=` |
+| `nodes` · `status` · `machine_keys` | [NodeOut] · StatusOut · [MachineKeyOut] | `…/nodes` · `…/status` · `…/machines` |
+| `config` · `themes` · `layout` | ConfigOut · `{version}` (fetch `/v1/me/themes` once it moved) · this device's LayoutOut | `/v1/me/config` · `/v1/me/themes` · `…/layout` |
+| `docs` · `extensions` · `projects` | [DocOut] · [WorkspaceExtensionOut] · [ConnectedProject] | `…/docs` · `…/extensions` · `…/projects` |
+
+- **`since`** (ISO 8601, the app's local midnight) is when Today starts: its runs, its results in
+  the inbox and the tasks closed.
+- **`only=me,channels`** answers just those parts; the rest are null. A name it doesn't know is a 400.
+- **A part that fails** is null, and `errors` says why (`{"status": "…"}`), so the first screen still
+  draws from the others. The parts only a person's app reads (settings, themes, the layout, machines'
+  keys) are among those for an agent's token.
+- **Quick:** the whole answer is about 75 statements, the same for a bigger board (`test_launch.py`).
 
 ## Files
 

@@ -3150,6 +3150,136 @@
     "title": "LastSeenOut",
     "type": "object"
    },
+   "LaunchOut": {
+    "description": "What an app's first screen needs, each part as its own route answers it.",
+    "properties": {
+     "agents": {
+      "description": "\u2026/agents: which wake when mentioned",
+      "items": {
+       "$ref": "#/components/schemas/AgentOut"
+      },
+      "title": "Agents",
+      "type": "array"
+     },
+     "channels": {
+      "description": "\u2026/channels, with your unread counts",
+      "items": {
+       "$ref": "#/components/schemas/ChannelOut"
+      },
+      "title": "Channels",
+      "type": "array"
+     },
+     "closed": {
+      "$ref": "#/components/schemas/Page_ItemOut_",
+      "description": "\u2026/items: tasks done since `since` (up to 500); null without it"
+     },
+     "config": {
+      "$ref": "#/components/schemas/ConfigOut",
+      "description": "GET /v1/me/config"
+     },
+     "cursor": {
+      "description": "follow `\u2026/events` from here: read before the rest, so nothing that changed while this was built is missed",
+      "examples": [
+       "evt_52210"
+      ],
+      "title": "Cursor",
+      "type": "string"
+     },
+     "docs": {
+      "description": "\u2026/docs",
+      "items": {
+       "$ref": "#/components/schemas/DocOut"
+      },
+      "title": "Docs",
+      "type": "array"
+     },
+     "errors": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "description": "each part that failed (it's null), and why",
+      "title": "Errors",
+      "type": "object"
+     },
+     "extensions": {
+      "description": "\u2026/extensions",
+      "items": {
+       "$ref": "#/components/schemas/WorkspaceExtensionOut"
+      },
+      "title": "Extensions",
+      "type": "array"
+     },
+     "inbox": {
+      "$ref": "#/components/schemas/InboxPage",
+      "description": "\u2026/inbox: since `since` (up to 200), else its first 100"
+     },
+     "layout": {
+      "$ref": "#/components/schemas/LayoutOut",
+      "description": "\u2026/layout: this device's"
+     },
+     "machine_keys": {
+      "description": "\u2026/machines: machines' keys for secrets",
+      "items": {
+       "$ref": "#/components/schemas/MachineKeyOut"
+      },
+      "title": "Machine Keys",
+      "type": "array"
+     },
+     "me": {
+      "$ref": "#/components/schemas/MeOut",
+      "description": "GET /v1/me"
+     },
+     "members": {
+      "description": "\u2026/members",
+      "items": {
+       "$ref": "#/components/schemas/MemberOut"
+      },
+      "title": "Members",
+      "type": "array"
+     },
+     "needs_you": {
+      "description": "\u2026/needs-you",
+      "items": {
+       "$ref": "#/components/schemas/NeedsYouItem"
+      },
+      "title": "Needs You",
+      "type": "array"
+     },
+     "nodes": {
+      "description": "\u2026/nodes",
+      "items": {
+       "$ref": "#/components/schemas/NodeOut"
+      },
+      "title": "Nodes",
+      "type": "array"
+     },
+     "projects": {
+      "description": "\u2026/projects",
+      "items": {
+       "$ref": "#/components/schemas/ConnectedProject"
+      },
+      "title": "Projects",
+      "type": "array"
+     },
+     "runs": {
+      "$ref": "#/components/schemas/Page_RunOut_",
+      "description": "\u2026/runs: those at work at any time since `since` (the running ones too, up to 100), else the running ones"
+     },
+     "status": {
+      "$ref": "#/components/schemas/StatusOut",
+      "description": "\u2026/status: core's version and the workspace's counts"
+     },
+     "themes": {
+      "$ref": "#/components/schemas/ThemesVersion",
+      "description": "your themes' version: GET /v1/me/themes once it moved"
+     }
+    },
+    "required": [
+     "cursor"
+    ],
+    "title": "LaunchOut",
+    "type": "object"
+   },
    "Layout": {
     "properties": {
      "panels": {
@@ -4446,6 +4576,27 @@
       "title": "Cols",
       "type": "integer"
      },
+     "driver": {
+      "description": "shell: the agent (its handle, no @) let type in it, as the layout pane an agent opened says (docs/dev/agent-terminals.md); signed with driver_until",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+      "title": "Driver",
+      "type": "string"
+     },
+     "driver_mode": {
+      "default": "type",
+      "description": "what the driver may do: read it, or type and read",
+      "enum": [
+       "read",
+       "type"
+      ],
+      "title": "Driver Mode",
+      "type": "string"
+     },
+     "driver_until": {
+      "description": "until when the driver may type: unix seconds, at most 8 h ahead",
+      "title": "Driver Until",
+      "type": "integer"
+     },
      "folder": {
       "description": "shell: where it starts; default home",
       "maxLength": 1024,
@@ -4476,6 +4627,12 @@
       "description": "a random id the app picks, in its signature: the node binds the terminal to it",
       "pattern": "^[A-Za-z0-9_-]{16,64}$",
       "title": "Open Id",
+      "type": "string"
+     },
+     "pane_ref": {
+      "description": "the layout pane's `ref` this opens, for routing an agent's typing; not signed",
+      "pattern": "^[A-Za-z0-9_-]{8,64}$",
+      "title": "Pane Ref",
       "type": "string"
      },
      "rows": {
@@ -12332,6 +12489,17 @@
        "title": "Limit",
        "type": "integer"
       }
+     },
+     {
+      "description": "ISO 8601: only what arrived since then (Today's results since midnight)",
+      "in": "query",
+      "name": "since",
+      "required": false,
+      "schema": {
+       "description": "ISO 8601: only what arrived since then (Today's results since midnight)",
+       "title": "Since",
+       "type": "string"
+      }
      }
     ],
     "responses": {
@@ -12688,7 +12856,7 @@
   },
   "/workspaces/{ws}/items": {
    "get": {
-    "description": "Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer\n(handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`. With\n`q`, the best matches first instead, in one page.",
+    "description": "Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer\n(handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`;\n`closed_since`. With `q`, the best matches first instead, in one page.",
     "operationId": "listItems",
     "parameters": [
      {
@@ -12825,6 +12993,17 @@
        "description": "search: a number or ref (MB-28) matches refs as typed, words match titles, refs, labels and bodies; best first, open first, in one page",
        "maxLength": 200,
        "title": "Q",
+       "type": "string"
+      }
+     },
+     {
+      "description": "ISO 8601: only items closed (done or dropped) since then",
+      "in": "query",
+      "name": "closed_since",
+      "required": false,
+      "schema": {
+       "description": "ISO 8601: only items closed (done or dropped) since then",
+       "title": "Closed Since",
        "type": "string"
       }
      },
@@ -13719,6 +13898,76 @@
     "summary": "Cancel Job",
     "tags": [
      "jobs"
+    ]
+   }
+  },
+  "/workspaces/{ws}/launch": {
+   "get": {
+    "description": "Everything an app's first screen needs, in one answer (thread 7376): each part as its own route\nanswers it, the events cursor read first. A part that fails is null and named in `errors`.",
+    "operationId": "launch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "description": "just these parts, comma separated; the rest are null",
+      "in": "query",
+      "name": "only",
+      "required": false,
+      "schema": {
+       "description": "just these parts, comma separated; the rest are null",
+       "title": "Only",
+       "type": "string"
+      }
+     },
+     {
+      "description": "ISO 8601, the app's local midnight: `inbox`, `runs` and `closed` are what's happened since then",
+      "in": "query",
+      "name": "since",
+      "required": false,
+      "schema": {
+       "description": "ISO 8601, the app's local midnight: `inbox`, `runs` and `closed` are what's happened since then",
+       "title": "Since",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LaunchOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Launch",
+    "tags": [
+     "workspaces"
     ]
    }
   },

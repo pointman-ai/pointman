@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, Header, Query, Response
 from .. import db as core_db
 from .. import projects as pj
 from ..project_evidence import after_move
-from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
+from .common import ApiError, Workspace, conn, decode, encode, iso, moment, not_found, workspace
 from .conversations import actor, once
 from .models import (ItemChanges, ItemOut, ItemThreadOut, MilestoneOut, MoveOut, NewItem, NewMilestone, NewMove,
                      NewSprint, Page, RankChange, SprintOut)
@@ -280,11 +280,13 @@ def list_items(project: str | None = None, level: str | None = None, kind: str |
                q: str | None = Query(None, max_length=200, description="search: a number or ref (MB-28) matches "
                                      "refs as typed, words match titles, refs, labels and bodies; best first, "
                                      "open first, in one page"),
+               closed_since: str | None = Query(None, description="ISO 8601: only items closed (done or dropped) "
+                                                "since then"),
                after: str | None = None, limit: int = Query(100, ge=1, le=500), w: Workspace = Depends(workspace),
                p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer
-    (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`. With
-    `q`, the best matches first instead, in one page."""
+    (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`;
+    `closed_since`. With `q`, the best matches first instead, in one page."""
     where, args = ["i.workspace_id = ?"], [w.id]
     if project:
         where.append("i.project_id = ?")
@@ -319,6 +321,9 @@ def list_items(project: str | None = None, level: str | None = None, kind: str |
     if open:
         where.append(f"i.category IN ({marks(pj.OPEN)})")
         args += list(pj.OPEN)
+    if (closed := moment("closed_since", closed_since)) is not None:
+        where.append("i.closed_at >= ?")
+        args.append(closed)
     if q is not None and q.strip():
         found, found_args, order, order_args = search(q)
         rows = [dict(r) for r in c.execute(f"SELECT i.* FROM items i WHERE {' AND '.join(where + found)} "

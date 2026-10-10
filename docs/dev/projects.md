@@ -446,7 +446,7 @@ out as events.
 
 | Endpoint | Does |
 |---|---|
-| `GET/POST /v1/workspaces/{ws}/items` | List and create. Filters: `project`, `level`, `kind`, `category`, `owner`, `doer`, `sprint`, `milestone`, `attention`, `ready=true`. `open=true` for open items only. `q` searches, best match first, open first, in one page: a number or ref (`28`, `MB-28`) matches refs as typed (MB-28, then MB-280…), and words match titles, refs, labels and bodies. `pointman tasks search` and the apps' task menu use it. |
+| `GET/POST /v1/workspaces/{ws}/items` | List and create. Filters: `project`, `level`, `kind`, `category`, `owner`, `doer`, `sprint`, `milestone`, `attention`, `ready=true`. `open=true` for open items only; `closed_since` (ISO 8601) for those closed since then (Today's tasks done). `q` searches, best match first, open first, in one page: a number or ref (`28`, `MB-28`) matches refs as typed (MB-28, then MB-280…), and words match titles, refs, labels and bodies. `pointman tasks search` and the apps' task menu use it. |
 | `GET/PATCH …/items/{item}` | One item. `{item}` is the stable id (`item_412`) or a ref (`MB-14`, `ALA-1893`), and responses carry both, since refs can change. `PATCH` changes fields but **never state**. |
 | `POST …/items/{item}/moves` | The **only** way to change state: `{to, reason}`, by hand or on evidence. Every move goes in the log with who made it and why. |
 | `POST …/moves/{move}/undo` | The one-tap undo. |

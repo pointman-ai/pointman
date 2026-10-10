@@ -16,9 +16,9 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query
 
-from .. import agent_registry, audit, board, sessions, timings
+from .. import agent_registry, audit, board, sessions
 from .. import db as core_db
-from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
+from .common import ApiError, Workspace, conn, decode, encode, iso, moment, not_found, workspace
 from .conversations import actor, thread_row, visible
 from .models import (AgentChanges, AgentLimits, AgentOut, AtWorkOut, AuthorOut, AvailableOut, LastSeenOut, Page,
                      RecentOut, RunActivityOut, RunItemEpicOut, RunItemOut, RunOut)
@@ -321,9 +321,7 @@ def list_runs(active: bool = Query(False, description="only those running (or st
     if after:
         where.append("r.id < ?")
         params.append(decode("run", after))
-    if since is not None:
-        if (start := timings.when(since)) is None:
-            raise ApiError(400, "invalid_request", "since: a time in ISO 8601, like 2026-10-06T14:00:00Z")
+    if (start := moment("since", since)) is not None:
         where.append("COALESCE(r.finished_at, ?) >= ?")          # at work at any time since then
         params += [core_db.now(), start]
     rows = c.execute(RUN_SELECT + " WHERE " + " AND ".join(where) + " ORDER BY r.id DESC LIMIT ?",

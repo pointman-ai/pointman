@@ -23,7 +23,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .. import board, db as core_db
+from .. import board, db as core_db, timings
 
 PREFIXES = {"workspace": "ws", "member": "mem", "channel": "ch", "thread": "thr", "post": "post",
             "file": "file", "version": "ver", "app": "app", "node": "node", "event": "evt", "run": "run", "note": "note", "job": "job", "sync": "sync", "item": "item", "move": "move", "sprint": "sprint",
@@ -89,6 +89,15 @@ def limited(key: tuple, rate: float, burst: float, what: str) -> None:
 
 def not_found(what: str) -> ApiError:
     return ApiError(404, "not_found", f"no such {what}")
+
+
+def moment(name: str, value: str | None) -> float | None:
+    """A query's time (ISO 8601, with its zone) in seconds since the epoch; None when it isn't given."""
+    if value is None:
+        return None
+    if (t := timings.when(value)) is None:
+        raise ApiError(400, "invalid_request", f"{name}: a time in ISO 8601, like 2026-10-06T14:00:00Z")
+    return t
 
 
 def encode(kind: str, n: int | None) -> str | None:

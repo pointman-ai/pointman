@@ -324,6 +324,12 @@ def get(conn, member_id: int) -> dict:
             "updated_at": row["updated_at"] if row else None, "updated_by": by}
 
 
+def version(conn, member_id: int) -> int:
+    """Their themes' version (0 for none yet), as `themes.updated` carries it: an app fetches them once it moved."""
+    row = conn.execute("SELECT version FROM person_themes WHERE member_id = ?", (member_id,)).fetchone()
+    return row["version"] if row else 0
+
+
 def save(conn, member_id: int, version: int, theme_id: str, text: str | None, by: int) -> dict:
     """Set the theme `theme_id` to `text` (None: delete it), if `version` is the one they read (0 for none
     yet). Each file is a row of its own, so a save writes only that one (with the version, in person_themes).

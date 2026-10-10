@@ -798,19 +798,23 @@ _INBOX = """
 
 
 def inbox(conn, member_id: int, *, since: int | None = None, limit: int = 50, newest_first: bool = False,
-          before: int | None = None, workspace_id: int | None = None) -> list[tuple[sqlite3.Row, str]]:
+          before: int | None = None, workspace_id: int | None = None,
+          posted_since: float | None = None) -> list[tuple[sqlite3.Row, str]]:
     """What needs this member's attention: mentions, DMs, and replies in threads
     they started or joined, from when they joined (a thread's earlier posts weren't
     replies to them). Each row comes with why it's here. before: only older than that
-    post (a page back); workspace_id: only that workspace's."""
+    post (a page back); workspace_id: only that workspace's; posted_since: only those
+    posted since then (seconds)."""
     cursor = since if since is not None else member(conn, member_id)["inbox_cursor"]
     order = "DESC" if newest_first else "ASC"
     more = (" AND m.id < :before" if before is not None else "") + \
-           (" AND c.workspace_id = :ws" if workspace_id is not None else "")
+           (" AND c.workspace_id = :ws" if workspace_id is not None else "") + \
+           (" AND m.created_at >= :posted" if posted_since is not None else "")
     what = """m.*, CASE WHEN m.id IN (SELECT message_id FROM mentions WHERE member_id = :me) THEN 'mention'
                         WHEN c.kind = 'dm' THEN 'dm' ELSE 'reply' END AS why"""
     rows = conn.execute(_INBOX.format(what=what, more=more) + f" ORDER BY m.id {order} LIMIT :limit",
-                        {"me": member_id, "cursor": cursor, "limit": limit, "before": before, "ws": workspace_id}
+                        {"me": member_id, "cursor": cursor, "limit": limit, "before": before, "ws": workspace_id,
+                         "posted": posted_since}
                         ).fetchall()
     return [(r, r["why"]) for r in rows]
 
