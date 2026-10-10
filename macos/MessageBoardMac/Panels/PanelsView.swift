@@ -22,7 +22,11 @@ struct PanelsView: View {
     var body: some View {
         VStack(spacing: 0) {
             GeometryReader { geo in
-                let room = CGRect(origin: .zero, size: geo.size).insetBy(dx: multi ? Self.gap : 0, dy: multi ? Self.gap : 0)
+                // inset by the gap with no negative size: insetBy gives CGRect.null for a room smaller than the
+                // gaps (a first layout pass), whose infinite origin crashed the iPad's tiles (iobugs, thread 7376)
+                let inset = multi ? Self.gap : 0
+                let room = CGRect(x: inset, y: inset, width: max(0, geo.size.width - 2 * inset),
+                                  height: max(0, geo.size.height - 2 * inset))
                 let frames = frames(in: room)
                 let lifted = panels.moving.panel
                 ZStack(alignment: .topLeading) {
