@@ -146,9 +146,10 @@ pub fn board_entry(servers: &Value) -> Option<&Value> {
     crate::wakes::BOARD_NAMES.iter().find_map(|n| servers.get(*n))
 }
 
-/// (board address, token) from a board MCP server entry in either form: the remote /mcp (its url
-/// and Authorization header) or `pointman mcp` on this machine (MB_BOARD_URL and MB_BOARD_TOKEN in
-/// its env). The address is "" when the entry doesn't give one.
+/// (board address, token) from a board MCP server entry in any of its forms: the remote /mcp (its url
+/// and Authorization header), the Rust `pointman mcp` through this machine's node (MB_TOKEN in its env,
+/// as the node writes it), or the Python one's (MB_BOARD_URL and MB_BOARD_TOKEN). The address is ""
+/// when the entry doesn't give one.
 pub fn board_of(server: &Value) -> Option<(String, String)> {
     let auth = server["headers"]["Authorization"].as_str().unwrap_or("");
     if auth.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("bearer ")) {
@@ -156,17 +157,23 @@ pub fn board_of(server: &Value) -> Option<(String, String)> {
         return Some((base(server["url"].as_str().unwrap_or("")), token.to_string()));
     }
     let env = &server["env"];
-    let token = env["MB_BOARD_TOKEN"].as_str().filter(|t| !t.is_empty())?;
-    Some((base(env["MB_BOARD_URL"].as_str().unwrap_or("")), token.to_string()))
+    let token = |k: &str| env[k].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
+    if let Some(t) = token("MB_BOARD_TOKEN") {
+        return Some((base(env["MB_BOARD_URL"].as_str().unwrap_or("")), t));
+    }
+    let t = token("MB_TOKEN")?;
+    Some((String::new(), t.strip_prefix("Bearer ").unwrap_or(&t).to_string()))
 }
 
 /// (board URL, token): BOARD_URL and BOARD_TOKEN from `env` if they're set (in this server's own MCP
 /// config), else the board MCP server this session uses: the project's own (local scope) or the
-/// user-scope one.
+/// user-scope one. An entry that names no address (`pointman mcp` through the node) is for this
+/// machine's core, `here` (agent.toml's server).
 pub fn board_server(
     cwd: Option<&str>,
     claude_json: &Path,
     env: &dyn Fn(&str) -> Option<String>,
+    here: Option<&str>,
 ) -> Option<(String, String)> {
     if let (Some(url), Some(token)) = (env("BOARD_URL"), env("BOARD_TOKEN")) {
         if !url.is_empty() && !token.is_empty() {
@@ -176,7 +183,9 @@ pub fn board_server(
     let d: Value = serde_json::from_slice(&std::fs::read(claude_json).ok()?).ok()?;
     let local = &d["projects"][cwd.unwrap_or("")]["mcpServers"];
     let entry = board_entry(local).filter(|e| truthy(e)).or_else(|| board_entry(&d["mcpServers"]))?;
-    board_of(entry).filter(|(url, _)| !url.is_empty())
+    let (url, token) = board_of(entry)?;
+    let url = if url.is_empty() { base(here.unwrap_or("")) } else { url };
+    (!url.is_empty()).then_some((url, token))
 }
 
 /// A setting from the environment: POINTMAN_<name>, else MB_<name>, else DAILIES_<name>.
@@ -279,6 +288,8 @@ pub struct Channel {
     registry: PathBuf,
     claude_json: PathBuf,
     env: fn(&str) -> Option<String>,
+    /// This machine's core (agent.toml's server), for a board entry that names none
+    here: Option<String>,
 }
 
 impl Channel {
@@ -293,6 +304,7 @@ impl Channel {
             registry: config::home().join(".claude/sessions"),
             claude_json: config::home().join(".claude.json"),
             env: real_env,
+            here: super::setup().ok().map(|s| s.server),
         }
     }
 
@@ -373,7 +385,7 @@ impl Channel {
                 self.name
             )));
         }
-        match board_server(s.cwd.as_deref(), &self.claude_json, &self.env) {
+        match board_server(s.cwd.as_deref(), &self.claude_json, &self.env, self.here.as_deref()) {
             Some(board) => Some(Ok((pid, board))),
             None => Some(Err(format!(
                 "no message-board MCP server (with a URL and token) set up for {}: idle",
@@ -662,19 +674,19 @@ mod tests {
         let config = json!({"mcpServers": {"message-board": user},
                             "projects": {"/p/scene": {"mcpServers": {"message-board": scene}}}});
         std::fs::write(&cj, config.to_string()).unwrap();
-        assert_eq!(board_server(Some("/p/scene"), &cj, &no_env), pair("https://board.example", "scene-t"));
-        assert_eq!(board_server(Some("/elsewhere"), &cj, &no_env), pair("https://board.example", "user-t"));
-        assert_eq!(board_server(None, &cj, &no_env), pair("https://board.example", "user-t"));
-        assert_eq!(board_server(Some("/p"), &dir.join("missing.json"), &no_env), None);
+        assert_eq!(board_server(Some("/p/scene"), &cj, &no_env, None), pair("https://board.example", "scene-t"));
+        assert_eq!(board_server(Some("/elsewhere"), &cj, &no_env, None), pair("https://board.example", "user-t"));
+        assert_eq!(board_server(None, &cj, &no_env, None), pair("https://board.example", "user-t"));
+        assert_eq!(board_server(Some("/p"), &dir.join("missing.json"), &no_env, None), None);
         let env = |n: &str| match n {
             "BOARD_URL" => Some("http://127.0.0.1:8787/mcp".to_string()),
             "BOARD_TOKEN" => Some("env-t".to_string()),
             _ => None,
         };
-        assert_eq!(board_server(Some("/p/scene"), &cj, &env), pair("http://127.0.0.1:8787", "env-t"));
+        assert_eq!(board_server(Some("/p/scene"), &cj, &env, None), pair("http://127.0.0.1:8787", "env-t"));
         // both or neither: an address alone doesn't override the config
         let half = |n: &str| (n == "BOARD_URL").then(|| "http://127.0.0.1:8787".to_string());
-        assert_eq!(board_server(Some("/p/scene"), &cj, &half), pair("https://board.example", "scene-t"));
+        assert_eq!(board_server(Some("/p/scene"), &cj, &half, None), pair("https://board.example", "scene-t"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -693,14 +705,21 @@ mod tests {
         let config = json!({"mcpServers": {"message-board": local},
                             "projects": {"/p": {"mcpServers": {"message-board": remote}}}});
         std::fs::write(&cj, config.to_string()).unwrap();
-        assert_eq!(board_server(Some("/elsewhere"), &cj, &no_env), pair("https://b.test", "tok-local"));
-        assert_eq!(board_server(Some("/p"), &cj, &no_env), pair("https://b.test", "tok-remote"));
+        assert_eq!(board_server(Some("/elsewhere"), &cj, &no_env, None), pair("https://b.test", "tok-local"));
+        assert_eq!(board_server(Some("/p"), &cj, &no_env, None), pair("https://b.test", "tok-remote"));
         // under its new name too; an entry without an address isn't a board
         let config = json!({"mcpServers": {"pointman": {"env": {"MB_BOARD_TOKEN": "t"}}},
                             "projects": {"/q": {"mcpServers": {"pointman": remote}}}});
         std::fs::write(&cj, config.to_string()).unwrap();
-        assert_eq!(board_server(Some("/q"), &cj, &no_env), pair("https://b.test", "tok-remote"));
-        assert_eq!(board_server(Some("/elsewhere"), &cj, &no_env), None);
+        assert_eq!(board_server(Some("/q"), &cj, &no_env, None), pair("https://b.test", "tok-remote"));
+        assert_eq!(board_server(Some("/elsewhere"), &cj, &no_env, None), None);
+        // the Rust `pointman mcp`, as the node writes it: its token, for this machine's core
+        let node = json!({"type": "stdio", "command": "/x/pointman", "args": ["mcp"], "env": {"MB_TOKEN": "tok-node"}});
+        assert_eq!(board_of(&node), pair("", "tok-node"));
+        assert_eq!(board_of(&json!({"env": {"MB_TOKEN": "Bearer tok-b"}})), pair("", "tok-b"));
+        std::fs::write(&cj, json!({"mcpServers": {"pointman": node}}).to_string()).unwrap();
+        assert_eq!(board_server(None, &cj, &no_env, Some("https://core.test/")), pair("https://core.test", "tok-node"));
+        assert_eq!(board_server(None, &cj, &no_env, None), None, "no agent.toml: no address");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
