@@ -58,8 +58,8 @@ SWEEP_SECONDS = 10
 OPEN_PER_PERSON = 8
 MAX_OPTIONS = 12
 APP_OPS = ("resize", "keys", "close")     # what an app may send about a terminal
-NODE_OPS = ("opened", "closed", "close", "direct", "driver")  # and a node (direct: a path of its own attached or
-                                                             # gone; driver: who may type there now, and until)
+NODE_OPS = ("opened", "closed", "close", "direct", "driver")  # and a node (direct: a path attached or gone, or
+                                                             # where it is; driver: who may type there now, and until)
 NUMBER = re.compile(r"[0-9]{1,18}")       # ids' numbers: ASCII digits only ("²" is a digit to str.isdigit)
 OPTION_KEY = re.compile(r"[\x20-\x7e]{1,16}")    # typed into a pane: printable ASCII, never a control key
 PANE = re.compile(r"[A-Za-z0-9:._-]{1,128}")
@@ -458,10 +458,13 @@ def frame(msg: dict, ops: tuple[str, ...]) -> tuple[int, dict] | None:
                 out[k] = v
     if op == "opened" and (direct := _direct(msg.get("direct"))) is not None:
         out["direct"] = direct
-    if op == "direct":
-        if not isinstance(msg.get("on"), bool):
+    if op == "direct":                    # a path attached or gone (on), where it can be reached now (direct), or both
+        if isinstance(msg.get("on"), bool):
+            out["on"] = msg["on"]
+        if (direct := _direct(msg.get("direct"))) is not None:
+            out["direct"] = direct
+        if "on" not in out and "direct" not in out:
             return None
-        out["on"] = msg["on"]
     if op == "driver":                    # the node's word on who may type now: a handle and until, or none
         handle, until = msg.get("handle"), msg.get("until")
         mode = msg.get("mode")
@@ -591,7 +594,7 @@ class Relay:
         t.seen = time.monotonic()
         if out["t"] == "term":
             t.down += _bytes(out["data"])
-        if out.get("op") == "direct":
+        if out.get("op") == "direct" and "on" in out:
             t.direct = out["on"]
         if out.get("op") == "driver":         # kept for routing an agent's terminal.drive (the node decides)
             await asyncio.to_thread(self._driver, t.id, out["handle"], out["until"], out["mode"])

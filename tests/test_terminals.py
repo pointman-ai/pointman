@@ -488,7 +488,12 @@ def test_a_terminal_on_a_path_of_its_own_says_where_and_isnt_idle_here(fast, cor
         node.send_json({"t": "term_ctl", "id": tid, "op": "direct"})     # says neither: dropped
         node.send_json({"t": "term_ctl", "id": tid, "op": "direct", "on": True})
         assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "direct", "on": True}
+        # where it is, once its iroh is up after `opened` (panels, 7347 [7522]): checked as opened's
+        node.send_json({"t": "term_ctl", "id": tid, "op": "direct", "direct": {"port": 0}})    # not well formed
+        node.send_json({"t": "term_ctl", "id": tid, "op": "direct", "direct": {**direct, "secret": "dropped"}})
+        assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "direct", "direct": direct}
         app.send_json({"t": "term_ctl", "id": tid, "op": "direct", "on": False})   # an app can't say it
+        app.send_json({"t": "term_ctl", "id": tid, "op": "direct", "direct": direct})
         time.sleep(1.5)                                                  # past IDLE_SECONDS: still open
         assert tid in {f"term_{t}" for t in c.app.state.ctx.streams.terminals.live}
         node.send_json({"t": "term", "id": tid, "seq": 0, "data": "AAAA"})        # 3 bytes through core

@@ -219,6 +219,11 @@ can't read a frame, write one or attach.
   Loopback isn't listed; the app always tries `127.0.0.1` first.
 - `iroh`: the node's iroh node ID (its key is `~/.config/pointman/iroh.key`, made at first start), and
   `relay`: the relay it uses. Absent until the node has iroh.
+- **`opened` never waits for iroh** (panels, 7347 [7522]): iroh can take a few seconds to find a relay on a
+  node that's just started, or that only now takes terminals, while the shell opens in milliseconds. So
+  `opened` says what's up then, and once iroh is up the node sends the lot again, in the same shape:
+  `{"t": "term_ctl", "id": "term_7", "op": "direct", "direct": {"port": 7744, "addrs": […], "iroh": "<node
+  id>", "relay": "https://…"}}`. The app takes it in place of `opened`'s and tries any path it hasn't got.
 - Core checks the shape (a port in 1–65535, at most 8 addresses of at most 64 characters each, an ID and
   a URL of at most 200) and passes it on to the app that opened the terminal. It drops anything else.
 
@@ -268,9 +273,10 @@ direct terminal adds two rules (ttyapp, thread 6653 [6662]):
   the app attaches anew.
 - **The app sends** on its attached path.
 - **The node tells core** with `term_ctl {op: "direct", id, on}` when a path attaches (`on: true`) or its
-  last one drops (`false`). Core passes it to the app, which can show it. It comes through core, so it can
-  arrive after the app has attached again. **The app never drops a path for it:** it goes by its own
-  signals, which are a close, the ack stall and the cap (loupe, 6653 [6737]).
+  last one drops (`false`). Core passes it to the app, which can show it. (A `direct` control carries `on`,
+  `direct`, or both; core checks `direct` as `opened`'s and drops a control with neither.) It comes through
+  core, so it can arrive after the app has attached again. **The app never drops a path for it:** it goes by
+  its own signals, which are a close, the ack stall and the cap (loupe, 6653 [6737]).
 - **A gap skipped after 2 s is said.** The app shows "some output was lost" and makes the program redraw:
   a resize one row smaller, then back. A resize to the size it already has sends no SIGWINCH, so it would
   redraw nothing (ttyapp, 6653 [6751]).
