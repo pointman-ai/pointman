@@ -63,12 +63,23 @@ pub const CLIENTS: [&str; 1] = ["claude"];
 pub const GRACE_SECS: f64 = 30.0;
 
 /// The PATH a session gets (herdr's panes start with a bare one): `~/.local/bin` for `mb` and
-/// `pointman-node`, and the usual places, Homebrew's included.
+/// `pointman-node`, NixOS's profiles where they're there (it has no `ls` or `tail` in /usr/bin or /bin;
+/// ttydirect, thread 6653 [7468]), and the usual places, Homebrew's included.
 pub fn session_path() -> String {
-    format!(
-        "{}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-        config::home().join(".local/bin").display()
-    )
+    let home = config::home();
+    let mut dirs = vec![home.join(".local/bin").display().to_string()];
+    if cfg!(target_os = "linux") {
+        let user = std::env::var("USER")
+            .ok()
+            .filter(|u| !u.is_empty() && !u.contains('/'))
+            .or_else(|| home.file_name().map(|n| n.to_string_lossy().into_owned()));
+        let mut nix = vec!["/run/wrappers/bin".to_string(), home.join(".nix-profile/bin").display().to_string()];
+        nix.extend(user.map(|u| format!("/etc/profiles/per-user/{u}/bin")));
+        nix.push("/run/current-system/sw/bin".into());
+        dirs.extend(nix.into_iter().filter(|d| Path::new(d).is_dir()));
+    }
+    dirs.push("/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin".into());
+    dirs.join(":")
 }
 
 fn now() -> f64 {
@@ -2402,5 +2413,9 @@ mod tests {
         let p = session_path();
         assert!(p.starts_with(&config::home().join(".local/bin").to_string_lossy().into_owned()));
         assert!(p.contains(":/opt/homebrew/bin:") && p.ends_with("/usr/sbin:/sbin"));
+        // only folders that are there, and NixOS's when they are
+        for d in ["/run/wrappers/bin", "/run/current-system/sw/bin"] {
+            assert_eq!(p.split(':').any(|x| x == d), cfg!(target_os = "linux") && Path::new(d).is_dir(), "{d}");
+        }
     }
 }
