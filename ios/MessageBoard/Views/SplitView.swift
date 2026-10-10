@@ -18,7 +18,7 @@ struct SplitView: View {
             middle
                 .overlay { BoardSearchView(query: $query) }   // while searching: the results, over the list
                 .searchable(text: $query, prompt: "Search the board")
-                .navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 460)
+                .navigationSplitViewColumnWidth(min: 300, ideal: Self.list, max: 460)
         } detail: {
             // the right-hand column is tiles (MB-290): a thread opens in the focused panel (or where it's
             // open already), and anything else over the tiles, as it did over the thread
@@ -50,6 +50,9 @@ struct SplitView: View {
 
     @Environment(TouchTiles.self) private var tiles
     @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// the middle column's width, as it usually is: what's left of the window is the tiles'
+    static let list: CGFloat = 360
 
     /// Too many columns for the sidebar too: accessibility text sizes with several tiles open (loupe, thread
     /// 7376 [7588]; at AX-XL in portrait the four columns were ~130 pt each, breaking words mid-way).

@@ -257,23 +257,6 @@ final class TourUITests: XCTestCase {
         shot(app, "log-2-scrolled")
     }
 
-    /// Four tiles on an upright iPad at AX-XL (about 90 pt each): what the narrowest panes look like at the
-    /// largest text, for checking by eye that nothing breaks mid-word.
-    @MainActor
-    func testIPadFourTilesAtLargeText() throws {
-        guard !phone else { throw XCTSkip("the iPad's") }
-        guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else { throw XCTSkip("no board") }
-        let thread = { (n: Int) in #"{"pane": {"kind": "thread", "thread": "thr_\#(n)"}}"# }
-        try setLayout(#"{"split": "h", "children": [\#(thread(1)), {"pane": {"kind": "inbox"}}, \#(thread(2)), {"pane": {"kind": "inbox"}}]}"#)
-        let app = XCUIApplication()
-        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token,
-                               "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
-        app.launch()
-        XCTAssertTrue(app.descendants(matching: .any)["tile-4"].waitForExistence(timeout: 20), "four tiles")
-        sleep(4)
-        shot(app, "four-tiles-ax")
-    }
-
     @MainActor
     func testTour() throws {
         let app = try launch()

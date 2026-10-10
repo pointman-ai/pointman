@@ -81,8 +81,17 @@ struct MainTabs: View {
     /// the panes' pages moving (PaneStackView.swift)
     @State private var cards = PaneCards()
 
-    /// The iPad's three columns (SplitView.swift), unless the window is narrow.
-    private var wantsColumns: Bool { UIDevice.current.userInterfaceIdiom == .pad && sizeClass == .regular }
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// the window's width, once it's laid out
+    @State private var width: CGFloat?
+
+    /// The iPad's three columns (SplitView.swift), unless the window is narrow, or its tiles would be too
+    /// narrow for the text size (TilesView.fit): then the iPhone's tabs and panes, one at a time.
+    private var wantsColumns: Bool {
+        guard UIDevice.current.userInterfaceIdiom == .pad, sizeClass == .regular else { return false }
+        guard let width else { return true }
+        return TilesView.fit(tiles.tree, width: width - SplitView.list, typeSize: typeSize)
+    }
 
     var body: some View {
         Group {
@@ -92,6 +101,7 @@ struct MainTabs: View {
                 tabs.terminalAccessory(model)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onChange(of: wantsColumns, initial: true) { _, on in model.useColumns(on) }
         // panes (MB-290, MB-342): the iPad's tiles or the iPhone's stack, kept as your layout in core
         .onChange(of: model.columns, initial: true) { _, on in

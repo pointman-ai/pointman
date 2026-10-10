@@ -68,6 +68,14 @@ struct TilesView: View {
         return CGRect(x: inset, y: inset, width: max(0, size.width - 2 * inset), height: max(0, size.height - 2 * inset))
     }
 
+    /// Whether the tiles fit side by side in the columns' right-hand side, `width` wide. At accessibility text
+    /// sizes a tile narrower than 200 pt can't hold a word a line, so the iPad shows them one at a time as the
+    /// iPhone does (loupe, thread 7376 [7660]); the tree stays as it is, and with room they're tiles again.
+    static func fit(_ tree: PanelNode, width: CGFloat, typeSize: DynamicTypeSize) -> Bool {
+        guard typeSize.isAccessibilitySize, tree.count > 1 else { return true }
+        return tree.frames(in: room(CGSize(width: width, height: 800), multi: true), gap: gap).values.allSatisfy { $0.width >= 200 }
+    }
+
     /// The panel and zone under a panel being moved, if it's over another.
     private func moveTarget(_ frames: [UUID: CGRect]) -> (panel: UUID, zone: PanelDropZone)? {
         guard let moving, let (id, f) = frames.first(where: { $0.key != moving.panel && $0.value.contains(moving.at) }) else { return nil }

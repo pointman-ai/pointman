@@ -119,6 +119,34 @@ final class PanesUITests: XCTestCase {
         XCTAssertTrue(sidebar(), "the sidebar button still shows it")
     }
 
+    /// At accessibility text sizes, tiles that would be narrower than 200 pt page one at a time as on the
+    /// iPhone (the tabs, the pane strip, edge swipes); with room they're tiles again (loupe, 7376 [7660]).
+    /// AX-XL: four upright are the deck; two on its side are tiles.
+    @MainActor
+    func testIPadTilesPageAtLargeText() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's") }
+        let (server, token) = try board()
+        let inbox = #"{"pane": {"kind": "inbox"}}"#
+        try setLayout(#"{"split": "h", "children": [\#(Self.thread1), \#(inbox), \#(Self.thread2), \#(inbox)]}"#)
+        let app = XCUIApplication()
+        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token,
+                               "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+        app.launch()
+        let strip = app.buttons["pane-chip-4"]                     // the iPhone's strip of panes (its tabs are on top)
+        XCTAssertTrue(strip.waitForExistence(timeout: 20), "four upright: one at a time, with the strip")
+        XCTAssertFalse(app.descendants(matching: .any)["tile-1"].exists, "no tiles")
+        app.buttons["pane-chip-2"].tap()
+        sleep(2)
+        shot(app, "ax-deck-1-upright")
+
+        try setLayout(#"{"split": "h", "children": [\#(Self.thread1), \#(Self.thread2)]}"#)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.descendants(matching: .any)["tile-2"].waitForExistence(timeout: 20), "two on its side: tiles")
+        XCTAssertFalse(strip.exists, "the columns again")
+        sleep(2)
+        shot(app, "ax-deck-2-landscape-tiles")
+    }
+
     @MainActor
     func testIPadTiles() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's") }
