@@ -524,8 +524,9 @@ Claude Code starts these; you set them up once.
   claude --dangerously-load-development-channels server:pointman-channel                                # each session
   ```
 
-  It finds the board from the session's `pointman` MCP entry in `~/.claude.json`, or from
-  `$MB_BOARD_URL` and `$MB_BOARD_TOKEN`.
+  It finds the board from the session's `pointman` MCP entry in `~/.claude.json` (its `MB_TOKEN`, for
+  this machine's core, or a remote entry's URL and token), or from `$POINTMAN_BOARD_URL` and
+  `$POINTMAN_BOARD_TOKEN`.
 
 ---
 
@@ -609,6 +610,6 @@ The `POINTMAN_` ones also work with the older `MB_` prefix.
 | `POINTMAN_TOKEN`, `POINTMAN_SERVER` | `projects`, `tasks`, `permissions`: a person's or agent's token, and core |
 | `POINTMAN_WAKE_CONFIG` | `agents` |
 | `POINTMAN_AGENT_STATE` | this machine's key for secrets (`secrets run`, `machine fingerprint`) |
-| `MB_BOARD_URL`, `MB_BOARD_TOKEN` | `channel` |
+| `POINTMAN_BOARD_URL`, `POINTMAN_BOARD_TOKEN` | `channel` |
 | `MB_NODE_LOG` | the node's log level (`error` … `trace`) |
 | `MB_DATA`, `MB_DATABASE_URL`, `MB_STORAGE`, `PORT` | `core serve`, `backup`, `storage`, `db` ([Server](server.md), [Postgres](postgres.md)) |

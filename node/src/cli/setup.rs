@@ -154,6 +154,7 @@ fn here_only(here: &str, node: &str, what: &str) -> Result<()> {
 struct AgentToml {
     name: Option<String>,
     extensions_dir: Option<String>,
+    server: Option<String>,
 }
 
 fn agent_toml(path: &Path) -> Result<AgentToml> {
@@ -1190,6 +1191,8 @@ pub struct Relays {
     pub node: Option<PathBuf>,
     pub socket: PathBuf,
     pub socket_up: bool,
+    /// this machine's core (agent.toml's server): a board entry that runs `pointman mcp` names none
+    pub server: Option<String>,
 }
 
 impl Relays {
@@ -1202,7 +1205,8 @@ impl Relays {
         };
         let node = ["pointman-node", "mb-node"].iter().map(|n| on_path(n)).find(|p| p.exists());
         let socket = config::default_socket();
-        Relays { node, socket_up: socket.exists(), socket }
+        let server = agent_toml(&config::default_config_path()).ok().and_then(|t| t.server);
+        Relays { node, socket_up: socket.exists(), socket, server }
     }
 }
 
@@ -1229,27 +1233,18 @@ fn board_entry(servers: &Value) -> Option<&Value> {
     ["message-board", "pointman"].iter().find_map(|n| servers.get(*n))
 }
 
-/// (board address, token) from a board server entry (sessions.py's `board_of`): the remote /mcp's url and
-/// Authorization header, or `pointman mcp`'s MB_BOARD_URL and MB_BOARD_TOKEN. The address is "" when the
-/// entry doesn't give one.
-fn board_of(server: &Value) -> Option<(String, String)> {
-    let trim = |u: &str| {
-        let u = u.trim_end_matches('/');
-        u.strip_suffix("/mcp").unwrap_or(u).to_string()
-    };
-    let auth = server.pointer("/headers/Authorization").and_then(Value::as_str).unwrap_or("");
-    if auth.len() >= 7 && auth[..7].eq_ignore_ascii_case("bearer ") {
-        let token = auth.split_once(' ').map(|(_, t)| t.trim()).unwrap_or("");
-        return Some((trim(server["url"].as_str().unwrap_or("")), token.to_string()));
-    }
-    let token = server.pointer("/env/MB_BOARD_TOKEN").and_then(Value::as_str).filter(|t| !t.is_empty())?;
-    Some((trim(server.pointer("/env/MB_BOARD_URL").and_then(Value::as_str).unwrap_or("")), token.to_string()))
+/// (board address, token) from a board server entry, as the channel reads it: the remote /mcp's url and
+/// Authorization header, or `pointman mcp`'s MB_TOKEN, for this machine's core (`r.server`).
+fn board_of(server: &Value, r: &Relays) -> Option<(String, String)> {
+    let (url, token) = super::board::channel::board_of(server)?;
+    let url = if url.is_empty() { r.server.as_deref().unwrap_or("").trim_end_matches('/').to_string() } else { url };
+    Some((url, token))
 }
 
 /// wake.py's `local_board`: the board as a server on this machine, with the same token, through the
 /// node's relay. None when the node isn't running here: the session then goes to core's /mcp itself.
 fn local_board(board: &Value, session: &str, machine: &str, r: &Relays) -> Option<Value> {
-    let (_, token) = board_of(board).filter(|(u, _)| !u.is_empty())?;
+    let (_, token) = board_of(board, r)?;
     let node = r.node.as_ref().filter(|_| r.socket_up)?;
     let mut env = Map::new();
     env.insert("MB_TOKEN".into(), json!(token));
@@ -1307,7 +1302,7 @@ fn board_mcp_config(
             ),
         }
     }
-    let found = board_of(&board);
+    let found = board_of(&board, r);
     let remote = match &found {
         Some((url, token)) if !url.is_empty() => {
             let mut headers = Map::new();
@@ -2273,7 +2268,7 @@ mod tests {
         let mcp_dir = home.join("wake-mcp");
         let allowed = vec!["karpathy".to_string()];
         let files = OpenFiles { claude_json: &claude_json, mcp_dir: &mcp_dir, extensions_dir: &ext, allowed: &allowed };
-        let relays = Relays { node: None, socket: home.join("node.sock"), socket_up: false };
+        let relays = Relays { node: None, socket: home.join("node.sock"), socket_up: false, server: None };
         let o = open_command("scene", "studio", None, &cfg, Path::new("/w/wake.toml"), &files, &relays).unwrap();
         assert_eq!((&o.folder, o.missing.as_slice()), (&folder, &["careful".to_string()][..]));
         let argv = &o.argv;
@@ -2319,6 +2314,22 @@ mod tests {
 
         let err = open_command("nobody", "studio", None, &cfg, Path::new("/w/wake.toml"), &files, &relays).unwrap_err();
         assert_eq!(err.to_string(), "no agent @nobody on this machine (its wake.toml: /w/wake.toml)");
+
+        // the board entry as the Mac has it since MB-379: `pointman mcp` with the agent's MB_TOKEN, for this
+        // machine's core (agent.toml's server)
+        let node_entry =
+            json!({"type": "stdio", "command": "/bin/pointman", "args": ["mcp"], "env": {"MB_TOKEN": "scene-token"}});
+        std::fs::write(&claude_json, json!({"mcpServers": {"pointman": node_entry}}).to_string()).unwrap();
+        let away = Relays { node: None, socket_up: false, server: Some("https://b/".into()), ..relays };
+        let o = open_command("scene", "studio", Some(&[]), &cfg, Path::new("/w/wake.toml"), &files, &away).unwrap();
+        let session = &o.argv[o.argv.iter().position(|a| a == "--session-id").unwrap() + 1];
+        let mcp = &o.argv[o.argv.iter().position(|a| a == "--mcp-config").unwrap() + 1];
+        let config: Value = serde_json::from_str(&std::fs::read_to_string(mcp).unwrap()).unwrap();
+        assert_eq!(
+            config["mcpServers"]["pointman"],
+            json!({"type": "http", "url": "https://b/mcp",
+                   "headers": {"Authorization": "Bearer scene-token", "X-MB-Session": session, "X-MB-Machine": "studio"}})
+        );
     }
 
     #[test]

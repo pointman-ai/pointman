@@ -483,8 +483,8 @@ mod tests {
         let cj = d.join("claude.json");
         std::fs::write(
             &cj,
-            json!({"mcpServers": {"pointman": {"env": {"MB_BOARD_TOKEN": "user-token"}}},
-                   "projects": {project: {"mcpServers": {"message-board": {"env": {"MB_BOARD_TOKEN": "scene-token"}}}}}})
+            json!({"mcpServers": {"pointman": {"env": {"MB_TOKEN": "user-token"}}},
+                   "projects": {project: {"mcpServers": {"message-board": {"env": {"MB_TOKEN": "scene-token"}}}}}})
             .to_string(),
         )
         .unwrap();

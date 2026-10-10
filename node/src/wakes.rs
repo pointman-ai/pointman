@@ -671,19 +671,10 @@ pub struct Board {
     pub agents_dir: PathBuf,
 }
 
-/// The token in a `message-board` server entry (sessions.py's `board_of`): the remote /mcp's
-/// Authorization header, or `mb mcp`'s / `pointman-node mcp`'s environment.
+/// The token in the board's server entry: the remote /mcp's Authorization header, or `pointman mcp`'s
+/// MB_TOKEN (the Python `pointman mcp`'s MB_BOARD_TOKEN is gone, MB-379).
 pub fn token_of(server: &Value) -> Option<String> {
-    let auth = server.pointer("/headers/Authorization").and_then(Value::as_str).unwrap_or("");
-    if auth.len() > 7 && auth[..7].eq_ignore_ascii_case("bearer ") {
-        return Some(auth[7..].trim().to_string()).filter(|t| !t.is_empty());
-    }
-    let env = server.get("env");
-    ["MB_BOARD_TOKEN", "MB_TOKEN"]
-        .iter()
-        .find_map(|k| env.and_then(|e| e.get(*k)).and_then(Value::as_str))
-        .map(str::to_string)
-        .filter(|t| !t.is_empty())
+    crate::cli::board::channel::board_of(server).map(|(_, t)| t)
 }
 
 impl Board {
@@ -2280,8 +2271,8 @@ mod tests {
             json!({"mcpServers": {"message-board": {"type": "http", "url": "https://b/mcp",
                                                     "headers": {"Authorization": "Bearer user-token"}}},
                    "projects": {folder.to_string_lossy(): {"mcpServers": {
-                       "message-board": {"type": "stdio", "command": "mb", "args": ["mcp"],
-                                         "env": {"MB_BOARD_URL": "https://b", "MB_BOARD_TOKEN": "project-token"}},
+                       "message-board": {"type": "stdio", "command": "pointman", "args": ["mcp"],
+                                         "env": {"MB_TOKEN": "project-token"}},
                        "local-one": {"type": "stdio", "command": "x"}}}}})
             .to_string(),
         )

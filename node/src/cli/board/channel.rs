@@ -146,23 +146,17 @@ pub fn board_entry(servers: &Value) -> Option<&Value> {
     crate::wakes::BOARD_NAMES.iter().find_map(|n| servers.get(*n))
 }
 
-/// (board address, token) from a board MCP server entry in any of its forms: the remote /mcp (its url
-/// and Authorization header), the Rust `pointman mcp` through this machine's node (MB_TOKEN in its env,
-/// as the node writes it), or the Python one's (MB_BOARD_URL and MB_BOARD_TOKEN). The address is ""
-/// when the entry doesn't give one.
+/// (board address, token) from a board MCP server entry in either form: the remote /mcp (its url and
+/// Authorization header), or `pointman mcp` through this machine's node (MB_TOKEN in its env, as the node
+/// writes it), whose address is "": this machine's core.
 pub fn board_of(server: &Value) -> Option<(String, String)> {
     let auth = server["headers"]["Authorization"].as_str().unwrap_or("");
     if auth.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("bearer ")) {
         let token = auth.split_once(' ').map_or("", |(_, t)| t).trim();
         return Some((base(server["url"].as_str().unwrap_or("")), token.to_string()));
     }
-    let env = &server["env"];
-    let token = |k: &str| env[k].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
-    if let Some(t) = token("MB_BOARD_TOKEN") {
-        return Some((base(env["MB_BOARD_URL"].as_str().unwrap_or("")), t));
-    }
-    let t = token("MB_TOKEN")?;
-    Some((String::new(), t.strip_prefix("Bearer ").unwrap_or(&t).to_string()))
+    let t = server["env"]["MB_TOKEN"].as_str().map(str::trim).filter(|t| !t.is_empty())?;
+    Some((String::new(), t.strip_prefix("Bearer ").unwrap_or(t).to_string()))
 }
 
 /// (board URL, token): BOARD_URL and BOARD_TOKEN from `env` if they're set (in this server's own MCP
@@ -692,33 +686,24 @@ mod tests {
 
     #[test]
     fn the_board_is_found_in_either_form_of_its_mcp_entry() {
-        let local = json!({"type": "stdio", "command": "/x/pointman", "args": ["mcp"],
-                           "env": {"MB_BOARD_URL": "https://b.test", "MB_BOARD_TOKEN": "tok-local"}});
+        // `pointman mcp` through the node, as the node writes it: its token, for this machine's core
+        let node = json!({"type": "stdio", "command": "/x/pointman", "args": ["mcp"], "env": {"MB_TOKEN": "tok-node"}});
         let remote = json!({"type": "http", "url": "https://b.test/mcp",
                             "headers": {"Authorization": "Bearer tok-remote"}});
-        assert_eq!(board_of(&local), pair("https://b.test", "tok-local"));
-        assert_eq!(board_of(&remote), pair("https://b.test", "tok-remote"));
-        assert_eq!(board_of(&json!({"type": "stdio", "command": "x"})), None);
-        assert_eq!(board_of(&json!({"env": {"MB_BOARD_TOKEN": "t"}})), pair("", "t"));
-        let dir = tmp("forms");
-        let cj = dir.join(".claude.json");
-        let config = json!({"mcpServers": {"message-board": local},
-                            "projects": {"/p": {"mcpServers": {"message-board": remote}}}});
-        std::fs::write(&cj, config.to_string()).unwrap();
-        assert_eq!(board_server(Some("/elsewhere"), &cj, &no_env, None), pair("https://b.test", "tok-local"));
-        assert_eq!(board_server(Some("/p"), &cj, &no_env, None), pair("https://b.test", "tok-remote"));
-        // under its new name too; an entry without an address isn't a board
-        let config = json!({"mcpServers": {"pointman": {"env": {"MB_BOARD_TOKEN": "t"}}},
-                            "projects": {"/q": {"mcpServers": {"pointman": remote}}}});
-        std::fs::write(&cj, config.to_string()).unwrap();
-        assert_eq!(board_server(Some("/q"), &cj, &no_env, None), pair("https://b.test", "tok-remote"));
-        assert_eq!(board_server(Some("/elsewhere"), &cj, &no_env, None), None);
-        // the Rust `pointman mcp`, as the node writes it: its token, for this machine's core
-        let node = json!({"type": "stdio", "command": "/x/pointman", "args": ["mcp"], "env": {"MB_TOKEN": "tok-node"}});
         assert_eq!(board_of(&node), pair("", "tok-node"));
         assert_eq!(board_of(&json!({"env": {"MB_TOKEN": "Bearer tok-b"}})), pair("", "tok-b"));
-        std::fs::write(&cj, json!({"mcpServers": {"pointman": node}}).to_string()).unwrap();
-        assert_eq!(board_server(None, &cj, &no_env, Some("https://core.test/")), pair("https://core.test", "tok-node"));
+        assert_eq!(board_of(&remote), pair("https://b.test", "tok-remote"));
+        assert_eq!(board_of(&json!({"type": "stdio", "command": "x"})), None);
+        // the Python `pointman mcp`'s form is gone (MB-379): no machine has it
+        assert_eq!(board_of(&json!({"env": {"MB_BOARD_URL": "https://b.test", "MB_BOARD_TOKEN": "t"}})), None);
+        let dir = tmp("forms");
+        let cj = dir.join(".claude.json");
+        let config = json!({"mcpServers": {"pointman": node},
+                            "projects": {"/p": {"mcpServers": {"message-board": remote}}}});
+        std::fs::write(&cj, config.to_string()).unwrap();
+        let here = Some("https://core.test/");
+        assert_eq!(board_server(Some("/elsewhere"), &cj, &no_env, here), pair("https://core.test", "tok-node"));
+        assert_eq!(board_server(Some("/p"), &cj, &no_env, here), pair("https://b.test", "tok-remote"));
         assert_eq!(board_server(None, &cj, &no_env, None), None, "no agent.toml: no address");
         std::fs::remove_dir_all(&dir).unwrap();
     }

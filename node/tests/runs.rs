@@ -190,7 +190,7 @@ async fn with_reports_the_node_sends_its_heartbeat_sessions_and_metrics() {
     .unwrap();
     std::fs::write(
         home.join(".claude.json"),
-        json!({"mcpServers": {"pointman": {"env": {"MB_BOARD_TOKEN": "t"}}}}).to_string(),
+        json!({"mcpServers": {"pointman": {"env": {"MB_TOKEN": "t"}}}}).to_string(),
     )
     .unwrap();
     let projects = home.join(".claude/projects/-Users-x-Documents-scene");
