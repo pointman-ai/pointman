@@ -452,6 +452,47 @@ struct ChannelHeader: View {
     }
 }
 
+/// A post in a thread with what goes above it: a day divider, the new-posts line, what happened just
+/// before it. Drawn again only when what it shows changes: the thread's body runs whenever its scroll
+/// state changes (at the newest post, near the top, scrolled), and the actions each row is given are
+/// new closures every time, so SwiftUI drew every row on screen again as you scrolled (iothread, thread 7376).
+private struct ThreadPostRow: View, Equatable {
+    let row: PostEntry
+    let happened: [ThreadEvent]
+    let newCount: Int
+    let highlighted: Bool
+    let expanded: Bool
+    let onReply: () -> Void
+    let onReact: (String) -> Void
+    let onEdit: () -> Void
+    let onDelete: () -> Void
+
+    /// The actions call back into the thread's own state, which they reach the same way whichever body made them.
+    static func == (a: Self, b: Self) -> Bool {
+        a.row.message == b.row.message && a.row.newDay == b.row.newDay && a.row.firstUnread == b.row.firstUnread
+            && a.row.showHeader == b.row.showHeader && a.newCount == b.newCount && a.highlighted == b.highlighted
+            && a.expanded == b.expanded && a.happened.map(\.id) == b.happened.map(\.id)
+    }
+
+    var body: some View {
+        let m = row.message
+        VStack(alignment: .leading, spacing: 0) {
+            if row.newDay { DayDivider(date: m.date) }
+            if row.firstUnread { NewPostsDivider(count: newCount) }
+            if !happened.isEmpty { ThreadEventRows(happened: happened) }
+            MessageRow(message: m, showHeader: row.showHeader, inThread: true, highlighted: highlighted, expanded: expanded,
+                       onReply: onReply, onReact: onReact, onEdit: onEdit, onDelete: onDelete)
+        }
+    }
+}
+
+private struct ThreadEventRows: View {
+    let happened: [ThreadEvent]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) { ForEach(happened) { $0.view } }
+    }
+}
+
 struct DayDivider: View {
     let date: Date
     var body: some View {
@@ -767,24 +808,20 @@ struct ThreadView: View {
     /// One post, with what goes above it: a day divider, the new-posts line, what happened just before it.
     private func postRow(_ row: PostEntry, after happened: [ThreadEvent]) -> some View {
         let m = row.message
-        return VStack(alignment: .leading, spacing: 0) {
-            if row.newDay { DayDivider(date: m.date) }
-            if row.firstUnread { NewPostsDivider(count: newCount) }
-            if !happened.isEmpty { eventRows(happened) }
-            MessageRow(message: m, showHeader: row.showHeader,
-                       inThread: true, highlighted: m.id == focus || arrived.contains(m.id), expanded: m.id == focus,
-                       onReply: { reply(to: m) },
-                       onReact: { e in Task { await react(m, e) } },
-                       onEdit: { editing = m; editText = Drafts.text("edit-\(m.id)").isEmpty ? m.body : Drafts.text("edit-\(m.id)") },
-                       onDelete: { deleting = m })
-        }
+        return ThreadPostRow(row: row, happened: happened, newCount: newCount,
+                             highlighted: m.id == focus || arrived.contains(m.id), expanded: m.id == focus,
+                             onReply: { reply(to: m) },
+                             onReact: { e in Task { await react(m, e) } },
+                             onEdit: { editing = m; editText = Drafts.text("edit-\(m.id)").isEmpty ? m.body : Drafts.text("edit-\(m.id)") },
+                             onDelete: { deleting = m })
+        .equatable()
         .id(m.id)
         .onAppear { if m.id == posts.last?.id { Perf.end("thread", PerfDrawn.thread(threadId, posts), from: opening) } }
         .transition(.opacity)
     }
 
     private func eventRows(_ happened: [ThreadEvent]) -> some View {
-        VStack(alignment: .leading, spacing: 0) { ForEach(happened) { $0.view } }
+        ThreadEventRows(happened: happened)
     }
 
     /// The posts drawn: under a task card, all but the first (the item's words, which the card shows).
@@ -943,7 +980,9 @@ struct ThreadView: View {
     /// The posts before the earliest loaded, put above it, while you're near the top of what's
     /// loaded. The scroll view keeps its place from the bottom, so the posts on screen stay put.
     private func loadEarlier() async {
-        guard !loadingEarlier, let api = model.api, let thread else { return }
+        // only when there's something to fetch: each call flipped loadingEarlier twice, and each flip drew the
+        // thread again, on every scroll near the top of a thread that was all loaded (iothread, thread 7376)
+        guard !loadingEarlier, scrolled, nearTop, earlier != nil, let api = model.api, let thread else { return }
         loadingEarlier = true
         defer { loadingEarlier = false }
         while scrolled, nearTop, let cursor = earlier {
@@ -1365,7 +1404,7 @@ struct InboxRow: View {
                 }
                 // one run of text, so a long name doesn't get squeezed into a column
                 (Text(m.author?.name ?? "Someone").fontWeight(.medium).foregroundStyle(.primary)
-                 + Text(m.body.isEmpty ? "" : "  ") + Text(MessageText.attributed(m.body)).foregroundStyle(.secondary))
+                 + Text(m.body.isEmpty ? "" : "  ") + Text(TextMemo.attributed(m.body)).foregroundStyle(.secondary))
                     .font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                 if m.attachmentCount > 0 {
                     Label("\(m.attachmentCount) attachment\(m.attachmentCount == 1 ? "" : "s")", systemImage: "paperclip")
