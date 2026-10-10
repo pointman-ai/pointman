@@ -71,6 +71,7 @@ struct BoardSplitView: View {
         // backing, windowed and in full screen; a transparent title bar draws none, as with a channel open
         .background(WindowProbe { window in
             if let window, !window.titlebarAppearsTransparent { window.titlebarAppearsTransparent = true }
+            if let window { FullScreenToolbar.watch(window) }
         })
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             if let show = fold.resized(to: width, showing: columns == .all) {
@@ -252,6 +253,63 @@ struct BoardSplitView: View {
             if tick % 3 == 0 { await model.refreshStatus() }
             tick += 1
         }
+    }
+}
+
+/// Full screen keeps the toolbar, with New and the sidebar's toggle (James, 1018 [6745]), on the theme rather
+/// than grey (5827 [6510]). There AppKit moves the title bar into a window of its own over the top of the
+/// screen, which draws a backdrop of its own; its backgrounds go, so the panes' sky under it shows, as it
+/// does windowed. Its views are named in the log (MARK FULLSCREEN), to see what a macOS draws there.
+@MainActor
+enum FullScreenToolbar {
+    private static var watching = Set<ObjectIdentifier>()
+
+    static func watch(_ window: NSWindow) {
+        guard watching.insert(ObjectIdentifier(window)).inserted else { return }
+        NotificationCenter.default.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main) { [weak window] _ in
+            MainActor.assumeIsolated {
+                guard let window else { return }
+                clear(window)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {                    // its views can come a moment later
+                    MainActor.assumeIsolated { clear(window) }
+                }
+            }
+        }
+    }
+
+    /// The window holding this window's toolbar in full screen: its backgrounds hidden, its own cleared.
+    static func clear(_ window: NSWindow) {
+        guard let bar = window.toolbar?.items.compactMap({ $0.view?.window }).first(where: { $0 !== window }) else {
+            Perf.mark("FULLSCREEN no toolbar window")
+            return
+        }
+        bar.backgroundColor = .clear
+        bar.isOpaque = false
+        var hidden: [String] = []
+        func walk(_ view: NSView, _ depth: Int, _ tree: inout [String]) {
+            let name = String(describing: type(of: view))
+            tree.append(String(repeating: " ", count: depth) + name)
+            if backdrop(view) {
+                view.isHidden = true
+                hidden.append(name)
+                return
+            }
+            if name.contains("ToolbarView") { return }      // the items and their own glass stay as they are
+            for sub in view.subviews { walk(sub, depth + 1, &tree) }
+        }
+        var tree: [String] = []
+        if let root = bar.contentView?.superview ?? bar.contentView { walk(root, 0, &tree) }
+        Perf.mark("FULLSCREEN \(type(of: bar)) hid \(hidden.joined(separator: ", ")) in \(tree.prefix(40).joined(separator: " / "))")
+    }
+
+    /// A view that only paints behind the toolbar: a material or a background, holding none of its items.
+    private static func backdrop(_ view: NSView) -> Bool {
+        let name = String(describing: type(of: view))
+        guard view is NSVisualEffectView || name.contains("Background") || name.contains("Backdrop") else { return false }
+        func holdsItems(_ v: NSView) -> Bool {
+            v.subviews.contains { String(describing: type(of: $0)).contains("Toolbar") || holdsItems($0) }
+        }
+        return !holdsItems(view)
     }
 }
 
