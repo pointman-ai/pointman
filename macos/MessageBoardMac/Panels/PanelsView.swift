@@ -266,7 +266,9 @@ private struct PanelFrame: View {
         // the panel's sky is rounded, not what's in it: a clipShape around selectable text (its AppKit
         // selection overlay) loops SwiftUI's layout and froze the Mac (7 Oct, 42ad238; again 8 Oct 14:35,
         // under every thread, since Tiles clipped even a lone panel to a rectangle)
-        .background { if chrome { PaneSky(opacity: opacity).clipShape(shape) } }
+        // takes clicks only inside the panel's own shape: what it draws past it (a glow) is clipped from view but
+        // not from clicks, and a panel drawn later covered its left neighbour's edge with one (1018 [6952])
+        .background { if chrome { PaneSky(opacity: opacity).clipShape(shape).contentShape(shape) } }
         .overlay {
             if chrome {
                 shape.strokeBorder(focused ? AnyShapeStyle(Tone.working) : AnyShapeStyle(LookEdge()), lineWidth: focused ? 1.5 : 1)

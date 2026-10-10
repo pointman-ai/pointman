@@ -194,6 +194,10 @@ struct SkyBackground: View {
                             .position(x: size.size.width * glow.at.x, y: size.size.height * glow.at.y)
                     }
                 }
+                // a glow reaches past the sky's edge (1.1 times its width, wherever the theme puts it), and a
+                // clip doesn't stop it taking clicks: a panel's glow took them off the panel to its left (James,
+                // 1018 [6697]-[6952]). A sky is only ever behind things
+                .allowsHitTesting(false)
             }
             .ignoresSafeArea()
     }
