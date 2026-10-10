@@ -150,7 +150,7 @@ struct BoardSidebar: View {
             if case .channel(let id)? = model.sidebarPick { NewThreadSheet(channelId: id) }
             else { NewThreadSheet(channelId: channels.first?.id) }
         }
-        .task { await model.refreshBoard() }
+        .task { _ = await model.launchAnswer() }        // the board as the launch brought it; events keep it current
     }
 }
 

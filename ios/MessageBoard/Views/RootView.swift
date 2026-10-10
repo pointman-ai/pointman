@@ -125,14 +125,13 @@ struct MainTabs: View {
                 .animation(.smooth, value: tiles.sync(model).arranged?.by)
         }
         .task {
-            // the board, the machines and the badges at launch; from then on core's events keep them
-            // current (followEvents). What has no events yet, the machines' nodes and members' names
-            // and faces, is asked every 5 minutes while the app is in front (it was the board every
-            // 60 s and the machines every 3 minutes; ionet, thread 7376)
+            // the board, the machines and the badges at launch, in one request with the rest of the first
+            // screen (launchAnswer); from then on core's events keep them current (followEvents). What has
+            // no events yet, the machines' nodes and members' names and faces, is asked every 5 minutes
+            // while the app is in front (it was the board every 60 s and the machines every 3 minutes;
+            // ionet, thread 7376)
             await model.preferFallback()
-            async let board: Void = model.refreshBoard()
-            async let status: Void = model.refreshStatus()
-            _ = await (board, status)
+            _ = await model.launchAnswer()
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(AppModel.slowRefresh))
                 if model.away { continue }

@@ -60,6 +60,9 @@ final class AppModel {
     @ObservationIgnored private var meLoaded = false
     /// the channels, members and you as last kept on this device (DiskCache.board)
     @ObservationIgnored private var keptBoard: KeptBoard?
+    /// this launch's GET …/launch, asked or answered (launchAnswer), and the day it was asked for
+    @ObservationIgnored private var launching: Task<API.Launch?, Never>?
+    @ObservationIgnored private(set) var launchDay: Double?
     var inboxUnread = 0
     /// open decisions and questions for you
     var needsYou = 0
@@ -231,6 +234,11 @@ final class AppModel {
         linksAskedAt = Date()
         let v1 = BoardV1(api)
         guard let ws = try? await workspaceID(v1), let list = try? await v1.extensions(in: ws) else { return }
+        learn(extensions: list)
+    }
+
+    /// What the workspace's extensions offer: GitHub's viewer, the panes their links open, their link rules.
+    private func learn(extensions list: [BoardV1.Extension]) {
         GitHubViewer.offered = GitHubViewer.offered(in: list)
         ExtensionPanes.learn(from: list)                 // which pane opens on each extension's links
         let rules = ExtensionLinks.rules(from: list)
@@ -369,6 +377,7 @@ final class AppModel {
         UserDefaults.standard.set(deviceName, forKey: "deviceName")
         api = candidate
         meLoaded = false                                 // you, as this board has you
+        launching = nil
         restoreFromDisk()
         await refreshStatus()
     }
@@ -389,6 +398,7 @@ final class AppModel {
         }
         UserDefaults.standard.set(url, forKey: "serverURL")
         self.api = candidate
+        launching = nil
         restoreFromDisk()
         notice = "Moved to \(url.host ?? url.absoluteString)"
         await refreshStatus()
@@ -503,6 +513,94 @@ final class AppModel {
         }
     }
 
+    // MARK: launch
+
+    /// Whether this app's first screen comes from GET …/launch: the iPhone and iPad (the Mac asks as it did).
+    #if os(iOS)
+    static let launches = true
+    #else
+    static let launches = false
+    #endif
+
+    /// The first screen from core in one request (GET …/launch; thread 7376), where it was about 17: the
+    /// board, Needs you, the machines, your settings, themes and layout, docs, extensions, projects, and
+    /// Today's day so far. Asked once a launch: whoever asks first starts it (the tabs, Today, the events,
+    /// the layout) and the others wait for the same answer, so the screens draw from this device's cache
+    /// meanwhile and none of them asks for its part again. Nil if it failed (offline): what's kept here
+    /// stays, under the banner, and the next ask tries again.
+    func launchAnswer() async -> API.Launch? {
+        guard Self.launches else { return nil }
+        if let launching { return await launching.value }
+        guard let api else { return nil }
+        let since = Calendar.current.startOfDay(for: .now)
+        let task = Task { @MainActor [weak self] () -> API.Launch? in
+            do {
+                let answer = try await api.launch(since: since)
+                guard let self, self.api?.token == api.token else { return nil }     // signed in elsewhere meanwhile
+                self.take(answer, since: since.timeIntervalSince1970)
+                return answer
+            } catch {
+                guard let self, self.api?.token == api.token else { return nil }
+                self.launching = nil
+                self.boardError = LoadFailure(error)
+                await self.tryFallback(after: error)
+                return nil
+            }
+        }
+        launching = task
+        return await task.value
+    }
+
+    /// Each part of a launch's answer where its own refresh would have put it, so it's kept on this device
+    /// for the next launch too, and the 10-minute refreshers start their wait from now.
+    private func take(_ l: API.Launch, since: Double) {
+        launchDay = since
+        if let who = l.me {
+            meLoaded = true
+            if who.member != me { me = who.member }
+        }
+        learn(l.members)
+        if let list = l.channels {
+            if list != channels {
+                channels = list
+                Directory.shared.learn(channels: list)
+            }
+            boardError = nil
+        }
+        let before = inboxUnread
+        if let inbox = l.inbox, inbox.unread != inboxUnread { inboxUnread = inbox.unread }
+        if let n = l.needsYou { keepNeedsYou(n) }
+        prefetchLists(inboxChanged: inboxUnread != before)
+        keepBoard()
+        if let s = l.status {
+            if s.nodes != nodes { nodes = s.nodes }
+            status = s
+            statusError = nil
+            lastStatusAt = Date()
+            let problems = MachineHealth.problems(status: s, runs: l.runs ?? [], keys: l.machineKeys ?? [])
+            if problems != machineProblems { machineProblems = problems }
+        }
+        if let c = l.config {
+            configAskedAt = Date()
+            adoptConfig(c)
+        }
+        if let v = l.themes, let api { Task { await ThemeRegistry.shared.told(version: v, by: api) } }
+        if let layout = l.layout, layout.version > (paneLayout?.version ?? -1) { paneLayout = layout }
+        if let docs = l.docs {
+            docsAskedAt = Date()
+            if !docs.isEmpty { Docs.learn(docs.map { (source: $0.source, page: $0.pageUrl) }) }
+        }
+        if let list = l.extensions {
+            linksAskedAt = Date()
+            learn(extensions: list)
+        }
+        if let list = l.projects {
+            projectsAskedAt = Date()
+            connectedProjects.take(list)
+            TaskRefs.learn(Set(list.map(\.key)))           // their task refs in posts are links
+        }
+    }
+
     /// The channels, members and you on this device for the next launch, when they've changed.
     private func keepBoard() {
         let now = KeptBoard(channels: channels, members: members, me: me)
@@ -533,6 +631,12 @@ final class AppModel {
             guard let api else {
                 try? await Task.sleep(for: .seconds(5))
                 continue
+            }
+            // from where the launch's answer was read, so nothing made while it was built is missed; one that
+            // failed (offline) is asked again here, with the events' own pause between tries
+            if eventCursor == nil, let launch = await launchAnswer() {
+                eventCursor = launch.cursor
+                liveUpdates = true
             }
             let v1 = BoardV1.following(api)
             do {
@@ -806,6 +910,7 @@ final class AppModel {
         me = nil
         meLoaded = false
         keptBoard = nil
+        launching = nil
         channels = []
         members = []
     }

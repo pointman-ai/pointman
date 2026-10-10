@@ -49,7 +49,10 @@ final class LayoutSync {
         guard !started, let api = model.api else { return }
         started = true
         panels.changed = { [weak self] in self?.changed() }
-        guard let l = try? await api.paneLayout() else { return }
+        // the launch's answer has it on the iPhone and iPad (AppModel.launchAnswer); the Mac asks for it
+        let asked: PaneLayout?
+        if AppModel.launches { asked = await model.launchAnswer()?.layout } else { asked = try? await api.paneLayout() }
+        guard let l = asked else { return }
         model.paneLayout = l
         if l.version == 0 { if seeding { await save() } } else { follow(l, quietly: true) }
     }

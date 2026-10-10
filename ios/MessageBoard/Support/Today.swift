@@ -292,9 +292,13 @@ struct TodayView: View {
     private func load() async {
         guard let api = model.api else { return }
         if !loaded { Perf.start("today") }
+        let midnight = Calendar.current.startOfDay(for: .now).timeIntervalSince1970
+        // the first load is the launch's answer, asked once for the whole first screen (GET …/launch)
+        if !loaded, let launch = await model.launchAnswer(), model.launchDay == midnight {
+            return show(launch, midnight: midnight)
+        }
         if !loaded, let cached = model.needsYouCache { state.needs = cached }
         async let needs = try? api.needsYou()
-        let midnight = Calendar.current.startOfDay(for: .now).timeIntervalSince1970
         let whole = wholeAt.map { $0.day != midnight || Date().timeIntervalSince($0.at) > 300 } ?? true
         let newest = whole ? midnight : inboxToday.map(\.message.createdAt).max() ?? midnight
         async let inbox = try? api.inbox(since: newest)
@@ -313,6 +317,31 @@ struct TodayView: View {
         if let done { closed = done }
         next.closed = TodayState.closedToday(closed, since: midnight)
         if whole, items != nil, done != nil { wholeAt = (midnight, Date()) }
+        finish(next, midnight: midnight)
+    }
+
+    /// Today from a launch's answer: what needs you, the runs at work since midnight (the running ones
+    /// too), today's results to you and the tasks closed, as `load` would have asked for them.
+    private func show(_ launch: API.Launch, midnight: Double) {
+        var next = state
+        if let n = launch.needsYou { next.needs = n }
+        if let runs = launch.runs {
+            next.working = runs.filter(\.isActive)
+            next.today = runs.filter { $0.startedAt >= midnight }
+        }
+        if let page = launch.inbox {
+            inboxToday = page.items
+            next.done = TodayState.results(inboxToday, since: midnight)
+        }
+        if let done = launch.closed { closed = done }
+        next.closed = TodayState.closedToday(closed, since: midnight)
+        if launch.inbox != nil, launch.closed != nil { wholeAt = (midnight, Date()) }
+        finish(next, midnight: midnight)
+    }
+
+    /// The day as loaded: shown, with the machines as they are now, and kept on this device for the next launch.
+    private func finish(_ next: TodayState, midnight: Double) {
+        var next = next
         next.machines = model.machines.count
         next.machinesOnline = model.machines.filter(\.online).count
         if next != state {

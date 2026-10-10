@@ -64,7 +64,7 @@ struct BoardView: View {
         .sheet(isPresented: $newChannel) { NewChannelSheet() }
         .sheet(isPresented: $newDM) { NewDMSheet() }
         .sheet(isPresented: $newThread) { NewThreadSheet(channelId: channels.first?.id) }
-        .task { await model.refreshBoard() }
+        .task { _ = await model.launchAnswer() }        // the board as the launch brought it; events keep it current
     }
 }
 

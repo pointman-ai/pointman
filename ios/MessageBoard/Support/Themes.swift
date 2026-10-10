@@ -599,6 +599,16 @@ extension API: ThemesSource {}
 
     func theme(_ id: String) -> Theme? { byID[id] }
 
+    /// What a launch says yours are at (GET …/launch's `themes`): asked for only if that moved, and then
+    /// not again for 10 minutes either way.
+    @MainActor func told(version v: Int, by source: ThemesSource) async {
+        if v == version {
+            askedAt = Date()
+            return
+        }
+        await refresh(source, force: true)
+    }
+
     /// Yours from core, at most every 10 minutes unless `force`d (`themes.updated`, a gap in events). One
     /// ask at a time: a forced one while another's out asks once more after it (a burst of `themes.updated`
     /// is two asks), and an answer older than what's here is left (404 aside: core has none).

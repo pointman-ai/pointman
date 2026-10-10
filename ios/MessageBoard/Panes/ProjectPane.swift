@@ -89,6 +89,13 @@ final class ConnectedProjects {
         loaded = true
     }
 
+    /// core's list as a launch brought it (AppModel.launchAnswer)
+    func take(_ list: [ConnectedProject]) {
+        if list != self.list { self.list = list }
+        failure = nil
+        loaded = true
+    }
+
     /// one just connected here, before core's event says so
     func adopt(_ p: ConnectedProject) {
         list.removeAll { $0.key == p.key }
