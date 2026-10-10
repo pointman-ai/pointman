@@ -582,6 +582,7 @@ mod tests {
                 base_kinds: vec![],
                 python: None,
                 sdk: None,
+                uv: None,
             },
             Stream::with_wait(Duration::from_millis(50), Default::default()),
             Vault::new(dir.join("k"), "studio".into(), dir.clone()),

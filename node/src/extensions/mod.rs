@@ -35,6 +35,7 @@ pub mod manifest;
 pub mod mcp;
 pub mod outputs; // MB-353
 pub mod panes;
+pub mod pyenv; // MB-379
 pub mod sdk; // MB-379
 pub mod settings; // MB-383
 pub mod splits; // MB-356
@@ -158,8 +159,11 @@ pub struct Options {
     pub machine: String,
     /// what the node takes besides its extensions' kinds (`--kinds`)
     pub base_kinds: Vec<String>,
+    /// the Python every Python extension runs on instead of uv's (`$POINTMAN_EXTENSIONS_PYTHON`, tests)
     pub python: Option<PathBuf>,
     pub sdk: Option<PathBuf>,
+    /// uv, which gives each Python extension its Python ([`pyenv`])
+    pub uv: Option<PathBuf>,
 }
 
 pub struct Extensions {
@@ -339,9 +343,9 @@ fn strings(v: Option<&Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The Python that runs `runtime = "python3.x"` extensions, and the SDK (`pointman_extension`) they
-/// import. The Python: `$POINTMAN_EXTENSIONS_PYTHON`, else the uv tool `pointman` or `message-board`'s.
-/// The SDK: `$POINTMAN_EXTENSIONS_SDK` (tests), else this binary's own, written into `state_dir` ([`sdk`]).
+/// The Python that runs every `runtime = "python3.x"` extension in place of uv's for each ([`pyenv`]):
+/// `$POINTMAN_EXTENSIONS_PYTHON`, for tests, else none. And the SDK (`pointman_extension`) they import:
+/// `$POINTMAN_EXTENSIONS_SDK` (tests), else this binary's own, written into `state_dir` ([`sdk`]).
 pub fn python_runtime(state_dir: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
     let sdk = match crate::config::env("EXTENSIONS_SDK") {
         Some(p) => Some(PathBuf::from(p)),
@@ -349,11 +353,7 @@ pub fn python_runtime(state_dir: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
             .map_err(|e| warn!("the extensions' SDK wasn't written into {}: {e}", state_dir.display()))
             .ok(),
     };
-    let python = crate::config::env("EXTENSIONS_PYTHON").map(PathBuf::from).or_else(|| {
-        let tools = crate::config::home().join(".local/share/uv/tools");
-        ["pointman", "message-board"].iter().map(|t| tools.join(t).join("bin/python3")).find(|p| p.exists())
-    });
-    (python, sdk)
+    (crate::config::env("EXTENSIONS_PYTHON").map(PathBuf::from), sdk)
 }
 
 /// The Python node's state folder (config.py's STATE_DIR), where extensions keep theirs.
@@ -647,6 +647,7 @@ impl Extensions {
             env: vec![],
             python: self.opts.python.clone(),
             sdk: self.opts.sdk.clone(),
+            uv: self.opts.uv.clone(),
         };
         let methods: Arc<dyn NodeMethods> = self.clone();
         let events = self.events.lock().unwrap().clone();
@@ -1993,6 +1994,7 @@ for line in sys.stdin:
                 base_kinds: vec![],
                 python: Some(PathBuf::from(py)),
                 sdk: None,
+                uv: None,
             },
             Stream::with_wait(Duration::from_millis(50), Default::default()),
             Vault::new(dir.join("k"), "studio".into(), dir.to_path_buf()),
@@ -2131,6 +2133,7 @@ for line in sys.stdin:
                 base_kinds: vec![],
                 python: Some(PathBuf::from(py)),
                 sdk: None,
+                uv: None,
             },
             stream,
             vault,
@@ -2214,6 +2217,7 @@ for line in sys.stdin:
                 base_kinds: vec![],
                 python: Some(PathBuf::from(py)),
                 sdk: None,
+                uv: None,
             },
             Stream::with_wait(Duration::from_millis(50), Default::default()),
             Vault::new(dir.join("k"), "studio".into(), dir.clone()),

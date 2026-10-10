@@ -392,3 +392,66 @@ async fn the_real_rota_runs_here() {
     assert_eq!(done["body"]["status"], "done", "{done}");
     assert!(done["body"]["result"]["text"].as_str().is_some(), "{done}");
 }
+
+/// uv where this machine has it (the node looks in the same places); a test of uv's Pythons passes without.
+fn uv() -> Option<std::path::PathBuf> {
+    let on_path =
+        std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join("uv")).find(|u| u.is_file()));
+    let home = std::env::var("HOME").unwrap_or_default();
+    let known = [format!("{home}/.local/bin/uv"), "/opt/homebrew/bin/uv".into(), "/usr/local/bin/uv".into()];
+    let uv = on_path.or_else(|| known.iter().map(std::path::PathBuf::from).find(|p| p.is_file()));
+    if uv.is_none() {
+        eprintln!("no uv on this machine: skipped");
+    }
+    uv
+}
+
+/// A node whose extensions get their Python from uv (no `$POINTMAN_EXTENSIONS_PYTHON`).
+fn start_on_uv(dir: &Scratch, core: &Mock) -> Node {
+    let config = dir.path("agent.toml");
+    let allow = dir.path("allow.toml");
+    let state = dir.path("state");
+    let sdk = dir.path("sdk");
+    Node::start_with_env(
+        dir,
+        &core.url(),
+        TOKEN,
+        &["--extensions", "--config", config.to_str().unwrap(), "--allow-file", allow.to_str().unwrap()],
+        &[("POINTMAN_AGENT_STATE", &state), ("POINTMAN_EXTENSIONS_SDK", &sdk)],
+    )
+}
+
+/// A Python extension runs on uv's Python of its version, or, with a lockfile, on an environment of its
+/// own made from it in its state folder (MB-379 step 2, thread 5827 [6687]): never the uv tool's.
+#[tokio::test]
+async fn a_python_extension_runs_on_uvs_python_or_its_own_environment_from_its_lockfile() {
+    let Some(uv) = uv() else { return };
+    for locked in [false, true] {
+        let dir = Scratch::new(if locked { "ext-uvlock" } else { "ext-uv" });
+        setup(&dir);
+        let root = dir.path("ext/demo/0.2.0");
+        if locked {
+            // no packages, so uv locks and syncs it offline
+            std::fs::write(
+                root.join("pyproject.toml"),
+                "[project]\nname = \"demo\"\nversion = \"0.2.0\"\nrequires-python = \">=3.12\"\ndependencies = []\n",
+            )
+            .unwrap();
+            let out =
+                std::process::Command::new(&uv).args(["lock", "--offline", "--project"]).arg(&root).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        }
+        let mut core = Mock::start(Opts::default()).await;
+        let node = start_on_uv(&dir, &core);
+        let (_, _hello, _, ctl) = core.hello(5.0).await.expect("hello");
+        let update = frame(&mut core, 60.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+        update.unwrap_or_else(|| panic!("demo never ran on uv's Python:\n{}", node.log_text()));
+        ctl.send(Ctl::Send(json!({"t": "command", "id": 601, "kind": "demo.echo", "params": {"x": 1}}))).unwrap();
+        let done = core.call(10.0, |f| f["path"] == "/v1/node/requests/601" && f["body"]["status"] == "done").await;
+        done.unwrap_or_else(|| panic!("no report:\n{}", node.log_text()));
+        let env = dir.path("state/extensions/demo/venv");
+        assert_eq!(env.join(".pointman-synced").is_file(), locked, "its own environment only with a lockfile");
+        assert_eq!(node.log_text().contains("extension demo: its environment made from its uv.lock"), locked);
+        assert!(!root.join(".venv").exists(), "nothing written into the extension's own folder");
+    }
+}

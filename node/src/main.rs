@@ -852,6 +852,7 @@ async fn run(a: RunArgs) -> Result<()> {
                 base_kinds: base_kinds.clone(),
                 python,
                 sdk,
+                uv: config::find_uv(),
             },
             stream.clone(),
             vault.clone(),

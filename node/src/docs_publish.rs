@@ -27,8 +27,6 @@ use sha2::{Digest, Sha256};
 pub const KIND: &str = "docs.publish";
 /// A Spacesheep tool call's longest wait (CALL_SECONDS).
 pub const CALL_WAIT: Duration = Duration::from_secs(300);
-const UV: &[&str] = &["~/.local/bin/uv", "/opt/homebrew/bin/uv", "/usr/local/bin/uv", "/run/current-system/sw/bin/uv"];
-
 type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Spacesheep's MCP tools, called as a person (its extension, through the node).
@@ -76,7 +74,7 @@ impl Drop for Work {
 
 impl Publisher {
     pub fn new(repo: PathBuf) -> Publisher {
-        Publisher { repo, uv: find_uv(), plain_http: false }
+        Publisher { repo, uv: crate::config::find_uv(), plain_http: false }
     }
 
     /// Whether this node can publish them: the checkout is there and uv is installed.
@@ -355,14 +353,6 @@ fn prefix(urls: &Map<String, Value>) -> String {
         Some(p) if index.ends_with("-docs") => p.to_string(),
         _ => String::new(),
     }
-}
-
-/// uv: on the PATH, else where installers put it (a node under launchd has a short PATH).
-fn find_uv() -> Option<PathBuf> {
-    let on_path = std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).map(|d| d.join("uv")).find(|u| u.is_file()))
-        .unwrap_or_default();
-    on_path.or_else(|| UV.iter().map(|p| crate::config::expand(Path::new(p))).find(|p| p.is_file()))
 }
 
 fn scratch() -> std::io::Result<PathBuf> {

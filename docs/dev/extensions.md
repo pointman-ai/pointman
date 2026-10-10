@@ -53,7 +53,7 @@ platforms = ["macos-arm64", "windows-x86_64", "linux-x86_64"]
 
 [run]
 command = ["python", "-m", "pointman_resolve"]   # started in the package's own environment
-runtime = "python3.12"                     # python3.x (a uv environment from its lockfile) or "binary"
+runtime = "python3.12"                     # python3.x (uv's, or its own from its uv.lock) or "binary"
 
 [detect]                            # "DaVinci Resolve found on this Mac: add it?"
 macos = ["/Applications/DaVinci Resolve/DaVinci Resolve.app"]
@@ -107,7 +107,7 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | | `node` | no | The node API range, as `>=0.1,<1` (the default). A node outside it won't start the extension |
 | | `platforms` | if it has `run` | Any of `macos-arm64`, `macos-x86_64`, `linux-x86_64`, `linux-arm64`, `windows-x86_64` |
 | `run` | `command` | for anything with a process | argv, run from the package's folder. A `service` (GitHub) has no `run`: it runs in core, so core's registry keeps it apart (`registry.services`), nothing installs it, and it may only have `links` and `settings` |
-| | `runtime` | yes | `python3.12` etc. (the node makes a uv environment from the package's lockfile, so extensions never share dependencies) or `binary`, whose `command` is `["bin/<id>", …]`: see [Compiled extensions](#compiled-extensions) |
+| | `runtime` | yes | `python3.12` etc. or `binary`, whose `command` is `["bin/<id>", …]`: see [Compiled extensions](#compiled-extensions). A Python extension that ships `pyproject.toml` and `uv.lock` gets an environment of its own, synced from the lockfile (`uv sync --frozen`) into its state folder when the lockfile changes, so extensions never share packages; one without them runs on uv's Python of that version (`uv python find`, installed by uv if missing). Either way the node needs uv, never another Python package |
 | `detect` | per platform | no | Paths whose presence means the machine could use it. Only for suggestions; never installs anything |
 | `permissions` | `drives_apps`, `network`, `gpu`, `secrets`, `folders` | no | Shown when someone adds it. `secrets` are vault names, or every name under a prefix (`rota.*`: rota.work, rota.spare). The node opens only those for this extension, with the machine's key, from the seal core keeps for that machine (`GET /v1/node/vault/{name}`), and lists only those (`secret.list`) |
 | `settings` | | no | A JSON Schema object. Per machine, in a folder of the extension's own: `~/.config/pointman/extensions/<id>/config.toml` ([config.md](config.md#extension-settings-a-folder-each), MB-383), which the node writes with every key (commented out at its default, with its title and description) and checks against this schema when the extension starts. A value it refuses or an unknown key keeps the extension stopped, and node health says which key and why; an edit starts it again. On the command line: `pointman config set node.extensions.<id>.<key> <value>`. Nothing secret is ever a setting's value: a setting names a vault secret (one of `permissions.secrets`), and the extension asks the node for it with `secret.get` |
@@ -239,7 +239,8 @@ and the extension's process.
   waits for it, and one whose process died before saying it had it is sent again, from its last
   checkpoint, once the process is back.
 - **The environment** is the node's `PATH`, `HOME`, `USER`, language and temp settings, never its
-  tokens. A Python extension also gets `pointman_extension`, the runtime below, on its path.
+  tokens. A Python extension also gets `pointman_extension`, the runtime below, on its path, and
+  none of the user's own packages (`PYTHONNOUSERSITE`).
 - **Files only where the node allows:** `roots` are the folders an extension may read and write,
   besides its own work and state folders: on the Python node, the dailies folder and the project
   folders of the machine's agents (`wake.toml`). A command given a path outside them is refused

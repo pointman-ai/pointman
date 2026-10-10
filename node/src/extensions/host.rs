@@ -27,6 +27,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tracing::{debug, info, warn};
 
 use super::manifest::Manifest;
+use super::pyenv;
 
 /// The protocol both nodes speak to extensions.
 pub const PROTOCOL: u64 = 1;
@@ -148,9 +149,12 @@ pub struct Launch {
     /// folders it may read and write beyond its own (the dailies folder, agents' folders)
     pub roots: Vec<PathBuf>,
     pub env: Vec<(String, String)>,
-    /// the Python that runs `runtime = "python3.x"` extensions, and the SDK it imports
+    /// the Python that runs `runtime = "python3.x"` extensions in place of uv's for each (tests), and the
+    /// SDK they import
     pub python: Option<PathBuf>,
     pub sdk: Option<PathBuf>,
+    /// uv, which gives a Python extension its Python (pyenv.rs)
+    pub uv: Option<PathBuf>,
 }
 
 pub struct Host {
@@ -244,7 +248,40 @@ impl Host {
 
     // ------------------------------------------------------------ the process
 
-    fn argv(&self) -> Result<Vec<String>, HostError> {
+    /// The Python it runs on, when it's a Python extension: the node's own for tests, else uv's for it
+    /// (its own environment from its lockfile, or the Python of its version: pyenv.rs), worked out on a
+    /// blocking thread, as a sync downloads packages.
+    async fn python(&self) -> Result<Option<PathBuf>, HostError> {
+        let Some(run) = self.manifest.run.as_ref().filter(|r| r.runtime.starts_with("python")) else {
+            return Ok(None);
+        };
+        if self.manifest.binary() {
+            return Ok(None);
+        }
+        if let Some(python) = &self.launch.python {
+            return Ok(Some(python.clone()));
+        }
+        let uv = self.launch.uv.clone().ok_or_else(|| {
+            HostError::new(format!("{} runs on Python, which this node gets from uv, and it hasn't uv", self.id))
+        })?;
+        let (runtime, root, env_dir, scratch) =
+            (run.runtime.clone(), self.root.clone(), self.state_dir.join("venv"), self.state_dir.clone());
+        let started = Instant::now();
+        let got = tokio::task::spawn_blocking(move || pyenv::python_for(&uv, &runtime, &root, &env_dir, &scratch))
+            .await
+            .map_err(|e| HostError::new(format!("{}'s Python: {e}", self.id)))?;
+        let (python, synced) = got.map_err(|e| HostError::new(format!("{}'s Python: {e}", self.id)))?;
+        if synced {
+            info!(
+                "extension {}: its environment made from its uv.lock in {:.1} s",
+                self.id,
+                started.elapsed().as_secs_f64()
+            );
+        }
+        Ok(Some(python))
+    }
+
+    fn argv(&self, python: Option<&Path>) -> Result<Vec<String>, HostError> {
         let run = self.manifest.run.as_ref().ok_or_else(|| HostError::new(format!("{} has no process", self.id)))?;
         let mut argv = run.command.clone();
         if argv.is_empty() {
@@ -254,7 +291,7 @@ impl Host {
             // bin/<id>, the package's own build, never one on PATH
             argv[0] = self.root.join(&argv[0]).to_string_lossy().into_owned();
         } else if run.runtime.starts_with("python") && (argv[0] == "python" || argv[0] == "python3") {
-            let py = self.launch.python.as_ref().ok_or_else(|| {
+            let py = python.ok_or_else(|| {
                 HostError::new(format!("{} runs on Python, and this node hasn't one for extensions", self.id))
             })?;
             argv[0] = py.to_string_lossy().into_owned();
@@ -266,6 +303,7 @@ impl Host {
         let mut env: Vec<(String, String)> =
             ENV_KEEP.iter().filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v))).collect();
         env.push(("PYTHONUNBUFFERED".into(), "1".into()));
+        env.push(("PYTHONNOUSERSITE".into(), "1".into())); // only its own packages, not the user's
         let mut path = vec![self.root.to_string_lossy().into_owned()];
         if let Some(sdk) = &self.launch.sdk {
             path.push(sdk.to_string_lossy().into_owned());
@@ -362,7 +400,8 @@ impl Host {
     async fn spawn(self: &Arc<Self>) -> Result<tokio::process::Child, HostError> {
         self.inner.lock().unwrap().state = "starting";
         std::fs::create_dir_all(&self.work_dir).map_err(|e| HostError::new(format!("its state folder: {e}")))?;
-        let argv = self.argv()?;
+        let python = self.python().await?;
+        let argv = self.argv(python.as_deref())?;
         let log = self.log_file().map_err(|e| HostError::new(format!("its log: {e}")))?;
         let mut child = tokio::process::Command::new(&argv[0])
             .args(&argv[1..])
