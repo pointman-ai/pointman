@@ -519,6 +519,83 @@ final class TerminalDirectTests: XCTestCase {
         session.close()
     }
 
+    /// iroh comes up after `opened`, which carries only the listener (ttydirect, 7347 [7527]): away from
+    /// home that doesn't answer, and the `direct` control that follows with iroh is tried at once, not after
+    /// the wait between tries (2 s by then).
+    func testIrohThatComesUpLater() async throws {
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        net.set("iroh:node-abc", .attaches())                              // 192.168.1.20 refuses: not home
+        let wire = FakeStream()
+        let session = TerminalSession(.shell(on: "nixos", in: nil), cipher: TermCipher(key: Self.key), dial: net.dial,
+                                      iroh: { try await net.iroh($0, $1) })
+        session.resized(cols: 80, rows: 24)
+        await session.start(socket: { wire }, open: { _ in "term_7" }, sealedKey: try session.sealedKey(to: TerminalTests.pub))
+        wire.push(["t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24,
+                   "direct": ["port": 7744, "addrs": ["192.168.1.20"]]])
+        try await waitFor({ net.dialed.count == 2 }, seconds: 3)            // refused, and again after 1 s
+        XCTAssertEqual(session.path, .core)
+        wire.push(["t": "term_ctl", "id": "term_7", "op": "direct",
+                   "direct": ["port": 7744, "addrs": ["192.168.1.20"], "iroh": "node-abc", "relay": "https://relay.example/"]])
+        try await waitFor({ session.path == .relayed }, seconds: 1.5)
+        XCTAssertEqual(session.path, .relayed)
+        XCTAssertEqual(session.direct?.iroh, "node-abc", "in place of what opened said")
+        XCTAssertEqual((net.attached.first as? FakeIrohPath)?.relay, "https://relay.example/")
+        session.close()
+    }
+
+    /// `opened` with no `direct` at all (the listener off, iroh not up yet): nothing to try until the node
+    /// says where it is. A `direct` control that only says a path attached, or has neither, changes nothing.
+    func testWhereItIsAfterAnOpenedWithout() async throws {
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        net.set("iroh:node-abc", .attaches())
+        let wire = FakeStream()
+        let session = TerminalSession(.shell(on: "nixos", in: nil), cipher: TermCipher(key: Self.key), dial: net.dial,
+                                      iroh: { try await net.iroh($0, $1) })
+        session.resized(cols: 80, rows: 24)
+        await session.start(socket: { wire }, open: { _ in "term_7" }, sealedKey: try session.sealedKey(to: TerminalTests.pub))
+        wire.push(["t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24])
+        wire.push(["t": "term_ctl", "id": "term_7", "op": "direct", "on": false])
+        wire.push(["t": "term_ctl", "id": "term_7", "op": "direct", "direct": ["addrs": ["192.168.1.20"]]])
+        try await waitFor { session.isLive }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertNil(session.direct)
+        XCTAssertTrue(net.dialed.isEmpty)
+        wire.push(["t": "term_ctl", "id": "term_7", "op": "direct", "on": false,
+                   "direct": ["iroh": "node-abc", "relay": "https://relay.example/"]])
+        try await waitFor { session.path == .relayed }
+        XCTAssertEqual(session.path, .relayed)
+        XCTAssertEqual(net.dialed.map(\.host), ["iroh:node-abc"])
+        session.close()
+    }
+
+    /// An attached path stays when iroh comes up after it: nothing else is tried while it's there, and the
+    /// next try after it drops goes by what the node said last.
+    func testALaterDirectKeepsTheAttachedPath() async throws {
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        net.set("192.168.1.20", .attaches())
+        net.set("iroh:node-abc", .attaches())
+        let wire = FakeStream()
+        let session = TerminalSession(.shell(on: "nixos", in: nil), cipher: TermCipher(key: Self.key), dial: net.dial,
+                                      iroh: { try await net.iroh($0, $1, delay: .milliseconds(300)) })
+        session.resized(cols: 80, rows: 24)
+        await session.start(socket: { wire }, open: { _ in "term_7" }, sealedKey: try session.sealedKey(to: TerminalTests.pub))
+        wire.push(["t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24,
+                   "direct": ["port": 7744, "addrs": ["192.168.1.20"]]])
+        try await waitFor { session.path == .home }
+        let home = try XCTUnwrap(net.attached.first)
+        wire.push(["t": "term_ctl", "id": "term_7", "op": "direct", "on": true,
+                   "direct": ["port": 7744, "addrs": ["192.168.1.20"], "iroh": "node-abc"]])
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(session.path, .home)
+        XCTAssertFalse(home.closed)
+        XCTAssertEqual(session.direct?.iroh, "node-abc")
+        XCTAssertEqual(net.dialed.map(\.host), ["192.168.1.20"], "nothing else tried while it's attached")
+        home.drop()
+        try await waitFor({ net.dialed.contains { $0.host == "iroh:node-abc" } }, seconds: 3)
+        XCTAssertTrue(net.dialed.contains { $0.host == "iroh:node-abc" }, "the next try has iroh beside home")
+        session.close()
+    }
+
     /// At home the address usually wins the race; iroh, slower to connect, is let go.
     func testHomeBeatsIroh() async throws {
         let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")

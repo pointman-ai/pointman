@@ -579,7 +579,7 @@ final class TerminalSession: Identifiable {
 
     /// the way its frames go now, for its header: this Mac, home, or via core
     private(set) var path: TermPath = .core
-    /// where the node said it can be reached, with `opened`
+    /// where the node said it can be reached, with `opened` or in a `direct` control after it
     @ObservationIgnored private(set) var direct: DirectInfo?
     /// the attached path, while there is one: frames go on it, and come on it and through core
     @ObservationIgnored private var link: TermSocket?
@@ -840,7 +840,9 @@ final class TerminalSession: Identifiable {
         }
         if op == "direct" {
             // the node's word on its paths comes through core, so it can come after this app attached again:
-            // a path goes by its own signals only (a close, the ack stall, the cap; loupe, 6653 [6737])
+            // a path goes by its own signals only (a close, the ack stall, the cap; loupe, 6653 [6737]). Where
+            // it can be reached can come after `opened` too, once iroh is up (ttydirect, 7347 [7527])
+            if let info = DirectInfo(opened: frame), info != direct { reachable(info) }
             return
         }
         if op == "away" { nodeAway() }
@@ -1018,6 +1020,18 @@ final class TerminalSession: Identifiable {
             self.attaching = nil
             if let won { self.attached(won.socket, won.path) } else { self.tryAgain() }
         }
+    }
+
+    /// Where the node can be reached, said again after `opened`: it takes the place of what `opened` said.
+    /// With no path attached, it's tried at once, iroh too, rather than after the wait between tries; an
+    /// attached path stays, and the next try after it drops goes by this.
+    private func reachable(_ info: DirectInfo) {
+        direct = info
+        guard link == nil else { return }
+        attaching?.cancel()
+        attaching = nil
+        attachTries = 0
+        attachSoon()
     }
 
     private func attached(_ socket: TermSocket, _ kind: TermPath) {
