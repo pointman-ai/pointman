@@ -170,6 +170,7 @@
 		D3E9F9D44110067AFD406BBF /* GitHubViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A15B46DFD26E149455C59BFA /* GitHubViewer.swift */; };
 		D43E4284F062828C8E50728B /* AttachRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6177B4A9924AFD07537A79E3 /* AttachRelay.swift */; };
 		D617E0138B5244770B9E9FFB /* KeysTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D233FB2DC119485817DFA26A /* KeysTests.swift */; };
+		D66898D9D597E52B5DE26900 /* MacActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70C51A3CB15AEAE6F948D8D4 /* MacActions.swift */; };
 		D8360F402CDC32685106608B /* PostActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3190B629E0D484E80561299A /* PostActions.swift */; };
 		D91170AA13A3D158DD854E95 /* SceneLayers.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9CA2CFCCC07106A7C0F7A06 /* SceneLayers.swift */; };
 		DB7DA1B75D1B74F60D5AE726 /* Tokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EE42910E700290C11CFABF0 /* Tokens.swift */; };
@@ -308,6 +309,7 @@
 		6E1E1C3A27559AA9038163CA /* PairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingView.swift; sourceTree = "<group>"; };
 		6E7F9650C1523238D14A63A4 /* TerminalPanelsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalPanelsTests.swift; sourceTree = "<group>"; };
 		6E81C77A19F7B93DAEBE31B6 /* PaneBoardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneBoardTests.swift; sourceTree = "<group>"; };
+		70C51A3CB15AEAE6F948D8D4 /* MacActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacActions.swift; sourceTree = "<group>"; };
 		712EEBDF6BE95AA5FF427530 /* MainWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindow.swift; sourceTree = "<group>"; };
 		724DD9A9FF9CF58518B49D29 /* ProjectPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectPane.swift; sourceTree = "<group>"; };
 		729AC205DAF2F2D312877EED /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -646,6 +648,7 @@
 			isa = PBXGroup;
 			children = (
 				49C8C2A11B3940148A25F91B /* DebugSnapshot.swift */,
+				70C51A3CB15AEAE6F948D8D4 /* MacActions.swift */,
 				7DA77E03DC6C0FF88F256588 /* MessageBoardMacApp.swift */,
 				D9DEF5FC1A44144FDCE8244B /* Navigator.swift */,
 				7D46A3F7C2F1DF846FF9F9DA /* Notifier.swift */,
@@ -1014,6 +1017,7 @@
 				28CB2B55C3D5239B361F0E1F /* LivePosts.swift in Sources */,
 				C5E16AA5AD778298725DA50F /* LoadStates.swift in Sources */,
 				6F62E5772F9C090E12B537E2 /* Looks.swift in Sources */,
+				D66898D9D597E52B5DE26900 /* MacActions.swift in Sources */,
 				E8819BF7404355F4AC10AA6A /* MachineHealth.swift in Sources */,
 				AA7E98A9257ABD567B321C82 /* MachineParts.swift in Sources */,
 				2C10A4E31FF12099AF4EC692 /* Machines.swift in Sources */,
