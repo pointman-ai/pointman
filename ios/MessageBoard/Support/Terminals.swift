@@ -471,6 +471,9 @@ final class TerminalSession: Identifiable {
     @ObservationIgnored private var connect: (() async throws -> TermSocket)?
     /// it dropped and came back: what the node sent in between is lost
     private(set) var reconnected = 0
+    /// core's stream is coming back: what's for core waits for it, in order
+    @ObservationIgnored private var coreDown = false
+    @ObservationIgnored private var forCore: [[String: Any]] = []
     @ObservationIgnored private var awaySince: Date?
     /// its view is on screen: the node's idle clock counts only frames from the app that open, so a
     /// terminal being watched sends an empty one every 5 minutes (thread 2800 [3954])
@@ -483,6 +486,8 @@ final class TerminalSession: Identifiable {
     @ObservationIgnored private var gapTimer: Task<Void, Never>?
     /// how long a frame above the next waits for the gap to fill before it's taken anyway
     static var gapHold: Duration = .seconds(2)
+    /// gaps carried past: some of the node's output was lost, and the live line says so
+    private(set) var lost = 0
     /// the view's size in cells: the shell is opened at it, and follows it
     @ObservationIgnored private var viewSize: Size?
     /// frames for a terminal id we don't know yet: the node can answer before core's reply arrives
@@ -527,6 +532,8 @@ final class TerminalSession: Identifiable {
     @ObservationIgnored private let dial: (URL) -> TermSocket
     /// an unacked frame this old means the path stalled (an idle path has none, so it stays)
     static var stall: TimeInterval = 5
+    /// this device's addresses, to tell whether the terminal's machine is this Mac
+    static var ownAddresses: () -> Set<String> = LocalAddresses.mine
 
     init(_ target: TerminalTarget, cipher: TermCipher = TermCipher(), signed: Bool = false,
          dial: @escaping (URL) -> TermSocket = { DirectSocket(url: $0) }) {
@@ -656,7 +663,12 @@ final class TerminalSession: Identifiable {
             let frame: [String: Any]
             do { frame = try await socket.receive() } catch {
                 guard phase.isOpen, !Task.isCancelled else { return }
+                coreDown = true
                 if terminalID != nil, let again = await reconnect() {
+                    coreDown = false
+                    let waiting = forCore
+                    forCore = []
+                    waiting.forEach(again.send)
                     reader = Task { [weak self] in await self?.read(again) }
                 } else {
                     finish(openedAt == nil ? StreamSocket.words(error) : "The connection dropped.")
@@ -714,6 +726,7 @@ final class TerminalSession: Identifiable {
         if frame["t"] as? String == "term" {
             guard let seq = TermFrame.seq(frame) else { return }
             order.offer(seq, frame).forEach(takeInOrder)
+            saySkipped()
             holdForGap()
             return
         }
@@ -722,9 +735,9 @@ final class TerminalSession: Identifiable {
             direct = info
             attachSoon()
         }
-        if op == "direct" {                               // the node's word on its paths: the app's, not attach's
-            let on: Bool? = TermFrame.field(frame, "on")
-            if on == false { dropLink() }                 // it has none left, so this one's dead
+        if op == "direct" {
+            // the node's word on its paths comes through core, so it can come after this app attached again:
+            // a path goes by its own signals only (a close, the ack stall, the cap; loupe, 6653 [6737])
             return
         }
         if outsideApp != nil {
@@ -772,8 +785,20 @@ final class TerminalSession: Identifiable {
             guard let self, !Task.isCancelled else { return }
             self.gapTimer = nil
             self.order.skipGap().forEach(self.takeInOrder)
+            self.saySkipped()
             self.holdForGap()
         }
+    }
+
+    /// A gap carried past (here, or when too much was held): say so, and have a shell redraw, since a
+    /// full-screen program's screen may now be wrong. A resize to the size it has signals nothing, so it
+    /// goes one row smaller and back.
+    private func saySkipped() {
+        guard order.skipped > lost else { return }
+        lost = order.skipped
+        guard target.kind == .shell, outsideApp == nil, isLive, let size = viewSize, size.rows > 1 else { return }
+        control("resize", ["cols": size.cols, "rows": size.rows - 1])
+        control("resize", ["cols": size.cols, "rows": size.rows])
     }
 
     private func opened(_ size: Size?) {
@@ -817,7 +842,7 @@ final class TerminalSession: Identifiable {
     /// until the node acks it. While half the window is unacked, frames wait their turn for acks.
     private func put(_ frame: [String: Any]) {
         guard let link else {
-            socket?.send(frame)
+            toCore(frame)
             return
         }
         guard waitingForAcks.isEmpty, !unacked.half else {
@@ -828,6 +853,15 @@ final class TerminalSession: Identifiable {
         if frame["t"] as? String == "term", let seq = TermFrame.seq(frame) {
             unacked.add(seq, frame)
             if unacked.full { dropLink() }
+        }
+    }
+
+    /// A frame for core: now, or once its stream is back if it's coming back.
+    private func toCore(_ frame: [String: Any]) {
+        if coreDown {
+            if forCore.count < 4096 { forCore.append(frame) }
+        } else {
+            socket?.send(frame)
         }
     }
 
@@ -848,7 +882,7 @@ final class TerminalSession: Identifiable {
             if wait > .zero { try? await Task.sleep(for: wait) }
             guard !Task.isCancelled else { return }
             var won: (socket: TermSocket, path: TermPath)?
-            if let here = direct.loopback {
+            if let here = direct.loopback(mine: Self.ownAddresses()) {
                 won = await TermAttach.first([(here, .thisMac)], id: id, key: key, timeout: .seconds(1), dial: dial)
             }
             if won == nil, !direct.lan.isEmpty, !Task.isCancelled {
@@ -912,7 +946,7 @@ final class TerminalSession: Identifiable {
         ackTimer = nil
         gone.close()
         path = .core
-        for frame in unacked.takeAll() + waitingForAcks { socket?.send(frame) }
+        for frame in unacked.takeAll() + waitingForAcks { toCore(frame) }
         waitingForAcks = []
         tryAgain()
     }
@@ -1028,6 +1062,7 @@ final class TerminalSession: Identifiable {
         link?.close()
         link = nil
         waitingForAcks = []
+        forCore = []
         path = .core
         if phase.isOpen {
             self.ended = ended
@@ -1188,6 +1223,7 @@ struct TerminalLiveBanner: View {
             let clock = secs >= 3600 ? String(format: "%d:%02d:%02d", secs / 3600, secs / 60 % 60, secs % 60)
                                      : String(format: "%d:%02d", secs / 60, secs % 60)
             return ["Live", clock, session.path.label, session.keysOn ? "you have the keys" : "read-only",
+                    session.lost > 0 ? "some output was lost" : nil,
                     session.reconnected > 0 ? "reconnected" : nil].compactMap { $0 }.joined(separator: " · ")
         case .closed(let reason): return why ? reason : "Closed"
         }

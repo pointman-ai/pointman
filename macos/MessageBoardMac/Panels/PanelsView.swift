@@ -189,7 +189,8 @@ enum PanelTitles {
             case .closed: return "closed"
             case .live:
                 return [s.path.label, s.target.kind == .session ? (s.keysOn ? "you have the keys" : "read-only") : nil,
-                        s.reconnected > 0 ? "reconnected" : nil].compactMap { $0 }.joined(separator: " · ")
+                        s.lost > 0 ? "some output was lost" : nil, s.reconnected > 0 ? "reconnected" : nil]
+                    .compactMap { $0 }.joined(separator: " · ")
             }
         case .pane:
             // an agent's pane says who opened it (panes.md, "Agents drive panes")

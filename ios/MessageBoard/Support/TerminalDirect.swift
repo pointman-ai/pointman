@@ -46,9 +46,12 @@ struct DirectInfo: Equatable {
         relay = d["relay"] as? String
     }
 
-    /// The listener on this machine: the Mac only, since no node listens on a phone.
-    var loopback: URL? {
+    /// The listener on this machine: the Mac only, since no node listens on a phone, and only when the
+    /// terminal's machine is this one (one of its addresses is ours, or it named none), so a terminal on
+    /// another machine doesn't knock on this Mac's own node first (loupe, 6653 [6737]).
+    func loopback(mine: Set<String>) -> URL? {
         #if os(macOS)
+        guard addrs.isEmpty || addrs.contains(where: { mine.contains($0.lowercased()) }) else { return nil }
         return url("127.0.0.1")
         #else
         return nil
@@ -190,6 +193,8 @@ final class DirectSocket: TermSocket {
         task.cancel(with: .normalClosure, reason: nil)
     }
 
+    deinit { ping?.cancel() }
+
     private final class Answered: @unchecked Sendable {
         private let lock = NSLock()
         private var answered = false
@@ -261,10 +266,9 @@ struct Unacked {
 
     /// the node took everything up to `seq`
     mutating func acked(through seq: UInt64) {
-        while let first = frames.first, first.seq <= seq {
-            bytes -= first.size
-            frames.removeFirst()
-        }
+        let done = frames.prefix { $0.seq <= seq }
+        bytes -= done.reduce(0) { $0 + $1.size }
+        frames.removeFirst(done.count)
     }
 
     var full: Bool { frames.count > Self.mostFrames || bytes > Self.mostBytes }
@@ -279,5 +283,26 @@ struct Unacked {
     mutating func takeAll() -> [[String: Any]] {
         defer { frames = []; bytes = 0 }
         return frames.map(\.frame)
+    }
+}
+
+/// This device's own addresses (IPv4 and IPv6, as text, lowercase), to tell whether a node is on it.
+enum LocalAddresses {
+    static func mine() -> Set<String> {
+        var out = Set<String>()
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0, let first = list else { return out }
+        defer { freeifaddrs(list) }
+        for item in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            guard let addr = item.pointee.ifa_addr else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            let family = Int32(addr.pointee.sa_family)
+            guard family == AF_INET || family == AF_INET6,
+                  getnameinfo(addr, socklen_t(addr.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0
+            else { continue }
+            out.insert(String(cString: host).split(separator: "%").first.map(String.init)?.lowercased() ?? "")
+        }
+        out.remove("")
+        return out
     }
 }

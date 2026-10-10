@@ -46,10 +46,13 @@ final class TerminalDirectTests: XCTestCase {
         XCTAssertEqual(info.lan.map(\.absoluteString), ["ws://192.168.1.20:7744/term", "ws://[fd7a::1]:7744/term"],
                        "addresses only: no names, no zones")
         #if os(macOS)
-        XCTAssertEqual(info.loopback?.absoluteString, "ws://127.0.0.1:7744/term")
+        XCTAssertEqual(info.loopback(mine: ["192.168.1.20"])?.absoluteString, "ws://127.0.0.1:7744/term", "the machine is this Mac")
+        XCTAssertNil(info.loopback(mine: ["192.168.1.30"]), "another machine's terminal doesn't knock here first")
+        XCTAssertNotNil(DirectInfo(port: 7744, addrs: []).loopback(mine: []), "named none: it may be this one")
         #else
-        XCTAssertNil(info.loopback, "no node listens on a phone")
+        XCTAssertNil(info.loopback(mine: ["192.168.1.20"]), "no node listens on a phone")
         #endif
+        XCTAssertTrue(LocalAddresses.mine().contains("127.0.0.1"), "this device's own addresses")
         let under = try XCTUnwrap(DirectInfo(opened: ["op": "opened", "opened": ["direct": ["port": 1, "addrs": []]]]))
         XCTAssertEqual(under.port, 1, "under its op, as other fields may be")
         XCTAssertNil(DirectInfo(opened: ["op": "opened", "cols": 80]), "none: frames stay with core")
@@ -106,6 +109,8 @@ final class TerminalDirectTests: XCTestCase {
     /// This Mac's listener first; elsewhere the machine's addresses together, the first that attaches
     /// kept and the rest closed. Typed frames then go on the path, not through core.
     func testItAttachesAndTypesOnThePath() async throws {
+        TerminalSession.ownAddresses = { ["fd7a::1"] }                    // the terminal's machine is this one
+        defer { TerminalSession.ownAddresses = LocalAddresses.mine }
         let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
         net.set("192.168.1.20", .attaches(after: .milliseconds(300)))   // slower: loses the race, then closed
         net.set("fd7a::1", .attaches())
@@ -202,9 +207,15 @@ final class TerminalDirectTests: XCTestCase {
         }
         try await Task.sleep(for: .milliseconds(30))
         XCTAssertEqual(shown, Data("a".utf8))
+        XCTAssertEqual(session.lost, 0)
         try await waitFor { shown == Data("ac".utf8) }
         XCTAssertEqual(shown, Data("ac".utf8))
         XCTAssertTrue(session.isOpen)
+        // said, and the shell redraws: one row smaller and back, since its own size again signals nothing
+        XCTAssertEqual(session.lost, 1)
+        XCTAssertTrue(TerminalLiveBanner.line(session, now: Date()).contains("some output was lost"))
+        let resizes = wire.sent.filter { $0["op"] as? String == "resize" }.map { [$0["cols"] as? Int, $0["rows"] as? Int] }
+        XCTAssertEqual(resizes, [[80, 23], [80, 24]])
         session.close()
     }
 
@@ -272,8 +283,9 @@ final class TerminalDirectTests: XCTestCase {
         session.close()
     }
 
-    /// The node says it has no path left (`term_ctl direct {on: false}`): this one's dead too.
-    func testTheNodeSayingItsPathWent() async throws {
+    /// `term_ctl direct {on: false}` comes through core, so it can arrive after this app attached again:
+    /// it never drops a path, which goes by its own signals.
+    func testALateDirectOffKeepsThePath() async throws {
         let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
         net.set("192.168.1.20", .attaches())
         net.set("127.0.0.1", .attaches())
@@ -283,10 +295,37 @@ final class TerminalDirectTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(30))
         XCTAssertNotEqual(session.path, .core)
         wire.push(["t": "term_ctl", "id": "term_7", "op": "direct", "on": false])
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertNotEqual(session.path, .core)
+        XCTAssertFalse(try XCTUnwrap(net.attached.first).closed)
+        session.close()
+    }
+
+    /// The path drops while core's stream is coming back: what goes again through core waits for it, in order.
+    func testResentFramesWaitForCoresStream() async throws {
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        net.set("192.168.1.20", .attaches())
+        let first = FakeStream(), second = FakeStream()
+        var dials = 0
+        let session = TerminalSession(.shell(on: "mac-m4", in: nil), cipher: TermCipher(key: Self.key), dial: net.dial)
+        session.resized(cols: 80, rows: 24)
+        await session.start(socket: { dials += 1; return dials == 1 ? first : second }, open: { _ in "term_7" },
+                            sealedKey: try session.sealedKey(to: TerminalTests.pub))
+        first.push(["t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24,
+                    "direct": ["port": 7744, "addrs": ["192.168.1.20"]]])
+        try await waitFor { session.path != .core }
+        let link = try XCTUnwrap(net.attached.first)
+        session.send(Data("a".utf8))
+        session.send(Data("b".utf8))
+        first.close()                                   // core's stream drops; it comes back after 1 s
+        try await Task.sleep(for: .milliseconds(50))
+        link.drop()
         try await waitFor { session.path == .core }
-        XCTAssertEqual(session.path, .core)
-        XCTAssertTrue(try XCTUnwrap(net.attached.first).closed)
-        XCTAssertTrue(session.isOpen, "still open, through core")
+        session.send(Data("c".utf8))
+        XCTAssertTrue(first.sent.filter { $0["t"] as? String == "term" }.isEmpty, "not into a stream that's gone")
+        try await waitFor({ second.sent.filter { $0["t"] as? String == "term" }.count == 3 }, seconds: 3)
+        XCTAssertEqual(second.sent.filter { $0["t"] as? String == "term" }.compactMap { TermFrame.seq($0) }, [0, 1, 2])
+        XCTAssertEqual(session.reconnected, 1)
         session.close()
     }
 
