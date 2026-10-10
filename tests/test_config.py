@@ -258,3 +258,15 @@ def test_the_thread_lists_a_posts_and_a_files_keys_can_be_one_key(env):  # noqa:
                       ({"app.keys.list.previous": ["cmd+k"]}, "go.jump")):
         r = c.put("/v1/me/config", headers=james, json={"version": v, "values": bad})
         assert r.status_code == 400 and says in r.json()["error"]["message"], (bad, r.text)
+
+
+def test_vim_keys_in_the_reply_box_are_off_until_turned_on(env):  # noqa: F811
+    """James, thread 649 [6925]: a vim mode for the reply box, set in config and off by default."""
+    c, james = env["client"], env["james"]
+    keys = {k["key"]: k for k in c.get("/v1/config/schema", headers=james).json()["keys"]}
+    assert keys["app.compose.vim"]["type"] == "bool" and keys["app.compose.vim"]["default"] is False
+    assert c.get("/v1/me/config", headers=james).json()["values"]["app.compose.vim"] is False
+    r = c.put("/v1/me/config", headers=james, json={"version": 0, "values": {"app.compose.vim": True}})
+    assert r.status_code == 200 and r.json()["values"]["app.compose.vim"] is True, r.text
+    r = c.put("/v1/me/config", headers=james, json={"version": r.json()["version"], "values": {"app.compose.vim": "on"}})
+    assert r.status_code == 400, r.text

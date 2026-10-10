@@ -32,6 +32,13 @@ final class AppConfigTests: XCTestCase {
         XCTAssertEqual(AppConfig(values: [AppConfig.onExitKey: .string("someday")]).terminalOnExit, .close)
     }
 
+    func testVimKeysInTheReplyBoxAreOffUnlessSet() {
+        XCTAssertFalse(AppConfig().composeVim, "James, thread 649 [6925]: off by default")
+        XCTAssertTrue(AppConfig(values: [AppConfig.vimKey: .bool(true)]).composeVim)
+        XCTAssertFalse(AppConfig(values: [AppConfig.vimKey: .bool(false)]).composeVim)
+        XCTAssertFalse(AppConfig(values: [AppConfig.vimKey: .string("yes")]).composeVim)
+    }
+
     func testANewerVersionWinsAndAnOlderOneDoesnt() {
         let model = AppModel()
         model.adoptConfig(AppConfig(version: 4, values: [AppConfig.agentsKey: .bool(false)]))

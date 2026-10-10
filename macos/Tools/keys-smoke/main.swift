@@ -50,7 +50,7 @@ let codes: [String: UInt16] = [
 ]
 let named: [String: String] = ["enter": "\r", "escape": "\u{1b}", "left": "\u{F702}", "right": "\u{F703}", "down": "\u{F701}",
                                "up": "\u{F700}", "tab": "\t", "space": " ", "delete": "\u{7F}"]
-let shifted: [String: String] = ["/": "?", ",": "<", ".": ">", "=": "+", "-": "_", "1": "!"]
+let shifted: [String: String] = ["/": "?", ",": "<", ".": ">", "=": "+", "-": "_", "1": "!", "2": "@", "4": "$"]
 
 /// A keyDown and keyUp as the keyboard makes them, for "ctrl+w", "shift+g", "cmd+d", "j", "enter".
 func events(_ spec: String, window: NSWindow) -> [NSEvent] {
@@ -183,6 +183,76 @@ Task { @MainActor in
     check("⌃W then x: the ⌃W drops and x is typed", after.hasSuffix("?x") && nav.panels.count == panes && Keys.shared.pending == nil,
           "text ends \(String(after.suffix(3)).debugDescription), panels \(nav.panels.count)")
     textView(window)?.string = before
+
+    // 1b. vim keys in the reply box (James, thread 649 [6925]): off, Esc leaves the box as it always did; on, Esc
+    // goes to normal mode and its keys edit; Return sends; Esc in normal mode leaves
+    @MainActor func replyBox() -> NSTextView? { textView(window).flatMap { $0.isFieldEditor ? $0 : nil } }
+    @MainActor func refill(_ text: String) {               // as typing would, so the box's binding has it
+        guard let tv = replyBox() else { return }
+        tv.selectAll(nil)
+        tv.insertText(text, replacementRange: tv.selectedRange())
+    }
+    @MainActor func typeText(_ text: String) async {
+        for c in text { await press(c == " " ? "space" : c == "@" ? "shift+2" : String(c), window: window, gap: 0.05) }
+    }
+    await press("escape", window: window)
+    await settle(1)                                       // the list takes the keys a moment later
+    check("vim off: Esc leaves the reply box", replyBox() == nil,
+          "first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
+    model.adoptConfig(AppConfig(version: 50, values: [AppConfig.vimKey: .bool(true)]))
+    nav.replyFocus = true
+    await settle(0.6)
+    refill("")
+    await typeText("hello world")
+    await press("escape", window: window)
+    await settle(0.2)
+    check("vim on: Esc goes to normal mode, the cursor a block on the last letter",
+          replyBox()?.string == "hello world" && replyBox()?.selectedRange() == NSRange(location: 10, length: 1),
+          "\(String(describing: replyBox()?.string.debugDescription)) \(String(describing: replyBox()?.selectedRange()))")
+    await press("b", "d", "w", window: window)
+    check("bdw deletes the last word", replyBox()?.string == "hello ", String(describing: replyBox()?.string.debugDescription))
+    await press("u", window: window)
+    check("u puts it back", replyBox()?.string == "hello world", String(describing: replyBox()?.string.debugDescription))
+    await press("0", "c", "w", window: window)
+    await typeText("bye")
+    await press("escape", window: window)
+    check("cw changes a word, and what's typed then goes in", replyBox()?.string == "bye world" && replyBox()?.selectedRange() == NSRange(location: 2, length: 1),
+          "\(String(describing: replyBox()?.string.debugDescription)) \(String(describing: replyBox()?.selectedRange()))")
+    await press("y", "i", "w", "shift+4", "p", "v", "b", "x", window: window)
+    check("yiw $ p, then v b x", replyBox()?.string == "bye ", String(describing: replyBox()?.string.debugDescription))
+    await press("2", "u", window: window)
+    check("2u undoes both", replyBox()?.string == "bye world", String(describing: replyBox()?.string.debugDescription))
+    let queued = model.outbox[100]?.count ?? 0
+    await press("enter", window: window)
+    await settle(0.3)
+    check("Return in normal mode sends", (model.outbox[100]?.count ?? 0) == queued + 1 && model.outbox[100]?.last?.body == "bye world"
+          && replyBox()?.string == "", "queued \(queued) → \(model.outbox[100]?.count ?? 0), last \(model.outbox[100]?.last?.body ?? "-")")
+    await typeText("hi")
+    check("after sending, typing again", replyBox()?.string == "hi", String(describing: replyBox()?.string.debugDescription))
+    await typeText(" @co")
+    await press("escape", window: window)
+    await typeText("x")
+    check("Esc with the @ list showing hides the list and typing goes on", replyBox()?.string == "hi @cox",
+          String(describing: replyBox()?.string.debugDescription))
+    await press("escape", window: window)
+    check("Esc: still in the box", replyBox() != nil)
+    await press("escape", window: window)
+    await settle(1)
+    check("then Esc in normal mode leaves it", replyBox() == nil,
+          "first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
+    nav.replyFocus = true
+    await settle(0.6)
+    await typeText("j")
+    check("back in the box: typing (insert mode)", replyBox()?.string.hasSuffix("j") == true, String(describing: replyBox()?.string.debugDescription))
+    model.adoptConfig(AppConfig(version: 51, values: [AppConfig.vimKey: .bool(false)]))
+    await settle(0.2)
+    await press("escape", window: window)
+    await settle(1)
+    check("vim off again: Esc leaves the box at once", replyBox() == nil,
+          "first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
+    nav.replyFocus = true
+    await settle(0.6)
+    refill(before)
 
     // 2. the thread list
     nav.listFocus = true

@@ -49,6 +49,10 @@ KEYS: tuple[Key, ...] = (
     Key("app.vignette", "number", 0.0,
         "How strongly the background darkens toward the window's edges, from 0 (off) to 1 (black at the edges). "
         "Only the theme's sky and scene: panels, cards and text stay as they are.", min=0.0, max=1.0),
+    # James, thread 649 [6925]: a vim mode for the reply box, like Claude Code's, off unless you turn it on
+    Key("app.compose.vim", "bool", False,
+        "Vim keys in the Mac's reply box: Esc goes to normal mode (motions, operators, counts, visual), i back to "
+        "typing, Return sends in either."),
     # James, thread 5827 [6735]: every key the apps have, one setting each, from keys/keys.toml
     *(Key(f"app.keys.{a.id}", "keys", list(a.keys), f"{a.name}: {a.doc}.") for a in keybindings.actions()),
 )
