@@ -15,9 +15,9 @@ struct PairingView: View {
             Form {
                 Section {
                     VStack(alignment: .leading, spacing: 10) {
-                        Image(systemName: "film.stack").font(.system(size: 44)).foregroundStyle(.tint)
-                        Text("Review what the Mac makes").font(.title2.bold())
-                        Text("On your iPhone or Mac, open Settings › Pair a device (or run `pointman pair` on a Mac). It shows a QR code: scan it here, or with the Camera app.")
+                        Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 44)).foregroundStyle(.tint)
+                        Text("Your board, with your agents").font(.title2.bold())
+                        Text("On a device that's already signed in, open Settings › Pair a device, or run `pointman pair`. It shows a QR code: scan it here, or with the Camera app.")
                             .foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 8)
@@ -35,7 +35,7 @@ struct PairingView: View {
                     }
                 }
                 Section("Or enter it by hand") {
-                    TextField("Server URL (http://mac.local:8787)", text: $server)
+                    TextField("Board address (https://…)", text: $server)
                         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                     SecureField("Token", text: $token)
                     Button {
