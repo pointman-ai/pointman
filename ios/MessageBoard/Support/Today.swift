@@ -211,7 +211,7 @@ struct TodayView: View {
         .navigationTitle("Today")
         #if os(iOS)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { SettingsButton() }
+            if !model.columns { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }   // the iPad's sidebar has it
         }
         #endif
         .refreshable { await load() }

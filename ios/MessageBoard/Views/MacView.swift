@@ -60,7 +60,7 @@ struct MachinesView: View {
         }
         .lookSky()
         .navigationTitle("Machines")
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
+        .toolbar { if !model.columns { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } } }   // the iPad's sidebar has it
         .refreshable { await model.refreshStatus() }
         .onAppear { onScreen = true; model.sawMachines() }
         .onDisappear { onScreen = false; model.sawMachines() }
@@ -137,7 +137,7 @@ struct MacView: View {
             serverSection
         }
         .navigationTitle(model.agent?.info.hostname ?? "Mac")
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
+        .toolbar { if !model.columns { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } } }   // the iPad's sidebar has it
         .refreshable { await refresh() }
         .task {
             while !Task.isCancelled {
