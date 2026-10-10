@@ -945,18 +945,20 @@ struct ThreadView: View {
         while scrolled, nearTop, let cursor = earlier {
             do {
                 let page = try await api.earlierPosts(in: thread, before: cursor)
-                while scroll.moving { try? await Task.sleep(for: .milliseconds(50)) }   // ThreadScroll
+                guard await ThreadScroll.wait(until: { !scroll.moving }, while: { appeared }) else { return }
                 guard earlier == cursor else { return }        // a reload started over meanwhile
                 let all = ThreadPages.prepended(page, to: posts)
-                scroll.prepend()
-                posts = all.posts
+                if all.posts.count > posts.count {             // none new: nothing to move the scroll view, or wait for
+                    scroll.prepend()
+                    posts = all.posts
+                }
                 earlier = all.earlier
                 Perf.mark("thread \(threadId) loads \(page.posts.count) earlier posts")
             } catch {
                 model.notice = "Couldn't load earlier posts: \(error.localizedDescription)"
                 return
             }
-            while scroll.prepending != nil { try? await Task.sleep(for: .milliseconds(50)) }
+            guard await ThreadScroll.wait(until: { scroll.prepending == nil }, while: { appeared }) else { return }
             try? await Task.sleep(for: .milliseconds(100))      // moved down by them: still near the top?
         }
     }

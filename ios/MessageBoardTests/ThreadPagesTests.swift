@@ -132,6 +132,33 @@ final class ThreadPagesTests: XCTestCase {
         XCTAssertNil(scroll.moved(to: .init(top: 7_500, height: 14_200)), "once")
     }
 
+    /// A wait for the scroll view ends when the thread goes off screen, where it says nothing more: you went
+    /// back as earlier posts came, and the wait went round 20 times a second for as long as the app ran
+    /// (iobugs, thread 7376).
+    @MainActor
+    func testWaitingOnTheScrollViewEndsOffScreen() async {
+        let scroll = ThreadScroll()
+        scroll.prepend()
+        final class Shown: @unchecked Sendable { var now = true }
+        let shown = Shown()
+        Task { @MainActor in try? await Task.sleep(for: .milliseconds(200)); shown.now = false }
+        let start = Date()
+        let landed = await ThreadScroll.wait(until: { scroll.prepending == nil }, while: { shown.now })
+        XCTAssertFalse(landed)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2, "it stopped once off screen")
+        scroll.moving = false
+        let still = await ThreadScroll.wait(until: { !scroll.moving }, while: { false })
+        XCTAssertTrue(still, "done already: off screen or not")
+    }
+
+    /// An earlier page with nothing new (all loaded already, or empty) puts nothing in above, so there's no
+    /// growth to wait for.
+    func testAnEarlierPageOfKnownPostsAddsNothing() {
+        let loaded = page(51...100).posts
+        XCTAssertEqual(ThreadPages.prepended(page(51...60), to: loaded).posts.count, loaded.count)
+        XCTAssertEqual(ThreadPages.prepended(.init(posts: [], earlier: nil), to: loaded).posts.count, loaded.count)
+    }
+
     func testATaskCardsThreadIsWhole() {
         XCTAssertTrue(ThreadPages.needsEarlier(page(271...320), focus: nil, unread: 0, me: 9, whole: true))
     }

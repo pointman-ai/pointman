@@ -106,6 +106,18 @@ final class ThreadScroll {
         prepending = nil
         return from.top + now.height - from.height
     }
+
+    /// Waits a moment at a time until `done` (the scroll view stopped, or earlier posts moved it), while the
+    /// thread is `shown`: off screen its scroll view says nothing more, and a wait left going there (you went
+    /// back as earlier posts came) went round 20 times a second for as long as the app ran (iobugs, thread
+    /// 7376). False if it went off screen first.
+    @MainActor static func wait(until done: () -> Bool, while shown: () -> Bool) async -> Bool {
+        while !done() {
+            guard shown(), !Task.isCancelled else { return false }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return true
+    }
 }
 
 extension API {
