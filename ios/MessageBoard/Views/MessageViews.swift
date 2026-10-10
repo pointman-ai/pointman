@@ -468,17 +468,27 @@ struct AttachmentsView: View {
         } else {
             let shown = Array(atts.prefix(6))
             let extra = message.attachmentCount - shown.count
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 3), spacing: 3) {
-                ForEach(Array(shown.enumerated()), id: \.offset) { i, att in
-                    if i == shown.count - 1 && extra > 0 {
-                        NavigationLink(value: Route.message(message.id)) {
-                            AttachmentTile(attachment: att)
-                                .overlay { Color.black.opacity(0.55) }
-                                .overlay { Text("+\(extra + 1)").font(.title3.bold()).foregroundStyle(.white) }
+            // A Grid, not a LazyVGrid: six tiles at most, and a lazy grid inside the thread's lazy stack left
+            // the stack placing its rows again and again, at 100% CPU for good, once earlier posts had come in
+            // above and you scrolled back down (iothread, thread 7376). Each row has three columns, filled
+            // out with empty cells, so two pictures take two thirds as before.
+            Grid(horizontalSpacing: 3, verticalSpacing: 3) {
+                ForEach(Array(stride(from: 0, to: shown.count, by: 3)), id: \.self) { start in
+                    GridRow {
+                        ForEach(start..<start + 3, id: \.self) { i in
+                            if i >= shown.count {
+                                Color.clear.gridCellUnsizedAxes(.vertical)
+                            } else if i == shown.count - 1 && extra > 0 {
+                                NavigationLink(value: Route.message(message.id)) {
+                                    AttachmentTile(attachment: shown[i])
+                                        .overlay { Color.black.opacity(0.55) }
+                                        .overlay { Text("+\(extra + 1)").font(.title3.bold()).foregroundStyle(.white) }
+                                }
+                            } else {
+                                NavigationLink(value: shown[i].route(in: message)) { AttachmentTile(attachment: shown[i]) }
+                                    .accessibilityIdentifier("attachment-\(shown[i].asset.id)")
+                            }
                         }
-                    } else {
-                        NavigationLink(value: att.route(in: message)) { AttachmentTile(attachment: att) }
-                            .accessibilityIdentifier("attachment-\(att.asset.id)")
                     }
                 }
             }
