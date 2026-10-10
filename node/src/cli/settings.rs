@@ -387,6 +387,10 @@ fn describe(keys: &[Key]) -> String {
         }
         if !k.values.is_empty() {
             out.push_str(&format!("# {}\n", k.values.join(" | ")));
+        } else if let (Some(lo), Some(hi)) = (k.min, k.max) {
+            out.push_str(&format!("# a number from {lo} to {hi}\n"));
+        } else if k.kind == "theme" {
+            out.push_str("# auto, or a theme's id (pointman themes list)\n");
         } else {
             out.push_str(&format!("# a {}\n", k.kind));
         }

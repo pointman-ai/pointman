@@ -56,6 +56,9 @@ pub struct Key {
     pub values: Vec<String>,
     pub default: Value,
     pub doc: String,
+    /// a number's least and most
+    pub min: Option<f64>,
+    pub max: Option<f64>,
 }
 
 /// The schema's `app.*` keys (or all of them), sorted.
@@ -75,6 +78,8 @@ pub fn keys(schema: &Value, scope: Option<&str>) -> Vec<Key> {
                     .unwrap_or_default(),
                 default: k.get("default").cloned().unwrap_or(Value::Null),
                 doc: k["doc"].as_str().unwrap_or_default().to_string(),
+                min: k["min"].as_f64(),
+                max: k["max"].as_f64(),
                 key,
             })
         })
@@ -142,7 +147,27 @@ pub fn coerce(key: &Key, typed: &str) -> Result<Value, String> {
             _ => Err(format!("{}: true or false", key.key)),
         },
         "int" | "integer" => t.parse::<i64>().map(|n| json!(n)).map_err(|_| format!("{}: a whole number", key.key)),
-        "number" | "float" => t.parse::<f64>().map(|n| json!(n)).map_err(|_| format!("{}: a number", key.key)),
+        "number" | "float" => {
+            let range = match (key.min, key.max) {
+                (Some(lo), Some(hi)) => format!(" from {lo} to {hi}"),
+                _ => String::new(),
+            };
+            let n = t.parse::<f64>().ok().filter(|n| n.is_finite()).ok_or_else(|| format!("{}: a number{range}", key.key))?;
+            if key.min.is_some_and(|lo| n < lo) || key.max.is_some_and(|hi| n > hi) {
+                return Err(format!("{}: a number{range}, not {t}", key.key));
+            }
+            Ok(json!(n))
+        }
+        // `auto`, or a theme's id: core says whether there's one by that name
+        "theme" => {
+            let id = t.to_ascii_lowercase();
+            let ok = id == "auto"
+                || (id.len() >= 2
+                    && id.len() <= 32
+                    && id.starts_with(|c: char| c.is_ascii_lowercase())
+                    && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'));
+            if ok { Ok(json!(id)) } else { Err(format!("{}: auto, or a theme's id like miami", key.key)) }
+        }
         _ => Ok(serde_json::from_str(t).unwrap_or_else(|_| json!(typed))),
     }
 }
@@ -209,6 +234,10 @@ pub fn render(keys: &[Key], config: &Value) -> String {
             let mut about = format!("default {}", toml_value(&k.default));
             if !k.values.is_empty() {
                 about = format!("{} · {about}", k.values.join(" | "));
+            } else if let (Some(lo), Some(hi)) = (k.min, k.max) {
+                about = format!("{lo} to {hi} · {about}");
+            } else if k.kind == "theme" {
+                about = format!("auto, or a theme's id · {about}");
             }
             let value = set.contains(&k.key.as_str()).then(|| &config["values"][&k.key]);
             render_key(&mut out, &k.doc, &about, place(&k.key).1, value, &k.default);
@@ -681,6 +710,26 @@ pub mod tests {
         assert_eq!(coerce(blocked, r#"["@scene"]"#).unwrap(), json!(["scene"]));
         assert_eq!(coerce(blocked, "none").unwrap(), json!([]));
         assert!(coerce(blocked, "lou pe!").is_err());
+    }
+
+    #[test]
+    fn numbers_keep_to_their_range_and_a_theme_is_auto_or_an_id() {
+        // James, thread 5827 [6494]: the panes' opacity and the terminal's theme
+        let all = keys(&json!({"keys": [
+            {"key": "app.panes.terminal.opacity", "type": "number", "default": 1.0, "doc": "How solid.", "min": 0.1, "max": 1.0},
+            {"key": "app.panes.terminal.theme", "type": "theme", "default": "auto", "doc": "Whose colours."}]}), None);
+        let opacity = find(&all, "app.panes.terminal.opacity").unwrap();
+        assert_eq!(coerce(opacity, "0.6").unwrap(), json!(0.6));
+        assert_eq!(coerce(opacity, "1").unwrap(), json!(1.0));
+        assert!(coerce(opacity, "0.05").unwrap_err().contains("from 0.1 to 1"));
+        assert!(coerce(opacity, "NaN").is_err());
+        let theme = find(&all, "app.panes.terminal.theme").unwrap();
+        assert_eq!(coerce(theme, "Miami").unwrap(), json!("miami"));
+        assert_eq!(coerce(theme, "auto").unwrap(), json!("auto"));
+        assert!(coerce(theme, "miami!").is_err());
+        let text = render(&all, &json!({"version": 1, "values": {}, "set": []}));
+        assert!(text.contains("(0.1 to 1 · default 1.0)"), "{text}");
+        assert!(text.contains("(auto, or a theme's id · default \"auto\")"), "{text}");
     }
 
     #[test]

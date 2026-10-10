@@ -107,3 +107,40 @@ def test_the_old_panes_switch_rows_move_into_the_settings_once(env):  # noqa: F8
     assert got["values"]["app.panes.blocked"] == ["scene"] and got["values"]["app.panes.agents"] is True
     assert not pane_agents.allowed(conn, me, "scene")
     assert conn.execute("SELECT to_regclass('pane_settings')").fetchone()[0] is None
+
+
+def test_pane_opacity_and_the_terminals_theme(env):  # noqa: F811
+    """James, thread 5827 [6494]: panes the theme shows through, and terminals in a theme of their own."""
+    c, james = env["client"], env["james"]
+    keys = {k["key"]: k for k in c.get("/v1/config/schema", headers=james).json()["keys"]}
+    for key in ("app.panes.opacity", "app.panes.terminal.opacity"):
+        assert keys[key]["type"] == "number" and keys[key]["default"] == 1.0
+        assert (keys[key]["min"], keys[key]["max"]) == (0.1, 1.0)
+    assert keys["app.panes.terminal.theme"]["type"] == "theme" and keys["app.panes.terminal.theme"]["default"] == "auto"
+    values = c.get("/v1/me/config", headers=james).json()["values"]
+    assert values["app.panes.opacity"] == 1.0 and values["app.panes.terminal.theme"] == "auto"
+
+    # numbers in range, whole ones taken as numbers; a built-in theme, then back to auto with null
+    r = c.put("/v1/me/config", headers=james, json={"version": 0, "values": {
+        "app.panes.terminal.opacity": 0.6, "app.panes.opacity": 1, "app.panes.terminal.theme": "miami"}})
+    assert r.status_code == 200, r.text
+    got = r.json()["values"]
+    assert got["app.panes.terminal.opacity"] == 0.6 and got["app.panes.opacity"] == 1.0
+    assert got["app.panes.terminal.theme"] == "miami"
+    v = r.json()["version"]
+    for bad in ({"app.panes.opacity": 0.05}, {"app.panes.opacity": 1.5}, {"app.panes.opacity": True},
+                {"app.panes.opacity": "0.5"}, {"app.panes.terminal.theme": "Miami!"},
+                {"app.panes.terminal.theme": "nowhere"}, {"app.panes.terminal.theme": 3}):
+        r = c.put("/v1/me/config", headers=james, json={"version": v, "values": bad})
+        assert r.status_code == 400, (bad, r.text)
+    assert "no theme called nowhere" in c.put("/v1/me/config", headers=james, json={
+        "version": v, "values": {"app.panes.terminal.theme": "nowhere"}}).json()["error"]["message"]
+
+    # one of your own themes is one a terminal can wear
+    mine = (open("themes/outrun.toml").read().replace('id = "outrun"', 'id = "neon"'))
+    assert c.put("/v1/me/themes/neon", headers=james, json={"version": 0, "toml": mine}).status_code == 200
+    r = c.put("/v1/me/config", headers=james, json={"version": v, "values": {"app.panes.terminal.theme": "neon"}})
+    assert r.status_code == 200 and r.json()["values"]["app.panes.terminal.theme"] == "neon"
+    r = c.put("/v1/me/config", headers=james, json={"version": r.json()["version"],
+                                                     "values": {"app.panes.terminal.theme": None}})
+    assert r.json()["values"]["app.panes.terminal.theme"] == "auto"

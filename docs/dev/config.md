@@ -38,6 +38,9 @@ approved, which then read them.
 | `app.panes.bar` | `always`, `hover`, `hidden` | `hover` | A pane's bar (title and buttons): always shown, on hover, or hidden |
 | `app.panes.agents` | true, false | true | Whether agents may open, move and close your panes |
 | `app.panes.blocked` | a list of handles | `[]` | Agents that may not, even while `app.panes.agents` is on |
+| `app.panes.opacity` | a number, 0.1 to 1 | `1` | How solid every pane's background is: lower lets the theme's sky show through (what's in the pane stays solid) |
+| `app.panes.terminal.opacity` | a number, 0.1 to 1 | `1` | How solid a terminal pane's background is: lower shows the sky behind the text |
+| `app.panes.terminal.theme` | `auto`, or a theme's id | `auto` | Whose colours terminals take: the Pointman theme showing, or a theme's own `[terminal]`, a built-in one like `miami` or one of yours |
 
 There are no other routes for these: the panes switch that was `/v1/me/panes` is these two settings, and its
 rows moved here once (James, [5634]: a full switch, no old routes).

@@ -129,6 +129,9 @@ pub fn keys(m: &Manifest) -> Vec<Key> {
                 values,
                 default: s.get("default").cloned().unwrap_or(Value::Null),
                 doc: doc(&s),
+                // the schema itself checks an extension's numbers (minimum/maximum)
+                min: None,
+                max: None,
             }
         })
         .collect()
