@@ -105,38 +105,35 @@ final class Panels: TileTree {
     // MARK: terminals
 
     /// A terminal opened outside its panels (a machine's row, an agent's session from its thread): an
-    /// empty terminal panel takes it, else a new one beside the focused panel (James, 4841 [4843]).
+    /// empty terminal panel takes it, else a new one beside the focused panel (James, 4841 [4843]). It
+    /// takes the focus, as any panel you open does (James, 649 [6610]).
     func placeTerminal(_ session: String) {
         guard !tree.leaves.contains(where: { $0.content?.session == session }) else { return }
         if let empty = tree.leaves.first(where: { $0.content?.kind == .terminal && $0.content?.session == nil }) {
             set(empty.id, content: PanelContent(kind: .terminal, session: session))
+            focus(empty.id)
             return
         }
-        let was = focused
         split(focused, .h, before: false, content: PanelContent(kind: .terminal, session: session))
-        focused = was
-        persist()
     }
 
     // MARK: pages
 
     /// A page from a link in a thread (James, 649 [4330]): in a panel on the thread's right, or in
-    /// the page panel that thread opened before (the new page in it). The thread keeps the focus, so
-    /// the reply box stays where it was.
+    /// the page panel that thread opened before (the new page in it). The page takes the focus (James,
+    /// 649 [6610]: it stayed on the thread), as a panel opened any other way does.
     func openPage(_ url: URL, from thread: Int) {
         let content = PanelContent(kind: .page, thread: thread, url: url.absoluteString)
         if let there = tree.leaves.first(where: { $0.content?.kind == .page && $0.content?.thread == thread }) {
             tree.set(there.id, content: content)
             webPages[there.id]?.show(url)
             if zoomed != nil { zoomed = nil }
+            focus(there.id)
             persist()
             return
         }
         let beside = tree.leaves.first { $0.content == .thread(thread) }?.id ?? focused
-        let was = focused
         split(beside, .h, before: false, content: content)
-        focused = was
-        persist()
     }
 
     /// A page panel's web view: the same one while the panel stays, so it keeps its place.
@@ -151,7 +148,7 @@ final class Panels: TileTree {
     // MARK: GitHub
 
     /// A GitHub link from a thread (James, 649 [4424]): its diff in a panel on the thread's right, or
-    /// in the GitHub panel that thread opened before. The thread keeps the focus, as with a page.
+    /// in the GitHub panel that thread opened before. It takes the focus, as a page does.
     /// An extension's pane for a link, beside the thread: the thread's pane of that extension takes it,
     /// else a new panel to its right.
     func openPane(_ request: PaneRequest, from thread: Int) {
@@ -161,14 +158,12 @@ final class Panels: TileTree {
                                                   && $0.content?.pane?.raw["extension"]?.string == request.ext }) {
             tree.set(there.id, content: content)
             if zoomed != nil { zoomed = nil }
+            focus(there.id)
             persist()
             return
         }
         let beside = tree.leaves.first { $0.content == .thread(thread) }?.id ?? focused
-        let was = focused
         split(beside, .h, before: false, content: content)
-        focused = was
-        persist()
     }
 
     func openGitHub(_ url: URL, from thread: Int) {
@@ -176,14 +171,12 @@ final class Panels: TileTree {
         if let there = tree.leaves.first(where: { $0.content?.kind == .github && $0.content?.thread == thread }) {
             tree.set(there.id, content: content)                // its pane opens the new link (ExtensionPane)
             if zoomed != nil { zoomed = nil }
+            focus(there.id)
             persist()
             return
         }
         let beside = tree.leaves.first { $0.content == .thread(thread) }?.id ?? focused
-        let was = focused
         split(beside, .h, before: false, content: content)
-        focused = was
-        persist()
     }
 
     // MARK: splitting, closing, moving

@@ -2787,7 +2787,7 @@ final class PageAboveThreadTests: XCTestCase {
         XCTAssertEqual(page?.content?.url, plans.absoluteString)
         XCTAssertEqual(page?.content?.thread, 40)                 // Add to Chat writes in this thread
         XCTAssertEqual(nav.panels.count, 2)
-        XCTAssertEqual(nav.panels.focusedPanel?.content, .thread(40))   // the thread keeps the focus
+        XCTAssertEqual(nav.panels.focusedPanel?.id, page?.id)            // the page takes the focus (649 [6610])
         XCTAssertTrue(nav.detailPath.isEmpty)
         XCTAssertNil(nav.pages[40])                               // nothing above the thread
         let other = URL(string: "https://spacesheep.dev/@james/other")!
@@ -2853,7 +2853,7 @@ final class GitHubPanelTests: XCTestCase {
         XCTAssertEqual(github?.content?.url, pr.absoluteString)
         XCTAssertEqual(github?.content?.thread, 40)
         XCTAssertEqual(nav.panels.count, 2)
-        XCTAssertEqual(nav.panels.focusedPanel?.content, .thread(40))   // the thread keeps the focus
+        XCTAssertEqual(nav.panels.focusedPanel?.id, github?.id)          // the diff takes the focus (649 [6610])
         XCTAssertEqual(PanelTitles.title(github?.content, model: AppModel()), "PR #42 · pointman")
         let id = github?.id
 
