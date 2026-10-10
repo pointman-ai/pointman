@@ -131,33 +131,42 @@ struct Vignette: Equatable, Sendable {
 
     var on: Bool { strength > 0 && window.width > 0 && window.height > 0 }
 
-    /// where the fade starts: this share of the way from the window's middle out to its edge
-    static let inner = 0.5
+    /// How far in from each edge the fade reaches, as a share of the window's shorter side: the same band
+    /// along all four edges, so it keeps to the window's rectangle (James, 649 [6991]: not a circle).
+    static let band = 0.2
 
-    /// How dark it is `t` of the way out along an ellipse that meets the window's edges (0 at the middle, 1
-    /// at the middle of an edge, about 1.4 in a corner): nothing until `inner`, then easing in to `strength`
-    /// at the edge, and that beyond it.
-    static func darkness(_ t: Double, strength: Double) -> Double {
-        let x = min(1, max(0, (t - inner) / (1 - inner)))
+    /// the band, in points, for this window
+    var depth: Double { min(window.width, window.height) * Self.band }
+
+    /// How dark one edge's fade is `d` points in from it: `strength` at the edge, easing out to nothing at
+    /// `depth`.
+    static func edge(_ d: Double, depth: Double, strength: Double) -> Double {
+        let x = min(1, max(0, 1 - d / depth))
         return strength * x * x * (3 - 2 * x)
     }
 
-    /// How dark it is at a point of the window, in global coordinates.
+    /// How dark it is at a point of the window, in global coordinates: the sides' fade over the top and
+    /// bottom's, so where both reach, the corners round off softly and are darkest.
     func darkness(at p: CGPoint) -> Double {
         guard on else { return 0 }
-        let u = (p.x - window.midX) / (window.width / 2), v = (p.y - window.midY) / (window.height / 2)
-        return Self.darkness((u * u + v * v).squareRoot(), strength: strength)
+        let across = Self.edge(min(p.x - window.minX, window.maxX - p.x), depth: depth, strength: strength)
+        let down = Self.edge(min(p.y - window.minY, window.maxY - p.y), depth: depth, strength: strength)
+        return 1 - (1 - across) * (1 - down)
     }
 
-    /// The fade over the whole window: black at `darkness`, from its middle out to its edges.
-    var gradient: EllipticalGradient {
-        let steps = 16
-        let fade = (0...steps).map { i in
-            let t = Self.inner + (1 - Self.inner) * Double(i) / Double(steps)
-            return Gradient.Stop(color: .black.opacity(Self.darkness(t, strength: strength)), location: t)
+    /// One of the two fades over the whole window, across it or down it: black at the edge's darkness, in from
+    /// both ends. One drawn over the other makes `darkness`.
+    func gradient(_ axis: Axis) -> LinearGradient {
+        let length = axis == .horizontal ? window.width : window.height
+        let steps = 12
+        let edge = (0...steps).map { i in
+            let d = depth * Double(i) / Double(steps)
+            return (at: d / length, color: Color.black.opacity(Self.edge(d, depth: depth, strength: strength)))
         }
-        return EllipticalGradient(stops: [Gradient.Stop(color: .clear, location: 0)] + fade, center: .center,
-                                  startRadiusFraction: 0, endRadiusFraction: 0.5)
+        let stops = edge.map { Gradient.Stop(color: $0.color, location: $0.at) }
+            + edge.reversed().map { Gradient.Stop(color: $0.color, location: 1 - $0.at) }
+        return axis == .horizontal ? LinearGradient(stops: stops, startPoint: .leading, endPoint: .trailing)
+            : LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)
     }
 }
 
@@ -202,7 +211,7 @@ struct VignetteShade: View {
             let v = vignette
             Color.clear
                 .overlay(alignment: .topLeading) {
-                    v.gradient
+                    ZStack { v.gradient(.horizontal); v.gradient(.vertical) }
                         .frame(width: v.window.width, height: v.window.height)
                         .visualEffect { content, proxy in
                             let at = proxy.frame(in: .global).origin

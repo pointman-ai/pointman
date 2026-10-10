@@ -580,26 +580,33 @@ final class VignetteTests: XCTestCase {
     func testDarkerTowardTheWindowsEdges() {
         let window = CGRect(x: 0, y: 0, width: 1400, height: 800)
         let full = Vignette(strength: 1, window: window)
+        XCTAssertEqual(full.depth, 160, "a fifth of the shorter side")
         XCTAssertEqual(full.darkness(at: CGPoint(x: 700, y: 400)), 0, "the middle is as it was")
-        XCTAssertEqual(full.darkness(at: CGPoint(x: 700 + 350, y: 400)), 0, "nothing until halfway out")
+        XCTAssertEqual(full.darkness(at: CGPoint(x: 160, y: 400)), 0, "nothing past the band")
+        XCTAssertEqual(full.darkness(at: CGPoint(x: 700, y: 640)), 0)
         XCTAssertEqual(full.darkness(at: CGPoint(x: 0, y: 400)), 1, accuracy: 1e-9, "black at the edges")
         XCTAssertEqual(full.darkness(at: CGPoint(x: 700, y: 800)), 1, accuracy: 1e-9)
         XCTAssertEqual(full.darkness(at: .zero), 1, "and in the corners")
-        // by the window's shape: as far out along the width as along the height, as dark
-        XCTAssertEqual(full.darkness(at: CGPoint(x: 700 + 525, y: 400)), full.darkness(at: CGPoint(x: 700, y: 400 + 300)), accuracy: 1e-9)
+        // it keeps to the window's rectangle (James, 649 [6991]): as far in from any edge, as dark, all along it
+        let d = full.darkness(at: CGPoint(x: 60, y: 400))
+        XCTAssertGreaterThan(d, 0.3)
+        XCTAssertEqual(full.darkness(at: CGPoint(x: 700, y: 60)), d, accuracy: 1e-9)
+        XCTAssertEqual(full.darkness(at: CGPoint(x: 1340, y: 300)), d, accuracy: 1e-9)
+        XCTAssertEqual(full.darkness(at: CGPoint(x: 300, y: 740)), d, accuracy: 1e-9)
 
         // deeper all the way out, smoothly, with no step
         var last = 0.0
-        for i in 0...100 {
-            let d = full.darkness(at: CGPoint(x: 700 - 7 * Double(i), y: 400))
+        for i in 0...200 {
+            let d = full.darkness(at: CGPoint(x: 700 - 3.5 * Double(i), y: 400))
             XCTAssertGreaterThanOrEqual(d, last)
             XCTAssertLessThan(d - last, 0.05)
             last = d
         }
 
-        // half: half as dark; where the window sits doesn't matter, only where in it
+        // half: half as dark along an edge, darker where two meet; where the window sits doesn't matter
         let half = Vignette(strength: 0.5, window: window.offsetBy(dx: 200, dy: 50))
         XCTAssertEqual(half.darkness(at: CGPoint(x: 200, y: 450)), 0.5, accuracy: 1e-9)
+        XCTAssertEqual(half.darkness(at: CGPoint(x: 200, y: 50)), 0.75, accuracy: 1e-9)
         XCTAssertEqual(half.darkness(at: CGPoint(x: 900, y: 450)), 0)
     }
 
