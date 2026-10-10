@@ -2,110 +2,56 @@ import SwiftUI
 import UIKit
 
 // The iPhone's panes (MB-342; docs/dev/panes.md, "Layouts"), and an iPad window too narrow for tiles: the
-// Board (the app's tabs) and the front tab's panes as cards (James, thread 7235 [7239]; the rules are in
-// CardDeck.swift). A swipe in from the right edge pulls the next pane in over the card in front, one
-// in from the left edge goes back a card, to the Board from the first pane. Only the screen's edges, so
-// swipes on what a pane shows (code blocks, terminals) stay its own, and the left edge stays iOS's back
-// swipe while a pane has a screen pushed. Each pane's strip says which one it is and jumps straight to
-// another. A pane an agent opens waits behind a badge (on the Panes button and its place in the strip)
-// unless you're in that agent's thread, where it comes up at once.
+// Board (the app's tabs) and the front tab's panes as pages (James, thread 7235 [7239], [7392]; the rules
+// are in CardDeck.swift). The pill strip on top and the tab bar at the bottom stay put; only what's between
+// them moves, edge to edge with the finger, and the lit pill glides along with it. A swipe in from the right
+// edge brings the next pane, one in from the left edge the one before, the Board from the first pane. Only
+// the screen's edges, so swipes on what a pane shows (code blocks, terminals) stay its own, and the left edge
+// stays iOS's back swipe while a pane has a screen pushed. A tab tapped goes back to the Board on that tab. A
+// pane an agent opens waits behind a dot on its pill unless you're in that agent's thread, where it comes up
+// at once.
 
-struct PaneStackView<Board: View>: View {
-    @Environment(AppModel.self) private var model
-    @Environment(TouchTiles.self) private var tiles
-    private let board: Board
-
-    /// a card moving: under a finger, or settling where it was let go
-    @State private var move: CardDeck.Move?
-    /// which move is the latest: a settle that ends after another move began leaves that one be
-    @State private var moves = 0
-    /// the card the move in hand settles in front
-    @State private var settling: CardDeck.Card?
-    /// the swipe under a finger now, and the card it brings in front (nil: past the last pane, stretching)
-    @State private var swiping: (edge: CardDeck.Edge, to: CardDeck.Card?)?
+/// The panes' motion, shared by the strip and each tab's deck: the move under a finger or settling, the
+/// stretch past the last pane, and the swipes and taps that make them. `tiles.stackShown` and
+/// `tiles.focused` say which card is in front; this only moves to it.
+@MainActor
+@Observable
+final class PaneCards {
+    /// the content moving: under a finger, or settling where it was let go
+    private(set) var move: CardDeck.Move?
     /// how far the last pane is pulled past its end, in points
-    @State private var stretched: CGFloat = 0
-    @State private var width: CGFloat = 400
+    private(set) var stretched: CGFloat = 0
     /// a card change a swipe made: a light tap
-    @State private var moved = 0
+    private(set) var moved = 0
 
-    static var settle: Animation { .spring(duration: 0.32, bounce: 0.08) }
+    /// which move is the latest: a settle that ends after another move began leaves that one be
+    @ObservationIgnored private var moves = 0
+    /// the card the move in hand settles on
+    @ObservationIgnored private var settling: CardDeck.Card?
+    /// the swipe under a finger now, and the card it brings (nil: past the last pane, stretching)
+    @ObservationIgnored private var swiping: (edge: CardDeck.Edge, to: CardDeck.Card?)?
+    /// the next change of card is a tab tapped while a pane was in front: straight there, nothing moves
+    @ObservationIgnored private var jumping = false
 
-    init(@ViewBuilder board: () -> Board) {
-        self.board = board()
+    static var settle: Animation { .spring(duration: 0.3, bounce: 0.05) }
+
+    /// Whether a swipe in from `edge` is the cards' (else the touch is left to the rest: the tabs' or a
+    /// pane's back swipe).
+    func begins(_ edge: CardDeck.Edge, tiles: TouchTiles) -> Bool {
+        guard CardDeck.swipe(edge, from: tiles.front, in: tiles.cards, pushed: tiles.pushed) != nil else { return false }
+        return tiles.front != .board || tiles.hasPanes
     }
 
-    private var cards: [CardDeck.Card] { CardDeck.cards(tiles.order.map(\.id)) }
-    private var front: CardDeck.Card { CardDeck.front(stackShown: tiles.stackShown, focused: tiles.focused) }
-
-    var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()                     // the table under the cards, round a smaller one
-            board
-                .environment(\.underCards, look(.board) == nil)
-                .card(look(.board), width: width)
-            ForEach(shown, id: \.self) { id in
-                if let panel = tiles.tree.panel(id) {
-                    StackedPane(panel: panel, step: step)
-                        .accessibilityAction(.escape) { show(.board) }
-                        .card(look(.pane(id)), width: width)
-                        .zIndex(Double(cards.firstIndex(of: .pane(id)) ?? 1))
-                        .transition(.identity)
-                }
-            }
-        }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = max($0, 1) }
-        .gesture(EdgeSwipe(edge: .right, begins: { begins(.right) }, changed: { swiped(.right, $0) }))
-        .gesture(EdgeSwipe(edge: .left, begins: { begins(.left) }, changed: { swiped(.left, $0) }))
-        .onChange(of: front) { old, new in follow(from: old, to: new) }
-        .sensoryFeedback(.impact(weight: .light), trigger: moved)
-    }
-
-    /// the panes on screen: the one in front, or the two a move is between
-    private var shown: [UUID] {
-        (move.map { [$0.under, $0.top] } ?? [front]).compactMap {
-            if case .pane(let id) = $0 { id } else { nil }
-        }
-    }
-
-    /// How a card looks now; nil for one that's off the deck (the Board stays, unseen, under the panes).
-    private func look(_ card: CardDeck.Card) -> CardDeck.Look? {
-        if let move {
-            if card == move.top { return CardDeck.top(move.t) }
-            if card == move.under { return CardDeck.under(move.t) }
-            return nil
-        }
-        return card == front ? CardDeck.Look(offset: -stretched / width) : nil
-    }
-
-    /// Whether the pane in front has a screen pushed, whose back swipe the left edge is.
-    private var pushed: Bool {
-        if case .pane(let id) = front { return !(tiles.paths[id] ?? []).isEmpty }
-        return false
-    }
-
-    /// From the Board, only while there are panes to show (as the Panes button).
-    private var hasPanes: Bool {
-        model.paneLayout != nil || tiles.order.contains { $0.content != nil }
-    }
-
-    private func begins(_ edge: CardDeck.Edge) -> Bool {
-        guard CardDeck.swipe(edge, from: front, in: cards, pushed: pushed) != nil else { return false }
-        return front != .board || hasPanes
-    }
-
-    // MARK: swipes
-
-    private func swiped(_ edge: CardDeck.Edge, _ e: EdgeSwipe.Event) {
+    func swiped(_ edge: CardDeck.Edge, _ e: EdgeSwipe.Event, width: CGFloat, tiles: TouchTiles) {
         let along = edge == .right ? -e.translation : e.translation           // in from the edge
         let speed = edge == .right ? -e.velocity : e.velocity
         if e.state == .began {
-            guard let swipe = CardDeck.swipe(edge, from: front, in: cards, pushed: pushed) else { return }
+            guard let swipe = CardDeck.swipe(edge, from: tiles.front, in: tiles.cards, pushed: tiles.pushed) else { return }
             switch swipe {
             case .to(let card):
                 swiping = (edge, card)
                 moves += 1
-                move = CardDeck.Move(from: front, to: card, in: cards)
+                move = CardDeck.Move(from: tiles.front, to: card, in: tiles.cards)
             case .stretch:
                 swiping = (edge, nil)
             }
@@ -113,7 +59,7 @@ struct PaneStackView<Board: View>: View {
         guard let now = swiping, now.edge == edge else { return }
         switch e.state {
         case .began, .changed:
-            if let to = now.to { move?.t = move?.at(along / width, to: to) ?? 0 }
+            if now.to != nil { move?.p = CardDeck.Move.at(along / width) }
             else { stretched = CardDeck.stretch(along, limit: width * 0.2) }
         case .ended, .cancelled, .failed:
             swiping = nil
@@ -122,34 +68,35 @@ struct PaneStackView<Board: View>: View {
                 return
             }
             let goes = e.state == .ended && CardDeck.commits(progress: along / width, velocity: speed)
-            let lands = goes ? to : (m.top == to ? m.under : m.top)
-            settle(to: lands)
+            settle(on: goes ? to : m.from)
             if goes {
                 moved += 1
-                show(to)                                     // follow(from:to:) sees this move and leaves it be
+                show(to, tiles: tiles)                       // follow(from:to:) sees this move and leaves it be
             }
         default:
             break
         }
     }
 
-    /// The move in hand goes the rest of the way to `card` in front, then the other card goes.
-    private func settle(to card: CardDeck.Card) {
+    /// The move in hand goes the rest of the way to `card`, then the other card goes.
+    private func settle(on card: CardDeck.Card) {
         let this = moves
         settling = card
-        withAnimation(Self.settle) { move?.t = move?.end(card) ?? 1 } completion: {
-            if moves == this { move = nil }
+        let p: CGFloat = card == move?.to ? 1 : 0
+        withAnimation(Self.settle) { move?.p = p } completion: { [weak self] in
+            if self?.moves == this { self?.move = nil }
         }
     }
 
-    /// The card in front changed somewhere else (a chip in the strip, the Panes button, New pane, an agent's
-    /// pane coming up, a pane closed): it moves there as a swipe would have, unless a swipe just did.
-    private func follow(from old: CardDeck.Card, to new: CardDeck.Card) {
+    /// The card in front changed somewhere else (a pill, New pane, an agent's pane coming up, a pane closed, a
+    /// tab tapped): the content moves there as a swipe would have, unless a swipe just did.
+    func follow(from old: CardDeck.Card, to new: CardDeck.Card, in cards: [CardDeck.Card]) {
         if swiping == nil, move != nil, settling == new { return }
         swiping = nil
         stretched = 0
         moves += 1
-        guard let m = CardDeck.Move(from: old, to: new, in: cards) else {   // a closed pane's card just goes
+        guard !jumping, let m = CardDeck.Move(from: old, to: new, in: cards) else {   // a closed pane just goes
+            jumping = false
             move = nil
             return
         }
@@ -157,17 +104,20 @@ struct PaneStackView<Board: View>: View {
         quiet.disablesAnimations = true
         withTransaction(quiet) { move = m }                // where it starts, drawn first
         let this = moves
-        DispatchQueue.main.async { if moves == this { settle(to: new) } }
+        DispatchQueue.main.async { [weak self] in if self?.moves == this { self?.settle(on: new) } }
     }
+
+    /// A tab tapped while a pane is in front: that tab's Board, at once.
+    func jump() { jumping = true }
 
     /// Next or previous, as a swipe in from that edge would (VoiceOver's actions).
-    private func step(_ edge: CardDeck.Edge) {
-        guard case .to(let card)? = CardDeck.swipe(edge, from: front, in: cards, pushed: false) else { return }
+    func step(_ edge: CardDeck.Edge, tiles: TouchTiles) {
+        guard case .to(let card)? = CardDeck.swipe(edge, from: tiles.front, in: tiles.cards, pushed: false) else { return }
         moved += 1
-        show(card)
+        show(card, tiles: tiles)
     }
 
-    private func show(_ card: CardDeck.Card) {
+    func show(_ card: CardDeck.Card, tiles: TouchTiles) {
         switch card {
         case .board:
             tiles.stackShown = false
@@ -178,45 +128,111 @@ struct PaneStackView<Board: View>: View {
     }
 }
 
+extension TouchTiles {
+    /// the Board, then the panes in reading order
+    var cards: [CardDeck.Card] { CardDeck.cards(order.map(\.id)) }
+    /// the card in front
+    var front: CardDeck.Card { CardDeck.front(stackShown: stackShown, focused: focused) }
+    /// the pane in front has a screen pushed, whose back swipe the left edge is
+    var pushed: Bool {
+        if case .pane(let id) = front { return !(paths[id] ?? []).isEmpty }
+        return false
+    }
+    /// there's a pane with something in it: the strip shows, and the right edge brings it in from the Board
+    var hasPanes: Bool { order.contains { $0.content != nil } }
+}
+
+/// One tab's content and, while it's the tab in front, the panes beside it: the area between the strip
+/// and the tab bar, which pages under the finger.
+struct PaneDeck<Board: View>: View {
+    @Environment(AppModel.self) private var model
+    @Environment(TouchTiles.self) private var tiles
+    @Environment(PaneCards.self) private var motion
+    let tab: Tab
+    private let board: Board
+    @State private var width: CGFloat = 400
+
+    init(tab: Tab, @ViewBuilder board: () -> Board) {
+        self.tab = tab
+        self.board = board()
+    }
+
+    /// the tab in front: only its deck shows panes, moves or swipes
+    private var current: Bool { model.tab == tab }
+    private var front: CardDeck.Card { current ? tiles.front : .board }
+    private var move: CardDeck.Move? { current ? motion.move : nil }
+
+    var body: some View {
+        ZStack {
+            if current && motion.stretched > 0 { SkyBackground().ignoresSafeArea() }   // behind the last pane's stretch
+            board
+                .environment(\.underCards, offset(.board) == nil)
+                .page(offset(.board), width: width)
+            if current {
+                ForEach(shown, id: \.self) { id in
+                    if let panel = tiles.tree.panel(id) {
+                        StackedPane(panel: panel)
+                            .accessibilityAction(.escape) { motion.show(.board, tiles: tiles) }
+                            .page(offset(.pane(id)), width: width)
+                            .transition(.identity)
+                    }
+                }
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = max($0, 1) }
+        // under the strip: a safe-area inset would leave the navigation bars' buttons behind it
+        .padding(.top, tiles.hasPanes ? PaneStrip.height : 0)
+        .gesture(EdgeSwipe(edge: .right, begins: { current && motion.begins(.right, tiles: tiles) },
+                           changed: { motion.swiped(.right, $0, width: width, tiles: tiles) }))
+        .gesture(EdgeSwipe(edge: .left, begins: { current && motion.begins(.left, tiles: tiles) },
+                           changed: { motion.swiped(.left, $0, width: width, tiles: tiles) }))
+    }
+
+    /// the panes on screen: the one in front, or the two a move is between
+    private var shown: [UUID] {
+        (move.map { [$0.from, $0.to] } ?? [front]).compactMap {
+            if case .pane(let id) = $0 { id } else { nil }
+        }
+    }
+
+    /// Where a card is now, as a share of the width across; nil for one that's not on screen.
+    private func offset(_ card: CardDeck.Card) -> CGFloat? {
+        if let move { return move.offset(card) }
+        guard card == front else { return nil }
+        return current ? -motion.stretched / width : 0
+    }
+}
+
 extension EnvironmentValues {
-    /// the Board's tabs are under a pane's card, unseen: what's in them is off screen (ThreadView doesn't
-    /// load or mark itself read)
+    /// the Board's tabs are behind a pane, unseen: what's in them is off screen (ThreadView doesn't load or
+    /// mark itself read)
     @Entry var underCards = false
 }
 
 private extension View {
-    /// A card as it looks now (`look`): across by a share of `width`, smaller and darker. Off the deck (nil)
-    /// it's kept but not seen, touched or read out.
-    func card(_ look: CardDeck.Look?, width: CGFloat) -> some View {
-        let l = look ?? CardDeck.Look()
-        return self
-            .overlay { Color.black.opacity(l.dim).ignoresSafeArea().allowsHitTesting(false) }
-            .scaleEffect(l.scale)
-            .offset(x: l.offset * width)
-            .opacity(look == nil ? 0 : 1)
-            .allowsHitTesting(look != nil && l.dim == 0)
-            .accessibilityHidden(look == nil || l.dim > 0)
+    /// A page where it is now (`offset`, a share of `width`). Off screen (nil) it's kept but not seen,
+    /// touched or read out.
+    func page(_ offset: CGFloat?, width: CGFloat) -> some View {
+        self
+            .offset(x: (offset ?? 0) * width)
+            .opacity(offset == nil ? 0 : 1)
+            .allowsHitTesting(offset != nil)
+            .accessibilityHidden(offset == nil)
     }
 }
 
-/// One pane as a card: its strip on top, then what it shows, in a stack of its own (the files and
-/// profiles it opens).
+/// One pane: what it shows, in a stack of its own (the files and profiles it opens).
 private struct StackedPane: View {
     @Environment(TouchTiles.self) private var tiles
     let panel: Panel
-    let step: (CardDeck.Edge) -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            PaneStrip(pane: panel.id, step: step)
-            NavigationStack(path: path) {
-                TileContent(panel: panel)
-                    .navigationDestination(for: Route.self) { RouteView(route: $0) }
-            }
+        NavigationStack(path: path) {
+            TileContent(panel: panel)
+                .navigationDestination(for: Route.self) { RouteView(route: $0) }
         }
         .background { SkyBackground().ignoresSafeArea() }
         .accessibilityElement(children: .contain)
-        .accessibilityAddTraits(.isModal)                    // VoiceOver stays on it, not the tabs under it
         .accessibilityIdentifier("pane-stack")
     }
 
@@ -225,36 +241,38 @@ private struct StackedPane: View {
     }
 }
 
-/// Which pane this card is: a chip per pane in reading order, this one lit, a dot on those an agent opened
-/// that you haven't seen. Tap one to go straight to it; the chevron goes back to the Board. VoiceOver's
-/// Next and Previous pane are on the lit one.
-private struct PaneStrip: View {
+/// The pills on top, on every page: the Board first (as the tab you're on), then each pane in reading
+/// order, a dot on those an agent opened that you haven't seen. The lit one glides from pill to pill with
+/// the content under it, and a tap on one goes there. VoiceOver's Next and Previous pane are on the lit one.
+struct PaneStrip: View {
     @Environment(AppModel.self) private var model
     @Environment(TouchTiles.self) private var tiles
-    let pane: UUID
-    let step: (CardDeck.Edge) -> Void
+    @Environment(PaneCards.self) private var motion
+    /// where each pill is in the row
+    @State private var frames: [CardDeck.Card: CGRect] = [:]
 
     var body: some View {
-        HStack(spacing: Space.s) {
-            Button { tiles.stackShown = false } label: {
-                Image(systemName: "chevron.backward").font(.body.weight(.semibold)).frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("Back to the Board")
-            .accessibilityIdentifier("pane-stack-close")
+        HStack(spacing: 0) {
             ScrollViewReader { reader in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: Space.xs) {
+                        pill(.board, number: 0)
                         ForEach(Array(tiles.order.enumerated()), id: \.element.id) { i, p in
-                            chip(p, number: i + 1).id(p.id)
+                            pill(.pane(p.id), number: i + 1)
                         }
                     }
+                    .background(alignment: .topLeading) { lit }
+                    .coordinateSpace(.named(Self.space))
                     .padding(.vertical, Space.xs)
+                    .padding(.horizontal, Space.s)
                 }
-                .onAppear { reader.scrollTo(pane, anchor: .center) }
+                .onChange(of: tiles.front, initial: true) { _, card in
+                    withAnimation(PaneCards.settle) { reader.scrollTo(card, anchor: .center) }
+                }
             }
             Menu {
-                if let p = tiles.tree.panel(pane) {
-                    Button(role: .destructive) { withAnimation(TilesView.spring) { tiles.close(p.id) } } label: {
+                if case .pane(let id) = tiles.front {
+                    Button(role: .destructive) { withAnimation(TilesView.spring) { tiles.close(id) } } label: {
                         Label("Close This Pane", systemImage: "xmark")
                     }
                     .disabled(tiles.isSingle)
@@ -262,31 +280,65 @@ private struct PaneStrip: View {
                 if tiles.canReopen {
                     Button { tiles.reopen() } label: { Label("Reopen Closed Pane", systemImage: "arrow.uturn.backward") }
                 }
+                if tiles.front == .board && !tiles.canReopen {
+                    Text("Swipe in from the right edge for your panes")
+                }
             } label: {
-                Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
+                Image(systemName: "ellipsis.circle").frame(width: 44, height: 40)
             }
             .accessibilityLabel("Pane actions")
+            .padding(.trailing, Space.xs)
         }
-        .padding(.horizontal, Space.s)
-        .background(.bar)
+        .frame(height: Self.height)
+        .background(.bar)                                    // up behind the status bar too
         .overlay(alignment: .bottom) { Divider() }
     }
 
-    private func chip(_ p: Panel, number: Int) -> some View {
-        let on = p.id == pane
+    /// how tall the strip is: each tab's pages start under it
+    static let height: CGFloat = 44
+    private static let space = "pane-pills"
+
+    /// The lit pill: on the card in front, or between the two the content is moving between.
+    private var lit: some View {
+        let frame = litFrame
+        return Capsule().fill(Tone.working)
+            .frame(width: frame.width, height: frame.height)
+            .offset(x: frame.minX, y: frame.minY)
+            .opacity(frame == .zero ? 0 : 1)
+    }
+
+    private var litFrame: CGRect {
+        if let move = motion.move, let a = frames[move.from], let b = frames[move.to] {
+            return CardDeck.glide(a, b, move.p)
+        }
+        return frames[tiles.front] ?? .zero
+    }
+
+    /// The card the lit pill is nearest: the one its text is lit for.
+    private var nearest: CardDeck.Card {
+        if let move = motion.move { return move.p > 0.5 ? move.to : move.from }
+        return tiles.front
+    }
+
+    private func pill(_ card: CardDeck.Card, number: Int) -> some View {
+        let on = card == nearest
+        let panel: Panel? = if case .pane(let id) = card { tiles.tree.panel(id) } else { nil }
+        let title = panel.map { TileTitles.title($0.content, model: model) } ?? Self.tabName(model.tab)
+        let symbol = panel.map { $0.content?.kind.symbol ?? "plus.square.dashed" } ?? Self.tabSymbol(model.tab)
+        let waiting = panel.flatMap { tiles.waiting[$0.id] }
         return Button {
-            tiles.focus(p.id)
+            motion.show(card, tiles: tiles)
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: p.content?.kind.symbol ?? "plus.square.dashed")
-                if on { Text(TileTitles.title(p.content, model: model)).lineLimit(1).frame(maxWidth: 160) }
+                Image(systemName: symbol)
+                Text(title).lineLimit(1).frame(maxWidth: 120)
             }
-            .font(.footnote.weight(on ? .semibold : .regular))
+            .font(.footnote.weight(.medium))
             .foregroundStyle(on ? Tone.ink : .secondary)
             .padding(.horizontal, Space.s).frame(minWidth: 36, minHeight: 32)
-            .background(Capsule().fill(on ? Tone.working : Color.primary.opacity(0.06)))
+            .background { if !on { Capsule().fill(Color.primary.opacity(0.06)) } }
             .overlay(alignment: .topTrailing) {
-                if tiles.waiting[p.id] != nil {
+                if waiting != nil {
                     Circle().fill(Tone.new).frame(width: 9, height: 9).offset(x: 2, y: -2)
                         .transition(.scale.combined(with: .opacity))
                 }
@@ -294,21 +346,44 @@ private struct PaneStrip: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Pane \(number): \(TileTitles.title(p.content, model: model))"
-                            + (tiles.waiting[p.id].map { ", opened by @\($0)" } ?? ""))
-        .accessibilityAddTraits(on ? .isSelected : [])
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { frames[card] = $0 }
+        .id(card)
+        .accessibilityLabel(card == .board ? "Board, \(title)"
+                            : "Pane \(number): \(title)" + (waiting.map { ", opened by @\($0)" } ?? ""))
+        .accessibilityAddTraits(card == tiles.front ? .isSelected : [])
         .accessibilityActions {
-            if on {
-                Button("Next pane") { step(.right) }
-                Button("Previous pane") { step(.left) }
+            if card == tiles.front {
+                Button("Next pane") { motion.step(.right, tiles: tiles) }
+                Button("Previous pane") { motion.step(.left, tiles: tiles) }
             }
         }
         .accessibilityIdentifier("pane-chip-\(number)")
     }
+
+    /// The Board's pill says which tab it's on, as the tab bar does.
+    static func tabName(_ tab: Tab) -> String {
+        switch tab {
+        case .today: "Today"
+        case .board: "Board"
+        case .inbox: "Inbox"
+        case .projects: "Projects"
+        case .mac: "Machines"
+        }
+    }
+
+    static func tabSymbol(_ tab: Tab) -> String {
+        switch tab {
+        case .today: "sun.horizon.fill"
+        case .board: "bubble.left.and.bubble.right.fill"
+        case .inbox: "tray.fill"
+        case .projects: "rectangle.split.3x1.fill"
+        case .mac: "desktopcomputer"
+        }
+    }
 }
 
 /// A swipe in from one edge of the screen: UIKit's screen-edge pan, so it starts only at the bezel and never
-/// takes a tap or a scroll from what's on a card. A scroll view's own pan waits for it to fail, so one
+/// takes a tap or a scroll from what's on a page. A scroll view's own pan waits for it to fail, so one
 /// started at the edge (a code block, a terminal) is the swipe's.
 struct EdgeSwipe: UIGestureRecognizerRepresentable {
     struct Event {
@@ -356,31 +431,5 @@ struct EdgeSwipe: UIGestureRecognizerRepresentable {
         changed(Event(state: recognizer.state,
                       translation: context.converter.localTranslation?.x ?? 0,
                       velocity: context.converter.localVelocity?.x ?? 0))
-    }
-}
-
-/// The way to the stack on the iPhone: how many panes there are, and a badge for those an agent opened
-/// that you haven't seen.
-struct PanesButton: View {
-    @Environment(TouchTiles.self) private var tiles
-
-    var body: some View {
-        Button { tiles.stackShown = true } label: {
-            Image(systemName: "square.on.square")
-                .overlay(alignment: .topTrailing) {
-                    if !tiles.waiting.isEmpty {
-                        Text("\(tiles.waiting.count)")
-                            .font(.caption2.weight(.bold)).monospacedDigit()
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16)
-                            .background(Capsule().fill(Tone.new))
-                            .offset(x: 9, y: -8)
-                            .transition(.scale.combined(with: .opacity))
-                    }
-                }
-                .animation(.spring(duration: 0.3, bounce: 0.4), value: tiles.waiting.count)
-        }
-        .accessibilityLabel(tiles.waiting.isEmpty ? "Panes" : "Panes, \(tiles.waiting.count) new")
-        .accessibilityIdentifier("panes-button")
     }
 }

@@ -1,12 +1,12 @@
 import CoreGraphics
 import Foundation
 
-// The iPhone's panes as cards (James, thread 7235 [7239]): the Board, which is the app's tabs, is card 0,
-// then each pane in reading order. A swipe in from the right edge pulls the next card in over the one in
-// front; a swipe in from the left edge slides the one in front away to show the one before it. Each
-// follows the finger and goes on past 30% of the way or on a flick, else springs back. The view is
-// PaneStackView.swift; these are its plain values and rules, so the tests run them on their own
-// (CardDeckTests).
+// The iPhone's panes as pages (James, thread 7235 [7239], [7392]): the Board, which is the app's tabs, is
+// page 0, then each pane in reading order. Between the pill strip on top and the tab bar, which stay put,
+// the content pages edge to edge under the finger: a swipe in from the right edge brings the next pane, one
+// in from the left edge the one before. It goes on past 30% of the way or on a flick, else springs back, and
+// the lit pill glides along with it. The views are in PaneStackView.swift; these are their plain values and
+// rules, so the tests run them on their own (CardDeckTests).
 
 enum CardDeck {
     enum Card: Hashable {
@@ -66,38 +66,39 @@ enum CardDeck {
         return (1 - 1 / (distance * 0.55 / limit + 1)) * limit
     }
 
-    /// A card coming in over another, or going off it: `top` is the later of the two in the order, and
-    /// `t` how far it covers `under` (0 not at all, off to the right; 1 all of it).
+    /// The content moving from one card to another, `p` of the way (0 `from` in place, 1 `to`). The two
+    /// sit side by side and move together: `to` comes in from the right when it's later in the order, from
+    /// the left when it's earlier, however far apart they are (a pill tapped).
     struct Move: Equatable {
-        var top: Card
-        var under: Card
-        var t: CGFloat
+        var from: Card
+        var to: Card
+        var p: CGFloat = 0
+        /// `to` is later in the order: everything moves left
+        let forward: Bool
 
-        /// From `from` in front to `to` in front: where it starts, and (`end`) the `t` it settles at.
         init?(from: Card, to: Card, in cards: [Card]) {
             guard let a = cards.firstIndex(of: from), let b = cards.firstIndex(of: to), a != b else { return nil }
-            if a < b { (top, under, t) = (to, from, 0) } else { (top, under, t) = (from, to, 1) }
+            self.from = from
+            self.to = to
+            forward = b > a
         }
 
-        /// the `t` with `card` in front
-        func end(_ card: Card) -> CGFloat { card == top ? 1 : 0 }
-
-        /// `t` with the card it goes to `progress` of the way in front
-        func at(_ progress: CGFloat, to card: Card) -> CGFloat {
-            let p = min(max(progress, 0), 1)
-            return card == top ? p : 1 - p
+        /// where `card` is now, as a share of the width (0 in place, 1 one width to the right); nil for a card
+        /// that isn't moving
+        func offset(_ card: Card) -> CGFloat? {
+            let way: CGFloat = forward ? 1 : -1
+            if card == from { return -way * p }
+            if card == to { return way * (1 - p) }
+            return nil
         }
+
+        /// `p` with `progress` of the swipe made (0 to 1)
+        static func at(_ progress: CGFloat) -> CGFloat { min(max(progress, 0), 1) }
     }
 
-    /// How a card looks: moved across (a share of the width), smaller and darker.
-    struct Look: Equatable {
-        var offset: CGFloat = 0
-        var scale: CGFloat = 1
-        var dim: CGFloat = 0
+    /// The lit pill between two pills' frames, `p` of the way from one to the other.
+    static func glide(_ a: CGRect, _ b: CGRect, _ p: CGFloat) -> CGRect {
+        func mix(_ x: CGFloat, _ y: CGFloat) -> CGFloat { x + (y - x) * p }
+        return CGRect(x: mix(a.minX, b.minX), y: mix(a.minY, b.minY), width: mix(a.width, b.width), height: mix(a.height, b.height))
     }
-
-    /// The card on top is `t` of the way across; the one under it slides a little the other way, shrinks to
-    /// 0.94 and dims as it's covered.
-    static func top(_ t: CGFloat) -> Look { Look(offset: 1 - t) }
-    static func under(_ t: CGFloat) -> Look { Look(offset: -0.08 * t, scale: 1 - 0.06 * t, dim: 0.3 * t) }
 }

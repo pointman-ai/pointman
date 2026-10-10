@@ -59,7 +59,6 @@ struct BoardView: View {
                 .accessibilityIdentifier("board-add")
                 .accessibilityLabel("New thread, channel, message or pane")
             }
-            if !model.columns && model.paneLayout != nil { ToolbarItem(placement: .topBarTrailing) { PanesButton() } }
             ToolbarItem(placement: .topBarTrailing) { SettingsButton() }
         }
         .sheet(isPresented: $newChannel) { NewChannelSheet() }

@@ -2,7 +2,7 @@ import XCTest
 
 /// The iPad's tiles and the iPhone's stack (MB-290, MB-342) in the real app, against a throwaway board
 /// whose layout the test sets: screenshots of each step, for review. The board needs threads thr_1 and
-/// thr_5 (any titles):
+/// thr_2 (any titles):
 ///   TEST_RUNNER_DAILIES_SERVER=http://127.0.0.1:8871 TEST_RUNNER_DAILIES_TOKEN=mb_… \
 ///   xcodebuild test … -only-testing:MessageBoardUITests/PanesUITests
 final class PanesUITests: XCTestCase {
@@ -65,21 +65,23 @@ final class PanesUITests: XCTestCase {
         start.press(forDuration: flick ? 0.05 : 0.1, thenDragTo: end, withVelocity: velocity, thenHoldForDuration: flick ? 0 : 0.15)
     }
 
-    /// The pane whose card is in front (its chip in the strip is lit), or nil for the Board.
+    /// The pane in front (its pill in the strip is lit), or nil for the Board (pill 0).
     private func front(_ app: XCUIApplication, of count: Int) -> Int? {
-        guard app.descendants(matching: .any)["pane-stack"].exists else { return nil }
-        return (1...count).first { app.buttons["pane-chip-\($0)"].isSelected }
+        let lit = (0...count).first { app.buttons["pane-chip-\($0)"].isSelected }
+        XCTAssertNotNil(lit, "a pill is lit")
+        XCTAssertEqual(app.descendants(matching: .any)["pane-stack"].exists, lit != 0, "a pane shows only with its pill lit")
+        return lit == 0 ? nil : lit
     }
 
     private static let thread1 = #"{"pane": {"kind": "thread", "thread": "thr_1"}}"#
-    private static let thread5 = #"{"pane": {"kind": "thread", "thread": "thr_5"}}"#
+    private static let thread2 = #"{"pane": {"kind": "thread", "thread": "thr_2"}}"#
     private static let terminal = #"{"pane": {"kind": "terminal", "opened_by": "cairn", "terminal": {"kind": "session", "handle": "cairn", "machine": "mac-m4"}}}"#
 
     @MainActor
     func testIPadTiles() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's") }
         XCUIDevice.shared.orientation = .landscapeLeft
-        try setLayout(#"{"split": "h", "ratio": 0.55, "children": [\#(Self.thread1), {"split": "v", "children": [\#(Self.thread5), \#(Self.terminal)]}]}"#)
+        try setLayout(#"{"split": "h", "ratio": 0.55, "children": [\#(Self.thread1), {"split": "v", "children": [\#(Self.thread2), \#(Self.terminal)]}]}"#)
         let app = try launch()
         let tiles = app.descendants(matching: .any)["tiles"].firstMatch
         XCTAssertTrue(tiles.waitForExistence(timeout: 15))
@@ -119,33 +121,32 @@ final class PanesUITests: XCTestCase {
     @MainActor
     func testIPhoneStack() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's") }
-        try setLayout(#"{"split": "h", "children": [\#(Self.thread1), \#(Self.thread5)]}"#)
+        try setLayout(#"{"split": "h", "children": [\#(Self.thread1), \#(Self.thread2)]}"#)
         let app = try launch()
-        let button = app.buttons["panes-button"]
-        XCTAssertTrue(button.waitForExistence(timeout: 15))
+        let pill = app.buttons["pane-chip-1"]
+        XCTAssertTrue(pill.waitForExistence(timeout: 15), "the strip's pills, the Board's first")
         shot(app, "iphone-1-today")
-        button.tap()
+        pill.tap()
         XCTAssertTrue(app.descendants(matching: .any)["pane-stack"].waitForExistence(timeout: 5))
         sleep(2)
         shot(app, "iphone-2-stack")
         edgeSwipe(app, fromRight: true, 0.6)
         sleep(1)
         shot(app, "iphone-3-swiped")
-        app.buttons["pane-stack-close"].tap()
+        app.buttons["pane-chip-0"].tap()
         sleep(1)
 
-        // cairn opens its session beside thr_5 while you're on Today: it waits behind a badge
-        try setLayout(#"{"split": "h", "children": [\#(Self.thread1), \#(Self.thread5), \#(Self.terminal)]}"#)
-        let badge = app.buttons["Panes, 1 new"]
-        XCTAssertTrue(badge.waitForExistence(timeout: 15), "the agent's pane waits behind a badge")
+        // cairn opens its session beside thr_2 while you're on Today: it waits behind a dot on its pill
+        try setLayout(#"{"split": "h", "children": [\#(Self.thread1), \#(Self.thread2), \#(Self.terminal)]}"#)
+        let waiting = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "opened by @cairn")).firstMatch
+        XCTAssertTrue(waiting.waitForExistence(timeout: 15), "the agent's pane waits behind a dot")
+        XCTAssertNil(front(app, of: 3), "and doesn't come up")
         sleep(1)
-        shot(app, "iphone-4-badge")
-        badge.tap()
+        shot(app, "iphone-4-waiting-dot")
+        waiting.tap()
         sleep(2)
-        shot(app, "iphone-5-waiting-dot")
-        app.buttons["pane-chip-3"].tap()
-        sleep(2)
-        shot(app, "iphone-6-agent-pane")
+        XCTAssertEqual(front(app, of: 3), 3)
+        shot(app, "iphone-5-agent-pane")
     }
 
     /// "+" › New pane (James, thread 7235 [7239]): the Board's "+" lists what a pane can be, and picking one
@@ -188,7 +189,7 @@ final class PanesUITests: XCTestCase {
         let board = app.tabBars.buttons["Board"]
         XCTAssertTrue(board.waitForExistence(timeout: 15))
         board.tap()
-        XCTAssertTrue(app.buttons["panes-button"].waitForExistence(timeout: 15), "core's layout is in")
+        XCTAssertTrue(app.buttons["pane-chip-3"].waitForExistence(timeout: 15), "core's layout is in the strip")
         sleep(2)
         shot(app, "cards-0-board")
 
@@ -198,7 +199,9 @@ final class PanesUITests: XCTestCase {
         edgeSwipe(app, fromRight: true, 0.6, slow: true)
         XCTAssertTrue(app.descendants(matching: .any)["pane-stack"].waitForExistence(timeout: 3))
         sleep(1)
-        XCTAssertEqual(front(app, of: 3), 1, "the focused pane over the tabs")
+        XCTAssertEqual(front(app, of: 3), 1, "the focused pane, beside the tab")
+        XCTAssertTrue(board.isHittable, "the tab bar stays")
+        XCTAssertTrue(app.buttons["pane-chip-0"].isHittable, "and the strip")
         shot(app, "cards-1-first-pane")
 
         edgeSwipe(app, fromRight: true, 0.6, slow: true)
@@ -228,13 +231,21 @@ final class PanesUITests: XCTestCase {
         edgeSwipe(app, fromRight: true, 0.12, flick: true)    // a flick goes on
         sleep(1)
         XCTAssertEqual(front(app, of: 3), 1, "a flick brings the pane in")
-        app.buttons["pane-chip-3"].tap()                       // a chip jumps straight there
+        app.buttons["pane-chip-3"].tap()                       // a pill pages straight there
         sleep(1)
-        XCTAssertEqual(front(app, of: 3), 3, "the chip's pane")
-        shot(app, "cards-5-chip")
-        app.buttons["pane-stack-close"].tap()
+        XCTAssertEqual(front(app, of: 3), 3, "the pill's pane")
+        shot(app, "cards-5-pill")
+        board.tap()                                            // the tab you're on: back to its Board
         sleep(1)
-        XCTAssertNil(front(app, of: 3), "the chevron goes back to the tabs")
+        XCTAssertNil(front(app, of: 3), "the tab goes back to the Board")
+        app.buttons["pane-chip-2"].tap()
+        sleep(1)
+        XCTAssertEqual(front(app, of: 3), 2)
+        app.tabBars.buttons["Inbox"].firstMatch.tap()          // another tab: its Board, at once
+        sleep(1)
+        XCTAssertNil(front(app, of: 3), "another tab goes to the Board on that tab")
+        XCTAssertTrue(app.buttons["pane-chip-0"].label.contains("Inbox"), "the Board's pill says which tab")
+        shot(app, "cards-6-inbox-tab")
     }
 
     /// What the cards leave alone: a swipe across the middle of a pane is the pane's (no paging), and while
@@ -244,7 +255,7 @@ final class PanesUITests: XCTestCase {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's") }
         try setLayout(#"{"split": "h", "children": [\#(Self.thread1), {"pane": {"kind": "thread", "thread": "thr_2"}}]}"#)
         let app = try launch()
-        XCTAssertTrue(app.buttons["panes-button"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["pane-chip-2"].waitForExistence(timeout: 15))
         sleep(1)
 
         app.tabBars.buttons["Board"].firstMatch.tap()          // the tabs' own back swipe works under the cards

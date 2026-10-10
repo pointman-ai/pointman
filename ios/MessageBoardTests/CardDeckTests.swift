@@ -1,8 +1,9 @@
 import XCTest
 @testable import MessageBoard
 
-/// The iPhone's panes as cards (James, thread 7235 [7239]): the order, where each edge goes, when a let-go
-/// swipe goes on or springs back, the stretch past the last pane, and how the moving cards look.
+/// The iPhone's panes as pages (James, thread 7235 [7239], [7392]): the order, where each edge goes, when a
+/// let-go swipe goes on or springs back, the stretch past the last pane, how the content pages, and the lit
+/// pill gliding with it.
 final class CardDeckTests: XCTestCase {
     private let a = UUID(), b = UUID(), c = UUID()
     private var cards: [CardDeck.Card] { CardDeck.cards([a, b, c]) }
@@ -60,34 +61,48 @@ final class CardDeckTests: XCTestCase {
         XCTAssertLessThan(mid - near, 80, "each point further moves it less")
     }
 
-    func testAMoveForwardPullsTheLaterCardOverAndBackSlidesItOff() throws {
-        let forward = try XCTUnwrap(CardDeck.Move(from: .board, to: .pane(b), in: cards))
-        XCTAssertEqual(forward.top, .pane(b))
-        XCTAssertEqual(forward.under, .board)
-        XCTAssertEqual(forward.t, 0, "starts off to the right")
-        XCTAssertEqual(forward.end(.pane(b)), 1)
-        XCTAssertEqual(forward.at(0.25, to: .pane(b)), 0.25)
-
-        let back = try XCTUnwrap(CardDeck.Move(from: .pane(b), to: .pane(a), in: cards))
-        XCTAssertEqual(back.top, .pane(b))
-        XCTAssertEqual(back.under, .pane(a))
-        XCTAssertEqual(back.t, 1, "starts covering the one before it")
-        XCTAssertEqual(back.end(.pane(a)), 0)
-        XCTAssertEqual(back.at(0.25, to: .pane(a)), 0.75)
-        XCTAssertEqual(back.at(1.6, to: .pane(a)), 0, "never past the end")
-
-        XCTAssertNil(CardDeck.Move(from: .pane(a), to: .pane(a), in: cards))
-        XCTAssertNil(CardDeck.Move(from: .pane(UUID()), to: .pane(a), in: cards), "a closed pane's card just goes")
+    func testForwardTheContentPagesLeftSideBySide() throws {
+        var move = try XCTUnwrap(CardDeck.Move(from: .board, to: .pane(a), in: cards))
+        XCTAssertTrue(move.forward)
+        XCTAssertEqual(move.offset(.board), 0)
+        XCTAssertEqual(move.offset(.pane(a)), 1, "the next one waits off to the right")
+        move.p = 0.25
+        XCTAssertEqual(move.offset(.board), -0.25)
+        XCTAssertEqual(move.offset(.pane(a)), 0.75, "edge to edge with the one leaving")
+        move.p = 1
+        XCTAssertEqual(move.offset(.board), -1)
+        XCTAssertEqual(move.offset(.pane(a)), 0)
+        XCTAssertNil(move.offset(.pane(b)), "a card that isn't moving isn't on screen")
     }
 
-    func testTheCardUnderSlidesALittleShrinksToAbout094AndDims() {
-        XCTAssertEqual(CardDeck.under(0), CardDeck.Look())
-        let covered = CardDeck.under(1)
-        XCTAssertLessThan(covered.offset, 0)
-        XCTAssertGreaterThan(covered.offset, -0.2, "a little")
-        XCTAssertEqual(covered.scale, 0.94, accuracy: 0.001)
-        XCTAssertGreaterThan(covered.dim, 0)
-        XCTAssertEqual(CardDeck.top(1), CardDeck.Look(), "the card on top, all the way in")
-        XCTAssertEqual(CardDeck.top(0).offset, 1, "off to the right")
+    func testBackTheContentPagesRight() throws {
+        var move = try XCTUnwrap(CardDeck.Move(from: .pane(b), to: .pane(a), in: cards))
+        XCTAssertFalse(move.forward)
+        XCTAssertEqual(move.offset(.pane(a)), -1, "the one before waits off to the left")
+        move.p = 0.4
+        XCTAssertEqual(try XCTUnwrap(move.offset(.pane(b))), 0.4, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(move.offset(.pane(a))), -0.6, accuracy: 0.0001)
+    }
+
+    func testAPillTappedFarAwayStillPagesStraightThere() throws {
+        let move = try XCTUnwrap(CardDeck.Move(from: .pane(a), to: .pane(c), in: cards))
+        XCTAssertEqual(move.offset(.pane(c)), 1, "from the right, next to the one leaving")
+        XCTAssertNil(move.offset(.pane(b)), "nothing in between shows")
+        XCTAssertNil(CardDeck.Move(from: .pane(a), to: .pane(a), in: cards))
+        XCTAssertNil(CardDeck.Move(from: .pane(UUID()), to: .pane(a), in: cards), "a closed pane's page just goes")
+    }
+
+    func testTheSwipeMadeIsHowFarTheContentHasPaged() {
+        XCTAssertEqual(CardDeck.Move.at(0.3), 0.3)
+        XCTAssertEqual(CardDeck.Move.at(-0.2), 0)
+        XCTAssertEqual(CardDeck.Move.at(1.4), 1)
+    }
+
+    func testTheLitPillGlidesBetweenTwoPills() {
+        let one = CGRect(x: 10, y: 4, width: 80, height: 32), two = CGRect(x: 100, y: 4, width: 120, height: 32)
+        XCTAssertEqual(CardDeck.glide(one, two, 0), one)
+        XCTAssertEqual(CardDeck.glide(one, two, 1), two)
+        XCTAssertEqual(CardDeck.glide(one, two, 0.5), CGRect(x: 55, y: 4, width: 100, height: 32), "halfway, and halfway between their widths")
+        XCTAssertEqual(CardDeck.glide(two, one, 0.25).minX, 77.5, "back the other way too")
     }
 }

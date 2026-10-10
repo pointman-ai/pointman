@@ -78,6 +78,8 @@ struct MainTabs: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var showSettings = false
+    /// the panes' pages moving (PaneStackView.swift)
+    @State private var cards = PaneCards()
 
     /// The iPad's three columns (SplitView.swift), unless the window is narrow.
     private var wantsColumns: Bool { UIDevice.current.userInterfaceIdiom == .pad && sizeClass == .regular }
@@ -87,7 +89,7 @@ struct MainTabs: View {
             if model.columns {
                 SplitView().safeAreaInset(edge: .top, spacing: 0) { TerminalBannerInset() }
             } else {
-                PaneStackView { tabs.terminalAccessory(model) }     // the Board, then the panes as cards
+                tabs.terminalAccessory(model)
             }
         }
         .onChange(of: wantsColumns, initial: true) { _, on in model.useColumns(on) }
@@ -109,7 +111,7 @@ struct MainTabs: View {
         }
         .overlay(alignment: .bottom) {
             ArrangedToast(sync: tiles.sync(model))
-                .padding(.bottom, model.columns || tiles.stackShown ? 0 : 56)     // over the tab bar
+                .padding(.bottom, model.columns ? 0 : 56)            // over the tab bar
                 .animation(.smooth, value: tiles.sync(model).arranged?.by)
         }
         .task {
@@ -146,6 +148,10 @@ struct MainTabs: View {
         .onChange(of: model.detailRoot?.threadID, initial: true) { _, thread in
             model.paneHubFor?.hub.context(PaneContext(thread: thread.map { "thr_\($0)" }))
         }
+        // the panes beside the Board: the content moves to the card in front, and a swipe that made it taps
+        .environment(cards)
+        .onChange(of: tiles.front) { old, new in cards.follow(from: old, to: new, in: tiles.cards) }
+        .sensoryFeedback(.impact(weight: .light), trigger: cards.moved)
         .sheet(isPresented: $showSettings) { SettingsView() }
         .environment(\.showSettings, { showSettings = true })
         // a terminal (MB-265): its sheet; while the sheet is away, its live banner (over the tab bar, or the columns)
@@ -155,8 +161,7 @@ struct MainTabs: View {
     }
 
     private var tabs: some View {
-        @Bindable var model = model
-        return TabView(selection: $model.tab) {
+        return TabView(selection: tabPick) {
             stack(.today) { TodayView(open: { model.open($0, in: .today) }, go: { model.go(to: $0) }) }
                 .tabItem { Label("Today", systemImage: "sun.horizon.fill") }
                 .tag(Tab.today)
@@ -176,14 +181,30 @@ struct MainTabs: View {
                 .badge(model.machinesBadge)
                 .tag(Tab.mac)
         }
+        .overlay(alignment: .top) { if tiles.hasPanes { PaneStrip() } }     // the panes' pills, over every page
     }
 
+    /// A tab tapped while a pane is in front goes back to the Board, on that tab (straight there for another
+    /// tab, sliding back for this one).
+    private var tabPick: Binding<Tab> {
+        Binding(get: { model.tab }, set: { tab in
+            if tiles.stackShown {
+                if tab != model.tab { cards.jump() }
+                tiles.stackShown = false
+            }
+            model.tab = tab
+        })
+    }
+
+    /// A tab's screens, with the panes beside them while it's the tab in front.
     private func stack<Content: View>(_ tab: Tab, @ViewBuilder _ content: () -> Content) -> some View {
-        NavigationStack(path: model.binding(for: tab)) {
-            content()
-                .navigationDestination(for: Route.self) { route in
-                    RouteView(route: route)
-                }
+        PaneDeck(tab: tab) {
+            NavigationStack(path: model.binding(for: tab)) {
+                content()
+                    .navigationDestination(for: Route.self) { route in
+                        RouteView(route: route)
+                    }
+            }
         }
     }
 

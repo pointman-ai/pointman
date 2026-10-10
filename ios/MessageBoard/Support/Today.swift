@@ -209,7 +209,6 @@ struct TodayView: View {
         .navigationTitle("Today")
         #if os(iOS)
         .toolbar {
-            if !model.columns && model.paneLayout != nil { ToolbarItem(placement: .topBarTrailing) { PanesButton() } }
             ToolbarItem(placement: .topBarTrailing) { SettingsButton() }
         }
         #endif
