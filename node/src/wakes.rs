@@ -372,7 +372,10 @@ pub struct Wake {
     pub session_id: String,
     pub resume: bool,
     pub prompt: String,
-    /// Folders the session may read: behaviours' files (`--add-dir`).
+    /// The profile it was spawned from (AP1, MB-399): its persona goes ahead of the behaviours, and its rules
+    /// into its runs' tools (profiles.rs).
+    pub profile: Option<String>,
+    /// Folders the session may read: its profile's skills, behaviours' files (`--add-dir`).
     pub add_dirs: Vec<PathBuf>,
     /// MCP servers granted to the agent (mcp_access.py): the claude.ai connectors it may load.
     pub mcp_servers: Vec<String>,
@@ -456,6 +459,11 @@ pub fn parse_wake(p: &Value) -> Result<Wake, String> {
         other => return Err(format!("session how {other:?}: new or resume")),
     };
     let prompt = str_field(p, "prompt").filter(|t| !t.trim().is_empty()).ok_or("no prompt")?.to_string();
+    let profile = match p.get("profile") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(id)) => Some(id.clone()).filter(|id| !id.is_empty()),
+        Some(_) => return Err("profile: an extension id, or null".into()),
+    };
     let mcp_servers: Vec<String> = match p.get("mcp_servers") {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
@@ -484,6 +492,7 @@ pub fn parse_wake(p: &Value) -> Result<Wake, String> {
         session_id,
         resume,
         prompt,
+        profile,
         add_dirs: Vec::new(),
         mcp_servers,
         mcp_records,
@@ -890,6 +899,9 @@ struct Launched {
     /// kept at all.
     #[serde(default = "yes")]
     running: bool,
+    /// The profile it was spawned from, as its wake said: a restart's command line keeps its rules and skills.
+    #[serde(default)]
+    profile: Option<String>,
 }
 
 fn yes() -> bool {
@@ -938,6 +950,7 @@ impl Launched {
             session_id: session_id.to_string(),
             resume: true,
             prompt: "(restarted)".into(),
+            profile: self.profile.clone(),
             add_dirs: Vec::new(),
             mcp_servers: self.connectors.clone(),
             mcp_records: self.records.clone(),
@@ -1014,6 +1027,7 @@ impl MoveSpec {
             resume: !self.fresh,
             // argv's first argument, which resume_argv drops: a moved session starts with no prompt
             prompt: "(moved)".into(),
+            profile: None,
             add_dirs: Vec::new(),
             mcp_servers: self.mcp_servers.clone(),
             mcp_records: self.mcp_records.clone(),
@@ -1204,6 +1218,8 @@ pub struct Waker {
     mcp_gates: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// This node's build ([`build_of`] its program as it started), kept with each session it starts.
     build: String,
+    /// By handle: the profile its last wake asked for, if this node lacks it (node health says so).
+    pub missing_profiles: Arc<Mutex<BTreeMap<String, String>>>,
 }
 
 /// How [`Waker::restart`] went.
@@ -1281,6 +1297,7 @@ impl Waker {
             following: std::sync::atomic::AtomicBool::new(false),
             status: std::sync::OnceLock::new(),
             mcp_gates: Mutex::default(),
+            missing_profiles: Arc::default(),
         };
         // the per-thread MCP configs from before one session per agent (`mcp/<handle>-<thread>.json`, each
         // with an agent's token): nothing starts from them any more
@@ -1553,6 +1570,7 @@ impl Waker {
             mcp: Some(mcp_word(wake.mcp)),
             records: wake.mcp_records.clone(),
             running: true,
+            profile: wake.profile.clone(),
         };
         // the account it runs on (rota), as a run's: the hooks' env goes in the owner-only launch file
         let mut env = base;
@@ -1638,17 +1656,37 @@ impl Waker {
         // any client it has installed (clients.rs): the one the node was given, the person's own, or the node's copy
         let cli = crate::clients::check(&self.opts.clients, &wake.client, &self.opts.relay.machine)?;
         allow.apply_to(&mut wake)?;
+        // its profile's persona first (AP1, MB-399): the agent's own, so only its runs get it, and its rules; the run
+        // goes ahead without one this node lacks
+        let persona = crate::profiles::add(
+            &wake.prompt,
+            wake.profile.as_deref(),
+            &self.opts.extensions_dir,
+            &self.opts.extension_state,
+        );
+        {
+            let mut missing = self.missing_profiles.lock().unwrap();
+            match &persona.missing {
+                Some((id, why)) => {
+                    warn!("agent.wake: @{} goes ahead without its profile: {why}", wake.handle);
+                    missing.insert(wake.handle.clone(), id.clone());
+                }
+                None => {
+                    missing.remove(&wake.handle);
+                }
+            }
+        }
         // the extensions installed here are every agent's (James, thread 6914 [9835]): each behaviour's guidance
         // (MB-93) and each one's permission rules, whatever the agent's own settings
         let exts = crate::behaviors::installed(&self.opts.extensions_dir, &self.opts.extension_state);
-        for r in crate::behaviors::rules(&exts) {
+        for r in persona.rules.iter().cloned().chain(crate::behaviors::rules(&exts)) {
             if !wake.allowed_tools.contains(&r) {
                 wake.allowed_tools.push(r);
             }
         }
-        let added = crate::behaviors::add(&wake.prompt, &wake.client, &exts);
+        let added = crate::behaviors::add(&persona.prompt, &wake.client, &exts);
         wake.prompt = added.prompt;
-        wake.add_dirs = added.folders;
+        wake.add_dirs = persona.folders.into_iter().chain(added.folders).collect();
         let given = expand(&wake.folder);
         let (token, local) = self.opts.board.find(&wake.handle, &[given.as_path(), folder.as_path()]);
         let token = token.or_else(|| (token_later && !write).then(String::new)).ok_or_else(|| {
@@ -1989,6 +2027,7 @@ impl Waker {
             mcp: Some(mcp_word(c.wake.mcp)),
             records: c.wake.mcp_records.clone(),
             running: true,
+            profile: None,
         };
         // the account it runs on (rota), as a wake's
         let mut env = base;
@@ -2898,6 +2937,7 @@ mod tests {
             mcp: Some("board".into()),
             records: vec![],
             running: true,
+            profile: None,
         };
         assert_eq!(
             l.info(),
@@ -2970,6 +3010,7 @@ mod tests {
             mcp: None,
             records: vec![],
             running: true,
+            profile: None,
         };
         assert_eq!(l.mcp(), Mcp::Board);
         let all =
@@ -2983,6 +3024,50 @@ mod tests {
         assert_eq!(kept.residents[0], l);
         let again = l.as_wake("3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c");
         assert_eq!((again.mcp, again.mcp_servers.clone(), again.resident), (Mcp::Board, l.connectors.clone(), true));
+    }
+
+    /// A resident session spawned from a profile (AP1, MB-399), kept and started again (a restart, or resumed at the
+    /// node's start, MB-461): its command line keeps the profile's rules and skills, and what's kept names its profile;
+    /// its conversation has the persona from its first prompt.
+    #[test]
+    fn a_kept_session_keeps_its_profile() {
+        let mut w = parse_wake(&with("profile", json!("loupe"))).unwrap();
+        // as configure leaves it: the profile's rule in its tools, its skills readable
+        w.allowed_tools.push("Bash(xcodebuild:*)".into());
+        w.add_dirs = vec![PathBuf::from("/x/ext/loupe/0.3.0/skills")];
+        let kept =
+            resume_argv(&argv(Path::new("/b/claude"), &w, Path::new("/s/agents-mcp/scene.json"), None, true, false));
+        let again = with_mcp_flags(&kept, &json!({"hooks": {"Stop": "pointman hook Stop"}}), true);
+        assert!(
+            again.iter().any(|a| a.starts_with("--allowedTools=") && a.contains("Bash(xcodebuild:*)")),
+            "{again:?}"
+        );
+        assert!(again.contains(&"--add-dir=/x/ext/loupe/0.3.0/skills".to_string()), "{again:?}");
+        let l = Launched {
+            handle: "scene".into(),
+            argv: kept,
+            folder: "/w/scene".into(),
+            label: "@scene".into(),
+            env: BTreeMap::new(),
+            client: "claude".into(),
+            model: None,
+            connectors: vec![],
+            account: None,
+            moved_at: 0.0,
+            build: String::new(),
+            mcp: Some("board".into()),
+            records: vec![],
+            running: true,
+            profile: w.profile.clone(),
+        };
+        let kept: Kept =
+            serde_json::from_value(json!({"runs": [], "residents": [serde_json::to_value(&l).unwrap()]})).unwrap();
+        assert_eq!(kept.residents[0].as_wake(&w.session_id).profile.as_deref(), Some("loupe"));
+        // one kept before profiles were: none
+        let mut earlier = serde_json::to_value(&l).unwrap();
+        earlier.as_object_mut().unwrap().remove("profile");
+        let kept: Kept = serde_json::from_value(json!({"runs": [], "residents": [earlier]})).unwrap();
+        assert_eq!(kept.residents[0].profile, None);
     }
 
     #[test]
@@ -3111,6 +3196,15 @@ mod tests {
     fn the_nodes_extensions_not_the_agents_behaviours() {
         // core's list of an agent's behaviours goes unread: the node's own are every run's (thread 6914 [9835])
         assert!(parse_wake(&with("behaviors", json!(["karpathy", 3]))).is_ok());
+    }
+
+    #[test]
+    fn a_wake_carries_its_profile() {
+        assert_eq!(parse_wake(&wake_params()).unwrap().profile, None);
+        assert_eq!(parse_wake(&with("profile", json!(null))).unwrap().profile, None);
+        assert_eq!(parse_wake(&with("profile", json!(""))).unwrap().profile, None);
+        assert_eq!(parse_wake(&with("profile", json!("loupe"))).unwrap().profile.as_deref(), Some("loupe"));
+        assert!(parse_wake(&with("profile", json!(["loupe"]))).unwrap_err().contains("profile"));
     }
 
     #[test]

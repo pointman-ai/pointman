@@ -343,6 +343,36 @@ and the extension's process.
   (`ext.allowed(path)`), so nobody can have a node touch files anywhere through an extension. Blender
   also refuses a .blend whose own output path leads outside them, before it renders a frame.
 
+### Agent profiles on the node
+
+A profile (AP1, MB-399; thread 7431) is an extension with an `[agent]` table and no process, so the
+node starts nothing for it. `pointman add loupe` (or the apps' install) unpacks it, `pointman extensions`
+lists it as `agent`, and the node's offer says it's `installed`, as a behaviour's does, so `pointman list`
+shows it on its node. What the node does with it is in [`node/src/profiles.rs`](../../node/src/profiles.rs):
+
+- **One agent's, not the node's** (patchbay, 7431 [13068]): unlike a behaviour, a profile reaches only the
+  agents spawned from it. `behaviors.rs` leaves `[agent]` packages out of what every run gets, so another
+  agent's runs have none of its persona, skills or `[permissions] rules`.
+- **Read as a behaviour is:** the newest installed version, whose `extension.id` matches, with an
+  `[agent]` table, and not turned off (`pointman remove`). No allowlist names it (649 [12181]). The
+  persona is `agent.persona` (`AGENT.md` unless it says) without its frontmatter. The skills folder is
+  `agent.skills`, or the package's `skills/` if it has one. Both must be inside the package.
+- **Wakes:** `agent.wake` carries `profile`, an id or null. The run's first message is core's prompt,
+  then the persona, then the behaviours. The skills folder is added with `--add-dir`, and one line names
+  it: "(Your skills are in <folder>: read one when a task needs it.)". The profile's `[permissions]
+  rules` go into the run's `--allowedTools`, each checked as a granted rule is. A session opened with
+  `pointman spawn <name>` gets the same, in `--append-system-prompt`, from the `profile` of
+  `GET …/agents/{handle}`.
+- **Missing:** if the profile isn't installed, is turned off or isn't a profile, the run goes ahead
+  without it. Node health lists each installed profile as `extension/<id>`, kind `profile`: ok, stopped
+  when it's turned off, or failing when its persona can't be read. A profile a wake asked for that isn't
+  here is failing too, with `update` to install it ("the profile of @ux2, but not installed on studio").
+- **Spawns:** a `spawn` with a `profile` fails before the folder or the token is made unless the
+  profile is installed. Its result is `{"profile_missing": "<id>"}`, with the reason in the message.
+  `profile_version` goes in the log beside the version installed.
+- **Old nodes:** a node that takes `spawn` lists the kind `agent.profile` (it's in `--kinds all` too),
+  and core spawns from a profile only on a machine whose node lists it.
+
 ### Writing one in Python
 
 [`pointman_extension`](../../src/messageboard/extensions/sdk/pointman_extension.py) is the extension side, standard

@@ -50,6 +50,8 @@ pub struct Options {
     pub sessions: Arc<crate::sessions::Sessions>,
     pub extensions: Option<Arc<Extensions>>,
     pub runs: Arc<crate::runs::Runs>,
+    /// By handle: the profile a wake asked for, if this node lacks it (the waker's).
+    pub missing_profiles: Arc<Mutex<BTreeMap<String, String>>>,
     pub extensions_dir: PathBuf,
     /// The extensions' state folder, whose `enabled.json` says which are turned off.
     pub extension_state: PathBuf,
@@ -262,10 +264,12 @@ impl Health {
         let (mut env, folders) = (self.env(), self.agent_folders());
         let (dir, state) = (self.o.extensions_dir.clone(), self.o.extension_state.clone());
         let (logs, other) = (self.o.claude_logs.clone(), self.o.other_accounts.clone());
+        let (profiles, machine) = (self.o.missing_profiles.lock().unwrap().clone(), self.o.machine.clone());
         let workspace = self.o.workspace_mcp.clone();
         let (clients, behaviors, servers, seen) = tokio::task::spawn_blocking(move || {
             env.folders = folders();
-            let behaviors = behavior_parts(&dir, &state);
+            let mut behaviors = behavior_parts(&dir, &state);
+            behaviors.extend(profile_parts(&dir, &state, &machine, &profiles));
             let (clients, login) = clients::parts_and_login(&env);
             let seen = AccountsSeen { heard: channels_heard(&logs, login.as_ref(), other), login };
             let mut servers = mcp::parts(&env);
@@ -696,6 +700,71 @@ pub fn behavior_parts(extensions_dir: &Path, state: &Path) -> Vec<Part> {
     out
 }
 
+/// Agent profiles (AP1, MB-399), kind `profile`, ids `extension/<id>`: each one installed here (ok; stopped when
+/// turned off; failing when it can't be read), and each one a wake asked for that this node hasn't got. A profile
+/// is its own agents', not every run's, so one can be missing as a behaviour can't.
+pub fn profile_parts(
+    extensions_dir: &Path,
+    state: &Path,
+    machine: &str,
+    missing: &BTreeMap<String, String>,
+) -> Vec<Part> {
+    let mut ids: Vec<String> = std::fs::read_dir(extensions_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| crate::behaviors::valid_id(n))
+        .collect();
+    ids.sort();
+    let on = crate::extensions::turned_on(extensions_dir, state, &[]);
+    let (mut out, mut have) = (vec![], BTreeSet::new());
+    for id in ids {
+        let Some(root) = crate::behaviors::find(extensions_dir, &id) else { continue };
+        let Ok(m) = crate::extensions::manifest::Manifest::load(&root) else { continue };
+        if m.agent.is_none() || m.id() != id {
+            continue;
+        }
+        have.insert(id.clone());
+        let (st, why) = if !on.contains(&id) {
+            (
+                "stopped",
+                Some(format!("turned off here, so agents aren't spawned from it (`pointman add {id}` turns it on)")),
+            )
+        } else {
+            match crate::profiles::load(extensions_dir, state, &id) {
+                Ok(_) => ("ok", None),
+                Err(why) => ("failing", Some(why)),
+            }
+        };
+        let name = if m.extension.name.is_empty() { id.clone() } else { m.extension.name.clone() };
+        out.push(
+            Part::new(format!("extension/{id}"), "profile")
+                .name(name)
+                .version(Some(m.version().to_string()))
+                .state(st)
+                .why(why),
+        );
+    }
+    let mut asked: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (handle, id) in missing.iter().filter(|(_, id)| crate::behaviors::valid_id(id)) {
+        asked.entry(id.clone()).or_default().push(format!("@{handle}"));
+    }
+    for (id, who) in asked {
+        if !have.contains(&id) {
+            out.push(
+                Part::new(format!("extension/{id}"), "profile")
+                    .name(id)
+                    .state("failing")
+                    .needs(&["update"])
+                    .why(Some(format!("the profile of {}, but not installed on {}", who.join(", "), machine))),
+            );
+        }
+    }
+    out
+}
+
 /// Core's build of pointman-node for this platform, checked against its hash, over `exe` (a rename, so
 /// the running one keeps its file). Returns the commit it was built from.
 fn install(server: &str, token: &str, exe: &Path) -> Result<String, String> {
@@ -772,6 +841,7 @@ mod tests {
                 sessions,
                 extensions: None,
                 runs: crate::runs::Runs::new(stream, d.join("runs")),
+                missing_profiles: Arc::default(),
                 extensions_dir: d.join("extensions"),
                 extension_state: d.join("extension-state"),
                 state_dir: d.join("state"),
@@ -875,6 +945,37 @@ mod tests {
         assert_eq!((got[0]["name"].clone(), got[0]["version"].clone()), (json!("Karpathy"), json!("0.2.0")));
         assert_eq!(got[1]["state"], "stopped");
         assert!(got[1]["why"].as_str().unwrap().contains("turned off here, so runs leave it out"));
+    }
+
+    #[tokio::test]
+    async fn profiles_installed_and_asked_for() {
+        let d = scratch("profiles");
+        let h = health(&d);
+        let ext = d.join("extensions");
+        crate::profiles::fixture(&ext.join("loupe/0.3.0"), "loupe", "", true);
+        crate::profiles::fixture(&ext.join("cairn"), "cairn", "", false);
+        crate::profiles::fixture(&ext.join("broken"), "broken", "persona = \"GONE.md\"", false);
+        std::fs::create_dir_all(&h.o.extension_state).unwrap();
+        std::fs::write(h.o.extension_state.join("enabled.json"), r#"{"off": ["cairn"]}"#).unwrap();
+        for (handle, id) in [("ux2", "shipwright"), ("ux3", "shipwright"), ("ux4", "loupe"), ("odd", "../x")] {
+            h.o.missing_profiles.lock().unwrap().insert(handle.into(), id.into());
+        }
+        let missing = h.o.missing_profiles.lock().unwrap().clone();
+        let got: Vec<Value> =
+            profile_parts(&ext, &h.o.extension_state, "studio", &missing).iter().map(Part::value).collect();
+        let ids: Vec<&str> = got.iter().map(|p| p["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["extension/broken", "extension/cairn", "extension/loupe", "extension/shipwright"]);
+        assert_eq!((got[0]["kind"].clone(), got[0]["state"].clone()), (json!("profile"), json!("failing")));
+        assert_eq!(got[0]["why"], "broken: can't read its persona GONE.md");
+        assert_eq!(got[1]["state"], "stopped");
+        assert!(got[1]["why"].as_str().unwrap().contains("turned off here, so agents aren't spawned from it"));
+        assert_eq!((got[2]["state"].clone(), got[2]["version"].clone()), (json!("ok"), json!("0.3.0")));
+        assert_eq!((got[3]["state"].clone(), got[3]["needs"].clone()), (json!("failing"), json!(["update"])));
+        assert_eq!(got[3]["why"], "the profile of @ux2, @ux3, but not installed on studio");
+        // in a check, beside the behaviours, and never a behaviour part of its own
+        let parts = h.check().await;
+        assert!(parts.iter().any(|p| p["id"] == "extension/shipwright" && p["kind"] == "profile"), "{parts:?}");
+        assert!(!parts.iter().any(|p| p["kind"] == "behavior"), "{parts:?}");
     }
 
     #[tokio::test]

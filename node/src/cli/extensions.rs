@@ -1180,6 +1180,8 @@ pub(crate) fn installed_ids() -> Vec<String> {
 pub(crate) fn when_it_runs(got: &Manifest, upgrade: bool) -> &'static str {
     if got.behavior.is_some() {
         "every agent on this node gets it from its next wake"
+    } else if got.agent.is_some() {
+        "agents spawned from it here get its persona: /spawn <name> <profile> in a thread"
     } else if upgrade {
         "the node starts it within 10 s, and stops the old version once it's running"
     } else {
@@ -1968,6 +1970,8 @@ fn installed_list(here: &Here) -> Vec<Row> {
         };
         let kind = if m.behavior.is_some() {
             "behavior"
+        } else if m.agent.is_some() {
+            "agent"
         } else if m.mcp.is_some() {
             "mcp"
         } else if m.run.is_some() {
@@ -2598,6 +2602,7 @@ mod tests {
         manifest(&h.extensions_dir.join("blender/0.1.0"), "blender", "0.1.0", RUNS);
         manifest(&h.extensions_dir.join("karpathy/0.2.0"), "karpathy", "0.2.0", "[behavior]\nskill = \"SKILL.md\"\n");
         manifest(&h.extensions_dir.join("resolve"), "resolve", "0.1.0", RUNS);
+        crate::profiles::fixture(&h.extensions_dir.join("loupe/0.3.0"), "loupe", "", false);
         std::fs::create_dir_all(h.extensions_dir.join("broken/0.1.0")).unwrap();
         std::fs::write(h.extensions_dir.join("broken/0.1.0/extension.toml"), "not toml [").unwrap();
         turn(&h.state_dir, "karpathy", false).unwrap(); // `pointman remove karpathy`
@@ -2612,6 +2617,7 @@ mod tests {
                 "blender 0.1.0 process true false",
                 "broken ? broken false false",
                 "karpathy 0.2.0 behavior false false",
+                "loupe 0.3.0 agent true false",
                 "resolve 0.1.0 process true true"
             ]
         );
@@ -2619,7 +2625,10 @@ mod tests {
         let entry = |v: &str| ("Blender".to_string(), v.to_string());
         let latest = BTreeMap::from([("blender".to_string(), entry("0.2.0")), ("karpathy".into(), entry("0.2.0"))]);
         let col: Vec<String> = rows.iter().map(|r| latest_column(r, Some(&latest))).collect();
-        assert_eq!(col, ["0.1.0 → 0.2.0", "not in core's catalogue", "up to date", "development copy"]);
+        assert_eq!(
+            col,
+            ["0.1.0 → 0.2.0", "not in core's catalogue", "up to date", "not in core's catalogue", "development copy"]
+        );
         let kept = Row { want: Some("==0.1.0".into()), ..rows.into_iter().next().unwrap() };
         assert_eq!(latest_column(&kept, None), "(kept to ==0.1.0)");
         std::fs::remove_dir_all(dir).ok();
@@ -2642,6 +2651,16 @@ mod tests {
         assert!(dest.join("SKILL.md").exists() && !dest.join(".git").exists() && !dest.join("__pycache__").exists());
         let again = add_local(&h, &dest).unwrap_err().to_string();
         assert!(again.ends_with("is already where mine 0.3.0 is installed"), "{again}");
+
+        // a profile (AP1, MB-399): nothing to start, and its agents' wakes read it from where it went
+        crate::profiles::fixture(&dir.join("src/loupe"), "loupe", "", true);
+        let (got, dest) = add_local(&h, &dir.join("src/loupe")).unwrap();
+        assert_eq!(
+            when_it_runs(&got, false),
+            "agents spawned from it here get its persona: /spawn <name> <profile> in a thread"
+        );
+        let p = crate::profiles::load(&h.extensions_dir, &h.state_dir.join("extensions"), "loupe").unwrap();
+        assert_eq!((p.version.as_str(), p.skills), ("0.3.0", Some(dest.join("skills"))));
 
         let bin = dir.join("src/tick");
         manifest(&bin, "tick", "0.1.0", "[run]\ncommand = [\"bin/tick\"]\nruntime = \"binary\"\n");

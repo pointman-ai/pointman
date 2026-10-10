@@ -5,7 +5,8 @@
 //!   [12181]: no list of folders), and its own board token in `<agents_dir>/<handle>.token`, where wakes find it.
 //!   Then core's `ready` says hello to it in the thread, and closes the job itself: the node doesn't
 //!   report it again. Core keeps the agent's type, model and folder for its wakes, so there's no
-//!   wake.toml here.
+//!   wake.toml here. One from a profile (AP1, MB-399) needs it installed here, as its wakes read it
+//!   (profiles.rs); otherwise it fails before the folder is made (`profile_missing`).
 //! - **rename_agent** (its set_name): the token file follows it to the new name; its MCP configs go,
 //!   made again under the new name at its next wake.
 //! - **despawn** (a /despawn post): the agent's resident session closes (or its `claude -p` run stops),
@@ -56,6 +57,10 @@ pub struct Options {
     pub agents_dir: PathBuf,
     /// Where wakes write each agent's MCP config, `<handle>.json`.
     pub mcp_dir: PathBuf,
+    /// Where extensions are installed: an agent's profile among them.
+    pub extensions_dir: PathBuf,
+    /// The extensions' state folder, whose `enabled.json` says which are turned off.
+    pub extension_state: PathBuf,
 }
 
 pub struct Spawns {
@@ -82,14 +87,26 @@ impl Spawns {
         let p = &cmd.params;
         let field = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
         match cmd.kind.as_str() {
-            "spawn" => self.spawn(cmd.id, &field("handle"), p.get("type").and_then(Value::as_str), &field("dir")).await,
+            "spawn" => {
+                let profile = p.get("profile").and_then(Value::as_str).filter(|id| !id.is_empty());
+                let from = profile.map(|id| (id, p.get("profile_version").and_then(Value::as_str)));
+                self.spawn(cmd.id, &field("handle"), p.get("type").and_then(Value::as_str), &field("dir"), from).await
+            }
             "despawn" => self.despawn(&field("handle")).await,
             "rename_agent" => off_runtime(|| self.rename(&field("old"), &field("new"))),
             other => failed(format!("this node doesn't do {other} jobs")),
         }
     }
 
-    async fn spawn(&self, id: i64, handle: &str, kind: Option<&str>, dir: &str) -> Outcome {
+    /// `profile`: the profile it's spawned from and the version core picked, if it's from one.
+    async fn spawn(
+        &self,
+        id: i64,
+        handle: &str,
+        kind: Option<&str>,
+        dir: &str,
+        profile: Option<(&str, Option<&str>)>,
+    ) -> Outcome {
         if !sessions::valid_handle(handle) {
             return failed(format!("{handle:?} isn't a handle this node runs"));
         }
@@ -101,6 +118,27 @@ impl Spawns {
                 clients::RUNS.join(", ")
             ));
         }
+        // its profile, as its wakes will read it: none here, and nothing is made
+        let from = match profile {
+            None => String::new(),
+            Some((name, asked)) => {
+                let got =
+                    off_runtime(|| crate::profiles::load(&self.opts.extensions_dir, &self.opts.extension_state, name));
+                match got {
+                    Ok(p) => {
+                        let named = asked.filter(|v| *v != p.version).map(|v| format!(" (core named {v})"));
+                        format!(", from profile {name} {}{}", p.version, named.unwrap_or_default())
+                    }
+                    Err(why) => {
+                        return Outcome {
+                            status: "failed",
+                            message: format!("@{handle}'s profile isn't on this machine: {why}"),
+                            result: Some(serde_json::json!({"profile_missing": name})),
+                        }
+                    }
+                }
+            }
+        };
         let folder = match off_runtime(|| self.make_folder(kind, dir)) {
             Ok(f) => f,
             Err(e) => return failed(e),
@@ -123,7 +161,7 @@ impl Spawns {
         if status >= 300 {
             return failed(format!("the board didn't take @{handle} as ready: {status} {}", detail(&body)));
         }
-        info!("spawn: @{handle}, {} in {}", label(kind), folder.display());
+        info!("spawn: @{handle}, {} in {}{from}", label(kind), folder.display());
         // core's `ready` has closed the job, saying so
         Outcome { status: FINISHED_IN_CORE, message: format!("@{handle} is ready"), result: None }
     }
@@ -343,6 +381,8 @@ mod tests {
                 machine: "studio".into(),
                 agents_dir: d.join("agents"),
                 mcp_dir: mcp.clone(),
+                extensions_dir: d.join("extensions"),
+                extension_state: d.join("state"),
             },
             Stream::with_wait(std::time::Duration::from_millis(10), Default::default()),
             None,

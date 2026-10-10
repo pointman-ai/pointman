@@ -33,6 +33,9 @@ pub struct Manifest {
     pub mcp: Option<toml::Value>,
     #[serde(default)]
     pub behavior: Option<toml::Value>,
+    /// An agent profile's (AP1, MB-399): its persona and defaults for agents spawned from it (profiles.rs).
+    #[serde(default)]
+    pub agent: Option<toml::Value>,
     /// A JSON Schema object: its properties are the keys of `<config>/extensions/<id>/config.toml`
     /// (settings.rs, MB-383)
     #[serde(default)]
@@ -164,10 +167,10 @@ impl Manifest {
         self.run.as_ref().is_some_and(|r| r.runtime == "binary")
     }
 
-    /// One the node runs as a process: not a behaviour or a service (no `[run]`). An MCP server for
-    /// sessions (`[mcp]`, Spacesheep) runs too, and sessions reach it through the node (mcp.rs).
+    /// One the node runs as a process: not a behaviour, a profile or a service (no `[run]`). An MCP server
+    /// for sessions (`[mcp]`, Spacesheep) runs too, and sessions reach it through the node (mcp.rs).
     pub fn runs_here(&self) -> bool {
-        self.run.is_some() && self.behavior.is_none()
+        self.run.is_some() && self.behavior.is_none() && self.agent.is_none()
     }
 
     /// `[settings]` as JSON Schema; none is an object with no properties.
@@ -362,8 +365,16 @@ mod tests {
     }
 
     #[test]
-    fn behaviours_dont_run_here_and_mcp_servers_do() {
+    fn behaviours_and_profiles_dont_run_here_and_mcp_servers_do() {
         assert!(!manifest("[behavior]\nskill = \"SKILL.md\"\n").runs_here());
+        // a profile's tables are let through, the ones only core reads yet too
+        let m = manifest(
+            "[agent]\npersona = \"AGENT.md\"\nclients = [\"claude\"]\nskills = \"skills\"\n\
+             [agent.wakes]\nchannels = [\"design\"]\n\
+             [dependencies]\nopendesign = { version = \">=0.1,<1\", why = \"makes the designs\" }\n\
+             [permissions]\nrules = [\"Bash(npm run build:*)\"]\ncapabilities = [\"projects\"]\n",
+        );
+        assert!(m.agent.is_some() && !m.runs_here() && m.permissions.secrets.is_empty());
         let m = manifest(
             "[run]\ncommand = [\"python\", \"-m\", \"x\"]\nruntime = \"python3.12\"\n[mcp]\nurl = \"https://x\"\n",
         );

@@ -308,6 +308,33 @@ async fn a_behaviour_is_said_to_be_installed() {
     .unwrap_or_else(|| panic!("terse was still said after it was turned off:\n{}", node.log_text()));
 }
 
+/// An agent profile (AP1, MB-399) runs no process either: it's said to be `installed` as a behaviour is, so
+/// `pointman list` shows it on this node, and nothing tries to start it.
+#[tokio::test]
+async fn a_profile_is_said_to_be_installed() {
+    let dir = Scratch::new("ext-profile");
+    setup(&dir);
+    let root = dir.path("ext/loupe/0.3.0");
+    std::fs::create_dir_all(root.join("skills")).unwrap();
+    std::fs::write(root.join("AGENT.md"), "You design.\n").unwrap();
+    std::fs::write(
+        root.join("extension.toml"),
+        "[extension]\nid = \"loupe\"\nname = \"Loupe\"\nversion = \"0.3.0\"\npublisher = \"pointman-ai\"\n\
+         summary = \"A designer.\"\n\n[agent]\npersona = \"AGENT.md\"\nclients = [\"claude\"]\n\
+         description = \"Designs things.\"\n",
+    )
+    .unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let node = start(&dir, &core);
+    core.hello(5.0).await.expect("hello");
+    let both = json!([{"id": "demo", "version": "0.2.0", "state": "running"},
+                      {"id": "loupe", "version": "0.3.0", "state": "installed"}]);
+    frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"] == both)
+        .await
+        .unwrap_or_else(|| panic!("no update with demo running and loupe installed:\n{}", node.log_text()));
+    assert!(!node.log_text().contains("extension loupe can't start"), "{}", node.log_text());
+}
+
 #[tokio::test]
 async fn a_dying_extension_is_started_again() {
     let dir = Scratch::new("extdie");
