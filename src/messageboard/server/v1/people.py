@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import sqlite3
 import time
 
@@ -16,6 +17,7 @@ from .models import (ApiCallOut, AppOut, AuditOut, MachineDecision, MachineKeyOu
                      PushDevice, PushRegistered, WorkspaceOut)
 
 router = APIRouter()
+log = logging.getLogger("messageboard.v1.people")
 ONLINE_SECONDS = 90
 
 
@@ -298,8 +300,13 @@ def list_audit(after: str | None = None, limit: int = Query(100, ge=1, le=500), 
 def list_nodes(request: Request, w: Workspace = Depends(workspace), c: sqlite3.Connection = Depends(conn)):
     """The nodes that run this workspace's agents, online first. A node on the stream says so
     (`via: stream`), with the jobs it has taken over and its extensions."""
+    return nodes_out(c, request.app.state.ctx, w.id)
+
+
+def nodes_out(c: sqlite3.Connection, x, workspace_id: int) -> list[NodeOut]:
+    """The workspace's nodes as GET …/nodes lists them."""
     now = core_db.now()
-    streams = getattr(request.app.state.ctx, "streams", None)
+    streams = getattr(x, "streams", None)
     # by the token it connected with (stream.Node.token_name), which is the node's row here
     on_stream = {n.token_name: n.out() for n in streams.nodes.values()} if streams is not None else {}
     resident: dict[str, list[ResidentSessionOut]] = {}
@@ -311,7 +318,7 @@ def list_nodes(request: Request, w: Workspace = Depends(workspace), c: sqlite3.C
                           FROM tokens t JOIN workspace_members m ON m.member_id = t.member_id AND m.workspace_id = ?
                           LEFT JOIN agents a ON a.name = t.name
                           LEFT JOIN machine_keys k ON k.token_name = t.name
-                          WHERE t.kind = 'node'""", (w.id,)):
+                          WHERE t.kind = 'node'""", (workspace_id,)):
         info = json.loads(r["info"] or "{}")
         s = on_stream.get(r["name"])
         seen = max(filter(None, (r["last_seen"], s and s["last_seen"])), default=None)
@@ -329,6 +336,45 @@ def list_nodes(request: Request, w: Workspace = Depends(workspace), c: sqlite3.C
                            publishing=publishing_out(info),
                            sessions=resident.get(machine, [])))
     return sorted(out, key=lambda n: (not n.online, n.name))
+
+
+def node_fingerprint(n: NodeOut) -> str:
+    """What a node.updated is for (ionet, thread 7376 [7455]): online or not, its version, its disk to the GB
+    and its extensions' states. Not when it was last seen, nor what its sessions are doing."""
+    exts = [(e.get("id"), e.get("version"), e.get("state"),
+             [(f.get("id"), f.get("needed"), f.get("have")) for f in e.get("credentials") or []]) for e in n.extensions]
+    return json.dumps([n.name, n.machine, n.platform, n.version, n.online, round(n.disk_free_gb or 0), n.opens, n.via,
+                       n.kinds, exts], default=str)
+
+
+def refresh_nodes(c: sqlite3.Connection, x, workspace_ids: list[int] | None = None) -> int:
+    """Each node's fingerprint, kept in node_status: a change there is a node.updated (its trigger), so the
+    apps follow their nodes by events. Returns how many changed."""
+    spaces = workspace_ids or [r[0] for r in c.execute("SELECT id FROM workspaces")]
+    changed = 0
+    for ws in spaces:
+        kept = {r["node_id"]: r["fingerprint"] for r in c.execute(
+            "SELECT node_id, fingerprint FROM node_status WHERE workspace_id = ?", (ws,))}
+        for n in nodes_out(c, x, ws):
+            nid, fp = decode("node", n.id), node_fingerprint(n)
+            if kept.get(nid) != fp:
+                c.execute("""INSERT INTO node_status (node_id, workspace_id, fingerprint, updated_at) VALUES (?, ?, ?, ?)
+                             ON CONFLICT (node_id, workspace_id) DO UPDATE SET fingerprint = excluded.fingerprint,
+                             updated_at = excluded.updated_at""", (nid, ws, fp, core_db.now()))
+                changed += 1
+    return changed
+
+
+def refresh_nodes_at(db_path, x, workspace_ids: list[int] | None = None) -> int:
+    """refresh_nodes on a connection of its own (the stream and core's clock call it); 0 if it fails."""
+    c = core_db.connect(db_path)
+    try:
+        return refresh_nodes(c, x, workspace_ids)
+    except Exception:  # noqa: BLE001 - a node.updated missed is caught up by the next pass
+        log.exception("nodes: refreshing their status failed")
+        return 0
+    finally:
+        c.close()
 
 
 CREDENTIAL_KEYS = {"id": 64, "title": 120, "help": 500, "item": 128, "value": 300, "placeholder": 120}

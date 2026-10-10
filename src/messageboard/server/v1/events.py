@@ -142,7 +142,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
         from .config import config_out
 
         config = config_out(person_config.get(c, member_id))
-    from .people import members_by_id
+    from .people import members_by_id, nodes_out
 
     channels = {}       # (workspace, channel) -> the channel as the reader's list has it, for a channel.updated
     for ws in {r["workspace_id"] for r in rows if r["kind"] == "channel.updated"}:
@@ -152,6 +152,9 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
     for ws in {r["workspace_id"] for r in rows if r["kind"] in MEMBERS}:
         who = list({r["subject"] for r in rows if r["kind"] in MEMBERS and r["workspace_id"] == ws})
         members |= {(ws, i): m for i, m in members_by_id(c, ctx, ws, who).items()}
+    nodes = {}          # (workspace, node) -> it as the workspace's list has it, for a node.updated
+    for ws in {r["workspace_id"] for r in rows if r["kind"] == "node.updated"}:
+        nodes |= {(ws, decode("node", n.id)): n for n in nodes_out(c, ctx, ws)}
     projects = {}       # each workspace's projects, for a project.updated (MB-376)
     spaces = list({r["workspace_id"] for r in rows if r["kind"] == "project.updated"})
     if spaces:
@@ -182,7 +185,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                                                           "run.updated", "agent.updated", "job.updated",
                                                           "work.updated", "layout.updated", "config.updated",
                                                           "themes.updated", "project.updated", "channel.updated",
-                                                          *MEMBERS)
+                                                          "node.updated", *MEMBERS)
                             or r["kind"].startswith("item.")
                             else encode("post", r["subject"]),
                             run=run, agent=agents.get(r["subject"]) if r["kind"] == "agent.updated" else None,
@@ -206,7 +209,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                             projects=projects.get(r["workspace_id"]) if r["kind"] == "project.updated" else None,
                             channel_info=channels.get((r["workspace_id"], r["subject"]))
                             if r["kind"] == "channel.updated" else None,
-                            member=members.get((r["workspace_id"], r["subject"])) if r["kind"] in MEMBERS else None))
+                            member=members.get((r["workspace_id"], r["subject"])) if r["kind"] in MEMBERS else None,
+                            node=nodes.get((r["workspace_id"], r["subject"])) if r["kind"] == "node.updated" else None))
     return out
 
 

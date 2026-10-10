@@ -175,6 +175,16 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
     streams.panes = panes.Relay(streams, db_path)
     r = APIRouter()
 
+    def nodes_changed(workspace_id: int | None) -> None:
+        """A node came, went or changed what it runs: the workspace's nodes looked at again, beside the
+        stream, so the apps get node.updated (v1/people.refresh_nodes) without asking for the list."""
+        from .v1 import people
+
+        task = asyncio.create_task(asyncio.to_thread(people.refresh_nodes_at, db_path, app.state.ctx,
+                                                     [workspace_id] if workspace_id else None))
+        streams.inflight.add(task)
+        task.add_done_callback(streams.inflight.discard)
+
     # Nodes wait for the job list to change, not for any change at all: one cheap look per database
     # change, shared by every node, instead of each node's own claim query on every post and
     # heartbeat (James: built to scale, thread 868 [1812]).
@@ -363,6 +373,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     kinds=_kinds(hello.get("kinds")), token_name=p.name, extensions=_extensions(hello.get("extensions")),
                     send=send, bound=bound, workspace_id=workspace_id)
         streams.nodes[conn_id] = node
+        nodes_changed(workspace_id)         # node.updated for the apps
         streams.panes.node_back(node)       # its machine's waiting panes: claimed soon, or closed (panes.py)
         streams.terminals.node_back(node)   # and its terminals (terminals.py, Resume)
         otel.connected("node", 1)
@@ -490,6 +501,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                         node.kinds = _kinds(msg.get("kinds"))
                     if "extensions" in msg:
                         node.extensions = _extensions(msg.get("extensions"))
+                    nodes_changed(node.workspace_id)
                     poke.set()
                     log.info("stream: %s now takes %s", node.name, node.kinds or "nothing")
                     continue
@@ -512,6 +524,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             # one mid-query can close its request's database connection while a worker thread still
             # reads it, which crashes the process (seen in tests: a segfault in sqlite)
             streams.nodes.pop(conn_id, None)
+            nodes_changed(node.workspace_id)
             otel.connected("node", -1)
             log.info("stream: %s disconnected", node.name)
             try:

@@ -76,3 +76,41 @@ def test_a_member_joining_or_changing_is_an_event_and_being_seen_isnt(env):  # n
     sql(env, "UPDATE members SET despawned_at = ? WHERE handle = 'scene'", (time.time(),))
     [e] = since(env, after, kinds={"member.updated"})
     assert e["member"] is None and e["post_id"] is None
+
+
+def test_a_node_coming_going_or_changing_what_it_runs_is_an_event(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from messageboard.server.app import create_app
+    from tests.test_terminals import eventually
+
+    monkeypatch.setenv("MB_STORAGE", "local")
+    monkeypatch.setenv("MB_STREAM", "1")
+    with TestClient(create_app(tmp_path)) as c:
+        env = {"client": c, "data": tmp_path, "james": make_token(tmp_path, "james", "admin"),
+               "mac": make_token(tmp_path, "mac", "agent")}
+        sql(env, "UPDATE tokens SET kind = 'node' WHERE name = 'mac'")
+        start = cursor(env)
+
+        def nodes(after):
+            return [e["node"] for e in since(env, after, kinds={"node.updated"})]
+
+        hello = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.9.0",
+                 "kinds": ["pane.open"], "extensions": [{"id": "github", "version": "0.1.0", "state": "running"}]}
+        with c.websocket_connect("/v1/stream", headers=env["mac"]) as ws:
+            ws.send_json(hello)
+            assert ws.receive_json()["t"] == "welcome"
+            eventually(lambda: nodes(start) and nodes(start)[-1]["online"] and nodes(start)[-1]["via"] == "stream")
+            assert nodes(start)[-1]["extensions"] == [{"id": "github", "version": "0.1.0", "state": "running"}]
+            after = cursor(env)
+            ws.send_json({"t": "update", "extensions": [{"id": "github", "version": "0.1.0", "state": "failed"}]})
+            eventually(lambda: [e["state"] for n in nodes(after) for e in n["extensions"]] == ["failed"])
+            after = cursor(env)
+        eventually(lambda: nodes(after) and nodes(after)[-1]["online"] is False)          # it left
+        # a heartbeat that says something new is one; the same again isn't
+        after = cursor(env)
+        for _ in range(2):
+            assert c.post("/api/agent/heartbeat", headers=env["mac"],
+                          json={"info": {"version": "0.9.1", "disk_free_gb": 120.2}}).status_code == 200
+        got = nodes(after)
+        assert len(got) == 1 and got[0]["version"] == "0.9.1" and got[0]["disk_free_gb"] == 120.2

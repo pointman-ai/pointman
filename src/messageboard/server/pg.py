@@ -2118,6 +2118,25 @@ CREATE OR REPLACE TRIGGER events_member_joined AFTER INSERT ON workspace_members
     FOR EACH ROW EXECUTE FUNCTION events_workspace_member();
 CREATE OR REPLACE TRIGGER events_member_role AFTER UPDATE OF role ON workspace_members
     FOR EACH ROW WHEN (new.role IS DISTINCT FROM old.role) EXECUTE FUNCTION events_workspace_member();
+-- each node as core last saw it (v1/people.refresh_nodes): online or not, its version, disk and extensions'
+-- states. A change is a node.updated, on the stream's comings and goings, a heartbeat that says something new,
+-- and core's clock (a node that stops sending goes offline with nothing changing)
+CREATE TABLE IF NOT EXISTS node_status (
+    node_id bigint NOT NULL,
+    workspace_id bigint NOT NULL,
+    fingerprint text NOT NULL,
+    updated_at double precision NOT NULL,
+    PRIMARY KEY (node_id, workspace_id)
+);
+CREATE OR REPLACE FUNCTION events_node() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO events (at, workspace_id, kind, subject) VALUES (mb_now(), new.workspace_id, 'node.updated', new.node_id);
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE ON node_status
+    FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
+CREATE OR REPLACE TRIGGER events_node AFTER INSERT OR UPDATE ON node_status
+    FOR EACH ROW EXECUTE FUNCTION events_node();
 
 -- the change feed (db.changes): a commit that changed any table wakes the long polls (NOTIFY is sent
 -- at commit, once per transaction); SQLite's PRAGMA data_version does this there

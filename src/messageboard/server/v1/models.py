@@ -654,7 +654,8 @@ class EventOut(BaseModel):
                                   "channel made, renamed, given a topic or archived: `channel_info`) | "
                                   "member.created (someone joined the workspace: `member`) | member.updated (a "
                                   "member's name, handle, picture, description, kind or role changed, or an agent "
-                                  "was taken away or brought back: `member`)")
+                                  "was taken away or brought back: `member`) | node.updated (a node came or went, "
+                                  "or its version, disk or extensions' states changed: `node`)")
     at: str
     workspace: str
     channel: str | None = None
@@ -689,6 +690,7 @@ class EventOut(BaseModel):
     member: "MemberOut | None" = Field(None, description="member.created / member.updated: the member as GET "
                                                          "…/members lists them now (null: no longer listed, like an "
                                                          "agent taken away)")
+    node: "NodeOut | None" = Field(None, description="node.updated: the node as GET …/nodes lists it now")
 
 
 class EventCounts(BaseModel):

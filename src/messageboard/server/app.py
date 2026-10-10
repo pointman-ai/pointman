@@ -38,6 +38,7 @@ from pydantic import BaseModel, Field
 from .. import __version__
 from ..env import env
 from . import admin, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, node_binding, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawn_folders, spawning, splits, stream, telemetry, terminals, thread_status, usage, v1, vault, waking
+from .v1 import people as v1_people
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -737,6 +738,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                         log.info("clock: %d reminder(s) posted", reminded)
                     if gave_up := await asyncio.to_thread(spawn_folders.expire_due, db_path):
                         log.info("clock: %d spawn(s) unanswered, started in ~/agents", gave_up)
+                    # nodes that stopped sending go offline with nothing changing: node.updated from here
+                    await asyncio.to_thread(v1_people.refresh_nodes_at, db_path, ctx)
                     if pending := getattr(app.state.ctx, "refresh_instructions_pending", None):
                         await asyncio.to_thread(pending)     # the MCP directory's change left for later
                 except Exception:  # noqa: BLE001 - one bad pass mustn't stop the clock
@@ -1914,6 +1917,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             conn.execute("""INSERT INTO agents (name, last_seen, info) VALUES (?, ?, ?)
                             ON CONFLICT(name) DO UPDATE SET last_seen = excluded.last_seen, info = excluded.info""",
                          (p.name, db.now(), info))
+        if row is None or row["info"] != info:
+            v1_people.refresh_nodes(conn, ctx, [audit.workspace_of(conn, p.member_id)])   # node.updated, if it shows
         if "devices" in body.info and (machine := node_binding.machine_of(conn, p.token_id)):
             # the devices its node has pinned, for the machine its token speaks for (devices.py, D2): one
             # that doesn't say leaves the last list
