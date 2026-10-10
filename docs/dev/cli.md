@@ -279,7 +279,7 @@ something that should, pass a member's token with `--token`.
 
 ### `pointman push`
 
-`pointman push PATH… [-m CAPTION] [--by WHO] [--thread ID | --channel '#x' --title T] [--watch [--existing]]`
+`pointman push PATH… [-m CAPTION] [--by WHO] [--thread ID | --channel '#x' --title T] [--as-is | --watch [--existing]]`
 
 Publishes files now. Paths must be inside the folder this machine publishes (agent.toml's `root`); a
 folder means every file in it that Pointman knows how to show.
@@ -292,6 +292,8 @@ pointman push automation/out/cut.mp4 --by editor        # stored, not posted
 
 - `--thread` posts each file in that thread. `--channel` with `--title` starts a thread (or a DM, with
   `'@james'`) with the first file, and the rest follow it. With neither, files are only stored.
+- **`--as-is`** publishes the file exactly as it is, with no proxy, poster or thumbnail, so another
+  machine can fetch the full-quality original (`get_asset` gives its link). Not with `--watch`.
 - **`--watch`** keeps a folder or file published into the thread: whenever something in it changes, the
   node publishes it. `--existing` also posts what's there now. `pointman push --watching` lists what's
   watched, and `pointman push --unwatch ID` stops one.

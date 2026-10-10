@@ -32,6 +32,8 @@ pub struct PushArgs {
     pub channel: Option<String>,
     #[arg(long, help = "... with this title")]
     pub title: Option<String>,
+    #[arg(long, help = "the file exactly as it is: no proxy, poster or thumbnail (a video's full-quality original, to fetch elsewhere)")]
+    pub as_is: bool,
     #[arg(long, help = "keep publishing it into the thread whenever it changes")]
     pub watch: bool,
     #[arg(long, help = "with --watch: also post what's there now")]
@@ -289,6 +291,9 @@ pub fn push(a: PushArgs) -> Result<()> {
         return watch_remove(&setup()?, id);
     }
     if a.watch {
+        if a.as_is {
+            bail!("--as-is publishes once: not with --watch");
+        }
         if a.paths.len() != 1 {
             bail!("pointman push <folder or file> --watch: one at a time");
         }
@@ -332,7 +337,7 @@ pub fn push(a: PushArgs) -> Result<()> {
     let files = Files::new(&cfg)?;
     for path in targets {
         let rel = posix(path.strip_prefix(&root).unwrap_or(&path));
-        let out = publish_file(&cfg, &files, &root, &rel, a.caption.as_deref(), a.by.as_deref(), post.as_ref())?;
+        let out = publish_file(&cfg, &files, &root, &rel, &a, post.as_ref())?;
         let note = if out["deduped"].as_bool().unwrap_or(false) { " (unchanged)" } else { "" };
         let message = out["message_id"].as_i64().filter(|id| *id != 0);
         let at = message.map(|m| format!(", posted [{m}]")).unwrap_or_default();
@@ -442,8 +447,7 @@ fn publish_file(
     files: &Files,
     root: &Path,
     rel: &str,
-    caption: Option<&str>,
-    by: Option<&str>,
+    a: &PushArgs,
     post: Option<&Value>,
 ) -> Result<Value> {
     let src = root.join(rel);
@@ -451,7 +455,7 @@ fn publish_file(
     let reporter = Reporter { rel: rel.to_string(), last: Mutex::new(String::new()) };
     let report = |stage: &str, frac: Option<f64>| reporter.report(stage, frac);
     let work = build::workdir()?;
-    let built = build(cfg, &src, rel, root, &work, &report);
+    let built = if a.as_is { Ok(build::as_is(&src)) } else { build(cfg, &src, rel, root, &work, &report) };
     let out = built.and_then(|b| {
         let mtime = st
             .modified()
@@ -468,7 +472,7 @@ fn publish_file(
             json!({
                 "project": {"slug": slug, "name": slug},
                 "asset": {"path": rel, "title": name},
-                "caption": caption, "by": by, "post": post,
+                "caption": a.caption, "by": a.by, "post": post,
                 "source": {"path": rel, "size": st.len(), "mtime": mtime, "host": cfg.name},
             }),
             &reporter,
