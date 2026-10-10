@@ -31,4 +31,11 @@ final class TilesLayoutTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(room.height, 0)
         }
     }
+
+    /// The sidebar steps aside only at accessibility text sizes with several tiles open (loupe, 7376 [7588]).
+    func testTheSidebarStepsAsideOnlyWhenCrowded() {
+        XCTAssertTrue(SplitView.crowded(.accessibility1, tiles: 2))
+        XCTAssertFalse(SplitView.crowded(.accessibility1, tiles: 1), "one tile")
+        XCTAssertFalse(SplitView.crowded(.xxxLarge, tiles: 3), "the largest text that isn't an accessibility size")
+    }
 }

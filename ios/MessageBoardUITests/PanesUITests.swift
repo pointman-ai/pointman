@@ -83,6 +83,42 @@ final class PanesUITests: XCTestCase {
     private static let thread2 = #"{"pane": {"kind": "thread", "thread": "thr_2"}}"#
     private static let terminal = #"{"pane": {"kind": "terminal", "opened_by": "cairn", "terminal": {"kind": "session", "handle": "cairn", "machine": "mac-m4"}}}"#
 
+    /// At accessibility text sizes the iPad's sidebar steps aside while two tiles are open (four columns of
+    /// ~130 pt broke words mid-way), comes back by itself with one, and its button brings it back meanwhile
+    /// (loupe, thread 7376 [7588]). Upright, at AX-XL.
+    @MainActor
+    func testIPadSidebarStepsAsideAtLargeText() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's") }
+        let (server, token) = try board()
+        try setLayout(#"{"split": "h", "children": [\#(Self.thread1), \#(Self.thread2)]}"#)
+        let app = XCUIApplication()
+        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token,
+                               "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["tile-2"].waitForExistence(timeout: 20), "two tiles")
+        // the split view's own button says which: Hide Sidebar while it shows (its rows' identifiers don't
+        // come through at these sizes)
+        func sidebar() -> Bool { app.buttons["Hide Sidebar"].firstMatch.exists }
+        sleep(2)
+        shot(app, "ax-1-aside")
+        XCTAssertFalse(sidebar(), "two tiles at AX-XL: the sidebar steps aside")
+
+        try setLayout(Self.thread1)                                       // one tile: back by itself
+        for _ in 0..<20 where !sidebar() { sleep(1) }
+        shot(app, "ax-2-one-tile")
+        XCTAssertTrue(sidebar(), "one tile: the sidebar is back")
+
+        try setLayout(#"{"split": "h", "children": [\#(Self.thread1), \#(Self.thread2)]}"#)
+        for _ in 0..<20 where sidebar() { sleep(1) }
+        XCTAssertFalse(sidebar(), "two again: aside again")
+        let show = app.buttons["Show Sidebar"].firstMatch                 // its button brings it back
+        XCTAssertTrue(show.waitForExistence(timeout: 5))
+        show.tap()
+        for _ in 0..<5 where !sidebar() { sleep(1) }
+        shot(app, "ax-3-shown")
+        XCTAssertTrue(sidebar(), "the sidebar button still shows it")
+    }
+
     @MainActor
     func testIPadTiles() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's") }
