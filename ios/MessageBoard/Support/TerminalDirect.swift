@@ -31,26 +31,31 @@ enum TermPath: Equatable {
 /// Where the node said it can be reached, with `opened`: its listener's port, up to 8 of the machine's
 /// own addresses, and its iroh node ID and relay.
 struct DirectInfo: Equatable {
-    let port: Int
+    /// the node's listener, when it's on: with the listener off, or its port taken, `direct` carries only
+    /// iroh (shipwright, thread 6653 [7003]), and 127.0.0.1 and the home addresses aren't tried
+    let port: Int?
     let addrs: [String]
     var iroh: String? = nil
     var relay: String? = nil
 
-    init(port: Int, addrs: [String], iroh: String? = nil, relay: String? = nil) {
+    init(port: Int?, addrs: [String], iroh: String? = nil, relay: String? = nil) {
         self.port = port
-        self.addrs = addrs
+        self.addrs = port == nil ? [] : addrs
         self.iroh = iroh
         self.relay = relay
     }
 
-    /// `direct` on an `opened` frame, beside its op or under it; nil when it has none or no usable port.
+    /// `direct` on an `opened` frame, beside its op or under it: the listener's port and addresses, iroh's ID
+    /// and relay, or both. nil when it has none, a port that isn't one, or neither a port nor iroh.
     init?(opened frame: [String: Any]) {
-        guard let d: [String: Any] = TermFrame.field(frame, "direct"),
-              let port = (d["port"] as? NSNumber)?.intValue, (1...65535).contains(port) else { return nil }
-        self.port = port
-        addrs = ((d["addrs"] as? [Any]) ?? []).compactMap { $0 as? String }.filter { $0.count <= 64 }.prefix(8).map { $0 }
-        iroh = d["iroh"] as? String
-        relay = d["relay"] as? String
+        guard let d: [String: Any] = TermFrame.field(frame, "direct") else { return nil }
+        let port = (d["port"] as? NSNumber)?.intValue
+        if d["port"] != nil, !(1...65535).contains(port ?? 0) { return nil }
+        let iroh = (d["iroh"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        guard port != nil || iroh != nil else { return nil }
+        self.init(port: port,
+                  addrs: ((d["addrs"] as? [Any]) ?? []).compactMap { $0 as? String }.filter { $0.count <= 64 }.prefix(8).map { $0 },
+                  iroh: iroh, relay: d["relay"] as? String)
     }
 
     /// The listener on this machine: the Mac only, since no node listens on a phone, and only when the
@@ -58,7 +63,7 @@ struct DirectInfo: Equatable {
     /// another machine doesn't knock on this Mac's own node first (loupe, 6653 [6737]).
     func loopback(mine: Set<String>) -> URL? {
         #if os(macOS)
-        guard addrs.isEmpty || addrs.contains(where: { mine.contains($0.lowercased()) }) else { return nil }
+        guard port != nil, addrs.isEmpty || addrs.contains(where: { mine.contains($0.lowercased()) }) else { return nil }
         return url("127.0.0.1")
         #else
         return nil
@@ -71,7 +76,7 @@ struct DirectInfo: Equatable {
     /// `ws://192.168.1.20:7744/term`, `ws://[fd7a::1]:7744/term`: only what an address is made of (no
     /// zone, no host names), since core checks the shape and not what's in it.
     func url(_ host: String) -> URL? {
-        guard !host.isEmpty, host.allSatisfy({ $0.isHexDigit || $0 == "." || $0 == ":" }) else { return nil }
+        guard let port, !host.isEmpty, host.allSatisfy({ $0.isHexDigit || $0 == "." || $0 == ":" }) else { return nil }
         return URL(string: "ws://\(host.contains(":") ? "[\(host)]" : host):\(port)/term")
     }
 }

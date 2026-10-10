@@ -60,6 +60,14 @@ final class TerminalDirectTests: XCTestCase {
         XCTAssertNil(DirectInfo(opened: ["op": "opened", "direct": ["port": 70000, "addrs": ["10.0.0.2"]]]))
         let many = try XCTUnwrap(DirectInfo(opened: ["op": "opened", "direct": ["port": 7744, "addrs": (1...12).map { "10.0.0.\($0)" }]]))
         XCTAssertEqual(many.addrs.count, 8)
+        // iroh alone, with the listener off or its port taken (thread 6653 [7003]): no 127.0.0.1, no home address
+        let irohOnly = try XCTUnwrap(DirectInfo(opened: ["op": "opened", "direct": ["iroh": "1c37f66e", "relay": "https://relay.example/"]]))
+        XCTAssertNil(irohOnly.port)
+        XCTAssertEqual(irohOnly.iroh, "1c37f66e")
+        XCTAssertNil(irohOnly.loopback(mine: []))
+        XCTAssertTrue(irohOnly.lan.isEmpty)
+        XCTAssertNil(DirectInfo(opened: ["op": "opened", "direct": ["relay": "https://relay.example/"]]), "neither a port nor iroh")
+        XCTAssertNil(DirectInfo(opened: ["op": "opened", "direct": ["port": 0, "iroh": "1c37f66e"]]), "a port that isn't one")
         XCTAssertEqual(TermPath.thisMac.label, "this Mac")
         XCTAssertEqual(TermPath.home.label, "home")
         XCTAssertEqual(TermPath.core.label, "via core")
@@ -488,6 +496,26 @@ final class TerminalDirectTests: XCTestCase {
         try await waitFor({ session.path == .peer }, seconds: 3)
         XCTAssertEqual(session.path, .peer)
         XCTAssertEqual(TermPath.peer.label, "direct")
+        session.close()
+    }
+
+    /// The node's listener is off (or its port taken): `direct` has only iroh, and that's all that's tried.
+    func testIrohOnly() async throws {
+        TerminalSession.ownAddresses = { ["192.168.1.20"] }               // even on the node's own Mac
+        defer { TerminalSession.ownAddresses = LocalAddresses.mine }
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        net.set("iroh:node-abc", .attaches())
+        net.set("127.0.0.1", .attaches())
+        let wire = FakeStream()
+        let session = TerminalSession(.shell(on: "studio", in: nil), cipher: TermCipher(key: Self.key), dial: net.dial,
+                                      iroh: { try await net.iroh($0, $1) })
+        session.resized(cols: 80, rows: 24)
+        await session.start(socket: { wire }, open: { _ in "term_7" }, sealedKey: try session.sealedKey(to: TerminalTests.pub))
+        wire.push(["t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24,
+                   "direct": ["iroh": "node-abc", "relay": "https://relay.example/"]])
+        try await waitFor { session.path == .relayed }
+        XCTAssertEqual(session.path, .relayed)
+        XCTAssertEqual(net.dialed.map(\.host), ["iroh:node-abc"], "no listener to knock on")
         session.close()
     }
 
