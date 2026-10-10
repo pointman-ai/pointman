@@ -1124,6 +1124,39 @@ final class MessageBoardUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 12)
     }
 
+    /// A long thread opened from its channel's list again and again, then scrolled hard (with
+    /// DAILIES_PERF set): each open logs "PERF thread … from cache" after the first, so the median and
+    /// p95 of a tap → thread come from one run, and the scrolling is for Animation Hitches (xctrace) to
+    /// record. DAILIES_PERF_CHANNEL and DAILIES_PERF_TITLE name the thread (eng, "Long thread"),
+    /// DAILIES_PERF_OPENS how many opens (25) and DAILIES_PERF_SWIPES how many flicks each way (12).
+    func testThreadOpens() throws {
+        guard env["DAILIES_PERF"] != nil else { throw XCTSkip("set TEST_RUNNER_DAILIES_PERF=1") }
+        let opens = Int(env["DAILIES_PERF_OPENS"] ?? "") ?? 25
+        let swipes = Int(env["DAILIES_PERF_SWIPES"] ?? "") ?? 12
+        let app = try launch(["-DailiesTab", "board"])
+        let channel = app.staticTexts[env["DAILIES_PERF_CHANNEL"] ?? "eng"].firstMatch
+        XCTAssertTrue(channel.waitForExistence(timeout: 15))
+        channel.tap()
+        let title = env["DAILIES_PERF_TITLE"] ?? "Long thread"
+        let row = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+        let composer = app.descendants(matching: .any)["composer"]
+        for _ in 0..<opens {
+            XCTAssertTrue(row.waitForExistence(timeout: 15))
+            row.tap()
+            XCTAssertTrue(composer.waitForExistence(timeout: 15))
+            Thread.sleep(forTimeInterval: 1)
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        row.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 15))
+        Thread.sleep(forTimeInterval: 2)
+        for _ in 0..<2 {
+            for _ in 0..<swipes { app.swipeDown(velocity: .fast) }
+            for _ in 0..<swipes { app.swipeUp(velocity: .fast) }
+        }
+    }
+
     /// Tap-to-content on James's paths (with DAILIES_PERF set): a channel, the biggest thread, a
     /// long thread scrolled hard, then the Inbox, each twice. The app logs each timing ("PERF …",
     /// Support/Perf.swift); scroll hitches are measured here.
