@@ -161,7 +161,8 @@ same shape:
   its length.
 - **Core closes a terminal** when:
   - **idle:** 15 minutes with no `term` or `term_ctl` either way. Both sides get `close {reason: "idle"}`. The node
-    counts the same way.
+    counts the same way. Not while the terminal is direct ([below](#direct-paths-james-thread-6216-6616-6650)):
+    then only the node counts.
   - **node gone:** the node's stream drops. The apps get `closed {reason: "node gone"}`, and the
     terminal is never opened again on a reconnect.
   - **app gone:** 30 s after the opening app's last stream closed (a phone's blip isn't). The node gets
@@ -176,6 +177,80 @@ same shape:
 - On close, core records `closed_at`, the reason and the bytes each way, finishes the job, and drops
   the sealed key from it. It audits `terminal.closed` with who, machine, kind, target, seconds,
   `bytes_up` (app→node), `bytes_down` and the reason.
+
+## Direct paths (James, thread 6216 [6616], [6650])
+
+Through core, a keystroke crosses the internet four times before its echo shows: about 400 ms from James's
+home. So once core has opened a terminal, its frames take the fastest path the app can reach. Core still
+opens and closes every terminal, as above; only the frames move. The app picks the path itself:
+
+1. **The same machine:** the node's direct listener on `127.0.0.1`.
+2. **The same network:** the same listener, on one of the node's own addresses.
+3. **Anywhere else:** iroh, which goes direct when the two networks allow and through a relay when they
+   don't.
+
+The app tries 1 first (it fails at once when no node listens there). Otherwise it tries 2 and 3 together,
+and keeps whichever attaches first. While no direct path is attached, frames go through core as above.
+That's only until iroh ships everywhere; then a terminal always has a path of its own, and the relay
+through core goes.
+
+**Why any path is safe.** The terminal's key is sealed to the machine, so only the app that opened it and
+the node hold it, and every `term` frame is encrypted and authenticated with it. A path carries the same
+frames, and each end proves it holds the key before anything flows. A stranger on the network, or a relay,
+can't read a frame, write one or attach.
+
+**What the node says it can be reached at.** With `opened`, the node adds `direct`:
+
+```json
+{"t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24,
+ "direct": {"port": 7744, "addrs": ["192.168.1.20", "fd7a::1"], "iroh": "<node id>", "relay": "https://…"}}
+```
+
+- `port`: the node's direct listener, on every interface. It's on only while the node takes terminals
+  (`node-allow.toml`), on `[terminals] direct_port` in its `agent.toml` (default 7744).
+- `addrs`: up to 8 of the machine's own addresses: private IPv4, and IPv6 unique-local or global.
+  Loopback isn't listed; the app always tries `127.0.0.1` first.
+- `iroh`: the node's iroh node ID (its key is `~/.config/pointman/iroh.key`, made at first start), and
+  `relay`: the relay it uses. Absent until the node has iroh.
+- Core checks the shape (a port in 1–65535, at most 8 addresses of at most 64 characters each, an ID and
+  a URL of at most 200) and passes it on to the app that opened the terminal. It drops anything else.
+
+**Attaching** (the same on every path; JSON text messages, one per WebSocket message, or one per line on
+an iroh stream):
+
+1. Node: `{"t": "hello", "v": 1, "challenge": "<16 random bytes, base64>"}`.
+2. App: `{"t": "term_attach", "id": "term_7", "challenge": "<16 random bytes>", "proof": "<base64>"}`.
+   The proof is HMAC-SHA256 under the attach key of `"app" ‖ node's challenge ‖ id`.
+3. Node, once the proof checks and the terminal is one it has open: `{"t": "term_attached", "id":
+   "term_7", "proof": "<base64>"}`, HMAC-SHA256 of `"node" ‖ app's challenge ‖ id`. The app checks it.
+   Anything else and the connection closes without a word.
+
+The attach key is HKDF-SHA256 of the terminal's key, with no salt and info `"pointman-term-attach-v1"`,
+32 bytes. It's never the key the frames are sealed with.
+
+**Then** `term` and `term_ctl` frames go both ways on that path, exactly as on the stream: the same
+sealed `data`, the same `seq` counts and nonces. The two paths are one conversation. Each side keeps one
+count whichever path a frame takes, and a receiver drops any frame whose `seq` isn't above the last it
+took, whichever path it came by.
+
+- **The node sends** on the path attached last. When that path drops, it sends through core again until
+  the app attaches anew.
+- **The app sends** on its attached path.
+- **The node tells core** with `term_ctl {op: "direct", id, on}` when a path attaches (`on: true`) or its
+  last one drops (`false`). Core passes it to the app, which can show it.
+- **While a terminal is direct,** core doesn't close it as idle: no frames reach core, and the node keeps
+  its own 15 minutes. The node's `closed` then carries `bytes_up` and `bytes_down`, which core records as
+  it does its own counts.
+- **The listener:**
+  - takes only attaches for terminals the node has open;
+  - takes at most 8 connections per terminal and 64 in all;
+  - closes a connection that hasn't attached within 5 s.
+  - No TLS: the frames are sealed already, and a resize or close in the clear says nothing about the content.
+- **iroh:** ALPN `pointman/term/1`, one bidirectional stream per terminal, carrying the same messages
+  as the listener, one per line.
+
+**The apps** need the local network allowed: `NSAllowsLocalNetworking` for cleartext to the node's own
+addresses, and on iOS `NSLocalNetworkUsageDescription`, since the first try asks the person once.
 
 ## Devices
 

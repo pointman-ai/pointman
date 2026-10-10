@@ -52,11 +52,14 @@ SWEEP_SECONDS = 10
 OPEN_PER_PERSON = 8
 MAX_OPTIONS = 12
 APP_OPS = ("resize", "keys", "close")     # what an app may send about a terminal
-NODE_OPS = ("opened", "closed", "close")  # and a node
+NODE_OPS = ("opened", "closed", "close", "direct")  # and a node (direct: a path of its own attached or gone)
 NUMBER = re.compile(r"[0-9]{1,18}")       # ids' numbers: ASCII digits only ("²" is a digit to str.isdigit)
 OPTION_KEY = re.compile(r"[\x20-\x7e]{1,16}")    # typed into a pane: printable ASCII, never a control key
 PANE = re.compile(r"[A-Za-z0-9:._-]{1,128}")
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")    # shown, never obeyed: no escapes in a card
+ADDRESS = re.compile(r"[0-9A-Fa-f.:%a-z]{2,64}")   # an IPv4 or IPv6 address (with a zone), for a direct path
+IROH_ID = re.compile(r"[a-z0-9]{1,64}")
+MAX_ADDRS = 8
 
 
 class Refused(Exception):
@@ -312,6 +315,7 @@ class Live:
     down: int = 0                     # bytes node → app
     apps_left: float | None = None    # when the opening app left the stream
     signed: bool = False              # opened with a device's signature: its keys go sealed, never in plaintext
+    direct: bool = False              # its frames go on a path of their own (docs/dev/terminals.md): never idle here
 
 
 def _bytes(data: str) -> int:
@@ -352,7 +356,41 @@ def frame(msg: dict, ops: tuple[str, ...]) -> tuple[int, dict] | None:
         out["on"] = msg["on"]
     if op in ("close", "closed"):
         out["reason"] = str(msg.get("reason") or "")[:200]
+    if op == "closed":                    # a direct terminal's bytes, which core didn't see: recorded, not passed on
+        for k in ("bytes_up", "bytes_down"):
+            v = msg.get(k)
+            if type(v) is int and 0 <= v < 1 << 62:
+                out[k] = v
+    if op == "opened" and (direct := _direct(msg.get("direct"))) is not None:
+        out["direct"] = direct
+    if op == "direct":
+        if not isinstance(msg.get("on"), bool):
+            return None
+        out["on"] = msg["on"]
     return tid, out
+
+
+def _direct(value) -> dict | None:
+    """Where a node says its terminal can be reached directly (docs/dev/terminals.md, Direct paths): checked,
+    and only those fields. None for none, or one that isn't well formed."""
+    if not isinstance(value, dict):
+        return None
+    port, addrs = value.get("port"), value.get("addrs", [])
+    if type(port) is not int or not 1 <= port <= 65535 or not isinstance(addrs, list) or len(addrs) > MAX_ADDRS:
+        return None
+    if not all(isinstance(a, str) and ADDRESS.fullmatch(a) for a in addrs):
+        return None
+    out: dict = {"port": port, "addrs": addrs}
+    iroh, relay = value.get("iroh"), value.get("relay")
+    if iroh is not None:
+        if not isinstance(iroh, str) or not IROH_ID.fullmatch(iroh):
+            return None
+        out["iroh"] = iroh
+    if relay is not None:
+        if not isinstance(relay, str) or not relay.startswith("https://") or len(relay) > 200 or CONTROL.search(relay):
+            return None
+        out["relay"] = relay
+    return out
 
 
 class Relay:
@@ -425,6 +463,11 @@ class Relay:
         t.seen = time.monotonic()
         if out["t"] == "term":
             t.down += _bytes(out["data"])
+        if out.get("op") == "direct":
+            t.direct = out["on"]
+        if out.get("op") == "closed":         # what went on its direct paths, counted by the node
+            t.up += out.pop("bytes_up", 0)
+            t.down += out.pop("bytes_down", 0)
         await self._to_apps(t, out)
         if out.get("op") in ("closed", "close"):
             await self.close(t, out["reason"] or "closed on the node")
@@ -486,8 +529,9 @@ class Relay:
         now = time.monotonic()
         for t in list(self.live.values()):
             ctl = {"t": "term_ctl", "id": f"term_{t.id}", "op": "close"}
-            if now - t.seen >= IDLE_SECONDS or now - t.opened >= MAX_SECONDS:
-                why = "idle" if now - t.seen >= IDLE_SECONDS else "too long"
+            idle = not t.direct and now - t.seen >= IDLE_SECONDS     # a direct one's frames never reach core
+            if idle or now - t.opened >= MAX_SECONDS:
+                why = "idle" if idle else "too long"
                 await self.close(t, why, node={**ctl, "reason": why}, apps={**ctl, "reason": why})
             elif t.apps_left is not None and now - t.apps_left >= APP_GRACE_SECONDS:
                 await self.close(t, "app gone", node={**ctl, "reason": "app gone"})

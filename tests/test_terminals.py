@@ -392,6 +392,41 @@ def test_idle_terminals_and_ones_whose_apps_left_close(fast, core):
                == ["idle", "app gone"])
 
 
+def test_a_terminal_on_a_path_of_its_own_says_where_and_isnt_idle_here(fast, core):
+    """Direct paths (James, thread 6216 [6650]; docs/dev/terminals.md): the node says where its terminal can be
+    reached, checked, to the app that opened it; a terminal whose frames go direct never looks idle to core,
+    and the bytes the node counted on its paths are recorded at its close."""
+    c, james = core["c"], core["james"]
+    key, _ = sealed_key()
+    body = {"machine": "studio", "kind": "shell", "cols": 80, "rows": 24, "sealed_key": key}
+    direct = {"port": 7744, "addrs": ["192.168.1.20", "fd7a:115c::1", "fe80::1%en0"], "iroh": "k3vx9q", "relay":
+              "https://relay.pointman.ai"}
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
+        tid = c.post("/v1/workspaces/ws_1/terminals", headers=james, json=body).json()["id"]
+        next_of(node, "command")
+        node.send_json({"t": "term_ctl", "id": tid, "op": "opened", "cols": 80, "rows": 24,
+                        "direct": {**direct, "secret": "dropped"}})
+        assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "opened", "cols": 80, "rows": 24,
+                                            "direct": direct}
+        for bad in ({"port": 0}, {"port": 7744, "addrs": ["a" * 65]}, {"port": 7744, "addrs": ["1.2.3.4"] * 9},
+                    {"port": 7744, "relay": "http://plain"}, {"port": 7744, "iroh": "Not-An-Id!"}, "7744"):
+            node.send_json({"t": "term_ctl", "id": tid, "op": "opened", "cols": 80, "rows": 24, "direct": bad})
+            assert "direct" not in next_of(app, "term_ctl")              # not well formed: left out
+        node.send_json({"t": "term_ctl", "id": tid, "op": "direct"})     # says neither: dropped
+        node.send_json({"t": "term_ctl", "id": tid, "op": "direct", "on": True})
+        assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "direct", "on": True}
+        app.send_json({"t": "term_ctl", "id": tid, "op": "direct", "on": False})   # an app can't say it
+        time.sleep(1.5)                                                  # past IDLE_SECONDS: still open
+        assert tid in {f"term_{t}" for t in c.app.state.ctx.streams.terminals.live}
+        node.send_json({"t": "term", "id": tid, "seq": 0, "data": "AAAA"})        # 3 bytes through core
+        node.send_json({"t": "term_ctl", "id": tid, "op": "closed", "reason": "exit 0",
+                        "bytes_up": 1200, "bytes_down": 48000})
+        next_of(app, "term")
+        assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "closed", "reason": "exit 0"}
+    eventually(lambda: rows(core, "SELECT bytes_up, bytes_down, close_reason FROM terminals")
+               == [{"bytes_up": 1200, "bytes_down": 48003, "close_reason": "exit 0"}])
+
+
 def test_core_kinds_arent_jobs_anyone_can_ask_for(core):
     c, james = core["c"], core["james"]
     assert c.post("/api/requests", headers=james, json={"kind": "terminal.open", "params": {}}).status_code == 400
