@@ -72,6 +72,8 @@ struct ThreadView: View {
     /// of what's loaded, and whether you've scrolled at all
     @State private var earlier: String?
     @State private var loadingEarlier = false
+    /// on screen: a wait for the scroll view ends when it isn't (iobugs, thread 7376)
+    @State private var shown = false
     @State private var nearTop = false
     @State private var scrolled = false
     @State private var scroll = ThreadScroll()
@@ -305,7 +307,8 @@ struct ThreadView: View {
         }
         .modifier(PageAdditions(thread: threadId, text: $text))      // Add to Chat, from the page above
         // what the app has, drawn before the first frame rather than after it (MB-309); then core's
-        .onAppear { Perf.startIfNeeded("thread-\(threadId)"); opening = model.openingFrom(threadId); showCached() }
+        .onAppear { Perf.startIfNeeded("thread-\(threadId)"); opening = model.openingFrom(threadId); showCached(); shown = true }
+        .onDisappear { shown = false }
         .task { await load() }
         .modifier(LiveThreadState(thread: threadId, status: $status, present: $present))
         .onChange(of: model.arrived[threadId]) { _, arrived in      // shown at once; the reload fills in the rest
@@ -580,11 +583,13 @@ struct ThreadView: View {
               let cursor = earlier {
             do {
                 let page = try await api.earlierPosts(in: thread, before: cursor)
-                while scroll.moving { try? await Task.sleep(for: .milliseconds(50)) }   // ThreadScroll
+                guard await ThreadScroll.wait(until: { !scroll.moving }, while: { shown }) else { return }
                 guard earlier == cursor else { return }        // a reload started over meanwhile
                 let all = ThreadPages.prepended(page, to: posts)
-                scroll.prepend()
-                posts = all.posts
+                if all.posts.count > posts.count {             // none new: nothing to move the scroll view, or wait for
+                    scroll.prepend()
+                    posts = all.posts
+                }
                 earlier = all.earlier
                 earliest = posts.first?.id                     // drawn at once: you scrolled up to them
                 Perf.mark("thread \(threadId) loads \(page.posts.count) earlier posts")
@@ -592,7 +597,7 @@ struct ThreadView: View {
                 model.notice = "Couldn't load earlier posts: \(error.localizedDescription)"
                 return
             }
-            while scroll.prepending != nil { try? await Task.sleep(for: .milliseconds(50)) }
+            guard await ThreadScroll.wait(until: { scroll.prepending == nil }, while: { shown }) else { return }
             try? await Task.sleep(for: .milliseconds(100))      // moved down by them: still near the top?
         }
     }
