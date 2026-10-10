@@ -403,6 +403,8 @@ fn describe(keys: &[Key]) -> String {
             out.push_str(&format!("# a number from {lo} to {hi}\n"));
         } else if k.kind == "theme" {
             out.push_str("# auto, or a theme's id (pointman themes list)\n");
+        } else if k.kind == "keys" {
+            out.push_str("# keys, like cmd+d or shift+cmd+d (ctrl, opt, shift, cmd and a key); [] for none\n");
         } else {
             out.push_str(&format!("# a {}\n", k.kind));
         }

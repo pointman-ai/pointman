@@ -149,6 +149,29 @@ pub fn coerce(key: &Key, typed: &str) -> Result<Value, String> {
             }
             Ok(json!(n))
         }
+        // an action's keys (keys/keys.toml): "cmd+d", "cmd+d,opt+cmd+d", a JSON list, or "" / "none" for none
+        "keys" => {
+            let typed: Vec<String> = if t.starts_with('[') {
+                serde_json::from_str(t).map_err(|_| format!("{}: keys, like cmd+d", key.key))?
+            } else if t.is_empty() || t == "none" {
+                vec![]
+            } else {
+                t.split(|c: char| c == ',' || c.is_whitespace()).filter(|k| !k.is_empty()).map(String::from).collect()
+            };
+            // the thread list's, a post's and a file's keys are taken only there, so may be one on its own
+            let alone = ["list.", "post.", "files."].iter().any(|p| key.key.strip_prefix("app.keys.").is_some_and(|id| id.starts_with(p)));
+            let mut out: Vec<String> = vec![];
+            for k in &typed {
+                let n = normalize_key(k, alone).map_err(|e| format!("{}: {e}", key.key))?;
+                if !out.contains(&n) {
+                    out.push(n);
+                }
+            }
+            if out.len() > MOST_KEYS {
+                return Err(format!("{}: at most {MOST_KEYS} keys", key.key));
+            }
+            Ok(json!(out))
+        }
         // `auto`, or a theme's id: core says whether there's one by that name
         "theme" => {
             let id = t.to_ascii_lowercase();
@@ -161,6 +184,56 @@ pub fn coerce(key: &Key, typed: &str) -> Result<Value, String> {
         }
         _ => Ok(serde_json::from_str(t).unwrap_or_else(|_| json!(typed))),
     }
+}
+
+const MODIFIERS: [&str; 4] = ["ctrl", "opt", "shift", "cmd"];
+const MOST_KEYS: usize = 4;
+
+/// A key as core keeps it (core's keybindings.normalize, the same messages): its modifiers in the order
+/// ctrl, opt, shift, cmd, then the key, which is a lowercase letter, a digit, a punctuation key or a name;
+/// with ctrl, opt or cmd, so it never takes what's typed, unless it's a place's (`alone`).
+pub fn normalize_key(trigger: &str, alone: bool) -> Result<String, String> {
+    const NAMED: [&str; 13] = ["up", "down", "left", "right", "enter", "escape", "tab", "space", "delete", "home", "end", "pageup", "pagedown"];
+    const PUNCTUATION: &str = "`-=[]\\;',./";
+    let t = trigger.trim();
+    if t.is_empty() {
+        return Err("a key, like cmd+d".into());
+    }
+    if t.ends_with('+') {
+        return Err(format!("{t}: + joins a key's parts; for the key + is on, write shift and ="));
+    }
+    let mut parts: Vec<&str> = t.split('+').collect();
+    let key = parts.pop().unwrap_or_default();
+    let mut seen: Vec<&str> = vec![];
+    for m in parts {
+        if !MODIFIERS.contains(&m) {
+            return Err(format!("{t}: {} isn't a modifier (ctrl, opt, shift or cmd)", if m.is_empty() { "nothing" } else { m }));
+        }
+        if seen.contains(&m) {
+            return Err(format!("{t}: {m} is there twice"));
+        }
+        seen.push(m);
+    }
+    let one = (key.chars().count() == 1).then(|| key.chars().next().unwrap());
+    let function = key.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| (1..=12).contains(&n) && key == format!("f{n}"));
+    let ok = NAMED.contains(&key)
+        || function
+        || one.is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || PUNCTUATION.contains(c));
+    if !ok {
+        if one.is_some_and(|c| c.is_uppercase()) {
+            return Err(format!("{t}: a letter is lowercase; add shift for a capital"));
+        }
+        let what = if key.is_empty() { "nothing" } else { key };
+        return Err(format!("{t}: {what} isn't a key (a letter, a digit, one of {PUNCTUATION} or a name like up, enter, escape, f1)"));
+    }
+    if !alone && !seen.iter().any(|m| ["ctrl", "opt", "cmd"].contains(m)) {
+        return Err(format!(
+            "{t}: a key takes ctrl, opt or cmd, so it never takes what you type (only the keys of the thread list, a post or a file can be one on its own)"
+        ));
+    }
+    let mut out: Vec<&str> = MODIFIERS.iter().copied().filter(|m| seen.contains(m)).collect();
+    out.push(key);
+    Ok(out.join("+"))
 }
 
 /// A value as TOML writes it (`"close"`, `true`, `3`), always on one line: a string with a newline in it
@@ -229,6 +302,8 @@ pub fn render(keys: &[Key], config: &Value) -> String {
                 about = format!("{lo} to {hi} · {about}");
             } else if k.kind == "theme" {
                 about = format!("auto, or a theme's id · {about}");
+            } else if k.kind == "keys" {
+                about = format!("keys, like cmd+d; [] for none · {about}");
             }
             let value = set.contains(&k.key.as_str()).then(|| &config["values"][&k.key]);
             render_key(&mut out, &k.doc, &about, place(&k.key).1, value, &k.default);
@@ -721,6 +796,30 @@ pub mod tests {
         let text = render(&all, &json!({"version": 1, "values": {}, "set": []}));
         assert!(text.contains("(0.1 to 1 · default 1.0)"), "{text}");
         assert!(text.contains("(auto, or a theme's id · default \"auto\")"), "{text}");
+    }
+
+    #[test]
+    fn keys_are_kept_as_core_keeps_them() {
+        // James, thread 5827 [6735]: every app key a setting (keys/keys.toml), each as core's keybindings writes it
+        let all = keys(&json!({"keys": [
+            {"key": "app.keys.panels.split_right", "type": "keys", "default": ["cmd+d"], "doc": "Split Right: a panel to the right."},
+            {"key": "app.keys.list.next", "type": "keys", "default": ["j"], "doc": "Next in the List: the thread below."}]}), None);
+        let list = find(&all, "app.keys.list.next").unwrap();
+        assert_eq!(coerce(list, "n,shift+/").unwrap(), json!(["n", "shift+/"]));   // a place's key on its own
+        let k = find(&all, "app.keys.panels.split_right").unwrap();
+        assert!(coerce(k, "n").unwrap_err().contains("only the keys of the thread list"));
+        assert_eq!(coerce(k, "cmd+shift+e").unwrap(), json!(["shift+cmd+e"]));
+        assert_eq!(coerce(k, "cmd+e, opt+cmd+e,cmd+e").unwrap(), json!(["cmd+e", "opt+cmd+e"]));
+        assert_eq!(coerce(k, r#"["ctrl+cmd+="]"#).unwrap(), json!(["ctrl+cmd+="]));
+        assert_eq!(coerce(k, "none").unwrap(), json!([]));
+        assert_eq!(coerce(k, "cmd+/").unwrap(), json!(["cmd+/"]));
+        assert_eq!(coerce(k, "ctrl+f12").unwrap(), json!(["ctrl+f12"]));
+        for (bad, says) in [("shift+d", "ctrl, opt or cmd"), ("cmd+D", "lowercase"), ("super+d", "isn't a modifier"),
+                            ("cmd++", "+ joins"), ("cmd+cmd+d", "twice"), ("cmd+f13", "isn't a key"), ("cmd+a,cmd+b,cmd+c,cmd+d,cmd+e", "at most 4")] {
+            assert!(coerce(k, bad).unwrap_err().contains(says), "{bad}");
+        }
+        let text = render(&all, &json!({"version": 1, "values": {}, "set": []}));
+        assert!(text.contains("(keys, like cmd+d; [] for none · default [\"cmd+d\"])"), "{text}");
     }
 
     #[test]

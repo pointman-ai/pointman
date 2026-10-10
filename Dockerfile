@@ -27,6 +27,8 @@ COPY src ./src
 COPY extensions ./extensions
 # the built-in themes and their schema (themes.py checks a person's own against them)
 COPY themes ./themes
+# the apps' keys: each action's a setting of yours, app.keys.* (keybindings.py)
+COPY keys ./keys
 RUN uv sync --frozen --no-dev --extra s3 --extra postgres --no-editable
 COPY --from=pointman /out/ /app/node-dist/
 ENV PATH="/app/.venv/bin:$PATH"

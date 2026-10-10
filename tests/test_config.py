@@ -144,3 +144,69 @@ def test_pane_opacity_and_the_terminals_theme(env):  # noqa: F811
     r = c.put("/v1/me/config", headers=james, json={"version": r.json()["version"],
                                                      "values": {"app.panes.terminal.theme": None}})
     assert r.json()["values"]["app.panes.terminal.theme"] == "auto"
+
+
+def test_every_app_key_is_a_setting_from_keys_toml(env):  # noqa: F811
+    """James, thread 5827 [6735]: each action in keys/keys.toml is `app.keys.<id>`, its keys as today's by
+    default, kept canonical, and a key does one thing."""
+    import tomllib
+
+    from messageboard.server import keybindings
+
+    c, james = env["client"], env["james"]
+    actions = tomllib.loads(open("keys/keys.toml").read())["action"]
+    schema = {k["key"]: k for k in c.get("/v1/config/schema", headers=james).json()["keys"]}
+    for a in actions:
+        k = schema[f"app.keys.{a['id']}"]
+        assert k["type"] == "keys" and k["default"] == a["keys"] and a["name"] in k["doc"]
+        alone = keybindings.place(a["id"]) is not None                      # list.*, post.*, files.*
+        assert all(keybindings.normalize(t, alone) == t for t in a["keys"]), a   # canonical already
+        assert set(a["on"]) <= {"mac", "ipad"}
+    assert keybindings.clash({}) is None, "the defaults clash"
+    values = c.get("/v1/me/config", headers=james).json()["values"]
+    assert values["app.keys.panels.split_right"] == ["cmd+d"] and values["app.keys.thread.rename"] == []
+
+    # kept canonical; one key twice is once; [] is none
+    r = c.put("/v1/me/config", headers=james, json={"version": 0, "values": {
+        "app.keys.panels.split_right": ["cmd+shift+e", "shift+cmd+e"], "app.keys.thread.stop_agent": []}})
+    assert r.status_code == 200, r.text
+    got, v = r.json()["values"], r.json()["version"]
+    assert got["app.keys.panels.split_right"] == ["shift+cmd+e"] and got["app.keys.thread.stop_agent"] == []
+
+    for bad, says in ((["shift+d"], "ctrl, opt or cmd"), (["cmd+D"], "lowercase"), (["super+d"], "modifier"),
+                      ("cmd+d", "a list of keys"), (["cmd+a", "cmd+b", "cmd+c", "cmd+e", "cmd+g"], "at most 4"),
+                      (["cmd++"], "+ joins")):
+        r = c.put("/v1/me/config", headers=james, json={"version": v, "values": {"app.keys.thread.rename": bad}})
+        assert r.status_code == 400 and says in r.json()["error"]["message"], (bad, r.text)
+
+    # a key does one thing: ⌘K is Jump To's; a swap is one change
+    r = c.put("/v1/me/config", headers=james, json={"version": v, "values": {"app.keys.thread.rename": ["cmd+k"]}})
+    assert r.status_code == 400
+    assert "go.jump" in r.json()["error"]["message"] and "thread.rename" in r.json()["error"]["message"]
+    r = c.put("/v1/me/config", headers=james, json={"version": v, "values": {
+        "app.keys.thread.rename": ["cmd+k"], "app.keys.go.jump": ["shift+cmd+k"]}})
+    assert r.status_code == 200, r.text
+    v = r.json()["version"]
+    # the old ⌘D is free now that Split Right has another; a panel key with several panels may share one
+    r = c.put("/v1/me/config", headers=james, json={"version": v, "values": {
+        "app.keys.thread.copy_link": ["cmd+d"], "app.keys.panels.focus_left": ["cmd+d"]}})
+    assert r.status_code == 200, r.text
+    r = c.put("/v1/me/config", headers=james, json={"version": r.json()["version"], "values": {
+        "app.keys.panels.focus_right": ["cmd+d"]}})
+    assert r.status_code == 400 and "panels.focus_left" in r.json()["error"]["message"]
+
+
+def test_the_thread_lists_a_posts_and_a_files_keys_can_be_one_key(env):  # noqa: F811
+    """James, thread 5827 [6746]: everything by the keyboard, the list's and a post's keys too. Taken only
+    there, never while typing, they may be a key on its own; two places may share one, one place may not."""
+    c, james = env["client"], env["james"]
+    r = c.put("/v1/me/config", headers=james, json={"version": 0, "values": {
+        "app.keys.list.next": ["n"], "app.keys.post.next": ["down", "n"], "app.keys.list.shortcuts": ["shift+/"]}})
+    assert r.status_code == 200, r.text
+    assert r.json()["values"]["app.keys.list.next"] == ["n"]
+    v = r.json()["version"]
+    for bad, says in (({"app.keys.view.refresh": ["n"]}, "only the keys of the thread list"),
+                      ({"app.keys.list.previous": ["n"]}, "list.next"),
+                      ({"app.keys.list.previous": ["cmd+k"]}, "go.jump")):
+        r = c.put("/v1/me/config", headers=james, json={"version": v, "values": bad})
+        assert r.status_code == 400 and says in r.json()["error"]["message"], (bad, r.text)

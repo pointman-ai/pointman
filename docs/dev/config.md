@@ -21,7 +21,7 @@ settings change, and sends an edit of it to core (pm-cli's MB-366).
 
 | Route | Who | What |
 |---|---|---|
-| `GET /v1/config/schema` | any token (apps, nodes, the CLI) | every key: `type` (enum, bool, handles), `values` (an enum's), `default`, `doc` |
+| `GET /v1/config/schema` | any token (apps, nodes, the CLI) | every key: `type` (enum, bool, handles, number, theme, keys), `values` (an enum's), `min`/`max` (a number's), `default`, `doc` |
 | `GET /v1/me/config` | you | `{version, values (every key, defaults filled in), set (keys you set), updated_at, updated_by}` |
 | `PUT /v1/me/config` | you | `{version, values}`: only the keys given change, `null` puts one back to its default. 409 with `current` when another device saved since; 400 for an unknown key or a bad value |
 | `GET`/`PUT /v1/node/config` | a node | the same, as the person who approved the node's machine key (404 until someone has) |
@@ -46,6 +46,43 @@ There are no other routes for these: the panes switch that was `/v1/me/panes` is
 rows moved here once (James, [5634]: a full switch, no old routes).
 
 A new key is a line in `person_config.KEYS` (server/person_config.py), with its doc.
+
+### The apps' keys: `app.keys.*`
+
+Every key the apps have is a setting of yours too (James, thread 5827 [6735]): one per action, `app.keys.<id>`,
+59 of them, from the menus to the panel keys, ⌘1–9 and the saved layouts. `keys/keys.toml` lists them, each with
+its name, what it does and its keys by default, and core (`server/keybindings.py`), the apps and the Settings page
+read it. A new action is an entry there.
+
+In app.toml:
+
+```toml
+[keys.panels]
+split_right = ["cmd+e"]                     # ⌘D by default
+even = ["ctrl+cmd+=", "opt+cmd+="]          # an action can have up to 4
+[keys.thread]
+rename = ["shift+cmd+e"]                    # none by default
+stop_agent = []                             # none: nothing does it from the keyboard
+```
+
+```
+pointman config set app.keys.panels.split_right cmd+e
+pointman config set app.keys.panels.even "ctrl+cmd+=,opt+cmd+="
+pointman config set app.keys.thread.stop_agent none
+pointman config unset app.keys.panels.split_right     # ⌘D again
+```
+
+- **A key** is its modifiers, then the key, joined by `+`: `ctrl`, `opt`, `shift`, `cmd`, and a lowercase
+  letter, a digit, one of `` ` - = [ ] \ ; ' , . / `` or a name (`up`, `down`, `left`, `right`, `enter`,
+  `escape`, `tab`, `space`, `delete`, `home`, `end`, `pageup`, `pagedown`, `f1` to `f12`). It takes `ctrl`,
+  `opt` or `cmd`, so it never takes what you type. Core keeps it with the modifiers in that order
+  (`cmd+shift+d` is kept as `shift+cmd+d`), so app.toml, the apps and a clash compare them as they are.
+- **A key does one thing.** Core refuses a change that would give two actions the same key, naming both; to
+  swap two, change both in one `PUT`. The exception: an action marked `several` in keys.toml acts only with two
+  or more panels open, so it may share a key with one that isn't, as ⌥⌘↑ moves to the panel above with several
+  panels and selects a post with one.
+- **The apps** lay your keys over keys.toml's and follow `config.updated`, so a change shows in the menus at
+  once. Settings › Keys records a key as you press it. The iPad's Panels menu takes the same panel keys.
 
 ## Extension settings: a folder each
 

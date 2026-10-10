@@ -1553,7 +1553,7 @@ class LayoutOut(BaseModel):
 class ConfigKeyOut(BaseModel):
     """One setting: what it takes, its default, and what it does (`pointman config list --defaults`)."""
     key: str = Field(examples=["app.panes.terminal.on_exit"])
-    type: str = Field(description="enum | bool | handles | number | theme")
+    type: str = Field(description="enum | bool | handles | number | theme | keys")
     default: Any = None
     doc: str
     values: list[str] | None = Field(None, description="an enum's")

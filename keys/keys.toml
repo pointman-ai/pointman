@@ -4,13 +4,18 @@
 #
 # A key is its modifiers and then the key itself, joined by "+": ctrl, opt, shift and cmd, in that order,
 # then a lowercase letter, a digit, one of ` - = [ ] \ ; ' , . / or a name: up, down, left, right, enter,
-# escape, tab, space, delete, home, end, pageup, pagedown, f1 to f12. It takes ctrl, opt or cmd (shift on
-# its own would take a capital letter from what you type). "opt+cmd+up", "ctrl+shift+cmd+left", "cmd+/".
+# escape, tab, space, delete (⌫), home, end, pageup, pagedown, f1 to f12. It takes ctrl, opt or cmd
+# (shift on its own would take a capital letter from what you type). "opt+cmd+up", "ctrl+shift+cmd+left",
+# "cmd+/". The keys of a place, list.* (the thread list), post.* (a selected post) and files.* (a file
+# open full size), are taken only there, never while you type, so they can be a key on its own or with
+# shift: "j", "shift+/" (?).
 #
 # An action takes a list: none ([], nothing does it from the keyboard), one key or more. A key does one
-# thing: two actions can't have the same key, except that one of the `several` ones (they act only with
-# two or more panels open) may share a key with one that isn't, as ⌥⌘↑ moves to the panel above with
-# several panels and selects a post with one.
+# thing: two actions can't have the same key, but for these, which act in different places:
+#   - one of the `several` ones (they act only with two or more panels open) and one that isn't, as ⌥⌘↑
+#     moves to the panel above with several panels and selects a post with one;
+#   - two in different places (list.*, post.*, files.*), as E marks a thread done in the list and edits
+#     a selected post.
 #
 #   id       the setting's name after app.keys.
 #   name     as the menu and Settings › Keys say it
@@ -125,6 +130,13 @@ doc = "Show or hide the open terminal beside the thread"
 on = ["mac"]
 
 [[action]]
+id = "view.sidebar"
+name = "Show or Hide Sidebar"
+keys = ["ctrl+cmd+s"]
+doc = "Show the sidebar (channels, inbox, machines) or hide it, with the same key"
+on = ["mac"]
+
+[[action]]
 id = "view.shortcuts"
 name = "Keyboard Shortcuts"
 keys = ["cmd+/"]
@@ -225,10 +237,186 @@ doc = "Open the previous thread with something new in the open channel"
 on = ["mac"]
 
 [[action]]
+id = "go.next_thread"
+name = "Next Thread"
+keys = ["ctrl+opt+down"]
+doc = "Open the thread below the open one in the thread list"
+on = ["mac"]
+
+[[action]]
+id = "go.previous_thread"
+name = "Previous Thread"
+keys = ["ctrl+opt+up"]
+doc = "Open the thread above the open one in the thread list"
+on = ["mac"]
+
+[[action]]
+id = "go.next_channel"
+name = "Next Channel"
+keys = ["ctrl+opt+shift+down"]
+doc = "Open the channel below the open one in the sidebar"
+on = ["mac"]
+
+[[action]]
+id = "go.previous_channel"
+name = "Previous Channel"
+keys = ["ctrl+opt+shift+up"]
+doc = "Open the channel above the open one in the sidebar"
+on = ["mac"]
+
+[[action]]
 id = "go.search"
 name = "Search"
 keys = ["cmd+f"]
 doc = "Search the board"
+on = ["mac"]
+
+# Focus: where the keys go, a part of the window at a time
+
+[[action]]
+id = "focus.sidebar"
+name = "Go to the Sidebar"
+keys = ["opt+cmd+1"]
+doc = "Put the focus in the sidebar, showing it if it's hidden: ↑↓ move through it, ↵ opens what's selected"
+on = ["mac"]
+
+[[action]]
+id = "focus.threads"
+name = "Go to the Thread List"
+keys = ["opt+cmd+2"]
+doc = "Put the focus in the thread list: the list's keys work there"
+on = ["mac"]
+
+# In the thread list (list.*), when it has the focus
+
+[[action]]
+id = "list.next"
+name = "Next in the List"
+keys = ["j"]
+doc = "Select the thread below (↓ always does it too)"
+on = ["mac"]
+
+[[action]]
+id = "list.previous"
+name = "Previous in the List"
+keys = ["k"]
+doc = "Select the thread above (↑ always does it too)"
+on = ["mac"]
+
+[[action]]
+id = "list.reply"
+name = "Reply to It"
+keys = ["enter"]
+doc = "Put the cursor in the selected thread's reply box"
+on = ["mac"]
+
+[[action]]
+id = "list.select_post"
+name = "Into Its Posts"
+keys = ["right"]
+doc = "Select the selected thread's newest post"
+on = ["mac"]
+
+[[action]]
+id = "list.done"
+name = "Done"
+keys = ["e"]
+doc = "In Needs you: mark the selected one done"
+on = ["mac"]
+
+[[action]]
+id = "list.shortcuts"
+name = "Keyboard Shortcuts"
+keys = ["shift+/"]
+doc = "Show every key and what it does"
+on = ["mac"]
+
+# On a selected post (post.*)
+
+[[action]]
+id = "post.next"
+name = "Next Post"
+keys = ["down", "j"]
+doc = "Select the post below"
+on = ["mac"]
+
+[[action]]
+id = "post.previous"
+name = "Previous Post"
+keys = ["up", "k"]
+doc = "Select the post above"
+on = ["mac"]
+
+[[action]]
+id = "post.react"
+name = "React"
+keys = ["r"]
+doc = "React to the selected post: then 1 to 6 picks the reaction"
+on = ["mac"]
+
+[[action]]
+id = "post.edit"
+name = "Edit"
+keys = ["e"]
+doc = "Edit the selected post, if it's yours"
+on = ["mac"]
+
+[[action]]
+id = "post.delete"
+name = "Delete"
+keys = ["delete"]
+doc = "Delete the selected post, if it's yours"
+on = ["mac"]
+
+[[action]]
+id = "post.reply"
+name = "Reply"
+keys = ["enter"]
+doc = "Reply to the selected post"
+on = ["mac"]
+
+[[action]]
+id = "post.copy_link"
+name = "Copy Its Link"
+keys = ["l"]
+doc = "Copy the selected post's link"
+on = ["mac"]
+
+[[action]]
+id = "post.copy_text"
+name = "Copy Its Text"
+keys = ["c"]
+doc = "Copy the selected post's text"
+on = ["mac"]
+
+[[action]]
+id = "post.to_reply"
+name = "Back to Typing"
+keys = ["escape"]
+doc = "Leave the posts for the reply box; the draft is still there"
+on = ["mac"]
+
+[[action]]
+id = "post.to_list"
+name = "Back to the List"
+keys = ["left"]
+doc = "Leave the posts for the thread list"
+on = ["mac"]
+
+# A file open full size (files.*)
+
+[[action]]
+id = "files.next"
+name = "Next File"
+keys = ["right"]
+doc = "The thread's next file"
+on = ["mac"]
+
+[[action]]
+id = "files.previous"
+name = "Previous File"
+keys = ["left"]
+doc = "The thread's previous file"
 on = ["mac"]
 
 # Panels

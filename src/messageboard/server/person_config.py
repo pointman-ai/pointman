@@ -10,13 +10,13 @@ import math
 import re
 from dataclasses import dataclass
 
-from . import audit, db
+from . import audit, db, keybindings
 
 
 @dataclass(frozen=True)
 class Key:
     key: str
-    type: str                   # "enum" | "bool" | "handles" | "number" | "theme"
+    type: str                   # "enum" | "bool" | "handles" | "number" | "theme" | "keys"
     default: object
     doc: str
     values: tuple = ()          # an enum's
@@ -45,6 +45,8 @@ KEYS: tuple[Key, ...] = (
     Key("app.panes.terminal.theme", "theme", "auto",
         "Whose colours terminals take: `auto`, the Pointman theme showing; or a theme's id, a built-in one like "
         "`miami` or one of yours, whose `[terminal]` they wear (today's dark terminal if it has none)."),
+    # James, thread 5827 [6735]: every key the apps have, one setting each, from keys/keys.toml
+    *(Key(f"app.keys.{a.id}", "keys", list(a.keys), f"{a.name}: {a.doc}.") for a in keybindings.actions()),
 )
 BY_KEY = {k.key: k for k in KEYS}
 
@@ -79,6 +81,11 @@ def check(key: str, value):
         if not isinstance(value, str) or not (value == "auto" or THEME_ID.fullmatch(value)):
             raise Refused(400, f"{key} is auto or a theme's id, like \"miami\", not {value!r}")
         return value
+    if k.type == "keys":
+        try:
+            return keybindings.check(value, alone=keybindings.place(key.removeprefix("app.keys.")) is not None)
+        except ValueError as e:
+            raise Refused(400, f"{key}: {e}") from None
     return value
 
 
@@ -137,6 +144,11 @@ def save(conn, member_id: int, version: int, changes: dict, by: int) -> dict:
                 own.pop(k, None)
             else:
                 own[k] = v
+        if any(BY_KEY[k].type == "keys" for k in checked):
+            # one key does one thing: what these keys and the ones kept say together
+            prefix = "app.keys."
+            if problem := keybindings.clash({k[len(prefix):]: v for k, v in own.items() if k.startswith(prefix)}):
+                raise Refused(400, problem)
         if row is None:
             conn.execute("""INSERT INTO person_config (member_id, version, config, updated_at, updated_by)
                             VALUES (?, 1, ?, ?, ?)""", (member_id, db.dumps(own), t, by))

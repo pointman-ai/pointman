@@ -230,6 +230,8 @@ def example(k) -> str:
         return "0.8"
     if k.type == "theme":
         return "miami"
+    if k.type == "keys":
+        return "ctrl+cmd+d" if k.default else "shift+cmd+e"
     return "…"
 
 
@@ -239,6 +241,8 @@ def takes(k) -> str | None:
         return f"{k.min:g} to {k.max:g}"
     if k.type == "theme":
         return "auto, or a theme's id"
+    if k.type == "keys":
+        return "keys, like cmd+d or opt+cmd+up ([] for none): keys/keys.toml has the format"
     return None
 
 

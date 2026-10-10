@@ -950,7 +950,7 @@
       "type": "number"
      },
      "type": {
-      "description": "enum | bool | handles | number | theme",
+      "description": "enum | bool | handles | number | theme | keys",
       "title": "Type",
       "type": "string"
      },

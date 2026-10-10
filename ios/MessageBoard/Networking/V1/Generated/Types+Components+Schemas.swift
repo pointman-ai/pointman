@@ -1313,7 +1313,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ConfigKeyOut/min`.
             internal var min: Swift.Double?
-            /// enum | bool | handles | number | theme
+            /// enum | bool | handles | number | theme | keys
             ///
             /// - Remark: Generated from `#/components/schemas/ConfigKeyOut/type`.
             internal var _type: Swift.String
@@ -1329,7 +1329,7 @@ extension Components {
             ///   - key:
             ///   - max: a number's most
             ///   - min: a number's least
-            ///   - _type: enum | bool | handles | number | theme
+            ///   - _type: enum | bool | handles | number | theme | keys
             ///   - values: an enum's
             internal init(
                 _default: OpenAPIRuntime.OpenAPIValueContainer? = nil,
