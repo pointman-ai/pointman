@@ -11,6 +11,7 @@ can @mention that session and nobody else. Its parent is the member whose token 
 
 from __future__ import annotations
 
+import json
 import re
 
 from . import audit, db
@@ -77,6 +78,25 @@ def handle_for(conn, name: str, session_id: str) -> str:
     return handle
 
 
+HANDLE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+
+
+def usage(s: dict) -> tuple:
+    """What a reported session uses (footprint.rs), as machine_sessions keeps it: which of the node's agents
+    it is, its processes' memory (MB), how many, its biggest three by name, and its scratch folder (MB, and
+    whether that walk stopped short, as 1 or 0: the db layer sends a bool as a number). Anything malformed is
+    left out, never refused: the report's the session list first."""
+    def number(v, most: float) -> float | None:
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= most else None
+    handle = s.get("handle") if isinstance(s.get("handle"), str) and HANDLE.fullmatch(s["handle"]) else None
+    procs = s.get("procs") if isinstance(s.get("procs"), int) and not isinstance(s.get("procs"), bool) \
+        and 0 <= s["procs"] <= 1_000_000 else None
+    top = [[n[:64], number(m, 1e7)] for n, m in (t for t in s.get("top") or [] if isinstance(t, list) and len(t) == 2)
+           if isinstance(n, str) and number(m, 1e7) is not None][:3] if isinstance(s.get("top"), list) else []
+    return (handle, number(s.get("ram_mb"), 1e7), procs, json.dumps(top) if top else None,
+            number(s.get("scratch_mb"), 1e9), int(s.get("scratch_partial") is True))
+
+
 def report(conn, machine: str, sessions: list[dict]) -> None:
     """A machine's live sessions (from its registry): kept for lookups and the dashboard. Each
     one that can reach the board (the Mac sends the hash of the board token it's set up with)
@@ -92,15 +112,19 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
     with db.transaction(conn):
         conn.execute("DELETE FROM machine_sessions WHERE machine = ?", (machine,))
         for s in sessions:
+            u = usage(s)
             conn.execute("""INSERT INTO machine_sessions
-                            (machine, session_id, name, cwd, pid, status, kind, version, started_at, seen_at)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            (machine, session_id, name, cwd, pid, status, kind, version, started_at, seen_at,
+                             handle, ram_mb, procs, top, scratch_mb, scratch_partial)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? = 1)
                             ON CONFLICT (machine, session_id) DO UPDATE SET name = excluded.name, cwd = excluded.cwd,
                                 pid = excluded.pid, status = excluded.status, kind = excluded.kind,
                                 version = excluded.version, started_at = excluded.started_at,
-                                seen_at = excluded.seen_at""",
+                                seen_at = excluded.seen_at, handle = excluded.handle, ram_mb = excluded.ram_mb,
+                                procs = excluded.procs, top = excluded.top, scratch_mb = excluded.scratch_mb,
+                                scratch_partial = excluded.scratch_partial""",
                          (machine, s["session_id"], s.get("name"), s.get("cwd"), s.get("pid"), s.get("status"),
-                          s.get("kind"), s.get("version"), s.get("started_at"), t))
+                          s.get("kind"), s.get("version"), s.get("started_at"), t, *u))
         live = {s["session_id"]: s for s in sessions}
         ids = list(live)
         # only the members this report touches: its live sessions, and those not closed yet. Every session a

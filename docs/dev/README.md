@@ -25,6 +25,7 @@ Start with the overview, then architecture, then the page for your area.
 | [Security review, 4 October](security-review-2026-10-04.md) | The review of the stream, waking, the Rust node and the vault: findings, fixes, what's left |
 | [Core](core.md) | API v1 in core: workspaces, tokens, routes, events, the agent registry |
 | [Behaviours](behaviors.md) | Optional guidance for agents, like the `karpathy` rules: the package, how it reaches a wake, who installs it, and the bench results |
+| [Resources](resources.md) | What each agent uses on a machine (measured per session), and the garbage collection and limits that follow |
 
 The Rust node and its crates have READMEs of their own: [`node/`](../../node/README.md) (`pointman-node`),
 [`crates/pointman-vault`](../../crates/pointman-vault/README.md) and [`crates/pointman-herdr`](../../crates/pointman-herdr/README.md).

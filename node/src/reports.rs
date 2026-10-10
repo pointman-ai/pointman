@@ -12,6 +12,10 @@
 //!   with the hash of the board token it's set up with, so core knows whose it is without the token.
 //! - **Metrics** (`/v1/node/agent/metrics`, each minute): CPU, memory, GPU, temperature and load, for the
 //!   telemetry board, from the tools the system ships (agent/machine.py's readings).
+//! - **What each session uses** goes with the sessions it reports (James, thread 6216 [7324]: measure
+//!   first): `ram_mb`, `procs` and its biggest processes (`top`), worked out when a report goes, and
+//!   `scratch_mb` (`scratch_partial` when the walk stopped short), sized in the background every 15
+//!   minutes (footprint.rs).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -99,6 +103,42 @@ pub fn live_sessions(registry: &Path, claude_json: &Path, skip: &[PathBuf]) -> V
     }
     out.sort_by(|a, b| a["session_id"].as_str().cmp(&b["session_id"].as_str()));
     out
+}
+
+/// The sessions with what each uses: its processes' memory now, and its scratch folder's last size; and
+/// which agent it is, when it's one of this node's.
+pub fn with_usage(
+    mut live: Vec<Value>,
+    sizes: &crate::footprint::Sizes,
+    agents: &std::collections::HashMap<String, String>,
+) -> Vec<Value> {
+    let root = crate::footprint::claude_tmp();
+    let ids: Vec<(String, i32, Option<PathBuf>)> = live
+        .iter()
+        .filter_map(|s| {
+            let sid = s["session_id"].as_str()?;
+            Some((sid.to_string(), s["pid"].as_i64()? as i32, crate::footprint::scratch_of(&root, sid)))
+        })
+        .collect();
+    let usage = crate::footprint::per_session(&crate::footprint::processes(), &ids);
+    for s in &mut live {
+        let sid = s["session_id"].as_str().unwrap_or_default().to_string();
+        if let Some(handle) = agents.get(&sid) {
+            s["handle"] = json!(handle);
+        }
+        if let Some(u) = usage.get(&sid) {
+            s["ram_mb"] = json!(u.ram_mb);
+            s["procs"] = json!(u.procs);
+            s["top"] = json!(u.top);
+        }
+        if let Some((mb, all)) = sizes.get(&sid) {
+            s["scratch_mb"] = json!(mb);
+            if !all {
+                s["scratch_partial"] = json!(true);
+            }
+        }
+    }
+    live
 }
 
 // ------------------------------------------------------------------------------- metrics
@@ -334,7 +374,14 @@ pub struct Reports {
     pub agents_dir: PathBuf,
     /// Where free disk is measured (the node's cache).
     pub disk: PathBuf,
+    /// The sessions' scratch folders' last sizes.
+    pub sizes: Arc<crate::footprint::Sizes>,
+    /// Which of this node's agents each session is, by session id.
+    pub agents: Option<Agents>,
 }
+
+/// This node's agents by their session id.
+pub type Agents = Arc<dyn Fn() -> std::collections::HashMap<String, String> + Send + Sync>;
 
 impl Reports {
     pub fn default_skip(extensions_dir: &Path) -> Vec<PathBuf> {
@@ -350,10 +397,11 @@ impl Reports {
 
     pub fn start(self) {
         let me = Arc::new(self);
-        let (a, b, c) = (me.clone(), me.clone(), me);
+        let (a, b, c, d) = (me.clone(), me.clone(), me.clone(), me);
         tokio::spawn(async move { a.heartbeat().await });
         tokio::spawn(async move { b.sessions().await });
         tokio::spawn(async move { c.metrics().await });
+        tokio::spawn(async move { d.scratch().await });
     }
 
     /// What the heartbeat says (the Python node's `info()`, less what moved: Resolve is an extension now).
@@ -416,6 +464,9 @@ impl Reports {
             )
             .unwrap_or_default();
             if key != last || now() - sent > 60.0 {
+                let (sizes, mut live) = (self.sizes.clone(), live);
+                let agents = self.agents.as_ref().map(|a| a()).unwrap_or_default();
+                live = tokio::task::spawn_blocking(move || with_usage(live, &sizes, &agents)).await.unwrap_or_default();
                 let body = json!({"machine": self.machine, "sessions": live});
                 match post(&self.stream, "/v1/node/agent/sessions", &body).await {
                     Ok(s) if s < 300 => (last, sent) = (key, now()),
@@ -424,6 +475,27 @@ impl Reports {
                 }
             }
             tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+    }
+
+    /// Sizes the open sessions' scratch folders, each at most every 15 minutes, one at a time.
+    async fn scratch(self: Arc<Self>) {
+        loop {
+            let (registry, claude_json, skip, sizes) =
+                (self.registry.clone(), self.claude_json.clone(), self.skip.clone(), self.sizes.clone());
+            let _ = tokio::task::spawn_blocking(move || {
+                let root = crate::footprint::claude_tmp();
+                let live: Vec<(String, PathBuf)> = live_sessions(&registry, &claude_json, &skip)
+                    .iter()
+                    .filter_map(|s| {
+                        let sid = s["session_id"].as_str()?;
+                        Some((sid.to_string(), crate::footprint::scratch_of(&root, sid)?))
+                    })
+                    .collect();
+                sizes.refresh(&live);
+            })
+            .await;
+            tokio::time::sleep(Duration::from_secs(60)).await;
         }
     }
 
@@ -453,6 +525,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_session_goes_with_what_it_uses_and_whose_it_is() {
+        let me = std::process::id() as i64;
+        let live = vec![json!({"session_id": "s-me", "pid": me}), json!({"session_id": "s-gone", "pid": 999_999_999})];
+        let agents = std::collections::HashMap::from([("s-me".to_string(), "loupe".to_string())]);
+        let out = with_usage(live, &crate::footprint::Sizes::default(), &agents);
+        assert_eq!(out[0]["handle"], "loupe");
+        assert!(out[0]["ram_mb"].as_f64().is_some_and(|m| m > 0.0) && out[0]["procs"].as_u64() >= Some(1), "{}", out[0]);
+        assert!(out[0]["top"][0][0].is_string(), "{}", out[0]);
+        assert!(out[0].get("scratch_mb").is_none(), "not sized yet");
+        assert_eq!((out[1].get("handle"), &out[1]["procs"]), (None, &json!(0)));
     }
 
     #[test]

@@ -1167,6 +1167,11 @@ struct Reported {
 }
 
 impl Waker {
+    /// Which of this node's agents each session is, by session id (the sessions report names them).
+    pub fn agents_by_session(&self) -> HashMap<String, String> {
+        self.known.lock().unwrap().iter().map(|(h, id)| (id.clone(), h.clone())).collect()
+    }
+
     pub fn new(opts: Options, sessions: Arc<Sessions>, stream: Arc<Stream>) -> Arc<Self> {
         let logs = run_logs(&opts.state_dir);
         let print = crate::runs::Runs::new(stream.clone(), logs);

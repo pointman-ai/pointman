@@ -1,0 +1,70 @@
+# What agents use: measuring, garbage collection and limits
+
+James, thread 6216 [7231]: each agent gets limited resources, and what it leaves behind is collected. He
+picked the order in [7324]: **measure first, then garbage collection, then limits**, so the limits are set
+from real numbers.
+
+What mac-m4 showed on 10 October (6216 [7234], [7720]):
+
+- **Disk** ran out first: 4 GB free of 1.8 TB. Agents' build folders in /private/tmp were 215 GB (125 GB
+  untouched for a day), simulators 86 GB in 35 devices (one set per iOS agent), and Claude Code's scratch
+  folders 76 GB.
+- **Memory** wasn't tight (79% free). By footprint, the four booted simulators held 21 GB, the Claude Code
+  sessions 7 GB, Docker 6 GB, and 198 leftover test Postgres processes 2.4 GB. One session's Node.js
+  process alone held 7.9 GB.
+
+## 1. Measuring (built)
+
+Each node reports, with the Claude Code sessions it already sends (`/v1/node/agent/sessions`), what each
+one uses (`node/src/footprint.rs`):
+
+| Field | What |
+|---|---|
+| `handle` | which of the node's agents the session is (the waker's map), when it's one |
+| `ram_mb` | its processes' memory, as Activity Monitor counts it: macOS's footprint, Linux's PSS (else RSS) |
+| `procs` | how many processes |
+| `top` | its three biggest, by name, in MB |
+| `scratch_mb` | its scratch folder, `/tmp/claude-<uid>/<project>/<session id>`; `scratch_partial` past 2M entries |
+
+- **Its processes:** the session's own (the pid in Claude Code's registry) and everything under it, plus
+  any process working in its scratch folder, with everything under that. A test database left behind when
+  its shell went now has launchd or init as its parent, but it keeps its working folder, so it still counts.
+  A session started inside another's tree (a `claude -p` it ran) keeps its own processes.
+- **When:** memory with each report (once a minute, or on a change), about 0.25 s for 42 sessions on
+  mac-m4; the scratch folders in the background, each at most every 15 minutes, never following a link or
+  leaving its disk.
+- **Only this user's processes** are read, and only their names, sizes, parents and working folders. Never
+  their arguments or environment, which can hold tokens.
+
+Core keeps the numbers with the session (`machine_sessions`) and lists them on each node in `GET
+…/nodes` as `usage`, the most memory first: `who` (the agent, or the session's name), `ram_mb`, `procs`,
+`top`, `scratch_mb`. They don't change a node's fingerprint, so they make no `node.updated` events.
+
+**Next for the apps:** the Machines page shows each machine's `usage`, and an agent's page shows its own.
+
+## 2. Garbage collection (next)
+
+The node collects what an agent leaves, by when it can no longer be in use:
+
+- **An agent is despawned:** its processes stop (TERM, then KILL after 10 s), and its scratch folder goes to
+  a trash folder that's emptied after a day.
+- **A session's leftover processes:** a process attributed to a session that has gone, or one with no
+  terminal whose parent is launchd or init and that has used no CPU for an hour, is stopped. An agent can
+  keep one for longer (`pointman keep <pid> 2h`).
+- **Build output** (a folder marked with `CACHEDIR.TAG`, as Cargo's are, Xcode's DerivedData, a `.venv`)
+  untouched for a day is deleted, in scratch folders and /tmp alike. Source and git folders are never
+  touched; a worktree goes only with its agent.
+- **Simulators** not booted for a day are erased (they keep their names), and booted ones with no
+  `xcodebuild` or `simctl` using them for 30 minutes are shut down.
+- **Disk low** (under 10% or 50 GB free): the oldest build output goes first, then caches untouched for a
+  week (Hugging Face models, uv's), until it's back over. The node says what it removed, in its log and on
+  the board.
+
+## 3. Limits (after)
+
+Set from what step 1 shows, per agent:
+
+- **Linux:** each session in a systemd scope with `MemoryMax`, so the kernel holds it there.
+- **macOS has no cgroups:** the node watches each session's footprint. Over a soft limit the agent is told
+  in its prompt; over the hard one its biggest child process (never the session itself) is stopped.
+- **Disk:** a quota on its scratch folder: told at 80%, no new runs over 100% until it's cleared.

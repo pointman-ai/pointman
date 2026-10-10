@@ -748,8 +748,22 @@ CREATE TABLE IF NOT EXISTS machine_sessions (
     version text,
     started_at double precision,
     seen_at double precision NOT NULL,
+    handle text,
+    ram_mb double precision,
+    procs integer,
+    top text,
+    scratch_mb double precision,
+    scratch_partial boolean,
     PRIMARY KEY (machine, session_id)
 );
+-- what each session uses (footprint.rs; James, thread 6216 [7324]: measure first): its processes' memory
+-- and its scratch folder, and which of the node's agents it is
+ALTER TABLE machine_sessions ADD COLUMN IF NOT EXISTS handle text;
+ALTER TABLE machine_sessions ADD COLUMN IF NOT EXISTS ram_mb double precision;
+ALTER TABLE machine_sessions ADD COLUMN IF NOT EXISTS procs integer;
+ALTER TABLE machine_sessions ADD COLUMN IF NOT EXISTS top text;
+ALTER TABLE machine_sessions ADD COLUMN IF NOT EXISTS scratch_mb double precision;
+ALTER TABLE machine_sessions ADD COLUMN IF NOT EXISTS scratch_partial boolean;
 CREATE TABLE IF NOT EXISTS session_lookups (
     tool_use_id text PRIMARY KEY,
     member_id bigint NOT NULL,

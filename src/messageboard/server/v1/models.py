@@ -92,6 +92,21 @@ class NodeOut(BaseModel):
     publishing: "NodePublishingOut | None" = Field(None, description="what its folder-watching is doing (the "
                                                                     "Python node's heartbeat)")
     sessions: list["ResidentSessionOut"] = Field([], description="its resident agents' sessions (herdr)")
+    usage: list["SessionUsageOut"] = Field([], description="what each Claude Code session open on it uses, the "
+                                                          "most memory first (James, thread 6216: measure first)")
+
+
+class SessionUsageOut(BaseModel):
+    """What one session on a node uses, as the node last measured it (footprint.rs)."""
+    who: str = Field(description="the agent's handle when it's one of the node's, else the session's name")
+    agent: bool = Field(description="whether `who` is an agent's handle")
+    ram_mb: float | None = Field(None, description="its processes' memory, as Activity Monitor counts it")
+    procs: int | None = Field(None, description="how many processes: its own tree, and any working in its "
+                                                "scratch folder")
+    top: list[tuple[str, float]] = Field([], description="its biggest processes by name, in MB, biggest first")
+    scratch_mb: float | None = Field(None, description="its scratch folder, sized every 15 minutes")
+    scratch_partial: bool = Field(False, description="the folder was too big to walk all of: it's at least that")
+    seen_at: str | None = None
 
 
 class ResidentSessionOut(BaseModel):

@@ -13,12 +13,13 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from .. import audit, avatars, board, db as core_db, devices, node_binding, pairing, sessions, vault
 from .common import FAILED_AUTH, ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, person, workspace
 from .models import (ApiCallOut, AppOut, AuditOut, MachineDecision, MachineKeyOut, MeChanges, MeOut, MemberOut, NodeOut,
-                     MemberChanges, NewPairing, NodePublishingOut, Page, ResidentSessionOut, Pair, Paired, PairingOut, ProgressOut, SessionOut, StatusCountsOut, StatusOut, PublishingFailureOut, PublishingJobOut,
+                     MemberChanges, NewPairing, NodePublishingOut, Page, ResidentSessionOut, SessionUsageOut, Pair, Paired, PairingOut, ProgressOut, SessionOut, StatusCountsOut, StatusOut, PublishingFailureOut, PublishingJobOut,
                      PushDevice, PushRegistered, WorkspaceOut)
 
 router = APIRouter()
 log = logging.getLogger("messageboard.v1.people")
 ONLINE_SECONDS = 90
+USAGE_SEEN = 300                    # a session's usage shows while its node reported it this recently
 
 
 def workspaces_of(c: sqlite3.Connection, member_id: int) -> list[WorkspaceOut]:
@@ -313,6 +314,14 @@ def nodes_out(c: sqlite3.Connection, x, workspace_id: int) -> list[NodeOut]:
     for r in c.execute("SELECT machine, handle, state, state_since FROM resident_sessions ORDER BY handle"):
         resident.setdefault(r["machine"], []).append(ResidentSessionOut(
             handle=r["handle"], state=r["state"], state_since=iso(r["state_since"])))
+    usage: dict[str, list[SessionUsageOut]] = {}
+    for r in c.execute("""SELECT machine, handle, name, session_id, ram_mb, procs, top, scratch_mb, scratch_partial,
+                                 seen_at FROM machine_sessions WHERE seen_at > ? AND ram_mb IS NOT NULL
+                          ORDER BY ram_mb DESC""", (now - USAGE_SEEN,)):
+        usage.setdefault(r["machine"], []).append(SessionUsageOut(
+            who=r["handle"] or r["name"] or r["session_id"][:8], agent=bool(r["handle"]), ram_mb=r["ram_mb"],
+            procs=r["procs"], top=[tuple(t) for t in json.loads(r["top"] or "[]")], scratch_mb=r["scratch_mb"],
+            scratch_partial=bool(r["scratch_partial"]), seen_at=iso(r["seen_at"])))
     out = []
     for r in c.execute("""SELECT t.id, t.name, a.last_seen, a.info, k.machine, k.opens
                           FROM tokens t JOIN workspace_members m ON m.member_id = t.member_id AND m.workspace_id = ?
@@ -334,7 +343,7 @@ def nodes_out(c: sqlite3.Connection, x, workspace_id: int) -> list[NodeOut]:
                            via="stream" if s else "http", kinds=list(s["kinds"]) if s else [],
                            extensions=node_extensions(s, info),
                            publishing=publishing_out(info),
-                           sessions=resident.get(machine, [])))
+                           sessions=resident.get(machine, []), usage=usage.get(machine, [])))
     return sorted(out, key=lambda n: (not n.online, n.name))
 
 

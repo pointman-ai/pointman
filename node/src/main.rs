@@ -14,6 +14,7 @@ mod direct;
 mod docs_publish;
 mod extensions;
 mod files;
+mod footprint;
 mod health;
 mod irohpaths;
 mod jobs;
@@ -962,6 +963,12 @@ async fn run(a: RunArgs) -> Result<()> {
                 "Library/Caches/message-board"
             } else {
                 ".cache/message-board"
+            }),
+            sizes: Default::default(),
+            agents: Some({
+                let w = waker.clone();
+                let agents: reports::Agents = std::sync::Arc::new(move || w.agents_by_session());
+                agents
             }),
         };
         reports.start();
