@@ -25,6 +25,7 @@ from .models import EventCounts, EventOut, EventPage, ThemesVersion
 
 router = APIRouter()
 GAP_AFTER = 5000      # (runs' progress makes many events: an hour away mustn't mean a reload)
+MAX_KINDS = 32        # in `except` and in `batch`
 POSTS = {"thread.created", "post.created", "post.edited", "reaction.changed", "question.updated",
          "permission.updated", "folder.updated"}
 COUNTED = {"thread.created", "post.created", "post.deleted", "thread.read"}       # they change your badges
@@ -45,10 +46,12 @@ def newest(c: sqlite3.Connection) -> int:
 
 
 def read(c: sqlite3.Connection, ctx, member_id: int, workspace_ids: list[int], after: int | None,
-         limit: int = 100, token_id: int | None = None) -> tuple[list[EventOut], int, bool]:
+         limit: int = 100, token_id: int | None = None, skip: frozenset[str] = frozenset()
+         ) -> tuple[list[EventOut], int, bool]:
     """(events, next cursor, gap) after `after`, as `member_id` may see them through `token_id`, in one
     snapshot. A layout.updated is only for the apps whose device uses that layout (its subject: the device's
-    id, or 0 for the shared one, which a token with no device reads)."""
+    id, or 0 for the shared one, which a token with no device reads). Kinds in `skip` are left out, and the
+    cursor moves past them as past those the reader can't see."""
     with core_db.snapshot(c):
         last = newest(c)
         if after is None:
@@ -69,8 +72,10 @@ def read(c: sqlite3.Connection, ctx, member_id: int, workspace_ids: list[int], a
                                AND (e.kind <> 'layout.updated' OR e.subject = COALESCE(
                                     (SELECT CASE WHEN d.share_panes THEN 0 ELSE d.id END FROM devices d
                                      WHERE d.member_id = ? AND d.token_id = ? ORDER BY d.id DESC LIMIT 1), 0))
+                               {f"AND e.kind NOT IN ({','.join('?' * len(skip))})" if skip else ""}
                              ORDER BY e.id LIMIT ?""",
-                         (after, *workspace_ids, member_id, member_id, member_id, token_id, limit)).fetchall()
+                         (after, *workspace_ids, member_id, member_id, member_id, token_id, *sorted(skip),
+                          limit)).fetchall()
         events = render(c, ctx, member_id, rows, token_id)
         return events, rows[-1]["id"] if len(rows) == limit else last, False
 
@@ -194,23 +199,51 @@ def channel_of(c: sqlite3.Connection, message_id: int) -> int | None:
     return row[0] if row else None
 
 
+def kinds(value: str | None, name: str) -> frozenset[str]:
+    """`a.b,c.d` as a set of event kinds (at most MAX_KINDS)."""
+    found = frozenset(k.strip() for k in (value or "").split(",") if k.strip())
+    if len(found) > MAX_KINDS or any(len(k) > 64 for k in found):
+        raise ApiError(400, "invalid_request", f"{name}: at most {MAX_KINDS} event kinds, comma-separated")
+    return found
+
+
 @router.get("/workspaces/{ws}/events", response_model=EventPage, tags=["events"])
 async def list_events(request: Request, after: str | None = None,
                       wait: float = Query(0, ge=0, le=55, description="seconds to wait for something new"),
-                      limit: int = Query(100, ge=1, le=500), w: Workspace = Depends(workspace),
-                      p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+                      limit: int = Query(100, ge=1, le=500),
+                      skip: str | None = Query(None, alias="except", description=(
+                          "event kinds this app never wants, comma-separated (like work.updated): left out, and "
+                          "the cursor moves past them")),
+                      batch: str | None = Query(None, description=(
+                          "event kinds that can wait, comma-separated (like thread.status,thread.present,"
+                          "run.updated): with `wait`, they gather for up to `batch_wait` seconds and come as one "
+                          "page, while any other kind (a post) answers at once with them")),
+                      batch_wait: float = Query(5, ge=0, le=30, description="how long `batch` kinds gather"),
+                      w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """What happened since `after`, oldest first. Without `after`: no events, just the cursor to
-    follow from. With `wait`, a long poll: it answers as soon as there's something. Apps on the
-    stream get the same events pushed (`event` frames)."""
+    follow from. With `wait`, a long poll: it answers as soon as there's something, or, when all there is
+    are `batch` kinds, once they've gathered for `batch_wait` seconds (ionet, thread 7376 [7455]). Apps on
+    the stream get the same events pushed (`event` frames)."""
     changes = request.app.state.ctx.changes
+    skipped, batched = kinds(skip, "except"), kinds(batch, "batch")
     start = cursor_of(after)
-    deadline = asyncio.get_running_loop().time() + wait
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + wait
+    gathered: list[EventOut] = []
+    due = None              # when the batched kinds gathered so far go out
     while True:
-        seen = changes.version
-        events, last, gap = await asyncio.to_thread(read, c, request.app.state.ctx, p.member_id, [w.id], start, limit,
-                                                     p.token_id)
-        left = deadline - asyncio.get_running_loop().time()
-        if events or gap or start is None or left <= 0 or changes.closing:
-            return EventPage(items=events, next=encode("event", last), gap=gap)
-        start = last          # invisible events move the cursor on too
-        await changes.wait(seen, min(left, 10))
+        seen = dict(changes.spaces)
+        events, last, gap = await asyncio.to_thread(read, c, request.app.state.ctx, p.member_id, [w.id], start,
+                                                     limit - len(gathered), p.token_id, skipped)
+        if gap:
+            return EventPage(items=[], next=encode("event", last), gap=True)
+        gathered += events
+        now = loop.time()
+        if gathered and due is None:
+            due = now + batch_wait
+        ready = gathered and (any(e.type not in batched for e in events) or len(gathered) >= limit or now >= due)
+        if ready or start is None or now >= deadline or changes.closing:
+            return EventPage(items=gathered, next=encode("event", last), gap=False)
+        start = last          # invisible and skipped events move the cursor on too
+        # woken by the next event in this workspace (not every change to the board), or when what's gathered is due
+        await changes.until(lambda: changes.events_since(seen, [w.id]), min(deadline, due or deadline) - now)

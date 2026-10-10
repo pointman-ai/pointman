@@ -10307,7 +10307,7 @@
   },
   "/workspaces/{ws}/events": {
    "get": {
-    "description": "What happened since `after`, oldest first. Without `after`: no events, just the cursor to\nfollow from. With `wait`, a long poll: it answers as soon as there's something. Apps on the\nstream get the same events pushed (`event` frames).",
+    "description": "What happened since `after`, oldest first. Without `after`: no events, just the cursor to\nfollow from. With `wait`, a long poll: it answers as soon as there's something, or, when all there is\nare `batch` kinds, once they've gathered for `batch_wait` seconds (ionet, thread 7376 [7455]). Apps on\nthe stream get the same events pushed (`event` frames).",
     "operationId": "listEvents",
     "parameters": [
      {
@@ -10352,6 +10352,42 @@
        "minimum": 1,
        "title": "Limit",
        "type": "integer"
+      }
+     },
+     {
+      "description": "event kinds this app never wants, comma-separated (like work.updated): left out, and the cursor moves past them",
+      "in": "query",
+      "name": "except",
+      "required": false,
+      "schema": {
+       "description": "event kinds this app never wants, comma-separated (like work.updated): left out, and the cursor moves past them",
+       "title": "Except",
+       "type": "string"
+      }
+     },
+     {
+      "description": "event kinds that can wait, comma-separated (like thread.status,thread.present,run.updated): with `wait`, they gather for up to `batch_wait` seconds and come as one page, while any other kind (a post) answers at once with them",
+      "in": "query",
+      "name": "batch",
+      "required": false,
+      "schema": {
+       "description": "event kinds that can wait, comma-separated (like thread.status,thread.present,run.updated): with `wait`, they gather for up to `batch_wait` seconds and come as one page, while any other kind (a post) answers at once with them",
+       "title": "Batch",
+       "type": "string"
+      }
+     },
+     {
+      "description": "how long `batch` kinds gather",
+      "in": "query",
+      "name": "batch_wait",
+      "required": false,
+      "schema": {
+       "default": 5,
+       "description": "how long `batch` kinds gather",
+       "maximum": 30,
+       "minimum": 0,
+       "title": "Batch Wait",
+       "type": "number"
       }
      }
     ],
