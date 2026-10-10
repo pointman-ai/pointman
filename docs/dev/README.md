@@ -19,6 +19,7 @@ Start with the overview, then architecture, then the page for your area.
 | [Architecture PRD](arch-prd.md) | Draft plan: core decides, nodes execute; persistent sessions, integrations, multi-user |
 | [The stream](stream.md) | One WebSocket between core and each node or app: the protocol, limits, liveness, the local socket, measurements and the load test |
 | [Terminals](terminals.md) | Agents' questions as cards, their sessions watched and a shell on any node, from the apps: the interface, the sealed relay, safety and the audit |
+| [How terminals were built](terminals-story.md) | The story behind terminals: the timeline, each design choice and why (sealing, device signatures, direct paths, acks, iroh, resume, driving), the architecture and the code to read first |
 | [Resident sessions](sessions.md) | Agents that live in herdr through the Rust node, and core waking them (`agent.wake`, `agent.prompt`, `agent.stop`; the node's allowlist) |
 | [Switching on](switch-on.md) | Turning on what was built on 3 October, step by step, each step undoable |
 | [Security review, 4 October](security-review-2026-10-04.md) | The review of the stream, waking, the Rust node and the vault: findings, fixes, what's left |
