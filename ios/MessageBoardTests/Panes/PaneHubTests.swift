@@ -170,6 +170,29 @@ final class PaneHubTests: XCTestCase {
         XCTAssertEqual(deleted, [])
     }
 
+    /// The same view asked for twice in one slot, its opens waking in either order: the pane is one open and
+    /// is never closed. When the older ask woke first it found its slot taken by the newer one and closed the
+    /// pane on core, which the newer then put in the slot, closed (flaky under load; iobugs, thread 7376).
+    func testTwoAsksForOneViewInASlotNeverCloseIt() async throws {
+        for round in 0..<12 {
+            opens = 0
+            deleted = []
+            let hub = hub(slow: .milliseconds(Int.random(in: 1...10)))
+            let slot = UUID()
+            let first = Task { try await hub.open(Self.request, in: slot) }
+            for _ in 0..<Int.random(in: 0...3) { await Task.yield() }
+            if round.isMultiple(of: 2) { try await Task.sleep(for: .milliseconds(Int.random(in: 5...40))) }
+            let second = Task { try await hub.open(Self.request, in: slot) }
+            _ = try await (first.value, second.value)
+            try await Task.sleep(for: .milliseconds(60))
+            XCTAssertEqual(opens, 1, "round \(round)")
+            XCTAssertEqual(deleted, [], "round \(round): the pane in the slot was closed")
+            XCTAssertNotNil(hub.session(slot), "round \(round)")
+            sockets.forEach { $0.close() }
+            sockets = []
+        }
+    }
+
     /// A view that goes while core is still answering its open: the pane is closed on core when the
     /// answer comes, not left there with nobody knowing of it.
     func testAnOpenAnsweredAfterItsViewWentIsClosed() async throws {

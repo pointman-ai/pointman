@@ -68,9 +68,9 @@ final class PaneHub: PaneLink {
     @ObservationIgnored private let closer: (String) async throws -> Void
     /// opens under way, by what's asked for: a second ask for the same view waits for the first
     @ObservationIgnored private var inFlight: [PaneRequest: Task<PaneSession, Error>] = [:]
-    /// each slot's latest ask: an open that answers after its slot was closed, or asked for something
-    /// else, isn't put there
-    @ObservationIgnored private var asks: [UUID: Int] = [:]
+    /// each slot's latest ask, and what for: an open that answers after its slot was closed, or asked for
+    /// something else, isn't put there
+    @ObservationIgnored private var asks: [UUID: (ticket: Int, request: PaneRequest)] = [:]
     @ObservationIgnored private var tickets = 0
     /// a view's pane just after its last slot went, kept a moment for the same view shown again (a panel
     /// drawn anew, a row recycled) before it's closed on core
@@ -111,7 +111,7 @@ final class PaneHub: PaneLink {
     func open(_ asked: PaneRequest, in slot: UUID = UUID(), fresh: Bool = false) async throws -> UUID {
         tickets += 1
         let ticket = tickets
-        asks[slot] = ticket
+        asks[slot] = (ticket, asked)
         linger?.cancel()
         linger = nil
         if !fresh, let held = panes.values.first(where: { $0.request == asked && Self.usable($0) }) {
@@ -148,9 +148,11 @@ final class PaneHub: PaneLink {
             throw error
         }
         if inFlight[asked] == task { inFlight[asked] = nil }
-        guard asks[slot] == ticket else {
-            // the slot was closed, or asked for something else, while core answered
-            if !held(pane) { retire(pane, why: "answered after its slot went") }
+        guard asks[slot]?.ticket == ticket else {
+            // the slot was closed, or asked for something else, while core answered. Asked again for this
+            // same view, the newer ask waits on this same open and puts it there, whichever wakes first: it
+            // isn't closed meanwhile (closed on core while it showed, when the first woke first; iobugs, 7376)
+            if !held(pane), asks[slot]?.request != asked { retire(pane, why: "answered after its slot went") }
             if panes.isEmpty { stopSoon() }
             return slot
         }
