@@ -1,0 +1,462 @@
+# The apps' keys: every action you can bind, what it does and its keys by default (James, thread 5827
+# [6735]). One file for core (each action is a setting of yours, `app.keys.<id>`, in app.toml and
+# `pointman config`), the apps (the Mac's menus and panel keys, the iPad's Panels menu) and the docs.
+#
+# A key is its modifiers and then the key itself, joined by "+": ctrl, opt, shift and cmd, in that order,
+# then a lowercase letter, a digit, one of ` - = [ ] \ ; ' , . / or a name: up, down, left, right, enter,
+# escape, tab, space, delete, home, end, pageup, pagedown, f1 to f12. It takes ctrl, opt or cmd (shift on
+# its own would take a capital letter from what you type). "opt+cmd+up", "ctrl+shift+cmd+left", "cmd+/".
+#
+# An action takes a list: none ([], nothing does it from the keyboard), one key or more. A key does one
+# thing: two actions can't have the same key, except that one of the `several` ones (they act only with
+# two or more panels open) may share a key with one that isn't, as ⌥⌘↑ moves to the panel above with
+# several panels and selects a post with one.
+#
+#   id       the setting's name after app.keys.
+#   name     as the menu and Settings › Keys say it
+#   keys     its keys by default
+#   doc      what it does
+#   on       where it is: mac, ipad
+#   several  only with two or more panels open
+format = 1
+
+# New
+
+[[action]]
+id = "new.thread"
+name = "New Thread"
+keys = ["cmd+n"]
+doc = "Start a thread in the open channel"
+on = ["mac"]
+
+[[action]]
+id = "new.channel"
+name = "New Channel"
+keys = ["opt+cmd+n"]
+doc = "Make a channel"
+on = ["mac"]
+
+[[action]]
+id = "new.dm"
+name = "New Direct Message"
+keys = ["shift+cmd+n"]
+doc = "Start a direct message with someone"
+on = ["mac"]
+
+# Thread
+
+[[action]]
+id = "thread.reply"
+name = "Reply"
+keys = ["shift+cmd+r"]
+doc = "Put the cursor in the open thread's reply box"
+on = ["mac"]
+
+[[action]]
+id = "thread.attach"
+name = "Attach Files"
+keys = ["cmd+u"]
+doc = "Pick files to attach to your reply"
+on = ["mac"]
+
+[[action]]
+id = "thread.select_post"
+name = "Select a Post"
+keys = ["opt+cmd+up"]
+doc = "Select the newest post, to move through the posts with the arrows"
+on = ["mac"]
+
+[[action]]
+id = "thread.edit_last"
+name = "Edit Your Last Post"
+keys = []
+doc = "Edit the last post you wrote in the open thread"
+on = ["mac"]
+
+[[action]]
+id = "thread.jump_latest"
+name = "Jump to Latest"
+keys = ["cmd+j"]
+doc = "Scroll the open thread to its newest post"
+on = ["mac"]
+
+[[action]]
+id = "thread.copy_link"
+name = "Copy Link"
+keys = ["shift+cmd+c"]
+doc = "Copy the open thread's link"
+on = ["mac"]
+
+[[action]]
+id = "thread.rename"
+name = "Rename Thread"
+keys = []
+doc = "Rename the open thread"
+on = ["mac"]
+
+[[action]]
+id = "thread.stop_agent"
+name = "Stop the Agent Working Here"
+keys = ["cmd+."]
+doc = "Stop the agent working in the open thread"
+on = ["mac"]
+
+[[action]]
+id = "thread.mark_channel_read"
+name = "Mark Channel Read"
+keys = []
+doc = "Mark every thread in the open channel read"
+on = ["mac"]
+
+# View
+
+[[action]]
+id = "view.refresh"
+name = "Refresh"
+keys = ["cmd+r"]
+doc = "Load the board again"
+on = ["mac"]
+
+[[action]]
+id = "view.terminal"
+name = "Show or Hide Terminal"
+keys = ["opt+cmd+t"]
+doc = "Show or hide the open terminal beside the thread"
+on = ["mac"]
+
+[[action]]
+id = "view.shortcuts"
+name = "Keyboard Shortcuts"
+keys = ["cmd+/"]
+doc = "Show every key and what it does"
+on = ["mac"]
+
+# Go
+
+[[action]]
+id = "go.jump"
+name = "Jump To"
+keys = ["cmd+k"]
+doc = "Find a channel, thread or person by name and go there"
+on = ["mac"]
+
+[[action]]
+id = "go.inbox"
+name = "Inbox"
+keys = ["cmd+0"]
+doc = "Go to your inbox"
+on = ["mac"]
+
+[[action]]
+id = "go.channel_1"
+name = "Channel 1"
+keys = ["cmd+1"]
+doc = "Go to the first channel in the sidebar"
+on = ["mac"]
+
+[[action]]
+id = "go.channel_2"
+name = "Channel 2"
+keys = ["cmd+2"]
+doc = "Go to the second channel in the sidebar"
+on = ["mac"]
+
+[[action]]
+id = "go.channel_3"
+name = "Channel 3"
+keys = ["cmd+3"]
+doc = "Go to the third channel in the sidebar"
+on = ["mac"]
+
+[[action]]
+id = "go.channel_4"
+name = "Channel 4"
+keys = ["cmd+4"]
+doc = "Go to the fourth channel in the sidebar"
+on = ["mac"]
+
+[[action]]
+id = "go.channel_5"
+name = "Channel 5"
+keys = ["cmd+5"]
+doc = "Go to the fifth channel in the sidebar"
+on = ["mac"]
+
+[[action]]
+id = "go.channel_6"
+name = "Channel 6"
+keys = ["cmd+6"]
+doc = "Go to the sixth channel in the sidebar"
+on = ["mac"]
+
+[[action]]
+id = "go.channel_7"
+name = "Channel 7"
+keys = ["cmd+7"]
+doc = "Go to the seventh channel in the sidebar"
+on = ["mac"]
+
+[[action]]
+id = "go.channel_8"
+name = "Channel 8"
+keys = ["cmd+8"]
+doc = "Go to the eighth channel in the sidebar"
+on = ["mac"]
+
+[[action]]
+id = "go.channel_9"
+name = "Channel 9"
+keys = ["cmd+9"]
+doc = "Go to the ninth channel in the sidebar"
+on = ["mac"]
+
+[[action]]
+id = "go.next_unread"
+name = "Next Unread Thread"
+keys = ["opt+down"]
+doc = "Open the next thread with something new in the open channel, else the next channel with something new"
+on = ["mac"]
+
+[[action]]
+id = "go.previous_unread"
+name = "Previous Unread Thread"
+keys = ["opt+up"]
+doc = "Open the previous thread with something new in the open channel"
+on = ["mac"]
+
+[[action]]
+id = "go.search"
+name = "Search"
+keys = ["cmd+f"]
+doc = "Search the board"
+on = ["mac"]
+
+# Panels
+
+[[action]]
+id = "panels.split_right"
+name = "Split Right"
+keys = ["cmd+d"]
+doc = "Open a panel to the right of the focused one"
+on = ["mac", "ipad"]
+
+[[action]]
+id = "panels.split_down"
+name = "Split Down"
+keys = ["shift+cmd+d"]
+doc = "Open a panel below the focused one"
+on = ["mac", "ipad"]
+
+[[action]]
+id = "panels.close"
+name = "Close Panel"
+keys = ["cmd+w"]
+doc = "Close the focused panel (with one panel, ⌘W closes the window as always)"
+on = ["mac", "ipad"]
+several = true
+
+[[action]]
+id = "panels.reopen"
+name = "Reopen Closed Panel"
+keys = ["shift+cmd+t"]
+doc = "Open the panel you closed last again"
+on = ["mac", "ipad"]
+
+[[action]]
+id = "panels.zoom"
+name = "Zoom Panel"
+keys = ["shift+cmd+enter"]
+doc = "Fill the window with the focused panel, or put it back"
+on = ["mac"]
+several = true
+
+[[action]]
+id = "panels.even"
+name = "Even Out"
+keys = ["ctrl+cmd+=", "opt+cmd+="]
+doc = "Give every panel the same room"
+on = ["mac", "ipad"]
+several = true
+
+[[action]]
+id = "panels.focus_previous"
+name = "Previous Panel"
+keys = ["cmd+["]
+doc = "Focus the panel before the focused one"
+on = ["mac"]
+several = true
+
+[[action]]
+id = "panels.focus_next"
+name = "Next Panel"
+keys = ["cmd+]"]
+doc = "Focus the panel after the focused one"
+on = ["mac"]
+several = true
+
+[[action]]
+id = "panels.focus_left"
+name = "Focus Left"
+keys = ["opt+cmd+left"]
+doc = "Focus the panel to the left"
+on = ["mac", "ipad"]
+several = true
+
+[[action]]
+id = "panels.focus_right"
+name = "Focus Right"
+keys = ["opt+cmd+right"]
+doc = "Focus the panel to the right"
+on = ["mac", "ipad"]
+several = true
+
+[[action]]
+id = "panels.focus_up"
+name = "Focus Up"
+keys = ["opt+cmd+up"]
+doc = "Focus the panel above"
+on = ["mac", "ipad"]
+several = true
+
+[[action]]
+id = "panels.focus_down"
+name = "Focus Down"
+keys = ["opt+cmd+down"]
+doc = "Focus the panel below"
+on = ["mac", "ipad"]
+several = true
+
+[[action]]
+id = "panels.resize_left"
+name = "Resize Left"
+keys = ["ctrl+cmd+left", "opt+shift+cmd+left"]
+doc = "Move the focused panel's edge left"
+on = ["mac", "ipad"]
+several = true
+
+[[action]]
+id = "panels.resize_right"
+name = "Resize Right"
+keys = ["ctrl+cmd+right", "opt+shift+cmd+right"]
+doc = "Move the focused panel's edge right"
+on = ["mac", "ipad"]
+several = true
+
+[[action]]
+id = "panels.resize_up"
+name = "Resize Up"
+keys = ["ctrl+cmd+up", "opt+shift+cmd+up"]
+doc = "Move the focused panel's edge up"
+on = ["mac", "ipad"]
+several = true
+
+[[action]]
+id = "panels.resize_down"
+name = "Resize Down"
+keys = ["ctrl+cmd+down", "opt+shift+cmd+down"]
+doc = "Move the focused panel's edge down"
+on = ["mac", "ipad"]
+several = true
+
+[[action]]
+id = "panels.swap_left"
+name = "Swap Left"
+keys = ["ctrl+shift+cmd+left"]
+doc = "Swap the focused panel with the one to its left"
+on = ["mac", "ipad"]
+several = true
+
+[[action]]
+id = "panels.swap_right"
+name = "Swap Right"
+keys = ["ctrl+shift+cmd+right"]
+doc = "Swap the focused panel with the one to its right"
+on = ["mac", "ipad"]
+several = true
+
+[[action]]
+id = "panels.swap_up"
+name = "Swap Up"
+keys = ["ctrl+shift+cmd+up"]
+doc = "Swap the focused panel with the one above"
+on = ["mac", "ipad"]
+several = true
+
+[[action]]
+id = "panels.swap_down"
+name = "Swap Down"
+keys = ["ctrl+shift+cmd+down"]
+doc = "Swap the focused panel with the one below"
+on = ["mac", "ipad"]
+several = true
+
+[[action]]
+id = "panels.save_layout"
+name = "Save Layout"
+keys = ["shift+cmd+s"]
+doc = "Save the panels as they are, by a name, to open again"
+on = ["mac"]
+several = true
+
+[[action]]
+id = "panels.layout_1"
+name = "Layout 1"
+keys = ["ctrl+1"]
+doc = "Open your first saved layout"
+on = ["mac"]
+
+[[action]]
+id = "panels.layout_2"
+name = "Layout 2"
+keys = ["ctrl+2"]
+doc = "Open your second saved layout"
+on = ["mac"]
+
+[[action]]
+id = "panels.layout_3"
+name = "Layout 3"
+keys = ["ctrl+3"]
+doc = "Open your third saved layout"
+on = ["mac"]
+
+[[action]]
+id = "panels.layout_4"
+name = "Layout 4"
+keys = ["ctrl+4"]
+doc = "Open your fourth saved layout"
+on = ["mac"]
+
+[[action]]
+id = "panels.layout_5"
+name = "Layout 5"
+keys = ["ctrl+5"]
+doc = "Open your fifth saved layout"
+on = ["mac"]
+
+[[action]]
+id = "panels.layout_6"
+name = "Layout 6"
+keys = ["ctrl+6"]
+doc = "Open your sixth saved layout"
+on = ["mac"]
+
+[[action]]
+id = "panels.layout_7"
+name = "Layout 7"
+keys = ["ctrl+7"]
+doc = "Open your seventh saved layout"
+on = ["mac"]
+
+[[action]]
+id = "panels.layout_8"
+name = "Layout 8"
+keys = ["ctrl+8"]
+doc = "Open your eighth saved layout"
+on = ["mac"]
+
+[[action]]
+id = "panels.layout_9"
+name = "Layout 9"
+keys = ["ctrl+9"]
+doc = "Open your ninth saved layout"
+on = ["mac"]
