@@ -146,5 +146,7 @@ def test_a_shell_nobody_opened_yet_or_a_pane_that_isnt_one_says_so(core, monkeyp
     assert err and "isn't a shell" in text, text
     text, err = call(core["c"], core["scene"], "terminal_send", pane="w1:t1:p1", keys=["Enter; rm"])
     assert err and "not keys" in text, text
+    text, err = call(core["c"], core["scene"], "terminal_wait", pane="w1:t1:p1", pattern=r"(?<=\$) ")
+    assert err and "lookarounds" in text, text
     text, err = call(core["c"], core["scene"], "open_pane", shell={"folder": "~"})
     assert err and "machine" in text

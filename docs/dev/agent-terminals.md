@@ -71,7 +71,7 @@ workspace gets it, as with `terminal.open`. `run_on_machine` refuses it, and `re
 - **send:** the text as it is, then each key in order, using herdr's key names (`Enter`, `Tab`, `Escape`,
   `Up`, `C-c`…). At most 4096 characters and 64 keys.
 - **read:** the last `lines` lines (1–1000) of the screen and its scrollback, as plain text.
-- **wait:** until the regex matches over the last lines, for at most `timeout` seconds (≤50).
+- **wait:** until the regex matches over the last lines (Rust's regex: `^` and `$` at each line's ends, no lookarounds or backreferences, which core refuses), for at most `timeout` seconds (≤50). The node checks it on each chunk of output.
 - **The result** (`PATCH /api/requests/{id}`, `done`): `{"text": "<last lines>"}`. `wait` adds
   `"matched": true|false`. For `send`, it's the screen about 300 ms after the last key.
 - **Refused** (`failed`): a one-line `message` the agent sees as it is ("James took back the keys").

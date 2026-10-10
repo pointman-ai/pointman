@@ -116,6 +116,7 @@ MAX_SEND = 4096           # characters terminal_send types at once
 MAX_WAIT = 50             # seconds terminal_wait waits at most (a tool call's own limit is about a minute)
 OPEN_WAIT = 8.0           # seconds a terminal tool waits for a shell just put on their screen to open
 DRIVE_GRACE = 5.0         # seconds beyond a drive's own wait for its node to answer
+NOT_RUST_REGEX = re.compile(r"\(\?<?[=!]|\\[1-9]")
 DRIVE_KEY = re.compile(r"(?:[CMS]-)*[A-Za-z0-9]{1,12}|F[0-9]{1,2}")   # herdr's key names: Enter, Tab, C-c, Up…
 REFRESH_EVERY = 10.0     # seconds: the MCP instructions' directory is rebuilt at most this often
 
@@ -1832,13 +1833,16 @@ def build(ctx) -> MCPServer:
 
     @mcp.tool()
     async def terminal_wait(pane: str, pattern: str, context: Context, timeout: int = 30) -> str:
-        """Wait until a shell on your person's screen shows `pattern` (a regex, over its last lines) for at
+        """Wait until a shell on your person's screen shows `pattern` (a regex over its last lines, ^ and $ at
+        each line's ends, no lookarounds or backreferences) for at
         most `timeout` seconds (50 at most): after terminal_send, to know a command has finished (its
         prompt is back) or asks something. Answers with the screen."""
         try:
             re.compile(pattern)
         except re.error as e:
             raise ToolError(f"pattern: {e}") from None
+        if NOT_RUST_REGEX.search(pattern):          # the node matches with Rust's regex
+            raise ToolError("pattern: no lookarounds or backreferences (the node's regex has neither)")
         timeout = max(1, min(int(timeout), MAX_WAIT))
         return await _drive(context, pane, "wait", {"pattern": pattern, "timeout": timeout}, timeout)
 
