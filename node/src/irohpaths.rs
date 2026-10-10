@@ -3,7 +3,8 @@
 //! gets a QUIC connection that's direct when the two networks allow and goes through a relay when they don't
 //! (n0's, for now). The relay sees only sealed bytes, and the attach is the listener's (direct.rs).
 //!
-//! - **The endpoint** comes up with the first terminal and stays up while the node runs. Its key is
+//! - **The endpoint** comes up with the node when node-allow.toml lets it take terminals (else with the
+//!   first one: it can take a few seconds to find its relay), and stays up while the node runs. Its key is
 //!   `~/.config/pointman/iroh.key` (`$XDG_CONFIG_HOME/pointman`), made at first start, owner-only: its ID is
 //!   what `opened.direct.iroh` says, with the relay it uses as `relay`.
 //! - **ALPN `pointman/term/1`,** one bidirectional stream per terminal. The app opens it and writes an empty

@@ -722,6 +722,14 @@ impl Terminals {
     pub fn start(self: &Arc<Self>) {
         let (tx, mut rx) = mpsc::unbounded_channel();
         self.stream.take_terminal_frames(tx);
+        // a node that takes terminals has iroh up from the start, so the first open doesn't wait for a relay
+        let takes = Allow::load(&self.opts.allow_file).is_ok_and(|a| !a.terminals.is_empty());
+        if takes && self.stream.takes("terminal.open") {
+            let me = self.clone();
+            tokio::spawn(async move {
+                let _ = me.iroh().await;
+            });
+        }
         let me = self.clone();
         tokio::spawn(async move {
             while let Some(frame) = rx.recv().await {
@@ -1478,8 +1486,8 @@ impl Terminals {
         v
     }
 
-    /// The iroh endpoint, started with the first terminal and up from then on: each stream it's given is a
-    /// path as the listener's are.
+    /// The iroh endpoint, started with the node when it takes terminals (else with the first one) and up from
+    /// then on: each stream it's given is a path as the listener's are.
     async fn iroh(self: &Arc<Self>) -> Option<&irohpaths::Iroh> {
         self.iroh
             .get_or_init(|| async {

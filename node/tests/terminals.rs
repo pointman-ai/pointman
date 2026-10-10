@@ -1738,6 +1738,14 @@ async fn a_path_over_iroh_attaches_and_carries_the_frames() {
     let mut core = Mock::start(Opts::default()).await;
     let node = node(&dir, &core, r#"["shell"]"#, &["--iroh", &format!("127.0.0.1:{port}")]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    // a node that takes terminals has it up from the start, before any is opened
+    for _ in 0..50 {
+        if node.log_text().contains("iroh: up as") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(node.log_text().contains("iroh: up as"), "{}", node.log_text());
     let (id, mut app) = ("term_q1", App::new(&dir.path("secret.key"), 95, "shell"));
     ctl.send(Ctl::Send(open_shell(915, id, &app, &dir.0))).unwrap();
     let opened = ctl_frame(&mut core, id, "opened", 10.0).await;
