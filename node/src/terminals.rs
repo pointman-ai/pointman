@@ -1017,7 +1017,7 @@ impl Terminals {
     pub fn start(self: &Arc<Self>) {
         let (tx, mut rx) = mpsc::unbounded_channel();
         self.stream.take_terminal_frames(tx);
-        // a node that takes terminals has iroh up from the start, so the first open doesn't wait for a relay
+        // a node that takes terminals has iroh up from the start, so its terminals' `opened` can say where it is
         let takes = Allow::load(&self.opts.allow_file).is_ok_and(|a| !a.terminals.is_empty());
         if takes && self.stream.takes("terminal.open") {
             let me = self.clone();
@@ -2192,26 +2192,48 @@ impl Terminals {
         }
     }
 
-    /// `opened`'s fields: the size, and where the app can reach the node directly while it listens: the
-    /// port and the machine's addresses, and its iroh ID and relay.
-    async fn opened(self: &Arc<Self>, cols: u16, rows: u16) -> Value {
+    /// Tells the app it's open (`opened`, with its size), and where it can reach the node directly now. It
+    /// never waits for iroh, which can take a few seconds to find a relay on a node that's just started (or
+    /// only now takes terminals; panels, 7347 [7522]): once iroh is up, the app hears the lot again as
+    /// `term_ctl direct` with `direct`, if the terminal's still open.
+    async fn opened(self: &Arc<Self>, term: &Arc<Term>, cols: u16, rows: u16) {
+        let iroh = self.iroh.get();
         let mut v = json!({"cols": cols, "rows": rows});
-        // each on its own: the listener off (or its port taken) leaves iroh, and the other way round
+        if let Some(d) = self.reach(iroh.and_then(Option::as_ref)).await {
+            v["direct"] = d;
+        }
+        self.ctl(&term.id, "opened", v);
+        if iroh.is_some() || self.opts.iroh == irohpaths::Mode::Off {
+            return;
+        }
+        let (me, term) = (self.clone(), term.clone());
+        tokio::spawn(async move {
+            let Some(i) = me.iroh().await else { return };
+            if term.is_closed() {
+                return;
+            }
+            if let Some(d) = me.reach(Some(i)).await {
+                me.ctl(&term.id, "direct", json!({"direct": d}));
+            }
+        });
+    }
+
+    /// Where the app can reach the node directly: the listener's port and the machine's addresses while it
+    /// listens, and iroh's ID and relay when it's given iroh. Each on its own: the listener off (or its port
+    /// taken) leaves iroh, and the other way round.
+    async fn reach(self: &Arc<Self>, iroh: Option<&irohpaths::Iroh>) -> Option<Value> {
         let mut d = Map::new();
         if let Some(port) = self.listening().await {
             d.insert("port".into(), json!(port));
             d.insert("addrs".into(), json!(direct::addresses()));
         }
-        if let Some(i) = self.iroh().await {
+        if let Some(i) = iroh {
             d.insert("iroh".into(), json!(i.id()));
             if let Some(relay) = i.relay() {
                 d.insert("relay".into(), json!(relay));
             }
         }
-        if !d.is_empty() {
-            v["direct"] = Value::Object(d);
-        }
-        v
+        (!d.is_empty()).then_some(Value::Object(d))
     }
 
     /// The node is stopping: its iroh endpoint closes, so apps see their paths over it go at once.
@@ -2327,7 +2349,7 @@ impl Terminals {
             if open.keys { "on" } else { "off" },
             open.signer.as_deref().map(|f| format!("signed by {f}")).unwrap_or_else(|| "unsigned".into())
         );
-        self.ctl(&open.terminal, "opened", self.opened(open.cols, open.rows).await);
+        self.opened(&term, open.cols, open.rows).await;
         if let Some((handle, until, mode)) = &open.driver {
             let until = driver_until(*until, unix_now());
             self.set_driver(&term, Some(Driver { handle: handle.clone(), until, mode: *mode }), "the signed open");
@@ -2477,7 +2499,7 @@ impl Terminals {
         let (from, to) = self.keeper_for(spec, &held).await?;
         let (term, input) = self.register(&held, Kind::Session, key, None, (cols, rows));
         info!("terminal {} opened: {target}'s session (pane {pane}), {cols}×{rows}, keys off", open.terminal);
-        self.ctl(&open.terminal, "opened", self.opened(cols, rows).await);
+        self.opened(&term, cols, rows).await;
         tokio::spawn(self.clone().run_session(term.clone(), pane.clone(), from, to, input));
         Ok((
             term,

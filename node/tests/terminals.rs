@@ -1758,9 +1758,10 @@ async fn a_path_over_iroh_attaches_and_carries_the_frames() {
     let (id, mut app) = ("term_q1", App::new(&dir.path("secret.key"), 95, "shell"));
     ctl.send(Ctl::Send(open_shell(915, id, &app, &dir.0))).unwrap();
     let opened = ctl_frame(&mut core, id, "opened", 10.0).await;
-    let node_id = opened["direct"]["iroh"].as_str().expect("opened says its iroh ID").to_string();
+    let direct = with_iroh(&mut core, id, &opened).await;
+    let node_id = direct["iroh"].as_str().expect("the node says its iroh ID").to_string();
     assert!(node_id.len() == 64 && node_id.chars().all(|c| c.is_ascii_hexdigit()), "{node_id}");
-    assert!(opened["direct"].get("relay").is_none(), "no relay here: {opened}");
+    assert!(direct.get("relay").is_none(), "no relay here: {direct}");
 
     // the app opens a stream with an empty line; the node says hello, and the attach is the listener's
     let mut path = IrohPath::open(&node_id, port).await;
@@ -1792,6 +1793,47 @@ async fn a_path_over_iroh_attaches_and_carries_the_frames() {
     let key = dir.path("xdg/pointman/iroh.key");
     assert_eq!(std::fs::metadata(&key).unwrap().permissions().mode() & 0o777, 0o600);
     assert!(node.log_text().contains(&format!("iroh: up as {node_id}")), "{}", node.log_text());
+}
+
+/// Where the app can reach the node, iroh included: `opened`'s `direct` when iroh was up by then, else the
+/// `term_ctl direct` that follows it once iroh is (panels, 7347 [7522]).
+async fn with_iroh(core: &mut Mock, id: &str, opened: &Value) -> Value {
+    if opened["direct"].get("iroh").is_some() {
+        return opened["direct"].clone();
+    }
+    let then = ctl_frame(core, id, "direct", 10.0).await;
+    assert!(then.get("on").is_none(), "where the node is, not a path attached: {then}");
+    then["direct"].clone()
+}
+
+/// panels (7347 [7522]): `opened` never waits for iroh. A node that takes terminals only once it's running
+/// starts iroh with its first one: `opened` goes at once with the listener, and once iroh is up the app
+/// hears the lot as `term_ctl direct`, and attaches over iroh.
+#[tokio::test]
+async fn opened_doesnt_wait_for_iroh() {
+    let dir = Scratch::new("tirohlate");
+    let port = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut core = Mock::start(Opts::default()).await;
+    let node = node(&dir, &core, "[]", &["--iroh", &format!("127.0.0.1:{port}")]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    assert!(!node.log_text().contains("iroh: up as"), "no terminals yet, so no iroh: {}", node.log_text());
+    allow(&dir, r#"["shell"]"#);
+    let (id, app) = ("term_q4", App::new(&dir.path("secret.key"), 106, "shell"));
+    ctl.send(Ctl::Send(open_shell(919, id, &app, &dir.0))).unwrap();
+    let opened = ctl_frame(&mut core, id, "opened", 10.0).await;
+    assert!(opened["direct"]["port"].is_u64(), "the listener, at once: {opened}");
+    assert!(opened["direct"].get("iroh").is_none(), "iroh isn't up when it's opened: {opened}");
+    let then = ctl_frame(&mut core, id, "direct", 10.0).await;
+    assert!(then.get("on").is_none(), "{then}");
+    assert_eq!(then["direct"]["port"], opened["direct"]["port"], "the lot again: {then}");
+    assert_eq!(then["direct"]["addrs"], opened["direct"]["addrs"], "the lot again: {then}");
+    let node_id = then["direct"]["iroh"].as_str().expect("iroh, once it's up").to_string();
+    let mut path = IrohPath::open(&node_id, port).await;
+    let hello = path.next(5.0).await.expect("hello");
+    let theirs = B64.decode(hello["challenge"].as_str().unwrap()).unwrap();
+    let p = proof(&attach_key(&app.key), "app", &theirs, id);
+    path.line(&json!({"t": "term_attach", "id": id, "challenge": B64.encode([2u8; 16]), "proof": B64.encode(p)})).await;
+    assert_eq!(path.next(5.0).await.expect("term_attached")["t"], "term_attached");
 }
 
 /// A stranger's endpoint: no relay, on localhost.
@@ -1911,7 +1953,7 @@ async fn iroh_alone_is_said_and_attaches() {
     let (id, app) = ("term_q2", App::new(&dir.path("secret.key"), 97, "shell"));
     ctl.send(Ctl::Send(open_shell(917, id, &app, &dir.0))).unwrap();
     let opened = ctl_frame(&mut core, id, "opened", 10.0).await;
-    let direct = &opened["direct"];
+    let direct = with_iroh(&mut core, id, &opened).await;
     assert!(direct.get("port").is_none() && direct.get("addrs").is_none(), "no listener: {direct}");
     let node_id = direct["iroh"].as_str().expect("iroh is said").to_string();
     let mut path = IrohPath::open(&node_id, port).await;
