@@ -176,6 +176,49 @@ final class TourUITests: XCTestCase {
         app.activate()
     }
 
+    /// A reply with a photo from the library: + picks it, its chip uploads, and Send posts it with the photo.
+    /// Needs a photo in the simulator's library (`xcrun simctl addmedia`) and TEST_RUNNER_TOUR_LINKS_THREAD.
+    @MainActor
+    func testAReplyWithAPhoto() throws {
+        guard let thread = env["TOUR_LINKS_THREAD"] else { throw XCTSkip("set TEST_RUNNER_TOUR_LINKS_THREAD") }
+        guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else { throw XCTSkip("no board") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesThread", thread]
+        app.launch()
+        let attach = app.buttons["Attach photos or videos"].firstMatch
+        XCTAssertTrue(attach.waitForExistence(timeout: 15))
+        attach.tap()
+        sleep(4)                                               // the picker runs out of process: its grid isn't
+        shot(app, "photo-1-picker")                            // in the app's elements, so by where it's drawn
+        let origin = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: 66, dy: 410)).tap()     // the first photo
+        sleep(1)
+        origin.withOffset(CGVector(dx: 362, dy: 143)).tap()    // ✓
+        sleep(2)
+        let box = (app.textFields["composer"].exists ? app.textFields["composer"] : app.textViews["composer"]).firstMatch
+        XCTAssertTrue(box.waitForExistence(timeout: 10))
+        typeAfresh(box, "A photo from the library \(Int(Date().timeIntervalSince1970) % 100_000)")
+        let send = app.buttons["send"]
+        let ready = NSPredicate(format: "isEnabled == true")
+        expectation(for: ready, evaluatedWith: send)
+        waitForExpectations(timeout: 30)                      // once the photo is up
+        shot(app, "photo-2-ready")
+        send.tap()
+        let posted = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'attachment-'")).firstMatch
+        _ = posted.waitForExistence(timeout: 15)
+        sleep(2)
+        shot(app, "photo-3-posted")
+        XCTAssertFalse(app.descendants(matching: .any)["unsent-post"].exists, "it was sent")
+    }
+
+    /// Types into a field that may hold a kept draft: the draft goes first.
+    private func typeAfresh(_ field: XCUIElement, _ text: String) {
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.95)).tap()
+        let kept = (field.value as? String).map { $0 == field.placeholderValue ? 0 : $0.count } ?? 0
+        if kept > 0 { field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: kept)) }
+        field.typeText(text)
+    }
+
     @MainActor
     func testABigTextFileOpens() throws {
         guard let asset = env["TOUR_LOG_ASSET"] else { throw XCTSkip("set TEST_RUNNER_TOUR_LOG_ASSET") }
