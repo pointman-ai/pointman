@@ -35,6 +35,7 @@ pub mod manifest;
 pub mod mcp;
 pub mod outputs; // MB-353
 pub mod panes;
+pub mod sdk; // MB-379
 pub mod settings; // MB-383
 pub mod splits; // MB-356
 pub mod version;
@@ -339,28 +340,19 @@ fn strings(v: Option<&Value>) -> Vec<String> {
 }
 
 /// The Python that runs `runtime = "python3.x"` extensions, and the SDK (`pointman_extension`) they
-/// import: `$POINTMAN_EXTENSIONS_PYTHON` and `$POINTMAN_EXTENSIONS_SDK`, else the Python package's own
-/// (the uv tool `pointman` or `message-board`), which has both.
-pub fn python_runtime() -> (Option<PathBuf>, Option<PathBuf>) {
-    let python = crate::config::env("EXTENSIONS_PYTHON").map(PathBuf::from);
-    let sdk = crate::config::env("EXTENSIONS_SDK").map(PathBuf::from);
-    if python.is_some() && sdk.is_some() {
-        return (python, sdk);
-    }
-    let tools = crate::config::home().join(".local/share/uv/tools");
-    for tool in ["pointman", "message-board"] {
-        let venv = tools.join(tool);
-        let py = venv.join("bin/python3");
-        if !py.exists() {
-            continue;
-        }
-        let found = std::fs::read_dir(venv.join("lib")).ok().and_then(|d| {
-            d.filter_map(Result::ok)
-                .map(|e| e.path().join("site-packages/messageboard/extensions/sdk"))
-                .find(|p| p.exists())
-        });
-        return (python.or(Some(py)), sdk.or(found));
-    }
+/// import. The Python: `$POINTMAN_EXTENSIONS_PYTHON`, else the uv tool `pointman` or `message-board`'s.
+/// The SDK: `$POINTMAN_EXTENSIONS_SDK` (tests), else this binary's own, written into `state_dir` ([`sdk`]).
+pub fn python_runtime(state_dir: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
+    let sdk = match crate::config::env("EXTENSIONS_SDK") {
+        Some(p) => Some(PathBuf::from(p)),
+        None => sdk::write(state_dir)
+            .map_err(|e| warn!("the extensions' SDK wasn't written into {}: {e}", state_dir.display()))
+            .ok(),
+    };
+    let python = crate::config::env("EXTENSIONS_PYTHON").map(PathBuf::from).or_else(|| {
+        let tools = crate::config::home().join(".local/share/uv/tools");
+        ["pointman", "message-board"].iter().map(|t| tools.join(t).join("bin/python3")).find(|p| p.exists())
+    });
     (python, sdk)
 }
 

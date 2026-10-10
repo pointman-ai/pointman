@@ -75,19 +75,16 @@ fn setup(dir: &Scratch, polls: u32) {
     std::fs::create_dir_all(dir.path("state")).unwrap();
 }
 
+/// With no $POINTMAN_EXTENSIONS_SDK: the extension imports the SDK the node's binary carries, written into
+/// its state folder (MB-379).
 fn start(dir: &Scratch, core: &Mock, python: &str) -> Node {
     let (config, allow, state) = (dir.path("agent.toml"), dir.path("allow.toml"), dir.path("state"));
-    let sdk = repo().join("src/messageboard/extensions/sdk");
     Node::start_with_env(
         dir,
         &core.url(),
         TOKEN,
         &["--extensions", "--config", config.to_str().unwrap(), "--allow-file", allow.to_str().unwrap()],
-        &[
-            ("POINTMAN_AGENT_STATE", &state),
-            ("POINTMAN_EXTENSIONS_PYTHON", Path::new(python)),
-            ("POINTMAN_EXTENSIONS_SDK", &sdk),
-        ],
+        &[("POINTMAN_AGENT_STATE", &state), ("POINTMAN_EXTENSIONS_PYTHON", Path::new(python))],
     )
 }
 
@@ -149,6 +146,9 @@ async fn resolve_renders_stills_and_markers_and_waits_while_closed() {
     // once Resolve says it's connected, core hears its kinds, and the apps' older names for them
     let kinds = update(&mut core, 40.0, |k| k.contains(&"resolve.render")).await;
     let kinds = kinds.unwrap_or_else(|| panic!("resolve's kinds never offered:\n{}", node.log_text()));
+    // it runs on the SDK the node wrote: one folder, named by its content
+    let sdks: Vec<_> = std::fs::read_dir(dir.path("state/sdk")).unwrap().flatten().map(|e| e.path()).collect();
+    assert!(sdks.len() == 1 && sdks[0].join("mb_extension.py").is_file(), "{sdks:?}");
     for k in ["resolve.render", "resolve.still", "resolve.marker", "resolve_render", "resolve_still"] {
         assert!(kinds.iter().any(|x| x == k), "{k} missing from {kinds:?}");
     }

@@ -297,7 +297,9 @@ an extension that wraps a Python app's own API, as Resolve and Blender do; the r
 that SDK.
 
 An extension in Python needs `pointman_extension` only for its own tests and
-editor, since a node puts it on the path. The package `pointman-extension`
+editor, since a node puts it on the path: the node's binary carries the SDK (every module in
+src/messageboard/extensions/sdk, the `mb_*` names too) and writes it into `<state>/sdk/<content hash>/`
+when it starts, so an extension imports the SDK of the node it runs on (MB-379). The package `pointman-extension`
 ([sdk/python](../../sdk/python/pyproject.toml), MB-38) ships the same file, and
 [`pointman_extension_testing`](../../src/messageboard/extensions/sdk/pointman_extension_testing.py), a stand-in
 node, both standard library only:

@@ -41,6 +41,6 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: ghcr.io/pointman-ai/pointman-core:${{ inputs.sha }}
-          # the Rust stage is reused while node/, crates/ and themes/ don't change
+          # the Rust stage is reused while node/, crates/, themes/ and the extensions' SDK don't change
           cache-from: type=gha
           cache-to: type=gha,mode=max

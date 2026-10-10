@@ -839,7 +839,7 @@ async fn run(a: RunArgs) -> Result<()> {
         Some(waker.clone()),
     );
     let extensions = a.extensions.then(|| {
-        let (python, sdk) = extensions::python_runtime();
+        let (python, sdk) = extensions::python_runtime(&extensions::default_state_dir());
         let x = extensions::Extensions::new(
             extensions::Options {
                 extensions_dir: extensions_dir.clone(),
