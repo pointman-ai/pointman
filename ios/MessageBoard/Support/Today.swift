@@ -286,6 +286,7 @@ struct TodayView: View {
     private func showKept() {
         guard !loaded, state == TodayState(), let kept = model.disk?.today() else { return }
         state = kept.shown(on: Calendar.current.startOfDay(for: .now).timeIntervalSince1970)
+        Perf.shown("today", from: "cache")
     }
 
     private func load() async {

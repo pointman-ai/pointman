@@ -14,6 +14,7 @@ struct MessageBoardApp: App {
     init() {
         Perf.start("launch")                          // until the first screen has content (MB-199)
         Requests.shared.clicked("launch", for: 15)    // each launch request, as CLICKREQ lines (as on the Mac)
+        FrameClock.watchResumes()                     // and coming back to the front (PERF resume)
     }
 
     var body: some Scene {

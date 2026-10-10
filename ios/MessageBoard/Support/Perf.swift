@@ -2,6 +2,8 @@ import Foundation
 import os
 #if os(macOS)
 import AppKit
+#else
+import UIKit
 #endif
 
 // Tap-to-content timings (ui-rules.md, rule 1), in the unified log: from a click (or a screen
@@ -68,12 +70,107 @@ enum Perf {
         log.notice("PERF \(name, privacy: .public) \(Int(ms)) ms \(source, privacy: .public)\(detail, privacy: .public)\(slow, privacy: .public)")
         Timings.record(name, ms: ms, from: from, detail: detail)
         onEnd?(name, ms, detail)
-        if !launched, name != "send", name != "launch", name != "page" {     // a web page isn't the app's first screen
-            launched = true
-            end("launch", name)
+        if name != "send", name != "launch", name != "page", name != "resume" {     // a web page isn't the app's first screen
+            shown(name, from: from)
+        }
+    }
+
+    /// The first screen has content (from this device's cache, or loaded): ends "launch" once it's on
+    /// screen, with that screen's name, and marks how long since the process started (which counts
+    /// loading the app and its static setup too).
+    static func shown(_ screen: String, from: String? = nil) {
+        guard !launched else { return }
+        launched = true
+        let detail = screen + (from.map { " from \($0)" } ?? "")
+        #if os(iOS)
+        FrameClock.next {
+            end("launch", detail)
+            mark("launch \(Int(FrameClock.sinceExec())) ms since exec")
+            FrameClock.longest(for: 2) { mark("launch: longest frame \(Int($0)) ms in the next 2 s") }
+        }
+        #else
+        end("launch", detail)
+        #endif
+    }
+}
+
+#if os(iOS)
+/// Frames, for launch and resume (iolaunch, thread 7376): on screen is the start of the next frame,
+/// once what changed has been committed, not the moment a view appears.
+@MainActor
+enum FrameClock {
+    /// when the kernel started this process, in seconds since 1970
+    static let processStart: Double = {
+        var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0 else { return Date().timeIntervalSince1970 }
+        let t = info.kp_proc.p_starttime
+        return Double(t.tv_sec) + Double(t.tv_usec) / 1_000_000
+    }()
+
+    static func sinceExec() -> Double { (Date().timeIntervalSince1970 - processStart) * 1000 }
+
+    /// `done` at the start of the next frame.
+    static func next(_ done: @escaping () -> Void) {
+        Ticks(frames: 1) { _ in done() }.run()
+    }
+
+    /// The longest gap between frames over the next `seconds` (a hitch shows as one long frame).
+    static func longest(for seconds: Double, _ done: @escaping (Double) -> Void) {
+        Ticks(seconds: seconds, done).run()
+    }
+
+    /// Coming back to the front, timed: "PERF resume" from the app's will-enter-foreground to the first
+    /// frame once it's active, then the longest frame of the second after.
+    static func watchResumes() {
+        let center = NotificationCenter.default
+        center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { Perf.start("resume") }
+        }
+        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                next {
+                    Perf.end("resume")
+                    longest(for: 1) { Perf.mark("resume: longest frame \(Int($0)) ms in the next 1 s") }
+                }
+            }
+        }
+    }
+
+    /// A display link that stops itself after `frames` frames or `seconds`, telling the longest gap.
+    @MainActor
+    private final class Ticks: NSObject {
+        let frames: Int?, seconds: Double?, done: (Double) -> Void
+        var count = 0, first: CFTimeInterval = 0, last: CFTimeInterval = 0, worst: CFTimeInterval = 0
+        var link: CADisplayLink?
+
+        init(frames: Int? = nil, seconds: Double? = nil, _ done: @escaping (Double) -> Void) {
+            self.frames = frames; self.seconds = seconds; self.done = done
+        }
+
+        func run() {
+            let l = CADisplayLink(target: self, selector: #selector(tick(_:)))   // holds this until invalidated
+            l.add(to: .main, forMode: .common)
+            link = l
+        }
+
+        @objc func tick(_ l: CADisplayLink) {
+            let now = l.timestamp
+            if count == 0 { first = now } else { worst = max(worst, now - last) }
+            last = now
+            count += 1
+            if let frames, count >= frames { return finish() }
+            if let seconds, now - first >= seconds { finish() }
+        }
+
+        private func finish() {
+            link?.invalidate()
+            link = nil
+            done(worst * 1000)
         }
     }
 }
+#endif
 
 /// What a thread drew, for its PERF line: its posts and the heavy things among them (pages, PDFs,
 /// videos, images, charts, cards), so a slow open says what it was drawing (MB-307).
