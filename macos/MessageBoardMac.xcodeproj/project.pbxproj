@@ -196,6 +196,7 @@
 		F435C78F0C800894D89E1FCB /* PaneSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9184FCE4CC97B998CC18785E /* PaneSessionTests.swift */; };
 		F7D6620C47C1E090EA0F8256 /* PostKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73D9AEE9B629BF3AA83DD8C0 /* PostKeys.swift */; };
 		F9CCFEABB8186978B759EB09 /* TerminalApps.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2B3B67EC18046BB775130C4 /* TerminalApps.swift */; };
+		F9FE651357A85DF46CE61406 /* HeaderSpaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EAC4B3463C68BC915F900C6 /* HeaderSpaceTests.swift */; };
 		FB995E73CBF3F5CAA6DAE001 /* TouchTiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB094857983D567928D5C13E /* TouchTiles.swift */; };
 		FC0BA3A6EA118B68607FD58F /* Themes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BF51FE1EC985E6F89716579 /* Themes.swift */; };
 		FE00D713BAAD3BBF0675BC83 /* PaneBlocksViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 472E6B2E53A5687EF4C287BF /* PaneBlocksViewTests.swift */; };
@@ -316,6 +317,7 @@
 		7D100FA34FC80A180A6BB037 /* MediaViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaViews.swift; sourceTree = "<group>"; };
 		7D46A3F7C2F1DF846FF9F9DA /* Notifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notifier.swift; sourceTree = "<group>"; };
 		7DA77E03DC6C0FF88F256588 /* MessageBoardMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageBoardMacApp.swift; sourceTree = "<group>"; };
+		7EAC4B3463C68BC915F900C6 /* HeaderSpaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeaderSpaceTests.swift; sourceTree = "<group>"; };
 		7F537DB25DEDBFEEA8913B7F /* Outbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Outbox.swift; path = ../ios/MessageBoard/Support/Outbox.swift; sourceTree = "<group>"; };
 		7F5E352B7FCF619358CF1625 /* GitHubConversation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = GitHubConversation.swift; path = ../ios/MessageBoard/Support/GitHubConversation.swift; sourceTree = "<group>"; };
 		7F742BF599592D67584FC08E /* PanePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanePanel.swift; sourceTree = "<group>"; };
@@ -699,6 +701,7 @@
 				74177D024BF849E2C3EEB322 /* ChartGalleryTests.swift */,
 				AECB357D1B36A1E4B19FCF4A /* ExtensionPaneTests.swift */,
 				73307052767586732F16C679 /* FolderCardRenderTests.swift */,
+				7EAC4B3463C68BC915F900C6 /* HeaderSpaceTests.swift */,
 				CE8DF62818F06742EDAD29B6 /* KeyPickerRenderTests.swift */,
 				DE11BBFFDC5C0BC08148937E /* LayoutSyncTests.swift */,
 				9A055C72C216CF7414F2FFAB /* MacAppTests.swift */,
@@ -893,6 +896,7 @@
 				4E2408C8FAFE4F8B870FDFC9 /* FolderCardRenderTests.swift in Sources */,
 				3A2C5D2849A0B80A334F613A /* FolderCardTests.swift in Sources */,
 				F229FA674CD915AD5047C8CE /* GitHubViewerTests.swift in Sources */,
+				F9FE651357A85DF46CE61406 /* HeaderSpaceTests.swift in Sources */,
 				70A153279B901BEE044BDF76 /* KeyPickerRenderTests.swift in Sources */,
 				36F1549291F504E2E9DD1966 /* KeyPickerTests.swift in Sources */,
 				760DB37D0E6BF9C400BD32A1 /* LayoutSyncTests.swift in Sources */,

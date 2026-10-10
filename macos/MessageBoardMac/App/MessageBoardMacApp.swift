@@ -20,6 +20,9 @@ struct MessageBoardMacApp: App {
                 .environment(model)
                 .environment(nav)
                 .lookScheme()
+                // full screen is the theme's to the top (James, 5827 [6510]): AppKit's own toolbar window drew a
+                // grey band across it; the toolbar comes down with the menu bar at the top of the screen, as Safari's
+                .windowToolbarFullScreenVisibility(.onHover)
                 .onAppear {
                     delegate.model = model
                     delegate.nav = nav

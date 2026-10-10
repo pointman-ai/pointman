@@ -211,6 +211,7 @@ struct BoardSplitView: View {
             // between grey (MB-215), as the empty thread pane was (2805a88)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .paneBackdrop()                           // MB-76: the theme's scene with Background on, else its sky
+            .overlay { if panelsReachTop { HeaderDrag() } }   // the title's room over the list still moves the window
             .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 420)
         } detail: {
             NavigationStack(path: $nav.detailPath) {
@@ -219,8 +220,20 @@ struct BoardSplitView: View {
                 .terminalPane(model, inPanel: nav.panels.hasTerminal)   // MB-265: a terminal on the thread's right, unless a panel has it
             }
             .paneBackdrop(.sky)                       // MB-178: the thread on the theme's sky, as on the iPhone
+            .environment(\.panelsReachTop, panelsReachTop)
             .navigationSplitViewColumnWidth(min: 400, ideal: 640)
         }
+        // the window's title spans the header, over the panels too, and takes its clicks: it gives way while
+        // they're up there (each panel has its own title, and the list's buttons move over the list)
+        .toolbar(removing: panelsReachTop ? .title : nil)
+    }
+
+    /// Several panels go up into the window's header, 52 pt of sky over them (James, 5827 [6509]), when the
+    /// sidebar or the list is beside them with the traffic lights and the window's buttons, and no terminal
+    /// banner is under the header.
+    private var panelsReachTop: Bool {
+        nav.panels.count > 1 && nav.detailPath.isEmpty && columns != .detailOnly
+            && !(model.terminal != nil && !model.terminalShown && !nav.panels.hasTerminal)
     }
 
     /// a project's board is open, so it gets the window
@@ -252,6 +265,23 @@ struct BoardSplitView: View {
             if tick % 3 == 0 { await model.refreshStatus() }
             tick += 1
         }
+    }
+}
+
+/// The window's header over a column, as something to drag the window by: with the title gone from the
+/// header (several panels up in it) its empty room is the column's, which doesn't move the window. The
+/// header's buttons are over this, so they still take their clicks.
+private struct HeaderDrag: View {
+    var body: some View {
+        GeometryReader { g in
+            Color.clear
+                .frame(height: g.safeAreaInsets.top)
+                .contentShape(Rectangle())
+                .gesture(WindowDragGesture())
+                .allowsWindowActivationEvents(true)
+                .offset(y: -g.safeAreaInsets.top)
+        }
+        .accessibilityHidden(true)
     }
 }
 
