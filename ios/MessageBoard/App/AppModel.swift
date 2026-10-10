@@ -297,6 +297,12 @@ final class AppModel {
             paths[tab, default: []].append(.thread(args.integer(forKey: "DailiesThread")))
         }
         #endif
+        #if os(iOS)
+        // The iPad opens on its columns, as it nearly always shows them: its first frame built the iPhone's tabs,
+        // then the columns over them once MainTabs saw the size (~200 ms of its launch; iolaunch, thread 7376).
+        // A window too narrow for them turns them off again (MainTabs.wantsColumns).
+        if UIDevice.current.userInterfaceIdiom == .pad { useColumns(true) }
+        #endif
         restoreFromDisk()
     }
 
