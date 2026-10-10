@@ -15,6 +15,7 @@ undoable), a manual order (rank), and dated groups (sprints, milestones).
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 
@@ -36,6 +37,27 @@ KINDS = spec.KINDS
 
 class ProjectError(ValueError):
     pass
+
+
+SPRINT_YEARS = 10       # a sprint starts and finishes within this many years of today
+
+
+def sprint_dates_problem(start: str, finish: str, today: dt.date | None = None) -> str | None:
+    """Why a sprint can't have these dates, else None: real dates (YYYY-MM-DD), each within SPRINT_YEARS of
+    today, the finish on or after the start. The apps draw a sprint's burn-up a day at a time, and one from
+    0001 to 9999 was 3.6 million days on the main thread (iobugs, thread 7376)."""
+    try:
+        first, last = dt.date.fromisoformat(start), dt.date.fromisoformat(finish)
+    except (TypeError, ValueError):
+        return f"a sprint's dates are real days, like 2026-10-12 (not {start!r} to {finish!r})"
+    today = today or dt.date.today()
+    today = today.replace(day=min(today.day, 28))      # (a 29 February has none 10 years on)
+    early, late = today.replace(year=today.year - SPRINT_YEARS), today.replace(year=today.year + SPRINT_YEARS)
+    if not (early <= first <= late and early <= last <= late):
+        return f"a sprint starts and finishes within {SPRINT_YEARS} years of today ({early} to {late}), not {start} to {finish}"
+    if last < first:
+        return "a sprint finishes on or after the day it starts"
+    return None
 
 
 class Conflict(ProjectError):

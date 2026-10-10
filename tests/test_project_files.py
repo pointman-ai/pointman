@@ -233,6 +233,8 @@ def test_the_workspace_file_sets_teams_kinds_and_initiatives(env):  # noqa: F811
     assert c.get(f"{BASE}/sprints", params={"team": "mb"}, headers=james).json() == [
         {"id": "sprint_1", "team": "mb", "name": "Sprint 2", "start": "2026-10-19", "finish": "2026-11-01"}]
     assert put(c, james, project.replace("Sprint 2", "Sprint two")).status_code == 422
+    far = put(c, james, project.replace("Sprint 2", "Sprint 9999"))            # 383 years on: no such sprint made
+    assert far.status_code == 422 and "within 10 years" in far.text, far.text
     # a new cadence re-dates the sprints it made (cairn, thread 2800 [2840]); a sprint named otherwise stays
     conn = db.connect(env["data"] / "board.db")
     conn.execute("INSERT INTO sprints (workspace_id, team, name, start, finish, created_at) "

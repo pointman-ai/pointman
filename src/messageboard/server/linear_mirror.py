@@ -221,6 +221,9 @@ def _sprint(conn, ws: int, team: str | None, cycle: dict | None) -> int | None:
     if not cycle or not team:
         return None
     start, end = cycle["startsAt"][:10], cycle["endsAt"][:10]
+    if why := projects.sprint_dates_problem(start, end):
+        log.warning("linear: cycle %s left out: %s", cycle.get("number"), why)
+        return None
     row = conn.execute("SELECT id FROM sprints WHERE workspace_id = ? AND team = ? AND start = ?",
                        (ws, team, start)).fetchone()
     if row:

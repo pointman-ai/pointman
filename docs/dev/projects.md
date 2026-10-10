@@ -455,7 +455,7 @@ out as events.
 | `DELETE …/items/{item}` | Owners and admins only, and audited. A file never deletes. |
 | `GET/PUT …/projects/{key}/toml` | A project as TOML (`…/projects/MB/toml`). |
 | `GET/PUT …/projects.toml` | The workspace file (teams, sprint cadences, initiatives, kinds). |
-| `GET/POST …/sprints`, `…/milestones` | Dated groups. |
+| `GET/POST …/sprints`, `…/milestones` | Dated groups. A sprint is real days within 10 years of today, finishing on or after it starts, however it's made (here, a team's cadence or a Linear cycle): the apps draw its burn-up a day at a time (iobugs, thread 7376). |
 | `POST …/items/{item}/github-issue` | "Open on GitHub": `{repo?}` makes the issue for one task (in the project's repo by default) and links it. |
 | `POST …/files/{file}/versions/{ver}/approve`, `…/request-changes {note}` | Version verdicts, which count as evidence (for the creative kinds). |
 

@@ -1567,6 +1567,11 @@ def test_projects_items_moves_and_rank(env):
     s = c.post(f"{base}/sprints", json={"team": "board", "name": "S1", "start": "2026-10-05", "finish": "2026-10-18"},
                headers=james)
     assert s.status_code == 201
+    # dates the apps can draw a burn-up for (iobugs, thread 7376): real days, within 10 years, in order
+    for start, finish in (("0001-01-01", "9999-12-31"), ("2026-10-18", "2026-10-05"), ("2026-02-30", "2026-03-04")):
+        bad = c.post(f"{base}/sprints", json={"team": "board", "name": "S2", "start": start, "finish": finish},
+                     headers=james)
+        assert bad.status_code == 400 and "sprint" in bad.json()["error"]["message"], (start, finish, bad.text)
     m = c.post(f"{base}/milestones", json={"project": "MB", "slug": "v1", "title": "v1", "target": "2026-11-01"},
                headers=james)
     assert m.status_code == 201 and m.json()["project"] == "MB"

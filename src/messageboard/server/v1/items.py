@@ -513,8 +513,8 @@ def list_sprints(team: str | None = None, w: Workspace = Depends(workspace), p=D
 @router.post("/workspaces/{ws}/sprints", response_model=SprintOut, status_code=201, tags=["projects"])
 def new_sprint(body: NewSprint, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     writer(w, p)
-    if body.finish < body.start:
-        raise ApiError(400, "invalid_request", "a sprint finishes after it starts")
+    if why := pj.sprint_dates_problem(body.start, body.finish):
+        raise ApiError(400, "invalid_request", why)
     if c.execute("SELECT 1 FROM sprints WHERE workspace_id = ? AND team = ? AND name = ?", (w.id, body.team, body.name)).fetchone():
         raise ApiError(409, "conflict", f"{body.team} already has {body.name!r}")
     sid = c.execute("""INSERT INTO sprints (workspace_id, team, name, start, finish, created_at) VALUES (?, ?, ?, ?, ?, ?)

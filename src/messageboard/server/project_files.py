@@ -155,6 +155,8 @@ def cadence_sprint(conn, workspace_id: int, team: str | None, name: str) -> int 
     if n is None:
         return None
     s = cad.sprint(n)
+    if why := pj.sprint_dates_problem(s["start"], s["end"]):
+        raise pj.ProjectError(f"{s['name']} would run {s['start']} to {s['end']}: {why}")
     return conn.execute("""INSERT INTO sprints (workspace_id, team, name, start, finish, created_at)
                            VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, team, name) DO UPDATE SET
                            start = excluded.start, finish = excluded.finish RETURNING id""",
@@ -177,6 +179,8 @@ def redate_sprints(conn, workspace_id: int, team: str, spec: dict | None) -> lis
         if n is None:
             continue
         s = cad.sprint(n)
+        if pj.sprint_dates_problem(s["start"], s["end"]):
+            continue                    # its new dates would be out of bounds: it keeps the ones it has
         if (r["start"], r["finish"]) != (s["start"], s["end"]):
             conn.execute("UPDATE sprints SET start = ?, finish = ? WHERE id = ?", (s["start"], s["end"], r["id"]))
             moved.append(r["name"])
