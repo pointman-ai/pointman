@@ -229,9 +229,21 @@ The attach key is HKDF-SHA256 of the terminal's key, with no salt and info `"poi
 32 bytes. It's never the key the frames are sealed with.
 
 **Then** `term` and `term_ctl` frames go both ways on that path, exactly as on the stream: the same
-sealed `data`, the same `seq` counts and nonces. The two paths are one conversation. Each side keeps one
-count whichever path a frame takes, and a receiver drops any frame whose `seq` isn't above the last it
-took, whichever path it came by.
+sealed `data`, the same `seq` counts and nonces. The paths are one conversation: each side keeps one count
+each way, whichever path a frame takes. Two paths can reorder frames and a dying one can lose some, so a
+direct terminal adds two rules (ttyapp, thread 6653 [6662]):
+
+- **In order.** A receiver takes the frame with `seq` last+1 at once, and holds any above it until the gap
+  fills from another path. It drops a `seq` at or below the last. If a gap is still open after 2 s, it
+  carries on past it. A resend should have filled it by then, so that only happens to a frame that's
+  truly lost.
+- **Nothing lost when a path drops.** On a direct path, each receiver says what it has with
+  `{"t": "term_ack", "id": "term_7", "seq": n}`: the highest `seq` it has taken in order. It sends one at
+  least every 200 ms while frames come, and never through core. A sender keeps every frame it sent on a
+  direct path until it's acked. When that path drops, it sends the unacked ones again on the path it uses
+  next (another direct one, or core), and the receiver drops the duplicates by `seq`.
+  - Resending the same sealed frame reuses no nonce on new data.
+  - At most 1 MiB or 1,024 frames go unacked. Past that, the sender takes the path for dead and drops it.
 
 - **The node sends** on the path attached last. When that path drops, it sends through core again until
   the app attaches anew.
