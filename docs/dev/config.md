@@ -103,7 +103,9 @@ pointman config unset app.keys.panels.split_right     # the default again
 - **Where a key works.** Most actions work anywhere, so a key's first key starts with `ctrl`, `opt` or `cmd`
   (or is `f1` to `f12`) and never takes what you type. The keys of a place, `list.*`, `post.*`, `sidebar.*`
   and `files.*`, work only while it has the focus, so they can be a key on its own. A terminal keeps every key
-  without `cmd`, as in Ghostty: there `ctrl+w`, `ctrl+c` and `ctrl+h` are the shell's and Neovim's.
+  without `cmd`, as in Ghostty: there `ctrl+w`, `ctrl+c` and `ctrl+h` are the shell's and Neovim's. Keys you
+  set yourself work there too, as Ghostty's keybinds do: `opt+h` for `panels.focus_left` moves the focus out of
+  a terminal.
 - **A key does one thing.** The apps (Settings › Keys) and the CLI refuse a change that would give two actions
   the same key, or one a key that starts another's (`g` and `g>g`), naming both, before it's sent; to swap two,
   change both at once. The exceptions act at

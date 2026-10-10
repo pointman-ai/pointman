@@ -372,7 +372,8 @@ struct KeyAction: Identifiable, Equatable {
 
     /// One press toward the keys of `scope`'s actions ("window": the window's, else a place's): `several`
     /// panels open lets the several-panels ones act (and they come first); in a terminal only keys that
-    /// start with ⌘ are the window's. A press that goes on a waiting sequence of the same scope is its next.
+    /// start with ⌘ are the window's, and keys you set yourself, as Ghostty's keybinds (James, thread 1018
+    /// [7106]). A press that goes on a waiting sequence of the same scope is its next.
     func feed(_ stroke: KeyStroke, scope: String, several: Bool = false, terminal: Bool = false,
               on platform: String = Keys.platform, now: Date = Date()) -> KeyOutcome {
         let waiting = pending.flatMap { $0.scope == scope && now.timeIntervalSince($0.at) < Self.wait ? $0 : nil }
@@ -382,7 +383,7 @@ struct KeyAction: Identifiable, Equatable {
         }
         var exact: KeyAction?, more = false
         for a in here {
-            for key in keys(a.id) where !terminal || key.first.modifiers.contains(.cmd) {
+            for key in keys(a.id) where !terminal || key.first.modifiers.contains(.cmd) || !a.defaults.contains(key) {
                 if key.steps == steps, exact == nil || (a.several && exact?.several == false) { exact = a }
                 if key.continues(steps) { more = true }
             }

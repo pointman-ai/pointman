@@ -6,8 +6,9 @@ import SwiftUI
 // [6771]). The menus show each action's first one-press key; in the main window this monitor does them all,
 // before the menus, sequences too (⌃W then h waits a second for its h). The `several` actions' keys (the
 // panel arrows, ⌘[ ⌘], ⌘W, …) act only while there's more than one panel, so with one panel ⌥⌘↑ still
-// selects a post and ⌘W still closes the window. A terminal with the focus keeps every key without ⌘, as in
-// Ghostty: ⌃W, ⌃C and ⌃H are its shell's and Neovim's. A click anywhere in a panel focuses it.
+// selects a post and ⌘W still closes the window. A terminal with the focus keeps every key without ⌘ but
+// the ones you set yourself, as in Ghostty: ⌃W, ⌃C and ⌃H are its shell's and Neovim's, your ⌥H is yours
+// (James, thread 1018 [7106]). A click anywhere in a panel focuses it.
 
 @MainActor
 enum PanelKeys {
@@ -77,13 +78,12 @@ enum PanelKeys {
         if flags.isDisjoint(with: [.command, .option, .control]), !waiting, !isFunctionKey(event.keyCode) { return false }
         guard let stroke = KeyStroke(event: event) else { return false }
         let terminal = event.window?.firstResponder is TerminalView
-        if terminal, !waiting, !stroke.modifiers.contains(.cmd) {
+        switch keys.feed(stroke, scope: "window", several: !panels.isSingle, terminal: terminal) {
+        case .pass:
+            guard terminal, !stroke.modifiers.contains(.cmd) else { return false }
             // the terminal's, past the menus too (⌃` and ⌃C have items)
             event.window?.firstResponder?.keyDown(with: event)
             return true
-        }
-        switch keys.feed(stroke, scope: "window", several: !panels.isSingle, terminal: terminal) {
-        case .pass: return false
         case .hold: return true
         case .act(let id):
             guard act.can(id) else { return waiting }                    // a sequence's last press is spent either way

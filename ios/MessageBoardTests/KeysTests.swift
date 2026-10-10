@@ -334,6 +334,19 @@ final class KeysTests: XCTestCase {
         XCTAssertEqual(try press(keys, "f2", terminal: true, at: t + 5), .pass)
     }
 
+    /// Keys you set yourself act in a terminal too, as Ghostty's keybinds; the defaults without ⌘ stay its
+    /// own even then (James, thread 1018 [7106]).
+    func testYourKeysActInATerminal() throws {
+        let keys = Keys.shared, t = Date()
+        keys.adopt(config(["app.keys.panels.focus_left": .array([.string("opt+h"), .string("ctrl+w>h")]),
+                           "app.keys.panels.focus_down": .array([.string("opt+j")])]))
+        XCTAssertEqual(try press(keys, "opt+h", terminal: true, at: t), .act("panels.focus_left"))
+        XCTAssertEqual(try press(keys, "opt+j", several: true, terminal: true, at: t + 1), .act("panels.focus_down"))
+        XCTAssertEqual(try press(keys, "opt+j", terminal: true, at: t + 2), .pass)        // one panel: the shell's
+        XCTAssertEqual(try press(keys, "ctrl+w", terminal: true, at: t + 3), .pass)       // a default: the shell's
+        XCTAssertEqual(try press(keys, "opt+h", at: t + 4), .act("panels.focus_left"))
+    }
+
     // MARK: lines to show
 
     func testRunsShowAsOneLineWhileTheyCan() throws {
