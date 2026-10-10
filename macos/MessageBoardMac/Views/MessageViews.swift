@@ -410,22 +410,41 @@ struct AttachmentsView: View {
             }
         } else {
             let shown = Array(atts.prefix(8))
-            let extra = message.attachmentCount - shown.count
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(118), spacing: 4), count: 4), alignment: .leading, spacing: 4) {
-                ForEach(Array(shown.enumerated()), id: \.offset) { i, att in
-                    if i == shown.count - 1 && extra > 0 {
-                        NavigationLink(value: Route.message(message.id)) {
-                            AttachmentTile(attachment: att)
-                                .overlay { Color.black.opacity(0.55) }
-                                .overlay { Text("+\(extra + 1)").font(.title3.bold()).foregroundStyle(.white) }
-                        }
-                        .buttonStyle(.plain).clickable()
-                    } else {
-                        AttachmentLink(attachment: att, message: message) { AttachmentTile(attachment: att) }
+            let rows = stride(from: 0, to: shown.count, by: Self.columns).map { Array($0..<min($0 + Self.columns, shown.count)) }
+            // a plain Grid, not a LazyVGrid: a lazy grid inside the thread's lazy stack, with its bottom anchor, set
+            // the stack placing rows for ever once earlier posts had loaded above (iothread, thread 7376: 100% CPU)
+            Grid(alignment: .leading, horizontalSpacing: 4, verticalSpacing: 4) {
+                ForEach(rows, id: \.first) { row in
+                    GridRow {
+                        ForEach(row, id: \.self) { i in tile(i, of: shown) }
+                        // the row as wide as a full one, as the lazy grid's fixed columns were
+                        ForEach(row.count..<Self.columns, id: \.self) { _ in Color.clear.frame(width: Self.side, height: 1) }
                     }
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+    }
+
+    private static let columns = 4
+    private static let side: CGFloat = 118
+
+    /// One picture, the last a "+n" for those not shown when there are more than eight.
+    @ViewBuilder private func tile(_ i: Int, of shown: [Attachment]) -> some View {
+        let att = shown[i]
+        let extra = message.attachmentCount - shown.count
+        if i == shown.count - 1 && extra > 0 {
+            NavigationLink(value: Route.message(message.id)) {
+                AttachmentTile(attachment: att)
+                    .overlay { Color.black.opacity(0.55) }
+                    .overlay { Text("+\(extra + 1)").font(.title3.bold()).foregroundStyle(.white) }
+                    .frame(width: Self.side, height: Self.side)
+            }
+            .buttonStyle(.plain).clickable()
+        } else {
+            AttachmentLink(attachment: att, message: message) {
+                AttachmentTile(attachment: att).frame(width: Self.side, height: Self.side)
+            }
         }
     }
 }
