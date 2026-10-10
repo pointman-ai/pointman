@@ -124,6 +124,12 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
 | `POST /v1/workspaces/{ws}/machines/{machine}/devices` · `DELETE …/devices/{fingerprint}` | a device the machine trusts trusts another of yours there, or stops trusting one: a signed `device.allow`/`device.remove` job to its node (owners' device apps, audited; terminals.md) |
 | `GET`/`PUT /v1/workspaces/{ws}/layout` · `GET`/`POST /v1/me/devices` · `PUT`/`DELETE /v1/me/devices/{dev}` | this device's panes' layout: its own, or the one your devices that share use (`device` says which; [panes.md](panes.md), thread 7235). Your devices' keys, and `share_panes` to move one onto the shared layout or give it its own again (yours only, audited) |
 
+**Needs you, at scale.** `needs_you.changed` comes from core looking at every person's Needs you
+again (decisions.refresh): when posts, mentions or DMs change (at most once a second), and every 30 s
+for what time alone changes (a run gone quiet). Each look is a few queries per person, which is nothing
+for one board's handful of people. A hosted core with many people would look only at those whose
+inbox could have changed (the posts' mentions and threads) and at those with an app on the stream.
+
 A post attaches files by id (`files` on a new thread or reply; text, files, or both). A post
 that's a command does it, as on every surface: `/spawn`, `/despawn`, `/pin`, `/unpin`, `/secrets allow|disallow`
 (a person's; a posted `/secrets add` is refused, so a value is never posted).
