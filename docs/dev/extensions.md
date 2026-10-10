@@ -19,11 +19,11 @@ is a step some have, like a VS Code extension asking you to log in (MB-237, shap
 
 | `runs_in` | What it is | Signed in by | Day one |
 |---|---|---|---|
-| `node` | Its own process on a node: commands, agent tools, events, settings, outputs. Or an MCP server the node serves to its sessions ([below](#mcp-servers-through-the-node)). Or a behaviour: guidance, a `SKILL.md` the node adds to every run's prompt ([behaviors.md](behaviors.md)) | Nothing, a vault secret it's granted, its accounts (MB-216), or OAuth once per person for an MCP server | Resolve, Blender, Open Design, Rota, Spacesheep, Karpathy rules (`jamescalam/pointman-karpathy`) |
+| `node` | Its own process on a node: commands, agent tools, events, settings, outputs. Or an MCP server the node serves to its sessions ([below](#mcp-servers-through-the-node)). Or a behaviour: guidance, a `SKILL.md` the node adds to every run's prompt ([behaviors.md](behaviors.md)). Or an agent profile: who an agent is, which `/spawn` makes agents from ([below](#agent-profiles)) | Nothing, a vault secret it's granted, its accounts (MB-216), or OAuth once per person for an MCP server | Resolve, Blender, Open Design, Rota, Spacesheep, Karpathy rules (`jamescalam/pointman-karpathy`) |
 | `core` | A service connected to the workspace once. GitHub's events (a PR opened, CI failed) arrive at core whether or not any node is on, so they can't belong to a node | The workspace's App install | GitHub |
 
-The manifest says which: `[run]`, `[behavior]` or `[client]` is `node` (a behaviour is installed on a node, which
-puts its text into each run's prompt; James, [3295]), and none of them is `core`.
+The manifest says which: `[run]`, `[behavior]`, `[client]` or `[agent]` is `node` (a behaviour or a profile
+is installed on a node, which puts its text into runs' prompts; James, [3295]), and none of them is `core`.
 
 **Clients are extensions** (James, thread 10399 [10869]: "the clients should be treated as extensions, so `pm add
 codex` should be all we need"). Claude Code, Codex CLI and Gemini CLI are catalogue entries of kind `client`
@@ -45,7 +45,7 @@ so core refuses a spawn or wake for one it hasn't got with `pm add <client> --no
 
 **An entry's `kind` is open** (loupe, thread 10873 [11045]): a plain string in the spec, never an enum, so an app
 built before a new kind still loads the list and shows that entry as a plain row ("Update Pointman to manage
-this"). The kinds today: `extension`, `behaviour`, `mcp`, `client`. The old
+this"). The kinds today: `extension`, `behaviour`, `mcp`, `client`, `profile`. The old
 kinds (`extension`, `mcp`, `service`, and `login`, which went with Claude Design) are only in the
 old `…/integrations` paths, deprecated: neither the apps (MB-239) nor the CLI (MB-238) call them.
 
@@ -132,13 +132,13 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | `extension` | `id` | yes | `^[a-z][a-z0-9_]{1,31}$`, unique in the catalogue. Every command `kind`, tool `name` and event `name` starts with it |
 | | `name`, `summary` | yes | What the apps show |
 | | `version` | yes | Semver. A node runs one version of each extension at a time |
-| | `publisher` | yes | `aurelio` until third-party extensions have a trust model (PRD) |
+| | `publisher` | yes | Who publishes it: a GitHub account's name, letters, digits and hyphens (`pointman-ai`) |
 | | `node` | no | The node API range, as `>=0.1,<1` (the default). A node outside it won't start the extension |
 | | `platforms` | if it has `run` | Any of `macos-arm64`, `macos-x86_64`, `linux-x86_64`, `linux-arm64`, `windows-x86_64` |
 | `run` | `command` | for anything with a process | argv, run from the package's folder. A `service` (GitHub) has no `run`: it runs in core, so core's registry keeps it apart (`registry.services`), nothing installs it, and it may only have `links` and `settings` |
 | | `runtime` | yes | `python3.12` etc. or `binary`, whose `command` is `["bin/<id>", …]`: see [Compiled extensions](#compiled-extensions). A Python extension that ships `pyproject.toml` and `uv.lock` gets an environment of its own, synced from the lockfile (`uv sync --frozen`) into its state folder when the lockfile changes, so extensions never share packages; one without them runs on uv's Python of that version (`uv python find`, installed by uv if missing). Either way the node needs uv, never another Python package |
 | `detect` | per platform | no | Paths whose presence means the machine could use it. Only for suggestions; never installs anything |
-| `permissions` | `drives_apps`, `network`, `gpu`, `secrets`, `folders`, `rules` | no | Shown when someone adds it. `secrets` are vault names, or every name under a prefix (`rota.*`: rota.work, rota.spare). The node opens only those for this extension, with the machine's key, from the seal core keeps for that machine (`GET /v1/node/vault/{name}`), and lists only those (`secret.list`). `rules` are Claude Code permission rules (`Bash(spacesheep:*)`) every run on a node with it installed gets in its `--allowedTools`, so agents use a CLI its guidance names without a prompt (thread 6914). The manifest checks each as `request_permission` checks a grant (`agent_registry.rule_problem`: never every command or file, Pointman's own commands or another user's), and the node again (`granted_rule_ok`), logging and leaving out one it refuses. A behaviour may have them too |
+| `permissions` | `drives_apps`, `network`, `gpu`, `secrets`, `folders`, `rules`, `capabilities` | no | Shown when someone adds it. `secrets` are vault names, or every name under a prefix (`rota.*`: rota.work, rota.spare). The node opens only those for this extension, with the machine's key, from the seal core keeps for that machine (`GET /v1/node/vault/{name}`), and lists only those (`secret.list`). `rules` are Claude Code permission rules (`Bash(spacesheep:*)`) every run on a node with it installed gets in its `--allowedTools`, so agents use a CLI its guidance names without a prompt (thread 6914). The manifest checks each as `request_permission` checks a grant (`agent_registry.rule_problem`: never every command or file, Pointman's own commands or another user's), and the node again (`granted_rule_ok`), logging and leaving out one it refuses. A behaviour may have them too. A profile's are only its agents' runs', never every run on the node's, and `capabilities` (`extensions`, `agents`, `projects`, `health`) are what its agents may do beyond an agent's own: both parsed now, granted from the setup card later (AP4, AP8) |
 | `settings` | | no | A JSON Schema object. Per machine, in a folder of the extension's own: `~/.config/pointman/extensions/<id>/config.toml` ([config.md](config.md#extension-settings-a-folder-each), MB-383), which the node writes with every key (commented out at its default, with its title and description) and checks against this schema when the extension starts. A value it refuses or an unknown key keeps the extension stopped, and node health says which key and why; an edit starts it again. On the command line: `pointman config set node.extensions.<id>.<key> <value>`. Nothing secret is ever a setting's value: a setting names a vault secret (one of `permissions.secrets`), and the extension asks the node for it with `secret.get` |
 | `commands[]` | `kind` | yes | `<id>.<verb>`. What core's request log and the stream's `command` carry |
 | | `title` | yes | What the apps show on the job |
@@ -163,6 +163,8 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | `panels[]` | `id`, `title`, `description`, `command` | for the telemetry board | A panel people can add to the telemetry board (James, thread 649 [3962]): `command` answers as a slash command does, and its first chart block is the panel. `size` (`small`, `medium` (default), `full`) and `refresh` (its events that make the panel stale) are optional. See [Slash commands and blocks](#slash-commands-and-blocks) |
 | `panes[]` | `id`, `title`, `format` | no | A pane it fills: `blocks`, `board` or `page`, and `opens` (what can open it). See [panes.md](panes.md#on-the-node-the-extensions-side) |
 | `today[]` | `id`, `title`, `pane` | no | A section it adds to Today (James, thread 7945; [today.md](today.md#extensions-sections)): one of its own `blocks` `[[panes]]`, opened on `target` (a table, `{}` when left out). `id` as a pane's, once each, and the section is `ext:<extension id>/<id>`; `title` 1–60 characters; at most 8. The node reports them in `hello` and `update` (below); one that doesn't check is left out there, in the node's log with why, and never keeps the extension from running. People add the section in Edit Today |
+| `agent` | `persona`, `clients`, `description` | for a profile | An [agent profile](#agent-profiles): the persona's file in the package (Markdown, frontmatter optional), the clients it's written for (any of `claude`, `codex`, `gemini`), and the agent's description on the board (600 characters at most). Optional: `client` (the first of `clients` if not), `model`, `avatar` (an image in the package), `skills` and `memory` (folders in the package), `folder` (`~/agents/{name}`, `{name}` the handle), `resident`, and `[agent.wakes]`: `channels` (`#design`) and `schedule` (`[{at = "07:00", days = "mon-fri", prompt}]`). A profile has no `[run]`, `[behavior]`, links or files |
+| `dependencies` | `<id> = {version?, optional?, on?, why?}` | no | Other extensions it needs: a uv-style `version` range, `optional` (else a spawn waits for it), `on` (a behaviour switched on at spawn), and `why` (shown on the setup card). Any extension may have them; parsed now, checked at spawn later (AP2) |
 | `links[]` | `kind`, `match`, `show` | yes | How a link to the service shows in a post: a pill with the parts in `show`, in that order (James, thread 868 [1948]). `kind` is the service's name for it (`pull`), `match` what such a link looks like (`https://github.com/{owner}/{repo}/pull/{number}`). Parts: `state` (an icon, as the service draws it), `number`, `sha`, `title`, `checks` (CI: passing, failing, in progress), `lines` (+added −removed), `repo`. As with outputs, a new part is a change to the apps; an app skips a part it doesn't know |
 
 ### Outputs: the viewing half is data
@@ -221,6 +223,66 @@ shape agreed with loupe in [3966], [3970]). Core and the apps know nothing about
   machine if its chart is missing or stale (older than 5 minutes, or one of its `refresh` events has
   changed in the node's heartbeat), keeps the first chart block of the answer, and shows the last one
   it has meanwhile.
+
+## Agent profiles
+
+An agent packaged as an extension (MB-396, AP1 is MB-399; the design is the doc in thread 7431): an
+extension with an `[agent]` table. It's the same `extension.toml`, `pointman-<id>` repo, releases,
+catalogue and `pointman add`, so the catalogue lists profiles beside tools, `adds` says `agent`, and a
+profile's id shares the catalogue's namespace.
+
+```toml
+[extension]
+id = "loupe"
+name = "Loupe"
+version = "0.3.0"
+publisher = "pointman-ai"
+summary = "A designer and UI/UX engineer with taste."
+
+[agent]
+persona = "AGENT.md"                  # job, voice, rules: the node adds it to each run's prompt
+clients = ["claude", "codex"]
+client = "claude"                     # the default: the first of clients
+model = "opus"                        # its client's model
+description = "Designer and UI/UX engineer."
+avatar = "avatar.png"                 # stored as a 512 px WebP, as generated faces are
+skills = "skills"                     # readable by its runs (--add-dir)
+
+[agent.wakes]
+channels = ["#design"]
+
+[dependencies]
+opendesign = { version = ">=0.1,<1", why = "Makes the designs." }
+
+[permissions]
+rules = ["Bash(xcodebuild:*)"]
+```
+
+- **Spawning one.** `/spawn <name> <profile>[:client] [machine] [~/folder]`: the word after the name is a
+  client first, then a profile in the workspace's catalogue, then the machine (`/spawn ux2 claude loupe`
+  is a plain agent on a machine called loupe). `/spawn loupe` alone brings back a despawned @loupe as it
+  was; with none, it makes @loupe from the loupe profile. The client is the `:client` given, else the
+  profile's `client`, and must be one of its `clients`; the model is the profile's, for its own client
+  (`loupe:codex:o4-mini` names another). The folder is the one given, else the profile's `folder`. A word
+  that's both a profile and a machine is refused: `loupe:claude` is the profile, `claude loupe` the machine.
+- **What core does.** The member's description is the profile's and its face the profile's `avatar`
+  (once its node has set it up). The spawn job's params gain `profile`, `profile_version` and `resident`; the
+  node refuses with `{"profile_missing": "<id>"}` unless it has that package installed, and the card says to
+  `pointman add <id>` there. A machine whose node is on the stream must list the kind `agent.profile` (an older
+  node can't read `[agent]`); with none on, the spawn waits for one, as any does. When the node's ready, the
+  registry row gets `profile` (the id) and the profile's `resident`, as a spawn seeds the rest (source `node`).
+- **Each run.** `agent.wake` carries the agent's `profile`. The node puts the persona (without its
+  frontmatter) after core's prompt and before the behaviours, adds `skills/` with `--add-dir`, and
+  reports a health part if the package is missing, as for a behaviour.
+- **The registry.** `agent_settings.profile` is in `AgentOut`; owners and admins set it with
+  `PATCH …/agents/{handle} {"profile": "loupe"}` (a profile in the workspace's catalogue) or clear it
+  with `null`. Settings › Extensions lists, for each profile, the agents spawned from it (`agents`).
+- **Where they come from.** A profile's own repo, as every extension that isn't a service: the catalogue, the
+  marketplace (kind `profile`, with its tiers) and `pointman add`. The workspace's list and the marketplace give
+  its `kind` as `profile`.
+- **Later.** `[dependencies]`, `[permissions]`, `memory` and `[agent.wakes]` are parsed now and used by the
+  setup card (AP4), upgrades and memory (AP6), capabilities (AP8) and scheduled wakes (AP9). Core never names
+  one profile: all of this is the same for every one.
 
 ## Running an extension: the node and the process
 
@@ -541,8 +603,8 @@ shipwright's part; what it needs from the manifest:
 - **Extensions from their own repos (MB-37):** core fetches a release through the workspace's
   GitHub App and nodes never fetch from GitHub: repos may be private, nodes have no GitHub
   credentials, and a tag can be moved. Core checks the release's extension.toml: the id must be
-  the repo's (`pointman-<id>`) and the version the tag's, it must have a `[run]` or a `[behavior]` (a
-  service runs in core, so only core's own are services), and it can't take a service's name.
+  the repo's (`pointman-<id>`) and the version the tag's, it must have a `[run]`, a `[behavior]`, a `[client]` or an `[agent]`
+  (a service runs in core, so only core's own are services), and it can't take a service's name.
   Core then packs it: sorted, no times or owners, gzip header included,
   so the same files give the same hash. The tag, commit and hash are kept with it. A version is
   kept once, so a moved tag can't change what a version is. Each workspace sees only its own:

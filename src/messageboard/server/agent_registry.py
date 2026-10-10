@@ -16,6 +16,10 @@ it's resident, and its limits.
 - **Permissions** (`permissions`, mcp_access.py's request_permission) are Claude Code permission rules
   ("Bash(gh pr merge:*)") a person granted it: its node adds them to its runs' allowed tools, unless its
   node-allow.toml turns grants off. Nothing too broad (`rule_problem`).
+- **Profile** (`profile`) is the id of the agent profile it's from (an extension with `[agent]`;
+  docs/dev/extensions.md, "Agent profiles"): a spawn from one seeds it, and owners and admins can set it
+  to another in the workspace's catalogue, or clear it. Core sends it with each wake, and the node adds
+  the profile's persona to the prompt.
 """
 
 from __future__ import annotations
@@ -30,7 +34,7 @@ MCP_MODES = ("board", "all")
 LIMIT_TOPS = {"max_minutes": 7 * 24 * 60, "max_budget_usd": 10_000, "max_runs_per_hour": 3600}
 LIMITS = tuple(LIMIT_TOPS)
 FIELDS = ("machine", "folder", "client", "model", "mcp", "resident", "limits", "behaviors", "mcp_servers",
-          "permissions")
+          "permissions", "profile")
 MODEL = re.compile(r"^[A-Za-z0-9._:\[\]/-]{1,100}$")
 MACHINE = re.compile(r"^[^\x00-\x1f/]{1,64}$")
 BEHAVIOR = re.compile(r"^[a-z][a-z0-9_]{1,31}$")    # an extension's id (extensions/manifest.py)
@@ -129,6 +133,10 @@ def check(changes: dict) -> dict:
                     if why := rule_problem(r):
                         raise Invalid(f"permissions: {r!r}: {why}")
                 value = db.dumps(list(dict.fromkeys(r.strip() for r in value))) if value else None
+        elif key == "profile":
+            # that it's a profile in the workspace's catalogue is the route's to check (extension_releases)
+            if value is not None and not (isinstance(value, str) and BEHAVIOR.match(value)):
+                raise Invalid("profile: an agent profile's id (a-z, 0-9 and _)")
         else:
             raise Invalid(f"{key}: not a setting")
         out[key] = value
@@ -161,25 +169,30 @@ def permissions_of(conn, member_id: int) -> list[str]:
     return behaviors(row["permissions"]) if row else []
 
 
-def from_spawn(conn, member_id: int, machine: str, folder: str, client: str, model: str | None) -> None:
+def from_spawn(conn, member_id: int, machine: str, folder: str, client: str, model: str | None,
+               profile: str | None = None, resident: bool | None = None) -> None:
     """A spawned agent its machine has set up (spawning.ready): its machine, folder, client and model as the
-    /spawn gave them, as a node's wake.toml would have said (source `node`, so never over settings edited in
-    core; its other settings as they were). The Rust node keeps no wake.toml (MB-349): core's wakes learn
+    /spawn gave them, and the profile it's from (none: it isn't), as a node's wake.toml would have said
+    (source `node`, so never over settings edited in core). `resident` is a profile's say; None leaves it
+    as it was, as are its other settings. The Rust node keeps no wake.toml (MB-349): core's wakes learn
     them here."""
     try:
-        row = check({"machine": machine, "folder": folder, "client": client, "model": model})
+        row = check({"machine": machine, "folder": folder, "client": client, "model": model, "profile": profile,
+                     "resident": bool(resident)})
     except Invalid:
         return
+    keep = "agent_settings.resident" if resident is None else "excluded.resident"
     ws = conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ? ORDER BY workspace_id "
                       "LIMIT 1", (member_id,)).fetchone()
-    conn.execute("""INSERT INTO agent_settings (member_id, workspace_id, machine, folder, client, model, source,
-                                                updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, 'node', ?)
+    conn.execute(f"""INSERT INTO agent_settings (member_id, workspace_id, machine, folder, client, model, profile,
+                                                resident, source, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'node', ?)
                     ON CONFLICT(member_id) DO UPDATE SET machine = excluded.machine, folder = excluded.folder,
-                        client = excluded.client, model = excluded.model, updated_at = excluded.updated_at
+                        client = excluded.client, model = excluded.model, profile = excluded.profile,
+                        resident = {keep}, updated_at = excluded.updated_at
                     WHERE agent_settings.source = 'node'""",
                  (member_id, ws[0] if ws else 1, row["machine"], row["folder"], row["client"], row["model"],
-                  db.now()))
+                  row["profile"], row["resident"], db.now()))
 
 
 def edit(conn, member_id: int, workspace_id: int, editor_id: int, changes: dict) -> tuple[dict, dict]:

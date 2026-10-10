@@ -16,7 +16,8 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import agent_moves, agent_registry, audit, board, mcp_servers, node_binding, sessions, vault, waking
+from .. import (agent_moves, agent_registry, audit, board, extension_releases, mcp_servers, node_binding, sessions,
+               vault, waking)
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
 from .conversations import actor, thread_row, visible
@@ -395,8 +396,8 @@ def stop_run(run: str, w: Workspace = Depends(workspace), p=Depends(actor), c: s
 # ---------------------------------------------------------------- the registry (agent_registry.py)
 
 AGENT_SELECT = """SELECT m.id, m.handle, m.name, m.description, m.wake, s.machine, s.folder, s.client, s.model, s.mcp,
-                         s.resident, s.limits, s.behaviors, s.mcp_servers, s.permissions, s.source, s.updated_at,
-                         e.handle AS editor
+                         s.resident, s.limits, s.behaviors, s.mcp_servers, s.permissions, s.profile, s.source,
+                         s.updated_at, e.handle AS editor
                   FROM members m LEFT JOIN agent_settings s ON s.member_id = m.id
                   LEFT JOIN members e ON e.id = s.updated_by"""
 
@@ -408,7 +409,7 @@ def agent_out(r: sqlite3.Row) -> AgentOut:
                     limits=AgentLimits(**agent_registry.limits(r["limits"])),
                     behaviors=agent_registry.behaviors(r["behaviors"]),
                     mcp_servers=agent_registry.behaviors(r["mcp_servers"]),
-                    permissions=agent_registry.behaviors(r["permissions"]), source=r["source"],
+                    permissions=agent_registry.behaviors(r["permissions"]), profile=r["profile"], source=r["source"],
                     wakes=bool(r["wake"]), updated_at=iso(r["updated_at"]), updated_by=r["editor"])
 
 
@@ -461,13 +462,20 @@ def get_agent(handle: str, w: Workspace = Depends(workspace), p=Depends(actor), 
 
 
 @router.patch("/workspaces/{ws}/agents/{handle}", response_model=AgentOut, tags=["agents"])
-def edit_agent(handle: str, body: AgentChanges, w: Workspace = Depends(workspace), p=Depends(actor),
+def edit_agent(handle: str, body: AgentChanges, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
                c: sqlite3.Connection = Depends(conn)):
-    """Change an agent's settings: owners and admins, through an app; audited with what they were."""
+    """Change an agent's settings: owners and admins, through an app; audited with what they were. A profile
+    must be an agent profile in the workspace's catalogue."""
     if p.token_kind != "app" or w.role not in ("owner", "admin"):
         raise ApiError(403, "forbidden", "only a workspace's owners and admins change an agent's settings")
     row = agent_row(c, w, handle)
     changes = body.model_dump(include=body.model_fields_set)
+    if isinstance(changes.get("profile"), str) and agent_registry.BEHAVIOR.match(changes["profile"]):
+        got = extension_releases.manifests(getattr(request.app.state.ctx, "registry", None), c,
+                                           workspace_id=w.id).get(changes["profile"])
+        if got is None or got[0].agent is None:
+            raise ApiError(400, "invalid_request", f"profile: {changes['profile']!r} isn't an agent profile in the "
+                                                   "workspace's catalogue (pointman add <id>)")
     if "limits" in changes and changes["limits"] is not None:
         changes["limits"] = {k: v for k, v in changes["limits"].items() if v is not None}
     try:

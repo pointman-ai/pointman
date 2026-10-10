@@ -936,7 +936,7 @@ def build(ctx) -> MCPServer:
                                 "allow in one tap.")
             if spawning.parse_quietly(text) is not None:          # /spawn or /despawn, as in the apps
                 with db.transaction(conn):
-                    mid = spawning.run(conn, p.member_id, text, thread_id=thread_id, channel_id=ch["id"])
+                    mid = spawning.run(conn, p.member_id, text, thread_id=thread_id, channel_id=ch["id"], ctx=ctx)
                 card = (db.loads(board.message(conn, mid)["meta"], {}) or {}).get("spawn") or {}
                 if card.get("status") == "despawned":
                     return f"Despawned @{card['handle']} [{mid}]: no more sessions; its posts stay."

@@ -6,7 +6,8 @@ services (registry.py), and none since its own extensions/ folder emptied (threa
 - **Core fetches, nodes never do:** on GitHub's `release` delivery (`released`: not a draft or a
   prerelease), or when an owner adds one (`pointman add rota`, or its repo), core asks GitHub for the
   tag's commit and its tarball with the installation's token. Its extension.toml must check, have the
-  repo's id and the tag's version, and run on a node (a service runs in core, so only core's own are).
+  repo's id and the tag's version, and run on a node: a process, a behaviour, a client or an agent profile (a
+  service runs in core, so only core's own are).
   Core packs it (`pack`): the same bytes for the same files, so the SHA-256 names it. The tag, commit and hash are kept with the package, and a version once kept never changes, even
   if its tag is moved.
 - **Served only to that workspace:** `GET /v1/extensions/{id}/package` gives a caller its workspaces'
@@ -321,7 +322,8 @@ def fetch(installation: int | None, repo: str, tag: str | None = None) -> Releas
         raise ReleaseError(f"{repo}'s release {tag} has version {got.extension.version} in its extension.toml: "
                            "the tag and the version must match")
     if got.service:
-        raise ReleaseError(f"{ext} has neither [run] nor [behavior], so there's nothing for a node to run")
+        raise ReleaseError(f"{ext} has no [run], [behavior], [client] or [agent], so there's nothing for a node "
+                           "to run")
     packages = _builds(installation, repo, tag, assets, got, files["extension.toml"]) if got.binary \
         else {"": pack(files)}
     return Release(ext, repo, tag, commit, got.extension.version, files["extension.toml"].decode("utf-8"), packages)
@@ -711,6 +713,18 @@ def package(conn, entry: Entry, platform: str = "") -> bytes:
                        (entry.workspace_id, entry.manifest.extension.id, entry.manifest.extension.version,
                         platform)).fetchone()
     return bytes(row["package"])
+
+
+def package_file(conn, workspace_id: int, ext: str, version: str, name: str) -> bytes | None:
+    """One file from the package of an extension's version in the workspace's catalogue (a profile's avatar);
+    None if it has no such file."""
+    entry = catalogue(conn, workspace_id=workspace_id, only=(ext, version)).get(ext)
+    if entry is None or entry.manifest.binary:
+        return None
+    try:
+        return _unpack(package(conn, entry), top=False, what=f"{ext} {version}")[0].get(name)
+    except (tarfile.TarError, EOFError):
+        return None
 
 
 def remove(conn, workspace_id: int, ext: str) -> int:

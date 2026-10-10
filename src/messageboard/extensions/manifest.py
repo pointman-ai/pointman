@@ -23,6 +23,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 ID = r"^[a-z][a-z0-9_]{1,31}$"
 RESERVED_IDS = {"terminal", "session", "agents"}
+# a GitHub account's name (letters, digits and hyphens: pointman-ai), or one from before, with _ in it
+PUBLISHER = r"^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})$"
 VERSION = r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$"
 RANGE_PART = re.compile(r"^(>=|<=|>|<|==)\s*(\d+(?:\.\d+){0,2})$")
 
@@ -32,6 +34,12 @@ OutputKind = Literal["image", "video", "sequence", "model", "page", "audio", "do
 # What a link's pill can show, in the order an integration's [[links]] gives (James, thread 868
 # [1948]). Also what the apps already draw: a new part is a change to the apps, never to an integration.
 LinkPart = Literal["state", "number", "sha", "title", "checks", "lines", "repo"]
+# the client extensions an agent runs on (the `client` kind), by id
+ClientId = Literal["claude", "codex", "gemini"]
+# what a profile's agents may do beyond an agent's own (docs/dev/extensions.md, "Agent profiles")
+Capability = Literal["extensions", "agents", "projects", "health"]
+INSIDE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*")       # a path inside the package
+DAY = r"(?:mon|tue|wed|thu|fri|sat|sun)"
 
 
 class ManifestError(ValueError):
@@ -76,7 +84,7 @@ class Extension(_Strict):
     id: str = Field(pattern=ID, description="prefixes every command kind, tool name and event name")
     name: str = Field(min_length=1, max_length=60)
     version: str = Field(pattern=VERSION)
-    publisher: str = Field(pattern=ID, description="only `aurelio` is trusted until third-party extensions have a trust model")
+    publisher: str = Field(pattern=PUBLISHER, description="who publishes it: a GitHub account's name, as pointman-ai")
     summary: str = Field(min_length=1, max_length=200)
     node: str = Field(default=">=0.1,<1", description='node API versions it works with, as ">=0.1,<1"')
     platforms: list[Platform] = Field(default=[], description="where it runs; none for a service, which runs in core")
@@ -120,7 +128,10 @@ class Permissions(_Strict):
     # what every agent on a node with it installed may do without asking (James, thread 6914 [9835]): the node
     # adds them to each run's --allowedTools, so a behaviour that says "use the spacesheep CLI" can
     rules: list[str] = Field(default=[], description="Claude Code permission rules every run on its node gets, "
-                                                     "like Bash(spacesheep:*)")
+                                                     "like Bash(spacesheep:*); a profile's, only its agents' runs")
+    # a profile's (docs/dev/extensions.md, "Agent profiles"): parsed now, granted from the setup card later
+    capabilities: list[Capability] = Field(default=[], description="a profile: what its agents may do beyond an "
+                                                                   "agent's own (built-in and verified profiles only)")
 
     @field_validator("rules")
     @classmethod
@@ -130,6 +141,12 @@ class Permissions(_Strict):
             if why := rule_problem(rule):
                 raise ValueError(f"permissions.rules: {rule!r}: {why}")
         return [rule.strip() for rule in v]
+
+    @field_validator("capabilities")
+    @classmethod
+    def _once(cls, v: list[str]) -> list[str]:
+        _unique(v, "capability")
+        return v
 
     @field_validator("secrets")
     @classmethod
@@ -258,8 +275,105 @@ class Behavior(_Strict):
     @classmethod
     def _inside(cls, v: list[str]) -> list[str]:
         for f in v:
-            if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]*", f) or ".." in f.split("/"):
-                raise ValueError(f"behavior.files: {f!r} must be a path inside the package")
+            _inside(f, "behavior.files")
+        return v
+
+
+def _inside(path: str, where: str) -> str:
+    if not INSIDE.fullmatch(path) or ".." in path.split("/"):
+        raise ValueError(f"{where}: {path!r} must be a path inside the package")
+    return path
+
+
+class Schedule(_Strict):
+    """A timed wake on core's clock (cairn's daily check), with what it's asked."""
+    at: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$", description="the time of day, as 07:00")
+    days: str = Field(default="daily", pattern=rf"^(daily|{DAY}(-{DAY})?(,{DAY}(-{DAY})?)*)$",
+                      description="daily, or days and ranges: mon-fri, sat,sun")
+    prompt: str = Field(min_length=1, max_length=2000)
+
+
+class Wakes(_Strict):
+    channels: list[str] = Field(default=[], description="where its agents introduce themselves: #design")
+    schedule: list[Schedule] = []
+
+    @field_validator("channels")
+    @classmethod
+    def _channels(cls, v: list[str]) -> list[str]:
+        for ch in v:
+            if not re.fullmatch(r"#?[a-z0-9][a-z0-9_-]{0,79}", ch):
+                raise ValueError(f"agent.wakes.channels: {ch!r} is a channel's name, as #design")
+        _unique(v, "channel")
+        return v
+
+
+class Agent(_Strict):
+    """An agent profile (the `agent` kind; docs/dev/extensions.md, "Agent profiles"): who an agent is and
+    what it runs on, so `/spawn loupe` makes one. Core seeds the agent's registry row and profile from it;
+    the node adds the persona to each of its runs, as it adds a behaviour."""
+    persona: str = Field(pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]*\.md$",
+                         description="the file in the package with the persona: job, voice, rules (frontmatter "
+                                     "optional)")
+    clients: list[ClientId] = Field(min_length=1, description="the clients (their extensions' ids) it's written for")
+    client: ClientId | None = Field(default=None, description="the client it spawns on; none: the first of clients")
+    model: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._:\[\]/-]{1,100}$",
+                              description="the model it spawns on; none: its client's own default")
+    description: str = Field(min_length=1, max_length=600, description="the agent's profile on the board")
+    avatar: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_][A-Za-z0-9_./-]*\.(png|jpe?g|webp)$",
+                               description="its face, an image in the package")
+    skills: str | None = Field(default=None, description="a folder in the package its agents read when a task "
+                                                         "needs it")
+    memory: str | None = Field(default=None, description="a folder in the package: starting notes, copied once "
+                                                         "into each agent's own memory")
+    folder: str = Field(default="~/agents/{name}", max_length=500,
+                        description="where an agent works, {name} its handle, unless the /spawn names a folder")
+    resident: bool = Field(default=False, description="its agents live in an open session")
+    wakes: Wakes = Wakes()
+
+    @field_validator("clients")
+    @classmethod
+    def _clients(cls, v: list[str]) -> list[str]:
+        _unique(v, "client")
+        return v
+
+    @field_validator("avatar", "skills", "memory")
+    @classmethod
+    def _paths(cls, v: str | None, info) -> str | None:
+        return v if v is None else _inside(v.rstrip("/"), f"agent.{info.field_name}")
+
+    @field_validator("folder")
+    @classmethod
+    def _folder(cls, v: str) -> str:
+        path = v.replace("{name}", "x")
+        if not path.startswith(("/", "~/")) or re.search(r"[\x00-\x1f{}]", path) or "/../" in path + "/":
+            raise ValueError("agent.folder: an absolute path (or ~/…), without .., where {name} is the agent's handle")
+        return v
+
+    @model_validator(mode="after")
+    def _default(self) -> Agent:
+        if self.client is None:
+            self.client = self.clients[0]
+        elif self.client not in self.clients:
+            raise ValueError(f"agent.client: {self.client} must be one of its clients")
+        return self
+
+    def folder_for(self, handle: str) -> str:
+        return self.folder.replace("{name}", handle)
+
+
+class Dependency(_Strict):
+    """Another extension a profile (or any extension) needs: required ones hold a spawn until they're in
+    place, optional ones are offered. Parsed now, checked at spawn later (AP2)."""
+    version: str | None = Field(default=None, description='a range, as uv has them: ">=0.1,<1"')
+    optional: bool = False
+    on: bool = Field(default=False, description="a behaviour: switched on for the agent at spawn")
+    why: str | None = Field(default=None, max_length=200, description="shown on the setup card")
+
+    @field_validator("version")
+    @classmethod
+    def _range(cls, v: str | None) -> str | None:
+        if v is not None:
+            in_range("0.0.0", v)   # raises on a malformed range
         return v
 
 
@@ -359,6 +473,8 @@ class Manifest(_Strict):
     links: list[Link] = []
     behavior: Behavior | None = None
     client: Client | None = None
+    agent: Agent | None = Field(default=None, description="an agent profile: who an agent is and what it runs on")
+    dependencies: dict[str, Dependency] = Field(default={}, description="other extensions it needs, by id")
     sessions: Sessions | None = None
     credentials: list[Credential] = []
     panels: list[Panel] = []
@@ -367,9 +483,9 @@ class Manifest(_Strict):
 
     @property
     def service(self) -> bool:
-        """Runs in core, not on a node (GitHub): nothing to install or start. A behaviour or a client has no
-        process either, but it's installed on nodes."""
-        return self.run is None and self.behavior is None and self.client is None
+        """Runs in core, not on a node (GitHub): nothing to install or start. A behaviour, a client or a profile
+        has no process either, but it's installed on nodes."""
+        return self.run is None and self.behavior is None and self.client is None and self.agent is None
 
     @property
     def binary(self) -> bool:
@@ -417,6 +533,11 @@ class Manifest(_Strict):
         if self.client is not None and (self.run or self.behavior or self.files or self.links or self.permissions.rules
                                         or self.settings.get("properties")):
             raise ValueError("a client is its npm package only: no [run], behaviour, files, links, rules or settings")
+        if self.agent is not None and (self.run or self.behavior or self.client or self.links or self.files):
+            raise ValueError("a profile is an agent: no [run], [behavior], [client], links or files")
+        for dep in self.dependencies:
+            if not re.fullmatch(ID, dep) or dep == ext:
+                raise ValueError(f"dependencies: {dep!r} must be another extension's id")
         if self.run is not None and not self.extension.platforms:
             raise ValueError("extension.platforms: say where it runs")
         if self.binary and self.run.command[0] != f"bin/{ext}":

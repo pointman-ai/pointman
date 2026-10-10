@@ -491,3 +491,21 @@ def test_githubs_machine_half_comes_from_its_own_repo_and_is_one_github(gh):
     assert "watch, unwatch, watching, add" in post("/github frob").json()["error"]["message"]
     assert "usage: /github watch" in post("/github").json()["error"]["message"]
     assert catalogue(c, james)["github"]["source"]["repo"] == "pointman-ai/pointman-github"
+
+
+def test_a_profile_is_released_as_an_extension(gh):
+    """An agent profile (an extension with [agent], thread 7431) is released as any other: core takes it into
+    the catalogue though it has no process, unless its permission rules are ones a grant would refuse."""
+    from tests.test_agent_profiles import LOUPE
+
+    c, james, fake = gh["client"], gh["james"], gh["fake"]
+    loupe = LOUPE.format(more="")
+    fake.releases["pointman-ai/pointman-loupe"] = {"v0.3.0": {"extension.toml": loupe, "AGENT.md": "You design.\n"}}
+    r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "loupe"}, headers=james)
+    assert r.status_code == 201 and r.json()["version"] == "0.3.0", r.text
+    assert "loupe" in catalogue(c, james)
+    fake.releases["pointman-ai/pointman-loupe"]["v0.4.0"] = {"extension.toml": loupe.replace(
+        '"0.3.0"', '"0.4.0"').replace('rules = ["Bash(xcodebuild:*)"]', 'rules = ["Bash(sudo rm:*)"]')}
+    r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "loupe", "tag": "v0.4.0"}, headers=james)
+    assert r.status_code == 400 and "permissions.rules: 'Bash(sudo rm:*)': nothing as another user" in \
+        r.json()["error"]["message"], r.text

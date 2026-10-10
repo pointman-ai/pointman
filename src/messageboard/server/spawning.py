@@ -20,12 +20,21 @@ are extensions): its node says which on the stream, and a /spawn for one it hasn
 A type can name its model (`claude:haiku`), and the "/" menu suggests the ones its client knows
 (models). A spawned agent whose run fails before it has said a word (a model Claude Code doesn't know)
 is despawned, its card says why, and @board tells whoever spawned it (never_started).
+
+An agent profile (an extension with `[agent]`; docs/dev/extensions.md, "Agent profiles") can take the
+type's place: `/spawn ux2 loupe` (or `loupe:codex`, naming its client) makes @ux2 from the loupe profile,
+and `/spawn loupe` alone does too, unless there's a despawned @loupe to bring back. The profile gives
+its client, model, folder, description and face, and the registry row records it. Only a machine whose
+node lists PROFILE_KIND runs one.
 """
 
 import difflib
+import logging
 import re
 
-from . import agent_registry, board, db
+from . import agent_registry, avatars, board, db, extension_releases
+
+log = logging.getLogger("messageboard.spawning")
 
 TYPES = {"claude": "Claude Code", "codex": "Codex CLI", "gemini": "Gemini CLI"}
 ALIASES = {"claude-code": "claude", "claudecode": "claude", "cc": "claude", "codex-cli": "codex",
@@ -35,6 +44,7 @@ HANDLE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 # the full names /spawn suggests come from what the machines have run (models)
 LATEST = {"claude": ["fable", "opus", "sonnet", "haiku"]}
 RUN_MODEL = re.compile(r"^[a-z0-9][a-z0-9.-]{0,99}$")     # as clients report them: not "<synthetic>" or "?"
+PROFILE_KIND = "agent.profile"      # a node that runs agent profiles lists it among its kinds (old ones don't)
 
 
 class SpawnError(board.BoardError):
@@ -44,6 +54,8 @@ class SpawnError(board.BoardError):
 # the coding clients the stream nodes on a machine have installed, or None when its node hasn't said (app.py sets it
 # to Streams.clients_on)
 stream_clients = lambda machine: None  # noqa: E731
+# the request kinds the stream nodes on a machine take, or None when none is on (app.py sets it from Streams.kinds_on)
+stream_kinds = lambda machine: None  # noqa: E731
 
 
 def missing_client(machine: str | None, client: str | None) -> str | None:
@@ -80,9 +92,10 @@ def models(conn, days: int = 30, limit: int = 8) -> dict[str, list[str]]:
             for kind in TYPES}
 
 
-def type_choices(conn) -> list[str]:
-    """/spawn's type as the apps suggest it: each type, then each with a model (`claude:opus`)."""
-    return [*TYPES, *(f"{kind}:{m}" for kind, names in models(conn).items() for m in names)]
+def type_choices(conn, profiles=()) -> list[str]:
+    """/spawn's type as the apps suggest it: each type, then each agent profile (`profiles`' ids), then each
+    type with a model (`claude:opus`)."""
+    return [*TYPES, *sorted(profiles), *(f"{kind}:{m}" for kind, names in models(conn).items() for m in names)]
 
 
 HOME = re.compile(r"^/(?:Users|home)/[^/]+(?=/|$)")
@@ -117,11 +130,15 @@ def folders(conn, limit: int = 20) -> tuple[list[str], dict[str, list[str]]]:
     return ranked(everywhere), {m: ranked(used[m]) for m in machines(conn) if m in used}
 
 
-def parse(text: str) -> tuple[str, ...] | None:
-    """'/spawn thumbs codex studio' -> ('spawn', 'thumbs', 'codex', 'studio', None); a last part that
-    starts with ~ or / is its folder ('/spawn thumbs claude ~/work/x' -> (…, None, '~/work/x'));
+def parse(text: str, profiles=()) -> tuple[str, ...] | None:
+    """'/spawn thumbs codex studio' -> ('spawn', 'thumbs', 'codex', 'studio', None, None); a last part that
+    starts with ~ or / is its folder ('/spawn thumbs claude ~/work/x' -> (…, None, '~/work/x', None));
     '/despawn thumbs' -> ('despawn', 'thumbs'); None if the post is neither. Only the first line is
-    the command: a /spawn's other lines are the new agent's task (see brief)."""
+    the command: a /spawn's other lines are the new agent's task (see brief).
+
+    The word after the name is a client, else one of `profiles` (agent profiles' ids), whose `:client`
+    is the client ('/spawn ux2 loupe:codex studio' -> ('spawn', 'ux2', 'codex', 'studio', None, 'loupe')),
+    else the start of the machine."""
     parts = text.strip().split("\n", 1)[0].split()
     if not parts or parts[0] not in ("/spawn", "/despawn"):
         return None
@@ -130,12 +147,36 @@ def parse(text: str) -> tuple[str, ...] | None:
             raise SpawnError("usage: /despawn <name>")
         return "despawn", parts[1]
     if len(parts) < 2:
-        raise SpawnError("usage: /spawn <name> <claude|codex|gemini> [machine] [~/folder]")
+        raise SpawnError("usage: /spawn <name> <claude|codex|gemini|profile> [machine] [~/folder]")
     # the type can be left out when bringing an agent back: it keeps its own (James, 1018 [2457])
-    typed = len(parts) > 2 and parts[2].split(":", 1)[0].lower() in {*TYPES, *ALIASES}
-    kind, rest = (parts[2], parts[3:]) if typed else (None, parts[2:])
+    word, _, client = (parts[2] if len(parts) > 2 else "").partition(":")
+    kind = profile = None
+    if word.lower() in {*TYPES, *ALIASES}:
+        kind, rest = parts[2], parts[3:]
+    elif word.lower() in profiles:
+        profile, kind, rest = word.lower(), client or None, parts[3:]
+    else:
+        rest = parts[2:]
     at = next((i for i, w in enumerate(rest) if w.startswith(("~", "/"))), len(rest))
-    return "spawn", parts[1], kind, " ".join(rest[:at]) or None, " ".join(rest[at:]) or None
+    return "spawn", parts[1], kind, " ".join(rest[:at]) or None, " ".join(rest[at:]) or None, profile
+
+
+def profiles(conn, ctx, workspace_id: int) -> dict:
+    """The agent profiles a workspace can spawn from (extensions with [agent] in its catalogue, core's
+    own first): id -> (manifest, source)."""
+    got = extension_releases.manifests(getattr(ctx, "registry", None), conn, workspace_id=workspace_id)
+    return {i: (m, source) for i, (m, source) in got.items() if m.agent is not None}
+
+
+def workspace_of(conn, actor_id: int, thread_id: int | None, channel_id: int | None) -> int:
+    """The workspace a /spawn is in: its thread's or channel's, else (from a terminal) its author's."""
+    from . import audit
+
+    if thread_id is not None:
+        channel_id = board.message(conn, thread_id)["channel_id"]
+    row = conn.execute("SELECT workspace_id FROM channels WHERE id = ?", (channel_id,)).fetchone() \
+        if channel_id is not None else None
+    return row[0] if row else audit.workspace_of(conn, actor_id)
 
 
 def brief(text: str | None) -> str | None:
@@ -152,9 +193,10 @@ def parse_quietly(text: str | None) -> tuple[str, ...] | None:
         return ("error",)
 
 
-def run(conn, actor_id: int, text: str, *, thread_id: int | None, channel_id: int | None = None) -> int | None:
+def run(conn, actor_id: int, text: str, *, thread_id: int | None, channel_id: int | None = None,
+        ctx=None) -> int | None:
     """A post that's a /spawn or /despawn does that instead of being posted: returns its card's id,
-    or None if the text is an ordinary post."""
+    or None if the text is an ordinary post. `ctx`: core's (its registry), for the workspace's profiles."""
     parsed = parse(text or "")
     if parsed is None:
         return None
@@ -164,14 +206,17 @@ def run(conn, actor_id: int, text: str, *, thread_id: int | None, channel_id: in
         out = despawn(conn, actor_id, parsed[1], thread_id=thread_id, channel_id=channel_id)
         audit.record(conn, actor_id, "agent.despawn", f"@{parsed[1].lstrip('@').lower()}")
         return out["message_id"]
+    found = profiles(conn, ctx, workspace_of(conn, actor_id, thread_id, channel_id))
+    parsed = parse(text, found)
     out = spawn(conn, actor_id, parsed[1], parsed[2], machine=parsed[3], folder=parsed[4], thread_id=thread_id,
-                channel_id=channel_id, task=brief(text))
+                channel_id=channel_id, task=brief(text), profile=parsed[5], profiles=found)
     audit.record(conn, actor_id, "agent.spawn", f"@{out['handle']}",
-                 {"type": out["type"], "machine": out["machine"], "dir": out["dir"], "thread": thread_id})
+                 {"type": out["type"], "machine": out["machine"], "dir": out["dir"], "thread": thread_id,
+                  **({"profile": out["profile"]} if out.get("profile") else {})})
     return out["message_id"]
 
 
-def from_terminal(conn, actor_id: int, text: str) -> str:
+def from_terminal(conn, actor_id: int, text: str, ctx=None) -> str:
     """`pointman spawn|despawn` (James, thread 2255 [3327]: the CLI and the "/" commands alike): as if
     posted, but with no thread, so a new agent's card starts its own in #general, where it says hello.
     What to tell the person. Inside the caller's transaction."""
@@ -184,15 +229,23 @@ def from_terminal(conn, actor_id: int, text: str) -> str:
         out = despawn(conn, actor_id, parsed[1])
         audit.record(conn, actor_id, "agent.despawn", f"@{out['handle']}")
         return f"Despawned **{out['handle']}**: no more sessions on {out['machine']}; its posts stay."
-    out = spawn(conn, actor_id, parsed[1], parsed[2], machine=parsed[3], folder=parsed[4], task=brief(text))
+    found = profiles(conn, ctx, workspace_of(conn, actor_id, None, None))
+    parsed = parse(text, found)
+    out = spawn(conn, actor_id, parsed[1], parsed[2], machine=parsed[3], folder=parsed[4], task=brief(text),
+                profile=parsed[5], profiles=found)
     audit.record(conn, actor_id, "agent.spawn", f"@{out['handle']}",
-                 {"type": out["type"], "machine": out["machine"], "dir": out["dir"], "via": "terminal"})
-    return (f"Spawning **{out['handle']}**: {out['label']} on {out['machine']}, working in `{out['dir']}`. "
+                 {"type": out["type"], "machine": out["machine"], "dir": out["dir"], "via": "terminal",
+                  **({"profile": out["profile"]} if out.get("profile") else {})})
+    source = f" from the {out['profile']} profile" if out.get("profile") else ""
+    return (f"Spawning **{out['handle']}**{source}: {out['label']} on {out['machine']}, working in `{out['dir']}`. "
             f"It says hello in #general, in \"New agent: {out['handle']}\".")
 
 
 def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | None = None, folder: str | None = None,
-          thread_id: int | None = None, channel_id: int | None = None, task: str | None = None) -> dict:
+          thread_id: int | None = None, channel_id: int | None = None, task: str | None = None,
+          profile: str | None = None, profiles: dict | None = None) -> dict:
+    """`profile`: the agent profile the /spawn names (`kind` is then its `:client`, if any), from
+    `profiles` (the workspace's: profiles())."""
     handle = name.strip().lstrip("@").lower()
     if not HANDLE.match(handle):
         raise SpawnError(f"{name!r} can't be a handle: lowercase letters, digits, - and _ (up to 32)")
@@ -204,28 +257,52 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
             raise SpawnError(f"@{handle} already exists")
         if board.member(conn, spawner_id)["kind"] != "human" and existing["spawned_by"] != spawner_id:
             raise SpawnError(f"@{handle} was spawned by someone else: a person can bring it back")
-    # brought back: what it was spawned as (type, folder) unless the /spawn says otherwise
+    # brought back: what it was spawned as (type, folder, profile) unless the /spawn says otherwise
     prev = {}
     if existing is not None:
         row = conn.execute(f"""SELECT params FROM requests WHERE kind = 'spawn' AND {db.json_text('params', 'handle')} = ?
                                ORDER BY id DESC LIMIT 1""", (handle,)).fetchone()
         prev = db.loads(row["params"], {}) if row else {}
+    profiles = profiles or {}
+    named = profile is not None                  # the /spawn names it, rather than its name being one
+    if profile is None and kind is None:
+        # `/spawn loupe` alone: a despawned @loupe comes back as it was, else @loupe is made from the
+        # loupe profile (thread 7431)
+        profile = prev.get("profile") if existing is not None else (handle if handle in profiles else None)
+    made = None
+    if profile is not None:
+        made = profiles.get(profile)
+        if made is None:
+            raise SpawnError(f"no agent profile called {profile!r} in the workspace's catalogue: add it with "
+                             f"`pointman add {profile}`" + (f", or bring @{handle} back as a plain agent with "
+                                                            f"`/spawn {handle} claude`" if existing else ""))
+        made = made[0]
+    bare = named and kind is None               # `/spawn ux2 loupe`, not `loupe:claude`
     # the type may name its model, `claude:haiku` (James, thread 2484 [4732]: small models for small work);
-    # brought back without one, it keeps the model it had
+    # brought back without one, it keeps the model it had. Made from a profile (not brought back as it was),
+    # the profile's client and model, unless the /spawn names its client (`loupe:codex`)
+    fresh = made is not None and (existing is None or named)
     kind, _, model = (kind or "").partition(":")
-    model = model.strip() or prev.get("model")
+    model = model.strip() or (None if fresh else prev.get("model"))
+    kind = kind or (None if fresh else prev.get("type")) or (made.agent.client if made is not None else None)
+    if fresh and not model and kind == made.agent.client:
+        model = made.agent.model
     if model and not agent_registry.MODEL.match(model):
         raise SpawnError(f"model {model!r}: a model's name, like haiku or claude-sonnet-5-5")
-    kind = kind or prev.get("type")
     if not kind:
         raise SpawnError(f"usage: /spawn <name> <type> [machine] [~/folder], a new agent's type one of "
-                         f"{', '.join(TYPES)}")
+                         f"{', '.join(TYPES)}, or an agent profile")
     kind = ALIASES.get(kind.strip().lower(), kind.strip().lower())
     if kind not in TYPES:
         raise SpawnError(f"type {kind!r}: one of {', '.join(TYPES)}")
+    if made is not None and kind not in made.agent.clients:
+        raise SpawnError(f"the {profile} profile is written for {', '.join(made.agent.clients)}, not {kind}")
     known = machines(conn)
     if not known:
         raise SpawnError("no Mac agent has checked in yet, so there's nowhere to run it")
+    if bare and profile in {m.lower() for m in known}:
+        raise SpawnError(f"{profile} is an agent profile and a machine: write `{profile}:{kind}` for the profile, "
+                         f"or `{kind} {profile}` for the machine")
     if machine:
         match = next((m for m in known if m.lower() == machine.strip().lower()), None)
         if match is None:
@@ -237,7 +314,12 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
         machine = known[0]
     if missing := missing_client(machine, kind):
         raise SpawnError(f"{machine} doesn't have {missing}: {add_hint(kind, machine)} installs it, then spawn again")
-    folder = (folder or "").strip() or prev.get("dir") or f"~/agents/{handle}"
+    # a node from before profiles can't read [agent]: one that's on the stream must say it runs them (with none
+    # on, the spawn waits for it, as any does)
+    if made is not None and (kinds := stream_kinds(machine)) is not None and PROFILE_KIND not in kinds:
+        raise SpawnError(f"{machine}'s node doesn't run agent profiles yet: update it, or name another machine")
+    folder = (folder or "").strip() or prev.get("dir") or (made.agent.folder_for(handle) if made is not None
+                                                           else f"~/agents/{handle}")
     if thread_id is not None:
         root = board.message(conn, thread_id)
         thread_id, channel_id = root["thread_id"] or root["id"], root["channel_id"]
@@ -246,19 +328,22 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
     else:
         channel_id = channel_id or board.resolve_channel(conn, "#general", spawner_id)["id"]
     label = TYPES[kind] + (f" ({model})" if model else "")
+    version = made.extension.version if made is not None else None
+    source = f" from the {profile} profile ({version})" if made is not None else ""
     spawner = board.member(conn, spawner_id)
-    db.ensure_member(conn, handle, handle.replace("-", " ").replace("_", " ").title(), "agent",
-                     f"{label} on {machine}, in {folder} (spawned by @{spawner['handle']})")
+    back = existing is not None
+    about = made.agent.description if made is not None else \
+        f"{label} on {machine}, in {folder} ({'brought back' if back else 'spawned'} by @{spawner['handle']})"
+    db.ensure_member(conn, handle, handle.replace("-", " ").replace("_", " ").title(), "agent", about)
     conn.execute("UPDATE members SET spawned_by = ?, spawned_machine = ?, despawned_at = NULL WHERE handle = ?",
                  (spawner_id, machine, handle))
-    back = existing is not None
     if back:
-        conn.execute("UPDATE members SET description = ? WHERE handle = ?",
-                     (f"{label} on {machine}, in {folder} (brought back by @{spawner['handle']})", handle))
-    status = (f"⏳ Bringing **{handle}** back: {label} on {machine}, working in `{folder}`." if back else
-              f"⏳ Spawning **{handle}**: {label} on {machine}, working in `{folder}`.")
+        conn.execute("UPDATE members SET description = ? WHERE handle = ?", (about, handle))
+    status = (f"⏳ Bringing **{handle}** back{source}: {label} on {machine}, working in `{folder}`." if back else
+              f"⏳ Spawning **{handle}**{source}: {label} on {machine}, working in `{folder}`.")
     card = {"handle": handle, "type": kind, "label": label, "machine": machine, "dir": folder,
             "status": "spawning", "by": spawner["handle"], **({"model": model} if model else {}),
+            **({"profile": profile, "profile_version": version} if made is not None else {}),
             **({"task": task[:300]} if task else {})}
     mid = board.post(conn, channel_id, spawner_id, status, thread_id=thread_id, kind="spawn", meta={"spawn": card},
                      title=None if thread_id else f"New agent: {handle}")
@@ -268,10 +353,15 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
                           VALUES ('spawn', ?, ?, ?, ?, ?, ?) RETURNING id""",
                        (db.dumps({"handle": handle, "type": kind, "dir": folder, "thread_id": thread_id,
                                   "channel_id": channel_id, "spawned_by": spawner_id, "card_id": mid,
-                                  **({"model": model} if model else {}), **({"task": task} if task else {})}),
+                                  **({"model": model} if model else {}),
+                                  # the node checks it has the package; ready() seeds the registry from it
+                                  **({"profile": profile, "profile_version": version,
+                                      "resident": made.agent.resident} if made is not None else {}),
+                                  **({"task": task} if task else {})}),
                         spawner["handle"], spawner_id, machine, t, t)).fetchone()[0]
     return {"handle": handle, "type": kind, "label": label, "machine": machine, "dir": folder,
-            "thread_id": thread_id, "message_id": mid, "request_id": rid}
+            "thread_id": thread_id, "message_id": mid, "request_id": rid,
+            **({"profile": profile, "profile_version": version} if made is not None else {})}
 
 
 def spawn_request(conn, rid: int):
@@ -290,7 +380,8 @@ def ready(conn, rid: int) -> int:
     # hello: core's wakes take them from here (MB-349)
     member_id = board.member_by_handle(conn, p["handle"])["id"]
     conn.execute("UPDATE members SET wake = 1, wake_machine = ? WHERE id = ?", (r["machine"], member_id))
-    agent_registry.from_spawn(conn, member_id, r["machine"], p["dir"], p["type"], p.get("model"))
+    agent_registry.from_spawn(conn, member_id, r["machine"], p["dir"], p["type"], p.get("model"), p.get("profile"),
+                              p.get("resident") if p.get("profile") else None)
     where = f"{TYPES.get(p['type'], p['type'])} on {r['machine']}, working in `{p['dir']}`"
     if p.get("task"):
         by = board.member(conn, p["spawned_by"])["handle"]
@@ -308,9 +399,36 @@ def ready(conn, rid: int) -> int:
     return mid
 
 
-def failed(conn, req, message: str | None) -> None:
-    """The Mac couldn't set it up: the card says why."""
+def failed(conn, req, message: str | None, result=None) -> None:
+    """The Mac couldn't set it up: the card says why. A profile its node doesn't have (`{"profile_missing":
+    id}`: not installed, or not in its node-allow.toml) says how to add it there."""
+    missing = result.get("profile_missing") if isinstance(result, dict) else None
+    if isinstance(missing, str) and extension_releases.NAME.match(missing):
+        message = (f"{req['machine']} doesn't have the {missing} profile: install it with `pointman add {missing}` "
+                   "on that machine, then bring the agent back")
     update_card(conn, (db.loads(req["params"], {}) or {}).get("card_id"), status="failed", note=(message or "")[:200])
+
+
+def profile_avatar(conn, ctx, rid: int) -> None:
+    """A profile's face for the agent spawned from it (its manifest's `avatar`, from its package), stored
+    as generated ones are: a 512 px WebP. Only for an agent with no face yet; a missing or broken image
+    leaves it without. It writes to storage, so never inside a transaction."""
+    r = conn.execute("SELECT params FROM requests WHERE id = ? AND kind = 'spawn'", (rid,)).fetchone()
+    p = (db.loads(r["params"], {}) or {}) if r else {}
+    m = board.member_by_handle(conn, p["handle"]) if p.get("profile") and p.get("handle") else None
+    if m is None or m["avatar_sha"] or getattr(ctx, "storage", None) is None:
+        return
+    ws = workspace_of(conn, p.get("spawned_by") or m["id"], None, p.get("channel_id"))
+    got = profiles(conn, ctx, ws).get(p["profile"])
+    made = got[0] if got else None
+    if made is None or not made.agent.avatar or made.extension.version != p.get("profile_version"):
+        return
+    try:
+        data = extension_releases.package_file(conn, ws, p["profile"], p["profile_version"], made.agent.avatar)
+        if data is not None:
+            avatars.store(conn, ctx.storage, m["id"], avatars.square(data))
+    except Exception as e:  # noqa: BLE001 - a face (a bad image, storage down) never fails the spawn
+        log.warning("spawn: @%s has no face from the %s profile: %s", p["handle"], p["profile"], e)
 
 
 def update_card(conn, message_id: int | None, **changes) -> None:
