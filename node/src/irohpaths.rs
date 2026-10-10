@@ -133,6 +133,23 @@ fn relay_of(addr: &EndpointAddr) -> Option<String> {
     addr.relay_urls().next().map(|u| u.to_string())
 }
 
+/// Calls `moved` each time the endpoint's relay changes from what it is now: one found after it came up
+/// (`online` gave up first: run 2 of 7347 [7581] waited 26 s for one), or another one, or none.
+fn watch_relay(endpoint: &Endpoint, moved: Arc<dyn Fn() + Send + Sync>) -> tokio::task::JoinHandle<()> {
+    let mut addrs = endpoint.watch_addr();
+    let mut said = relay_of(&addrs.get());
+    tokio::spawn(async move {
+        while let Ok(addr) = addrs.updated().await {
+            let now = relay_of(&addr);
+            if now != said {
+                info!("iroh: relay now {}", now.as_deref().unwrap_or("none"));
+                said = now;
+                moved();
+            }
+        }
+    })
+}
+
 impl Iroh {
     pub async fn start(
         mode: &Mode,
@@ -164,20 +181,8 @@ impl Iroh {
             let _ = tokio::time::timeout(std::time::Duration::from_secs(3), endpoint.online()).await;
         }
         info!("iroh: up as {} on {:?}", endpoint.id(), endpoint.bound_sockets());
-        // a relay found after that (`online` gave up first: run 2 of 7347 [7581] waited 26 s for one), or
-        // another one later: the apps hear it, so one away from home tries again at once
-        let mut addrs = endpoint.watch_addr();
-        let mut said = relay_of(&addrs.get());
-        let relaying = tokio::spawn(async move {
-            while let Ok(addr) = addrs.updated().await {
-                let now = relay_of(&addr);
-                if now != said {
-                    info!("iroh: relay now {}", now.as_deref().unwrap_or("none"));
-                    said = now;
-                    moved();
-                }
-            }
-        });
+        // the apps hear of a relay found later, so one away from home tries again at once
+        let relaying = watch_relay(&endpoint, moved);
         let ep = endpoint.clone();
         let connections = Arc::new(AtomicUsize::new(0));
         let accepting = tokio::spawn(async move {
@@ -301,5 +306,58 @@ mod tests {
         let id = made.public().to_string();
         assert!(id.len() == 64 && id.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()), "{id}");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// ttyapp (7347 [7581], [7590]): a relay found after the endpoint came up is said, and so is another one
+    /// later. iroh's own test relays, on localhost, held back until the watch has started.
+    #[tokio::test]
+    async fn a_relay_found_later_is_said() {
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Custom(iroh::RelayMap::empty()))
+            .ca_tls_config(iroh::tls::CaTlsConfig::insecure_skip_verify())
+            .portmapper_config(PortmapperConfig::Disabled)
+            .clear_ip_transports()
+            .bind_addr(SocketAddr::from(([127, 0, 0, 1], 0)))
+            .unwrap()
+            .bind()
+            .await
+            .unwrap();
+        let (tx, mut said) = tokio::sync::mpsc::unbounded_channel();
+        let watch = watch_relay(
+            &endpoint,
+            Arc::new(move || {
+                let _ = tx.send(());
+            }),
+        );
+        let soon = |secs| tokio::time::sleep(std::time::Duration::from_secs(secs));
+        tokio::select! {
+            Some(()) = said.recv() => panic!("said with no relay"),
+            _ = soon(1) => {}
+        }
+        assert_eq!(relay_of(&endpoint.addr()), None);
+
+        let (map, url, _relay) = iroh::test_utils::run_relay_server().await.unwrap();
+        endpoint.insert_relay(url.clone(), map.get(&url).unwrap()).await;
+        tokio::select! {
+            got = said.recv() => assert!(got.is_some(), "the watch stopped"),
+            _ = soon(10) => panic!("the relay, once found, isn't said"),
+        }
+        assert_eq!(relay_of(&endpoint.addr()), Some(url.to_string()));
+        tokio::select! {
+            Some(()) = said.recv() => panic!("said twice for one relay"),
+            _ = soon(1) => {}
+        }
+
+        // another relay, the first one gone (iroh keeps a lost relay as home until it has another)
+        let (map, other, _other_relay) = iroh::test_utils::run_relay_server().await.unwrap();
+        endpoint.insert_relay(other.clone(), map.get(&other).unwrap()).await;
+        endpoint.remove_relay(&url).await;
+        tokio::select! {
+            got = said.recv() => assert!(got.is_some(), "the watch stopped"),
+            _ = soon(10) => panic!("another relay isn't said"),
+        }
+        assert_eq!(relay_of(&endpoint.addr()), Some(other.to_string()));
+        watch.abort();
+        endpoint.close().await;
     }
 }
