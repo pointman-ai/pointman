@@ -434,6 +434,15 @@ final class ThemeTests: XCTestCase {
         XCTAssertNil(try XCTUnwrap(registry.theme("pulse")).glow)
     }
 
+    /// What glows in code (James, 5827 [6507]): keywords, functions, types and keys; not plain text, strings,
+    /// numbers, comments or a diff's lines.
+    func testOnlySomeTokensGlow() throws {
+        let synth = try XCTUnwrap(ThemeRegistry(cache: nil).theme("synthwave84")).syntax
+        let lit = synth.glowing
+        for kind in [Syntax.Kind.keyword, .function, .type, .key] { XCTAssertEqual(lit.color(kind), synth.color(kind)) }
+        for kind in [Syntax.Kind.plain, .string, .number, .comment, .added, .removed] { XCTAssertEqual(lit.color(kind), .clear) }
+    }
+
     /// 5: "automatic" is Settings' own.
     func testAutomaticIsReserved() {
         XCTAssertEqual(problems(file { $0 = $0.replacingOccurrences(of: "id = \"neon\"", with: "id = \"automatic\"") }, id: "automatic"),

@@ -151,10 +151,13 @@ function paint(canvas, t, time) {
       ctx.fillStyle = hex(t.doc.sky.surface, scheme); ctx.beginPath(); ctx.roundRect(16, cy, w - 32, 40, 12); ctx.fill(); ctx.stroke();
       ctx.font = "14px ui-monospace, Menlo, monospace";
       let x = 32;
-      for (const [part, color] of [["const ", sx.keyword], ["neon", sx.plain], [" = ", sx.plain], ['"glow"', sx.string],
-                                   ["; ", sx.plain], ["// '84", sx.comment]]) {
-        const c = hex(color, scheme);
-        ctx.fillStyle = c; neon("code", c, () => ctx.fillText(part, x, cy + 25));
+      // as the apps: keywords, functions, types and keys glow; plain text, strings, numbers and comments don't
+      for (const [part, color, lit] of [["const ", sx.keyword, true], ["neon", sx.plain], [" = ", sx.plain],
+                                        ["glow", sx.function, true], ['("84")', sx.string], ["; ", sx.plain],
+                                        ["// '84", sx.comment]]) {
+        const c = hex(color, scheme), draw = () => ctx.fillText(part, x, cy + 25);
+        ctx.fillStyle = c;
+        if (lit) neon("code", c, draw); else draw();
         x += ctx.measureText(part).width;
       }
     }

@@ -884,29 +884,59 @@ struct Glow: Equatable {
 /// What glows, when the theme showing says so.
 enum GlowPart { case code, titles }
 
-/// The text drawn twice more behind itself, blurred: a near halo and a wide one, in the text's own colours,
-/// so each token of code glows in its colour. Only when the theme showing glows that part; never hit or read.
-private struct NeonGlow: ViewModifier {
+/// The text drawn twice more behind itself, blurred: a near halo and a wide one, in the text's own colours.
+/// With a `halo`, that's what glows instead: code passes its text with only the tokens that glow coloured
+/// (keywords, functions, types, keys), as Synthwave '84 did. Only when the theme showing glows that part, and
+/// `when` holds (a list's titles glow only while unread); never hit or read.
+private struct NeonGlow<Halo: View>: ViewModifier {
     let part: GlowPart
+    let when: Bool
+    let halo: Halo?
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
         let glow = ActiveLook.shared.shown(scheme).glow
-        if let glow, glow.strength > 0, part == .code ? glow.code : glow.titles {
+        if when, let glow, glow.strength > 0, part == .code ? glow.code : glow.titles {
             content
-                .background { halo(content, radius: glow.radius, opacity: glow.strength) }
-                .background { halo(content, radius: glow.radius * 0.35, opacity: min(1, glow.strength * 1.2)) }
+                .background { lit(radius: glow.radius, opacity: glow.strength, content) }
+                .background { lit(radius: glow.radius * 0.35, opacity: min(1, glow.strength * 1.2), content) }
         } else {
             content
         }
     }
 
-    private func halo(_ content: Content, radius: Double, opacity: Double) -> some View {
-        content.blur(radius: radius).opacity(opacity).allowsHitTesting(false).accessibilityHidden(true)
+    @ViewBuilder private func lit(radius: Double, opacity: Double, _ content: Content) -> some View {
+        Group {
+            if let halo { halo } else { content }
+        }
+        .blur(radius: radius).opacity(opacity).allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
 extension View {
-    /// This text glows like neon when the theme showing glows `part` (its `[glow]`).
-    func neonGlow(_ part: GlowPart) -> some View { modifier(NeonGlow(part: part)) }
+    /// This text glows like neon when the theme showing glows `part` (its `[glow]`) and `when` holds.
+    func neonGlow(_ part: GlowPart, when: Bool = true) -> some View {
+        modifier(NeonGlow<EmptyView>(part: part, when: when, halo: nil))
+    }
+
+    /// This glows like neon, as `halo` (laid out as it is) when the theme showing glows `part`.
+    func neonGlow<Halo: View>(_ part: GlowPart, halo: Halo) -> some View {
+        modifier(NeonGlow(part: part, when: true, halo: halo))
+    }
+}
+
+extension SyntaxPalette {
+    /// The colours of the tokens that glow, the rest clear: keywords, functions, types and keys, as
+    /// Synthwave '84's glow; plain text, strings, numbers, comments and a diff's lines stay unlit (James,
+    /// thread 5827 [6507]).
+    var glowing: SyntaxPalette {
+        var p = self
+        p.plain = .clear
+        p.string = .clear
+        p.number = .clear
+        p.comment = .clear
+        p.added = .clear
+        p.removed = .clear
+        return p
+    }
 }

@@ -369,7 +369,7 @@ struct ThreadRow: View {
                     Text(thread.title)
                         .font(.body.weight(thread.unread > 0 ? .semibold : .regular))
                         .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
-                        .neonGlow(.titles)
+                        .neonGlow(.titles, when: thread.unread > 0)   // in a list, only unread ones glow
                     Spacer(minLength: 6)
                     if !typeSize.isAccessibilitySize {
                         Text(Fmt.ago(thread.lastPostAt)).font(.caption).foregroundStyle(.secondary)

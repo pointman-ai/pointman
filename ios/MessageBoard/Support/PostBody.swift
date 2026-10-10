@@ -165,8 +165,9 @@ struct PostCode: View {
             }
             .padding(.leading, Space.m).padding(.trailing, Space.xs).padding(.top, 2)
             ScrollView(.horizontal) {
+                let palette = ActiveLook.shared.syntax
                 Group {                                       // in the theme's syntax colours when it knows the language
-                    if let styled = Syntax.attributed(text, fence: code.language, palette: ActiveLook.shared.syntax) {
+                    if let styled = Syntax.attributed(text, fence: code.language, palette: palette) {
                         Text(styled)
                     } else {
                         Text(verbatim: text)
@@ -176,7 +177,11 @@ struct PostCode: View {
                     .lineSpacing(2)
                     .fixedSize()                              // as wide as its longest line: no wrapping
                     .textSelection(.enabled)
-                    .neonGlow(.code)                          // a theme that glows (Synthwave '84)
+                    .neonGlow(.code, halo: Group {            // a theme that glows (Synthwave '84): its keywords,
+                        if let lit = Syntax.attributed(text, fence: code.language, palette: palette.glowing) {
+                            Text(lit).font(Self.font).lineSpacing(2).fixedSize()   // functions, types and keys
+                        }
+                    })
                     .padding(.horizontal, Space.m).padding(.bottom, Space.s)
             }
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
