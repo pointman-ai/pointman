@@ -2173,7 +2173,7 @@ def build(ctx) -> MCPServer:
             w = workspace_of(conn, p)
             page = v1call(v1items.list_items, project=project, level=None, kind=None, category=None, owner=None,
                           doer=None, sprint=None, milestone=None, parent=None, ready=None, mine=True, open=False,
-                          q=None, after=None, limit=200, w=w, p=p, c=conn)
+                          q=None, closed_since=None, after=None, limit=200, w=w, p=p, c=conn)
             items = [i.model_dump() for i in page.items if i.category not in ("done", "dropped")]
             if not items:
                 return "Nothing open is yours" + (f" in {project}." if project else ".")
@@ -2197,7 +2197,8 @@ def build(ctx) -> MCPServer:
             w = workspace_of(conn, p)
             page = v1call(v1items.list_items, project=project, level=None, kind=None, category=None, owner=None,
                           doer=None, sprint=None, milestone=None, parent=None, ready=None, mine=False,
-                          open=not closed, q=query, after=None, limit=max(1, min(limit, 100)), w=w, p=p, c=conn)
+                          open=not closed, q=query, closed_since=None, after=None, limit=max(1, min(limit, 100)),
+                          w=w, p=p, c=conn)
             items = [i.model_dump() for i in page.items]
             if not items:
                 return (f"Nothing matches {query!r}" +
