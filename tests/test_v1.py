@@ -666,9 +666,10 @@ def test_events_follow_what_happens(env):
     dm = next(ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json() if ch["kind"] == "dm")
     c.post(f"/v1/workspaces/ws_1/channels/{dm['id']}/threads", json={"title": "psst", "text": "just us"}, headers=james)
     assert [e["type"] for e in c.get("/v1/workspaces/ws_1/events", params={"after": page["next"]},
-                                     headers=scene).json()["items"]] == ["thread.created"]
+                                     headers=scene).json()["items"]] == ["channel.updated", "thread.created"]
     assert [e["type"] for e in c.get("/v1/workspaces/ws_1/events", params={"after": page["next"]},
-                                     headers=james).json()["items"]] == ["thread.created", "thread.read"]
+                                     headers=james).json()["items"]] == ["channel.updated", "thread.created",
+                                                                         "thread.read"]
     assert c.get("/v1/workspaces/ws_1/events", params={"after": page["next"]}, headers=editor).json()["items"] == []
     # paging, and a long poll answers as soon as something happens
     two = c.get("/v1/workspaces/ws_1/events", params={"after": start["next"], "limit": 2}, headers=james).json()

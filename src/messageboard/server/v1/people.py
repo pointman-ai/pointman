@@ -220,6 +220,15 @@ def members_out(c: sqlite3.Connection, x, w: Workspace, rows) -> list[MemberOut]
             for r in rows]
 
 
+def members_by_id(c: sqlite3.Connection, x, workspace_id: int, ids: list[int]) -> dict[int, MemberOut]:
+    """These members as GET …/members lists them (the ones it leaves out, missing)."""
+    if not ids:
+        return {}
+    hidden = board.unlisted(c)
+    rows = c.execute(MEMBER_SELECT + f" AND m.id IN ({','.join('?' * len(ids))})", (workspace_id, *ids)).fetchall()
+    return {r["id"]: m for r, m in zip(rows, members_out(c, x, None, rows)) if r["id"] not in hidden}
+
+
 def member_row(c: sqlite3.Connection, x, w: Workspace, handle: str) -> MemberOut:
     row = c.execute(MEMBER_SELECT + " AND m.handle = ?", (w.id, handle.lstrip("@").lower())).fetchone()
     if row is None:

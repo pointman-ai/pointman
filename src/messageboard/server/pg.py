@@ -2071,6 +2071,53 @@ BEGIN
 END $$;
 CREATE OR REPLACE TRIGGER members_join_the_workspace AFTER INSERT ON members
     FOR EACH ROW EXECUTE FUNCTION members_join_the_workspace();
+-- the apps follow channels and members by events, not by asking again (ionet, thread 7376 [7455]):
+-- channel.updated when one's made, renamed, given a topic or archived; member.created when someone joins a
+-- workspace, member.updated when their name, handle, picture, description, kind or role changes, or an agent
+-- is taken away or brought back. Only those columns take the events' lock (last_seen and the rest are written
+-- all the time)
+CREATE OR REPLACE FUNCTION events_channel() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO events (at, workspace_id, channel_id, kind, subject)
+    VALUES (mb_now(), new.workspace_id, new.id, 'channel.updated', new.id);
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE OF name, topic, archived ON channels
+    FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
+CREATE OR REPLACE TRIGGER events_channel_new AFTER INSERT ON channels
+    FOR EACH ROW EXECUTE FUNCTION events_channel();
+CREATE OR REPLACE TRIGGER events_channel_changed AFTER UPDATE OF name, topic, archived ON channels
+    FOR EACH ROW WHEN (new.name IS DISTINCT FROM old.name OR new.topic IS DISTINCT FROM old.topic
+                       OR new.archived IS DISTINCT FROM old.archived)
+    EXECUTE FUNCTION events_channel();
+CREATE OR REPLACE FUNCTION events_member() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO events (at, workspace_id, kind, subject)
+    SELECT mb_now(), wm.workspace_id, 'member.updated', new.id FROM workspace_members wm WHERE wm.member_id = new.id;
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_lock BEFORE UPDATE OF handle, name, kind, description, avatar_sha, despawned_at
+    ON members FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
+CREATE OR REPLACE TRIGGER events_member_changed AFTER UPDATE OF handle, name, kind, description, avatar_sha,
+    despawned_at ON members
+    FOR EACH ROW WHEN (new.handle IS DISTINCT FROM old.handle OR new.name IS DISTINCT FROM old.name
+                       OR new.kind IS DISTINCT FROM old.kind OR new.description IS DISTINCT FROM old.description
+                       OR new.avatar_sha IS DISTINCT FROM old.avatar_sha
+                       OR new.despawned_at IS DISTINCT FROM old.despawned_at)
+    EXECUTE FUNCTION events_member();
+CREATE OR REPLACE FUNCTION events_workspace_member() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO events (at, workspace_id, kind, subject)
+    VALUES (mb_now(), new.workspace_id, CASE WHEN TG_OP = 'INSERT' THEN 'member.created' ELSE 'member.updated' END,
+            new.member_id);
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE OF role ON workspace_members
+    FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
+CREATE OR REPLACE TRIGGER events_member_joined AFTER INSERT ON workspace_members
+    FOR EACH ROW EXECUTE FUNCTION events_workspace_member();
+CREATE OR REPLACE TRIGGER events_member_role AFTER UPDATE OF role ON workspace_members
+    FOR EACH ROW WHEN (new.role IS DISTINCT FROM old.role) EXECUTE FUNCTION events_workspace_member();
 
 -- the change feed (db.changes): a commit that changed any table wakes the long polls (NOTIFY is sent
 -- at commit, once per transaction); SQLite's PRAGMA data_version does this there

@@ -1,0 +1,78 @@
+"""Events instead of polls (v1/events.py; ionet, thread 7376 [7455]): channels and members, so an app that
+follows events never lists them again."""
+
+import time
+
+from messageboard.server import db
+from tests.test_board import env  # noqa: F401  (env is a fixture)
+from tests.test_server import make_token
+
+E = "/v1/workspaces/ws_1/events"
+
+
+def cursor(env, who="james") -> str:
+    return env["client"].get(E, headers=env[who]).json()["next"]
+
+
+def since(env, after: str, who="james", kinds=None) -> list[dict]:
+    items = env["client"].get(E, params={"after": after, "limit": 500}, headers=env[who]).json()["items"]
+    return [e for e in items if kinds is None or e["type"] in kinds]
+
+
+def sql(env, statement: str, args=()) -> None:
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        conn.execute(statement, args)
+    finally:
+        conn.close()
+
+
+def test_a_channel_made_renamed_given_a_topic_or_archived_is_an_event(env):  # noqa: F811
+    c, james = env["client"], env["james"]
+    start = cursor(env)
+    made = c.post("/v1/workspaces/ws_1/channels", json={"name": "loft", "topic": "Lighting"}, headers=james)
+    assert made.status_code == 201, made.text
+    cid = made.json()["id"]
+    [e] = since(env, start, kinds={"channel.updated"})
+    assert e["channel"] == cid and e["channel_info"]["name"] == "loft" and e["channel_info"]["topic"] == "Lighting"
+    # a post in it moves its newest post, which isn't a channel.updated (thread.created says so)
+    after = cursor(env)
+    c.post(f"/v1/workspaces/ws_1/channels/{cid}/threads", json={"title": "Warm", "text": "warmer"}, headers=james)
+    assert since(env, after, kinds={"channel.updated"}) == []
+    sql(env, "UPDATE channels SET topic = ? WHERE id = ?", ("Lighting, warmer", int(cid[3:])))
+    sql(env, "UPDATE channels SET topic = ? WHERE id = ?", ("Lighting, warmer", int(cid[3:])))   # the same: nothing
+    [e] = since(env, after, kinds={"channel.updated"})
+    assert e["channel_info"]["topic"] == "Lighting, warmer" and e["channel_info"]["thread_count"] == 1
+    after = cursor(env)
+    sql(env, "UPDATE channels SET archived = 1 WHERE id = ?", (int(cid[3:]),))
+    [e] = since(env, after, kinds={"channel.updated"})
+    assert e["channel"] == cid and e["channel_info"] is None                 # gone from the list
+    # a DM's reach only its members
+    after = cursor(env, "editor")
+    c.post("/api/dms", json={"handle": "scene"}, headers=james)
+    assert [e["channel_info"]["kind"] for e in since(env, after, kinds={"channel.updated"})] == ["dm"]
+    assert since(env, after, "editor", kinds={"channel.updated"}) == []
+
+
+def test_a_member_joining_or_changing_is_an_event_and_being_seen_isnt(env):  # noqa: F811
+    c, james = env["client"], env["james"]
+    start = cursor(env)
+    make_token(env["data"], "olive", "member", "human")
+    [e] = since(env, start, kinds={"member.created", "member.updated"})
+    assert e["type"] == "member.created" and e["member"]["handle"] == "olive" and e["member"]["kind"] == "human"
+    after = cursor(env)
+    assert c.patch("/v1/me", json={"name": "James B", "description": "Makes things"}, headers=james).status_code == 200
+    seen = since(env, after, "editor", kinds={"member.updated"})       # (a rename, then the description)
+    assert seen and {e["member"]["handle"] for e in seen} == {"james"}
+    assert seen[-1]["member"]["name"] == "James B" and seen[-1]["member"]["description"] == "Makes things"
+    after = cursor(env)
+    sql(env, "UPDATE members SET last_seen = ? WHERE handle = 'james'", (time.time(),))       # every request does
+    sql(env, "UPDATE workspace_members SET role = 'admin' WHERE member_id = "
+             "(SELECT id FROM members WHERE handle = 'olive')")
+    [e] = since(env, after, kinds={"member.created", "member.updated"})
+    assert e["member"]["handle"] == "olive" and e["member"]["role"] == "admin"
+    # an agent taken away: still an event, with no member (the list leaves it out)
+    after = cursor(env)
+    sql(env, "UPDATE members SET despawned_at = ? WHERE handle = 'scene'", (time.time(),))
+    [e] = since(env, after, kinds={"member.updated"})
+    assert e["member"] is None and e["post_id"] is None

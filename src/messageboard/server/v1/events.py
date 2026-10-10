@@ -14,13 +14,14 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+from types import SimpleNamespace
 
 from fastapi import APIRouter, Depends, Query, Request
 
 from .. import board
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, workspace
-from .conversations import actor, posts_out, present_out, status_out
+from .conversations import actor, list_channels, posts_out, present_out, status_out
 from .models import EventCounts, EventOut, EventPage, ThemesVersion
 
 router = APIRouter()
@@ -29,6 +30,7 @@ MAX_KINDS = 32        # in `except` and in `batch`
 POSTS = {"thread.created", "post.created", "post.edited", "reaction.changed", "question.updated",
          "permission.updated", "folder.updated"}
 COUNTED = {"thread.created", "post.created", "post.deleted", "thread.read"}       # they change your badges
+MEMBERS = ("member.created", "member.updated")
 
 
 def cursor_of(value: str | None) -> int | None:
@@ -140,6 +142,16 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
         from .config import config_out
 
         config = config_out(person_config.get(c, member_id))
+    from .people import members_by_id
+
+    channels = {}       # (workspace, channel) -> the channel as the reader's list has it, for a channel.updated
+    for ws in {r["workspace_id"] for r in rows if r["kind"] == "channel.updated"}:
+        listed = list_channels(SimpleNamespace(id=ws), SimpleNamespace(member_id=member_id), c, ctx)
+        channels |= {(ws, decode("channel", ch.id)): ch for ch in listed}
+    members = {}        # (workspace, member) -> them as the workspace's list has them, for member.*
+    for ws in {r["workspace_id"] for r in rows if r["kind"] in MEMBERS}:
+        who = list({r["subject"] for r in rows if r["kind"] in MEMBERS and r["workspace_id"] == ws})
+        members |= {(ws, i): m for i, m in members_by_id(c, ctx, ws, who).items()}
     projects = {}       # each workspace's projects, for a project.updated (MB-376)
     spaces = list({r["workspace_id"] for r in rows if r["kind"] == "project.updated"})
     if spaces:
@@ -169,7 +181,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                             post_id=None if r["kind"] in ("thread.read", "thread.present", "thread.status",
                                                           "run.updated", "agent.updated", "job.updated",
                                                           "work.updated", "layout.updated", "config.updated",
-                                                          "themes.updated", "project.updated")
+                                                          "themes.updated", "project.updated", "channel.updated",
+                                                          *MEMBERS)
                             or r["kind"].startswith("item.")
                             else encode("post", r["subject"]),
                             run=run, agent=agents.get(r["subject"]) if r["kind"] == "agent.updated" else None,
@@ -190,7 +203,10 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                             layout=layouts.get(r["workspace_id"]) if r["kind"] == "layout.updated" else None,
                             config=config if r["kind"] == "config.updated" else None,
                             themes=ThemesVersion(version=r["subject"]) if r["kind"] == "themes.updated" else None,
-                            projects=projects.get(r["workspace_id"]) if r["kind"] == "project.updated" else None))
+                            projects=projects.get(r["workspace_id"]) if r["kind"] == "project.updated" else None,
+                            channel_info=channels.get((r["workspace_id"], r["subject"]))
+                            if r["kind"] == "channel.updated" else None,
+                            member=members.get((r["workspace_id"], r["subject"])) if r["kind"] in MEMBERS else None))
     return out
 
 
