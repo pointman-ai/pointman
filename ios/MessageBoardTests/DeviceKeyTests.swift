@@ -22,6 +22,16 @@ final class DeviceKeyTests: XCTestCase {
         XCTAssertEqual(DeviceKey.fingerprint(of: Self.key.publicKeyX963), "4269-8894-31E3-1319")
     }
 
+    /// A sign-in is told apart without keeping its token: core knows a device by the token that posted its
+    /// key, so a new sign-in posts the key again (panes per device, thread 7235 [7416]).
+    func testASignInIsKnownWithoutItsToken() {
+        let a = DeviceRegistration.signIn("mb_first"), b = DeviceRegistration.signIn("mb_second")
+        XCTAssertEqual(a.count, 16)
+        XCTAssertEqual(a, DeviceRegistration.signIn("mb_first"))
+        XCTAssertNotEqual(a, b)
+        XCTAssertFalse(a.contains("first"))
+    }
+
     func testThePayloadIsSortedWithNoSpaces() throws {
         let payload = try SignedPayload.make(ws: "ws_1", machine: "studio", ["op": "terminal.open", "kind": "shell"],
                                              now: Date(timeIntervalSince1970: 1791340800.7),

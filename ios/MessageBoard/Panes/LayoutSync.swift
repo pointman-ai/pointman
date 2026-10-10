@@ -80,8 +80,12 @@ final class LayoutSync {
             case .newer(let current):
                 // saved first by another of your devices: what you just did here goes on top of it. By an
                 // agent (an open_pane in the moment before this save): theirs shows, and Undo brings yours
-                // back (shipwright, 5179 [5451])
-                if let me = model.me?.handle, current.updatedBy == me {
+                // back (shipwright, 5179 [5451]). None yet (version 0): this device has no layout of its own,
+                // as when panes went per device and another device took the old one (panedev, 7235 [7416]),
+                // so these tiles become it rather than an empty one emptying them
+                if current.version == 0 {
+                    l.version = 0
+                } else if let me = model.me?.handle, current.updatedBy == me {
                     l = current
                     l.front.root = node
                 } else {

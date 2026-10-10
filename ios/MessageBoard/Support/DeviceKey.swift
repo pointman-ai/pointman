@@ -262,21 +262,31 @@ enum DeviceRegistration {
         #endif
     }
 
-    /// Makes the key if there isn't one and tells core its public half, once (again only when the key
-    /// changed, and then the old one goes). Quietly does nothing where there's no key to be had, or on
+    /// Makes the key if there isn't one and tells core its public half, once per key and sign-in (and when
+    /// the key changed, the old one goes). Core knows a device by the token that posted its key, which is
+    /// how it finds this device's panes, so a new sign-in posts it again and core moves the device onto the
+    /// new token (panedev, thread 7235 [7416]). Quietly does nothing where there's no key to be had, or on
     /// a core without the route.
     static func ensure(_ api: API) async {
         let before = UserDefaults.standard.string(forKey: registeredKey)
-        guard DeviceKey.available, let key = try? DeviceKey.key(),
-              before != DeviceKey.fingerprint(of: key.publicKeyX963) else { return }
+        guard DeviceKey.available, let key = try? DeviceKey.key() else { return }
+        let mark = "\(DeviceKey.fingerprint(of: key.publicKeyX963)) \(signIn(api.token))"
+        guard before != mark else { return }
         do {
             let made: Device = try await send("POST", "v1/me/devices",
                                               ["name": name, "key": key.publicKeyX963.base64EncodedString()], api: api)
-            UserDefaults.standard.set(made.fingerprint, forKey: registeredKey)
-            if let before { await remove(before, api: api) }
+            UserDefaults.standard.set("\(made.fingerprint) \(signIn(api.token))", forKey: registeredKey)
+            if let old = before?.split(separator: " ").first.map(String.init), old != made.fingerprint {
+                await remove(old, api: api)
+            }
         } catch {
             // a core before MB-272 answers 404: tried again next launch
         }
+    }
+
+    /// Which sign-in this is, without keeping the token: the start of its SHA-256.
+    static func signIn(_ token: String) -> String {
+        SHA256.hash(data: Data(token.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
     /// This device's last key, gone from the Keychain: off the person's device list in core too.
