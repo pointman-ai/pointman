@@ -339,16 +339,16 @@ final class EventBadgeTests: XCTestCase {
         XCTAssertEqual(model.channels.first { $0.id == 3 }?.mentions, 1)
         XCTAssertEqual(model.channels.first { $0.id == 4 }?.unread, 0)
         XCTAssertEqual(model.inboxUnread, 5)
-        XCTAssertTrue(model.countsInEvents)
         XCTAssertFalse(model.boardReloadWaiting, "the counts came with it: nothing to ask")
     }
 
-    func testOnlyABadgeEventWithoutCountsAsksForTheBoard() throws {
+    func testEventsNeverAskForTheBoard() throws {
         let model = AppModel(api: API(baseURL: URL(string: "https://badges-\(UUID().uuidString).example")!, token: "mb_test"))
         model.apply([try event(["type": "work.updated"]), try event(["type": "item.moved"]), try event(["type": "agent.updated"])])
         XCTAssertFalse(model.boardReloadWaiting, "at-work rows, items and agents don't move the badges")
-        model.apply([try event(["type": "post.created", "channel": "ch_3", "thread": "thr_9"])])     // an older core: no counts
-        XCTAssertTrue(model.boardReloadWaiting)
+        model.apply([try event(["type": "thread.read", "channel": "ch_3", "thread": "thr_9",
+                                "counts": ["unread": 0, "mentions": 0, "inbox": 0]])])
+        XCTAssertFalse(model.boardReloadWaiting, "a read carries its badges")
     }
 }
 

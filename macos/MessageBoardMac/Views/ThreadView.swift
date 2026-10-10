@@ -562,8 +562,7 @@ struct ThreadView: View {
         readMark = Task {
             try? await Task.sleep(for: .milliseconds(1500))
             guard !Task.isCancelled, let api = model.api else { return }
-            try? await api.markThreadRead(threadId, upTo: post)
-            model.badgesMayHaveChanged()                // its thread.read event carries them, where core sends them
+            try? await api.markThreadRead(threadId, upTo: post)     // its thread.read event carries the badges
         }
     }
 

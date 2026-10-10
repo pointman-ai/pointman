@@ -111,8 +111,6 @@ final class AppModel {
     @ObservationIgnored private var needsYouAt = Date.distantPast
     @ObservationIgnored private var inboxMoved = false
     @ObservationIgnored private var inboxAheadAt = Date.distantPast
-    /// core's events have carried the badges (`counts`): reads and coming back needn't ask for them
-    @ObservationIgnored private(set) var countsInEvents = false
     /// the board refresh going on, and the one waiting to follow it (refreshBoard)
     @ObservationIgnored private var boardRunning: Task<Void, Never>?
     @ObservationIgnored private var boardNext: Task<Void, Never>?
@@ -686,22 +684,19 @@ final class AppModel {
     /// titles, counts and unread dots.
     private static let listEvents: Set<String> = ["thread.created", "post.created", "post.edited", "post.deleted", "thread.read"]
 
-    /// The events that move the badges, each with `counts` from a core that sends them; the rest (a
-    /// status, faces, an edit, a reaction, a run, at-work rows, items, agents) don't. Asking for any
-    /// other kind kept the board's refresh going every 5 s (work.updated comes all the time).
+    /// The events that move the badges, each with `counts`; the rest (a status, faces, an edit, a
+    /// reaction, a run, at-work rows, items, agents) don't.
     private static let badgeEvents: Set<String> = ["thread.created", "post.created", "post.deleted", "thread.read"]
 
     /// The badges after a page of events. A post's events carry them (`counts`: its channel's unread
-    /// and mentions and your inbox, MB-311; shipwright's 8f8fb7c), so the board isn't asked for them
-    /// every few seconds while agents post; only Needs you is, at most every 15 s. An event that
-    /// might change them without saying (an older core, a kind this app doesn't know) asks as before.
+    /// and mentions and your inbox, MB-311; shipwright's 8f8fb7c), and so does a read's, so the board
+    /// is never asked for them; only Needs you is, at most every 15 s.
     private func badges(from events: [BoardV1.Event]) {
-        var ask = false, told = false, inbox = false
+        var told = false, inbox = false
         for e in events where Self.badgeEvents.contains(e._type) {
             if e._type == "thread.read" || e._type == "post.deleted" { inbox = true }    // a row's dot, or a row gone
-            guard let c = e.counts else { ask = true; continue }
+            guard let c = e.counts else { continue }
             told = true
-            countsInEvents = true
             if let ch = BoardV1.number(e.channel), let i = channels.firstIndex(where: { $0.id == ch }),
                channels[i].unread != c.unread || channels[i].mentions != c.mentions {
                 channels[i].unread = c.unread
@@ -714,15 +709,8 @@ final class AppModel {
             }
         }
         let cards = events.contains { $0._type == "question.updated" || $0._type == "permission.updated" }
-        if ask || inbox || cards { inboxRev += 1 }
-        if ask { reloadBoardSoon() }
-        else if told || cards { needsYouSoon() }
-    }
-
-    /// Something you did may have moved the badges (read a thread, came back to the front): when core's
-    /// events carry them, its thread.read will say; else the board is asked, with the others.
-    func badgesMayHaveChanged() {
-        if !countsInEvents { reloadBoardSoon() }
+        if inbox || cards { inboxRev += 1 }
+        if told || cards { needsYouSoon() }
     }
 
     /// Needs you's count, and the inbox's list ahead when its count moved: once a burst has passed,

@@ -898,7 +898,6 @@ struct ThreadView: View {
             try? await Task.sleep(for: .milliseconds(1500))
             guard !Task.isCancelled, let api = model.api else { return }
             try? await api.markThreadRead(threadId, upTo: post)
-            model.badgesMayHaveChanged()
         }
     }
 
