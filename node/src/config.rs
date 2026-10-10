@@ -203,24 +203,32 @@ pub fn extensions_dir(config: Option<&Path>) -> PathBuf {
 /// agent.toml's `[terminals]`.
 #[derive(Deserialize)]
 struct Terminals {
-    direct_port: Option<u16>,
+    direct_port: Option<toml::Value>,
 }
 
 /// agent.toml's `[terminals] direct_port`: where terminals' direct listener listens, on every interface
 /// (docs/dev/terminals.md, "Direct paths"); [`crate::direct::DEFAULT_PORT`] when it doesn't say, 0 for no
-/// direct paths. The config named by `--config`, else the default one.
+/// direct paths. One that isn't a port (or a file that isn't TOML) leaves them off, rather than open a port
+/// nobody asked for. The config named by `--config`, else the default one.
 pub fn direct_port(config: Option<&Path>) -> u16 {
     #[derive(Deserialize)]
     struct Top {
-        terminals: Option<Terminals>,
+        terminals: Option<toml::Value>,
     }
     let path = config.map(expand).unwrap_or_else(default_config_path);
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|t| toml::from_str::<Top>(&t).ok())
-        .and_then(|t| t.terminals)
-        .and_then(|t| t.direct_port)
-        .unwrap_or(crate::direct::DEFAULT_PORT)
+    let Ok(text) = std::fs::read_to_string(&path) else { return crate::direct::DEFAULT_PORT };
+    let off = |why: String| {
+        tracing::warn!("{}: {why}; no direct paths for terminals", path.display());
+        0
+    };
+    let Ok(top) = toml::from_str::<Top>(&text) else { return off("not valid TOML".into()) };
+    let Some(t) = top.terminals else { return crate::direct::DEFAULT_PORT };
+    let Ok(t) = t.try_into::<Terminals>() else { return off("[terminals] isn't a table".into()) };
+    match t.direct_port {
+        None => crate::direct::DEFAULT_PORT,
+        Some(toml::Value::Integer(n)) if (0..=65535).contains(&n) => n as u16,
+        Some(other) => off(format!("[terminals] direct_port {other} isn't a port")),
+    }
 }
 
 /// `https://core` -> `wss://core/v1/stream` (and http -> ws).
@@ -340,6 +348,13 @@ mod tests {
         assert_eq!(direct_port(Some(&cfg)), 7800);
         std::fs::write(&cfg, "[terminals]\ndirect_port = 0\n").unwrap();
         assert_eq!(direct_port(Some(&cfg)), 0);
+        // one that isn't a port leaves direct paths off, never on 7744
+        for bad in
+            ["[terminals]\ndirect_port = 70000\n", "[terminals]\ndirect_port = \"7744\"\n", "terminals = 3\n", "[x"]
+        {
+            std::fs::write(&cfg, bad).unwrap();
+            assert_eq!(direct_port(Some(&cfg)), 0, "{bad}");
+        }
         assert_eq!(direct_port(Some(&dir.join("missing.toml"))), 7744);
         std::fs::remove_dir_all(dir).ok();
     }

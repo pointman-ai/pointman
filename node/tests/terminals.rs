@@ -1437,8 +1437,14 @@ async fn attaches_that_dont_prove_the_key_are_closed_without_a_word() {
         send_ws(&mut ws, bad).await;
         assert!(closed_quietly(&mut ws, 2.0).await);
     }
-    // a path that isn't /term
+    // a path that isn't /term, and a browser's request (it has an Origin)
     assert!(tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/other")).await.is_err());
+    let mut req = tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(format!(
+        "ws://127.0.0.1:{port}/term"
+    ))
+    .unwrap();
+    req.headers_mut().insert("origin", "http://127.0.0.1:7744".parse().unwrap());
+    assert!(tokio_tungstenite::connect_async(req).await.is_err(), "a web page");
     // nothing within 5 s: closed then
     let mut ws = connect(port).await;
     let started = tokio::time::Instant::now();
@@ -1448,9 +1454,16 @@ async fn attaches_that_dont_prove_the_key_are_closed_without_a_word() {
     assert!(waited >= Duration::from_millis(4500) && waited < Duration::from_secs(7), "{waited:?}");
 
     // none of them attached, and the right proof still does: core hears of it then, once
-    attach(port, &app, "term_d2").await;
+    let mut path = attach(port, &app, "term_d2").await;
     let direct = ctl_frame(&mut core, "term_d2", "direct", 5.0).await;
     assert_eq!(direct["on"], true);
+    // a frame on it that doesn't open (forged on the way, say) drops the path, not the terminal
+    path.send(other.frame_at("term_d2", 0, b"echo NO\n")).await;
+    assert!(closes(&mut path.ws, 2.0).await, "the path goes");
+    assert_eq!(ctl_frame(&mut core, "term_d2", "direct", 5.0).await["on"], false);
+    let mut app = app;
+    ctl.send(Ctl::Send(app.frame("term_d2", "echo STILL_$((2*3))\n"))).unwrap();
+    through_core(&mut core, &app, "term_d2", "STILL_6", 10.0).await;
 }
 
 #[tokio::test]
@@ -1513,6 +1526,9 @@ async fn when_its_direct_path_goes_the_node_goes_back_through_core() {
     assert_eq!(ctl_frame(&mut core, id, "direct", 5.0).await["on"], true);
     path.send(app.frame(id, "echo GONE_$((4*5))\n")).await;
     path.until(&app, id, "GONE_20", false, 10.0).await;
+    // an ack above what was sent is someone else's: it acks nothing
+    path.send(json!({"t": "term_ack", "id": id, "seq": 1_000_000})).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
     drop(path);
     assert_eq!(ctl_frame(&mut core, id, "direct", 5.0).await["on"], false);
     let (out, _) = through_core(&mut core, &app, id, "GONE_20", 5.0).await;
@@ -1556,15 +1572,15 @@ async fn the_listener_holds_its_limits() {
     let id = "term_d5";
     let port = open_direct(&mut core, &ctl, 805, id, &app, &dir).await;
 
-    // 8 paths a terminal: a ninth's proof checks, but it's closed
+    // 8 paths a terminal: a ninth attaches, and the oldest that isn't in use goes (a phone that left the
+    // Wi-Fi without a word keeps no slot for good)
     let mut paths = Vec::new();
     for _ in 0..8 {
         paths.push(attach(port, &app, id).await);
     }
-    let mut ninth = connect(port).await;
-    let theirs = hello(&mut ninth).await;
-    send_ws(&mut ninth, attach_msg(&app.key, id, &theirs, &[2; 16])).await;
-    assert!(closed_quietly(&mut ninth, 2.0).await, "a ninth path");
+    paths.push(attach(port, &app, id).await);
+    assert!(closes(&mut paths[0].ws, 2.0).await, "the oldest path goes for a ninth");
+    paths.remove(0);
 
     // 64 connections in all: the 8 paths and 56 that haven't attached; the next is turned away
     let mut waiting = Vec::new();
@@ -1578,4 +1594,96 @@ async fn the_listener_holds_its_limits() {
     paths.pop();
     tokio::time::sleep(Duration::from_millis(300)).await;
     paths.push(attach(port, &app, id).await);
+}
+
+/// shipwright's review (6653 [6754]): a slow path that keeps acking is never taken for dead, and the end of
+/// the output arrives when the shell exits, whatever was still on its way on the path.
+#[tokio::test]
+async fn a_slow_path_keeps_its_terminal_to_the_last_line() {
+    use futures_util::StreamExt;
+    let dir = Scratch::new("tslow");
+    let mut core = Mock::start(Opts::default()).await;
+    let node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let mut app = App::new(&dir.path("secret.key"), 91, "shell");
+    let id = "term_sl";
+    let port = open_direct(&mut core, &ctl, 906, id, &app, &dir).await;
+    let mut path = attach(port, &app, id).await;
+    path.send(app.frame(id, "yes 0123456789abcdef | head -n 20000; echo END_$((6*7)); exit\n")).await;
+    // a slow reader: it acks each frame as it reads it, 20 ms apart, until the node closes the path
+    let mut out = String::new();
+    while let Ok(Some(Ok(m))) = tokio::time::timeout(Duration::from_secs(30), path.ws.next()).await {
+        let Message::Text(t) = m else { continue };
+        let m: Value = serde_json::from_str(t.as_str()).unwrap();
+        if m["t"] == "term" {
+            use futures_util::SinkExt;
+            out.push_str(&String::from_utf8_lossy(&app.open(&m)));
+            // the node may have closed the path by now
+            let _ = path.ws.send(Message::text(json!({"t": "term_ack", "id": id, "seq": m["seq"]}).to_string())).await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    // whatever didn't come on the path came through core, before `closed`
+    let mut via_core = String::new();
+    loop {
+        let f = core
+            .wait(5.0, |e| match e {
+                Event::Frame { frame, .. } if frame["id"] == id => Some(frame),
+                _ => None,
+            })
+            .await
+            .expect("closed");
+        if f["t"] == "term" {
+            via_core.push_str(&String::from_utf8_lossy(&app.open(&f)));
+        } else if f["op"] == "closed" {
+            break;
+        } else if f["op"] == "direct" {
+            assert_eq!(f["on"], true, "the path was dropped: {f}");
+        }
+    }
+    assert!(out.contains("END_42") || via_core.contains("END_42"), "the tail was lost");
+    let log = node.log_text();
+    assert!(!log.contains("hasn't acked"), "{log}");
+}
+
+#[tokio::test]
+async fn a_silent_path_is_dropped() {
+    let dir = Scratch::new("tsilent");
+    let mut core = Mock::start(Opts::default()).await;
+    let node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let app = App::new(&dir.path("secret.key"), 92, "shell");
+    let id = "term_si";
+    let port = open_direct(&mut core, &ctl, 907, id, &app, &dir).await;
+    let mut path = attach(port, &app, id).await;
+    assert_eq!(ctl_frame(&mut core, id, "direct", 5.0).await["on"], true);
+    // what the node sends first (the prompt it sent through core a moment ago, say) is acked, then nothing
+    while let Some(m) = next_msg(&mut path.ws, 1.0).await {
+        if m["t"] == "term" {
+            path.send(json!({"t": "term_ack", "id": id, "seq": m["seq"]})).await;
+        }
+    }
+    let started = tokio::time::Instant::now();
+    // no frame, no ack, no ping: after 15 s the node lets it go
+    assert_eq!(ctl_frame(&mut core, id, "direct", 25.0).await["on"], false);
+    assert!(started.elapsed() >= Duration::from_secs(13), "{:?}", started.elapsed());
+    assert!(node.log_text().contains("path 1 silent for 15 s: dropped"), "{}", node.log_text());
+}
+
+/// A listener that just stopped (its last terminal closed) can hold its port a moment: the next open takes
+/// it again rather than go without direct paths.
+#[tokio::test]
+async fn the_listener_comes_back_on_its_port() {
+    let dir = Scratch::new("tport");
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let listen = format!("127.0.0.1:{port}");
+    let mut core = Mock::start(Opts::default()).await;
+    let _node = node(&dir, &core, r#"["shell"]"#, &["--direct-listen", &listen]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    for (n, id) in ["term_p1", "term_p2", "term_p3"].iter().enumerate() {
+        let app = App::new(&dir.path("secret.key"), 93 + n as u8, "shell");
+        assert_eq!(open_direct(&mut core, &ctl, 908 + n as i64, id, &app, &dir).await, port, "{id}");
+        ctl.send(Ctl::Send(json!({"t": "term_ctl", "id": id, "op": "close", "reason": "next"}))).unwrap();
+        ctl_frame(&mut core, id, "closed", 5.0).await;
+    }
 }

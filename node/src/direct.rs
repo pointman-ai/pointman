@@ -11,7 +11,8 @@
 //!   node answers `term_attached` with `"node" ‖ app's challenge ‖ id`. The attach key is HKDF-SHA256 of
 //!   the terminal's key (no salt, info `pointman-term-attach-v1`), never the key frames are sealed with.
 //! - **Closed without a word:** a wrong proof, a terminal that isn't open here, anything that isn't the
-//!   attach, or no attach within 5 s. At most 8 connections a terminal and 64 in all.
+//!   attach, or no attach within 5 s. A request with an `Origin` header (a browser's) is refused. 64
+//!   connections in all.
 //! - **Where it can be reached:** up to 8 of the machine's own addresses (private IPv4, then IPv6
 //!   unique-local, then global), with the port, in the terminal's `opened`. Never loopback: the app tries
 //!   127.0.0.1 first anyway.
@@ -276,14 +277,18 @@ fn ws_config() -> WebSocketConfig {
 /// [`ATTACH_WITHIN`].
 pub async fn attach<T>(tcp: TcpStream, find: impl FnOnce(&str) -> Option<(T, [u8; 32])>) -> Option<(Ws, T, String)> {
     let _ = tcp.set_nodelay(true);
+    // only the apps: a browser always sends Origin, so no web page reaches it (a page at 127.0.0.1:7744 could)
     let only_term = |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
-        if req.uri().path() == "/term" {
-            Ok(resp)
+        let refused = if req.headers().contains_key("origin") {
+            StatusCode::FORBIDDEN
+        } else if req.uri().path() != "/term" {
+            StatusCode::NOT_FOUND
         } else {
-            let mut no = ErrorResponse::new(None);
-            *no.status_mut() = StatusCode::NOT_FOUND;
-            Err(no)
-        }
+            return Ok(resp);
+        };
+        let mut no = ErrorResponse::new(None);
+        *no.status_mut() = refused;
+        Err(no)
     };
     let mut ws = tokio_tungstenite::accept_hdr_async_with_config(tcp, only_term, Some(ws_config())).await.ok()?;
     let ours = challenge();
