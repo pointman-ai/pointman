@@ -1,7 +1,8 @@
 //! `pointman config list | get | set | unset | edit` (MB-366, epic MB-364; James, thread 4841 [5626]): your
 //! app settings, which core keeps and every app follows, and `~/.config/pointman/app.toml`, the copy kept
 //! in step (appconfig.rs). Like Ghostty's: `list --defaults` lists every key with its default and what it
-//! does, `set` checks the key and value, and an unknown key is an error.
+//! does, `set` checks the key and value, and an unknown key is an error. The list is built in (settings/
+//! app.toml, keys/keys.toml) and everything is checked here: core keeps what it's sent (thread 649 [7053]).
 //!
 //! `node.extensions.<id>.<key>` are this machine's: each extension's settings, in
 //! `~/.config/pointman/extensions/<id>/config.toml` (MB-383, extensions/settings.rs). They're read and
@@ -63,10 +64,6 @@ struct Me {
 }
 
 impl Store for Me {
-    fn schema(&self) -> Result<Value, String> {
-        self.core.get("/v1/config/schema").map_err(|e| format!("{e:#}"))
-    }
-
     fn get(&self) -> Result<Value, String> {
         self.core.get(self.path).map_err(|e| format!("{e:#}"))
     }
@@ -107,9 +104,9 @@ fn state_dir() -> std::path::PathBuf {
 }
 
 /// Brings app.toml in step: with `send`, what you changed in it goes to core first.
-fn sync(me: &Me, send: bool) -> Result<(Value, Value)> {
+fn sync(me: &Me, send: bool) -> Result<Value> {
     let file = appconfig::app_file();
-    let (schema, cfg, did) =
+    let (cfg, did) =
         appconfig::sync(me, &file, &appconfig::synced_file(&state_dir()), send).map_err(anyhow::Error::msg)?;
     for (k, v) in &did.sent {
         let shown = if v.is_null() { "back to its default".to_string() } else { appconfig::toml_value(v) };
@@ -118,7 +115,7 @@ fn sync(me: &Me, send: bool) -> Result<(Value, Value)> {
     if did.kept {
         eprintln!("{} has changes not sent yet: `pointman config edit` sends them", file.display());
     }
-    Ok((schema, cfg))
+    Ok(cfg)
 }
 
 pub fn run(a: ConfigArgs) -> Result<()> {
@@ -133,31 +130,31 @@ pub fn run(a: ConfigArgs) -> Result<()> {
     if let Some((id, key)) = typed.and_then(ext::split) {
         return local(&cmd, id, key);
     }
+    // every key and its default: the list built in, no core
+    if let ConfigCmd::List { defaults: true, key, .. } = &cmd {
+        let mut all = appconfig::all().to_vec();
+        all.extend(installed().iter().flat_map(ext::keys));
+        print!("{}", found(describe(&only(all, key.as_deref())), key.as_deref())?);
+        return Ok(());
+    }
     let me = connect(a.token.as_deref())?;
     match cmd {
-        ConfigCmd::List { defaults: true, key, .. } => {
-            let schema = me.schema().map_err(anyhow::Error::msg)?;
-            let mut all = appconfig::keys(&schema, None);
-            all.extend(installed().iter().flat_map(ext::keys));
-            print!("{}", found(describe(&only(all, key.as_deref())), key.as_deref())?);
-        }
         ConfigCmd::List { json: true, .. } => {
-            let (_, cfg) = sync(&me, false)?;
+            let cfg = sync(&me, false)?;
             println!("{}", serde_json::to_string_pretty(&cfg)?);
         }
         ConfigCmd::List { key, .. } => {
-            let (schema, cfg) = sync(&me, false)?;
-            let app = values(&only(appconfig::keys(&schema, Some(SCOPE)), key.as_deref()), &cfg);
+            let cfg = sync(&me, false)?;
+            let app = values(&only(appconfig::all().to_vec(), key.as_deref()), &cfg);
             print!("{}", found(app, key.as_deref())?);
             if key.is_none() {
                 every_local_value();
             }
         }
         ConfigCmd::Get { key } => {
-            let (schema, cfg) = sync(&me, false)?;
-            let all = appconfig::keys(&schema, None);
-            let k = appconfig::find(&all, &key).map_err(anyhow::Error::msg)?;
-            println!("{}", plain(&cfg["values"][&k.key]));
+            let cfg = sync(&me, false)?;
+            let k = appconfig::find(appconfig::all(), &key).map_err(anyhow::Error::msg)?;
+            println!("{}", plain(appconfig::value(&cfg, k)));
         }
         ConfigCmd::Set { key, value } => change(&me, &key, Some(&value))?,
         ConfigCmd::Unset { key } => change(&me, &key, None)?,
@@ -321,18 +318,19 @@ fn local_values(m: &Manifest) -> Result<String> {
         .collect())
 }
 
-/// `set` or `unset`: anything waiting in app.toml goes first, then this key; app.toml follows.
+/// `set` or `unset`: anything waiting in app.toml goes first, then this key, checked (with the keys kept,
+/// for a clash); app.toml follows.
 fn change(me: &Me, key: &str, value: Option<&str>) -> Result<()> {
-    let (schema, cfg) = sync(me, true)?;
-    let all = appconfig::keys(&schema, None);
-    let k = appconfig::find(&all, key).map_err(anyhow::Error::msg)?;
+    let k = appconfig::find(appconfig::all(), key).map_err(anyhow::Error::msg)?;
     let v = match value {
         Some(t) => appconfig::coerce(k, t).map_err(anyhow::Error::msg)?,
         None => Value::Null,
     };
-    let cfg = appconfig::put(me, &cfg, &Map::from_iter([(k.key.clone(), v)])).map_err(anyhow::Error::msg)?;
+    let cfg = sync(me, true)?;
+    let edits = appconfig::checked(&Map::from_iter([(k.key.clone(), v)]), &cfg).map_err(anyhow::Error::msg)?;
+    let cfg = appconfig::put(me, &cfg, &edits).map_err(anyhow::Error::msg)?;
     sync(me, false)?;
-    let now = &cfg["values"][&k.key];
+    let now = appconfig::value(&cfg, k);
     match value {
         Some(_) => println!("{} = {}", k.key, appconfig::toml_value(now)),
         None => println!("{} = {} (the default)", k.key, appconfig::toml_value(now)),
@@ -374,14 +372,12 @@ fn open_in_editor(file: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-/// `list`: each key and its value, those left at their default saying so.
+/// `list`: each key and its value, those left at their default saying so (core gives only what's set).
 fn values(keys: &[Key], cfg: &Value) -> String {
-    let set: Vec<&str> =
-        cfg["set"].as_array().map(Vec::as_slice).unwrap_or_default().iter().filter_map(Value::as_str).collect();
     keys.iter()
         .map(|k| {
-            let line = format!("{} = {}", k.key, appconfig::toml_value(&cfg["values"][&k.key]));
-            if set.contains(&k.key.as_str()) {
+            let line = format!("{} = {}", k.key, appconfig::toml_value(appconfig::value(cfg, k)));
+            if appconfig::is_set(cfg, &k.key) {
                 format!("{line}\n")
             } else {
                 format!("{line}  (default)\n")
@@ -424,17 +420,19 @@ mod tests {
 
     #[test]
     fn shows_values_and_defaults() {
-        let all = appconfig::keys(&appconfig::tests::schema(), Some(SCOPE));
-        let cfg = json!({"version": 2, "values": {"app.panes.terminal.on_exit": "close", "app.panes.agents": true,
-                                                  "app.panes.blocked": ["scene"]},
-                         "set": ["app.panes.terminal.on_exit", "app.panes.blocked"]});
-        assert_eq!(
-            values(&all, &cfg),
-            "app.panes.agents = true  (default)\napp.panes.blocked = [\"scene\"]\napp.panes.terminal.on_exit = \"close\"\n"
+        // core gives only what's set (thread 649 [7053]): the rest are the list's defaults
+        let cfg = json!({"version": 2, "values": {"app.panes.terminal.on_exit": "retry", "app.panes.blocked": ["scene"]},
+                         "set": ["app.panes.blocked", "app.panes.terminal.on_exit"]});
+        let panes = values(&only(appconfig::all().to_vec(), Some("app.panes")), &cfg);
+        assert!(
+            panes.starts_with("app.panes.agents = true  (default)\napp.panes.bar = \"hover\"  (default)\napp.panes.blocked = [\"scene\"]\n"),
+            "{panes}"
         );
-        let every = describe(&appconfig::keys(&appconfig::tests::schema(), None));
-        assert!(every.contains("# close | retry\napp.panes.terminal.on_exit = \"retry\"\n"), "{every}");
+        assert!(panes.contains("\napp.panes.terminal.on_exit = \"retry\"\n"), "{panes}");
+        let every = describe(appconfig::all());
+        assert!(every.contains("# close | retry\napp.panes.terminal.on_exit = \"close\"\n"), "{every}");
         assert!(every.contains("# a bool\napp.panes.agents = true\n"), "{every}");
+        assert!(every.contains("\napp.keys.new.thread = [\"cmd+n\"]\n"), "{every}");
         assert_eq!(plain(&json!("close")), "close");
         assert_eq!(plain(&json!(false)), "false");
     }

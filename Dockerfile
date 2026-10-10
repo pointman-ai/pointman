@@ -2,14 +2,18 @@
 # (.github/workflows/core-image.yml), never on the server: its own build ran it out of memory (9 Oct).
 
 # `pointman` for Linux, which core serves to nodes (GET /v1/node/binary/{platform}; MB-191): static
-# (musl), so it runs on any Linux, NixOS too. Rebuilt only when node/, crates/, themes/ or the extensions'
-# SDK change.
+# (musl), so it runs on any Linux, NixOS too. Rebuilt only when node/, crates/, themes/, keys/, settings/ or the
+# extensions' SDK change.
 FROM rust:1.98-alpine AS pointman
 RUN apk add --no-cache musl-dev
 WORKDIR /build
 COPY crates ./crates
 # the built-in themes and their schema, which the binary builds in (node/build.rs, node/src/themes.rs)
 COPY themes ./themes
+# the list of every app setting and the apps' keys, which the binary builds in and checks against
+# (node/src/appconfig.rs): core keeps app.* as they come (thread 649 [7053])
+COPY keys ./keys
+COPY settings ./settings
 # the Python extensions' SDK, which the binary builds in and writes out for them (node/src/extensions/sdk.rs)
 COPY src/messageboard/extensions/sdk ./src/messageboard/extensions/sdk
 COPY node ./node

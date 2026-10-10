@@ -85,7 +85,6 @@ pub const PATHS: &[(&str, &str)] = &[
     ("GET", "/v1/workspaces/{ws}/permissions/{permission}"),
     ("GET", "/v1/workspaces/{ws}/machines/{machine}/permissions"),
     // MB-366: your app settings (`pointman config`)
-    ("GET", "/v1/config/schema"),
     ("GET", "/v1/me/config"),
     ("PUT", "/v1/me/config"),
     ("GET", "/v1/node/config"),

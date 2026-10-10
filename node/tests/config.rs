@@ -27,12 +27,7 @@ async fn app_toml_follows_core_and_sends_what_is_saved() {
     let xdg = home.join(".config");
     std::fs::create_dir_all(&xdg).unwrap();
     let opts = Opts::default();
-    *opts.config.lock().unwrap() = json!({
-        "schema": {"keys": [
-            {"key": "app.panes.terminal.on_exit", "type": "enum", "values": ["close", "retry"], "default": "retry",
-             "doc": "What a terminal pane does when its shell ends."},
-            {"key": "app.panes.agents", "type": "bool", "default": true, "doc": "Whether agents may arrange your panes."}]},
-        "config": {"version": 1, "values": {"app.panes.terminal.on_exit": "retry", "app.panes.agents": true}, "set": []}});
+    *opts.config.lock().unwrap() = json!({"version": 1, "values": {}, "set": []});
     let config = opts.config.clone();
     let mut core = Mock::start(opts).await;
     let _node = Node::start_with_env(
@@ -46,35 +41,43 @@ async fn app_toml_follows_core_and_sends_what_is_saved() {
     let file = xdg.join("pointman/app.toml");
     let read = |f: &std::path::Path| std::fs::read_to_string(f).unwrap_or_default();
 
-    // connected: the file is written from core, every key commented out at its default
-    until("app.toml", 10.0, || read(&file).contains("# on_exit = \"retry\""));
+    // connected: the file is written from the list built in, every key commented out at its default
+    until("app.toml", 10.0, || read(&file).contains("# on_exit = \"close\""));
     assert!(dir.path("app.toml.synced").exists());
+    assert!(read(&file).contains("# split_right = [\"cmd+d\", \"ctrl+w>v\"]"), "keys.toml's too");
 
     // changed in the app: core says so, and the file follows
-    {
-        let mut c = config.lock().unwrap();
-        c["config"] = json!({"version": 2, "values": {"app.panes.terminal.on_exit": "close", "app.panes.agents": true},
-                             "set": ["app.panes.terminal.on_exit"]});
-    }
+    *config.lock().unwrap() =
+        json!({"version": 2, "values": {"app.panes.terminal.on_exit": "retry"}, "set": ["app.panes.terminal.on_exit"]});
     ctl.send(mock::Ctl::Send(json!({"t": "config", "version": 2}))).unwrap();
-    until("the app's change in app.toml", 10.0, || read(&file).contains("\non_exit = \"close\"\n"));
+    until("the app's change in app.toml", 10.0, || read(&file).contains("\non_exit = \"retry\"\n"));
+    let synced = read(&file);
+    let puts = || -> Vec<Value> {
+        core.history
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|f| f["method"] == "PUT" && f["path"] == "/v1/node/config")
+            .cloned()
+            .collect()
+    };
+
+    // saved with a key that clashes and a theme there's none of: refused here, nothing sent, the file as saved
+    let bad = synced
+        .replace("# thread = [\"cmd+n\"]", "thread = [\"cmd+0\"]")
+        .replace("# theme = \"auto\"", "theme = \"nosuch-theme\"");
+    std::fs::write(&file, &bad).unwrap();
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(puts().is_empty(), "{:?}", puts());
+    assert_eq!(read(&file), bad);
 
     // saved in the file: it goes to core, and the change made in the app stays
-    std::fs::write(&file, read(&file).replace("# agents = true", "agents = false")).unwrap();
-    until("the file's change in core", 10.0, || {
-        config.lock().unwrap()["config"]["values"]["app.panes.agents"] == json!(false)
-    });
-    let c = config.lock().unwrap()["config"].clone();
-    assert_eq!(c["values"]["app.panes.terminal.on_exit"], json!("close"));
+    std::fs::write(&file, synced.replace("# agents = true", "agents = false")).unwrap();
+    until("the file's change in core", 15.0, || config.lock().unwrap()["values"]["app.panes.agents"] == json!(false));
+    let c = config.lock().unwrap().clone();
+    assert_eq!(c["values"]["app.panes.terminal.on_exit"], json!("retry"));
     assert_eq!(c["version"], json!(3));
-    let puts: Vec<Value> = core
-        .history
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|f| f["method"] == "PUT" && f["path"] == "/v1/node/config")
-        .cloned()
-        .collect();
+    let puts = puts();
     assert_eq!(puts.len(), 1, "{puts:?}");
     assert_eq!(puts[0]["body"], json!({"version": 2, "values": {"app.panes.agents": false}}));
     until("app.toml written again", 10.0, || read(&file).contains("\nagents = false\n"));
@@ -89,9 +92,7 @@ async fn the_node_stops_while_a_sync_waits_on_a_silent_core() {
     let xdg = home.join(".config");
     std::fs::create_dir_all(&xdg).unwrap();
     let opts = Opts::default();
-    *opts.config.lock().unwrap() = json!({
-        "schema": {"keys": [{"key": "app.panes.agents", "type": "bool", "default": true, "doc": "Agents arrange panes."}]},
-        "config": {"version": 1, "values": {"app.panes.agents": true}, "set": []}});
+    *opts.config.lock().unwrap() = json!({"version": 1, "values": {}, "set": []});
     let mut core = Mock::start(opts).await;
     let mut node = Node::start_with_env(
         &dir,
@@ -219,24 +220,7 @@ fn extension_settings_from_the_command_line() {
     assert_eq!(code, 0, "{out}{err}");
     assert_eq!(ok(&["get", "node.extensions.demo.count"]), "7\n");
 
-    // `list --defaults`: core's keys, then those of the extensions installed here
-    let core = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", core.local_addr().unwrap());
-    std::thread::spawn(move || {
-        use std::io::{BufRead, Write};
-        for tcp in core.incoming().flatten() {
-            let mut r = std::io::BufReader::new(tcp);
-            let mut line = String::new();
-            while r.read_line(&mut line).is_ok_and(|n| n > 2) {
-                line.clear();
-            }
-            let body = r#"{"keys": [{"key": "app.panes.agents", "type": "bool", "default": true, "doc": "Whether agents may arrange your panes."}]}"#;
-            let reply = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
-            let _ = r.get_mut().write_all(reply.as_bytes());
-        }
-    });
-    let agent = std::fs::read_to_string(dir.path("agent.toml")).unwrap();
-    std::fs::write(dir.path("agent.toml"), format!("server = \"{url}\"\ntoken = \"t\"\n{agent}")).unwrap();
+    // `list --defaults`: the list built in (no core needed), then the keys of the extensions installed here
     let every = ok(&["list", "--defaults"]);
     let (app, demo) =
         (every.find("app.panes.agents = true").unwrap(), every.find("node.extensions.demo.count = 3").unwrap());
@@ -246,4 +230,120 @@ fn extension_settings_from_the_command_line() {
     assert!(node.contains("node.extensions.demo.count") && !node.contains("app.panes"), "{node}");
     let (code, _, err) = pointman(&["list", "--defaults", "app.pan"], None);
     assert!(code != 0 && err.contains("no setting under app.pan: `pointman config list` lists them all"), "{err}");
+}
+
+/// `pointman config set` checks everything here before it goes to core, which keeps what it's sent (James,
+/// thread 649 [7053]): an unknown key, a value the key doesn't take, keys that clash and a theme there's no
+/// file for are refused with nothing sent. HOME and XDG_CONFIG_HOME are the scratch folder.
+#[test]
+fn config_set_is_checked_here_and_nothing_wrong_is_sent() {
+    use std::io::{BufRead, Read, Write};
+    use std::sync::{Arc, Mutex};
+    let dir = Scratch::new("config-set");
+    std::fs::create_dir_all(dir.path("home")).unwrap();
+    // a theme of yours, as the node keeps them in step
+    std::fs::create_dir_all(dir.path("xdg/pointman/themes")).unwrap();
+    std::fs::write(dir.path("xdg/pointman/themes/mine.toml"), "").unwrap();
+
+    // core over HTTP, as /v1/node/config answers: every call kept
+    let config = Arc::new(Mutex::new(json!({"version": 1, "values": {}, "set": []})));
+    let calls: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let core = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", core.local_addr().unwrap());
+    {
+        let (config, calls) = (config.clone(), calls.clone());
+        std::thread::spawn(move || {
+            for tcp in core.incoming().flatten() {
+                let mut r = std::io::BufReader::new(tcp);
+                let mut first = String::new();
+                let _ = r.read_line(&mut first);
+                let mut len = 0;
+                loop {
+                    let mut line = String::new();
+                    if r.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        len = n.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body = vec![0; len];
+                let _ = r.read_exact(&mut body);
+                let mut words = first.split_whitespace();
+                let call = json!({"method": words.next(), "path": words.next(),
+                                  "body": serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null)});
+                calls.lock().unwrap().push(call.clone());
+                let (status, reply) = match mock::config_answer(&call, &config) {
+                    Some((_, status, reply)) => (status, reply),
+                    None => (404, json!({"error": {"message": "not here"}})),
+                };
+                let reply = reply.to_string();
+                let _ = r.get_mut().write_all(
+                    format!(
+                        "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
+                        reply.len()
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+    }
+    std::fs::write(dir.path("agent.toml"), format!("server = \"{url}\"\ntoken = \"t\"\n")).unwrap();
+    let pointman = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
+            .args(["config"])
+            .args(args)
+            .env_clear()
+            .env("HOME", dir.path("home"))
+            .env("XDG_CONFIG_HOME", dir.path("xdg"))
+            .env("PATH", "/usr/bin:/bin")
+            .env("POINTMAN_AGENT_CONFIG", dir.path("agent.toml"))
+            .env("POINTMAN_AGENT_STATE", dir.path("state"))
+            .output()
+            .unwrap();
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        (out.status.code().unwrap_or(-1), text(&out.stdout), text(&out.stderr))
+    };
+    let puts = || -> Vec<Value> {
+        calls.lock().unwrap().iter().filter(|c| c["method"] == "PUT").map(|c| c["body"]["values"].clone()).collect()
+    };
+
+    for (args, says) in [
+        (["set", "app.panes.nope", "1"], "no setting app.panes.nope"),
+        (["set", "app.panes.agents", "maybe"], "app.panes.agents: true or false"),
+        (["set", "app.panes.opacity", "2"], "app.panes.opacity: a number from 0.1 to 1, not 2"),
+        (["set", "app.keys.panels.split_right", "d"], "starts with ctrl, opt or cmd"),
+        (["set", "app.keys.new.thread", "cmd+0"], "cmd+0 would be the key of both new.thread and go.inbox"),
+        (["set", "app.keys.list.next", "g"], "g for list.next and g>g for list.first would overlap"),
+        (["set", "app.panes.terminal.theme", "nosuch-theme"], "there's no theme called nosuch-theme"),
+    ] {
+        let (code, out, err) = pointman(&args);
+        assert!(code != 0 && err.contains(says), "{args:?}: {out}{err}");
+    }
+    assert!(puts().is_empty(), "nothing sent: {:?}", puts());
+
+    // what's right goes, as core keeps it; core has no defaults, so they come from the list
+    let ok = |args: &[&str]| {
+        let (code, out, err) = pointman(args);
+        assert_eq!(code, 0, "pointman config {args:?}: {out}{err}");
+        out
+    };
+    assert_eq!(ok(&["get", "app.panes.agents"]), "true\n");
+    assert_eq!(ok(&["set", "app.panes.terminal.theme", "mine"]), "app.panes.terminal.theme = \"mine\"\n");
+    assert_eq!(ok(&["set", "panes.blocked", "@Scene, loupe"]), "app.panes.blocked = [\"loupe\", \"scene\"]\n");
+    assert_eq!(ok(&["set", "app.keys.list.done", "shift+cmd+e"]), "app.keys.list.done = [\"shift+cmd+e\"]\n");
+    assert_eq!(
+        puts(),
+        vec![
+            json!({"app.panes.terminal.theme": "mine"}),
+            json!({"app.panes.blocked": ["loupe", "scene"]}),
+            json!({"app.keys.list.done": ["shift+cmd+e"]})
+        ]
+    );
+    let panes = ok(&["list", "app.panes"]);
+    assert!(panes.contains("app.panes.agents = true  (default)\n") && panes.contains("app.panes.blocked = [\"loupe\", \"scene\"]\n"), "{panes}");
+    let file = std::fs::read_to_string(dir.path("xdg/pointman/app.toml")).unwrap();
+    assert!(file.contains("\ntheme = \"mine\"\n") && file.contains("\n# on_exit = \"close\"\n"), "{file}");
+    assert_eq!(ok(&["unset", "app.panes.terminal.theme"]), "app.panes.terminal.theme = \"auto\" (the default)\n");
+    assert_eq!(config.lock().unwrap()["set"], json!(["app.keys.list.done", "app.panes.blocked"]));
 }
