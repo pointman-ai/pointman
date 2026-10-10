@@ -1,0 +1,27 @@
+import XCTest
+@testable import MessageBoard
+
+/// Links in posts: file links drawn short ("↗ name at 1:21"), and what tapping one opens.
+@MainActor
+final class LinkTests: XCTestCase {
+    /// A file link's moment past what an Int holds trapped as the post was drawn, for everyone who opened its
+    /// thread (iobugs, thread 7376); one that isn't a number at all is only a link.
+    func testAFileLinksMomentNeverCrashes() {
+        for t in ["1e19", "-1e19", "1e400", "nan", "inf"] {
+            let text = MessageText.linkify("see pointman://asset/5?t=\(t)", titles: [5: "city.png"])
+            XCTAssertTrue(text.hasPrefix("see [↗ city.png"), text)
+        }
+        XCTAssertEqual(MessageText.linkify("pointman://asset/5?t=81.4", titles: [5: "city.png"]),
+                       "[↗ city.png at 1:21](pointman://asset/5?t=81.4)")
+        XCTAssertEqual(Fmt.timecode(1e19), "–")
+        XCTAssertEqual(Fmt.timecode(3725), "1:02:05")
+    }
+
+    /// Tapping one seeks only to a moment the player can: not NaN, infinite or before the start.
+    func testAFileLinkSeeksOnlyToARealMoment() {
+        for t in ["nan", "inf", "-3", "1e400"] {
+            XCTAssertEqual(AppModel.route(for: URL(string: "pointman://asset/5?t=\(t)")!), .asset(5, seek: nil, version: nil), t)
+        }
+        XCTAssertEqual(AppModel.route(for: URL(string: "pointman://asset/5?t=12.5&v=3")!), .asset(5, seek: 12.5, version: 3))
+    }
+}

@@ -40,7 +40,8 @@ enum Kind {
 
 enum Fmt {
     static func timecode(_ seconds: Double?) -> String {
-        guard let seconds, seconds.isFinite else { return "–" }
+        // a link's t=1e19 (or a file's duration) past what an Int holds trapped as the post was drawn (iobugs)
+        guard let seconds, seconds.isFinite, abs(seconds) < 1e9 else { return "–" }
         let s = Int(seconds.rounded(.down))
         return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60)
                          : String(format: "%d:%02d", s / 60, s % 60)

@@ -825,7 +825,10 @@ final class AppModel {
         let q = Dictionary((URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [])
             .map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
         switch url.host {
-        case "asset": return .asset(id, seek: q["t"].flatMap(Double.init), version: q["v"].flatMap(Int.init))
+        case "asset":
+            // a moment in the file: t=nan or inf went to the player as a seek it can't make (iobugs)
+            let seek = q["t"].flatMap(Double.init).flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+            return .asset(id, seek: seek, version: q["v"].flatMap(Int.init))
         case "channel": return .channel(id)
         case "thread": return .thread(id, focus: q["post"].flatMap(Int.init))   // …/thread/40?post=1170
         case "message": return .thread(id, focus: id)
