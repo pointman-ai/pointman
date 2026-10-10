@@ -174,6 +174,7 @@ enum TextMemo {
 
 struct MessageRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     let message: Message
     var showHeader = true
     var inThread = false
@@ -215,12 +216,19 @@ struct MessageRow: View {
             }
             VStack(alignment: .leading, spacing: Space.xs) {
                 if showHeader {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        // name and time; the ✦ on the face says agent, the machine is in the long-press menu
+                    // name and time; the ✦ on the face says agent, the machine is in the long-press menu. At the
+                    // largest text sizes the time goes under the name: side by side in a narrow column (an iPad's
+                    // tiles), each broke mid-word (iobugs, thread 7376)
+                    let layout = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                        : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
+                    layout {
                         profileLink { Text(message.author?.name ?? "Someone").font(.subheadline.weight(.semibold)) }
-                        Text(Fmt.time(message.date)).font(.caption).foregroundStyle(.secondary)
-                        if message.editedAt != nil && !message.isDailies {
-                            Text("edited").font(.caption2).foregroundStyle(.tertiary)
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(Fmt.time(message.date)).font(.caption).foregroundStyle(.secondary)
+                            if message.editedAt != nil && !message.isDailies {
+                                Text("edited").font(.caption2).foregroundStyle(.tertiary)
+                            }
                         }
                     }
                 }

@@ -510,6 +510,7 @@ struct DayDivider: View {
 struct ThreadView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     let threadId: Int
     var focus: Int?
     /// what the thread is about, above its posts in place of its title: an item's task card (thread
@@ -837,12 +838,19 @@ struct ThreadView: View {
             Text(t.title).font(.title3.bold()).textSelection(.enabled)
                 .neonGlow(.titles)
                 .accessibilityIdentifier("thread-title")
-            HStack(spacing: 6) {
+            let meta = Group {
                 Text(model.channels.first { $0.id == t.channelId }?.title ?? "")
                 Text("·")
                 Text("Thread \(String(t.id))").monospacedDigit().accessibilityIdentifier("thread-number")     // not "2.255" (MB-241)
                 Text("·")
                 Text("\(t.replyCount) repl\(t.replyCount == 1 ? "y" : "ies")")
+            }
+            Group {
+                if typeSize.isAccessibilitySize {     // the largest sizes: whole pieces, wrapping (they broke mid-word; iobugs, thread 7376)
+                    FlowRow(spacing: 6) { meta }
+                } else {
+                    HStack(spacing: 6) { meta }
+                }
             }
             .font(.caption).foregroundStyle(.secondary)
             PinnedLinks(pins: t.pins ?? []) { pin in Task { await unpin(pin) } }
