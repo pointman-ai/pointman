@@ -567,11 +567,16 @@ final class TerminalDirectTests: XCTestCase {
         }
         let app = try await endpoint([])
         let key = TermAttach.key(Self.key)
+        // the node's connection and stream, open until the test ends, as a node keeps them: when the half
+        // below returned, they went, closing the connection before the app had read the ack (iobugs)
+        final class Kept: @unchecked Sendable { var objects: [AnyObject] = [] }
+        let kept = Kept()
         let serving = Task { () -> String in                                 // the node's half, as the doc has it
             guard let incoming = await node.acceptNext() else { return "no connection" }
             let connection = try await incoming.accept().connect()
             let stream = try await connection.acceptBi()
             let (recv, send) = (stream.recv(), stream.send())
+            kept.objects = [connection, stream, recv, send]
             var buffer = Data()
             func line() async throws -> Data {
                 while true {
@@ -614,6 +619,7 @@ final class TerminalDirectTests: XCTestCase {
         let said = try await serving.value
         XCTAssertEqual(said, "ok")
         link.close()
+        kept.objects = []
         try? await node.close()
         try? await app.close()
     }
