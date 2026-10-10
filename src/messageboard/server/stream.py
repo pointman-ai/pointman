@@ -527,7 +527,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                                                         (p.member_id,))]
                 if not spaces:
                     return [], v1_events.newest(conn), False
-                return v1_events.read(conn, ws.app.state.ctx, p.member_id, spaces, after, EVENT_BATCH)
+                return v1_events.read(conn, ws.app.state.ctx, p.member_id, spaces, after, EVENT_BATCH, p.token_id)
             finally:
                 conn.close()
 

@@ -1,0 +1,316 @@
+"""Panes per device (panes.py, pane_agents.py, docs/dev/panes.md; James, thread 7235): each device keeps its
+own layout, only the devices their person set to share use one between them (none by default), events reach
+only the apps that use the layout, the one layout from before goes to the first device that reads it, and an
+agent picks the device."""
+
+import secrets
+import time
+from contextlib import contextmanager
+
+import pytest
+from fastapi.testclient import TestClient
+
+from messageboard.server import board, db, pg
+from messageboard.server.app import create_app, hash_token
+from tests.test_board import call
+from tests.test_server import make_token
+from tests.test_terminals import device_key, next_of, rows
+
+APP = {"t": "hello", "protocol": 1, "kind": "app", "app": "app", "version": "2.0"}
+L = "/v1/workspaces/ws_1/layout"
+
+
+def windows(*threads):
+    """A layout of one window and one tab, a thread pane each."""
+    root = ({"pane": {"kind": "thread", "thread": threads[0]}} if len(threads) == 1 else
+            {"split": "h", "children": [{"pane": {"kind": "thread", "thread": t}} for t in threads]})
+    return [{"tabs": [{"title": "Panes", "root": root}], "tab": 0}]
+
+
+def threads_in(layout: dict) -> list[str]:
+    root = (layout.get("windows") or [{"tabs": [{"root": None}]}])[0]["tabs"][0]["root"]
+    if root is None:
+        return []
+    return [k["pane"]["thread"] for k in root["children"]] if "split" in root else [root["pane"]["thread"]]
+
+
+def app_token(data, member: str, name: str) -> dict:
+    """Another app signed in as `member`, called `name`, paired as a device's."""
+    token = secrets.token_urlsafe(24)
+    conn = db.connect(data / "board.db")
+    try:
+        member_id = conn.execute("SELECT id FROM members WHERE handle = ?", (member,)).fetchone()[0]
+        conn.execute("""INSERT INTO tokens (name, role, token_hash, member_id, created_at, paired_at)
+                        VALUES (?, 'admin', ?, ?, ?, ?)""", (name, hash_token(token), member_id, time.time(), time.time()))
+    finally:
+        conn.close()
+    return {"Authorization": f"Bearer {token}"}
+
+
+@contextmanager
+def stream(c, headers):
+    with c.websocket_connect("/v1/stream", headers=headers) as ws:
+        ws.send_json(APP)
+        assert ws.receive_json()["t"] == "welcome"
+        yield ws
+
+
+def quiet(ws) -> None:
+    """No layout.updated waiting for this app: a call's reply comes first."""
+    ws.send_json({"t": "call", "id": 1, "method": "GET", "path": "/v1/me"})
+    assert next_of(ws, "reply", "event")["t"] == "reply"
+
+
+@pytest.fixture
+def core(tmp_path, monkeypatch):
+    """James with a Mac and an iPhone (each an app paired as a device, its key registered), the CLI (an app
+    with no device), Olive (another person) and @scene at work for James."""
+    monkeypatch.setenv("MB_STORAGE", "local")
+    monkeypatch.setenv("MB_STREAM", "1")
+    with TestClient(create_app(tmp_path)) as c:
+        cli = make_token(tmp_path, "james", "admin")
+        olive = make_token(tmp_path, "olive", "member", "human")
+        scene = make_token(tmp_path, "scene", "member", "agent")
+        mac, phone = app_token(tmp_path, "james", "Mac"), app_token(tmp_path, "james", "iPhone")
+        ids, keys = {}, {}
+        for name, headers in (("James's Mac mini", mac), ("James's iPhone", phone)):
+            keys[name] = device_key()[1]
+            r = c.post("/v1/me/devices", headers=headers, json={"name": name, "key": keys[name]})
+            assert r.status_code == 201, r.text
+            ids[name] = r.json()["id"]
+        conn = db.connect(tmp_path / "board.db")
+        who = {h: conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0] for h in ("james", "scene")}
+        general = conn.execute("SELECT id FROM channels WHERE name = 'general'").fetchone()[0]
+        root = board.post(conn, general, who["james"], "@scene show me PR 42")
+        conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, trigger_message_id, status, started_at)
+                        VALUES (?, ?, ?, ?, 'running', ?)""", (who["scene"], general, root, root, db.now()))
+        yield {"c": c, "conn": conn, "data": tmp_path, "cli": cli, "olive": olive, "scene": scene, "mac": mac,
+               "phone": phone, "mac_id": ids["James's Mac mini"], "phone_id": ids["James's iPhone"],
+               "phone_key": keys["James's iPhone"], "thread": f"thr_{root}"}
+        conn.close()
+
+
+def save(c, headers, version, *threads):
+    r = c.put(L, headers=headers, json={"version": version, "windows": windows(*threads)})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_each_device_keeps_its_own_panes_and_a_token_with_no_device_reads_the_shared_ones(core):
+    c = core["c"]
+    mac = c.get(L, headers=core["mac"]).json()
+    assert mac["version"] == 0 and mac["device"] == {"id": core["mac_id"], "name": "James's Mac mini", "shares": False}
+    assert save(c, core["mac"], 0, "thr_1")["device"]["id"] == core["mac_id"]
+    assert save(c, core["phone"], 0, "thr_2")["version"] == 1                 # its own: from 0, no conflict
+    assert threads_in(c.get(L, headers=core["mac"]).json()) == ["thr_1"]
+    phone = c.get(L, headers=core["phone"]).json()
+    assert threads_in(phone) == ["thr_2"] and phone["device"]["name"] == "James's iPhone"
+    cli = c.get(L, headers=core["cli"]).json()
+    assert cli["version"] == 0 and cli["device"] is None                     # the shared one: nobody's yet
+    assert save(c, core["cli"], 0, "thr_3")["device"] is None
+    assert threads_in(c.get(L, headers=core["mac"]).json()) == ["thr_1"]       # the devices' own stay theirs
+    stale = c.put(L, headers=core["mac"], json={"version": 0, "windows": windows("thr_9")})
+    assert stale.status_code == 409 and stale.json()["error"]["current"]["device"]["id"] == core["mac_id"]
+    assert threads_in(stale.json()["error"]["current"]) == ["thr_1"]
+    # the device list says which share (none, until their person says)
+    assert [d["shares"] for d in c.get("/v1/me/devices", headers=core["mac"]).json()] == [False, False]
+
+
+def test_sharing_on_moves_a_device_onto_the_shared_layout_and_off_gives_it_a_copy(core):
+    c, mac_id, phone_id = core["c"], core["mac_id"], core["phone_id"]
+    save(c, core["mac"], 0, "thr_1")
+    for v in range(3):
+        save(c, core["phone"], v, f"thr_{2 + v}")                             # the iPhone's own, at version 3
+    # the Mac shares first: there's no shared layout yet, so its own becomes it
+    r = c.put(f"/v1/me/devices/{mac_id}", headers=core["phone"], json={"share_panes": True})
+    assert r.status_code == 200 and r.json() == {"id": mac_id, "name": "James's Mac mini", "shares": True}
+    mac = c.get(L, headers=core["mac"]).json()
+    assert threads_in(mac) == ["thr_1"] and mac["version"] == 1 and mac["device"]["shares"] is True
+    assert threads_in(c.get(L, headers=core["cli"]).json()) == ["thr_1"]       # the shared one now
+    # the iPhone shares too: it moves onto the Mac's, at a version past its own, and its own goes
+    assert c.put(f"/v1/me/devices/{phone_id}", headers=core["mac"], json={"share_panes": True}).json()["shares"]
+    phone = c.get(L, headers=core["phone"]).json()
+    assert threads_in(phone) == ["thr_1"] and phone["version"] == 4
+    assert rows(core, "SELECT COUNT(*) AS n FROM layouts WHERE device_id IS NOT NULL") == [{"n": 0}]
+    saved = save(c, core["phone"], 4, "thr_1", "thr_7")
+    assert threads_in(c.get(L, headers=core["mac"]).json()) == ["thr_1", "thr_7"]   # one layout between them
+    assert c.put(L, headers=core["mac"], json={"version": 4, "windows": windows("thr_8")}).status_code == 409
+    # the iPhone stops sharing: a copy of the shared one is its own, at the version it had
+    r = c.put(f"/v1/me/devices/{phone_id}", headers=core["phone"], json={"share_panes": False})
+    assert r.json() == {"id": phone_id, "name": "James's iPhone", "shares": False}
+    phone = c.get(L, headers=core["phone"]).json()
+    assert threads_in(phone) == ["thr_1", "thr_7"] and phone["version"] == saved["version"]
+    save(c, core["phone"], phone["version"], "thr_9")
+    assert threads_in(c.get(L, headers=core["mac"]).json()) == ["thr_1", "thr_7"]   # the Mac's stays as it was
+    # saying the same again changes nothing; another person's device isn't theirs to change
+    assert c.put(f"/v1/me/devices/{phone_id}", headers=core["phone"], json={"share_panes": False}).status_code == 200
+    assert threads_in(c.get(L, headers=core["phone"]).json()) == ["thr_9"]
+    assert c.put(f"/v1/me/devices/{phone_id}", headers=core["olive"], json={"share_panes": True}).status_code == 404
+    assert c.put(f"/v1/me/devices/{phone_id}", headers=core["scene"], json={"share_panes": True}).status_code == 403
+    assert c.get(L, headers=core["phone"]).json()["device"]["shares"] is False
+    assert [x["action"] for x in rows(core, "SELECT action FROM audit WHERE action = 'device.share_panes'")] == \
+        ["device.share_panes"] * 3
+    # a device that's forgotten takes its own layout with it
+    assert c.delete(f"/v1/me/devices/{phone_id}", headers=core["phone"]).status_code == 204
+    assert rows(core, "SELECT COUNT(*) AS n FROM layouts WHERE device_id IS NOT NULL") == [{"n": 0}]
+
+
+def test_a_layout_updated_reaches_only_the_apps_that_use_that_layout(core):
+    c = core["c"]
+    with stream(c, core["mac"]) as mac, stream(c, core["phone"]) as phone, stream(c, core["cli"]) as cli:
+        save(c, core["mac"], 0, "thr_1")
+        e = next_of(mac, "event")
+        assert e["type"] == "layout.updated" and threads_in(e["data"]["layout"]) == ["thr_1"]
+        assert e["data"]["layout"]["device"]["id"] == core["mac_id"]
+        quiet(phone)
+        quiet(cli)
+        save(c, core["cli"], 0, "thr_2")                                       # the shared one: nobody shares yet
+        assert threads_in(next_of(cli, "event")["data"]["layout"]) == ["thr_2"]
+        quiet(mac)
+        quiet(phone)
+        # the iPhone shares: it's told at once, and from then on the shared one's changes reach it
+        c.put(f"/v1/me/devices/{core['phone_id']}", headers=core["phone"], json={"share_panes": True})
+        e = next_of(phone, "event")
+        assert threads_in(e["data"]["layout"]) == ["thr_2"] and e["data"]["layout"]["device"]["shares"] is True
+        next_of(cli, "event")
+        save(c, core["cli"], 1, "thr_3")
+        assert threads_in(next_of(phone, "event")["data"]["layout"]) == ["thr_3"]
+        assert threads_in(next_of(cli, "event")["data"]["layout"]) == ["thr_3"]
+        quiet(mac)
+        # it stops: its own copy comes as one more, and the shared one's no longer reach it
+        c.put(f"/v1/me/devices/{core['phone_id']}", headers=core["phone"], json={"share_panes": False})
+        e = next_of(phone, "event")
+        assert threads_in(e["data"]["layout"]) == ["thr_3"] and e["data"]["layout"]["device"]["shares"] is False
+        save(c, core["cli"], 2, "thr_4")
+        next_of(cli, "event")
+        quiet(phone)
+        quiet(mac)
+    # the long poll gives each token the same as the stream
+    first = c.get("/v1/workspaces/ws_1/events", headers=core["phone"]).json()["next"]
+    save(c, core["mac"], 1, "thr_5")
+    assert c.get(f"/v1/workspaces/ws_1/events?after={first}", headers=core["phone"]).json()["items"] == []
+    got = c.get(f"/v1/workspaces/ws_1/events?after={first}", headers=core["mac"]).json()["items"]
+    assert [threads_in(x["layout"]) for x in got if x["type"] == "layout.updated"] == [["thr_5"]]
+
+
+def test_the_layout_from_before_goes_to_the_first_device_that_reads_it(core):
+    """The deploy: each person's one layout, from before panes went per device, is nobody's (pg.SCHEMA). Every
+    device still shows it until one reads it, which keeps it; the rest start empty and not sharing."""
+    c, conn = core["c"], core["conn"]
+    save(c, core["cli"], 0, "thr_1", "thr_2")
+    save(c, core["cli"], 1, "thr_1", "thr_2", "thr_3")
+    # the layouts table as it was before: no devices in it, and one row per person
+    conn.execute("DROP INDEX layouts_device")
+    conn.execute("ALTER TABLE layouts DROP COLUMN device_id, DROP COLUMN unclaimed")
+    conn.execute("ALTER TABLE devices DROP COLUMN share_panes")
+    conn.execute("ALTER TABLE layouts ADD PRIMARY KEY (member_id, workspace_id)")
+    pg.create_schema(conn)
+    assert rows(core, "SELECT device_id, unclaimed, version FROM layouts") == [
+        {"device_id": None, "unclaimed": True, "version": 2}]
+    # an agent looking before any device has read it sees it on each of them, as they still show it
+    text, err = call(c, core["scene"], "read_layout")
+    assert not err and text.count(":w1:t1:p3") == 2, text
+    with stream(c, core["mac"]) as mac:
+        got = c.get(L, headers=core["mac"]).json()                              # the Mac reads first: it keeps it
+        assert threads_in(got) == ["thr_1", "thr_2", "thr_3"] and got["version"] == 2
+        assert got["device"] == {"id": core["mac_id"], "name": "James's Mac mini", "shares": False}
+        assert next_of(mac, "event")["type"] == "layout.updated"
+    phone = c.get(L, headers=core["phone"]).json()
+    assert phone["version"] == 0 and phone["windows"] is None and phone["device"]["shares"] is False
+    assert c.get(L, headers=core["cli"]).json()["version"] == 0
+    assert save(c, core["mac"], 2, "thr_1")["version"] == 3                   # the Mac saves from what it had
+    assert rows(core, "SELECT device_id, unclaimed FROM layouts") == [
+        {"device_id": int(core["mac_id"][4:]), "unclaimed": False}]
+    # a new layout is never one from before
+    save(c, core["cli"], 0, "thr_4")
+    assert rows(core, "SELECT unclaimed FROM layouts WHERE device_id IS NULL") == [{"unclaimed": False}]
+    assert c.get(L, headers=core["phone"]).json()["version"] == 0
+
+
+def test_a_device_that_saves_first_after_the_deploy_keeps_the_layout_from_before(core):
+    c = core["c"]
+    save(c, core["cli"], 0, "thr_1")
+    core["conn"].execute("UPDATE layouts SET unclaimed = true")
+    assert save(c, core["phone"], 1, "thr_1", "thr_2")["version"] == 2        # from the version it had
+    assert c.get(L, headers=core["mac"]).json()["version"] == 0
+    # a device that shares and reads it first: it stays the shared one
+    save(c, core["cli"], 0, "thr_5")
+    core["conn"].execute("UPDATE layouts SET unclaimed = true WHERE device_id IS NULL")
+    c.put(f"/v1/me/devices/{core['mac_id']}", headers=core["mac"], json={"share_panes": True})
+    assert threads_in(c.get(L, headers=core["mac"]).json()) == ["thr_5"]
+    assert rows(core, "SELECT COUNT(*) AS n FROM layouts WHERE unclaimed") == [{"n": 0}]
+    assert threads_in(c.get(L, headers=core["phone"]).json()) == ["thr_1", "thr_2"]
+
+
+def test_a_device_signed_in_again_is_still_that_device(core):
+    """The iPhone paired again: its key from the new token moves the device, and its panes, onto it."""
+    c = core["c"]
+    save(c, core["phone"], 0, "thr_1")
+    again = app_token(core["data"], "james", "iPhone again")
+    r = c.post("/v1/me/devices", headers=again, json={"name": "James's iPhone", "key": core["phone_key"]})
+    assert r.status_code == 200 and r.json()["id"] == core["phone_id"] and r.json()["current"]
+    got = c.get(L, headers=again).json()
+    assert got["device"]["id"] == core["phone_id"] and threads_in(got) == ["thr_1"]
+    assert c.get(L, headers=core["phone"]).json()["device"] is None
+
+
+def test_an_agent_picks_the_device(core):
+    c, scene = core["c"], core["scene"]
+    save(c, core["mac"], 0, core["thread"])
+    text, err = call(c, scene, "open_pane", project="MB")
+    assert err and "2 devices" in text and "mac-mini (James's Mac mini)" in text and "iphone (James's iPhone)" in text
+    with stream(c, core["phone"]):
+        text, err = call(c, scene, "open_pane", project="MB", device="iphone")
+        assert not err and "iphone:w1:t1:p1" in text and "iphone app is open" in text, text
+        text, err = call(c, scene, "read_layout")
+        assert not err, text
+        assert "mac-mini (James's Mac mini): app not open, layout version 1" in text
+        assert "iphone (James's iPhone): app open now, layout version 1" in text
+        assert f"- mac-mini:w1:t1:p1 (Panes, in front): {core['thread']}" in text
+        assert "- iphone:w1:t1:p1 (Panes, in front): project MB · opened by @scene" in text
+    assert threads_in(c.get(L, headers=core["mac"]).json()) == [core["thread"]]      # the Mac's own: untouched
+    # beside the thread it works in, on the Mac, named by an address; then moved and closed by theirs
+    text, err = call(c, scene, "open_pane", extension="github", target={"item": "MB-1"}, at="mac-mini:w1:t1:p1")
+    assert not err and "mac-mini:w1:t1:p2" in text and "isn't open now" in text, text
+    text, err = call(c, scene, "open_pane", terminal_of="scene", device="Mac-Mini", at="w1:t1:p1", split="v")
+    assert not err and "mac-mini:w1:t1:p2" in text, text
+    text, err = call(c, scene, "move_pane", pane="mac-mini:w1:t1:p3", to="mac-mini:w1:t1:p1")
+    assert not err, text
+    text, err = call(c, scene, "move_pane", pane="mac-mini:w1:t1:p1", to="iphone:t1")
+    assert err and "different devices" in text, text
+    text, err = call(c, scene, "close_pane", pane="w1:t1:p1")
+    assert err and "say which" in text, text
+    text, err = call(c, scene, "close_pane", pane="ipad:w1:t1:p1")
+    assert err and "isn't one of their devices" in text and "mac-mini" in text, text
+    text, err = call(c, scene, "close_pane", pane="iphone:w1:t1:p1")
+    assert err and "no panes at all" in text, text                            # its only one
+    text, err = call(c, scene, "close_pane", pane="mac-mini:w1:t1:p3")
+    assert not err, text
+    audit = rows(core, "SELECT detail FROM audit WHERE action LIKE 'layout.%' ORDER BY id")
+    assert ['"device": "iphone"' in r["detail"] or '"device":"iphone"' in r["detail"] for r in audit] == \
+        [True, False, False, False, False]
+    # with one device, it's that one; with none, the shared layout, by addresses that name none
+    assert c.delete(f"/v1/me/devices/{core['phone_id']}", headers=core["phone"]).status_code == 204
+    text, err = call(c, scene, "open_pane", project="MB")
+    assert not err and "mac-mini:w1:t1:" in text, text
+    assert c.delete(f"/v1/me/devices/{core['mac_id']}", headers=core["mac"]).status_code == 204
+    text, err = call(c, scene, "open_pane", project="MB")
+    assert not err and "Opened at w1:t1:p1" in text, text
+    text, err = call(c, scene, "open_pane", project="MB", device="iphone")
+    assert err and "no devices" in text, text
+
+
+def test_devices_have_short_names_for_addresses():
+    from messageboard.server import pane_agents
+
+    assert [pane_agents.slug(n) for n in ("James's iPhone", "Pointman on this iPad", "James’s MacBook Pro", "mac-m4",
+                                          "W1", "!!")] == ["iphone", "ipad", "macbook-pro", "mac-m4", "d-w1", "device"]
+    two = [{"id": 1, "name": "iPad", "token_id": 1, "share_panes": False, "slug": "ipad"},
+           {"id": 2, "name": "iPhone", "token_id": 2, "share_panes": False, "slug": "iphone"}]
+    assert pane_agents.split("iphone:w1:t2:p3") == ("iphone", "w1:t2:p3")
+    assert pane_agents.split("w1:t2:p3") == (None, "w1:t2:p3") and pane_agents.split("t2") == (None, "t2")
+    device, places = pane_agents.on_device(two, None, "iphone:w1:t1:p1", "iphone:t2")
+    assert device["id"] == 2 and places == ["w1:t1:p1", "t2"]
+    assert pane_agents.on_device(two, "dev_1", None) == (two[0], [None])
+    with pytest.raises(pane_agents.Refused):
+        pane_agents.on_device(two, "ipad", "iphone:p1")

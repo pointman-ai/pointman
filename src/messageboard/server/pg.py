@@ -1835,7 +1835,9 @@ CREATE TABLE IF NOT EXISTS pane_snapshots (
     as_of double precision NOT NULL,
     PRIMARY KEY (member_id, key)
 );
--- a person's panes and where they go, one per workspace, the same on each of their devices
+-- a person's panes and where they go, in each workspace: each of their devices its own, and one shared by
+-- the devices they set to share (device_id NULL; thread 7235). device_id, unclaimed and its events are
+-- below, after devices
 CREATE TABLE IF NOT EXISTS layouts (
     member_id bigint NOT NULL REFERENCES members(id),
     workspace_id bigint NOT NULL,
@@ -1845,16 +1847,6 @@ CREATE TABLE IF NOT EXISTS layouts (
     updated_by bigint REFERENCES members(id),
     PRIMARY KEY (member_id, workspace_id)
 );
-CREATE OR REPLACE FUNCTION events_layout() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    INSERT INTO events (at, workspace_id, member_id, kind, subject)
-    VALUES (mb_now(), new.workspace_id, new.member_id, 'layout.updated', new.version);
-    RETURN NULL;
-END $$;
-CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE ON layouts
-    FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
-CREATE OR REPLACE TRIGGER events_layout AFTER INSERT OR UPDATE ON layouts
-    FOR EACH ROW EXECUTE FUNCTION events_layout();
 -- a project an extension serves (project_sources.py, MB-376): its extension, the pane that shows its board and
 -- that pane's target; a project with no row is core's own
 CREATE TABLE IF NOT EXISTS project_sources (
@@ -1946,9 +1938,32 @@ CREATE TABLE IF NOT EXISTS devices (
     name text NOT NULL,
     public_key text NOT NULL,
     fingerprint text NOT NULL,
-    created_at double precision NOT NULL
+    created_at double precision NOT NULL,
+    share_panes boolean NOT NULL DEFAULT false
 );
 CREATE UNIQUE INDEX IF NOT EXISTS devices_fingerprint ON devices(member_id, fingerprint);
+-- panes per device (panes.py, thread 7235): a device that doesn't share uses its own layout, and none share
+-- until their person says so
+ALTER TABLE devices ADD COLUMN IF NOT EXISTS share_panes boolean NOT NULL DEFAULT false;
+ALTER TABLE layouts ADD COLUMN IF NOT EXISTS device_id bigint REFERENCES devices(id) ON DELETE CASCADE;
+ALTER TABLE layouts DROP CONSTRAINT IF EXISTS layouts_pkey;
+CREATE UNIQUE INDEX IF NOT EXISTS layouts_device ON layouts(member_id, workspace_id, COALESCE(device_id, 0));
+-- each person's one layout from before is nobody's yet: it goes to the first of their devices that reads
+-- it (the rows there when the column comes get true; new rows false)
+ALTER TABLE layouts ADD COLUMN IF NOT EXISTS unclaimed boolean NOT NULL DEFAULT true;
+ALTER TABLE layouts ALTER COLUMN unclaimed SET DEFAULT false;
+-- a layout.updated's subject is whose layout it is: its device's id, or 0 for the shared one (v1/events.py
+-- gives it only to the apps that use it)
+CREATE OR REPLACE FUNCTION events_layout() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO events (at, workspace_id, member_id, kind, subject)
+    VALUES (mb_now(), new.workspace_id, new.member_id, 'layout.updated', COALESCE(new.device_id, 0));
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE ON layouts
+    FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
+CREATE OR REPLACE TRIGGER events_layout AFTER INSERT OR UPDATE ON layouts
+    FOR EACH ROW EXECUTE FUNCTION events_layout();
 -- permission rules for a machine's ~/.claude/settings.json (permissions.py, docs/dev/permissions.md, MB-335):
 -- a request is a card in its thread (the post's `permission`); an owner approves it signed by a device and
 -- core sends that machine's node permission.add. A change of state is a permission.updated event, about

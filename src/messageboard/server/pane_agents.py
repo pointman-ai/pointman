@@ -12,6 +12,11 @@ device's signature.
 Places are addresses, as herdr names its panes (James, 5179 [5226]): `w1:t2:p3` is window 1, tab 2,
 pane 3, counting panes in reading order; `t2:p3` is in the front window, `w2:p3` in window 2's front
 tab, `p3` in the front tab, and `t2` (or `w1:t2`) a whole tab.
+
+Each device keeps its own panes, and the agent picks the device (James, thread 7235): an address starts
+with it, `iphone:w1:t1:p2`, by a short name made from the device's ("James's iPhone" is `iphone`). With
+more than one device the agent has to say which; with one, it's that one. A person with no device yet
+has only the shared layout, and its addresses name none.
 """
 
 from __future__ import annotations
@@ -26,6 +31,8 @@ MAX_SPAWN_HOPS = 8
 # who mentioned it last, this recently (James's test, thread 4815 [5539])
 RECENT_MENTION = 6 * 3600
 ADDRESS = re.compile(r"^(?:w(\d{1,2}))?:?(?:t(\d{1,2}))?:?(?:p(\d{1,3}))?$")
+PLACE = re.compile(r"[wtp]\d{1,3}")
+FILLER = {"pointman", "on", "this", "the", "my"}        # the apps' own words in a device's name
 
 
 class Refused(Exception):
@@ -218,22 +225,94 @@ def resolve(layout: dict, address: str) -> tuple[int, int, str | None]:
     return wi, ti, found[p][0]
 
 
-def address_of(layout: dict, wi: int, ti: int, path: str) -> str:
+def address_of(layout: dict, wi: int, ti: int, path: str, device: dict | None = None) -> str:
     paths = [p for p, _ in tree_panes(layout["windows"][wi]["tabs"][ti]["root"])]
-    return f"w{wi + 1}:t{ti + 1}:p{paths.index(path) + 1}"
+    return f"{device['slug'] + ':' if device else ''}w{wi + 1}:t{ti + 1}:p{paths.index(path) + 1}"
 
 
-def places(layout: dict | None) -> list[dict]:
-    """Every pane, its address and what it is (never what's in it), window by window, tab by tab."""
+def places(layout: dict | None, device: dict | None = None) -> list[dict]:
+    """Every pane, its address (on `device`) and what it is (never what's in it), window by window, tab by
+    tab."""
+    on = f"{device['slug']}:" if device else ""
     out: list[dict] = []
     for wi, win in enumerate((layout or {}).get("windows") or []):
         for ti, tab in enumerate(win.get("tabs") or []):
             for n, (_, pane) in enumerate(tree_panes(tab.get("root"))):
                 what = {k: pane[k] for k in ("kind", "extension", "open", "target", "thread", "terminal", "project", "title",
                                              "opened_by") if k in pane}
-                out.append({"address": f"w{wi + 1}:t{ti + 1}:p{n + 1}", "tab": tab.get("title") or f"Tab {ti + 1}",
+                out.append({"address": f"{on}w{wi + 1}:t{ti + 1}:p{n + 1}", "tab": tab.get("title") or f"Tab {ti + 1}",
                             "front": win.get("tab", 0) == ti, **what})
     return out
+
+
+# ---------------------------------------------------------------- devices
+
+
+def slug(name: str) -> str:
+    """A device's short name in addresses: its name's words, less an owner's ("James's") and the apps' own
+    ("Pointman on this"): "James's iPhone" is `iphone`, "Pointman on this iPad" `ipad`."""
+    words = [w for w in re.findall(r"[a-z0-9]+(?:['’][a-z]+)?", name.lower())
+             if w not in FILLER and not re.search(r"['’]s$", w)]
+    s = "-".join(re.sub(r"['’]", "", w) for w in words)[:24].strip("-") or "device"
+    return "d-" + s if PLACE.fullmatch(s) else s
+
+
+def devices_of(conn, person: int) -> list[dict]:
+    """The person's devices, oldest first, each with its `slug` (two alike: the second is `ipad-2`)."""
+    out, seen = [], {}
+    for r in conn.execute("SELECT id, name, token_id, share_panes FROM devices WHERE member_id = ? ORDER BY id",
+                          (person,)):
+        d, base = dict(r), slug(r["name"])
+        seen[base] = seen.get(base, 0) + 1
+        out.append({**d, "slug": base if seen[base] == 1 else f"{base}-{seen[base]}"})
+    return out
+
+
+def split(address: str) -> tuple[str | None, str]:
+    """('iphone', 'w1:t1:p2') from 'iphone:w1:t1:p2'; (None, the address) when it starts with a place."""
+    address = (address or "").strip()
+    head, sep, rest = address.partition(":")
+    if sep and not PLACE.fullmatch(head.lower()):
+        return head.lower(), rest
+    return None, address
+
+
+def listing(devices: list[dict], open_now=()) -> str:
+    return ", ".join(f"{d['slug']} ({d['name']}{', open now' if d['token_id'] in open_now else ''})" for d in devices)
+
+
+def pick(devices: list[dict], name: str | None, open_now=()) -> dict | None:
+    """The device an agent named (its short name, its name or its id), or the person's only one; None when
+    they have none (the shared layout). Refused, with their devices, when they have several and it named
+    none, or one that isn't theirs."""
+    if name is None:
+        if len(devices) > 1:
+            raise Refused(f"they have {len(devices)} devices, each with its own panes: say which with device= "
+                          f"({listing(devices, open_now)})")
+        return devices[0] if devices else None
+    n = name.strip().lower()
+    for d in devices:
+        if n in (d["slug"], d["name"].lower(), f"dev_{d['id']}"):
+            return d
+    if not devices:
+        raise Refused(f"they have no devices yet, only the panes every app of theirs shares: leave {name!r} out")
+    raise Refused(f"{name!r} isn't one of their devices: {listing(devices, open_now)}")
+
+
+def on_device(devices: list[dict], device: str | None, *addresses: str | None,
+              open_now=()) -> tuple[dict | None, list[str | None]]:
+    """(the device the agent means, its addresses without it): the one it named with `device=` or at the
+    start of its addresses, all the same one."""
+    names, places = [device] if device else [], []
+    for a in addresses:
+        d, place = split(a) if a is not None else (None, None)
+        names += [d] if d else []
+        places.append(place)
+    chosen = [pick(devices, n, open_now) for n in names] or [pick(devices, None, open_now)]
+    if len({d["id"] if d else None for d in chosen}) > 1:
+        raise Refused("those are on different devices: a pane moves only within one device's panes (close it "
+                      "there and open it on the other)")
+    return chosen[0], places
 
 
 # ---------------------------------------------------------------- what the tools do
@@ -253,15 +332,17 @@ def working_in(conn, agent_id: int) -> str | None:
     return f"thr_{row[0]}" if row else None
 
 
-def current(conn, person: int, workspace_id: int) -> tuple[int, dict]:
-    """(version, layout): an empty one (a window with an empty tab) when none was saved."""
-    row = panes.layout(conn, person, workspace_id)
+def current(conn, person: int, workspace_id: int, device: dict | None = None) -> tuple[int, dict]:
+    """(version, layout) on the device (the shared one for none): an empty one (a window with an empty tab)
+    when none was saved."""
+    row = panes.layout_of(conn, person, workspace_id, device)
     if row is None:
         return 0, {"windows": [{"tabs": [{"title": "Panes", "root": None}], "tab": 0}]}
     return row["version"], db.loads(row["layout"], {})
 
 
-def _save(conn, person: int, workspace_id: int, version: int, layout: dict, agent, what: str, detail: dict) -> int:
+def _save(conn, person: int, workspace_id: int, version: int, layout: dict, agent, what: str, detail: dict,
+          device: dict | None) -> int:
     for win in layout["windows"]:
         win["tabs"] = [t for t in win["tabs"] if t.get("root")] or win["tabs"][:1]
         win["tab"] = min(win.get("tab", 0), len(win["tabs"]) - 1)
@@ -269,8 +350,9 @@ def _save(conn, person: int, workspace_id: int, version: int, layout: dict, agen
         raise Refused("that would leave them no panes at all")
     layout["windows"] = [w for w in layout["windows"] if any(t.get("root") for t in w["tabs"])]
     new, _ = panes.save_layout(conn, member_id=person, workspace_id=workspace_id, version=version, layout=layout,
-                               by=agent.member_id)
-    audit.record(conn, agent.member_id, f"layout.{what}", f"mem_{person}", detail,
+                               by=agent.member_id, device=device)
+    audit.record(conn, agent.member_id, f"layout.{what}", f"mem_{person}",
+                 {**detail, **({"device": device["slug"]} if device else {})},
                  token_id=getattr(agent, "token_id", None), token_kind=getattr(agent, "token_kind", None),
                  workspace_id=workspace_id)
     return new
@@ -288,14 +370,15 @@ def _thread_place(layout: dict, thread: str | None) -> tuple[int, int, str] | No
 
 
 def open_pane(conn, agent, person: int, workspace_id: int, *, pane: dict, at: str | None = None,
-              thread: str | None = None, split: str = "h", tab: str | None = None) -> tuple[int, str]:
-    """Puts a pane in the person's layout: in a new tab called `tab`; else beside `at` (a pane, or into a
-    whole tab); else beside the thread the agent is working in; else beside everything in the front tab.
-    (new version, its address)."""
+              thread: str | None = None, split: str = "h", tab: str | None = None,
+              device: dict | None = None) -> tuple[int, str]:
+    """Puts a pane in the person's layout on `device`: in a new tab called `tab`; else beside `at` (a pane,
+    or into a whole tab); else beside the thread the agent is working in; else beside everything in the
+    front tab. (new version, its address)."""
     pane = {**pane, "opened_by": agent.handle}
     if pane.get("kind") == "terminal" and (pane.get("terminal") or {}).get("kind") == "shell":
         pane["ask"] = True                          # a shell needs their device: the app asks them first
-    version, layout = current(conn, person, workspace_id)
+    version, layout = current(conn, person, workspace_id, device)
     layout = copy.deepcopy(layout)
     if tab is not None:
         win = layout["windows"][0]
@@ -312,24 +395,25 @@ def open_pane(conn, agent, person: int, workspace_id: int, *, pane: dict, at: st
         t = layout["windows"][wi]["tabs"][ti]
         t["root"] = insert(t.get("root"), pane, beside, split=split)
         path = next(p for p, x in reversed(tree_panes(t["root"])) if x is pane or x == pane)
-    new = _save(conn, person, workspace_id, version, layout, agent, "opened", {"pane": _label(pane)})
-    return new, address_of(layout, wi, ti, path)
+    new = _save(conn, person, workspace_id, version, layout, agent, "opened", {"pane": _label(pane)}, device)
+    return new, address_of(layout, wi, ti, path, device)
 
 
-def close_pane(conn, agent, person: int, workspace_id: int, address: str) -> int:
-    version, layout = current(conn, person, workspace_id)
+def close_pane(conn, agent, person: int, workspace_id: int, address: str, device: dict | None = None) -> int:
+    version, layout = current(conn, person, workspace_id, device)
     layout = copy.deepcopy(layout)
     wi, ti, path = resolve(layout, address)
     if path is None:
         raise Refused("name a pane (w1:t2:p3), not a tab")
     t = layout["windows"][wi]["tabs"][ti]
     t["root"], taken = remove(t["root"], path)
-    return _save(conn, person, workspace_id, version, layout, agent, "closed", {"pane": _label(taken)})
+    return _save(conn, person, workspace_id, version, layout, agent, "closed", {"pane": _label(taken)}, device)
 
 
-def move_pane(conn, agent, person: int, workspace_id: int, address: str, to: str, split: str = "h") -> int:
-    """Moves a pane beside another (`to` a pane), or into a tab (`to` a tab)."""
-    version, layout = current(conn, person, workspace_id)
+def move_pane(conn, agent, person: int, workspace_id: int, address: str, to: str, split: str = "h",
+              device: dict | None = None) -> int:
+    """Moves a pane beside another (`to` a pane), or into a tab (`to` a tab), on one device."""
+    version, layout = current(conn, person, workspace_id, device)
     layout = copy.deepcopy(layout)
     wi, ti, path = resolve(layout, address)
     if path is None:
@@ -345,7 +429,8 @@ def move_pane(conn, agent, person: int, workspace_id: int, address: str, to: str
     root = target_tab.get("root")
     to_path = _marked(root) if (beside is not None and root is not None) else None
     target_tab["root"] = insert(_unmarked(root) if root else None, taken, to_path, split=split)
-    return _save(conn, person, workspace_id, version, layout, agent, "moved", {"pane": _label(taken), "to": to})
+    return _save(conn, person, workspace_id, version, layout, agent, "moved", {"pane": _label(taken), "to": to},
+                 device)
 
 
 def _label(pane: dict) -> str:

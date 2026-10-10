@@ -63,11 +63,15 @@ def fingerprint(key: str) -> str:
 
 
 def add(conn, member_id: int, token_id: int | None, name: str, key: str) -> tuple[dict, bool]:
-    """A person's device: (it, whether it's new). The same key again is the same device."""
+    """A person's device: (it, whether it's new). The same key again is the same device, now on the token
+    that sent it (an app signed in again), since that's how core knows which device a call is from (its
+    panes, panes.py)."""
     public_key(key)
     fp = fingerprint(key)
     row = conn.execute("SELECT * FROM devices WHERE member_id = ? AND fingerprint = ?", (member_id, fp)).fetchone()
     if row is not None:
+        if row["token_id"] != token_id:
+            row = conn.execute("UPDATE devices SET token_id = ? WHERE id = ? RETURNING *", (token_id, row["id"])).fetchone()
         return dict(row), False
     if conn.execute("SELECT COUNT(*) FROM devices WHERE member_id = ?", (member_id,)).fetchone()[0] >= MAX_DEVICES:
         raise Refused(f"at most {MAX_DEVICES} devices: remove one first", 409)

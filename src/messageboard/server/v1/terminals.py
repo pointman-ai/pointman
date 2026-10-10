@@ -12,12 +12,13 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Request, Response
 
-from .. import audit, devices, node_binding, pairing, sessions, terminals
+from .. import audit, devices, node_binding, pairing, panes, sessions, terminals
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, person, workspace
 from .jobs import job_out
-from .models import (DeviceApproval, DeviceOut, JobOut, NewDevice, NewQuestion, NewTerminal, QuestionAnswer,
-                     QuestionMade, QuestionOption, QuestionOut, QuestionPatch, Signed, TerminalOut)
+from .panes import device_out as pane_device
+from .models import (DeviceApproval, DeviceOut, DeviceSettings, JobOut, NewDevice, NewQuestion, NewTerminal, PaneDevice,
+                     QuestionAnswer, QuestionMade, QuestionOption, QuestionOut, QuestionPatch, Signed, TerminalOut)
 
 router = APIRouter()
 
@@ -230,7 +231,7 @@ def open_terminal(body: NewTerminal, request: Request, w: Workspace = Depends(wo
 
 def device_out(d: dict, token_id: int | None) -> DeviceOut:
     return DeviceOut(id=encode("device", d["id"]), name=d["name"], key=d["public_key"], fingerprint=d["fingerprint"],
-                     created_at=iso(d["created_at"]), current=d["token_id"] == token_id)
+                     created_at=iso(d["created_at"]), current=d["token_id"] == token_id, shares=d["share_panes"])
 
 
 def a_device(c: sqlite3.Connection, p) -> None:
@@ -273,6 +274,21 @@ def remove_device(device: str, p=Depends(person), c: sqlite3.Connection = Depend
             raise not_found("device")
         audit.by(c, p, "device.removed", device, {"name": row["name"], "fingerprint": row["fingerprint"]})
     return Response(status_code=204)
+
+
+@router.put("/me/devices/{device}", response_model=PaneDevice, tags=["you"])
+def set_device(device: str, body: DeviceSettings, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+    """One of your devices' settings: `share_panes` (James, thread 7235). Each device keeps its own panes
+    unless you share them: on, it moves onto the layout your devices that share use (its own becomes it when
+    there's none yet); off, it gets a copy of that as its own. Its apps get `layout.updated`. Yours only;
+    audited."""
+    with core_db.transaction(c):
+        d, changed = panes.share(c, p.member_id, decode("device", device), body.share_panes)
+        if d is None:
+            raise not_found("device")
+        if changed:
+            audit.by(c, p, "device.share_panes", device, {"name": d["name"], "shares": d["share_panes"]})
+    return pane_device(d)
 
 
 @router.get("/node/devices", include_in_schema=False)

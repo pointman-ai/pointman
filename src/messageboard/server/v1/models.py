@@ -644,8 +644,8 @@ class EventOut(BaseModel):
                                   "changed or finished) | agent.updated (an agent's settings) | job.updated (a job "
                                   "for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or "
                                   "gone) | permission.updated (a permission card approved, added, failed or "
-                                  "declined) | layout.updated (yours: your panes' layout, saved from another device "
-                                  "or by an agent of yours) | config.updated (yours: your settings, changed on "
+                                  "declined) | layout.updated (this device's panes' layout, saved from another device "
+                                  "that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on "
                                   "another device, by the CLI or in app.toml) | themes.updated (yours: a theme of "
                                   "yours added, changed or deleted, on another device or in "
                                   "~/.config/pointman/themes/) | folder.updated (a spawn's folder "
@@ -674,7 +674,7 @@ class EventOut(BaseModel):
     folder: SpawnFolder | None = Field(None, description="folder.updated: the card as it is now (also in `post`)")
     counts: "EventCounts | None" = Field(None, description="thread.created, post.created, post.deleted, thread.read: "
                                                            "your badges after it, so the apps needn't ask")
-    layout: "LayoutOut | None" = Field(None, description="layout.updated (yours): your layout as it is now")
+    layout: "LayoutOut | None" = Field(None, description="layout.updated: this device's layout as it is now")
     config: "ConfigOut | None" = Field(None, description="config.updated (yours): your settings as they are now")
     themes: "ThemesVersion | None" = Field(None, description="themes.updated (yours): your themes' version now; "
                                                       "GET /v1/me/themes has them")
@@ -1542,12 +1542,29 @@ class LayoutIn(BaseModel):
                                             "(`pane`: how to open it, never its id). A pane's address is w1:t2:p3")
 
 
+class PaneDevice(BaseModel):
+    """One of a person's devices, as its panes go (James, thread 7235): its own layout, or the one it shares
+    with their other devices that share."""
+    id: str = Field(examples=["dev_3"])
+    name: str
+    shares: bool = Field(description="uses the layout shared by the person's devices that share; off by default")
+
+
+class DeviceSettings(BaseModel):
+    share_panes: bool = Field(description="on: this device moves onto the shared layout (its own becomes it when "
+                                          "there's none yet); off: it gets a copy of the shared one as its own")
+
+
 class LayoutOut(BaseModel):
-    """A person's layout in a workspace: the same on each of their devices (docs/dev/panes.md)."""
+    """A device's layout in a workspace: its own, or the one its person's devices that share use
+    (docs/dev/panes.md, thread 7235)."""
     version: int = Field(description="0: none saved yet")
     windows: list[dict] | None = None
     updated_at: str | None = None
     updated_by: str | None = Field(None, description="who saved it last (a handle: you, or an agent of yours)")
+    device: PaneDevice | None = Field(None, description="the device whose layout this is, the caller's; null for a "
+                                                        "token with no device (the CLI, a node), which reads the "
+                                                        "shared one")
 
 
 class ConfigOut(BaseModel):
@@ -1732,3 +1749,5 @@ class DeviceOut(BaseModel):
                                                                           "65 bytes")
     created_at: str
     current: bool = Field(False, description="registered by the app making this request")
+    shares: bool = Field(False, description="shares its panes with the person's other devices that share (PUT "
+                                            "/v1/me/devices/{id})")

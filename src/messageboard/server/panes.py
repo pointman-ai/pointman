@@ -5,8 +5,7 @@ natively: `blocks`, `board` or `page` (a terminal is a pane too, with terminals.
 person's app asks core for one (POST …/panes); core sends the machine's node `pane.open`, then relays
 `pane` and `pane_ctl` frames by id between that node and the person's apps, here in memory (the Relay),
 as it does a terminal's. Unlike a terminal's, a pane's frames aren't sealed: they're the person's own
-view of their extension's data, and every one of their apps shows the same pane (their layout is one
-for the Mac and the iPad).
+view of their extension's data, and every one of their apps shows the same pane.
 
 Core checks each frame's shape and size, keeps the last content of a `blocks` or `board` pane (its
 `set` with its patches applied) as the person's snapshot of what it shows, and closes a pane as it
@@ -23,6 +22,11 @@ A person's layout is theirs, in `layouts`, one per workspace: windows, each with
 of splits and panes (James, 5179 [5226]). A pane's address is `w1:t2:p3` (window 1, tab 2, pane 3 in
 reading order), as herdr names its panes. The layout has a version that guards against two devices
 saving over each other, and saving it is a `layout.updated` event for that person's apps only.
+
+Each device keeps its own layout (James, thread 7235): only the devices its person set to share use one
+layout between them (the row with no device), and none share until they say so. A token with no device
+(the CLI's, a node's) reads and saves the shared one. An app's device is the one its token registered
+(devices.py), and a `layout.updated` reaches only the apps whose device uses that layout.
 """
 
 from __future__ import annotations
@@ -892,25 +896,98 @@ def check_tree(root, count: list[int]) -> None:
     walk(root, 0)
 
 
-def layout(conn, member_id: int, workspace_id: int):
-    return conn.execute("SELECT * FROM layouts WHERE member_id = ? AND workspace_id = ?",
-                        (member_id, workspace_id)).fetchone()
+def device_of(conn, member_id: int, token_id: int | None) -> dict | None:
+    """The device a token is (the app that registered its key, devices.py), or None for a token with no
+    device: the CLI's, a node's."""
+    if token_id is None:
+        return None
+    row = conn.execute("""SELECT id, name, share_panes FROM devices WHERE member_id = ? AND token_id = ?
+                          ORDER BY id DESC LIMIT 1""", (member_id, token_id)).fetchone()
+    return dict(row) if row is not None else None
 
 
-def save_layout(conn, *, member_id: int, workspace_id: int, version: int, layout: dict, by: int) -> tuple[int, float]:
-    """The person's layout, if `version` is the one they read (0 for none yet): (the new version, when).
-    A `layout.updated` event goes to their apps (pg.SCHEMA's trigger)."""
+def own(device: dict | None) -> int:
+    """Which layout a device uses: its own (its id), or the shared one (0) when it shares or isn't a device."""
+    return device["id"] if device is not None and not device["share_panes"] else 0
+
+
+def layout_of(conn, member_id: int, workspace_id: int, device: dict | None = None, *, claim: bool = False):
+    """The layout this device uses in the workspace (the shared one for no device), or None.
+
+    The person's one layout from before panes went per device (`unclaimed`, pg.SCHEMA) is what each of
+    their devices without one of its own still shows. With `claim`, the device reading it is the first, so
+    it becomes that device's own (or, for a device that shares, the shared one it already is)."""
+    key = own(device)
+    rows = conn.execute("""SELECT * FROM layouts WHERE member_id = ? AND workspace_id = ?
+                           AND (COALESCE(device_id, 0) = ? OR (device_id IS NULL AND unclaimed))""",
+                        (member_id, workspace_id, key)).fetchall()
+    row = next((r for r in rows if (r["device_id"] or 0) == key), None)
+    before = next((r for r in rows if r["device_id"] is None and r["unclaimed"]), None)
+    if device is None or before is None or (row is not None and row is not before):
+        return row
+    if not claim:
+        return before
+    return conn.execute("""UPDATE layouts SET device_id = ?, unclaimed = false
+                           WHERE member_id = ? AND workspace_id = ? AND device_id IS NULL AND unclaimed
+                           RETURNING *""", (key or None, member_id, workspace_id)).fetchone() \
+        or layout_of(conn, member_id, workspace_id, device)
+
+
+def save_layout(conn, *, member_id: int, workspace_id: int, version: int, layout: dict, by: int,
+                device: dict | None = None) -> tuple[int, float]:
+    """The layout this device uses (the shared one for no device), if `version` is the one it read (0 for
+    none yet): (the new version, when). A `layout.updated` event goes to the apps that use it (pg.SCHEMA's
+    trigger, v1/events.py)."""
     check_layout(layout)
+    key = own(device)
+    if device is not None:
+        layout_of(conn, member_id, workspace_id, device, claim=True)     # the one from before, if it's the first
     t = db.now()
     with db.transaction(conn):
-        cur = conn.execute("SELECT version FROM layouts WHERE member_id = ? AND workspace_id = ? FOR UPDATE",
-                           (member_id, workspace_id)).fetchone()
+        cur = conn.execute("""SELECT version FROM layouts WHERE member_id = ? AND workspace_id = ?
+                              AND COALESCE(device_id, 0) = ? FOR UPDATE""", (member_id, workspace_id, key)).fetchone()
         if (cur["version"] if cur else 0) != version:
             raise Refused(409, "conflict", f"the layout is at version {cur['version'] if cur else 0} now: read it again")
         if cur is None:
-            conn.execute("""INSERT INTO layouts (member_id, workspace_id, version, layout, updated_at, updated_by)
-                            VALUES (?, ?, 1, ?, ?, ?)""", (member_id, workspace_id, compact(layout), t, by))
+            conn.execute("""INSERT INTO layouts (member_id, workspace_id, device_id, version, layout, updated_at, updated_by)
+                            VALUES (?, ?, ?, 1, ?, ?, ?)""", (member_id, workspace_id, key or None, compact(layout), t, by))
         else:
             conn.execute("""UPDATE layouts SET version = version + 1, layout = ?, updated_at = ?, updated_by = ?
-                            WHERE member_id = ? AND workspace_id = ?""", (compact(layout), t, by, member_id, workspace_id))
+                            WHERE member_id = ? AND workspace_id = ? AND COALESCE(device_id, 0) = ?""",
+                         (compact(layout), t, by, member_id, workspace_id, key))
     return version + 1, t
+
+
+def share(conn, member_id: int, device_id: int, on: bool) -> tuple[dict | None, bool]:
+    """One of this person's devices starts or stops sharing its panes (James, thread 7235), in each workspace.
+    Turned on, it moves onto the shared layout, or its own becomes that when there's none yet; turned off,
+    it gets a copy of the shared one as its own. Either way its apps get `layout.updated`, never at a version
+    below the one they had. (The device, or None when it isn't theirs; whether it changed.) In a transaction
+    (db.transaction)."""
+    d = conn.execute("SELECT id, name, share_panes FROM devices WHERE id = ? AND member_id = ? FOR UPDATE",
+                     (device_id, member_id)).fetchone()
+    if d is None or d["share_panes"] == on:
+        return (dict(d) if d is not None else None), False
+    spaces: dict[int, dict] = {}
+    for r in conn.execute("""SELECT * FROM layouts WHERE member_id = ? AND (device_id = ? OR device_id IS NULL)
+                             FOR UPDATE""", (member_id, device_id)):
+        spaces.setdefault(r["workspace_id"], {})["mine" if r["device_id"] else "shared"] = r
+    t = db.now()
+    for ws, found in spaces.items():
+        mine, shared = found.get("mine"), found.get("shared")
+        if mine is not None and (not on or shared is not None):
+            conn.execute("DELETE FROM layouts WHERE member_id = ? AND workspace_id = ? AND device_id = ?",
+                         (member_id, ws, device_id))
+        if on and shared is None:
+            conn.execute("""UPDATE layouts SET device_id = NULL, unclaimed = false
+                            WHERE member_id = ? AND workspace_id = ? AND device_id = ?""", (member_id, ws, device_id))
+        elif on:
+            conn.execute("""UPDATE layouts SET version = GREATEST(version, ?), unclaimed = false
+                            WHERE member_id = ? AND workspace_id = ? AND device_id IS NULL""",
+                         (mine["version"] + 1 if mine is not None else 0, member_id, ws))
+        elif shared is not None:
+            conn.execute("""INSERT INTO layouts (member_id, workspace_id, device_id, version, layout, updated_at,
+                                                 updated_by) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                         (member_id, ws, device_id, shared["version"], shared["layout"], t, shared["updated_by"]))
+    return dict(conn.execute(f"UPDATE devices SET share_panes = {'true' if on else 'false'} WHERE id = ? "
+                             "RETURNING id, name, share_panes", (device_id,)).fetchone()), True

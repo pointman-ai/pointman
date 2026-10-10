@@ -1,5 +1,5 @@
 """Panes and layouts on /v1 (panes.py, docs/dev/panes.md; MB-339): a person opens an extension's pane,
-which a node fills, and keeps one layout per workspace across their devices. A pane's frames go on the
+which a node fills, and keeps a layout per workspace on each device (or one shared by the devices that share). A pane's frames go on the
 stream (stream.py), never here. Agents drive a person's panes through their own tools (MB-344)."""
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from .. import pane_agents, panes
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, person, workspace
-from .models import LayoutIn, LayoutOut, NewPane, PaneOut, PaneSnapshot
+from .models import LayoutIn, LayoutOut, NewPane, PaneDevice, PaneOut, PaneSnapshot
 
 router = APIRouter()
 
@@ -118,31 +118,41 @@ async def close_pane(pane: str, request: Request, w: Workspace = Depends(workspa
     return Response(status_code=204)
 
 
-def layout_out(c: sqlite3.Connection, row) -> LayoutOut:
+def device_out(d: dict | None) -> PaneDevice | None:
+    return PaneDevice(id=encode("device", d["id"]), name=d["name"], shares=d["share_panes"]) if d else None
+
+
+def layout_out(c: sqlite3.Connection, row, device: dict | None = None) -> LayoutOut:
     if row is None:
-        return LayoutOut(version=0)
+        return LayoutOut(version=0, device=device_out(device))
     by = c.execute("SELECT handle FROM members WHERE id = ?", (row["updated_by"],)).fetchone() if row["updated_by"] else None
     return LayoutOut(version=row["version"], windows=(core_db.loads(row["layout"], None) or {}).get("windows"),
-                     updated_at=iso(row["updated_at"]), updated_by=by["handle"] if by else None)
+                     updated_at=iso(row["updated_at"]), updated_by=by["handle"] if by else None,
+                     device=device_out(device))
 
 
 @router.get("/workspaces/{ws}/layout", response_model=LayoutOut, tags=["panes"])
 def get_layout(w: Workspace = Depends(workspace), p=Depends(person), c: sqlite3.Connection = Depends(conn)):
-    """Your layout in this workspace: which panes, where. The same on each of your devices."""
-    return layout_out(c, panes.layout(c, p.member_id, w.id))
+    """This device's layout in this workspace: which panes, where. Its own, unless it shares (PUT
+    /v1/me/devices/{id}); a token with no device reads the shared one."""
+    d = panes.device_of(c, p.member_id, p.token_id)
+    return layout_out(c, panes.layout_of(c, p.member_id, w.id, d, claim=True), d)
 
 
 @router.put("/workspaces/{ws}/layout", response_model=LayoutOut, tags=["panes"])
 def put_layout(body: LayoutIn, w: Workspace = Depends(workspace), p=Depends(person),
                c: sqlite3.Connection = Depends(conn)):
-    """Save your layout, with the version you read (0 for none): 409 with the newer one when another of
-    your devices (or an agent of yours) saved since. Your other apps get `layout.updated`."""
+    """Save this device's layout, with the version you read (0 for none): 409 with the newer one when
+    another device sharing it (or an agent of yours) saved since. The other apps that use it get
+    `layout.updated`."""
+    d = panes.device_of(c, p.member_id, p.token_id)
     try:
         version, at = panes.save_layout(c, member_id=p.member_id, workspace_id=w.id, version=body.version,
-                                        layout={"windows": body.windows}, by=p.member_id)
+                                        layout={"windows": body.windows}, by=p.member_id, device=d)
     except panes.Refused as e:
         if e.status == 409:
-            current = layout_out(c, panes.layout(c, p.member_id, w.id)).model_dump()
+            current = layout_out(c, panes.layout_of(c, p.member_id, w.id, d), d).model_dump()
             raise ApiError(409, "conflict", e.message, more={"current": current}) from None
         raise refused(e) from None
-    return LayoutOut(version=version, windows=body.windows, updated_at=iso(at), updated_by=p.handle)
+    return LayoutOut(version=version, windows=body.windows, updated_at=iso(at), updated_by=p.handle,
+                     device=device_out(d))

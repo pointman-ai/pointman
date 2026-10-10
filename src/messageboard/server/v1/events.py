@@ -45,8 +45,10 @@ def newest(c: sqlite3.Connection) -> int:
 
 
 def read(c: sqlite3.Connection, ctx, member_id: int, workspace_ids: list[int], after: int | None,
-         limit: int = 100) -> tuple[list[EventOut], int, bool]:
-    """(events, next cursor, gap) after `after`, as `member_id` may see them, in one snapshot."""
+         limit: int = 100, token_id: int | None = None) -> tuple[list[EventOut], int, bool]:
+    """(events, next cursor, gap) after `after`, as `member_id` may see them through `token_id`, in one
+    snapshot. A layout.updated is only for the apps whose device uses that layout (its subject: the device's
+    id, or 0 for the shared one, which a token with no device reads)."""
     with core_db.snapshot(c):
         last = newest(c)
         if after is None:
@@ -64,13 +66,17 @@ def read(c: sqlite3.Connection, ctx, member_id: int, workspace_ids: list[int], a
                                AND (e.member_id IS NULL OR e.member_id = ?)
                                AND (e.channel_id IS NULL OR ch.kind = 'channel'
                                     OR ch.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))
+                               AND (e.kind <> 'layout.updated' OR e.subject = COALESCE(
+                                    (SELECT CASE WHEN d.share_panes THEN 0 ELSE d.id END FROM devices d
+                                     WHERE d.member_id = ? AND d.token_id = ? ORDER BY d.id DESC LIMIT 1), 0))
                              ORDER BY e.id LIMIT ?""",
-                         (after, *workspace_ids, member_id, member_id, limit)).fetchall()
-        events = render(c, ctx, member_id, rows)
+                         (after, *workspace_ids, member_id, member_id, member_id, token_id, limit)).fetchall()
+        events = render(c, ctx, member_id, rows, token_id)
         return events, rows[-1]["id"] if len(rows) == limit else last, False
 
 
-def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) -> list[EventOut]:
+def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
+           token_id: int | None = None) -> list[EventOut]:
     """In one query each for the posts and the read marks, however many events."""
     ids = list({r["subject"] for r in rows if r["kind"] in POSTS})
     posts = {}
@@ -115,14 +121,14 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) 
     counted = {r["id"]: r["channel_id"] or channel_of(c, r["subject"]) for r in rows if r["kind"] in COUNTED}
     badges = board.channel_counts(c, member_id, [ch for ch in set(counted.values()) if ch])
     inbox = board.inbox_count(c, member_id) if counted else 0
-    layouts = {}        # the reader's own layout in each workspace a layout.updated is for (only theirs reach them)
+    layouts = {}        # the reader's device's layout in each workspace a layout.updated is for (only its own reach it)
     spaces = list({r["workspace_id"] for r in rows if r["kind"] == "layout.updated"})
     if spaces:
+        from .. import panes
         from .panes import layout_out
 
-        layouts = {r["workspace_id"]: layout_out(c, r) for r in c.execute(
-            f"SELECT * FROM layouts WHERE member_id = ? AND workspace_id IN ({','.join('?' * len(spaces))})",
-            (member_id, *spaces))}
+        device = panes.device_of(c, member_id, token_id)
+        layouts = {ws: layout_out(c, panes.layout_of(c, member_id, ws, device), device) for ws in spaces}
     config = None       # the reader's own settings, for a config.updated (only theirs reach them)
     if any(r["kind"] == "config.updated" for r in rows):
         from .. import person_config
@@ -201,7 +207,8 @@ async def list_events(request: Request, after: str | None = None,
     deadline = asyncio.get_running_loop().time() + wait
     while True:
         seen = changes.version
-        events, last, gap = await asyncio.to_thread(read, c, request.app.state.ctx, p.member_id, [w.id], start, limit)
+        events, last, gap = await asyncio.to_thread(read, c, request.app.state.ctx, p.member_id, [w.id], start, limit,
+                                                     p.token_id)
         left = deadline - asyncio.get_running_loop().time()
         if events or gap or start is None or left <= 0 or changes.closing:
             return EventPage(items=events, next=encode("event", last), gap=gap)

@@ -330,7 +330,8 @@ def test_a_layout_is_one_per_person_with_a_version_and_an_event_for_their_apps(c
                                     {"pane": {"kind": "terminal", "terminal": {"kind": "session", "handle": "scene"}}}]}]}
     layout = windows(root, {"pane": {"kind": "project", "project": "MB"}}, front=1)
     assert c.get("/v1/workspaces/ws_1/layout", headers=james).json() == {"version": 0, "windows": None,
-                                                                          "updated_at": None, "updated_by": None}
+                                                                          "updated_at": None, "updated_by": None,
+                                                                          "device": None}       # no device: shared
     with stream(c, james, APP) as app, stream(c, core["editor"], APP) as stranger:
         saved = c.put("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout})
         assert saved.status_code == 200, saved.text
