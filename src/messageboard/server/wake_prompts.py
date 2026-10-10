@@ -73,6 +73,9 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "- Only thanks or an acknowledgement: don't reply. At most react(<id>, \"✅\").",
         "",
         "Nobody is watching this session and nobody can answer permission prompts: keep to safe, reversible actions.",
+        "Stopped at a permission check? Ask for the exact rule with request_permission(rule, reason, thread_id) "
+        "(an MCP server: request_access); the owners decide in the thread. Never ask anyone to edit your settings "
+        "or run the command for you.",
     ]
     return "\n".join(lines)
 
