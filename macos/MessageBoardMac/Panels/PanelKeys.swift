@@ -1,4 +1,5 @@
 import AppKit
+import WebKit
 import SwiftTerm
 import SwiftUI
 
@@ -59,6 +60,16 @@ enum PanelKeys {
             if let under { panels.focus(under) }
             return event
         }
+        // where the button comes up, and who has the keys then (1018 [6939]: a press on a page's Safari button
+        // that SwiftUI showed under the pointer never ran it)
+        NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp]) { event in
+            guard let panels = nav()?.panels, !panels.isSingle, isMain(event.window),
+                  let frame = event.window?.contentView?.superview else { return event }
+            let hit = frame.hitTest(frame.convert(event.locationInWindow, from: nil))
+            let at = frame.convert(event.locationInWindow, from: nil)
+            Perf.mark("CLICK up \(Int(at.x)),\(Int(frame.bounds.height - at.y)) → \(hit.map { String(describing: type(of: $0)).prefix(40).description } ?? "nil") · keys: \(event.window?.firstResponder.map { String(describing: type(of: $0)).prefix(40).description } ?? "nil")")
+            return event
+        }
     }
 
     /// Which view a click with several panels lands on, in the log ("MARK CLICK"): James clicked a panel's
@@ -93,6 +104,14 @@ enum PanelKeys {
                 frames[leaf.id].map { "\(leaf.content.map { "\($0.kind)" } ?? "empty") \(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" }
             }
             Perf.mark("CLICK panels: \(rooms.joined(separator: " | "))")
+            // each page's web host as AppKit has it, and its address
+            func hosts(_ v: NSView) -> [NSView] { (v is PageHost ? [v] : []) + v.subviews.flatMap(hosts) }
+            let pages = hosts(frame).map { h -> String in
+                let r = h.convert(h.bounds, to: nil)
+                let url = (h.subviews.first as? WKWebView)?.url.map { "\($0.host() ?? "")\($0.path().prefix(40))" } ?? "-"
+                return "\(Int(r.minX)),\(Int(frame.bounds.height - r.maxY)) \(Int(r.width))x\(Int(r.height))\(h.isHidden ? " hidden" : "") \(url)"
+            }
+            Perf.mark("CLICK pages: \(pages.joined(separator: " | "))")
         }
     }
 
