@@ -398,6 +398,8 @@ mod tests {
     const READERS: &[(&str, &str, What, &str)] = &[
         ("agent-toml", "node/src/config.rs", What::Struct("File"), ""),
         ("agent-toml", "node/src/config.rs", What::Struct("Dir"), ""),
+        ("agent-toml", "node/src/config.rs", What::Struct("Top"), ""),
+        ("agent-toml", "node/src/config.rs", What::Struct("Terminals"), "terminals."),
         ("agent-toml", "node/src/cli/mod.rs", What::Struct("File"), ""),
         ("agent-toml", "node/src/cli/board.rs", What::Struct("AgentToml"), ""),
         ("agent-toml", "node/src/cli/board.rs", What::Struct("RuleToml"), "rules[]."),

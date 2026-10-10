@@ -1,0 +1,378 @@
+//! Direct paths for terminals (docs/dev/terminals.md, "Direct paths"; James, thread 6216 [6650]): a
+//! terminal's frames skip core when the app can reach the node itself. Core still opens and closes every
+//! terminal; only the frames move. This is the listener and the attach; what flows once a path is attached,
+//! and how the node moves between paths, is terminals.rs's.
+//!
+//! - **The listener:** a WebSocket at `/term` on every interface (IPv4 and IPv6), on agent.toml's
+//!   `[terminals] direct_port` (7744; 0 switches it off). It's up only while a terminal is open here. No
+//!   TLS: the frames are sealed already, and the attach proves both ends hold the terminal's key.
+//! - **Attaching:** the node says `hello` with a 16-byte challenge; the app answers `term_attach` with its
+//!   own challenge and its proof, HMAC-SHA256 under the attach key of `"app" ‖ node's challenge ‖ id`; the
+//!   node answers `term_attached` with `"node" ‖ app's challenge ‖ id`. The attach key is HKDF-SHA256 of
+//!   the terminal's key (no salt, info `pointman-term-attach-v1`), never the key frames are sealed with.
+//! - **Closed without a word:** a wrong proof, a terminal that isn't open here, anything that isn't the
+//!   attach, or no attach within 5 s. At most 8 connections a terminal and 64 in all.
+//! - **Where it can be reached:** up to 8 of the machine's own addresses (private IPv4, then IPv6
+//!   unique-local, then global), with the port, in the terminal's `opened`. Never loopback: the app tries
+//!   127.0.0.1 first anyway.
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::os::fd::AsRawFd;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
+use futures_util::{SinkExt, StreamExt};
+use hkdf::Hkdf;
+use hmac::{Hmac, Mac};
+use rand_core::{OsRng, RngCore};
+use serde_json::{json, Value};
+use sha2::Sha256;
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
+use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+use tokio_tungstenite::tungstenite::http::StatusCode;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::WebSocketStream;
+use tracing::{debug, warn};
+
+/// agent.toml's `[terminals] direct_port` when it doesn't say.
+pub const DEFAULT_PORT: u16 = 7744;
+/// A connection that hasn't attached by then is closed.
+pub const ATTACH_WITHIN: Duration = Duration::from_secs(5);
+/// Connections attached to one terminal at once.
+pub const PER_TERMINAL: usize = 8;
+/// Connections to the listener at once, attached or not.
+pub const IN_ALL: usize = 64;
+/// Addresses listed in `opened`.
+pub const MAX_ADDRS: usize = 8;
+/// The most one message on a path may be: an app's largest frame sealed, in base64 and JSON, with room.
+pub const MAX_MESSAGE: usize = 128 * 1024;
+const ATTACH_INFO: &[u8] = b"pointman-term-attach-v1";
+
+pub type Ws = WebSocketStream<TcpStream>;
+
+// ------------------------------------------------------------------------------- the attach's proofs
+
+/// A terminal's attach key: HKDF-SHA256 of its key, no salt, info `pointman-term-attach-v1`.
+pub fn attach_key(key: &[u8; 32]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    Hkdf::<Sha256>::new(None, key).expand(ATTACH_INFO, &mut out).expect("32 bytes is HKDF-SHA256's to give");
+    out
+}
+
+fn mac(attach: &[u8; 32], side: &str, challenge: &[u8], id: &str) -> Hmac<Sha256> {
+    let mut m = <Hmac<Sha256> as Mac>::new_from_slice(attach).expect("HMAC takes any key");
+    m.update(side.as_bytes());
+    m.update(challenge);
+    m.update(id.as_bytes());
+    m
+}
+
+/// HMAC-SHA256 under the attach key of `side ‖ challenge ‖ id` (`side` is `app` or `node`).
+pub fn proof(attach: &[u8; 32], side: &str, challenge: &[u8], id: &str) -> [u8; 32] {
+    mac(attach, side, challenge, id).finalize().into_bytes().into()
+}
+
+/// Whether `given` is that proof (compared in constant time).
+pub fn proof_checks(attach: &[u8; 32], side: &str, challenge: &[u8], id: &str, given: &[u8]) -> bool {
+    mac(attach, side, challenge, id).verify_slice(given).is_ok()
+}
+
+/// 16 fresh random bytes.
+pub fn challenge() -> [u8; 16] {
+    let mut c = [0u8; 16];
+    OsRng.fill_bytes(&mut c);
+    c
+}
+
+// ------------------------------------------------------------------------------- where it's reached
+
+/// Whether an app on the same network could reach this machine at `ip`, and where it's listed: private
+/// IPv4 first, then IPv6 unique-local (fc00::/7), then global (2000::/3). None for loopback, link-local
+/// and the rest.
+pub fn rank(ip: &IpAddr) -> Option<u8> {
+    match ip {
+        IpAddr::V4(v4) if v4.is_private() => Some(0),
+        IpAddr::V6(v6) if v6.segments()[0] & 0xfe00 == 0xfc00 => Some(1),
+        IpAddr::V6(v6) if v6.segments()[0] & 0xe000 == 0x2000 => Some(2),
+        _ => None,
+    }
+}
+
+/// Up to [`MAX_ADDRS`] of `ips` an app could reach, in [`rank`]'s order, each once.
+pub fn listed(ips: impl IntoIterator<Item = IpAddr>) -> Vec<String> {
+    let mut found: Vec<(u8, IpAddr)> = Vec::new();
+    for ip in ips {
+        if let Some(r) = rank(&ip) {
+            if !found.iter().any(|(_, a)| *a == ip) {
+                found.push((r, ip));
+            }
+        }
+    }
+    found.sort_by_key(|(r, _)| *r);
+    found.into_iter().take(MAX_ADDRS).map(|(_, ip)| ip.to_string()).collect()
+}
+
+/// This machine's own addresses on interfaces that are up, as [`listed`] gives them.
+pub fn addresses() -> Vec<String> {
+    let mut ips = Vec::new();
+    let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
+    // SAFETY: getifaddrs makes a list, freed below once read
+    if unsafe { libc::getifaddrs(&mut list) } != 0 {
+        warn!("direct paths: the machine's addresses: {}", std::io::Error::last_os_error());
+        return Vec::new();
+    }
+    let mut at = list;
+    while !at.is_null() {
+        // SAFETY: a node of getifaddrs's list, not freed yet
+        let ifa = unsafe { &*at };
+        at = ifa.ifa_next;
+        let flags = ifa.ifa_flags as libc::c_int;
+        if flags & libc::IFF_UP == 0 || flags & libc::IFF_LOOPBACK != 0 || ifa.ifa_addr.is_null() {
+            continue;
+        }
+        // SAFETY: ifa_addr is a sockaddr of the family it says
+        let ip = unsafe {
+            match i32::from((*ifa.ifa_addr).sa_family) {
+                libc::AF_INET => {
+                    let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
+                    IpAddr::V4(Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr)))
+                }
+                libc::AF_INET6 => {
+                    let sin6 = &*(ifa.ifa_addr as *const libc::sockaddr_in6);
+                    IpAddr::V6(Ipv6Addr::from(sin6.sin6_addr.s6_addr))
+                }
+                _ => continue,
+            }
+        };
+        ips.push(ip);
+    }
+    // SAFETY: the list getifaddrs made, freed once
+    unsafe { libc::freeifaddrs(list) };
+    listed(ips)
+}
+
+// ------------------------------------------------------------------------------- the listener
+
+/// The listener's sockets and the port they're on: every interface at `port`, IPv4 and IPv6 (each its own
+/// socket, so neither takes the other's), or only `only` (tests: `pointman run --direct-listen`). An IPv6
+/// socket that can't be had (a machine without IPv6) is left out.
+pub fn bind(port: u16, only: Option<SocketAddr>) -> std::io::Result<(Vec<TcpListener>, u16)> {
+    let listen = |addr: SocketAddr, v6_only: bool| -> std::io::Result<TcpListener> {
+        let s = if addr.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
+        s.set_reuseaddr(true)?;
+        if v6_only {
+            let on: libc::c_int = 1;
+            // SAFETY: IPV6_V6ONLY takes an int, on the socket just made
+            let r = unsafe {
+                libc::setsockopt(
+                    s.as_raw_fd(),
+                    libc::IPPROTO_IPV6,
+                    libc::IPV6_V6ONLY,
+                    (&on as *const libc::c_int).cast(),
+                    std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+                )
+            };
+            if r != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        s.bind(addr)?;
+        s.listen(128)
+    };
+    if let Some(addr) = only {
+        let l = listen(addr, false)?;
+        let port = l.local_addr()?.port();
+        return Ok((vec![l], port));
+    }
+    let v4 = listen(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)), false)?;
+    let port = v4.local_addr()?.port();
+    let mut out = vec![v4];
+    match listen(SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)), true) {
+        Ok(v6) => out.push(v6),
+        Err(e) => warn!("direct paths: no IPv6 listener on port {port}: {e}"),
+    }
+    Ok((out, port))
+}
+
+/// One connection to the listener, counted while it lasts.
+pub struct Conn(Arc<AtomicUsize>);
+
+impl Conn {
+    /// One more, unless [`IN_ALL`] are open.
+    pub fn take(live: &Arc<AtomicUsize>) -> Option<Conn> {
+        live.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < IN_ALL).then_some(n + 1))
+            .ok()
+            .map(|_| Conn(live.clone()))
+    }
+}
+
+impl Drop for Conn {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The listener while it's up: each connection goes to `on`, past [`IN_ALL`] none does. Stops when dropped
+/// (connections already made carry on).
+pub struct Listener {
+    pub port: u16,
+    accepting: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl Listener {
+    pub fn start(
+        sockets: Vec<TcpListener>,
+        port: u16,
+        live: Arc<AtomicUsize>,
+        on: Arc<dyn Fn(TcpStream, Conn) + Send + Sync>,
+    ) -> Listener {
+        let accepting = sockets
+            .into_iter()
+            .map(|l| {
+                let (live, on) = (live.clone(), on.clone());
+                tokio::spawn(async move {
+                    loop {
+                        match l.accept().await {
+                            Ok((tcp, peer)) => match Conn::take(&live) {
+                                Some(c) => on(tcp, c),
+                                None => debug!("direct paths: {peer} turned away, {IN_ALL} connections open"),
+                            },
+                            Err(e) => {
+                                // out of descriptors, say: a moment, then on
+                                warn!("direct paths: accepting: {e}");
+                                tokio::time::sleep(Duration::from_millis(200)).await;
+                            }
+                        }
+                    }
+                })
+            })
+            .collect();
+        Listener { port, accepting }
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        for t in &self.accepting {
+            t.abort();
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------- one attach
+
+fn ws_config() -> WebSocketConfig {
+    WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE))
+}
+
+/// The attach on a new connection, as the doc says: the WebSocket at `/term`, `hello`, the app's
+/// `term_attach`, its proof checked under the key `find` gives for its terminal (None: not open here).
+/// Gives the WebSocket, what `find` found and the `term_attached` to send; None for anything else, and
+/// the connection is closed without a word when it's dropped. The caller limits it to
+/// [`ATTACH_WITHIN`].
+pub async fn attach<T>(tcp: TcpStream, find: impl FnOnce(&str) -> Option<(T, [u8; 32])>) -> Option<(Ws, T, String)> {
+    let _ = tcp.set_nodelay(true);
+    let only_term = |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
+        if req.uri().path() == "/term" {
+            Ok(resp)
+        } else {
+            let mut no = ErrorResponse::new(None);
+            *no.status_mut() = StatusCode::NOT_FOUND;
+            Err(no)
+        }
+    };
+    let mut ws = tokio_tungstenite::accept_hdr_async_with_config(tcp, only_term, Some(ws_config())).await.ok()?;
+    let ours = challenge();
+    let hello = json!({"t": "hello", "v": 1, "challenge": B64.encode(ours)}).to_string();
+    ws.send(Message::text(hello)).await.ok()?;
+    let text = loop {
+        match ws.next().await?.ok()? {
+            Message::Text(t) => break t,
+            Message::Ping(_) | Message::Pong(_) => continue,
+            _ => return None,
+        }
+    };
+    let v: Value = serde_json::from_str(text.as_str()).ok()?;
+    if v["t"] != "term_attach" {
+        return None;
+    }
+    let id = v["id"].as_str().filter(|i| crate::terminals::valid_terminal_id(i))?;
+    let bytes = |k: &str, n: usize| v[k].as_str().and_then(|s| B64.decode(s).ok()).filter(|b| b.len() == n);
+    let (theirs, given) = (bytes("challenge", 16)?, bytes("proof", 32)?);
+    let (found, attach) = find(id)?;
+    if !proof_checks(&attach, "app", &ours, id, &given) {
+        return None;
+    }
+    let reply = json!({"t": "term_attached", "id": id, "proof": B64.encode(proof(&attach, "node", &theirs, id))});
+    Some((ws, found, reply.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hex(b: &[u8]) -> String {
+        b.iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    #[test]
+    fn attach_keys_and_proofs() {
+        // known answers (from Python's hmac, HKDF written out over it), for the apps to check theirs against
+        let a = attach_key(&[9; 32]);
+        assert_eq!(hex(&a), "25aa4647cc41689ab2b7d011c642817fbe3ef2df6bde054ed51089c4e1cbabae");
+        let p = proof(&a, "app", &[1; 16], "term_7");
+        assert_eq!(hex(&p), "06f01e18d029e6fd15d4ae39631ce901c00f2b3693161a13beef71d35db84c2f");
+        assert!(proof_checks(&a, "app", &[1; 16], "term_7", &p));
+        assert!(!proof_checks(&a, "node", &[1; 16], "term_7", &p), "the other side's");
+        assert!(!proof_checks(&a, "app", &[2; 16], "term_7", &p), "another challenge");
+        assert!(!proof_checks(&a, "app", &[1; 16], "term_8", &p), "another terminal");
+        assert!(!proof_checks(&attach_key(&[8; 32]), "app", &[1; 16], "term_7", &p), "another key");
+        assert!(!proof_checks(&a, "app", &[1; 16], "term_7", &p[..31]), "cut short");
+        assert_ne!(a, [9; 32], "never the frames' key");
+        assert_ne!(challenge(), challenge());
+    }
+
+    #[test]
+    fn addresses_an_app_could_reach() {
+        let ips: Vec<IpAddr> = [
+            "127.0.0.1",
+            "2001:db8::5",
+            "169.254.3.4",
+            "192.168.1.20",
+            "fe80::1",
+            "::1",
+            "fd7a:115c::1",
+            "8.8.8.8",
+            "10.0.0.2",
+            "172.16.5.5",
+            "172.32.0.1",
+            "192.168.1.20",
+            "100.64.0.1",
+        ]
+        .iter()
+        .map(|s| s.parse().unwrap())
+        .collect();
+        assert_eq!(listed(ips), ["192.168.1.20", "10.0.0.2", "172.16.5.5", "fd7a:115c::1", "2001:db8::5"]);
+        let many = (1..=20u8).map(|n| IpAddr::V4(Ipv4Addr::new(10, 0, 0, n)));
+        assert_eq!(listed(many).len(), MAX_ADDRS);
+        // this machine's: none loopback, none link-local
+        for a in addresses() {
+            let ip: IpAddr = a.parse().unwrap();
+            assert!(rank(&ip).is_some() && !ip.is_loopback(), "{a}");
+        }
+    }
+
+    #[test]
+    fn connections_are_counted_to_a_limit() {
+        let live = Arc::new(AtomicUsize::new(0));
+        let held: Vec<Conn> = (0..IN_ALL).map(|_| Conn::take(&live).unwrap()).collect();
+        assert!(Conn::take(&live).is_none());
+        drop(held);
+        assert_eq!(live.load(Ordering::SeqCst), 0);
+        assert!(Conn::take(&live).is_some());
+    }
+}

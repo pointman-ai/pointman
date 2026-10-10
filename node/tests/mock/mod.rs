@@ -784,6 +784,8 @@ impl Node {
             } else {
                 &["--herdr-session", "pointman-node-test-off"][..]
             })
+            // terminals' direct listener on loopback, on a port of its own: never 7744 on every interface
+            .args(if extra.contains(&"--direct-listen") { &[][..] } else { &["--direct-listen", "127.0.0.1:0"][..] })
             .arg("--token-file")
             .arg(&token_file)
             .args(extra)

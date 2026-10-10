@@ -18,9 +18,13 @@ chacha20poly1305 = "0.10"
 clap = { version = "4", features = ["derive"] }
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+# direct.rs: a terminal's attach key (HKDF) and the proofs both ways (HMAC), with fresh challenges
+hkdf = "0.12"
+hmac = "0.12"
 libc = "0.2"
 pointman-herdr = { path = "../crates/pointman-herdr" }
 pointman-vault = { path = "../crates/pointman-vault" }
+rand_core = { version = "0.6", features = ["getrandom"] }
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"

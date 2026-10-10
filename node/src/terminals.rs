@@ -10,9 +10,18 @@
 //!   into a new shell.
 //! - **Frames:** `{"t": "term", "id", "seq", "data"}`, `data` base64 of ChaCha20-Poly1305 under the
 //!   key, no associated data. The nonce is a big-endian u32 direction (0 app → node, 1 node → app)
-//!   and the big-endian u64 seq. Each side counts from 0, one by one: an app's frame with any other
-//!   seq, or one that doesn't open, closes the terminal. An empty one is the app saying it's still
-//!   there.
+//!   and the big-endian u64 seq. Each side counts from 0, one by one, whichever path a frame takes. The
+//!   app's are taken in order: the one due at once, a later one held until the gap fills (for [`HOLD`] at
+//!   most, then the node carries on past it), one at or below the last dropped. One that doesn't open
+//!   closes the terminal. An empty one is the app saying it's still there.
+//! - **Direct paths** (docs/dev/terminals.md; direct.rs has the listener and the attach): the node sends
+//!   on the path the app attached last, else through core, and takes the app's frames from any path and
+//!   from core. It acks the app's frames on its paths (`term_ack`, the last seq taken in order, every
+//!   [`ACK_EVERY`] while they come) and keeps its own sent direct until the app acks them: when that path
+//!   drops, or another attaches, they go again on the next one (core or the new path) before anything
+//!   new. Output waits while half of that is unacked; a path whose oldest unacked frame is [`STALL`] old,
+//!   or that has more than 1,024 frames or 1 MiB unacked, counts as dead and is dropped. Core hears `term_ctl direct {on}` when the first path
+//!   attaches and when the last one goes, and `closed` carries the bytes that went direct.
 //! - **Control:** `term_ctl` ops `resize {cols, rows}`, `keys {on}` and `close {reason}` come in;
 //!   `opened {cols, rows}` and `closed {reason}` go out.
 //! - **A session** opens read-only: the node sends the pane's screen (herdr has no raw output, so
@@ -26,10 +35,11 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Write as _;
+use std::net::SocketAddr;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -37,14 +47,18 @@ use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use tokio::io::unix::AsyncFd;
-use tokio::sync::mpsc;
+use tokio::net::TcpStream;
+use tokio::sync::{mpsc, Notify};
 use tokio::time::Instant;
+use tokio_tungstenite::tungstenite::Message;
 use tracing::{debug, info, warn};
 
 use crate::config;
+use crate::direct;
 use crate::jobs::Outcome;
 use crate::proto::Command;
 use crate::secrets::Vault;
@@ -79,6 +93,18 @@ pub const BACKLOG: usize = 4 << 20;
 pub const SESSION_POLL: Duration = Duration::from_millis(120);
 /// Keys used before, kept so none opens a terminal twice.
 const KEPT_KEYS: usize = 10_000;
+/// How long an app's frame above the one due waits for the gap to fill before the node carries on past it.
+pub const HOLD: Duration = Duration::from_secs(2);
+/// App's frames held at most; past that the node carries on past the gap at once.
+const MAX_HELD: usize = 1024;
+/// How often the node acks the app's frames on a direct path while they come.
+pub const ACK_EVERY: Duration = Duration::from_millis(200);
+/// A direct path whose oldest frame from the node has waited this long for the app's ack counts as dead
+/// (the app acks every 200 ms): Wi-Fi stalls without a word.
+pub const STALL: Duration = Duration::from_secs(5);
+/// The node's frames sent direct and not yet acked, at most; past either, the path counts as dead.
+const MAX_UNACKED_FRAMES: usize = 1024;
+const MAX_UNACKED_BYTES: usize = 1 << 20;
 
 // ------------------------------------------------------------------------------- frames' sealing
 
@@ -507,24 +533,72 @@ enum Input {
     Resize(u16, u16),
 }
 
+/// The app's frames, put in order whichever path they come by: the seq due next, and the ones above it
+/// that came first (when, and what they held), until the gap fills or [`HOLD`] passes.
+#[derive(Default)]
+struct Inbox {
+    next: u64,
+    held: BTreeMap<u64, (Instant, Vec<u8>)>,
+    /// A look at the gap is due.
+    sweep: bool,
+}
+
+/// A direct path the app attached: what goes to its connection.
+struct DirectPath {
+    n: u64,
+    tx: mpsc::UnboundedSender<Arc<str>>,
+    /// Told when the node drops it.
+    kill: Arc<Notify>,
+}
+
+impl DirectPath {
+    fn send(&self, text: &Arc<str>) -> bool {
+        self.tx.send(text.clone()).is_ok()
+    }
+}
+
+/// A frame of the node's sent direct, kept until the app acks it.
+struct Sent {
+    seq: u64,
+    frame: Arc<str>,
+    at: Instant,
+}
+
+/// Where the node's frames go: the next seq, the paths attached (the one attached last is `current`; none,
+/// and they go through core), and what went on the current one without the app's ack.
+#[derive(Default)]
+struct Outbox {
+    next: u64,
+    paths: Vec<DirectPath>,
+    current: Option<u64>,
+    /// The last path's number.
+    count: u64,
+    unacked: VecDeque<Sent>,
+    unacked_bytes: usize,
+}
+
 struct Term {
     id: String,
     kind: Kind,
     /// What it's open on: `@handle` or the folder (for logs and the job's message).
     target: String,
     sealer: Sealer,
+    /// What an app proves it holds to attach a direct path.
+    attach: [u8; 32],
     keys: AtomicBool,
     /// The device that signed its open: its frames then start with a tag (0x00 keys, 0x01 a control).
     signer: Option<String>,
     /// Whether core's plaintext `keys` counts.
     plain_keys: bool,
-    /// The seq the app's next frame must have.
-    next_in: Mutex<u64>,
-    next_out: AtomicU64,
+    inbox: Mutex<Inbox>,
+    outbox: Mutex<Outbox>,
     activity: Mutex<Instant>,
     opened: Instant,
     bytes_in: AtomicU64,
     bytes_out: AtomicU64,
+    /// Sealed bytes that went on direct paths, app → node and node → app: core didn't see them.
+    direct_up: AtomicU64,
+    direct_down: AtomicU64,
     input: mpsc::UnboundedSender<Input>,
     /// Set when it's closed: its task stops, and its job ends.
     closed: tokio::sync::watch::Sender<bool>,
@@ -535,6 +609,10 @@ struct Term {
 impl Term {
     fn touch(&self) {
         *self.activity.lock().unwrap() = Instant::now();
+    }
+
+    fn is_closed(&self) -> bool {
+        *self.closed.borrow()
     }
 }
 
@@ -550,6 +628,10 @@ pub struct Options {
     pub max_life: Duration,
     /// Signed requests' nonces, shared with the questions' answers.
     pub nonces: Arc<Nonces>,
+    /// The direct listener's port, on every interface (agent.toml's `[terminals] direct_port`); 0: none.
+    pub direct_port: u16,
+    /// Listen only here instead (tests: `127.0.0.1:0`).
+    pub direct_listen: Option<SocketAddr>,
 }
 
 pub struct Terminals {
@@ -562,6 +644,10 @@ pub struct Terminals {
     /// terminal, can't slip in between a check and the open.
     opening: Mutex<HashSet<String>>,
     used: Mutex<UsedKeys>,
+    /// The direct listener, while a terminal is open.
+    direct: Mutex<Option<direct::Listener>>,
+    /// Connections to it now.
+    live: Arc<AtomicUsize>,
 }
 
 /// An id being opened; let go when the open's done, whichever way.
@@ -584,6 +670,8 @@ impl Terminals {
             open: Mutex::default(),
             opening: Mutex::default(),
             used: Mutex::new(used),
+            direct: Mutex::default(),
+            live: Arc::default(),
         })
     }
 
@@ -651,102 +739,380 @@ impl Terminals {
         }
     }
 
-    /// Sends output to the app, sealed, in frames of at most [`CHUNK`].
+    /// Sends output to the app, sealed, in frames of at most [`CHUNK`]: on its direct path, else through
+    /// core.
     fn output(&self, term: &Term, bytes: &[u8]) {
         for chunk in bytes.chunks(CHUNK) {
-            let seq = term.next_out.fetch_add(1, Ordering::Relaxed);
+            let mut out = term.outbox.lock().unwrap();
+            let seq = out.next;
+            out.next += 1;
             let data = term.sealer.seal(TO_APP, seq, chunk);
-            let frame = json!({"t": "term", "id": term.id, "seq": seq, "data": data}).to_string();
-            if self.stream.send_frame(frame) {
+            let frame: Arc<str> = json!({"t": "term", "id": term.id, "seq": seq, "data": data}).to_string().into();
+            if self.send_out(term, &mut out, seq, frame, chunk.len() + 16) {
                 term.bytes_out.fetch_add(chunk.len() as u64, Ordering::Relaxed);
             }
         }
     }
 
-    /// Closes one: its task stops (a shell is hung up), and the app is told when `tell`.
+    /// One of the node's frames (`sealed` bytes of it), on the current path, kept until the app acks it;
+    /// else through core. False when it went nowhere.
+    fn send_out(&self, term: &Term, out: &mut Outbox, seq: u64, frame: Arc<str>, sealed: usize) -> bool {
+        if let Some(n) = out.current {
+            let sent = out.paths.iter().find(|p| p.n == n).is_some_and(|p| p.send(&frame));
+            if sent {
+                term.direct_down.fetch_add(sealed as u64, Ordering::Relaxed);
+                out.unacked_bytes += frame.len();
+                out.unacked.push_back(Sent { seq, frame, at: Instant::now() });
+                if out.unacked.len() > MAX_UNACKED_FRAMES || out.unacked_bytes > MAX_UNACKED_BYTES {
+                    warn!("terminal {}: path {n} has {} frames unacked: dropped", term.id, out.unacked.len());
+                    self.drop_path(term, out, n);
+                }
+                return true;
+            }
+            // its connection's gone: what it carried goes again through core, and so does this
+            self.drop_path(term, out, n);
+        }
+        self.stream.send_frame(frame.to_string())
+    }
+
+    /// A path gone, or given up on. Core hears when the last one's gone (first, so the app hears it before
+    /// the frames that follow); when it was the one the node sent on, what it carried without the app's ack
+    /// goes again through core, before anything new.
+    fn drop_path(&self, term: &Term, out: &mut Outbox, n: u64) {
+        let Some(i) = out.paths.iter().position(|p| p.n == n) else { return };
+        let path = out.paths.remove(i);
+        path.kill.notify_one();
+        if term.is_closed() {
+            return;
+        }
+        if out.paths.is_empty() {
+            self.ctl(&term.id, "direct", json!({"on": false}));
+        }
+        if out.current == Some(n) {
+            out.current = None;
+            let again = out.unacked.len();
+            for s in out.unacked.drain(..) {
+                self.stream.send_frame(s.frame.to_string());
+            }
+            out.unacked_bytes = 0;
+            info!("terminal {}: path {n} dropped; through core again ({again} frames sent again)", term.id);
+        }
+    }
+
+    /// A path the app just attached: the one the node sends on from now. What the last one carried without
+    /// an ack goes on it first. None when the terminal has [`direct::PER_TERMINAL`] already, or closed.
+    fn attach_path(&self, term: &Term, tx: mpsc::UnboundedSender<Arc<str>>) -> Option<(u64, Arc<Notify>)> {
+        let mut out = term.outbox.lock().unwrap();
+        if term.is_closed() || out.paths.len() >= direct::PER_TERMINAL {
+            return None;
+        }
+        out.count += 1;
+        let n = out.count;
+        let kill = Arc::new(Notify::new());
+        let path = DirectPath { n, tx, kill: kill.clone() };
+        let now = Instant::now();
+        for s in out.unacked.iter_mut() {
+            path.send(&s.frame);
+            s.at = now;
+        }
+        out.paths.push(path);
+        out.current = Some(n);
+        if out.paths.len() == 1 {
+            self.ctl(&term.id, "direct", json!({"on": true}));
+        }
+        Some((n, kill))
+    }
+
+    /// The app has taken the node's frames up to `seq`.
+    fn acked(&self, term: &Term, seq: u64) {
+        let mut out = term.outbox.lock().unwrap();
+        while out.unacked.front().is_some_and(|s| s.seq <= seq) {
+            let s = out.unacked.pop_front().expect("one's there");
+            out.unacked_bytes -= s.frame.len();
+        }
+    }
+
+    /// Drops path `n` when it's the one the node sends on and the app hasn't acked for [`STALL`].
+    fn check_stall(&self, term: &Term, n: u64) {
+        let mut out = term.outbox.lock().unwrap();
+        let stalled = out.current == Some(n) && out.unacked.front().is_some_and(|s| s.at.elapsed() >= STALL);
+        if stalled {
+            warn!("terminal {}: path {n} hasn't acked for {} s: dropped", term.id, STALL.as_secs());
+            self.drop_path(term, &mut out, n);
+        }
+    }
+
+    /// Whether the terminal's output waits: on a direct path while half of what it may carry unacked is
+    /// (so a path that's only busy is never taken for dead), through core while the stream is behind.
+    fn behind(&self, term: &Term) -> bool {
+        let out = term.outbox.lock().unwrap();
+        if out.current.is_some() {
+            out.unacked_bytes >= MAX_UNACKED_BYTES / 2 || out.unacked.len() >= MAX_UNACKED_FRAMES / 2
+        } else {
+            self.stream.backlog() > BACKLOG
+        }
+    }
+
+    /// The direct listener's port, the listener started if it isn't up. None when it's off or can't listen.
+    fn listening(self: &Arc<Self>) -> Option<u16> {
+        let mut d = self.direct.lock().unwrap();
+        if let Some(l) = d.as_ref() {
+            return Some(l.port);
+        }
+        if self.opts.direct_port == 0 && self.opts.direct_listen.is_none() {
+            return None;
+        }
+        match direct::bind(self.opts.direct_port, self.opts.direct_listen) {
+            Ok((sockets, port)) => {
+                let me = Arc::downgrade(self);
+                let on: Arc<dyn Fn(TcpStream, direct::Conn) + Send + Sync> = Arc::new(move |tcp, conn| {
+                    if let Some(me) = me.upgrade() {
+                        tokio::spawn(me.path(tcp, conn));
+                    }
+                });
+                info!("direct paths: listening on port {port}");
+                *d = Some(direct::Listener::start(sockets, port, self.live.clone(), on));
+                Some(port)
+            }
+            Err(e) => {
+                warn!("direct paths: can't listen on port {}: {e}; terminals go through core", self.opts.direct_port);
+                None
+            }
+        }
+    }
+
+    /// The listener stops once no terminal is open or opening.
+    fn stop_listening_if_idle(&self) {
+        let mut d = self.direct.lock().unwrap();
+        if d.is_some() && self.open.lock().unwrap().is_empty() && self.opening.lock().unwrap().is_empty() {
+            *d = None;
+            info!("direct paths: no terminal open; not listening");
+        }
+    }
+
+    /// One connection to the listener: attached as direct.rs says within [`direct::ATTACH_WITHIN`], then
+    /// the terminal's frames both ways until it drops, the terminal closes or the node gives up on it.
+    async fn path(self: Arc<Self>, tcp: TcpStream, _conn: direct::Conn) {
+        let peer = tcp.peer_addr().map(|a| a.to_string()).unwrap_or_default();
+        let find = |id: &str| {
+            let term = self.open.lock().unwrap().get(id).cloned()?;
+            let key = term.attach;
+            Some((term, key))
+        };
+        let Ok(Some((ws, term, attached))) =
+            tokio::time::timeout(direct::ATTACH_WITHIN, direct::attach(tcp, find)).await
+        else {
+            debug!("direct paths: {peer} closed without attaching");
+            return;
+        };
+        let (mut sink, mut source) = ws.split();
+        let (tx, mut rx) = mpsc::unbounded_channel::<Arc<str>>();
+        // its proof first, then what the last path carried without an ack, then what's new
+        let _ = tx.send(attached.into());
+        let Some((n, kill)) = self.attach_path(&term, tx.clone()) else {
+            debug!("terminal {}: {peer} turned away ({} paths at most)", term.id, direct::PER_TERMINAL);
+            return;
+        };
+        info!("terminal {}: path {n} attached from {peer}", term.id);
+        let mut closed = term.closed.subscribe();
+        let writer = async {
+            while let Some(text) = rx.recv().await {
+                if sink.send(Message::text(text.to_string())).await.is_err() {
+                    break;
+                }
+            }
+        };
+        let reader = async {
+            while let Some(Ok(msg)) = source.next().await {
+                match msg {
+                    Message::Text(t) => match serde_json::from_str::<Value>(t.as_str()) {
+                        // a path is one terminal's
+                        Ok(f) if f["id"] == term.id.as_str() => self.from_app(&term, &f, true),
+                        _ => break,
+                    },
+                    Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
+                    Message::Close(_) | Message::Binary(_) => break,
+                }
+            }
+        };
+        let acks = async {
+            let mut said = 0;
+            let mut every = tokio::time::interval(ACK_EVERY);
+            loop {
+                every.tick().await;
+                let taken = term.inbox.lock().unwrap().next;
+                if taken > said {
+                    said = taken;
+                    let _ = tx.send(json!({"t": "term_ack", "id": term.id, "seq": taken - 1}).to_string().into());
+                }
+                self.check_stall(&term, n);
+            }
+        };
+        tokio::select! {
+            _ = writer => {}
+            _ = reader => {}
+            _ = acks => {}
+            _ = kill.notified() => {}
+            _ = shut(&mut closed) => {}
+        }
+        self.drop_path(&term, &mut term.outbox.lock().unwrap(), n);
+        debug!("terminal {}: path {n} from {peer} closed", term.id);
+    }
+
+    /// Closes one: its task stops (a shell is hung up), and the app is told when `tell`, with the bytes
+    /// that went direct.
     pub fn close(&self, id: &str, reason: &str, tell: bool) {
         let Some(term) = self.open.lock().unwrap().remove(id) else { return };
         *term.reason.lock().unwrap() = Some(reason.to_string());
         term.closed.send_replace(true);
+        let (up, down) = (term.direct_up.load(Ordering::Relaxed), term.direct_down.load(Ordering::Relaxed));
         if tell {
-            self.ctl(id, "closed", json!({"reason": reason}));
+            self.ctl(id, "closed", json!({"reason": reason, "bytes_up": up, "bytes_down": down}));
         }
         info!(
-            "terminal {id} closed ({reason}): {} on {}, open {:.0} s, {} bytes in, {} out",
+            "terminal {id} closed ({reason}): {} on {}, open {:.0} s, {} bytes in, {} out, {up} up and {down} down direct",
             term.kind.as_str(),
             term.target,
             term.opened.elapsed().as_secs_f64(),
             term.bytes_in.load(Ordering::Relaxed),
             term.bytes_out.load(Ordering::Relaxed)
         );
+        self.stop_listening_if_idle();
     }
 
     /// One `term` or `term_ctl` frame from core.
-    fn on_frame(&self, f: &Value) {
+    fn on_frame(self: &Arc<Self>, f: &Value) {
         let id = f["id"].as_str().unwrap_or_default();
         let Some(term) = self.open.lock().unwrap().get(id).cloned() else {
             debug!("a {} frame for terminal {id:?}, which isn't open here", f["t"]);
             return;
         };
-        if f["t"] == "term" {
-            // a frame out of turn, or one that doesn't open, is someone else's: the terminal closes
-            let (Some(seq), Some(data)) = (f["seq"].as_u64(), f["data"].as_str()) else {
-                warn!("terminal {id}: a frame without seq or data");
-                return self.close(id, "a frame that isn't one", true);
-            };
-            let opened = {
-                let mut next = term.next_in.lock().unwrap();
-                if seq != *next {
-                    Err(format!("frame {seq} came when {} was due", *next))
-                } else {
-                    match term.sealer.open(TO_NODE, seq, data) {
-                        Some(bytes) => {
-                            *next += 1;
-                            Ok(bytes)
-                        }
-                        None => Err(format!("frame {seq} doesn't open with its key")),
-                    }
-                }
-            };
-            let bytes = match opened {
-                Ok(b) => b,
-                Err(why) => {
-                    warn!("terminal {id}: {why}");
-                    return self.close(id, "a frame out of turn, or one that doesn't open", true);
-                }
-            };
-            // only the app's own frames keep it open: nothing core makes up, and no output
-            term.touch();
-            term.bytes_in.fetch_add(bytes.len() as u64, Ordering::Relaxed);
-            if bytes.is_empty() {
-                return; // still there
-            }
-            // a signed terminal's frames say what they are: keys, or a control sealed like them
-            let keys = match (&term.signer, bytes[0]) {
-                (None, _) => bytes,
-                (Some(_), 0x00) => bytes[1..].to_vec(),
-                (Some(_), 0x01) => return self.sealed_control(&term, &bytes[1..]),
-                (Some(_), tag) => {
-                    warn!("terminal {id}: a frame tagged {tag:#04x}");
+        self.from_app(&term, f, false);
+    }
+
+    /// A frame from the app, through core or on a direct path (`direct`): the same frames either way, and
+    /// `term_ack` on a direct path only.
+    fn from_app(self: &Arc<Self>, term: &Arc<Term>, f: &Value, direct: bool) {
+        let id = term.id.as_str();
+        match f["t"].as_str().unwrap_or_default() {
+            "term" => {
+                let (Some(seq), Some(data)) = (f["seq"].as_u64(), f["data"].as_str()) else {
+                    warn!("terminal {id}: a frame without seq or data");
                     return self.close(id, "a frame that isn't one", true);
+                };
+                self.take(term, seq, data, direct);
+            }
+            "term_ctl" => {
+                if f["op"] == "keys" && !term.plain_keys {
+                    // keys come sealed from the device here, never in the clear
+                    warn!("terminal {id}: a plaintext keys, ignored");
+                    return;
                 }
-            };
-            if keys.is_empty() {
-                return;
+                self.control(term, f);
             }
-            if !term.keys.load(Ordering::Relaxed) {
-                debug!("terminal {id}: keys are off; {} bytes not typed", keys.len());
-                return;
-            }
-            let _ = term.input.send(Input::Keys(keys));
+            "term_ack" if direct => match f["seq"].as_u64() {
+                Some(seq) => self.acked(term, seq),
+                None => debug!("terminal {id}: an ack without a seq"),
+            },
+            other => debug!("terminal {id}: a {other:?} frame ignored"),
+        }
+    }
+
+    /// One of the app's frames, taken in seq order whichever path it came by: the one due at once (and
+    /// any held that follow it), a later one held until the gap fills or [`HOLD`] passes, one at or below
+    /// the last (or held already) dropped. One that doesn't open with the key is someone else's: the
+    /// terminal closes.
+    fn take(self: &Arc<Self>, term: &Arc<Term>, seq: u64, data: &str, direct: bool) {
+        let mut inbox = term.inbox.lock().unwrap();
+        if seq < inbox.next || inbox.held.contains_key(&seq) {
+            debug!("terminal {}: frame {seq} came again or late, dropped", term.id);
             return;
         }
-        if f["op"] == "keys" && !term.plain_keys {
-            // keys come sealed from the device here, never from core in the clear
-            warn!("terminal {id}: a plaintext keys from core, ignored");
+        let Some(bytes) = term.sealer.open(TO_NODE, seq, data) else {
+            drop(inbox);
+            warn!("terminal {}: frame {seq} doesn't open with its key", term.id);
+            return self.close(&term.id, "a frame that doesn't open with its key", true);
+        };
+        if direct {
+            term.direct_up.fetch_add(bytes.len() as u64 + 16, Ordering::Relaxed);
+        }
+        inbox.held.insert(seq, (Instant::now(), bytes));
+        if inbox.held.len() > MAX_HELD {
+            self.skip_gap(term, &mut inbox);
+        }
+        self.deliver_ready(term, &mut inbox);
+        if !inbox.held.is_empty() && !inbox.sweep {
+            inbox.sweep = true;
+            self.sweep_later(term, HOLD);
+        }
+    }
+
+    /// The held frames from the one due on, in order, while there's no gap.
+    fn deliver_ready(&self, term: &Term, inbox: &mut Inbox) {
+        while let Some((_, bytes)) = inbox.held.remove(&inbox.next) {
+            inbox.next += 1;
+            self.deliver(term, bytes);
+        }
+    }
+
+    /// Carries on past the gap: the first frame held is the one due.
+    fn skip_gap(&self, term: &Term, inbox: &mut Inbox) {
+        if let Some(&first) = inbox.held.keys().next() {
+            warn!("terminal {}: frames {} to {} never came; on from {first}", term.id, inbox.next, first - 1);
+            inbox.next = first;
+        }
+    }
+
+    /// After `after`, carries on past a gap that's been open for [`HOLD`], and looks again while frames
+    /// are held.
+    fn sweep_later(self: &Arc<Self>, term: &Arc<Term>, after: Duration) {
+        let (me, term) = (self.clone(), term.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(after).await;
+            let mut inbox = term.inbox.lock().unwrap();
+            inbox.sweep = false;
+            if term.is_closed() {
+                return;
+            }
+            let oldest = |i: &Inbox| i.held.values().map(|(at, _)| *at).min();
+            if oldest(&inbox).is_some_and(|at| at.elapsed() >= HOLD) {
+                me.skip_gap(&term, &mut inbox);
+                me.deliver_ready(&term, &mut inbox);
+            }
+            if let Some(at) = oldest(&inbox) {
+                inbox.sweep = true;
+                me.sweep_later(&term, HOLD.saturating_sub(at.elapsed()).max(Duration::from_millis(10)));
+            }
+        });
+    }
+
+    /// One of the app's frames, in its turn: keys typed, or a control.
+    fn deliver(&self, term: &Term, bytes: Vec<u8>) {
+        let id = term.id.as_str();
+        // only the app's own frames keep it open: nothing core makes up, and no output
+        term.touch();
+        term.bytes_in.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+        if bytes.is_empty() {
+            return; // still there
+        }
+        // a signed terminal's frames say what they are: keys, or a control sealed like them
+        let keys = match (&term.signer, bytes[0]) {
+            (None, _) => bytes,
+            (Some(_), 0x00) => bytes[1..].to_vec(),
+            (Some(_), 0x01) => return self.sealed_control(term, &bytes[1..]),
+            (Some(_), tag) => {
+                warn!("terminal {id}: a frame tagged {tag:#04x}");
+                return self.close(id, "a frame that isn't one", true);
+            }
+        };
+        if keys.is_empty() {
             return;
         }
-        self.control(&term, f);
+        if !term.keys.load(Ordering::Relaxed) {
+            debug!("terminal {id}: keys are off; {} bytes not typed", keys.len());
+            return;
+        }
+        let _ = term.input.send(Input::Keys(keys));
     }
 
     /// A control sealed in a signed terminal's frame: `{"op": "keys" | "resize" | "close", …}`.
@@ -965,6 +1331,15 @@ impl Terminals {
         }
     }
 
+    /// `opened`'s fields: the size, and where the app can reach the node directly while it listens.
+    fn opened(self: &Arc<Self>, cols: u16, rows: u16) -> Value {
+        let mut v = json!({"cols": cols, "rows": rows});
+        if let Some(port) = self.listening() {
+            v["direct"] = json!({"port": port, "addrs": direct::addresses()});
+        }
+        v
+    }
+
     fn register(
         &self,
         open: &Open,
@@ -978,15 +1353,18 @@ impl Terminals {
             kind: open.kind,
             target,
             sealer: Sealer::new(key),
+            attach: direct::attach_key(key),
             keys: AtomicBool::new(keys),
             signer: open.signer.clone(),
             plain_keys: open.plain_keys,
-            next_in: Mutex::new(0),
-            next_out: AtomicU64::new(0),
+            inbox: Mutex::default(),
+            outbox: Mutex::default(),
             activity: Mutex::new(Instant::now()),
             opened: Instant::now(),
             bytes_in: AtomicU64::new(0),
             bytes_out: AtomicU64::new(0),
+            direct_up: AtomicU64::new(0),
+            direct_down: AtomicU64::new(0),
             input: tx,
             closed: tokio::sync::watch::Sender::new(false),
             reason: Mutex::new(None),
@@ -1012,7 +1390,7 @@ impl Terminals {
             if open.keys { "on" } else { "off" },
             open.signer.as_deref().map(|f| format!("signed by {f}")).unwrap_or_else(|| "unsigned".into())
         );
-        self.ctl(&open.terminal, "opened", json!({"cols": open.cols, "rows": open.rows}));
+        self.ctl(&open.terminal, "opened", self.opened(open.cols, open.rows));
         tokio::spawn(self.clone().run_shell(term.clone(), master, child, input));
         Ok((
             term,
@@ -1034,7 +1412,7 @@ impl Terminals {
         let mut pending: VecDeque<u8> = VecDeque::new();
         let why = loop {
             // output waits while the stream is behind
-            while self.stream.backlog() > BACKLOG && !*closed.borrow() {
+            while self.behind(&term) && !*closed.borrow() {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
             tokio::select! {
@@ -1137,7 +1515,7 @@ impl Terminals {
         let target = format!("@{handle}");
         let (term, input) = self.register(&open, target.clone(), key, false);
         info!("terminal {} opened: {target}'s session (pane {pane}), {cols}×{rows}, keys off", open.terminal);
-        self.ctl(&open.terminal, "opened", json!({"cols": cols, "rows": rows}));
+        self.ctl(&open.terminal, "opened", self.opened(cols, rows));
         tokio::spawn(self.clone().run_session(term.clone(), pane.clone(), input));
         Ok((
             term,
@@ -1176,7 +1554,7 @@ impl Terminals {
                     None => break None,
                 },
                 _ = tokio::time::sleep(SESSION_POLL) => {
-                    if self.stream.backlog() > BACKLOG {
+                    if self.behind(&term) {
                         continue;
                     }
                     if checked.elapsed() > Duration::from_secs(2) {

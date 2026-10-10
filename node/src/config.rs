@@ -200,6 +200,29 @@ pub fn extensions_dir(config: Option<&Path>) -> PathBuf {
         .unwrap_or_else(crate::behaviors::default_dir)
 }
 
+/// agent.toml's `[terminals]`.
+#[derive(Deserialize)]
+struct Terminals {
+    direct_port: Option<u16>,
+}
+
+/// agent.toml's `[terminals] direct_port`: where terminals' direct listener listens, on every interface
+/// (docs/dev/terminals.md, "Direct paths"); [`crate::direct::DEFAULT_PORT`] when it doesn't say, 0 for no
+/// direct paths. The config named by `--config`, else the default one.
+pub fn direct_port(config: Option<&Path>) -> u16 {
+    #[derive(Deserialize)]
+    struct Top {
+        terminals: Option<Terminals>,
+    }
+    let path = config.map(expand).unwrap_or_else(default_config_path);
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| toml::from_str::<Top>(&t).ok())
+        .and_then(|t| t.terminals)
+        .and_then(|t| t.direct_port)
+        .unwrap_or(crate::direct::DEFAULT_PORT)
+}
+
 /// `https://core` -> `wss://core/v1/stream` (and http -> ws).
 pub fn stream_url(server: &str) -> Result<String> {
     let s = server.trim().trim_end_matches('/');
@@ -303,6 +326,21 @@ mod tests {
         let o = Overrides { config: Some(cfg), machine: Some("m".into()), ..Overrides::default() };
         let c = load(&o).unwrap();
         assert_eq!((c.name.as_str(), c.machine.as_str()), ("studio", "m"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn the_direct_port_is_7744_unless_agent_toml_says() {
+        let dir = std::env::temp_dir().join(format!("pointman-node-port-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("agent.toml");
+        std::fs::write(&cfg, "server = \"http://127.0.0.1:2\"\n").unwrap();
+        assert_eq!(direct_port(Some(&cfg)), 7744);
+        std::fs::write(&cfg, "server = \"x\"\n[terminals]\ndirect_port = 7800\n").unwrap();
+        assert_eq!(direct_port(Some(&cfg)), 7800);
+        std::fs::write(&cfg, "[terminals]\ndirect_port = 0\n").unwrap();
+        assert_eq!(direct_port(Some(&cfg)), 0);
+        assert_eq!(direct_port(Some(&dir.join("missing.toml"))), 7744);
         std::fs::remove_dir_all(dir).ok();
     }
 

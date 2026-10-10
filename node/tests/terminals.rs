@@ -15,6 +15,7 @@ use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use mock::{Ctl, Event, Mock, Node, Opts, Scratch, TOKEN};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio_tungstenite::tungstenite::Message;
 
 // ------------------------------------------------------------------------------- the app's side
 
@@ -23,6 +24,7 @@ const MACHINE: &str = "testbox";
 
 /// What an app does: a fresh key sealed to the machine for one kind of terminal, and frames under it.
 struct App {
+    key: [u8; 32],
     cipher: ChaCha20Poly1305,
     sealed: String,
     next: u64,
@@ -44,6 +46,7 @@ impl App {
         let public = pointman_vault::MachineKey::load(machine_key).unwrap().public_key();
         let key = [byte; 32];
         App {
+            key,
             cipher: ChaCha20Poly1305::new(Key::from_slice(&key)),
             sealed: pointman_vault::seal_terminal_key(&key, &public, machine, kind).unwrap(),
             next: 0,
@@ -238,38 +241,57 @@ async fn a_shell_types_resizes_and_closes_without_logging_a_byte() {
     }
 }
 
-/// shipwright's review: a frame out of turn (again, early) or one that doesn't open is someone else's,
-/// and the terminal closes rather than skip it.
+/// The app's frames are taken in seq order, whichever path brings them (Direct paths): one again is
+/// dropped, one early waits up to 2 s for the gap to fill, then the node carries on past it. One that
+/// doesn't open is someone else's, and the terminal closes (shipwright's review).
 #[tokio::test]
-async fn frames_out_of_turn_close_the_terminal() {
+async fn frames_are_taken_once_in_order_and_only_under_the_key() {
     let dir = Scratch::new("tturn");
     let mut core = Mock::start(Opts::default()).await;
     let node = node(&dir, &core, r#"["shell"]"#, &[]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
-    let nope = b"echo NOPE_$((1+1))\n";
-    for (job, id, byte) in [(510, "term_f1", 41u8), (511, "term_f2", 42), (512, "term_f3", 43)] {
-        let mut app = App::new(&dir.path("secret.key"), byte, "shell");
-        ctl.send(Ctl::Send(open_shell(job, id, &app, &dir.0))).unwrap();
-        ctl_frame(&mut core, id, "opened", 5.0).await;
-        let bad = match id {
-            // the same frame again
-            "term_f1" => {
-                ctl.send(Ctl::Send(app.frame(id, "echo A\n"))).unwrap();
-                app.frame_at(id, 0, nope)
-            }
-            // one early: 5 when 0 was due
-            "term_f2" => app.frame_at(id, 5, nope),
-            // one under another key
-            _ => App::new(&dir.path("secret.key"), 99, "shell").frame_at(id, 0, nope),
-        };
-        ctl.send(Ctl::Send(bad)).unwrap();
-        let mut screen = Screen::new();
-        let why = screen.until(&mut core, &app, id, "never shown", 5.0).await.unwrap_err();
-        assert_eq!(why, "a frame out of turn, or one that doesn't open", "{id}");
-        assert!(!screen.out.contains("NOPE_2"), "{id}: {}", screen.out);
-    }
+
+    // the same frame again: typed once
+    let mut app = App::new(&dir.path("secret.key"), 41, "shell");
+    ctl.send(Ctl::Send(open_shell(510, "term_f1", &app, &dir.0))).unwrap();
+    ctl_frame(&mut core, "term_f1", "opened", 5.0).await;
+    ctl.send(Ctl::Send(app.frame("term_f1", "echo ONCE_$((1+1))\n"))).unwrap();
+    ctl.send(Ctl::Send(app.frame_at("term_f1", 0, b"echo ONCE_$((1+1))\n"))).unwrap();
+    ctl.send(Ctl::Send(app.frame("term_f1", "echo NEXT_$((2+1))\n"))).unwrap();
+    let mut screen = Screen::new();
+    screen.until(&mut core, &app, "term_f1", "NEXT_3", 10.0).await.unwrap();
+    assert_eq!(screen.out.matches("ONCE_2").count(), 1, "{}", screen.out);
+
+    // one early (5 when 0 is due): held, then taken once 2 s have passed without 0 to 4
+    let app = App::new(&dir.path("secret.key"), 42, "shell");
+    ctl.send(Ctl::Send(open_shell(511, "term_f2", &app, &dir.0))).unwrap();
+    ctl_frame(&mut core, "term_f2", "opened", 5.0).await;
+    let sent = tokio::time::Instant::now();
+    ctl.send(Ctl::Send(app.frame_at("term_f2", 5, b"echo EARLY_$((2+2))\n"))).unwrap();
+    let mut screen = Screen::new();
+    screen.until(&mut core, &app, "term_f2", "EARLY_4", 10.0).await.unwrap();
+    assert!(sent.elapsed() >= Duration::from_millis(1800), "taken after {:?}", sent.elapsed());
+    // and one of the gap, late, isn't typed
+    ctl.send(Ctl::Send(app.frame_at("term_f2", 2, b"echo LATE_$((2+3))\n"))).unwrap();
+    ctl.send(Ctl::Send(app.frame_at("term_f2", 6, b"echo AFTER_$((3+3))\n"))).unwrap();
+    screen.until(&mut core, &app, "term_f2", "AFTER_6", 10.0).await.unwrap();
+    assert!(!screen.out.contains("LATE_5"), "{}", screen.out);
+
+    // one under another key closes it
+    let app = App::new(&dir.path("secret.key"), 43, "shell");
+    ctl.send(Ctl::Send(open_shell(512, "term_f3", &app, &dir.0))).unwrap();
+    ctl_frame(&mut core, "term_f3", "opened", 5.0).await;
+    let nope = App::new(&dir.path("secret.key"), 99, "shell").frame_at("term_f3", 0, b"echo NOPE_$((1+1))\n");
+    ctl.send(Ctl::Send(nope)).unwrap();
+    let mut screen = Screen::new();
+    let why = screen.until(&mut core, &app, "term_f3", "never shown", 5.0).await.unwrap_err();
+    assert_eq!(why, "a frame that doesn't open with its key");
+    assert!(!screen.out.contains("NOPE_2"), "{}", screen.out);
+
     let log = node.log_text();
-    assert!(log.contains("frame 0 came when 1 was due") && log.contains("frame 5 came when 0 was due"), "{log}");
+    assert!(log.contains("terminal term_f1: frame 0 came again or late, dropped"), "{log}");
+    assert!(log.contains("terminal term_f2: frames 0 to 4 never came; on from 5"), "{log}");
+    assert!(log.contains("terminal term_f2: frame 2 came again or late, dropped"), "{log}");
     assert!(log.contains("frame 0 doesn't open with its key"), "{log}");
 }
 
@@ -1137,4 +1159,423 @@ async fn a_permission_rule_goes_in_only_when_a_pinned_device_signs_it() {
     assert_eq!(r["result"]["lists"]["permissions.deny"], json!(["Bash(rm:*)"]));
     assert_eq!(r["result"]["lists"].as_object().unwrap().len(), 5);
     assert!(!r.to_string().contains("sk-not-for-core") && !r.to_string().contains("opus"), "{r}");
+}
+
+// ------------------------------------------------------------------------------- direct paths
+
+type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// The attach key, as the apps make it: HKDF-SHA256 of the terminal's key, no salt.
+fn attach_key(key: &[u8; 32]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    hkdf::Hkdf::<sha2::Sha256>::new(None, key).expand(b"pointman-term-attach-v1", &mut out).unwrap();
+    out
+}
+
+/// HMAC-SHA256 under the attach key of `side ‖ challenge ‖ id`.
+fn proof(attach: &[u8; 32], side: &str, challenge: &[u8], id: &str) -> Vec<u8> {
+    use hmac::Mac;
+    let mut m = <hmac::Hmac<sha2::Sha256> as Mac>::new_from_slice(attach).unwrap();
+    m.update(side.as_bytes());
+    m.update(challenge);
+    m.update(id.as_bytes());
+    m.finalize().into_bytes().to_vec()
+}
+
+/// The node's next message on a path within `secs`; None when it closes the path or nothing comes.
+async fn next_msg(ws: &mut Ws, secs: f64) -> Option<Value> {
+    use futures_util::StreamExt;
+    let until = tokio::time::Instant::now() + Duration::from_secs_f64(secs);
+    loop {
+        match tokio::time::timeout_at(until, ws.next()).await {
+            Ok(Some(Ok(Message::Text(t)))) => return Some(serde_json::from_str(t.as_str()).unwrap()),
+            Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => continue,
+            _ => return None,
+        }
+    }
+}
+
+/// Whether the node closes a path within `secs` without sending anything first.
+async fn closed_quietly(ws: &mut Ws, secs: f64) -> bool {
+    use futures_util::StreamExt;
+    matches!(
+        tokio::time::timeout(Duration::from_secs_f64(secs), ws.next()).await,
+        Ok(None | Some(Err(_)) | Some(Ok(Message::Close(_))))
+    )
+}
+
+/// Whether the node closes a path within `secs`, whatever it sends first (output still on its way).
+async fn closes(ws: &mut Ws, secs: f64) -> bool {
+    use futures_util::StreamExt;
+    let until = tokio::time::Instant::now() + Duration::from_secs_f64(secs);
+    loop {
+        match tokio::time::timeout_at(until, ws.next()).await {
+            Ok(None | Some(Err(_)) | Some(Ok(Message::Close(_)))) => return true,
+            Ok(Some(Ok(_))) => continue,
+            Err(_) => return false,
+        }
+    }
+}
+
+async fn connect(port: u16) -> Ws {
+    tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/term")).await.expect("the listener").0
+}
+
+/// The node's `hello`: its challenge.
+async fn hello(ws: &mut Ws) -> Vec<u8> {
+    let h = next_msg(ws, 5.0).await.expect("hello");
+    assert_eq!((h["t"].as_str(), h["v"].as_u64()), (Some("hello"), Some(1)), "{h}");
+    let c = B64.decode(h["challenge"].as_str().unwrap()).unwrap();
+    assert_eq!(c.len(), 16);
+    c
+}
+
+fn attach_msg(key: &[u8; 32], id: &str, node_challenge: &[u8], ours: &[u8]) -> Message {
+    let p = proof(&attach_key(key), "app", node_challenge, id);
+    Message::text(
+        json!({"t": "term_attach", "id": id, "challenge": B64.encode(ours), "proof": B64.encode(p)}).to_string(),
+    )
+}
+
+async fn send_ws(ws: &mut Ws, m: Message) {
+    use futures_util::SinkExt;
+    ws.send(m).await.unwrap();
+}
+
+/// A direct path attached as an app attaches one, the node's proof checked.
+async fn attach(port: u16, app: &App, id: &str) -> Direct {
+    let mut ws = connect(port).await;
+    let theirs = hello(&mut ws).await;
+    let ours = [0x5a; 16];
+    send_ws(&mut ws, attach_msg(&app.key, id, &theirs, &ours)).await;
+    let a = next_msg(&mut ws, 5.0).await.expect("term_attached");
+    assert_eq!((a["t"].as_str(), a["id"].as_str()), (Some("term_attached"), Some(id)), "{a}");
+    let theirs = B64.decode(a["proof"].as_str().unwrap()).unwrap();
+    assert_eq!(theirs, proof(&attach_key(&app.key), "node", &ours, id), "the node proves it holds the key");
+    Direct { ws, out: String::new(), seqs: vec![], acks: vec![] }
+}
+
+/// What the node sends on a path: its frames' text, their seqs, and its acks of the app's.
+struct Direct {
+    ws: Ws,
+    out: String,
+    seqs: Vec<u64>,
+    acks: Vec<u64>,
+}
+
+impl Direct {
+    async fn send(&mut self, f: Value) {
+        send_ws(&mut self.ws, Message::text(f.to_string())).await;
+    }
+
+    /// Takes what the node sends until the output has `want`, acking each frame when `ack`.
+    async fn until(&mut self, app: &App, id: &str, want: &str, ack: bool, secs: f64) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs_f64(secs);
+        while !self.out.contains(want) {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now()).as_secs_f64();
+            let m = next_msg(&mut self.ws, left)
+                .await
+                .unwrap_or_else(|| panic!("no {want:?} on the path; so far:\n{}", self.out));
+            assert_eq!(m["id"], id, "a path speaks for its own terminal: {m}");
+            match m["t"].as_str() {
+                Some("term") => {
+                    let seq = m["seq"].as_u64().unwrap();
+                    self.seqs.push(seq);
+                    self.out.push_str(&String::from_utf8_lossy(&app.open(&m)));
+                    if ack {
+                        self.send(json!({"t": "term_ack", "id": id, "seq": seq})).await;
+                    }
+                }
+                Some("term_ack") => self.acks.push(m["seq"].as_u64().unwrap()),
+                _ => panic!("not a frame for a path: {m}"),
+            }
+        }
+    }
+}
+
+/// The node's output through core until it has `want`, each seq taken once (the app's way).
+async fn through_core(core: &mut Mock, app: &App, id: &str, want: &str, secs: f64) -> (String, Vec<u64>) {
+    let (mut out, mut seqs) = (String::new(), Vec::new());
+    let deadline = tokio::time::Instant::now() + Duration::from_secs_f64(secs);
+    while !out.contains(want) {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now()).as_secs_f64();
+        let f = core
+            .wait(left, |e| match e {
+                Event::Frame { frame, .. } if frame["id"] == id && frame["t"] == "term" => Some(frame),
+                _ => None,
+            })
+            .await
+            .unwrap_or_else(|| panic!("no {want:?} through core; so far:\n{out}"));
+        let seq = f["seq"].as_u64().unwrap();
+        if !seqs.contains(&seq) {
+            seqs.push(seq);
+            out.push_str(&String::from_utf8_lossy(&app.open(&f)));
+        }
+    }
+    (out, seqs)
+}
+
+/// A shell open on a node whose direct listener is on loopback; its port, from `opened`.
+async fn open_direct(
+    core: &mut Mock,
+    ctl: &tokio::sync::mpsc::UnboundedSender<Ctl>,
+    job: i64,
+    id: &str,
+    app: &App,
+    dir: &Scratch,
+) -> u16 {
+    ctl.send(Ctl::Send(open_shell(job, id, app, &dir.0))).unwrap();
+    let opened = ctl_frame(core, id, "opened", 5.0).await;
+    let direct = &opened["direct"];
+    let addrs = direct["addrs"].as_array().expect("opened says where the node can be reached");
+    assert!(addrs.len() <= 8, "{direct}");
+    for a in addrs {
+        let ip: std::net::IpAddr = a.as_str().unwrap().parse().unwrap();
+        assert!(!ip.is_loopback() && !ip.is_unspecified(), "{a}");
+    }
+    direct["port"].as_u64().unwrap() as u16
+}
+
+#[tokio::test]
+async fn a_direct_path_attaches_and_carries_the_frames_both_ways() {
+    let dir = Scratch::new("tdirect");
+    let mut core = Mock::start(Opts::default()).await;
+    let node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let mut app = App::new(&dir.path("secret.key"), 70, "shell");
+    let port = open_direct(&mut core, &ctl, 801, "term_d1", &app, &dir).await;
+
+    let mut path = attach(port, &app, "term_d1").await;
+    assert_eq!(ctl_frame(&mut core, "term_d1", "direct", 5.0).await["on"], true);
+    // keys go direct, and the output comes back the same way
+    path.send(app.frame("term_d1", "echo DIRECT_$((3*3))\n")).await;
+    path.until(&app, "term_d1", "DIRECT_9", true, 10.0).await;
+    // the node acks the app's frame on the path
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while !path.acks.contains(&0) && tokio::time::Instant::now() < deadline {
+        if let Some(m) = next_msg(&mut path.ws, 0.5).await {
+            if m["t"] == "term_ack" {
+                path.acks.push(m["seq"].as_u64().unwrap());
+            }
+        }
+    }
+    assert_eq!(path.acks, [0], "acked once, with the last seq taken");
+    // the frames it sent direct never went through core
+    for seq in &path.seqs {
+        let through = core.wait(0.3, |e| match e {
+            Event::Frame { frame, .. } if frame["t"] == "term" && frame["seq"] == *seq => Some(()),
+            _ => None,
+        });
+        assert!(through.await.is_none(), "frame {seq} went through core too");
+    }
+
+    // a lot of output at once on a path the app acks: it waits for acks, and the path is never taken for dead
+    path.send(app.frame("term_d1", "yes 0123456789abcdef | head -n 100000; echo BULK_$((9*9))\n")).await;
+    path.until(&app, "term_d1", "BULK_81", true, 60.0).await;
+    assert!(path.out.matches("0123456789abcdef\r\n").count() >= 100_000, "all of it");
+    let dropped = core.wait(0.5, |e| match e {
+        Event::Frame { frame, .. } if frame["op"] == "direct" => Some(frame),
+        _ => None,
+    });
+    assert!(dropped.await.is_none(), "the path was dropped");
+
+    // closing: `closed` says what went direct, the path closes, and with the last terminal the listener goes
+    ctl.send(Ctl::Send(json!({"t": "term_ctl", "id": "term_d1", "op": "close", "reason": "done"}))).unwrap();
+    let closed = ctl_frame(&mut core, "term_d1", "closed", 5.0).await;
+    let typed = ["echo DIRECT_$((3*3))\n", "yes 0123456789abcdef | head -n 100000; echo BULK_$((9*9))\n"];
+    assert_eq!(closed["bytes_up"], json!(typed.iter().map(|t| 16 + t.len()).sum::<usize>()), "{closed}");
+    assert!(closed["bytes_down"].as_u64().unwrap() > 16 * path.seqs.len() as u64, "{closed}");
+    assert!(closes(&mut path.ws, 5.0).await, "the path closes with the terminal");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_err(), "still listening");
+    let log = node.log_text();
+    assert!(log.contains("terminal term_d1: path 1 attached from 127.0.0.1"), "{log}");
+    assert!(log.contains("direct paths: no terminal open; not listening"), "{log}");
+    assert!(!log.contains("DIRECT_"), "{log}");
+}
+
+#[tokio::test]
+async fn attaches_that_dont_prove_the_key_are_closed_without_a_word() {
+    let dir = Scratch::new("tdirectno");
+    let mut core = Mock::start(Opts::default()).await;
+    let _node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let app = App::new(&dir.path("secret.key"), 71, "shell");
+    let port = open_direct(&mut core, &ctl, 802, "term_d2", &app, &dir).await;
+
+    // a proof under another key
+    let other = App::new(&dir.path("secret.key"), 72, "shell");
+    let mut ws = connect(port).await;
+    let theirs = hello(&mut ws).await;
+    send_ws(&mut ws, attach_msg(&other.key, "term_d2", &theirs, &[1; 16])).await;
+    assert!(closed_quietly(&mut ws, 2.0).await, "another key's proof");
+    // the right key, for another connection's challenge (a proof seen elsewhere)
+    let mut first = connect(port).await;
+    let challenge = hello(&mut first).await;
+    let mut ws = connect(port).await;
+    hello(&mut ws).await;
+    send_ws(&mut ws, attach_msg(&app.key, "term_d2", &challenge, &[1; 16])).await;
+    assert!(closed_quietly(&mut ws, 2.0).await, "another challenge's proof");
+    drop(first);
+    // a terminal that isn't open here, under its own key
+    let mut ws = connect(port).await;
+    let theirs = hello(&mut ws).await;
+    send_ws(&mut ws, attach_msg(&app.key, "term_nope", &theirs, &[1; 16])).await;
+    assert!(closed_quietly(&mut ws, 2.0).await, "a terminal not open here");
+    // frames before attaching, a binary message, a challenge of the wrong size
+    for bad in [
+        Message::text(app.frame_at("term_d2", 0, b"echo NO\n").to_string()),
+        Message::binary(vec![1, 2, 3]),
+        Message::text(
+            json!({"t": "term_attach", "id": "term_d2", "challenge": B64.encode([1; 8]),
+                             "proof": B64.encode([0; 32])})
+            .to_string(),
+        ),
+    ] {
+        let mut ws = connect(port).await;
+        hello(&mut ws).await;
+        send_ws(&mut ws, bad).await;
+        assert!(closed_quietly(&mut ws, 2.0).await);
+    }
+    // a path that isn't /term
+    assert!(tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/other")).await.is_err());
+    // nothing within 5 s: closed then
+    let mut ws = connect(port).await;
+    let started = tokio::time::Instant::now();
+    hello(&mut ws).await;
+    assert!(closed_quietly(&mut ws, 8.0).await, "never attached, never closed");
+    let waited = started.elapsed();
+    assert!(waited >= Duration::from_millis(4500) && waited < Duration::from_secs(7), "{waited:?}");
+
+    // none of them attached, and the right proof still does: core hears of it then, once
+    attach(port, &app, "term_d2").await;
+    let direct = ctl_frame(&mut core, "term_d2", "direct", 5.0).await;
+    assert_eq!(direct["on"], true);
+}
+
+#[tokio::test]
+async fn the_apps_frames_are_taken_once_and_in_order_whichever_path_they_take() {
+    let dir = Scratch::new("tdirectseq");
+    let mut core = Mock::start(Opts::default()).await;
+    let node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let app = App::new(&dir.path("secret.key"), 73, "shell");
+    let id = "term_d3";
+    let port = open_direct(&mut core, &ctl, 803, id, &app, &dir).await;
+    let mut path = attach(port, &app, id).await;
+
+    // frame 0 through core and 1 direct, then each again the other way: each typed once, in order
+    ctl.send(Ctl::Send(app.frame_at(id, 0, b"echo ONE_$((0+1))\n"))).unwrap();
+    path.send(app.frame_at(id, 1, b"echo TWO_$((1+1))\n")).await;
+    path.send(app.frame_at(id, 0, b"echo ONE_$((0+1))\n")).await;
+    ctl.send(Ctl::Send(app.frame_at(id, 1, b"echo TWO_$((1+1))\n"))).unwrap();
+    // 3 direct before 2 through core: 3 waits for 2
+    path.send(app.frame_at(id, 3, b"echo FOUR_$((2+2))\n")).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    ctl.send(Ctl::Send(app.frame_at(id, 2, b"echo THREE_$((1+2))\n"))).unwrap();
+    path.until(&app, id, "FOUR_4", true, 10.0).await;
+    let at = |s: &str| {
+        assert_eq!(path.out.matches(s).count(), 1, "{s} once:\n{}", path.out);
+        path.out.find(s).unwrap()
+    };
+    assert!(at("ONE_1") < at("TWO_2") && at("TWO_2") < at("THREE_3") && at("THREE_3") < at("FOUR_4"), "{}", path.out);
+
+    // a gap that never fills: 5 is taken 2 s after it came, and 4, late, is never typed
+    let sent = tokio::time::Instant::now();
+    path.send(app.frame_at(id, 5, b"echo SIX_$((3+3))\n")).await;
+    path.until(&app, id, "SIX_6", true, 10.0).await;
+    assert!(sent.elapsed() >= Duration::from_millis(1800), "{:?}", sent.elapsed());
+    path.send(app.frame_at(id, 4, b"echo FIVE_$((2+3))\n")).await;
+    path.send(app.frame_at(id, 6, b"echo SEVEN_$((3+4))\n")).await;
+    path.until(&app, id, "SEVEN_7", true, 10.0).await;
+    assert!(!path.out.contains("FIVE_5"), "{}", path.out);
+    // the node's own frames on the path count on from its frames through core, each once
+    let mut seen = path.seqs.clone();
+    seen.dedup();
+    assert_eq!(seen, path.seqs, "each of the node's frames once");
+    assert!(path.seqs.windows(2).all(|w| w[0] < w[1]), "{:?}", path.seqs);
+    let log = node.log_text();
+    assert!(log.contains("terminal term_d3: frames 4 to 4 never came; on from 5"), "{log}");
+}
+
+#[tokio::test]
+async fn when_its_direct_path_goes_the_node_goes_back_through_core() {
+    let dir = Scratch::new("tdirectdrop");
+    let mut core = Mock::start(Opts::default()).await;
+    let node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let mut app = App::new(&dir.path("secret.key"), 74, "shell");
+    let id = "term_d4";
+    let port = open_direct(&mut core, &ctl, 804, id, &app, &dir).await;
+
+    // the path drops with output the app never acked: it comes again through core, then what's new
+    let mut path = attach(port, &app, id).await;
+    assert_eq!(ctl_frame(&mut core, id, "direct", 5.0).await["on"], true);
+    path.send(app.frame(id, "echo GONE_$((4*5))\n")).await;
+    path.until(&app, id, "GONE_20", false, 10.0).await;
+    drop(path);
+    assert_eq!(ctl_frame(&mut core, id, "direct", 5.0).await["on"], false);
+    let (out, _) = through_core(&mut core, &app, id, "GONE_20", 5.0).await;
+    assert!(out.contains("GONE_20"));
+    ctl.send(Ctl::Send(app.frame(id, "echo CORE_$((5*6))\n"))).unwrap();
+    through_core(&mut core, &app, id, "CORE_30", 10.0).await;
+
+    // a path that stops acking counts as dead after 5 s: dropped, and what it carried goes through core
+    let mut path = attach(port, &app, id).await;
+    assert_eq!(ctl_frame(&mut core, id, "direct", 5.0).await["on"], true);
+    path.send(app.frame(id, "echo SILENT_$((6*7))\n")).await;
+    path.until(&app, id, "SILENT_42", false, 10.0).await;
+    let from = tokio::time::Instant::now();
+    assert_eq!(ctl_frame(&mut core, id, "direct", 10.0).await["on"], false);
+    assert!(from.elapsed() >= Duration::from_millis(3500), "dropped after {:?}", from.elapsed());
+    through_core(&mut core, &app, id, "SILENT_42", 5.0).await;
+    assert!(closes(&mut path.ws, 2.0).await, "the node closes a path it gave up on");
+
+    // acked output isn't sent again
+    let mut path = attach(port, &app, id).await;
+    assert_eq!(ctl_frame(&mut core, id, "direct", 5.0).await["on"], true);
+    path.send(app.frame(id, "echo KEPT_$((7*8))\n")).await;
+    path.until(&app, id, "KEPT_56", true, 10.0).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    drop(path);
+    assert_eq!(ctl_frame(&mut core, id, "direct", 5.0).await["on"], false);
+    ctl.send(Ctl::Send(app.frame(id, "echo BACK_$((8*9))\n"))).unwrap();
+    let (out, _) = through_core(&mut core, &app, id, "BACK_72", 10.0).await;
+    assert!(!out.contains("KEPT_56"), "{out}");
+    let log = node.log_text();
+    assert!(log.contains("terminal term_d4: path 2 hasn't acked for 5 s: dropped"), "{log}");
+}
+
+#[tokio::test]
+async fn the_listener_holds_its_limits() {
+    let dir = Scratch::new("tdirectmax");
+    let mut core = Mock::start(Opts::default()).await;
+    let _node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let app = App::new(&dir.path("secret.key"), 75, "shell");
+    let id = "term_d5";
+    let port = open_direct(&mut core, &ctl, 805, id, &app, &dir).await;
+
+    // 8 paths a terminal: a ninth's proof checks, but it's closed
+    let mut paths = Vec::new();
+    for _ in 0..8 {
+        paths.push(attach(port, &app, id).await);
+    }
+    let mut ninth = connect(port).await;
+    let theirs = hello(&mut ninth).await;
+    send_ws(&mut ninth, attach_msg(&app.key, id, &theirs, &[2; 16])).await;
+    assert!(closed_quietly(&mut ninth, 2.0).await, "a ninth path");
+
+    // 64 connections in all: the 8 paths and 56 that haven't attached; the next is turned away
+    let mut waiting = Vec::new();
+    for _ in 0..56 {
+        waiting.push(tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap());
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/term")).await.is_err(), "a 65th");
+    // room again once some go
+    drop(waiting);
+    paths.pop();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    paths.push(attach(port, &app, id).await);
 }

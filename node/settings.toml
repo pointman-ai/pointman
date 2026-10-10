@@ -182,6 +182,13 @@ type = "table"
 doc = "The proxy for the files it matches: `height`, `bitrate` and `audio_bitrate` over `[video]`'s."
 source = "node/src/cli/board.rs"
 
+[[group.setting]]
+key = "terminals.direct_port"
+type = "int"
+default = 7744
+doc = "The port terminals' frames come to the node on directly, from an app on this machine or its network, skipping core (docs/dev/terminals.md, Direct paths). Listened on, on every interface, only while a terminal is open here. 0 switches direct paths off: frames go through core."
+source = "node/src/config.rs"
+
 # ------------------------------------------------------------------------------------------- node-allow.toml
 
 [[group]]
@@ -678,5 +685,13 @@ hidden = true
 key = "--health-tools"
 type = "path"
 doc = "Tests: the only folder node health finds claude, codex, gemini, brew and npm in."
+source = "node/src/main.rs"
+hidden = true
+
+[[group.setting]]
+key = "--direct-listen"
+type = "string"
+default_doc = "every interface, on agent.toml's `[terminals] direct_port`"
+doc = "Tests: terminals' direct listener only on this address, e.g. `127.0.0.1:0`."
 source = "node/src/main.rs"
 hidden = true

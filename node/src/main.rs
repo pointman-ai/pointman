@@ -10,6 +10,7 @@ mod bench;
 mod cli;
 mod config;
 mod connectors;
+mod direct;
 mod docs_publish;
 mod extensions;
 mod files;
@@ -459,6 +460,10 @@ struct RunArgs {
     /// Seconds without a frame before a terminal is closed
     #[arg(long, default_value_t = terminals::IDLE.as_secs(), hide = true)]
     terminal_idle_secs: u64,
+    /// Terminals' direct listener only on this address, e.g. 127.0.0.1:0 [default: every interface, on
+    /// agent.toml's `[terminals] direct_port`]
+    #[arg(long, hide = true)]
+    direct_listen: Option<std::net::SocketAddr>,
     /// Send the machine's heartbeat, its open Claude Code sessions and its metrics, as the Python node
     /// did (reports.rs): on once this is the machine's only node
     #[arg(long)]
@@ -735,6 +740,8 @@ async fn run(a: RunArgs) -> Result<()> {
         }
     }
     let extensions_dir = config::extensions_dir(a.config.as_deref());
+    // --direct-listen (tests) replaces agent.toml's port
+    let direct_port = if a.direct_listen.is_some() { 0 } else { config::direct_port(a.config.as_deref()) };
     let agent_config = a.config.as_ref().map(|p| config::expand(p)).unwrap_or_else(config::default_config_path);
     let cfg = config::load(&config::Overrides {
         config: a.config,
@@ -937,6 +944,8 @@ async fn run(a: RunArgs) -> Result<()> {
             idle: Duration::from_secs(a.terminal_idle_secs.max(1)),
             max_life: terminals::MAX_LIFE,
             nonces: nonces.clone(),
+            direct_port,
+            direct_listen: a.direct_listen,
         },
         stream.clone(),
         sessions.clone(),
