@@ -50,9 +50,28 @@ enum PanelKeys {
                   let content = event.window?.contentView else { return event }
             var p = content.convert(event.locationInWindow, from: nil)
             if !content.isFlipped { p.y = content.bounds.height - p.y }
-            if let hit = frames.first(where: { $0.value.contains(p) })?.key { panels.focus(hit) }
+            let under = frames.first(where: { $0.value.contains(p) })?.key
+            logClick(event, at: p, panel: under, panels: panels)
+            if let under { panels.focus(under) }
             return event
         }
+    }
+
+    /// Which view a click with several panels lands on, in the log ("MARK CLICK"): James clicked a panel's
+    /// buttons and nothing happened while another panel was open beside it (649 [6610], 1018 [6648]), which
+    /// doesn't happen off screen. The view's class path and frame say what's on top there.
+    private static func logClick(_ event: NSEvent, at p: CGPoint, panel: UUID?, panels: Panels) {
+        guard let frame = event.window?.contentView?.superview else { return }
+        let hit = frame.hitTest(frame.convert(event.locationInWindow, from: nil))
+        var path: [String] = []
+        var at = hit
+        while let view = at, path.count < 5 {
+            path.append(String(String(describing: type(of: view)).prefix(48)))
+            at = view.superview
+        }
+        let box = hit.map { $0.convert($0.bounds, to: nil).integral }.map { "\(Int($0.minX)),\(Int(frame.bounds.height - $0.maxY)) \(Int($0.width))x\(Int($0.height))" } ?? "-"
+        let kind = panel.flatMap { panels.tree.panel($0) }.map { $0.content.map { "\($0.kind)" } ?? "empty" } ?? "none"
+        Perf.mark("CLICK \(Int(p.x)),\(Int(p.y)) panel \(kind)\(panel == panels.focused ? " (focused)" : "") → \(path.joined(separator: " < ")) at \(box)")
     }
 
     private static func isMain(_ window: NSWindow?) -> Bool {
