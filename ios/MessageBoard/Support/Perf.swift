@@ -108,6 +108,9 @@ enum FrameClock {
         return Double(t.tv_sec) + Double(t.tv_usec) / 1_000_000
     }()
 
+    /// the app has been in the background since it last came to the front
+    private static var wasAway = false
+
     static func sinceExec() -> Double { (Date().timeIntervalSince1970 - processStart) * 1000 }
 
     /// `done` at the start of the next frame.
@@ -121,11 +124,19 @@ enum FrameClock {
     }
 
     /// Coming back to the front, timed: "PERF resume" from the app's will-enter-foreground to the first
-    /// frame once it's active, then the longest frame of the second after.
+    /// frame once it's active, then the longest frame of the second after. Only after the background:
+    /// a launch enters the foreground too.
     static func watchResumes() {
         let center = NotificationCenter.default
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { wasAway = true }
+        }
         center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { Perf.start("resume") }
+            MainActor.assumeIsolated {
+                guard wasAway else { return }
+                wasAway = false
+                Perf.start("resume")
+            }
         }
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
