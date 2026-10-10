@@ -45,8 +45,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        // play review audio even with the silent switch on
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        // play review audio even with the silent switch on: off the main thread, where it held the first
+        // frame back ~45 ms (iolaunch, thread 7376)
+        Task.detached(priority: .userInitiated) {
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        }
         UNUserNotificationCenter.current().delegate = self
         Task { await NotificationActions.register() }     // Reply, and the decisions' buttons
         #if DEBUG

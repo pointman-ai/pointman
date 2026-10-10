@@ -26,6 +26,7 @@ struct DiskCache {
     func save(_ detail: ThreadDetail) { write(detail, "threads/\(detail.thread.id).json", keep: Self.keepThreads) }
 
     func inbox() -> InboxPage? { read("inbox.json") }
+    func inbox(then done: @escaping @MainActor (InboxPage) -> Void) { later("inbox.json", done) }
     func save(inbox: InboxPage) { write(inbox, "inbox.json") }
 
     func needsYou() -> [NeedsYouItem]? { read("needs-you.json") }
@@ -48,12 +49,13 @@ struct DiskCache {
         return out
     }
 
-    /// The same, read off the main thread (after the writes already asked for), for a launch: every
-    /// channel's list is the biggest thing kept, and the first screen doesn't need it.
+    /// The same, read off the main thread: every channel's list is the biggest thing kept, and the first
+    /// screen doesn't need it.
     func channels(then done: @escaping @MainActor ([Int: [ForumThread]]) -> Void) {
-        Self.writes.async(qos: .userInitiated, flags: .enforceQoS) {
-            guard let kept = channels() else { return }
-            Task { @MainActor in done(kept) }
+        later("channels.json") { (stored: [String: [ForumThread]]) in
+            var out: [Int: [ForumThread]] = [:]
+            for (k, v) in stored { if let id = Int(k) { out[id] = v } }
+            done(out)
         }
     }
 
@@ -72,6 +74,15 @@ struct DiskCache {
     private func read<T: Decodable>(_ name: String) -> T? {
         guard let data = try? Data(contentsOf: folder.appending(path: name)) else { return nil }
         return try? JSONDecoder().decode(T.self, from: data)
+    }
+
+    /// A file read and decoded off the main thread, after the writes already asked for, for what a launch's
+    /// first frame doesn't need (iolaunch, thread 7376): nothing if it isn't there.
+    private func later<T: Decodable>(_ name: String, _ done: @escaping @MainActor (T) -> Void) {
+        Self.writes.async(qos: .userInitiated, flags: .enforceQoS) {
+            guard let kept: T = read(name) else { return }
+            Task { @MainActor in done(kept) }
+        }
     }
 
     /// Encoded and written (atomically) off the main thread, one at a time in the order asked: every channel's

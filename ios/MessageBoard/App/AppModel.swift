@@ -317,7 +317,7 @@ final class AppModel {
         guard let disk else { return }
         restoring = true
         defer { restoring = false }
-        if inboxCache == nil { inboxCache = disk.inbox() }
+        if inboxCache == nil { disk.inbox { [weak self] in self?.restore(inbox: $0) } }
         if needsYouCache == nil { needsYouCache = disk.needsYou() }
         if config == nil { config = disk.config() }
         if channelCache.isEmpty { disk.channels { [weak self] in self?.restore(channels: $0) } }
@@ -331,6 +331,14 @@ final class AppModel {
             }
             if me == nil { me = kept.me }
         }
+    }
+
+    /// The inbox as this device kept it, unless core's came first.
+    private func restore(inbox kept: InboxPage) {
+        guard inboxCache == nil else { return }
+        restoring = true
+        defer { restoring = false }
+        inboxCache = kept
     }
 
     /// The channels' lists as this device kept them; any loaded while they were read win (and then all
