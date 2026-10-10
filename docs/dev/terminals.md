@@ -255,8 +255,9 @@ direct terminal adds two rules (ttyapp, thread 6653 [6662]):
   last one drops (`false`). Core passes it to the app, which can show it. It comes through core, so it can
   arrive after the app has attached again. **The app never drops a path for it:** it goes by its own
   signals, which are a close, the ack stall and the cap (loupe, 6653 [6737]).
-- **A gap skipped after 2 s is said.** The app shows "some output was lost" and sends a resize at the
-  current size, so a full-screen program redraws.
+- **A gap skipped after 2 s is said.** The app shows "some output was lost" and makes the program redraw:
+  a resize one row smaller, then back. A resize to the size it already has sends no SIGWINCH, so it would
+  redraw nothing (ttyapp, 6653 [6751]).
 - **While a terminal is direct,** core doesn't close it as idle: no frames reach core, and the node keeps
   its own 15 minutes. The node's `closed` then carries `bytes_up` and `bytes_down`, which core records as
   it does its own counts.
