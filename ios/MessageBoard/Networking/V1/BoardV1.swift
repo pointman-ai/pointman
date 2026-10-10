@@ -76,12 +76,12 @@ struct BoardV1 {
 
     /// Events neither app uses: every agent's rows at work changing ended the long poll about once a
     /// second on James's board (with run and status events, 25-81 polls a minute, thread 7376 [7455]).
-    static let ignored = ["work.updated", "agent.updated"]
+    static let ignored = ["work.updated"]
     /// Events that change something in place and can wait a few seconds: a thread's status and faces, a
-    /// run's step, a job, a project's item, a reaction. They come together, every `gatherFor` seconds at
-    /// most, or at once with a post.
+    /// run's step, a job, a project's item, a reaction, an agent's settings, a machine's node. They come
+    /// together, every `gatherFor` seconds at most, or at once with a post.
     static let gathered = ["thread.status", "thread.present", "run.updated", "job.updated", "item.created",
-                           "item.updated", "item.moved", "reaction.changed"]
+                           "item.updated", "item.moved", "reaction.changed", "agent.updated", "node.updated"]
     static let gatherFor = 5.0
 
     /// how long a long poll waits for its answer: core's wait and 5 s

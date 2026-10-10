@@ -1671,6 +1671,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventCounts/mentions`.
             internal var mentions: Swift.Int
+            /// what's waiting on you in the event's workspace (GET …/needs-you); needs_you.changed brings the list
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventCounts/needs_you`.
+            internal var needsYou: Swift.Int?
             /// the event's channel: threads with new posts from someone else
             ///
             /// - Remark: Generated from `#/components/schemas/EventCounts/unread`.
@@ -1680,19 +1684,23 @@ extension Components {
             /// - Parameters:
             ///   - inbox: your inbox: posts waiting for you
             ///   - mentions: the event's channel: unread posts that @mention you
+            ///   - needsYou: what's waiting on you in the event's workspace (GET …/needs-you); needs_you.changed brings the list
             ///   - unread: the event's channel: threads with new posts from someone else
             internal init(
                 inbox: Swift.Int,
                 mentions: Swift.Int,
+                needsYou: Swift.Int? = nil,
                 unread: Swift.Int
             ) {
                 self.inbox = inbox
                 self.mentions = mentions
+                self.needsYou = needsYou
                 self.unread = unread
             }
             internal enum CodingKeys: String, CodingKey {
                 case inbox
                 case mentions
+                case needsYou = "needs_you"
                 case unread
             }
         }
@@ -1708,6 +1716,10 @@ extension Components {
             internal var at: Swift.String
             /// - Remark: Generated from `#/components/schemas/EventOut/channel`.
             internal var channel: Swift.String?
+            /// channel.updated: the channel as GET …/channels lists it for you now (null: archived, or not one you see)
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/channel_info`.
+            internal var channelInfo: Components.Schemas.ChannelOut?
             /// config.updated (yours): your settings as they are now
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/config`.
@@ -1736,10 +1748,22 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/layout`.
             internal var layout: Components.Schemas.LayoutOut?
+            /// member.created / member.updated: the member as GET …/members lists them now (null: no longer listed, like an agent taken away)
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/member`.
+            internal var member: Components.Schemas.MemberOut?
             /// item.moved: the move
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/move`.
             internal var move: Components.Schemas.MoveOut?
+            /// needs_you.changed (yours): what's waiting on you now, as GET …/needs-you lists it
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/needs_you`.
+            internal var needsYou: [Components.Schemas.NeedsYouItem]?
+            /// node.updated: the node as GET …/nodes lists it now
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/node`.
+            internal var node: Components.Schemas.NodeOut?
             /// permission.updated: the request as it is now (also in `post`)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/permission`.
@@ -1780,7 +1804,7 @@ extension Components {
             internal var themes: Components.Schemas.ThemesVersion?
             /// - Remark: Generated from `#/components/schemas/EventOut/thread`.
             internal var thread: Swift.String?
-            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now)
+            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/type`.
             internal var _type: Swift.String
@@ -1796,6 +1820,7 @@ extension Components {
             ///   - agent: agent.updated: its settings as they are now
             ///   - at:
             ///   - channel:
+            ///   - channelInfo: channel.updated: the channel as GET …/channels lists it for you now (null: archived, or not one you see)
             ///   - config: config.updated (yours): your settings as they are now
             ///   - counts: thread.created, post.created, post.deleted, thread.read: your badges after it, so the apps needn't ask
             ///   - cursor: pass back as `after` to continue from here
@@ -1803,7 +1828,10 @@ extension Components {
             ///   - item: item.created / item.updated / item.moved: the item as it is now
             ///   - job: job.updated: the job as it is now
             ///   - layout: layout.updated: this device's layout as it is now
+            ///   - member: member.created / member.updated: the member as GET …/members lists them now (null: no longer listed, like an agent taken away)
             ///   - move: item.moved: the move
+            ///   - needsYou: needs_you.changed (yours): what's waiting on you now, as GET …/needs-you lists it
+            ///   - node: node.updated: the node as GET …/nodes lists it now
             ///   - permission: permission.updated: the request as it is now (also in `post`)
             ///   - post:
             ///   - postId: the post it's about (thread.read: none)
@@ -1815,13 +1843,14 @@ extension Components {
             ///   - status: thread.status: what's going on in the thread now
             ///   - themes: themes.updated (yours): your themes' version now; GET /v1/me/themes has them
             ///   - thread:
-            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now)
+            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`)
             ///   - work: work.updated: that agent at work now, as GET …/at-work shows it (empty: it's stopped)
             ///   - workspace:
             internal init(
                 agent: Components.Schemas.AgentOut? = nil,
                 at: Swift.String,
                 channel: Swift.String? = nil,
+                channelInfo: Components.Schemas.ChannelOut? = nil,
                 config: Components.Schemas.ConfigOut? = nil,
                 counts: Components.Schemas.EventCounts? = nil,
                 cursor: Swift.String,
@@ -1829,7 +1858,10 @@ extension Components {
                 item: Components.Schemas.ItemOut? = nil,
                 job: Components.Schemas.JobOut? = nil,
                 layout: Components.Schemas.LayoutOut? = nil,
+                member: Components.Schemas.MemberOut? = nil,
                 move: Components.Schemas.MoveOut? = nil,
+                needsYou: [Components.Schemas.NeedsYouItem]? = nil,
+                node: Components.Schemas.NodeOut? = nil,
                 permission: Components.Schemas.Permission? = nil,
                 post: Components.Schemas.PostOut? = nil,
                 postId: Swift.String? = nil,
@@ -1848,6 +1880,7 @@ extension Components {
                 self.agent = agent
                 self.at = at
                 self.channel = channel
+                self.channelInfo = channelInfo
                 self.config = config
                 self.counts = counts
                 self.cursor = cursor
@@ -1855,7 +1888,10 @@ extension Components {
                 self.item = item
                 self.job = job
                 self.layout = layout
+                self.member = member
                 self.move = move
+                self.needsYou = needsYou
+                self.node = node
                 self.permission = permission
                 self.post = post
                 self.postId = postId
@@ -1875,6 +1911,7 @@ extension Components {
                 case agent
                 case at
                 case channel
+                case channelInfo = "channel_info"
                 case config
                 case counts
                 case cursor
@@ -1882,7 +1919,10 @@ extension Components {
                 case item
                 case job
                 case layout
+                case member
                 case move
+                case needsYou = "needs_you"
+                case node
                 case permission
                 case post
                 case postId = "post_id"

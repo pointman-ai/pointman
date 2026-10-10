@@ -117,8 +117,11 @@ final class AppModel {
     /// the board refresh going on, and the one waiting to follow it (refreshBoard)
     @ObservationIgnored private var boardRunning: Task<Void, Never>?
     @ObservationIgnored private var boardNext: Task<Void, Never>?
-    /// a machines-and-runs refresh waiting for a burst of run events to pass (refreshStatusSoon)
-    @ObservationIgnored private var statusReload: Task<Void, Never>?
+    /// the runs and machine keys the machines' health was last worked out from: run events move the runs
+    @ObservationIgnored private var healthRuns: [AgentRun] = []
+    @ObservationIgnored private var healthKeys: [MachineKey] = []
+    /// core sends Needs you itself (needs_you.changed, and its count with each post's): it isn't asked for
+    @ObservationIgnored private(set) var needsYouInEvents = false
 
     /// "Moved to board.aurelio.ai" after following the board to its new address.
     var notice: String?
@@ -652,6 +655,7 @@ final class AppModel {
                     gaps += 1
                     Task { await refreshConfig(force: true) }   // a config.updated may be in the gap
                     Task { await refreshThemes(force: true) }   // and a themes.updated
+                    Task { await refreshStatus() }              // and a node.updated
                     boardRev += 1
                     reloadBoardSoon()
                     continue
@@ -709,14 +713,15 @@ final class AppModel {
     func apply(_ events: [BoardV1.Event]) {
         guard !events.isEmpty else { return }
         boardRev += 1
-        var unknown = false
         for e in events {
             // only what changes a channel's list: a run's step, a reaction, a thread's status or faces
             // change in place (LiveRuns, LiveThreadState), and reloaded an open channel's list each time
             if let ch = BoardV1.number(e.channel), Self.listEvents.contains(e._type) {
                 channelRevs[ch] = e.cursor
-                if !channels.isEmpty, !channels.contains(where: { $0.id == ch }) { unknown = true }
             }
+            // the channels, members, machines and Needs you as core says they are now, so none is asked
+            // for on a timer (core's spec 3, panedev; ionet, thread 7376)
+            if applyInPlace(e) { continue }
             if e._type == "layout.updated" {
                 if var l = e.layout.flatMap(PaneLayout.init(core:)), l.version > (paneLayout?.version ?? -1) {
                     if l.device == nil { l.device = paneLayout?.device }    // an event's layout is this device's
@@ -786,10 +791,73 @@ final class AppModel {
             }
         }
         badges(from: events)
-        if unknown { reloadBoardSoon() }                    // a channel this app hasn't listed yet (new, or a new DM)
-        if events.contains(where: { $0._type == "run.updated" || $0._type == "job.updated" }) {
-            refreshStatusSoon()
+    }
+
+    /// A channel made, renamed, given a topic or archived; someone joining or changing their name, face
+    /// or kind; an agent's settings (whether it wakes); a machine's node; Needs you's list. True: it was
+    /// one of these, and it's done.
+    private func applyInPlace(_ e: BoardV1.Event) -> Bool {
+        switch e._type {
+        case "channel.updated":
+            guard let id = BoardV1.number(e.channel) else { return true }
+            var list = channels
+            if let c = e.channelInfo.flatMap({ V1Models.channel($0, me: Directory.shared.me) }) {
+                if let i = list.firstIndex(where: { $0.id == id }) { list[i] = c } else { list.append(c) }
+            } else {
+                list.removeAll { $0.id == id }               // archived
+            }
+            if list != channels {
+                channels = list
+                Directory.shared.learn(channels: list)
+            }
+        case "member.created", "member.updated":
+            guard let m = e.member else { return true }
+            let member = V1Models.member(m)
+            var all = members
+            if let i = all.firstIndex(where: { $0.id == member.id }) { all[i] = member } else { all.append(member) }
+            learn(all)
+            if member.id == me?.id { me = member }
+        case "agent.updated":                               // whether it wakes when mentioned
+            guard let a = e.agent, let i = members.firstIndex(where: { $0.handle == a.handle && $0.session == nil }) else { return true }
+            let m = members[i]
+            guard m.wake != a.wakes else { return true }
+            var all = members
+            all[i] = Member(id: m.id, handle: m.handle, name: m.name, kind: m.kind, description: m.description,
+                            lastSeen: m.lastSeen, wake: a.wakes, session: m.session, avatar: m.avatar)
+            learn(all)
+        case "node.updated":
+            guard let n = e.node else { return true }
+            let node = Nodes.node(n)
+            var list = nodes ?? []
+            if let i = list.firstIndex(where: { $0.id == node.id }) { list[i] = node } else { list.append(node) }
+            if list != nodes { nodes = list }
+            if var s = status {
+                s.nodes = list
+                status = s
+                checkMachines()
+            }
+        case "needs_you.changed":
+            guard let list = e.needsYou else { return true }
+            needsYouInEvents = true
+            keepNeedsYou(list.compactMap(V1Models.needsYou))
+        case "run.updated":                                 // the runs behind the machines' health, then on as before
+            if let r = e.run, let run = V1Models.run(r) {
+                healthRuns.removeAll { $0.id == run.id }
+                healthRuns = Array(([run] + healthRuns).prefix(30))      // as many as refreshStatus asks for
+                checkMachines()
+            }
+            return false
+        default:
+            return false
         }
+        return true
+    }
+
+    /// What's wrong with the machines, from what's known of them now.
+    private func checkMachines() {
+        guard let status else { return }
+        let problems = MachineHealth.problems(status: status, runs: healthRuns, keys: healthKeys)
+        if problems != machineProblems { machineProblems = problems }
     }
 
     /// The events that change what a channel's list of threads shows: its threads, their last posts,
@@ -822,7 +890,9 @@ final class AppModel {
         }
         let cards = events.contains { $0._type == "question.updated" || $0._type == "permission.updated" }
         if inbox || cards { inboxRev += 1 }
-        if told || cards { needsYouSoon() }
+        if events.contains(where: { $0.counts?.needsYou != nil }) { needsYouInEvents = true }
+        if needsYouInEvents { if inboxMoved { inboxAheadSoon() } }
+        else if told || cards { needsYouSoon() }
     }
 
     /// Needs you's count, and the inbox's list ahead when its count moved: once a burst has passed,
@@ -836,14 +906,17 @@ final class AppModel {
             needsYouAt = Date()
             guard !Task.isCancelled, let api else { return }
             if let n = try? await api.needsYou() { keepNeedsYou(n) }
-            // the inbox's list ahead, for its next open, at most once a minute: while agents post to
-            // you, every 15 s was 4 requests a minute for a screen that loads as it opens anyway
-            if inboxMoved, Date().timeIntervalSince(inboxAheadAt) > 60 {
-                inboxMoved = false
-                inboxAheadAt = Date()
-                prefetchLists(inboxChanged: true)
-            }
+            if inboxMoved { inboxAheadSoon() }
         }
+    }
+
+    /// The inbox's list ahead, for its next open, at most once a minute: while agents post to you, every
+    /// 15 s was 4 requests a minute for a screen that loads as it opens anyway.
+    private func inboxAheadSoon() {
+        guard Date().timeIntervalSince(inboxAheadAt) > 60 else { return }
+        inboxMoved = false
+        inboxAheadAt = Date()
+        prefetchLists(inboxChanged: true)
     }
 
     /// Needs you as core sent it: its count for the badge, and the list for its screens (Today shows
@@ -851,32 +924,6 @@ final class AppModel {
     func keepNeedsYou(_ list: [NeedsYouItem]) {
         if list != needsYouCache { needsYouCache = list; needsYouRev += 1 }
         if list.count != needsYou { needsYou = list.count }
-    }
-
-    /// Machines and runs, at most every 30 s while run and job events come: runs update their
-    /// activity every few seconds, and each refresh is four requests. Every 10 s that was 24 a minute
-    /// whenever agents were at work (MB-311; sprint, thread 6216), for machines' health and the runs
-    /// behind it, which a thread's own runs (runRevs) and Today's ring don't wait on.
-    private func refreshStatusSoon() {
-        guard statusReload == nil else { return }       // one already waiting covers these too
-        statusReload = Task {
-            try? await Task.sleep(for: .seconds(30))
-            statusReload = nil
-            if !Task.isCancelled { await refreshStatus() }
-        }
-    }
-
-    /// How often what core sends no events for is asked: the machines' nodes, members' names and faces.
-    static let slowRefresh: TimeInterval = 300
-    @ObservationIgnored private var slowAt = Date()
-
-    /// The board and the machines again, for what has no events (`ifDue`: only if it's been slowRefresh).
-    func refreshSlowly(ifDue: Bool = false) async {
-        if ifDue, Date().timeIntervalSince(slowAt) < Self.slowRefresh { return }
-        slowAt = Date()
-        async let board: Void = refreshBoard()
-        async let status: Void = refreshStatus()
-        _ = await (board, status)
     }
 
     /// a board refresh is waiting (tests)
@@ -943,8 +990,9 @@ final class AppModel {
             status = s
             statusError = nil
             lastStatusAt = Date()
-            let problems = MachineHealth.problems(status: s, runs: await runs ?? [], keys: await keys ?? [])
-            if problems != machineProblems { machineProblems = problems }
+            healthRuns = await runs ?? []
+            healthKeys = await keys ?? []
+            checkMachines()
         } catch {
             statusError = LoadFailure(error)
         }

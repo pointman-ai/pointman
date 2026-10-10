@@ -126,28 +126,19 @@ struct MainTabs: View {
         }
         .task {
             // the board, the machines and the badges at launch, in one request with the rest of the first
-            // screen (launchAnswer); from then on core's events keep them current (followEvents). What has
-            // no events yet, the machines' nodes and members' names and faces, is asked every 5 minutes
-            // while the app is in front (it was the board every 60 s and the machines every 3 minutes;
-            // ionet, thread 7376)
+            // screen (launchAnswer); from then on core's events keep them current (followEvents): the
+            // channels, members, nodes and Needs you too, so nothing is asked on a timer (it was the board
+            // every 60 s and the machines every 3 minutes; ionet, thread 7376)
             await model.preferFallback()
             _ = await model.launchAnswer()
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(AppModel.slowRefresh))
-                if model.away { continue }
-                await model.refreshSlowly(ifDue: true)
-            }
         }
         .task { await model.followEvents() }        // others' posts the moment they're written
         .task { await model.openTerminalFromLaunch() }
         .task { await model.registerDevice() }                // MB-271: this device's key, for signed terminals
         .onChange(of: phase) { _, new in
             // first: the events stop in the background, and back, a new connection and the events again,
-            // which bring what happened meanwhile (and the slow parts, if they're due)
-            if new == .background { model.wentAway() } else if new == .active, model.away {
-                model.cameBack()
-                Task { await model.refreshSlowly(ifDue: true) }
-            }
+            // which bring what happened meanwhile (or say there's a gap, and what shows loads again)
+            if new == .background { model.wentAway() } else if new == .active, model.away { model.cameBack() }
             if new == .background { model.terminal?.wentAway() } else if new == .active { model.terminal?.cameBack() }
             // panes too: after a while away core has closed them, so they open again (shipwright, 5179 [5451])
             if new == .background { model.paneHubFor?.hub.wentAway() } else if new == .active {
