@@ -133,8 +133,14 @@ final class AppModel {
     /// your layout as core has it last (Panes/PaneLayout.swift): read at launch, saved, and moved on by
     /// layout.updated when another of your apps or an agent changes it
     var paneLayout: PaneLayout?
-    /// your settings as core has them last (Support/AppConfig.swift): nil until read. Your keys follow them.
-    var config: AppConfig? { didSet { Keys.shared.adopt(config) } }
+    /// your settings as core has them last (Support/AppConfig.swift): nil until read, or kept on this device
+    /// from the last launch, so the first frame has them. Your keys follow them.
+    var config: AppConfig? {
+        didSet {
+            Keys.shared.adopt(config)
+            if !restoring, let config { disk?.save(config: config) }
+        }
+    }
     @ObservationIgnored var configAskedAt: Date?
     /// a machine key the person is checking before anything is sealed to it (Support/TerminalSigning.swift)
     var keyCheck: MachineKeyCheck?
@@ -313,6 +319,7 @@ final class AppModel {
         defer { restoring = false }
         if inboxCache == nil { inboxCache = disk.inbox() }
         if needsYouCache == nil { needsYouCache = disk.needsYou() }
+        if config == nil { config = disk.config() }
         if channelCache.isEmpty { disk.channels { [weak self] in self?.restore(channels: $0) } }
         if channels.isEmpty, let kept = disk.board() {
             keptBoard = kept

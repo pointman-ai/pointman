@@ -37,6 +37,9 @@ struct DiskCache {
     func board() -> KeptBoard? { read("board.json") }
     func save(board: KeptBoard) { write(board, "board.json") }
 
+    func config() -> AppConfig? { read("config.json") }
+    func save(config: AppConfig) { write(config, "config.json") }
+
     /// Each channel's threads (JSON's keys are strings, so the ids go as text).
     func channels() -> [Int: [ForumThread]]? {
         guard let stored: [String: [ForumThread]] = read("channels.json") else { return nil }
