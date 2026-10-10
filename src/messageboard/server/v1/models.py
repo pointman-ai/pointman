@@ -1722,6 +1722,17 @@ class NewTerminal(BaseModel):
                                             "terminal to it")
     signed: Signed | None = Field(None, description='op "terminal.open", kind, handle, folder, open_id and '
                                                     "sealed_key_sha256 (of its 92 bytes, lowercase hex)")
+    driver: str | None = Field(None, pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$",
+                               description="shell: the agent (its handle, no @) let type in it, as the layout pane "
+                                           "an agent opened says (docs/dev/agent-terminals.md); signed with "
+                                           "driver_until")
+    driver_until: int | None = Field(None, description="until when the driver may type: unix seconds, at most "
+                                                       "8 h ahead")
+    driver_mode: Literal["read", "type"] = Field("type", description="what the driver may do: read it, or type "
+                                                                     "and read")
+    pane_ref: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{8,64}$",
+                                 description="the layout pane's `ref` this opens, for routing an agent's typing; "
+                                             "not signed")
 
 
 class TerminalOut(BaseModel):

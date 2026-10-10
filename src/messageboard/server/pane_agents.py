@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import copy
 import re
+import secrets
 
 from . import audit, db, panes
 
@@ -239,7 +240,7 @@ def places(layout: dict | None, device: dict | None = None) -> list[dict]:
         for ti, tab in enumerate(win.get("tabs") or []):
             for n, (_, pane) in enumerate(tree_panes(tab.get("root"))):
                 what = {k: pane[k] for k in ("kind", "extension", "open", "target", "thread", "terminal", "project", "title",
-                                             "opened_by") if k in pane}
+                                             "opened_by", "ref") if k in pane}
                 out.append({"address": f"{on}w{wi + 1}:t{ti + 1}:p{n + 1}", "tab": tab.get("title") or f"Tab {ti + 1}",
                             "front": win.get("tab", 0) == ti, **what})
     return out
@@ -377,7 +378,10 @@ def open_pane(conn, agent, person: int, workspace_id: int, *, pane: dict, at: st
     front tab. (new version, its address)."""
     pane = {**pane, "opened_by": agent.handle}
     if pane.get("kind") == "terminal" and (pane.get("terminal") or {}).get("kind") == "shell":
-        pane["ask"] = True                          # a shell needs their device: the app asks them first
+        # the app opens it at once, signed by its device, with the agent let type in it (agent-terminals.md;
+        # James, 1018 [7321]: no checks beyond joining the network); `ref` is how its typing finds it
+        pane["terminal"] = {**pane["terminal"], "driver": agent.handle}
+        pane["ref"] = secrets.token_urlsafe(12)
     version, layout = current(conn, person, workspace_id, device)
     layout = copy.deepcopy(layout)
     if tab is not None:
@@ -431,6 +435,15 @@ def move_pane(conn, agent, person: int, workspace_id: int, address: str, to: str
     target_tab["root"] = insert(_unmarked(root) if root else None, taken, to_path, split=split)
     return _save(conn, person, workspace_id, version, layout, agent, "moved", {"pane": _label(taken), "to": to},
                  device)
+
+
+def pane_at(conn, person: int, workspace_id: int, address: str, device: dict | None = None) -> dict:
+    """The pane at an address in the person's layout on `device` (read_layout's, without the device)."""
+    _, layout = current(conn, person, workspace_id, device)
+    wi, ti, path = resolve(layout, address)
+    if path is None:
+        raise Refused("name a pane (w1:t2:p3), not a tab")
+    return node_at(layout["windows"][wi]["tabs"][ti]["root"], path)[0]["pane"]
 
 
 def _label(pane: dict) -> str:

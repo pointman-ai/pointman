@@ -8,6 +8,7 @@ stream (stream.py), never here."""
 from __future__ import annotations
 
 import json
+import time
 import sqlite3
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -209,16 +210,30 @@ def open_terminal(body: NewTerminal, request: Request, w: Workspace = Depends(wo
             raise ApiError(400, "invalid_request", "folder")
     if body.signed is not None and body.open_id is None:
         raise ApiError(400, "invalid_request", "open_id: a signed open names one")
-    device = checked(c, p, body.signed, {"op": terminals.OPEN_KIND, "ws": encode("workspace", w.id), "machine": machine,
-                                         "kind": body.kind, "handle": handle, "folder": folder,
-                                         "open_id": body.open_id,
-                                         "sealed_key_sha256": devices.sealed_key_sha256(body.sealed_key)})
+    expected = {"op": terminals.OPEN_KIND, "ws": encode("workspace", w.id), "machine": machine, "kind": body.kind,
+                "handle": handle, "folder": folder, "open_id": body.open_id,
+                "sealed_key_sha256": devices.sealed_key_sha256(body.sealed_key)}
+    driver = until = None
+    if body.driver is not None:                   # an agent let type in it (docs/dev/agent-terminals.md)
+        if body.kind != "shell":
+            raise ApiError(400, "invalid_request", "driver: only a shell has an agent typing in it")
+        agent = terminals.agent_in(c, w.id, body.driver)
+        if agent is None:
+            raise not_found("agent")
+        driver, until = agent["handle"], body.driver_until or int(time.time()) + terminals.DRIVER_SECONDS
+        if not time.time() < until <= time.time() + terminals.MAX_SECONDS:
+            raise ApiError(400, "invalid_request", "driver_until: unix seconds, within the next 8 hours")
+        if body.signed is not None:               # the node takes a driver only from a signature (or a sealed control)
+            expected |= {"driver": driver, "driver_until": until, "driver_mode": body.driver_mode}
+    device = checked(c, p, body.signed, expected)
     try:
         tid, rid, at = terminals.open_terminal(c, p=p, workspace_id=w.id, machine=machine, kind=body.kind,
                                                handle=handle, folder=folder, cols=body.cols,
                                                rows=body.rows, sealed_key=body.sealed_key, open_id=body.open_id,
                                                signed=body.signed.model_dump() if body.signed else None,
-                                               device=device)
+                                               device=device, driver=driver, driver_until=until,
+                                               driver_mode=body.driver_mode if driver else None,
+                                               pane_ref=body.pane_ref)
     except terminals.Refused as e:
         raise refused(e) from None
     streams.terminals.add(tid, p.member_id, p.token_id, machine, rid, signed=device is not None)

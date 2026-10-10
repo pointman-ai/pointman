@@ -1,0 +1,14 @@
+# Walkthrough: a behaviour (docs/dev/behaviors.md): how an agent takes its person through something in a
+# shell on their screen, or takes over or reviews one of theirs (docs/dev/agent-terminals.md; MB-386).
+# The node adds SKILL.md's body after the wake prompt for each agent it's switched on for.
+
+[extension]
+id = "walkthrough"
+name = "Walkthrough"
+version = "0.1.0"
+publisher = "aurelio"
+summary = "Show people how in a shell on their screen, one step at a time, and take over or review theirs."
+
+[behavior]
+skill = "SKILL.md"
+clients = ["claude", "codex", "gemini"]

@@ -34,6 +34,9 @@ log = logging.getLogger("messageboard.terminals")
 
 OPEN_KIND = "terminal.open"
 ANSWER_KIND = "session.answer"
+DRIVE_KIND = "terminal.drive"             # an agent typing in, or reading, a shell it was let drive
+DRIVE_OPS = ("send", "read", "wait")
+DRIVER_SECONDS = 3600                     # a driver's time from the open, renewed by the node on each use
 # core's own commands to a node, sent only by its own routes (owners' devices only: here, permissions.py,
 # panes.py's) and only to a node bound to that machine, never claimed over HTTP: a terminal's, an answer's, a
 # permission rule's, a pane's and a device approval's (devices.py)
@@ -55,12 +58,14 @@ SWEEP_SECONDS = 10
 OPEN_PER_PERSON = 8
 MAX_OPTIONS = 12
 APP_OPS = ("resize", "keys", "close")     # what an app may send about a terminal
-NODE_OPS = ("opened", "closed", "close", "direct")  # and a node (direct: a path of its own attached or gone)
+NODE_OPS = ("opened", "closed", "close", "direct", "driver")  # and a node (direct: a path of its own attached or
+                                                             # gone; driver: who may type there now, and until)
 NUMBER = re.compile(r"[0-9]{1,18}")       # ids' numbers: ASCII digits only ("²" is a digit to str.isdigit)
 OPTION_KEY = re.compile(r"[\x20-\x7e]{1,16}")    # typed into a pane: printable ASCII, never a control key
 PANE = re.compile(r"[A-Za-z0-9:._-]{1,128}")
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")    # shown, never obeyed: no escapes in a card
 ADDRESS = re.compile(r"[0-9A-Fa-f.:%a-z]{2,64}")   # an IPv4 or IPv6 address (with a zone), for a direct path
+HANDLE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 IROH_ID = re.compile(r"[a-z0-9]{1,64}")
 MAX_ADDRS = 8
 
@@ -249,27 +254,75 @@ def target_of(kind: str, handle: str | None, folder: str | None) -> str:
 
 def open_terminal(conn, *, p, workspace_id: int, machine: str, kind: str, handle: str | None, folder: str | None,
                   cols: int, rows: int, sealed_key: str, open_id: str | None = None, signed: dict | None = None,
-                  device: str | None = None) -> tuple[int, int, float]:
+                  device: str | None = None, driver: str | None = None, driver_until: int | None = None,
+                  driver_mode: str | None = None, pane_ref: str | None = None) -> tuple[int, int, float]:
     """The record and the node's command: (terminal id, request id, opened at). At most OPEN_PER_PERSON
-    open at once, counted under the transaction's writer lock, so two opens at once can't both pass."""
+    open at once, counted under the transaction's writer lock, so two opens at once can't both pass. A
+    `driver` is the agent the person lets read (`driver_mode` read) or type (type) here until `driver_until`
+    (docs/dev/agent-terminals.md)."""
     t = db.now()
     with db.transaction(conn):
         if conn.execute("SELECT COUNT(*) FROM terminals WHERE member_id = ? AND closed_at IS NULL",
                         (p.member_id,)).fetchone()[0] >= OPEN_PER_PERSON:
             raise Refused(429, "rate_limited", f"at most {OPEN_PER_PERSON} terminals open at once: close one")
+        if pane_ref and conn.execute("""SELECT 1 FROM terminals WHERE member_id = ? AND pane_ref = ?
+                                        AND closed_at IS NULL""", (p.member_id, pane_ref)).fetchone():
+            # a pane on a layout two devices share: the first to open it holds it (its key is that app's)
+            raise Refused(409, "conflict", "that pane's shell is open already, on another of your devices")
         tid, = conn.execute("""INSERT INTO terminals (workspace_id, member_id, token_id, machine, kind, handle,
-                                                      folder, opened_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                                                      folder, opened_at, driver, driver_until, driver_mode,
+                                                      pane_ref)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                             (workspace_id, p.member_id, getattr(p, "token_id", None), machine, kind, handle,
-                             folder, t)).fetchone()
+                             folder, t, driver, driver_until, driver_mode, pane_ref)).fetchone()
         rid = queue(conn, OPEN_KIND, {"terminal": f"term_{tid}", "kind": kind, "handle": handle,
                                       "folder": folder, "cols": cols, "rows": rows, "sealed_key": sealed_key,
-                                      "keys": kind == "shell", "open_id": open_id, "signed": signed}, machine, p,
-                    workspace_id)
+                                      "keys": kind == "shell", "open_id": open_id, "signed": signed}
+                    | ({"driver": driver, "driver_until": driver_until, "driver_mode": driver_mode} if driver else {}),
+                    machine, p, workspace_id)
         conn.execute("UPDATE terminals SET request_id = ? WHERE id = ?", (rid, tid))
         audit.by(conn, p, "terminal.opened", f"term_{tid}",
-                 {"machine": machine, "kind": kind, "target": target_of(kind, handle, folder), "device": device},
-                 workspace_id)
+                 {"machine": machine, "kind": kind, "target": target_of(kind, handle, folder), "device": device}
+                 | ({"driver": f"@{driver}", "driver_mode": driver_mode} if driver else {}), workspace_id)
     return tid, rid, t
+
+
+# ---------------------------------------------------------------- agents driving a shell (agent-terminals.md)
+
+
+def driven(conn, workspace_id: int, person: int, pane_ref: str | None):
+    """The open shell of the person's that an agent opened as the layout pane `pane_ref`, else None."""
+    if not pane_ref:
+        return None
+    return conn.execute("""SELECT * FROM terminals WHERE workspace_id = ? AND member_id = ? AND pane_ref = ?
+                           AND closed_at IS NULL ORDER BY id DESC LIMIT 1""",
+                        (workspace_id, person, pane_ref)).fetchone()
+
+
+def drive(conn, term, agent, op: str, params: dict) -> int:
+    """Queue `terminal.drive` for the node that holds the terminal: the request id. Refused unless the agent
+    is its driver, and its time hasn't run out (the node checks both again, against what the app signed)."""
+    if term["driver"] != agent.handle:
+        who = f"@{term['driver']}" if term["driver"] else "no agent"
+        raise Refused(403, "forbidden", f"{who} may use that terminal: ask them to tap Let @{agent.handle} read "
+                                        f"(or type) on it")
+    if op == "send" and term["driver_mode"] != "type":
+        raise Refused(403, "forbidden", f"you may only read that terminal: ask them to tap Let @{agent.handle} type")
+    if term["driver_until"] is not None and term["driver_until"] < db.now():
+        raise Refused(403, "forbidden", "your time typing there ran out: ask them to let you again")
+    with db.transaction(conn):
+        rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+                                                    created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                           (DRIVE_KIND, json.dumps({"terminal": f"term_{term['id']}", "handle": agent.handle, "op": op,
+                                                    **params}),
+                            agent.handle, agent.member_id, term["machine"], term["workspace_id"], db.now(),
+                            db.now())).fetchone()[0]
+        audit.record(conn, agent.member_id, "terminal.driven", f"term_{term['id']}",
+                     {"machine": term["machine"], "op": op,
+                      "bytes": len((params.get("text") or "").encode()) + sum(len(k) for k in params.get("keys") or [])},
+                     token_id=getattr(agent, "token_id", None), token_kind=getattr(agent, "token_kind", None),
+                     workspace_id=term["workspace_id"])
+    return rid
 
 
 def record_close(conn, tid: int, reason: str, up: int, down: int) -> None:
@@ -373,6 +426,16 @@ def frame(msg: dict, ops: tuple[str, ...]) -> tuple[int, dict] | None:
         if not isinstance(msg.get("on"), bool):
             return None
         out["on"] = msg["on"]
+    if op == "driver":                    # the node's word on who may type now: a handle and until, or none
+        handle, until = msg.get("handle"), msg.get("until")
+        mode = msg.get("mode")
+        if handle is None:
+            out["handle"], out["until"], out["mode"] = None, None, None
+        elif (isinstance(handle, str) and HANDLE.fullmatch(handle) and type(until) is int and 0 < until < 1 << 40
+              and mode in ("read", "type")):
+            out["handle"], out["until"], out["mode"] = handle, until, mode
+        else:
+            return None
     return tid, out
 
 
@@ -494,6 +557,8 @@ class Relay:
             t.down += _bytes(out["data"])
         if out.get("op") == "direct":
             t.direct = out["on"]
+        if out.get("op") == "driver":         # kept for routing an agent's terminal.drive (the node decides)
+            await asyncio.to_thread(self._driver, t.id, out["handle"], out["until"], out["mode"])
         if out.get("op") == "closed":         # what went on its direct paths, counted by the node
             t.up += out.pop("bytes_up", 0)
             t.down += out.pop("bytes_down", 0)
@@ -519,6 +584,14 @@ class Relay:
         except Exception:  # noqa: BLE001 - the record failing mustn't keep a terminal open (logged above)
             pass
         log.info("terminal term_%d on %s closed: %s", t.id, t.machine, reason)
+
+    def _driver(self, tid: int, handle: str | None, until: int | None, mode: str | None) -> None:
+        conn = db.connect(self.db_path)
+        try:
+            conn.execute("UPDATE terminals SET driver = ?, driver_until = ?, driver_mode = ? WHERE id = ?",
+                         (handle, until, mode, tid))
+        finally:
+            conn.close()
 
     def _record(self, tid: int, reason: str, up: int, down: int) -> None:
         conn = db.connect(self.db_path)

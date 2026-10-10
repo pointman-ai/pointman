@@ -296,10 +296,11 @@ can't: a person's panes are theirs alone.
 
   | Tool | Does |
   |---|---|
-  | `open_pane(extension, pane, target \| thread_id \| terminal_of \| project \| page, device?, at?, split?, new_tab?)` | Opens one on `device`: an extension's pane, a thread, a terminal on an agent's session, a project's board (its key), or a web page by its https:// link (the apps' own `page` pane, as a Spacesheep page an agent made; thread 6914). Beside `at` (a pane, or into a tab), else beside the thread the agent is working in, else in the front tab; `new_tab` puts it in a new tab. Answers its address and whether that device's app is open now |
+  | `open_pane(extension, pane, target \| thread_id \| terminal_of \| project \| page \| shell, device?, at?, split?, new_tab?)` | Opens one on `device`: an extension's pane, a thread, a terminal on an agent's session, a shell it types in (`{machine, folder}`), a project's board (its key), or a web page by its https:// link (the apps' own `page` pane, as a Spacesheep page an agent made; thread 6914). Beside `at` (a pane, or into a tab), else beside the thread the agent is working in, else in the front tab; `new_tab` puts it in a new tab. Answers its address and whether that device's app is open now |
   | `move_pane(pane, to, split?)` | Moves one beside another, or into a tab, on the same device |
   | `close_pane(pane)` | Closes one |
-  | `read_layout()` | Each device (open now or not), then each of its panes' address, tab and what it is, never what's in it |
+  | `read_layout()` | Each device (open now or not), then each of its panes' address, tab and what it is, never what's in it; for a shell, who may read or type in it |
+  | `terminal_send(pane, text?, keys?)`, `terminal_read(pane, lines?)`, `terminal_wait(pane, pattern, timeout?)` | Type in, read, or wait on a shell the agent was let drive ([agent-terminals.md](agent-terminals.md)) |
 
   The person's switch is two settings ([config.md](config.md)): `app.panes.agents` (all agents) and
   `app.panes.blocked` (some, by handle). A web page also needs `app.links.open` at `pane`, the default: at
@@ -312,9 +313,12 @@ can't: a person's panes are theirs alone.
   pane waits behind a badge unless the person is in the thread that agent is working in.
 - **An off switch.** A person can turn it off for themselves (Settings › Panes › "Let agents arrange
   my panes") or for one agent, and the tools then say so to the agent.
-- **What an agent can't do with them:** see inside a pane; open anything for someone else; open a
-  shell on its own. A shell still needs the person's device to sign, so an agent's `open_pane` for one
-  shows as a request the person approves.
+- **Shells an agent types in** ([agent-terminals.md](agent-terminals.md), MB-386): `open_pane(shell=…)`
+  puts a shell on the person's screen that their app opens at once, signed by its device, with the agent
+  let type there; `terminal_send`, `terminal_read` and `terminal_wait` drive it. A person also lets an
+  agent read or type in a shell of their own (Let @x read, Let @x type), and takes it back with a tap.
+- **What an agent can't do with them:** see inside a pane, unless it's a shell it was let read or type in;
+  open anything for someone else.
 
 ## Terminals: built in, or your own
 

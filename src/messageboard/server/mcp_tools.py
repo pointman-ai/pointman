@@ -112,6 +112,11 @@ READ_ONLY = {"read_thread", "read_channel", "get_message", "search", "list_chann
              "who_is_available", "get_asset", "get_profile", "list_syncs", "usage", "read_project", "find_items"}
 
 MAIN_ROLES = ("video", "image", "audio", "usdz", "document", "preview", "poster", "thumb")
+MAX_SEND = 4096           # characters terminal_send types at once
+MAX_WAIT = 50             # seconds terminal_wait waits at most (a tool call's own limit is about a minute)
+OPEN_WAIT = 8.0           # seconds a terminal tool waits for a shell just put on their screen to open
+DRIVE_GRACE = 5.0         # seconds beyond a drive's own wait for its node to answer
+DRIVE_KEY = re.compile(r"(?:[CMS]-)*[A-Za-z0-9]{1,12}|F[0-9]{1,2}")   # herdr's key names: Enter, Tab, C-c, Up…
 REFRESH_EVERY = 10.0     # seconds: the MCP instructions' directory is rebuilt at most this often
 
 
@@ -1577,14 +1582,17 @@ def build(ctx) -> MCPServer:
     @mcp.tool()
     async def open_pane(context: Context, extension: str | None = None, pane: str = "view",
                         target: dict | None = None, thread_id: int | None = None, terminal_of: str | None = None,
-                        project: str | None = None, page: str | None = None, device: str | None = None,
+                        project: str | None = None, page: str | None = None, shell: dict | None = None,
+                        device: str | None = None,
                         at: str | None = None, split: str = "h", new_tab: str | None = None) -> str:
         """Open a pane on a screen of the person you're working for (whoever's post woke you), to show
         them what you're talking about: an extension's pane (extension, pane = which of its [[panes]],
         target as it takes it, like {"url": "https://github.com/…/pull/42"}), a thread (thread_id), a project's
         board (project = its key, like MB or a Linear team's), a terminal on an agent's session (terminal_of =
         its handle), or a web page (page = its https:// link, like a Spacesheep page you made: anything on the
-        web you'd show them, unless they open links in their browser, when it says so). device: which of
+        web you'd show them, unless they open links in their browser, when it says so), or a shell you type in
+        to show them how to do something (shell = {"machine": "studio", "folder": "~/x"}; then terminal_wait,
+        terminal_send and terminal_read on its address). device: which of
         their devices (each has its own panes; read_layout lists them, with which is open now), needed when
         they have more than one. It goes beside `at` (iphone:w1:t2:p3, or a tab: iphone:t2), else beside the
         thread you're working in; split h or v; new_tab: in a new tab with that title. They see it at once,
@@ -1609,13 +1617,26 @@ def build(ctx) -> MCPServer:
                 # with the thread it's for, as a link opened from a thread is: the Mac draws a page with its
                 # thread, where Add to Chat goes (thread 6914)
                 spec = {"kind": "page", "url": page.strip()} | ({"thread": working} if working else {})
+            elif shell is not None:
+                machine = sessions.clean_machine(str(shell.get("machine") or ""))
+                folder = str(shell.get("folder") or "").strip() or None
+                if not machine:
+                    raise ToolError('shell: name the machine, like {"machine": "studio", "folder": "~/x"}')
+                if folder and ("\x00" in folder or "\n" in folder or len(folder) > 1024):
+                    raise ToolError("shell: that folder isn't one")
+                spec = {"kind": "terminal", "terminal": {"kind": "shell", "machine": machine, "folder": folder}}
             else:
-                raise ToolError("say what to open: extension (+ pane, target), thread_id, terminal_of, project or page")
+                raise ToolError("say what to open: extension (+ pane, target), thread_id, terminal_of, project, page "
+                                "or shell")
             try:
                 version, address = pane_agents.open_pane(conn, p, person, ws, pane=spec, at=at, split=split,
                                                          thread=working, tab=new_tab, device=on)
             except (pane_agents.Refused, panes.Refused) as e:
                 raise ToolError(e.message) from None
+            if shell is not None:
+                return (f"Opened a shell at {address} on @{handle}'s screen (layout version {version}): their app "
+                        f"starts it on {spec['terminal']['machine']}, with you let type in it. {_seen(person, on)} "
+                        f"terminal_wait({address!r}, '[$%#>] *$') waits for its prompt; then terminal_send.")
             return f"Opened at {address} on @{handle}'s screen (layout version {version}). " + _seen(person, on)
 
     @mcp.tool()
@@ -1645,12 +1666,15 @@ def build(ctx) -> MCPServer:
                 raise ToolError(e.message) from None
             return f"Closed {pane} on @{handle}'s screen (version {version})."
 
-    def _pane_lines(found: list[dict]) -> list[str]:
+    def _pane_lines(conn, ws: int, person: int, found: list[dict]) -> list[str]:
         lines = []
         for x in found:
+            term = x.get("terminal") or {}
             what = (f"{x['extension']}:{x.get('open')} {json.dumps(x.get('target') or {})}" if x.get("extension")
                     else x.get("thread") if x.get("kind") == "thread"
-                    else f"terminal on @{(x.get('terminal') or {}).get('handle')}" if x.get("kind") == "terminal"
+                    else _shell_line(conn, ws, person, term, x.get("ref"))
+                    if x.get("kind") == "terminal" and term.get("kind") == "shell"
+                    else f"terminal on @{term.get('handle')}" if x.get("kind") == "terminal"
                     else f"project {x.get('project') or '(picking one)'}" if x.get("kind") == "project"
                     else x.get("kind"))
             by = f" · opened by @{x['opened_by']}" if x.get("opened_by") else ""
@@ -1671,7 +1695,7 @@ def build(ctx) -> MCPServer:
                 found = pane_agents.places(layout)
                 if not found:
                     return f"@{handle} has no panes open (layout version {version}). " + _seen(person)
-                return "\n".join([f"@{handle}'s panes (layout version {version}). {_seen(person)}", *_pane_lines(found)])
+                return "\n".join([f"@{handle}'s panes (layout version {version}). {_seen(person)}", *_pane_lines(conn, ws, person, found)])
             open_now, shared = _open_now(person), None
             lines = [f"@{handle}'s devices, each with its own panes unless it shares them. Addresses start with "
                      f"the device ({devices[0]['slug']}:w1:t1:p1); open_pane takes device=."]
@@ -1685,8 +1709,102 @@ def build(ctx) -> MCPServer:
                 version, layout = pane_agents.current(conn, person, ws, d)
                 found = pane_agents.places(layout, d)
                 lines.append(f"{head}, layout version {version}" + ("" if found else ", no panes"))
-                lines += _pane_lines(found)
+                lines += _pane_lines(conn, ws, person, found)
             return "\n".join(lines)
+
+    def _shell_line(conn, ws: int, person: int, term: dict, ref: str | None) -> str:
+        """A shell pane as read_layout says it: where, and who may read or type in it now."""
+        line = f"shell on {term.get('machine') or '?'} in {term.get('folder') or '~'}"
+        t = terminals.driven(conn, ws, person, ref)
+        if t is None:
+            return line + " (not open yet)"
+        if t["driver"] and (t["driver_until"] or 0) > db.now():
+            return line + f" · @{t['driver']} may {'type in' if t['driver_mode'] == 'type' else 'read'} it"
+        return line + " · no agent may use it"
+
+    def _terminal_for(conn, p, address: str):
+        person, ws, handle = _for_person(conn, p)
+        on, (address,) = _device(conn, person, None, address)
+        try:
+            pane = pane_agents.pane_at(conn, person, ws, address, on)
+        except pane_agents.Refused as e:
+            raise ToolError(e.message) from None
+        if pane.get("kind") != "terminal" or (pane.get("terminal") or {}).get("kind") != "shell":
+            raise ToolError(f"{address} isn't a shell: read_layout says which panes are")
+        term = terminals.driven(conn, ws, person, pane.get("ref"))
+        if term is None:
+            raise ToolError(f"the shell at {address} isn't open yet: @{handle}'s app opens it once it's on their "
+                            "screen (terminal_wait gives it a moment)")
+        return term
+
+    async def _drive(context: Context, address: str, op: str, params: dict, wait: float) -> str:
+        """terminal.drive on the node holding the shell, and what it answers."""
+        async with session(context) as (conn, p, url):
+            deadline = time.monotonic() + OPEN_WAIT
+            while True:                         # a shell just put on their screen takes the app a moment to open
+                try:
+                    term = _terminal_for(conn, p, address)
+                    break
+                except ToolError:
+                    if time.monotonic() > deadline:
+                        raise
+                    await anyio.sleep(0.25)
+            try:
+                rid = terminals.drive(conn, term, p, op, params)
+            except terminals.Refused as e:
+                raise ToolError(e.message) from None
+            deadline = time.monotonic() + wait + DRIVE_GRACE
+            while True:
+                r = conn.execute("SELECT status, message, result FROM requests WHERE id = ?", (rid,)).fetchone()
+                if r["status"] in ("done", "failed", "cancelled"):
+                    break
+                if time.monotonic() > deadline:
+                    conn.execute("""UPDATE requests SET status = 'cancelled', updated_at = ? WHERE id = ?
+                                    AND status IN ('queued', 'running')""", (db.now(), rid))
+                    raise ToolError(f"{term['machine']}'s node didn't answer in time: is it online?")
+                await anyio.sleep(0.1)
+            if r["status"] != "done":
+                raise ToolError(r["message"] or f"the node couldn't {op} there")
+            result = db.loads(r["result"], {}) or {}
+            text = str(result.get("text") or "").rstrip()
+            if op == "send":
+                return "Sent." + (f" The screen now:\n{text}" if text else "")
+            if op == "wait" and not result.get("matched"):
+                return f"Not seen in {params['timeout']} s. The screen now:\n{text}"
+            return text or "(the screen is empty)"
+
+    @mcp.tool()
+    async def terminal_send(pane: str, context: Context, text: str | None = None, keys: list[str] | None = None) -> str:
+        """Type in a shell on your person's screen that you may type in (one you opened with
+        open_pane(shell=…), or theirs once they tap Let @you type): `pane` its address (read_layout), `text`
+        typed as it is, then `keys` pressed in order (Enter, Tab, Escape, Up, Down, Left, Right, Backspace,
+        C-c, C-d, C-l…). They watch every key. Answers with the screen a moment after."""
+        if not text and not keys:
+            raise ToolError("give text, keys, or both")
+        if text is not None and len(text) > MAX_SEND:
+            raise ToolError(f"at most {MAX_SEND} characters at once")
+        bad = [k for k in keys or [] if not DRIVE_KEY.fullmatch(k)]
+        if bad or len(keys or []) > 64:
+            raise ToolError(f"not keys: {', '.join(bad) or 'more than 64'} (Enter, Tab, Up, C-c…)")
+        return await _drive(context, pane, "send", {"text": text or "", "keys": list(keys or [])}, 5)
+
+    @mcp.tool()
+    async def terminal_read(pane: str, context: Context, lines: int = 40) -> str:
+        """What a shell on your person's screen shows, if they let you read or type in it: its last `lines`
+        lines (the screen and its scrollback, at most 1000), as plain text."""
+        return await _drive(context, pane, "read", {"lines": max(1, min(int(lines), 1000))}, 5)
+
+    @mcp.tool()
+    async def terminal_wait(pane: str, pattern: str, context: Context, timeout: int = 30) -> str:
+        """Wait until a shell on your person's screen shows `pattern` (a regex, over its last lines) for at
+        most `timeout` seconds (50 at most): after terminal_send, to know a command has finished (its
+        prompt is back) or asks something. Answers with the screen."""
+        try:
+            re.compile(pattern)
+        except re.error as e:
+            raise ToolError(f"pattern: {e}") from None
+        timeout = max(1, min(int(timeout), MAX_WAIT))
+        return await _drive(context, pane, "wait", {"pattern": pattern, "timeout": timeout}, timeout)
 
     @mcp.tool()
     async def who_is_available(context: Context, thread_id: int | None = None, channel: str | None = None) -> str:
