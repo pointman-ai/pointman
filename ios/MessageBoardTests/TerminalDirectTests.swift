@@ -212,7 +212,7 @@ final class TerminalDirectTests: XCTestCase {
     /// app attaches again. A stall (no ack for too long) counts as a drop.
     func testFallingBackAndAttachingAgain() async throws {
         TerminalSession.stall = 0.3
-        defer { TerminalSession.stall = 3 }
+        defer { TerminalSession.stall = 5 }
         let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
         net.set("192.168.1.20", .attaches())
         net.set("127.0.0.1", .attaches())
@@ -242,6 +242,33 @@ final class TerminalDirectTests: XCTestCase {
         XCTAssertEqual(session.path, .core)
         XCTAssertTrue(second.closed)
         XCTAssertEqual(wire.sent.filter { $0["t"] as? String == "term" }.compactMap { TermFrame.seq($0) }, [1, 2, 3])
+        session.close()
+    }
+
+    /// While half the window (512 frames) is unacked, what's sent next waits for acks, in order, so fast
+    /// sending can't push a healthy path past the cap. A drop sends the unacked, then what waited, through core.
+    func testSendsWaitWhileHalfTheWindowIsUnacked() async throws {
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        net.set("192.168.1.20", .attaches())
+        net.set("127.0.0.1", .attaches())
+        let (session, wire) = try await open(net, addrs: ["192.168.1.20"])
+        try await waitFor { session.path != .core }
+        let link = try XCTUnwrap(net.attached.first)
+        let half = Unacked.mostFrames / 2
+        for _ in 0..<(half + 2) { session.send(Data("x".utf8)) }
+        session.resized(cols: 90, rows: 30)
+        func onPath() -> [UInt64] { link.sent.filter { $0["t"] as? String == "term" }.compactMap { TermFrame.seq($0) } }
+        XCTAssertEqual(onPath().count, half, "the rest wait")
+        XCTAssertNil(link.sent.last { $0["op"] as? String == "resize" }, "a control waits its turn behind them")
+        link.push(["t": "term_ack", "id": "term_7", "seq": 0])
+        try await waitFor { onPath().count == half + 1 }
+        XCTAssertEqual(onPath().last, UInt64(half), "one acked, one more goes")
+        link.drop()
+        try await waitFor { session.path == .core }
+        let core = wire.sent.filter { $0["t"] as? String == "term" || $0["op"] as? String == "resize" }
+        XCTAssertEqual(core.compactMap { TermFrame.seq($0) }, Array(1...UInt64(half + 1)), "unacked, then what waited")
+        XCTAssertEqual(core.last?["op"] as? String, "resize", "in the order they were sent")
+        XCTAssertEqual(wire.sent.filter { $0["t"] as? String == "term_ack" }.count, 0)
         session.close()
     }
 

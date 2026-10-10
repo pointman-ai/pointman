@@ -521,10 +521,12 @@ final class TerminalSession: Identifiable {
     @ObservationIgnored private var attachTries = 0
     /// what was sent on the path and not acked yet
     @ObservationIgnored private var unacked = Unacked()
+    /// frames waiting to go on the path while half its window is unacked, in order
+    @ObservationIgnored private var waitingForAcks: [[String: Any]] = []
     @ObservationIgnored private var ackTimer: Task<Void, Never>?
     @ObservationIgnored private let dial: (URL) -> TermSocket
-    /// an unacked frame this old means the path stalled
-    static var stall: TimeInterval = 3
+    /// an unacked frame this old means the path stalled (an idle path has none, so it stays)
+    static var stall: TimeInterval = 5
 
     init(_ target: TerminalTarget, cipher: TermCipher = TermCipher(), signed: Bool = false,
          dial: @escaping (URL) -> TermSocket = { DirectSocket(url: $0) }) {
@@ -812,10 +814,14 @@ final class TerminalSession: Identifiable {
     // MARK: - direct paths
 
     /// A frame to the node: on the attached path, else through core. A `term` sent on the path is kept
-    /// until the node acks it; past the cap, the path counts as dead.
+    /// until the node acks it. While half the window is unacked, frames wait their turn for acks.
     private func put(_ frame: [String: Any]) {
         guard let link else {
             socket?.send(frame)
+            return
+        }
+        guard waitingForAcks.isEmpty, !unacked.half else {
+            waitingForAcks.append(frame)
             return
         }
         link.send(frame)
@@ -823,6 +829,14 @@ final class TerminalSession: Identifiable {
             unacked.add(seq, frame)
             if unacked.full { dropLink() }
         }
+    }
+
+    /// The node acked up to `seq`: what waited for room goes now.
+    private func acked(through seq: UInt64) {
+        unacked.acked(through: seq)
+        let waiting = waitingForAcks
+        waitingForAcks = []
+        waiting.forEach(put)
     }
 
     /// Looks for a path of its own: this Mac's listener first (it fails at once when no node listens
@@ -880,7 +894,7 @@ final class TerminalSession: Identifiable {
             case "term", "term_ctl":
                 await take(frame)
             case "term_ack":
-                if let seq = TermFrame.seq(frame) { unacked.acked(through: seq) }
+                if let seq = TermFrame.seq(frame) { acked(through: seq) }
             default:
                 continue
             }
@@ -898,7 +912,8 @@ final class TerminalSession: Identifiable {
         ackTimer = nil
         gone.close()
         path = .core
-        for frame in unacked.takeAll() { socket?.send(frame) }
+        for frame in unacked.takeAll() + waitingForAcks { socket?.send(frame) }
+        waitingForAcks = []
         tryAgain()
     }
 
@@ -1012,6 +1027,7 @@ final class TerminalSession: Identifiable {
         gapTimer?.cancel()
         link?.close()
         link = nil
+        waitingForAcks = []
         path = .core
         if phase.isOpen {
             self.ended = ended

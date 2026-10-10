@@ -244,8 +244,8 @@ struct SeqOrder<Frame> {
 }
 
 /// What this app sent on a direct path that the node hasn't acked: sent again on the next path when that
-/// one drops, so nothing in flight is lost however long the path stalled first. Past 1,024 frames or
-/// 1 MiB the path counts as dead.
+/// one drops, so nothing in flight is lost however long the path stalled first. Sends wait while half the
+/// window is used; past 1,024 frames or 1 MiB the path counts as dead.
 struct Unacked {
     static let mostFrames = 1024
     static let mostBytes = 1 << 20
@@ -268,6 +268,9 @@ struct Unacked {
     }
 
     var full: Bool { frames.count > Self.mostFrames || bytes > Self.mostBytes }
+
+    /// half the window used: what's sent next waits for acks, so fast sending can't push a healthy path past it
+    var half: Bool { frames.count >= Self.mostFrames / 2 || bytes >= Self.mostBytes / 2 }
 
     /// the oldest not acked, when it went
     var oldest: Date? { frames.first?.at }
