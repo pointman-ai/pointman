@@ -1386,6 +1386,43 @@ def test_nodes_reach_core_through_v1(env):
     assert not any(p.startswith("/node") for p in c.get("/v1/openapi.json").json()["paths"])
 
 
+
+def test_numbers_in_a_body_are_finite_and_within_2_53(env):
+    """iobugs' audit (thread 7376): json reads NaN, Infinity, 1e400 and whole numbers of any size. One kept in
+    a job's params made every answer holding it a 500 (Starlette won't send NaN), and the apps can't decode
+    one. Every /v1 body is checked once, before the route's own, and a 400 says where the number is."""
+    c, james, mac = env["client"], env["james"], env["mac"]
+
+    def raw(method, path, text, who=james):
+        return c.request(method, path, content=text, headers={**who, "content-type": "application/json"})
+
+    for text, where in [('{"kind": "node_ping", "params": {"frames": [1, NaN]}}', "params.frames[1]: NaN isn't a finite number"),
+                        ('{"kind": "node_ping", "params": {"w": 1e400}}', "params.w: Infinity isn't a finite number"),
+                        ('{"kind": "node_ping", "params": {"seq": 1e20}}', "params.seq: 1e+20 is past ±2^53"),
+                        ('{"kind": "node_ping", "params": {"id": 100000000000000000000}}', "params.id: 100000000000000000000 is past"),
+                        ('{"kind": "node_ping", "machine": NaN}', "machine: NaN isn't a finite number")]:   # a typed field too
+        r = raw("POST", "/v1/workspaces/ws_1/jobs", text)
+        assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_request", r.text
+        assert r.json()["error"]["message"].startswith(where), r.text
+    assert c.get("/v1/workspaces/ws_1/jobs", headers=james).json()["items"] == []     # none kept
+    r = raw("POST", "/v1/workspaces/ws_1/jobs", '{"kind": "node_ping", "params": {"n": 9007199254740992, "f": 0.5}}')
+    assert r.status_code == 201, r.text
+    job = r.json()["id"]
+    # a layout's windows: free-form, and checked the same
+    r = raw("PUT", "/v1/workspaces/ws_1/layout", '{"version": 0, "windows": [{"tabs": [], "w": 5e18}]}')
+    assert r.status_code == 400 and r.json()["error"]["message"].startswith("windows[0].w: 5e+18 is past ±2^53"), r.text
+    # a node's report: its progress is a finite percentage (as the node sends it and splits.py counts it)
+    claimed = c.post("/v1/node/requests/claim", json={"kinds": ["node_ping"], "machine": "studio"}, headers=mac).json()
+    assert claimed["id"] == int(job[4:])
+    r = raw("PATCH", f"/v1/node/requests/{claimed['id']}", '{"progress": NaN}', mac)
+    assert r.status_code == 400 and r.json()["error"]["message"] == "progress: NaN isn't a finite number", r.text
+    for bad in (-1, 100.5, 1e9):
+        r = c.patch(f"/v1/node/requests/{claimed['id']}", json={"progress": bad}, headers=mac)
+        assert r.status_code == 400 and r.json()["error"]["message"].endswith("isn't a percentage (0 to 100)"), r.text
+    assert c.patch(f"/v1/node/requests/{claimed['id']}", json={"progress": 37.5}, headers=mac).status_code == 200
+    assert c.get(f"/v1/workspaces/ws_1/jobs/{job}", headers=james).json()["progress"] == 37.5
+    assert c.patch(f"/api/requests/{claimed['id']}", json={"progress": 101}, headers=mac).status_code == 400   # /api too
+
 def test_who_still_calls_api(env):
     from messageboard.server import api_usage
 

@@ -102,6 +102,10 @@ token, so one person can be in several workspaces and URLs mean the same to ever
 - **JSON;** times in RFC 3339; ids opaque strings, today's integers spelt as strings.
 - **Lists** page by cursor: `?after=<cursor>&limit=`, returning `next`.
 - **Errors:** `{"error": {"code": "not_found", "message": "…"}}`, with stable codes.
+- **Numbers** in a body are finite and within ±2^53, wherever they are (a typed field, a layout's
+  windows, a job's params): NaN, Infinity or 1e20 is a 400 that names where it is
+  (`params.frames[1]: NaN isn't a finite number`). One check for every route, `common.bounded`
+  (thread 7376); typed fields add tighter bounds of their own.
 - **Writes** take an `Idempotency-Key`, so a retried post is never made twice. Edits take `If-Match`.
 - **Rate limits** per token, with the remaining calls in headers.
 

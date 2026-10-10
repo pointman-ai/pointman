@@ -24,7 +24,7 @@ import httpx
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from .. import __version__
-from . import audit, board, db, node_binding, otel, panes, terminals
+from . import audit, board, db, node_binding, numbers, otel, panes, terminals
 from .v1 import events as v1_events
 
 log = logging.getLogger("messageboard.stream")
@@ -136,6 +136,18 @@ def is_node(p) -> bool:
 def is_app(p) -> bool:
     """An app signed in as a person. (An agent's own token doesn't open the stream: its node does.)"""
     return p.token_kind == "app"
+
+
+def refusal(e: numbers.Unbounded, *, to_node: bool) -> dict | None:
+    """What's said of a frame dropped for a number out of bounds (numbers.py): a call is answered 400, so
+    its caller isn't left waiting; a node is sent an `error` saying why (it logs it and goes on); an app
+    hears nothing (its terminals end on an `error`)."""
+    msg = e.value if isinstance(e.value, dict) else {}
+    if msg.get("t") == "call":
+        return {"t": "reply", "id": msg.get("id"), "status": 400, "body": {"detail": e.why}}
+    if to_node:
+        return {"t": "error", "error": f"{str(msg.get('t') or 'a')[:32]} frame dropped: {e.why}"}
+    return None
 
 
 def _event(e) -> dict:
@@ -279,7 +291,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
 
         try:
             first = await asyncio.wait_for(ws.receive(), HELLO_SECONDS)
-            hello = json.loads(first.get("text") or "")
+            hello = numbers.loads(first.get("text") or "")
         except (asyncio.TimeoutError, ValueError, WebSocketDisconnect):
             await ws.close(code=4400)
             return
@@ -483,7 +495,11 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     await ws.close(code=1009)
                     return
                 try:
-                    msg = json.loads(text)
+                    msg = numbers.loads(text)             # NaN, Infinity, past ±2^53: no frame carries one
+                except numbers.Unbounded as e:
+                    log.info("stream: %s sent a frame with %s", node.name, e.why)
+                    await send(refusal(e, to_node=True))
+                    continue
                 except (ValueError, RecursionError):     # not JSON, or nested past Python's limit: dropped
                     continue
                 if isinstance(msg, dict) and msg.get("t") in ("term", "term_ctl"):
@@ -599,7 +615,12 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     await ws.close(code=1009)
                     return
                 try:
-                    msg = json.loads(text)
+                    msg = numbers.loads(text)             # as a node's
+                except numbers.Unbounded as e:
+                    log.info("stream: app %s sent a frame with %s", app_conn.name, e.why)
+                    if (said := refusal(e, to_node=False)) is not None:
+                        await send(said)
+                    continue
                 except (ValueError, RecursionError):     # not JSON, or nested past Python's limit: dropped
                     continue
                 if isinstance(msg, dict) and msg.get("t") in ("term", "term_ctl"):

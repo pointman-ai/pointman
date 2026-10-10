@@ -16,6 +16,8 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from . import numbers
+
 # ---------------------------------------------------------------------------
 # limits
 # ---------------------------------------------------------------------------
@@ -29,6 +31,9 @@ SUPPORTED_MAJOR = 1
 # every row without showing on screen.
 MAX_ROWS = 2_000
 MAX_SPEC_BYTES = 256 * 1024
+# a legend or a table past these is unreadable on a phone, and slow to lay out (thread 7376)
+MAX_COLUMNS = 64
+MAX_SERIES = 64
 
 # The categorical palette guarantees at least this many distinguishable hues;
 # past it a reader cannot tell two series apart, so we warn rather than fail.
@@ -59,6 +64,9 @@ class ChartErrorCode(StrEnum):
     TYPE_MISMATCH = "CHART_TYPE_MISMATCH"
     NULL_IN_REQUIRED_CHANNEL = "CHART_NULL_IN_REQUIRED_CHANNEL"
     ROW_LIMIT_EXCEEDED = "CHART_ROW_LIMIT_EXCEEDED"
+    COLUMN_LIMIT_EXCEEDED = "CHART_COLUMN_LIMIT_EXCEEDED"
+    SERIES_LIMIT_EXCEEDED = "CHART_SERIES_LIMIT_EXCEEDED"
+    NUMBER_OUT_OF_RANGE = "CHART_NUMBER_OUT_OF_RANGE"
     PAYLOAD_TOO_LARGE = "CHART_PAYLOAD_TOO_LARGE"
     # contract - the spec reaches past the dividing line
     LITERAL_COLOR = "CHART_LITERAL_COLOR"
@@ -552,6 +560,7 @@ class ChartSpec(BaseModel):
         self._check_rows_rectangular()
         self._check_field_references()
         self._check_caps()
+        self._check_numbers()
         self._check_values()
         self._check_marks()
         return self
@@ -634,6 +643,13 @@ class ChartSpec(BaseModel):
                     f"data.rows[{index}]",
                 )
 
+    def _check_numbers(self) -> None:
+        # what the apps can't decode or draw, and core can't send: NaN, Infinity, past ±2^53 (numbers.py)
+        found = numbers.where(self.model_dump(include={"data": {"rows"}, "annotations": True}))
+        if found:
+            path, why = found
+            raise ChartError(ChartErrorCode.NUMBER_OUT_OF_RANGE, f"{why} (a missing value is null).", path)
+
     def _check_field_references(self) -> None:
         columns = self.data.columns
         for channel, bound in self.encoding.bound().items():
@@ -661,6 +677,19 @@ class ChartSpec(BaseModel):
                 f"{len(self.data.rows)} rows exceeds the {MAX_ROWS} row cap. "
                 f"Aggregate before charting.",
                 "data.rows",
+            )
+        if len(self.data.columns) > MAX_COLUMNS:
+            raise ChartError(
+                ChartErrorCode.COLUMN_LIMIT_EXCEEDED,
+                f"{len(self.data.columns)} columns exceeds the {MAX_COLUMNS} column cap.",
+                "data.columns",
+            )
+        if self.encoding.series is not None and (count := len(self.mark_names())) > MAX_SERIES:
+            raise ChartError(
+                ChartErrorCode.SERIES_LIMIT_EXCEEDED,
+                f"{count} series exceeds the {MAX_SERIES} series cap. Group the smallest as "
+                f"'Other' first.",
+                "encoding.series",
             )
         size = len(self.model_dump_json().encode("utf-8"))
         if size > MAX_SPEC_BYTES:

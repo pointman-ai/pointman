@@ -4,7 +4,7 @@ Mounted at /v1 beside today's /api, which keeps working until the apps have move
 (/v1/openapi.json) is the contract; the apps' clients are generated from it.
 """
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 
 from ... import __version__
 from . import agents, config, conversations, docs, events, extensions, files, github, health, integrations, items, jobs, launch, panes, people, permissions, project_files, secrets, spawn_folders, syncs, terminals, themes, usage
@@ -25,7 +25,8 @@ def build(ctx) -> FastAPI:
     app = FastAPI(title="Pointman API", version=API_VERSION, openapi_url="/openapi.json", docs_url="/docs",
                   redoc_url=None, servers=[{"url": "/v1"}], root_path_in_servers=False,
                   generate_unique_id_function=operation_id, description=f"Core {__version__}. Ids are opaque strings; errors are "
-                  "`{\"error\": {\"code\", \"message\"}}`; lists page with `after` and `next`.")
+                  "`{\"error\": {\"code\", \"message\"}}`; lists page with `after` and `next`. Every number "
+                  "in a body is finite and within ±2^53.", dependencies=[Depends(common.bounded)])
     app.state.ctx = ctx
     common.reset_limits()        # a new core starts with full buckets (tests make many, with the same token ids)
     install_errors(app)

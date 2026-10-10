@@ -41,6 +41,36 @@ def test_spec_validation():
     assert [w.code for w in warnings] == [charts.ChartWarningCode.EMPTY_DATA]
 
 
+
+def test_a_chart_holds_numbers_and_sizes_the_apps_can_draw():
+    """iobugs' audit (thread 7376): a chart row the apps couldn't draw crashed them, and a NaN was kept (so
+    every answer holding the post failed). Every number is finite and within ±2^53, and a chart has at most
+    64 columns and 64 series."""
+    for rows, path in [([[0, float("nan"), "a"]], "data.rows[0][1]"),
+                       ([[0, 1.0, "a"], [10**20, 1.0, "a"]], "data.rows[1][0]"),
+                       ([[0, float("-inf"), "a"]], "data.rows[0][1]")]:
+        with pytest.raises(charts.ChartError) as e:
+            charts.validate_spec(loss_spec(rows))
+        assert e.value.code is charts.ChartErrorCode.NUMBER_OUT_OF_RANGE and e.value.path == path, e.value
+    wider = loss_spec([[0, 1.0, "a", 2**53 + 1]])
+    wider["data"]["columns"].append("seed")                       # a column no channel draws, too
+    with pytest.raises(charts.ChartError) as e:
+        charts.validate_spec(wider)
+    assert e.value.path == "data.rows[0][3]" and "is past ±2^53" in e.value.message
+    with pytest.raises(charts.ChartError) as e:
+        charts.validate_spec({**loss_spec(), "annotations": [{"label": "target", "y": float("inf")}]})
+    assert e.value.path == "annotations[0].y" and "Infinity isn't a finite number" in e.value.message
+
+    _, warnings = charts.validate_spec(loss_spec([[0, 1.0, f"run {i}"] for i in range(64)]))
+    assert [w.code for w in warnings] == [charts.ChartWarningCode.SERIES_EXCEED_PALETTE]
+    with pytest.raises(charts.ChartError) as e:
+        charts.validate_spec(loss_spec([[0, 1.0, f"run {i}"] for i in range(65)]))
+    assert e.value.code is charts.ChartErrorCode.SERIES_LIMIT_EXCEEDED and e.value.path == "encoding.series"
+    wide = {"type": "table", "title": "Wide", "data": {"columns": [f"c{i}" for i in range(65)], "rows": []}}
+    with pytest.raises(charts.ChartError) as e:
+        charts.validate_spec(wide)
+    assert e.value.code is charts.ChartErrorCode.COLUMN_LIMIT_EXCEEDED
+
 def test_chart_posts_and_live_updates(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     general = channel_id(c, james, "general")
@@ -76,3 +106,5 @@ def test_chart_posts_and_live_updates(env):
     assert err and "your own charts" in text
     text, err = call(c, scene, "update_chart", message_id=mid, append_rows=[[300, "x", "a"]])
     assert err and "CHART_TYPE_MISMATCH" in text
+    text, err = call(c, scene, "update_chart", message_id=mid, append_rows=[[300, 10**20, "a"]])
+    assert err and "CHART_NUMBER_OUT_OF_RANGE at data.rows[4][1]" in text, text

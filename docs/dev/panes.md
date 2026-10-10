@@ -102,6 +102,9 @@ back, exactly like `term` frames.
   [5234]).
 - **Size:** at most 1 MiB a frame, which is the stream's limit. A bigger `set` is refused, and a pane
   that needs more uses a `page`.
+- **Numbers:** finite and within ±2^53, as everything on the stream. `seq`, `req` and `part` are whole
+  numbers from 0 to 2^53, and an image block is 1 to 4096 px wide and high. Core drops a frame that
+  breaks one, whether a `set`, a patch's value or a patch of the size alone (`/b/<id>/width`).
 - **`refused`:** the input with that `seq` didn't apply, and why. The app undoes what it showed early
   (a card snaps back) and shows the reason. An input that worked needs no answer: its patch is the
   answer.

@@ -8348,7 +8348,7 @@
   }
  },
  "info": {
-  "description": "Core 0.1.0. Ids are opaque strings; errors are `{\"error\": {\"code\", \"message\"}}`; lists page with `after` and `next`.",
+  "description": "Core 0.1.0. Ids are opaque strings; errors are `{\"error\": {\"code\", \"message\"}}`; lists page with `after` and `next`. Every number in a body is finite and within \u00b12^53.",
   "title": "Pointman API",
   "version": "1.0.0-alpha"
  },

@@ -946,7 +946,8 @@ def build(ctx) -> MCPServer:
           valence: {"<value>": "positive" | "negative"}. annotations: [{"label", "x", "y", "series",
           "valence"}] (an x or y alone is a rule across the chart). tooltip: {"fields": [...], "mode":
           "point" | "shared"}. description: a one-sentence summary.
-        - No colours or sizes: the apps choose them. At most 2,000 rows and 256 KB: aggregate first.
+        - No colours or sizes: the apps choose them. At most 2,000 rows, 64 columns, 64 series and
+          256 KB: aggregate first. Numbers are finite (a missing one is null).
         Errors name a code, the path and a fix ("'regoin' is not a column in data. Did you mean
         'region'?"). update_chart(message_id, ...) redraws it later."""
         async with session(context) as (conn, p, url):

@@ -243,6 +243,51 @@ def test_frames_that_dont_check_are_dropped(core):
         assert next_of(app, "pane")["seq"] == 3               # the node checked it: passed on, the snapshot waits
 
 
+
+def test_numbers_the_apps_cant_take_are_dropped(core):
+    """iobugs' audit (thread 7376): a pane image 5e18 wide trapped in the apps' image cache, and a seq of 1e20
+    in UInt64(). An image block is 1 to 4096 px a side, however it comes; NaN, Infinity and numbers past ±2^53
+    never pass (the stream drops the frame, and tells the node why)."""
+    c, james = core["c"], core["james"]
+    image = {"type": "image", "id": "shot", "file": "asset_5", "width": 640}
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
+        pid = opened(core, node, app)
+        for bad in ({"t": "pane", "id": pid, "seq": 1, "op": "set", "blocks": [{**image, "width": 5e9}]},
+                    {"t": "pane", "id": pid, "seq": 1, "op": "set",
+                     "blocks": [{"type": "stack", "id": "s", "children": [{**image, "height": 0}]}]},
+                    {"t": "pane", "id": pid, "seq": 1, "op": "set", "blocks": [{**image, "width": "640"}]},
+                    {"t": "pane", "id": pid, "seq": 1, "op": "set", "blocks": [{**image, "width": True}]},
+                    {"t": "pane", "id": pid, "seq": 1, "op": "patch",
+                     "patch": [{"op": "add", "path": "/blocks/-", "value": {**image, "width": 4097}}]},
+                    {"t": "pane", "id": pid, "seq": 1, "op": "patch",
+                     "patch": [{"op": "replace", "path": "/b/shot/height", "value": 5e15}]}):
+            node.send_json(bad)
+        node.send_text('{"t": "pane", "id": "%s", "seq": 1, "op": "set", "blocks": [{"type": "stat", "id": "s", '
+                       '"label": "Load", "value": NaN}]}' % pid)
+        assert next_of(node, "error")["error"] == "pane frame dropped: blocks[0].value: NaN isn't a finite number"
+        node.send_json({"t": "pane", "id": pid, "seq": 1, "op": "set", "blocks": [image]})
+        assert next_of(app, "pane") == {"t": "pane", "id": pid, "seq": 1, "op": "set", "blocks": [image]}
+        node.send_json({"t": "pane", "id": pid, "seq": 2, "op": "patch",
+                        "patch": [{"op": "replace", "path": "/b/shot/width", "value": 4096}]})
+        assert next_of(app, "pane")["seq"] == 2
+        # an app's input with one doesn't reach the node; the next does
+        app.send_text('{"t": "pane", "id": "%s", "seq": 0, "op": "input", "event": {"kind": "resize", "width": 1e400}}' % pid)
+        app.send_json({"t": "pane", "id": pid, "seq": 1, "op": "input", "event": {"kind": "resize", "width": 390}})
+        assert next_of(node, "pane")["event"] == {"kind": "resize", "width": 390}
+
+
+def test_a_frames_counts_are_whole_numbers_to_2_53():
+    """seq, req and part as the apps convert them exactly (iobugs, thread 7376): whole, 0 to 2^53."""
+    top, pid = 2**53, "pane_1"
+    patch = {"t": "pane", "id": pid, "op": "patch", "patch": [{"op": "remove", "path": "/b/x"}]}
+    file = {"t": "pane", "id": pid, "seq": 1, "op": "file", "req": 1, "path": "index.html", "status": 200,
+            "type": "text/html", "data": "", "part": 0, "last": True}
+    assert panes.frame({**patch, "seq": top}, "node") and panes.frame(file, "node")
+    for bad in ({**patch, "seq": top + 1}, {**patch, "seq": 1.0}, {**patch, "seq": -1}, {**file, "req": top + 1},
+                {**file, "part": top + 1}, {**file, "status": 600}, {**file, "status": 200.0}):
+        assert panes.frame(bad, "node") is None, bad
+    assert panes.frame({"t": "pane_ctl", "id": pid, "op": "get", "path": "a.js", "req": top + 1}, "app") is None
+
 def test_a_frame_for_a_pane_core_doesnt_hold_says_its_gone(core):
     """A review of the apps (868, 9 Oct): a pane closed while the app was away (or by a core restart) took
     the app's frames in silence, so it stayed on screen frozen. Now the app hears `gone` and reopens it."""

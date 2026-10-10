@@ -103,6 +103,10 @@ is refused before the upgrade.
   Core closes the whole stream on an oversized frame (1009), failing every call on it, so a node
   refuses an oversized call itself (413) rather than send it.
 - **An answer over 8 MiB** comes back as status 413, to be fetched over HTTPS instead.
+- **Every number in a frame is finite and within ±2^53** (`numbers.py`; thread 7376), as the apps
+  can decode it. A frame with NaN, Infinity or 1e20 anywhere in it is dropped: a call is answered 400
+  with where it is, and a node is sent an `error` saying so (it logs it and goes on). An app is told
+  nothing, since its terminals end on an `error`. A hello with one is no hello (4400).
 - **At most 512 calls in flight on one stream;** more get 429. This guards core against a runaway
   node; it isn't a limit on agents' work (a session makes one call at a time).
 - **A node must say hello within 10 s** of connecting.

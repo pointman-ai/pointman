@@ -41,7 +41,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from . import audit, db, otel
+from . import audit, db, numbers, otel
 
 log = logging.getLogger("messageboard.panes")
 
@@ -71,6 +71,7 @@ APP_OPS = ("context", "resend", "get", "close")   # pane_ctl an app may send (re
                                                   # get: one of a page's files, answered by a `file` frame)
 MAX_PENDING = 64                        # a page's files asked for and not yet answered, per pane
 MAX_DEPTH = 64                          # how deep a pane's content nests (the node caps it too)
+IMAGE_SIDE = 4096                       # an image block's width and height, in px, at most: what the apps draw
 NODE_OPS = ("opened", "title", "closed", "close")
 NUMBER = re.compile(r"[0-9]{1,18}")
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")          # an extension's id, and a pane's within it
@@ -355,7 +356,40 @@ def _id(value) -> int | None:
 
 
 def _seq(value) -> bool:
-    return type(value) is int and 0 <= value < 1 << 63
+    return type(value) is int and 0 <= value <= numbers.MAX_WHOLE
+
+
+def _side(value) -> bool:
+    return type(value) in (int, float) and 1 <= value <= IMAGE_SIDE
+
+
+def _images_ok(value) -> bool:
+    """Every image block in a pane's blocks (or a patch's values) is 1 to 4096 px wide and high, as the apps
+    draw them: a width of 5e18 trapped in the apps' image cache (iobugs, thread 7376)."""
+    todo = [value]
+    while todo:
+        v = todo.pop()
+        if isinstance(v, dict):
+            if v.get("type") == "image" and not all(_side(v[k]) for k in ("width", "height") if k in v):
+                return False
+            todo.extend(v.values())
+        elif isinstance(v, list):
+            todo.extend(v)
+    return True
+
+
+def _sizes_ok(ops: list) -> bool:
+    """A patch's images, whole (`add /b/x/children/-`) or a size alone (`replace /b/img/width`: only an image
+    block has one)."""
+    for o in ops:
+        if o["op"] == "remove":
+            continue
+        if o["path"].startswith(("/b/", "/blocks/")) and o["path"].rsplit("/", 1)[1] in ("width", "height") \
+                and not _side(o["value"]):
+            return False
+        if not _images_ok(o["value"]):
+            return False
+    return True
 
 
 def _patch_ok(ops) -> bool:
@@ -384,11 +418,12 @@ def frame(msg: dict, side: str) -> tuple[int, dict] | None:
             out["event"] = event
         elif op == "set":
             fmt = next((f for f in KEPT if f in msg), None)
-            if fmt is None or not isinstance(msg[fmt], list if fmt == "blocks" else dict) or depth(msg[fmt]) > MAX_DEPTH:
+            if fmt is None or not isinstance(msg[fmt], list if fmt == "blocks" else dict) or depth(msg[fmt]) > MAX_DEPTH \
+                    or fmt == "blocks" and not _images_ok(msg[fmt]):
                 return None                   # blocks: a list of them; a board: its object; never too deep
             out[fmt] = msg[fmt]
         elif op == "patch":
-            if not _patch_ok(msg.get("patch")) or depth(msg["patch"]) > MAX_DEPTH:
+            if not _patch_ok(msg.get("patch")) or depth(msg["patch"]) > MAX_DEPTH or not _sizes_ok(msg["patch"]):
                 return None
             out["patch"] = msg["patch"]
         elif op == "refused":

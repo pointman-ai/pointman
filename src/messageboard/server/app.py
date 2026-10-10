@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .. import __version__
 from ..env import env
-from . import admin, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, node_binding, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawn_folders, spawning, splits, stream, telemetry, terminals, thread_status, usage, v1, vault, waking
+from . import admin, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, node_binding, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawn_folders, spawning, splits, stream, telemetry, terminals, thread_status, usage, v1, vault, waking
 from .v1 import people as v1_people
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
@@ -1859,6 +1859,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                                             or body.result is not None):
             # only a node reports a job's progress and result: an app (whatever its role) can cancel
             raise HTTPException(403, "an app can only cancel requests")
+        if body.progress is not None and not 0 <= body.progress <= 100:
+            # a percentage, as the node sends it and splits.py counts it: the apps draw it as a bar
+            raise HTTPException(400, f"progress: {numbers.shown(body.progress)} isn't a percentage (0 to 100)")
         if r["status"] == "cancelled" and body.status not in (None, "cancelled"):
             return request_out(r, p)  # the phone cancelled it; the agent should stop
         conn.execute("""UPDATE requests SET status = ?, progress = ?, message = ?, result = ?, updated_at = ?

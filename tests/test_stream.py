@@ -385,3 +385,33 @@ def test_notifications_say_which_workspace_and_whether_jobs_changed(core):
                                                    json={"kind": "node_ping", "params": {}}),
                             lambda said: pg.JOBS in said))
     assert pg.JOBS in got
+
+
+def test_a_frame_with_a_number_out_of_bounds_is_dropped_and_said(core):
+    """iobugs' audit (thread 7376): json reads NaN, Infinity and whole numbers of any size, so a frame could
+    pass one on to the apps, which can't decode it. Now the frame is dropped: a call is answered 400, a node
+    hears why in an `error`, an app hears nothing (its terminals end on an `error`), and the streams stay up."""
+    c = core["c"]
+    with pytest.raises(WebSocketDisconnect):                     # a hello with one is no hello
+        with c.websocket_connect("/v1/stream", headers=core["mac"]) as ws:
+            ws.send_text('{"t": "hello", "protocol": 1, "node": "studio-rs", "load": NaN}')
+            ws.receive_json()
+    with connect(c, core["mac"]) as (ws, _):
+        ws.send_text('{"t": "call", "id": 1, "method": "POST", "path": "/api/agent/heartbeat", '
+                     '"body": {"info": {"hostname": "studio", "load": NaN}}}')
+        assert replies(ws, 1)[1] == {"t": "reply", "id": 1, "status": 400,
+                                     "body": {"detail": "body.info.load: NaN isn't a finite number"}}
+        ws.send_text('{"t": "update", "kinds": ["node_ping"], "extensions": [{"id": "x", "n": 1e20}]}')
+        assert ws.receive_json() == {"t": "error", "error": "update frame dropped: extensions[0].n: 1e+20 is past "
+                                                            "±2^53, the most a number may be"}
+        ws.send_text('{"t": "term", "id": "term_1", "seq": 100000000000000000000, "data": ""}')
+        assert ws.receive_json()["error"].startswith("term frame dropped: seq: 100000000000000000000 is past ±2^53")
+        ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/api/status"})
+        assert replies(ws, 1)[2]["status"] == 200
+    with connect(c, core["james"], APP) as (ws, _):
+        ws.send_text('{"t": "pane", "id": "pane_1", "seq": 0, "op": "input", "event": {"kind": "resize", "width": Infinity}}')
+        ws.send_text('{"t": "call", "id": 1, "method": "GET", "path": "/v1/me", "query": {"n": 1e400}}')
+        ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/v1/me"})
+        got = replies(ws, 2)
+        assert got[1]["status"] == 400 and got[1]["body"] == {"detail": "query.n: Infinity isn't a finite number"}
+        assert got[2]["status"] == 200 and got[2]["body"]["handle"] == "james"

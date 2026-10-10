@@ -23,7 +23,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .. import board, db as core_db, timings
+from .. import board, db as core_db, numbers, timings
 
 PREFIXES = {"workspace": "ws", "member": "mem", "channel": "ch", "thread": "thr", "post": "post",
             "file": "file", "version": "ver", "app": "app", "node": "node", "event": "evt", "run": "run", "note": "note", "job": "job", "sync": "sync", "item": "item", "move": "move", "sprint": "sprint",
@@ -139,6 +139,24 @@ def install_errors(app: FastAPI) -> None:
     @app.exception_handler(board.BoardError)
     async def board_error(_, e: board.BoardError):
         return body(400, "invalid_request", str(e))
+
+
+async def bounded(request: Request) -> None:
+    """Every number in a JSON body is finite and within ±2^53 (numbers.py), wherever it is: a layout's
+    windows, a post's blocks, a node's report, a typed field. One check for all of /v1, before the route's
+    own, so a NaN can't be kept and then fail every answer that holds it. The body is read again, by
+    numbers.loads: json in C, each number checked as it's read (faster than walking what FastAPI read)."""
+    kind = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+    if not (kind == "application/json" or kind.startswith("application/") and kind.endswith("+json")):
+        return
+    body = await request.body()
+    try:
+        if body:
+            numbers.loads(body)
+    except numbers.Unbounded as e:
+        raise ApiError(400, "invalid_request", e.why) from None
+    except (ValueError, RecursionError):
+        pass                         # not JSON: the route says so, as it would without this
 
 
 def conn(request: Request) -> Iterator[sqlite3.Connection]:
