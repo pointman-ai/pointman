@@ -279,7 +279,10 @@ direct terminal adds two rules (ttyapp, thread 6653 [6662]):
   - Anyone on the network path can still forge the cleartext around the frames. So an ack above what was
     sent is ignored, and a frame that doesn't open drops that path, not the terminal.
 - **iroh:** ALPN `pointman/term/1`, one bidirectional stream per terminal, carrying the same messages
-  as the listener, one per line.
+  as the listener, one per line. The app opens the stream and writes one empty line first: in QUIC, the
+  side that accepts a stream doesn't see it until something is written on it. The node ignores empty
+  lines and says `hello` as on the listener (ttyapp, 6653 [6835]). The app's header says "direct" when
+  iroh found a direct route, and "via relay" while it's relayed.
 
 **The apps** need the local network allowed: `NSAllowsLocalNetworking` for cleartext to the node's own
 addresses, and on iOS `NSLocalNetworkUsageDescription`, since the first try asks the person once.
