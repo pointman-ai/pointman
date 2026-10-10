@@ -1,0 +1,74 @@
+# Your app settings: every `app.*` setting the apps and the CLI know, with what it takes, its default and what it
+# does (James, thread 649 [7053]). Core stores your `app.*` values as they come and syncs them (GET/PUT
+# /v1/me/config, `config.updated`, each approved machine's app.toml); it doesn't check them against a list, so a
+# new setting needs no core deploy. This list ships with the clients that use it, as keys/keys.toml does: the
+# apps (their defaults, Settings), the CLI and node (`pointman config list|get|set|unset|edit`, app.toml's
+# commented defaults, every check) and the Settings page. The keys' settings, app.keys.<id>, come from
+# keys/keys.toml, not from here.
+#
+# A new setting: an entry here, and the app that reads it. Nothing in core.
+#
+#   key      the setting's full name, app.<part>[.<part>…]: lowercase letters, digits and _
+#   type     enum (one of `values`), bool, number (from `min` to `max`), handles (a list of agents' handles),
+#            theme (auto, or a theme's id: a built-in one or one of yours)
+#   default  its value until you set one
+#   doc      what it does
+format = 1
+
+[[setting]]
+key = "app.panes.terminal.on_exit"
+type = "enum"
+values = ["close", "retry"]
+default = "close"
+doc = "What a terminal pane does when its session ends: `retry` goes back to Open a terminal, `close` closes the pane."
+
+[[setting]]
+key = "app.panes.bar"
+type = "enum"
+values = ["always", "hover", "hidden"]
+default = "hover"
+doc = "A pane's bar (its title and buttons): `always` shown, shown on `hover`, or `hidden`. The pane's content takes the rest."
+
+[[setting]]
+key = "app.panes.agents"
+type = "bool"
+default = true
+doc = "Whether agents may open, move and close your panes."
+
+[[setting]]
+key = "app.panes.blocked"
+type = "handles"
+default = []
+doc = "Agents that may not arrange your panes even while app.panes.agents is on, by handle."
+
+# James, thread 5827 [6494]: panes you can see the theme through, and a terminal in a theme of its own
+[[setting]]
+key = "app.panes.opacity"
+type = "number"
+min = 0.1
+max = 1.0
+default = 1.0
+doc = "How solid every pane's background is, from 0.1 to 1: lower lets the theme's sky show through. What's in the pane stays solid."
+
+[[setting]]
+key = "app.panes.terminal.opacity"
+type = "number"
+min = 0.1
+max = 1.0
+default = 1.0
+doc = "How solid a terminal pane's background is, from 0.1 to 1: lower shows the theme's sky behind the text."
+
+[[setting]]
+key = "app.panes.terminal.theme"
+type = "theme"
+default = "auto"
+doc = "Whose colours terminals take: `auto`, the Pointman theme showing; or a theme's id, a built-in one like `miami` or one of yours, whose `[terminal]` they wear (today's dark terminal if it has none)."
+
+# James, thread 649 [6942]: for the app through VR or AR glasses, no edges, just panels floating
+[[setting]]
+key = "app.vignette"
+type = "number"
+min = 0.0
+max = 1.0
+default = 0.0
+doc = "How strongly the background darkens toward the window's edges, from 0 (off) to 1 (black at the edges). Only the theme's sky and scene: panels, cards and text stay as they are."
