@@ -19,7 +19,7 @@ struct MainWindow: View {
             if let link = AppModel.parsePairing(url.absoluteString) {
                 pairing = link
             } else {
-                _ = nav.handle(url)
+                _ = nav.handle(url, links: (model.config ?? AppConfig()).linksOpen)
             }
         }
         .sheet(item: $pairing) { request in ConfirmPairingView(request: request) }
@@ -40,7 +40,9 @@ struct MainWindow: View {
         }
         .animation(.default, value: model.notice)
         // links inside posts (messageboard://asset/…) open here rather than in another app
-        .environment(\.openURL, OpenURLAction { url in nav.handle(url) ? .handled : .systemAction })
+        .environment(\.openURL, OpenURLAction { url in
+            nav.handle(url, links: (model.config ?? AppConfig()).linksOpen) ? .handled : .systemAction
+        })
     }
 }
 

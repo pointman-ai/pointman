@@ -153,16 +153,23 @@ final class Navigator {
         return sidebar == .roadmap
     }
 
-    /// messageboard://… links: files, threads and channels open here, as do our docs' pages and
-    /// GitHub's PRs, commits and files at a commit; anything else isn't ours.
-    func handle(_ url: URL) -> Bool {
+    /// messageboard://… links: files, threads and channels open here. Web links too unless they open in your
+    /// browser (`links`, app.links.open; James, thread 5404 [7152]): our docs' pages, GitHub's PRs, commits and
+    /// files at a commit in its pane, any other https page in a page panel. Anything else isn't ours.
+    func handle(_ url: URL, links: AppConfig.LinksOpen = .pane) -> Bool {
+        let scheme = url.scheme?.lowercased()
+        if scheme == "http" || scheme == "https", links == .browser { return false }
         if let page = Docs.page(for: url) {              // our docs and Spacesheep's pages, in the app
             openPage(page)
             return true
         }
         if GitHubViewer.offered, GitHubViewer.link(url) != nil, openGitHub(url) { return true }   // once a machine runs `github`
         if let request = ExtensionPanes.request(for: url), openPane(request) { return true }       // an extension's pane
-        guard var route = AppModel.route(for: url) else { return false }
+        guard var route = AppModel.route(for: url) else {
+            guard scheme == "https" else { return false }
+            openPage(url)                                // any other page, beside the thread
+            return true
+        }
         // messageboard://asset/12?thread=40: step through the thread's files from there
         if case .asset(let id, let seek, let version, nil) = route,
            let thread = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?

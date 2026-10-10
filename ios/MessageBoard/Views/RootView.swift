@@ -3,6 +3,7 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @Environment(TouchTiles.self) private var tiles
     @State private var pairing: PairingRequest?
     @State private var reading: ReadingLink?
     /// a link an extension's pane opens, in a sheet (Panes/LinkPanes.swift)
@@ -40,22 +41,34 @@ struct RootView: View {
         .animation(.default, value: model.notice)
         .lookScheme()                                 // inside the app's tint: a theme's own shade wins
         .tint(Color("AccentColor"))
-        // links inside messages (messageboard://asset/…) open in the app, in the current tab
+        // links inside messages (messageboard://asset/…) open in the app, in the current tab; web links too
+        // unless they open in your browser (app.links.open; James, thread 5404 [7152])
         .environment(\.openURL, OpenURLAction { url in
+            let scheme = url.scheme?.lowercased()
+            if scheme == "http" || scheme == "https", (model.config ?? AppConfig()).linksOpen == .browser { return .systemAction }
             if let page = Docs.page(for: url) {           // our docs, rendered in the app
-                reading = ReadingLink(url: page)
+                read(page)
                 return .handled
             }
             if let request = ExtensionPanes.request(for: url) {     // a link an extension's pane opens
                 linkPane = LinkPane(request: request, url: url)
                 return .handled
             }
-            guard let route = AppModel.route(for: url) else { return .systemAction }
+            guard let route = AppModel.route(for: url) else {
+                guard scheme == "https" else { return .systemAction }
+                read(url)                                 // any other page
+                return .handled
+            }
             model.openLink(route)
             return .handled
         })
         .fullScreenCover(item: $reading) { SafariView(url: $0.url).ignoresSafeArea() }
         .sheet(item: $linkPane) { LinkPaneSheet(request: $0.request, url: $0.url) }
+    }
+
+    /// A web page in the app: in a page tile beside the thread on the iPad, over everything on the iPhone.
+    private func read(_ url: URL) {
+        if model.columns { withAnimation(.snappy(duration: 0.2)) { tiles.openPage(url) } } else { reading = ReadingLink(url: url) }
     }
 }
 

@@ -64,6 +64,18 @@ struct AppConfig: Codable, Equatable {
 
     var panesBar: Bar { values[Self.barKey]?.string.flatMap(Bar.init) ?? .hover }
 
+    static let linksKey = "app.links.open"
+
+    /// Where a web link you tap opens (James, thread 5404 [7152]).
+    enum LinksOpen: String {
+        /// in the app: a page panel beside the thread (GitHub's in its own pane), on the iPhone over it
+        case pane
+        /// in your default browser
+        case browser
+    }
+
+    var linksOpen: LinksOpen { values[Self.linksKey]?.string.flatMap(LinksOpen.init) ?? .pane }
+
     // How see-through panes are, and whose colours a terminal has (James, thread 5827 [6494]).
     static let opacityKey = "app.panes.opacity"
     static let terminalOpacityKey = "app.panes.terminal.opacity"
@@ -110,6 +122,7 @@ struct AppConfig: Codable, Equatable {
         blockedKey: { .array($0.panesBlocked.map(JSONValue.string)) },
         onExitKey: { .string($0.terminalOnExit.rawValue) },
         barKey: { .string($0.panesBar.rawValue) },
+        linksKey: { .string($0.linksOpen.rawValue) },
         opacityKey: { .number($0.panesOpacity) },
         terminalOpacityKey: { .number($0.terminalOpacity) },
         terminalThemeKey: { .string($0.terminalTheme) },

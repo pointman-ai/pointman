@@ -747,6 +747,8 @@ struct FileWindowView: View {
             }
         }
         .frame(minWidth: 640, minHeight: 480)
-        .environment(\.openURL, OpenURLAction { url in nav.handle(url) ? .handled : .systemAction })
+        .environment(\.openURL, OpenURLAction { url in
+            nav.handle(url, links: (model.config ?? AppConfig()).linksOpen) ? .handled : .systemAction
+        })
     }
 }

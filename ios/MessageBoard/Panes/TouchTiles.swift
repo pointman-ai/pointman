@@ -107,6 +107,19 @@ final class TouchTiles: TileTree {
         persist()
     }
 
+    /// A web page from a link (James, thread 5404 [7152]), as on the Mac: in the page tile the focused thread
+    /// opened before, else in a new one beside it, which takes the focus.
+    func openPage(_ url: URL) {
+        let thread = focusedPanel?.content?.thread
+        let content = PanelContent(kind: .page, thread: thread, url: url.absoluteString)
+        if let there = tree.leaves.first(where: { $0.content?.kind == .page && $0.content?.thread == thread }) {
+            set(there.id, content: content)
+            focus(there.id)
+            return
+        }
+        split(.h, content: content)
+    }
+
     func set(_ id: UUID, content: PanelContent?) {
         tree.set(id, content: content)
         persist()

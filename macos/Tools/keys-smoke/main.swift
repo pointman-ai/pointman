@@ -429,6 +429,18 @@ Task { @MainActor in
     check("⌥H from a terminal: typing goes on in the left thread's reply box", movedFromTerminal == west && textView(window) != nil,
           "first responder \(window.firstResponder.map { "\(type(of: $0))" } ?? "nil")")
 
+    // 9. app.links.open (5404 [7152]): a web link opens in a page panel beside the thread, or is the browser's
+    let pages = { nav.panels.tree.leaves.filter { $0.content?.kind == .page }.count }
+    let pagesBefore = pages()
+    let example = URL(string: "https://example.com/a")!
+    let inBrowser = nav.handle(example, links: .browser)
+    let inPane = nav.handle(example, links: .pane)
+    await settle(0.3)
+    check("a web link: a page panel with pane, the browser's with browser", !inBrowser && inPane && pages() == pagesBefore + 1
+          && nav.panels.focusedPanel?.content?.url == example.absoluteString,
+          "browser handled \(inBrowser), pane handled \(inPane), pages \(pagesBefore) → \(pages())")
+    check("a mailto: link stays the system's", !nav.handle(URL(string: "mailto:a@b.c")!, links: .pane))
+
     let failed = results.filter { !$0.1 }
     print("\(results.count - failed.count) of \(results.count) passed")
     window.orderOut(nil)
