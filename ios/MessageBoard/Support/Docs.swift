@@ -103,7 +103,10 @@ struct PagePane: View {
                 }
                 Button { if page.held { page.loadNow() } else { page.web?.reload() } } label: { Image(systemName: "arrow.clockwise").hoverTarget() }
                     .help(page.held ? "Load" : "Reload")
-                Button { NSWorkspace.shared.open(page.web?.url ?? open.url) } label: { Image(systemName: "safari").hoverTarget() }
+                Button {
+                    let url = page.web?.url ?? open.url
+                    Perf.mark("PAGE Open in Browser \(url.host() ?? "?")\(url.path().prefix(40)): \(NSWorkspace.shared.open(url) ? "opened" : "refused")")
+                } label: { Image(systemName: "safari").hoverTarget() }
                     .help("Open in Browser")
                 if !inPanel {
                     Button { withAnimation(.snappy(duration: 0.25)) { nav.pageFull.toggle() } } label: {
@@ -123,6 +126,10 @@ struct PagePane: View {
             .padding(.horizontal, 12).padding(.vertical, 5)
             .background(.bar, in: UnevenRoundedRectangle(topLeadingRadius: barCorner, topTrailingRadius: barCorner, style: .continuous))
             .overlay(alignment: .bottom) { Divider() }
+            // which clicks SwiftUI hands the bar (James, 1018 [6697]: its Safari button did nothing in one panel)
+            .simultaneousGesture(SpatialTapGesture(coordinateSpace: .global).onEnded { tap in
+                Perf.mark("PAGE bar tap \(Int(tap.location.x)),\(Int(tap.location.y)) \(open.url.host() ?? "?")")
+            })
             DocWebView(page: page, url: open.url, bottomCorners: corner) { pick, url in
                 NotificationCenter.default.post(name: .addToReply, object: PageAddition(thread: thread, pick: pick, page: url))
             }

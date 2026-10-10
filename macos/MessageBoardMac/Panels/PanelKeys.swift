@@ -71,7 +71,8 @@ enum PanelKeys {
         }
         let box = hit.map { $0.convert($0.bounds, to: nil).integral }.map { "\(Int($0.minX)),\(Int(frame.bounds.height - $0.maxY)) \(Int($0.width))x\(Int($0.height))" } ?? "-"
         let kind = panel.flatMap { panels.tree.panel($0) }.map { $0.content.map { "\($0.kind)" } ?? "empty" } ?? "none"
-        Perf.mark("CLICK \(Int(p.x)),\(Int(p.y)) panel \(kind)\(panel == panels.focused ? " (focused)" : "") → \(path.joined(separator: " < ")) at \(box)")
+        let room = panel.flatMap { frames[$0] }.map { " [\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))]" } ?? ""
+        Perf.mark("CLICK \(Int(p.x)),\(Int(p.y)) panel \(kind)\(room)\(panel == panels.focused ? " (focused)" : "") → \(path.joined(separator: " < ")) at \(box)")
     }
 
     private static func isMain(_ window: NSWindow?) -> Bool {
