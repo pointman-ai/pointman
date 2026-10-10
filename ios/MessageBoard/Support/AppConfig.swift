@@ -8,7 +8,8 @@ import Foundation
 struct AppConfig: Codable, Equatable {
     /// 0: nothing set yet
     var version = 0
-    /// every key, core's defaults filled in where you set none
+    /// only the keys you've set: core stores them as they come and fills in nothing, so each setting's default
+    /// is its accessor's below, as settings/app.toml has it (AppSettingsTests checks they're the same)
     var values: [String: JSONValue] = [:]
     var updatedBy: String?
 
@@ -101,6 +102,25 @@ struct AppConfig: Codable, Equatable {
         guard let v = values[Self.vignetteKey]?.double, v.isFinite else { return 0 }
         return min(1, max(0, v))
     }
+
+    /// Every setting read above and what it reads as (with nothing set: its default). settings/app.toml lists
+    /// the same ones with the same defaults and ranges (AppSettingsTests): a new setting goes in all three.
+    static let reads: [String: @Sendable (AppConfig) -> JSONValue] = [
+        agentsKey: { .bool($0.panesAgents) },
+        blockedKey: { .array($0.panesBlocked.map(JSONValue.string)) },
+        onExitKey: { .string($0.terminalOnExit.rawValue) },
+        barKey: { .string($0.panesBar.rawValue) },
+        opacityKey: { .number($0.panesOpacity) },
+        terminalOpacityKey: { .number($0.terminalOpacity) },
+        terminalThemeKey: { .string($0.terminalTheme) },
+        vignetteKey: { .number($0.vignette) },
+        vimKey: { .bool($0.composeVim) },
+    ]
+}
+
+/// A change the app won't send, and why (a key another action has: Keys.clash).
+struct ConfigRefused: Error {
+    let message: String
 }
 
 extension AppModel {
@@ -123,13 +143,21 @@ extension AppModel {
     /// says what to send given the settings as they are, so a 409 (another device saved first) sends it
     /// again on top of theirs. `.null` puts a key back to its default. Put back if core says no, and what it
     /// said comes back: core's own message as it is (`quiet`: not in the notice too, the caller shows it).
+    /// `change` throwing ConfigRefused (given the settings it would go on) sends nothing, and its message
+    /// comes back the same way.
     @discardableResult
-    func setConfig(quiet: Bool = false, _ change: @escaping (AppConfig) -> [String: JSONValue]) async -> String? {
+    func setConfig(quiet: Bool = false, _ change: @escaping (AppConfig) throws -> [String: JSONValue]) async -> String? {
         guard let api else { return nil }
         let before = config
         var base = config ?? AppConfig()
         for _ in 0..<3 {
-            let values = change(base)
+            let values: [String: JSONValue]
+            do { values = try change(base) } catch {
+                // nothing shown or sent: the settings stay as they are (theirs, after a 409)
+                let said = (error as? ConfigRefused)?.message ?? "\(error)"
+                if !quiet { notice = "Couldn't save that: \(said)" }
+                return said
+            }
             var shown = base
             for (k, v) in values { shown.values[k] = v }
             config = shown

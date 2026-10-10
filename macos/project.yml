@@ -104,6 +104,10 @@ targets:
       - path: ../keys
         type: folder
         buildPhase: resources
+      # every app.* setting with its default (James, thread 649 [7053]): a folder in the app, as keys/
+      - path: ../settings
+        type: folder
+        buildPhase: resources
       - path: ../ios/MessageBoard/Support/SceneLayers.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/SceneKindsMore.swift
@@ -278,6 +282,8 @@ targets:
       - path: ../ios/MessageBoardTests/ThemeTests.swift
       # keys.toml, triggers and yours over the defaults (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/KeysTests.swift
+      # settings/app.toml and AppConfig's defaults, the same settings (shared with the iOS tests)
+      - path: ../ios/MessageBoardTests/AppSettingsTests.swift
       # a permission request's signed payload and card (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/PermissionCardTests.swift
       - path: ../ios/MessageBoardTests/FolderCardTests.swift

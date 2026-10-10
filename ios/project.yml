@@ -45,6 +45,10 @@ targets:
       - path: ../keys
         type: folder
         buildPhase: resources
+      # every app.* setting with its default (settings/app.toml, James, thread 649 [7053]): a folder in the app, as keys/
+      - path: ../settings
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: OpenAPIRuntime
       - package: OpenAPIURLSession

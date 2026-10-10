@@ -26,7 +26,7 @@ for p in re.findall(r"- path: (\S+)", block):
         continue
     if p == "MessageBoardMac":
         lines.append(f'      - path: {repo}/macos/MessageBoardMac\n        excludes: ["App/MessageBoardMacApp.swift", "Info.plist", "*.entitlements"]')
-    elif p in ("../themes", "../keys"):
+    elif p in ("../themes", "../keys", "../settings"):
         lines.append(f"      - path: {repo}/{p[3:]}\n        type: folder\n        buildPhase: resources")
     else:
         lines.append(f"      - path: {repo}/macos/{p}")
