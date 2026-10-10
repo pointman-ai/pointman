@@ -36,10 +36,10 @@ and its keystrokes take the fastest path there is.
 ```text
   app (iPhone/iPad/Mac)                         core                          node (the machine)
   ─────────────────────                         ────                          ──────────────────
-  Face ID / device key ── POST /terminals ──▶  checks owner + device  ──▶   terminal.open job
-  fresh 32-byte key,      {sealed_key,         signature, records,          unseals the key with the
-  sealed to the machine    signed}             audits; can't open the key   machine's vault key; checks
-                                                                            the device signature itself
+  Face ID / device key ── POST /terminals ──▶  checks the owner       ──▶   terminal.open job
+  fresh 32-byte key,      {sealed_key,         records, audits;             unseals the key with the
+  sealed to the machine    signed}             passes the signature         machine's vault key; checks
+                                               on; can't open the key       the device signature itself
                                                                                     │
                                                                             keeper process ── PTY ── login shell
                                                                             (holds key + epoch,
@@ -74,7 +74,8 @@ property is what later made any path (a café's Wi-Fi, a public relay) safe to u
 
 **Choice:** after the review, opening a terminal, answering a question and approving another device
 need a signature from a device key the person pinned **on that machine** (`pointman devices add
-<fingerprint>`). Core checks it and passes it on unchanged, and the node checks it again. Core can't make one.
+<fingerprint>`). Core passes it on unchanged, and only the node checks it, so core can't make one or
+let one through.
 
 **Why:** the review's B3: anyone who could make core send `terminal.open` (a stolen token, a bug, core
 itself compromised) could get a shell. Now that takes the person's device too.
@@ -310,7 +311,8 @@ pub fn check(&self, fd: RawFd) -> Result<(), String> {
 
 ## Who built it
 
-shipwright designed the protocol, wrote core and ran every review. ttynode then ttydirect built the node
+shipwright wrote the plan and the security review, then designed direct paths and resume and built
+their core halves. ttycore built core's terminals (MB-264). ttynode then ttydirect built the node
 (the listener, iroh, resume, drive), with ttykeep on the keeper. ttyapp built the apps' terminals, paths
 and signing; loupe reviewed the apps. pm-cli built `pointman attach`, and irohnix ran the Linux test
 suites and set up nixos. Most of the discussion is in threads 2800 (terminals), 6216 and 6653 (the
@@ -322,5 +324,6 @@ fastest path) and 1018 (resume).
   Until then nixos uses iroh or core.
 - **The relay through core goes** once every app and node has iroh, so a terminal always has a path of
   its own.
-- **Shells started by woken runs** get a PATH without NixOS's profiles (`wakes::session_path()`), noted
-  in 6653 [7465].
+- **One check per device** (James, 1018 [7320], [7321]): a device approved once is trusted by every machine,
+  with no Face ID per terminal. Today each machine keeps its own list (`pointman devices add`). How a machine
+  knows a device joined (signed approvals, or core's word) is James's pick in 1018 [7707].
