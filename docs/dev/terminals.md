@@ -210,7 +210,11 @@ can't read a frame, write one or attach.
 ```
 
 - `port`: the node's direct listener, on every interface. It's on only while the node takes terminals
-  (`node-allow.toml`), on `[terminals] direct_port` in its `agent.toml` (default 7744).
+  (`node-allow.toml`), on `[terminals] direct_port` in its `agent.toml` (default 7744; 0 switches the
+  listener off).
+- **The listener and iroh are on or off on their own:** `[terminals] iroh = false` switches iroh off. With
+  the listener off, or its port taken, `direct` carries only `iroh` and `relay`, with no `port` or `addrs`.
+  With iroh off, it has no `iroh`. Core passes on whichever is there, and drops a `direct` with neither.
 - `addrs`: up to 8 of the machine's own addresses: private IPv4, and IPv6 unique-local or global.
   Loopback isn't listed; the app always tries `127.0.0.1` first.
 - `iroh`: the node's iroh node ID (its key is `~/.config/pointman/iroh.key`, made at first start), and
@@ -286,6 +290,15 @@ direct terminal adds two rules (ttyapp, thread 6653 [6662]):
   side that accepts a stream doesn't see it until something is written on it. The node ignores empty
   lines and says `hello` as on the listener (ttyapp, 6653 [6835]). The app's header says "direct" when
   iroh found a direct route, and "via relay" while it's relayed.
+- **iroh is reachable by anyone with the node's ID, before attaching,** through the relay or a forwarded
+  port. So a stranger can't hold memory or slots there:
+  - **Streams:** no unidirectional ones and no datagrams, at most 8 bidirectional streams a connection,
+    and small receive windows (about 256 KiB a stream and 2 MiB a connection).
+  - **Connections:** a cap on how many. A connection with no attached stream after 5 s is closed.
+  - **Its own budget:** iroh's pre-attach slots aren't the listener's, so iroh can never crowd out the
+    home network's path.
+  - **No port opened on the router:** the portmapper (UPnP, PCP, NAT-PMP) is off.
+  - **Shutdown:** the endpoint closes when the node stops, so apps see the drop at once.
 
 **The apps** need the local network allowed: `NSAllowsLocalNetworking` for cleartext to the node's own
 addresses, and on iOS `NSLocalNetworkUsageDescription`, since the first try asks the person once.

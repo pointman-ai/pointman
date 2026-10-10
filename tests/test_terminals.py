@@ -478,6 +478,13 @@ def test_a_terminal_on_a_path_of_its_own_says_where_and_isnt_idle_here(fast, cor
                     {"port": 7744, "relay": "http://plain"}, {"port": 7744, "iroh": "Not-An-Id!"}, "7744"):
             node.send_json({"t": "term_ctl", "id": tid, "op": "opened", "cols": 80, "rows": 24, "direct": bad})
             assert "direct" not in next_of(app, "term_ctl")              # not well formed: left out
+        # iroh alone (the listener off, or its port taken): no port, no addresses
+        node.send_json({"t": "term_ctl", "id": tid, "op": "opened", "cols": 80, "rows": 24,
+                        "direct": {"iroh": "k3vx9q", "relay": "https://relay.pointman.ai"}})
+        assert next_of(app, "term_ctl")["direct"] == {"iroh": "k3vx9q", "relay": "https://relay.pointman.ai"}
+        for bad in ({"addrs": ["192.168.1.20"], "iroh": "k3vx9q"}, {"relay": "https://relay.pointman.ai"}, {}):
+            node.send_json({"t": "term_ctl", "id": tid, "op": "opened", "cols": 80, "rows": 24, "direct": bad})
+            assert "direct" not in next_of(app, "term_ctl")              # addresses without a port, or nothing
         node.send_json({"t": "term_ctl", "id": tid, "op": "direct"})     # says neither: dropped
         node.send_json({"t": "term_ctl", "id": tid, "op": "direct", "on": True})
         assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "direct", "on": True}

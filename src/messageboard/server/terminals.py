@@ -382,11 +382,14 @@ def _direct(value) -> dict | None:
     if not isinstance(value, dict):
         return None
     port, addrs = value.get("port"), value.get("addrs", [])
-    if type(port) is not int or not 1 <= port <= 65535 or not isinstance(addrs, list) or len(addrs) > MAX_ADDRS:
+    # the listener (port, addrs) and iroh are each on or off on their own: either may be missing, not both
+    if port is not None and (type(port) is not int or not 1 <= port <= 65535):
+        return None
+    if not isinstance(addrs, list) or len(addrs) > MAX_ADDRS or (addrs and port is None):
         return None
     if not all(isinstance(a, str) and ADDRESS.fullmatch(a) for a in addrs):
         return None
-    out: dict = {"port": port, "addrs": addrs}
+    out: dict = {"port": port, "addrs": addrs} if port is not None else {}
     iroh, relay = value.get("iroh"), value.get("relay")
     if iroh is not None:
         if not isinstance(iroh, str) or not IROH_ID.fullmatch(iroh):
@@ -396,7 +399,7 @@ def _direct(value) -> dict | None:
         if not isinstance(relay, str) or not relay.startswith("https://") or len(relay) > 200 or CONTROL.search(relay):
             return None
         out["relay"] = relay
-    return out
+    return out if "port" in out or "iroh" in out else None
 
 
 class Relay:
