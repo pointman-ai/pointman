@@ -144,7 +144,7 @@ on screen. A still frame (time 0) is what shows otherwise, and what screenshots 
   with a picker. Automatic still takes a day theme (light) and a night theme (dark).
 - A theme of yours that doesn't load is listed with its error, and can't be picked.
 - The device keeps which theme, by id (`look`, `lookDay`, `lookNight`), and each theme's Background
-  switch (`backgroundOn.<id>`). The old `catppuccin` + flavour keys move to `catppuccin-<flavour>` once.
+  switch (`backgroundOn.<id>`), which is on until you turn it off. The old `catppuccin` + flavour keys move to `catppuccin-<flavour>` once.
 - Unlocks (`unlock`) work as today's Dusk, Aurora and Loft.
 
 ## Sync (core and node)

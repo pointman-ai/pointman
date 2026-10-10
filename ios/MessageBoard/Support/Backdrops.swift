@@ -12,6 +12,9 @@ enum Backdrop {
     /// A theme's Background switch, by its id.
     static func key(_ theme: String) -> String { "backgroundOn.\(theme)" }
 
+    /// A theme's Background is on until you turn it off (James, thread 5827 [6486]); one you set stays set.
+    static let defaultOn = true
+
     /// Settings › Theme's Motion: a scene with layers that move moves (on until you turn it off).
     static let motionKey = "themeMotion"
 
@@ -37,7 +40,7 @@ private struct BackdropLayer: View {
 
     init(theme: Theme) {
         self.theme = theme
-        _on = AppStorage(wrappedValue: false, Backdrop.key(theme.id))
+        _on = AppStorage(wrappedValue: Backdrop.defaultOn, Backdrop.key(theme.id))
     }
 
     var body: some View {
@@ -347,7 +350,7 @@ private struct BackdropSwitch: View {
         self.theme = theme
         self.together = together
         self.keys = keys
-        _on = AppStorage(wrappedValue: false, Backdrop.key(theme.id))
+        _on = AppStorage(wrappedValue: Backdrop.defaultOn, Backdrop.key(theme.id))
     }
 
     var body: some View {

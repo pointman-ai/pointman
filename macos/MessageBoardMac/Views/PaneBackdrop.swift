@@ -59,7 +59,7 @@ private struct FollowsBackground<Content: View>: View {
     let content: (Bool) -> Content
 
     init(theme: Theme, @ViewBuilder content: @escaping (Bool) -> Content) {
-        _on = AppStorage(wrappedValue: false, Backdrop.key(theme.id))
+        _on = AppStorage(wrappedValue: Backdrop.defaultOn, Backdrop.key(theme.id))
         self.content = content
     }
 

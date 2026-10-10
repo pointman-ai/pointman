@@ -62,8 +62,8 @@ source = "ios/MessageBoard/Support/Looks.swift"
 [[group.setting]]
 key = "backgroundOn.<theme>"
 type = "bool"
-default = false
-doc = "The theme's scene behind Today (iPhone) and the Mac's list panes. With Automatic, the day and night themes' switches are set together."
+default = true
+doc = "The theme's scene behind Today (iPhone) and the Mac's list panes: on until you turn it off. With Automatic, the day and night themes' switches are set together."
 source = "ios/MessageBoard/Support/Backdrops.swift"
 
 [[group.setting]]

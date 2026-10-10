@@ -411,6 +411,18 @@ final class ThemeTests: XCTestCase {
         XCTAssertEqual(registry.version, 0, "a 404: core has none")
     }
 
+    /// A theme's Background is on until it's turned off (James, thread 5827 [6486]): an unset switch reads on,
+    /// one set off stays off.
+    func testBackgroundIsOnUntilTurnedOff() {
+        XCTAssertTrue(Backdrop.defaultOn)
+        let key = Backdrop.key("test-background-default")
+        UserDefaults.standard.removeObject(forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        XCTAssertTrue(UserDefaults.standard.object(forKey: key) as? Bool ?? Backdrop.defaultOn)
+        UserDefaults.standard.set(false, forKey: key)
+        XCTAssertFalse(UserDefaults.standard.object(forKey: key) as? Bool ?? Backdrop.defaultOn)
+    }
+
     /// 5: "automatic" is Settings' own.
     func testAutomaticIsReserved() {
         XCTAssertEqual(problems(file { $0 = $0.replacingOccurrences(of: "id = \"neon\"", with: "id = \"automatic\"") }, id: "automatic"),
