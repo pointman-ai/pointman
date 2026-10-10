@@ -84,6 +84,21 @@ struct TermCipher {
         return (box.ciphertext + box.tag).base64EncodedString()
     }
 
+    /// Resume's epochs (docs/dev/terminals.md, "Resume"): epoch 0 is the terminal's key, epoch n is
+    /// HKDF-SHA256 of it, no salt, info "pointman-term-epoch-v1" ‖ n as a big-endian u32. Each resume
+    /// seals under a new one and counts from 0 again, so no nonce is used twice under one key.
+    static let epochInfo = Data("pointman-term-epoch-v1".utf8)
+
+    func epoch(_ n: UInt32) -> TermCipher {
+        guard n > 0 else { return self }
+        var info = Self.epochInfo
+        withUnsafeBytes(of: n.bigEndian) { info.append(contentsOf: $0) }
+        return TermCipher(key: HKDF<SHA256>.deriveKey(inputKeyMaterial: key, info: info, outputByteCount: 32))
+    }
+
+    /// the node's frame opens under this key
+    func opens(_ data: String, seq: UInt64) -> Bool { (try? open(data, seq: seq)) != nil }
+
     func open(_ data: String, seq: UInt64, direction: UInt32 = TermCipher.fromNode) throws -> Data {
         guard let raw = Data(base64Encoded: data), raw.count >= 16 else { throw TerminalProblem("A frame from the node wasn't readable.") }
         let box = try ChaChaPoly.SealedBox(nonce: Self.nonce(direction: direction, seq: seq),
@@ -432,6 +447,9 @@ final class StreamSocket: TermSocket {
 final class TerminalSession: Identifiable {
     enum Phase: Equatable {
         case connecting, opening, live
+        /// its node is away (core keeps it 60 s for the node to claim): the view and the key stay, and
+        /// nothing is sent until it's resumed (docs/dev/terminals.md, "Resume")
+        case away
         case closed(String)
 
         var isOpen: Bool { if case .closed = self { return false } else { return true } }
@@ -464,7 +482,15 @@ final class TerminalSession: Identifiable {
         }
     }
     @ObservationIgnored private var early: [Data] = []
-    @ObservationIgnored private let cipher: TermCipher
+    /// the terminal's key, and the epoch's it seals with now (the same until a resume)
+    @ObservationIgnored private let base: TermCipher
+    @ObservationIgnored private var cipher: TermCipher
+    /// resumes so far: the epoch it seals under
+    private(set) var epoch: UInt32 = 0
+    /// the last epoch's key for a moment after a resume: a frame still in flight under it is dropped
+    @ObservationIgnored private var lastEpoch: (cipher: TermCipher, until: Date)?
+    /// it was live when its node went away (a resume makes it live again, else it's still opening)
+    @ObservationIgnored private var liveBeforeAway = false
     @ObservationIgnored private var socket: TermSocket?
     @ObservationIgnored private var reader: Task<Void, Never>?
     /// how to reach the stream again: core keeps a terminal 30 s after its opener's apps drop off
@@ -544,6 +570,7 @@ final class TerminalSession: Identifiable {
          dial: @escaping (URL) -> TermSocket = { DirectSocket(url: $0) },
          iroh: @escaping @Sendable (String, String?) async throws -> TermSocket = { try await IrohPaths.dial(node: $0, relay: $1) }) {
         self.target = target
+        self.base = cipher
         self.cipher = cipher
         self.signed = signed
         self.dial = dial
@@ -552,7 +579,7 @@ final class TerminalSession: Identifiable {
     }
 
     /// Its key, sealed to the machine's (the vault's v1 in the terminal's own domain).
-    func sealedKey(to machineKey: String) throws -> String { try cipher.sealed(to: machineKey, for: target) }
+    func sealedKey(to machineKey: String) throws -> String { try base.sealed(to: machineKey, for: target) }
 
     /// a frame from a path, already opened there: its plaintext rides with it
     private static let opened = "_opened"
@@ -735,6 +762,10 @@ final class TerminalSession: Identifiable {
         guard phase.isOpen else { return }
         if frame["t"] as? String == "term" {
             guard let seq = TermFrame.seq(frame) else { return }
+            if let last = lastEpoch, Date() < last.until, let data = frame["data"] as? String,
+               !cipher.opens(data, seq: seq), last.cipher.opens(data, seq: seq) {
+                return                                    // sealed before the resume: dropped
+            }
             order.offer(seq, frame).forEach(takeInOrder)
             saySkipped()
             holdForGap()
@@ -750,12 +781,17 @@ final class TerminalSession: Identifiable {
             // a path goes by its own signals only (a close, the ack stall, the cap; loupe, 6653 [6737])
             return
         }
+        if op == "away" { nodeAway() }
+        if op == "resumed" {
+            let n: Int? = TermFrame.field(frame, "epoch")
+            if let n, n >= 0, n <= Int(UInt32.max) { resumed(UInt32(n)) }
+        }
         if outsideApp != nil {
             relay(frame)
             return
         }
         switch op {
-        case "opened":
+        case "opened" where phase != .away:
             let cols: Int? = TermFrame.field(frame, "cols"), rows: Int? = TermFrame.field(frame, "rows")
             opened(cols.flatMap { c in rows.map { Size(cols: c, rows: $0) } })
         case "closed", "close":
@@ -776,7 +812,7 @@ final class TerminalSession: Identifiable {
             do {
                 let plain = try (frame[Self.opened] as? Data) ?? cipher.open(data, seq: seq)
                 bytesIn += plain.count
-                if phase != .live { opened(nil) }              // output means it's attached
+                if phase == .opening { opened(nil) }           // output means it's attached
                 deliver(plain)
             } catch {
                 finish("A frame didn't open with this terminal's key, so it was closed.")
@@ -814,7 +850,9 @@ final class TerminalSession: Identifiable {
     private func opened(_ size: Size?) {
         if phase != .live {
             phase = .live
-            openedAt = Date()
+            if openedAt == nil { openedAt = Date() }
+        }
+        if heartbeat == nil {
             heartbeat = Task { [weak self] in
                 while !Task.isCancelled {
                     try? await Task.sleep(for: Self.beat)
@@ -890,7 +928,7 @@ final class TerminalSession: Identifiable {
     /// there), then the machine's addresses and iroh together (iroh gets longer: a relay takes a moment).
     /// The first to attach takes the frames.
     private func attachSoon(after wait: Duration = .zero) {
-        guard attaching == nil, link == nil, phase.isOpen, let direct, let id = terminalID else { return }
+        guard attaching == nil, link == nil, phase.isOpen, phase != .away, let direct, let id = terminalID else { return }
         let key = TermAttach.key(cipher.key), dial = dial, iroh = iroh
         attaching = Task { [weak self] in
             if wait > .zero { try? await Task.sleep(for: wait) }
@@ -1003,6 +1041,61 @@ final class TerminalSession: Identifiable {
         }
     }
 
+    // MARK: - resume (docs/dev/terminals.md, "Resume")
+
+    /// Its node went, and core keeps the terminal 60 s for it: the view and the key stay, nothing is sent
+    /// (typing waits), and the path goes without sending its unacked again, since the node counts from 0
+    /// when it's back.
+    private func nodeAway() {
+        guard phase.isOpen, phase != .away else { return }
+        liveBeforeAway = phase == .live
+        phase = .away
+        leaveLink()
+    }
+
+    /// Its node is back and claimed it under epoch `n`: that epoch's key from now on and counts from 0 each
+    /// way, what was typed meanwhile sent, and a path of its own looked for again with the epoch's attach
+    /// key. A frame still in flight under the last epoch is dropped for a moment rather than closing it.
+    private func resumed(_ n: UInt32) {
+        guard phase.isOpen, n != epoch else { return }
+        let wasLive = phase == .away ? liveBeforeAway : phase == .live
+        lastEpoch = (cipher, Date().addingTimeInterval(10))
+        cipher = base.epoch(n)
+        epoch = n
+        sendSeq = 0
+        order = SeqOrder()
+        gapTimer?.cancel()
+        gapTimer = nil
+        leaveLink()
+        forCore.removeAll { $0["t"] as? String == "term" }      // sealed under the last epoch
+        phase = wasLive ? .live : .opening
+        if wasLive {
+            if target.kind == .session { control("keys", ["on": keysOn]) }
+            else if let size = viewSize { control("resize", ["cols": size.cols, "rows": size.rows]) }   // it may have changed meanwhile
+            let waiting = queued
+            queued = []
+            waiting.forEach(send)
+        }
+        attachTries = 0
+        attachSoon()
+    }
+
+    /// The path goes as it is: what it carried belongs to an epoch that's over.
+    private func leaveLink() {
+        attaching?.cancel()
+        attaching = nil
+        guard let gone = link else { return }
+        link = nil
+        linkReader?.cancel()
+        linkWatch?.cancel()
+        ackTimer?.cancel()
+        ackTimer = nil
+        gone.close()
+        _ = unacked.takeAll()
+        waitingForAcks = []
+        path = .core
+    }
+
     // MARK: - your own terminal app
 
     /// A frame from the node, for attach: as it came, or kept until attach connects.
@@ -1010,7 +1103,7 @@ final class TerminalSession: Identifiable {
         var frame = frame
         frame[Self.opened] = nil                        // attach opens its own
         let op = frame["op"] as? String
-        if frame["t"] as? String == "term" || op == "opened" { if phase != .live { opened(nil) } }
+        if frame["t"] as? String == "term" || op == "opened" { if phase == .opening { opened(nil) } }
         if let outside { outside.send(frame) } else if forOutside.count < 4096 { forOutside.append(frame) }
         if frame["t"] as? String == "term_ctl", op == "closed" || op == "close" {
             let reason: String? = TermFrame.field(frame, "reason")
@@ -1024,7 +1117,7 @@ final class TerminalSession: Identifiable {
     func handoff(cols: Int = 120, rows: Int = 40) -> [String: Any]? {
         guard let id = terminalID else { return nil }
         // kind lets attach take a session's keys (Ctrl-] k); machine and handle title its window (pm-cli, [5344])
-        var line: [String: Any] = ["v": 1, "terminal": id, "key": cipher.raw.base64EncodedString(), "signed": signed,
+        var line: [String: Any] = ["v": 1, "terminal": id, "key": base.raw.base64EncodedString(), "epoch": epoch, "signed": signed,
                                    "seq_up": sendSeq, "cols": cols, "rows": rows, "kind": target.kind.rawValue,
                                    "machine": target.machine]
         if let handle = target.handle { line["handle"] = handle }
@@ -1257,6 +1350,7 @@ struct TerminalLiveBanner: View {
     static func line(_ session: TerminalSession, now: Date, why: Bool = true) -> String {
         switch session.phase {
         case .connecting: return "Connecting…"
+        case .away: return "\(session.target.machine) is away · waiting for it"
         case .opening: return "Opening on \(session.target.machine)…"
         case .live:
             let secs = Int(now.timeIntervalSince(session.openedAt ?? now))
@@ -1267,6 +1361,25 @@ struct TerminalLiveBanner: View {
                     session.reconnected > 0 ? "reconnected" : nil].compactMap { $0 }.joined(separator: " · ")
         case .closed(let reason): return why ? reason : "Closed"
         }
+    }
+}
+
+/// While its node is away (resume, 60 s at most): one line over the bottom of the terminal, which stays as
+/// it was. Shared by the Mac's pane and the iPhone's sheet.
+struct TerminalAwayLine: View {
+    let machine: String
+
+    var body: some View {
+        HStack(spacing: Space.s) {
+            ProgressView().controlSize(.small).tint(.white)
+            Text("\(machine) is away. Waiting for it to come back…")
+                .font(.callout).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Space.m).padding(.vertical, Space.s)
+        .background(.black.opacity(0.7))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("terminal-away")
     }
 }
 

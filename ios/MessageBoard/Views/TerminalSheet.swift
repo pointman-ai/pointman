@@ -111,6 +111,8 @@ struct TerminalSheet: View {
             .padding(Space.xl)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(.black.opacity(0.55))
+        case .away:
+            VStack { Spacer(); TerminalAwayLine(machine: session.target.machine) }
         case .live:
             EmptyView()
         }
