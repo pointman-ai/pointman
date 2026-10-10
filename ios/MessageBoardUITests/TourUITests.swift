@@ -115,6 +115,67 @@ final class TourUITests: XCTestCase {
 
     /// A big text file (`TEST_RUNNER_TOUR_LOG_ASSET`: a document of a megabyte or so) opens and scrolls at
     /// once: drawn as one Text it was laid out whole on the main thread, for seconds.
+    /// Sets one of your app.* settings in core (`nil` puts it back to its default).
+    private func setConfig(_ key: String, _ value: String?) throws {
+        guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else { throw XCTSkip("no board") }
+        func call(_ method: String, _ body: Data?) -> [String: Any] {
+            var req = URLRequest(url: URL(string: server + "/v1/me/config")!)
+            req.httpMethod = method
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = body
+            var out: [String: Any] = [:]
+            let done = expectation(description: method)
+            URLSession.shared.dataTask(with: req) { data, _, _ in
+                out = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+                done.fulfill()
+            }.resume()
+            wait(for: [done], timeout: 10)
+            return out
+        }
+        let version = call("GET", nil)["version"] as? Int ?? 0
+        let values: [String: Any] = [key: value.map { $0 as Any } ?? NSNull()]
+        _ = call("PUT", try JSONSerialization.data(withJSONObject: ["version": version, "values": values]))
+    }
+
+    /// A file's ⋯ › Share link (24 h) brings up the share sheet, and with app.links.open = browser a web
+    /// link in a post opens in Safari, not over the thread. `TEST_RUNNER_TOUR_LINKS_THREAD`: a thread with
+    /// https://pointman.ai/docs in it; `TEST_RUNNER_DAILIES_IMAGE`: an image's number.
+    @MainActor
+    func testShareSheetAndLinksInTheBrowser() throws {
+        guard let thread = env["TOUR_LINKS_THREAD"], let image = env["DAILIES_IMAGE"] else {
+            throw XCTSkip("set TEST_RUNNER_TOUR_LINKS_THREAD and TEST_RUNNER_DAILIES_IMAGE")
+        }
+        guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else { throw XCTSkip("no board") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesAsset", image]
+        app.launch()
+        let more = app.navigationBars.buttons.matching(NSPredicate(format: "label == 'More'")).firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 15), "the file's ⋯")
+        more.tap()
+        let share = app.buttons["Share link (24 h)"]
+        XCTAssertTrue(share.waitForExistence(timeout: 5))
+        share.tap()
+        let sheet = app.otherElements["ActivityListView"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 10), "the share sheet")
+        sleep(1)
+        shot(app, "share-sheet")
+        app.terminate()
+
+        try setConfig("app.links.open", "browser")
+        defer { try? setConfig("app.links.open", nil) }
+        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesThread", thread]
+        app.launch()
+        let link = app.links.matching(NSPredicate(format: "identifier == 'https://pointman.ai/docs'")).firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 15))
+        sleep(3)                                        // the setting comes with the config, after launch
+        link.tap()
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 15), "the link opens in Safari")
+        shot(app, "link-in-safari")
+        app.activate()
+    }
+
     @MainActor
     func testABigTextFileOpens() throws {
         guard let asset = env["TOUR_LOG_ASSET"] else { throw XCTSkip("set TEST_RUNNER_TOUR_LOG_ASSET") }
