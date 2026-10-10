@@ -350,6 +350,52 @@ Task { @MainActor in
           && Keys.shared.shortcut("panels.split_right") == KeyboardShortcut("e", modifiers: .command),
           "⌘E: \(four) → \(withE), ⌘D: → \(nav.panels.count), menu key \(Keys.shared.menuKey("panels.split_right")?.symbol ?? "none")")
 
+    // 7. James's keys (thread 1018 [7106]): ⌥H ⌥L set with `pointman config set`, so they come as a config.updated;
+    // they move the focus from a panel, from the reply box and from a terminal, where ⌃W stays the shell's
+    let sent = [
+        "type": "config.updated", "workspace": "ws_1", "cursor": "999", "at": "2026-10-10T08:53:00Z",
+        "config": ["version": 120, "set": ["app.keys.panels.focus_left", "app.keys.panels.focus_right"],
+                   "updated_at": "2026-10-10T08:53:00Z", "updated_by": "james",
+                   "values": ["app.keys.panels.focus_left": ["opt+h"], "app.keys.panels.focus_right": ["opt+l"]]],
+    ] as [String: Any]
+    let event: BoardV1.Event
+    do { event = try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: sent)) }
+    catch { stop("a config.updated doesn't decode: \(error)") }
+    model.apply([event])
+    await settle(0.3)
+    check("a config.updated gives ⌥H and ⌥L", Keys.shared.keys("panels.focus_left").map(\.description) == ["opt+h"]
+          && Keys.shared.keys("panels.focus_right").map(\.description) == ["opt+l"],
+          "left \(Keys.shared.keys("panels.focus_left").map(\.description)), version \(model.config?.version ?? -1)")
+    @MainActor func across(_ key: String, from start: UUID, _ first: NSResponder?) async -> UUID {
+        nav.panels.focus(start)
+        window.makeFirstResponder(first)
+        await settle(0.3)
+        await press(key, window: window)
+        await settle(0.3)
+        return nav.panels.focused
+    }
+    let row = nav.panels.tree.leaves.map(\.id)
+    let fromPanel = await across("opt+h", from: row[1], nil)
+    let back = await across("opt+l", from: row[0], nil)
+    check("⌥H and ⌥L move the focus across the panels", fromPanel == row[0] && back == row[1],
+          "⌥H → \(row.firstIndex(of: fromPanel) ?? -1), ⌥L → \(row.firstIndex(of: back) ?? -1) of \(row.count)")
+    nav.panels.focus(row[1])
+    nav.replyFocus = true
+    await settle(0.6)
+    let typing = textView(window)?.string ?? ""
+    let fromReply = await across("opt+h", from: row[1], window.firstResponder)
+    check("⌥H moves the focus from the reply box", fromReply == row[0] && textView(window)?.string ?? typing == typing,
+          "→ \(row.firstIndex(of: fromReply) ?? -1), first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
+    bytes.sent = []
+    let fromTerminal = await across("opt+h", from: row[1], terminal)
+    check("⌥H moves the focus from a terminal, and isn't typed there", fromTerminal == row[0] && bytes.sent.isEmpty,
+          "→ \(row.firstIndex(of: fromTerminal) ?? -1), sent \(bytes.sent)")
+    window.makeFirstResponder(terminal)
+    await settle(0.2)
+    await press("ctrl+w", window: window)
+    await settle(0.2)
+    check("⌃W still reaches the terminal", bytes.sent.contains([0x17]) && Keys.shared.pending == nil, "sent \(bytes.sent)")
+
     let failed = results.filter { !$0.1 }
     print("\(results.count - failed.count) of \(results.count) passed")
     window.orderOut(nil)

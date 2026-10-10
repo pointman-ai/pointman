@@ -434,7 +434,11 @@ struct KeyAction: Identifiable, Equatable {
         for a in actions {
             if let keys = Self.keys(config?.values[a.setting], for: a), keys != a.defaults { got[a.id] = keys }
         }
-        if got != yours { yours = got }
+        guard got != yours else { return }
+        yours = got
+        // which keys the app has now, for "I set it and nothing happens" (thread 1018 [7133])
+        let line = "KEYS yours: " + got.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value.map(\.description))" }.joined(separator: ", ")
+        Task { @MainActor in Perf.mark(line) }
     }
 
     /// The keys an action's setting gives it: a list's keys it can have, each once; nil if it isn't a list.

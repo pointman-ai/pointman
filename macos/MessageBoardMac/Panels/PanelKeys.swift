@@ -86,8 +86,13 @@ enum PanelKeys {
             return true
         case .hold: return true
         case .act(let id):
-            guard act.can(id) else { return waiting }                    // a sequence's last press is spent either way
-            return act.run(id) || waiting
+            guard act.can(id) else {                                      // a sequence's last press is spent either way
+                Perf.mark("KEYS \(id): not now")
+                return waiting
+            }
+            let done = act.run(id)
+            Perf.mark("KEYS \(id): \(done ? "done" : "nothing to do")")
+            return done || waiting
         }
     }
 
