@@ -49,6 +49,7 @@ private struct BackdropLayer: View {
                 BackdropScene(theme: theme)
                     .frame(width: geo.size.width, height: min(geo.size.height * 0.62, 620))
                     .clipped()
+                    .overlay { VignetteShade() }                // as the sky under it darkens (app.vignette)
                     .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.7),
                                                  .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
             }
@@ -96,7 +97,7 @@ struct PaneBackdrop: View {
             // pane, softly blurred and fading up into the sky, so the rows above stay on the plain sky
             GeometryReader { geo in
                 ZStack(alignment: .bottom) {
-                    SkyBackground()
+                    SkyBackground().environment(\.vignette, .off)      // the vignette goes over both, once
                     BackdropScene(theme: look.resolved(scheme))
                         .frame(width: geo.size.width, height: max(geo.size.height * 0.55, 260))
                         .blur(radius: 6)
@@ -106,8 +107,111 @@ struct PaneBackdrop: View {
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
                 .clipped()
+                .overlay { VignetteShade() }
             }
             .accessibilityHidden(true)
+        }
+    }
+}
+
+// The vignette (`app.vignette`; James, thread 649 [6942]): for the app through VR or AR glasses, the
+// background fades to black toward the window's edges, so the window has no edges, just panels and cards
+// floating. Only backgrounds wear it: the theme's sky and scene, and the bars painted in the sky's colour
+// over them (SkyEdge). Each column draws its own, so each piece darkens by where it sits in the window (its
+// frame in global coordinates), and together they read as one.
+
+/// How strongly a window's background darkens toward its edges, and the window it's measured in.
+struct Vignette: Equatable, Sendable {
+    /// 0 (none) to 1 (black at the edges)
+    var strength: Double = 0
+    /// the window, in global coordinates
+    var window: CGRect = .zero
+
+    static let off = Vignette()
+
+    var on: Bool { strength > 0 && window.width > 0 && window.height > 0 }
+
+    /// where the fade starts: this share of the way from the window's middle out to its edge
+    static let inner = 0.5
+
+    /// How dark it is `t` of the way out along an ellipse that meets the window's edges (0 at the middle, 1
+    /// at the middle of an edge, about 1.4 in a corner): nothing until `inner`, then easing in to `strength`
+    /// at the edge, and that beyond it.
+    static func darkness(_ t: Double, strength: Double) -> Double {
+        let x = min(1, max(0, (t - inner) / (1 - inner)))
+        return strength * x * x * (3 - 2 * x)
+    }
+
+    /// How dark it is at a point of the window, in global coordinates.
+    func darkness(at p: CGPoint) -> Double {
+        guard on else { return 0 }
+        let u = (p.x - window.midX) / (window.width / 2), v = (p.y - window.midY) / (window.height / 2)
+        return Self.darkness((u * u + v * v).squareRoot(), strength: strength)
+    }
+
+    /// The fade over the whole window: black at `darkness`, from its middle out to its edges.
+    var gradient: EllipticalGradient {
+        let steps = 16
+        let fade = (0...steps).map { i in
+            let t = Self.inner + (1 - Self.inner) * Double(i) / Double(steps)
+            return Gradient.Stop(color: .black.opacity(Self.darkness(t, strength: strength)), location: t)
+        }
+        return EllipticalGradient(stops: [Gradient.Stop(color: .clear, location: 0)] + fade, center: .center,
+                                  startRadiusFraction: 0, endRadiusFraction: 0.5)
+    }
+}
+
+extension EnvironmentValues {
+    /// The window's vignette (`.vignetteWindow`): its backgrounds darken toward its edges. Off in a panel
+    /// (a pane with a sky of its own), which floats on it as it is.
+    @Entry var vignette: Vignette = .off
+}
+
+extension View {
+    /// A window whose background darkens toward its edges, `strength` of the way to black (`app.vignette`).
+    /// At 0 nothing's drawn.
+    func vignetteWindow(_ strength: Double) -> some View { modifier(VignetteWindow(strength: strength)) }
+}
+
+private struct VignetteWindow: ViewModifier {
+    let strength: Double
+    @State private var window = CGRect.zero
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.vignette, strength > 0 ? Vignette(strength: strength, window: window) : .off)
+            .background {
+                // the whole window, under its bars too: a view's own geometry is its safe area, even one that
+                // ignores it (the iPad's status bar and the Mac's toolbar were left out); a reader's isn't
+                GeometryReader { geo in
+                    Color.clear.onChange(of: geo.frame(in: .global), initial: true) { _, frame in window = frame }
+                }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+            }
+    }
+}
+
+/// The vignette over one piece of the window's background: the window's whole fade, placed where the
+/// window is and cut to the piece. Put it over the piece: `.overlay { VignetteShade() }`. Takes no clicks.
+struct VignetteShade: View {
+    @Environment(\.vignette) private var vignette
+
+    var body: some View {
+        if vignette.on {
+            let v = vignette
+            Color.clear
+                .overlay(alignment: .topLeading) {
+                    v.gradient
+                        .frame(width: v.window.width, height: v.window.height)
+                        .visualEffect { content, proxy in
+                            let at = proxy.frame(in: .global).origin
+                            return content.offset(x: v.window.minX - at.x, y: v.window.minY - at.y)
+                        }
+                }
+                .clipped()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 }

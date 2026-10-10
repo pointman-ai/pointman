@@ -252,6 +252,7 @@ private struct PanelFrame: View {
         .environment(\.inPanel, chrome)
         .environment(\.panelBar, bar)
         .environment(\.paneSky, opacity < 1 ? opacity : nil)
+        .transformEnvironment(\.vignette) { if chrome { $0 = .off } }   // a panel floats on the vignette as it is
         // with the strip turned off, the band where it would be picks the panel up as the strip does (James,
         // 5966 [6043]); beside the content's own clicks and drags, so nothing under it stops working
         .simultaneousGesture(moveDrag(fromBand: true), including: bar == .hidden && chrome ? .all : .subviews)

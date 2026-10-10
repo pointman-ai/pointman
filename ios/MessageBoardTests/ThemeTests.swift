@@ -555,3 +555,58 @@ final class ThemeTests: XCTestCase {
 private enum ThemeSchemaKinds {
     static var list: String { (try? ThemeSchema.bundled.get().layers.keys.sorted().joined(separator: ", ")) ?? "" }
 }
+
+/// The vignette (`app.vignette`; James, thread 649 [6942]): the background fading to black toward the window's
+/// edges, for VR and AR glasses. Its setting as core sends it, and how dark it is where. Compiled into the Mac's
+/// tests too.
+final class VignetteTests: XCTestCase {
+    func testTheSettingAndItsDefault() throws {
+        XCTAssertEqual(AppConfig().vignette, 0, "off until it's set")
+        let json = #"{"version": 2, "values": {"app.vignette": 0.7}}"#
+        XCTAssertEqual(try JSONDecoder().decode(AppConfig.self, from: Data(json.utf8)).vignette, 0.7)
+
+        // null (core's "back to the default") and anything that isn't a number are 0; out of range is kept to 0–1
+        func vignette(_ v: JSONValue) -> Double { AppConfig(values: [AppConfig.vignetteKey: v]).vignette }
+        XCTAssertEqual(vignette(.null), 0)
+        XCTAssertEqual(vignette(.string("0.5")), 0)
+        XCTAssertEqual(vignette(.bool(true)), 0)
+        XCTAssertEqual(vignette(.number(-0.3)), 0)
+        XCTAssertEqual(vignette(.number(1)), 1)
+        XCTAssertEqual(vignette(.number(4)), 1)
+        XCTAssertEqual(vignette(.number(.nan)), 0)
+        XCTAssertEqual(vignette(.number(.infinity)), 0)
+    }
+
+    func testDarkerTowardTheWindowsEdges() {
+        let window = CGRect(x: 0, y: 0, width: 1400, height: 800)
+        let full = Vignette(strength: 1, window: window)
+        XCTAssertEqual(full.darkness(at: CGPoint(x: 700, y: 400)), 0, "the middle is as it was")
+        XCTAssertEqual(full.darkness(at: CGPoint(x: 700 + 350, y: 400)), 0, "nothing until halfway out")
+        XCTAssertEqual(full.darkness(at: CGPoint(x: 0, y: 400)), 1, accuracy: 1e-9, "black at the edges")
+        XCTAssertEqual(full.darkness(at: CGPoint(x: 700, y: 800)), 1, accuracy: 1e-9)
+        XCTAssertEqual(full.darkness(at: .zero), 1, "and in the corners")
+        // by the window's shape: as far out along the width as along the height, as dark
+        XCTAssertEqual(full.darkness(at: CGPoint(x: 700 + 525, y: 400)), full.darkness(at: CGPoint(x: 700, y: 400 + 300)), accuracy: 1e-9)
+
+        // deeper all the way out, smoothly, with no step
+        var last = 0.0
+        for i in 0...100 {
+            let d = full.darkness(at: CGPoint(x: 700 - 7 * Double(i), y: 400))
+            XCTAssertGreaterThanOrEqual(d, last)
+            XCTAssertLessThan(d - last, 0.05)
+            last = d
+        }
+
+        // half: half as dark; where the window sits doesn't matter, only where in it
+        let half = Vignette(strength: 0.5, window: window.offsetBy(dx: 200, dy: 50))
+        XCTAssertEqual(half.darkness(at: CGPoint(x: 200, y: 450)), 0.5, accuracy: 1e-9)
+        XCTAssertEqual(half.darkness(at: CGPoint(x: 900, y: 450)), 0)
+    }
+
+    func testOffDrawsNothing() {
+        XCTAssertFalse(Vignette.off.on)
+        XCTAssertFalse(Vignette(strength: 0, window: CGRect(x: 0, y: 0, width: 800, height: 600)).on)
+        XCTAssertFalse(Vignette(strength: 1, window: .zero).on, "a window not measured yet")
+        XCTAssertEqual(Vignette(strength: 0, window: CGRect(x: 0, y: 0, width: 800, height: 600)).darkness(at: .zero), 0)
+    }
+}

@@ -16,6 +16,7 @@ struct RootView: View {
                 PairingView()
             }
         }
+        .vignetteWindow((model.config ?? AppConfig()).vignette)   // the background fading to black at the edges
         .onOpenURL { url in
             if let link = model.handle(url: url) { pairing = link }
         }

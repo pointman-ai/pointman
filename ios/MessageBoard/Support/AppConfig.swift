@@ -87,6 +87,16 @@ struct AppConfig: Codable, Equatable {
         guard let v = value?.double, v.isFinite else { return 1 }
         return min(1, max(leastOpacity, v))
     }
+
+    // The background fading to black toward the window's edges, for VR and AR glasses (James, thread 649 [6942]).
+    static let vignetteKey = "app.vignette"
+
+    /// How strongly the background darkens toward the window's edges, 0 (off, as it's always been) to 1
+    /// (black at the edges). Panels, cards and text stay as they are.
+    var vignette: Double {
+        guard let v = values[Self.vignetteKey]?.double, v.isFinite else { return 0 }
+        return min(1, max(0, v))
+    }
 }
 
 extension AppModel {

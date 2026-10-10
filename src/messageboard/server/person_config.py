@@ -45,6 +45,10 @@ KEYS: tuple[Key, ...] = (
     Key("app.panes.terminal.theme", "theme", "auto",
         "Whose colours terminals take: `auto`, the Pointman theme showing; or a theme's id, a built-in one like "
         "`miami` or one of yours, whose `[terminal]` they wear (today's dark terminal if it has none)."),
+    # James, thread 649 [6942]: for the app through VR or AR glasses, no edges, just panels floating
+    Key("app.vignette", "number", 0.0,
+        "How strongly the background darkens toward the window's edges, from 0 (off) to 1 (black at the edges). "
+        "Only the theme's sky and scene: panels, cards and text stay as they are.", min=0.0, max=1.0),
     # James, thread 5827 [6735]: every key the apps have, one setting each, from keys/keys.toml
     *(Key(f"app.keys.{a.id}", "keys", list(a.keys), f"{a.name}: {a.doc}.") for a in keybindings.actions()),
 )

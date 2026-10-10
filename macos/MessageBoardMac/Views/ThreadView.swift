@@ -370,13 +370,13 @@ struct ThreadView: View {
             ThreadStatusLines(lines: others, here: threadId, inset: 16)
                 .padding(.top, 8)
                 .frame(maxWidth: .infinity)
-                .background(SkyEdge.bottomEdge)
+                .skyEdgeBackground(top: false)
         }
         if !runs.isEmpty {
             WorkingRuns(runs: runs, posts: posts, status: status) { run in Task { await stop(run) } }
             .padding(.top, 8)
             .frame(maxWidth: .infinity)
-            .background(SkyEdge.bottomEdge)
+            .skyEdgeBackground(top: false)
         }
     }
 
@@ -405,7 +405,7 @@ struct ThreadView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
-        .background(SkyEdge.topEdge)
+        .skyEdgeBackground(top: true)
         .overlay(alignment: .bottom) { Divider() }
     }
 

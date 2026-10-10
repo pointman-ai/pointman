@@ -146,6 +146,29 @@ def test_pane_opacity_and_the_terminals_theme(env):  # noqa: F811
     assert r.json()["values"]["app.panes.terminal.theme"] == "auto"
 
 
+
+def test_the_vignette(env):  # noqa: F811
+    """James, thread 649 [6942]: the background fades to black toward the window's edges, off until set."""
+    c, james = env["client"], env["james"]
+    key = {k["key"]: k for k in c.get("/v1/config/schema", headers=james).json()["keys"]}["app.vignette"]
+    assert key["type"] == "number" and key["default"] == 0.0 and (key["min"], key["max"]) == (0.0, 1.0)
+    assert c.get("/v1/me/config", headers=james).json()["values"]["app.vignette"] == 0.0
+
+    r = c.put("/v1/me/config", headers=james, json={"version": 0, "values": {"app.vignette": 0.7}})
+    assert r.status_code == 200, r.text
+    assert r.json()["values"]["app.vignette"] == 0.7
+    v = r.json()["version"]
+    for ok in (0, 1):                                   # both ends, whole numbers taken as numbers
+        r = c.put("/v1/me/config", headers=james, json={"version": v, "values": {"app.vignette": ok}})
+        assert r.status_code == 200 and r.json()["values"]["app.vignette"] == float(ok), r.text
+        v = r.json()["version"]
+    for bad in (-0.1, 1.01, True, "0.5", [0.5]):
+        r = c.put("/v1/me/config", headers=james, json={"version": v, "values": {"app.vignette": bad}})
+        assert r.status_code == 400, (bad, r.text)
+    assert "a number from 0 to 1" in c.put("/v1/me/config", headers=james, json={
+        "version": v, "values": {"app.vignette": 2}}).json()["error"]["message"]
+
+
 def test_every_app_key_is_a_setting_from_keys_toml(env):  # noqa: F811
     """James, thread 5827 [6735]: each action in keys/keys.toml is `app.keys.<id>`, its keys as today's by
     default, kept canonical, and a key does one thing."""

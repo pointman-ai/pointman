@@ -115,6 +115,7 @@ private struct TilePanel: View {
         .onHover { inside in withAnimation(.easeOut(duration: 0.12)) { hovering = inside } }
         .animation(.easeOut(duration: 0.12), value: focused)
         .environment(\.paneSky, opacity < 1 ? opacity : nil)       // what's in it leaves out its own sky
+        .transformEnvironment(\.vignette) { if chrome { $0 = .off } }   // a panel floats on the vignette as it is
         .background { if chrome { PaneSky(opacity: opacity) } }
         .clipShape(shape)
         .overlay {

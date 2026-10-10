@@ -14,6 +14,7 @@ struct MainWindow: View {
             }
         }
         .frame(minWidth: 900, minHeight: 560)
+        .vignetteWindow((model.config ?? AppConfig()).vignette)   // the background fading to black at the edges
         .onOpenURL { url in
             if let link = AppModel.parsePairing(url.absoluteString) {
                 pairing = link

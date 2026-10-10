@@ -147,7 +147,8 @@ struct LookSurface: ShapeStyle {
 }
 
 /// The sky's own colour at its top or bottom: for a bar that has to hide what scrolls under it at
-/// that edge of a pane on the sky (the Mac's thread title and reply box, MB-178), with no seam.
+/// that edge of a pane on the sky (the Mac's thread title and reply box, MB-178), with no seam. Behind a
+/// bar, `.skyEdgeBackground(top:)` darkens it with the window's vignette too, as the sky beside it.
 struct SkyEdge: ShapeStyle {
     let top: Bool
     static let topEdge = SkyEdge(top: true)
@@ -155,6 +156,14 @@ struct SkyEdge: ShapeStyle {
     func resolve(in environment: EnvironmentValues) -> Color {
         let stops = environment.sky.stops
         return (top ? stops.first : stops.last)?.color ?? .clear
+    }
+}
+
+extension View {
+    /// Behind a bar at a pane's top or bottom: the sky's own colour there (SkyEdge), darkened by the window's
+    /// vignette as the sky beside it is (`app.vignette`).
+    func skyEdgeBackground(top: Bool) -> some View {
+        background { Rectangle().fill(SkyEdge(top: top)).overlay { VignetteShade() }.ignoresSafeArea() }
     }
 }
 
@@ -199,18 +208,19 @@ struct SkyBackground: View {
                 // 1018 [6697]-[6952]). A sky is only ever behind things
                 .allowsHitTesting(false)
             }
+            .overlay { VignetteShade() }                  // darker toward the window's edges (app.vignette)
             .ignoresSafeArea()
     }
 }
 
 /// A pane's own sky, `opacity` of it (`app.panes.opacity`; James, thread 5827 [6494]): what's behind the
 /// pane shows through. Put the pane's content in `.environment(\.paneSky, opacity)`, so its own skies
-/// step aside for this one.
+/// step aside for this one. A panel floats on the window's vignette as it is: none of it here.
 struct PaneSky: View {
     let opacity: Double
 
     var body: some View {
-        SkyBackground().environment(\.paneSky, nil).opacity(opacity)
+        SkyBackground().environment(\.paneSky, nil).environment(\.vignette, .off).opacity(opacity)
     }
 }
 

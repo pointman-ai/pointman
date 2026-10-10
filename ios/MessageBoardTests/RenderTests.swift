@@ -558,6 +558,79 @@ final class RenderTests: XCTestCase {
         try XCTUnwrap(settings.pngData()).write(to: url)
         print("render:", url.path)
     }
+
+    /// The vignette in Miami (`app.vignette`; James, thread 649 [6942]): the iPad's three columns, the background
+    /// fading to black toward the window's edges as the setting changes (followed live, as config.updated does),
+    /// then two panels floating on it, as PNGs in VIGNETTE_PROOF_DIR (TEST_RUNNER_VIGNETTE_PROOF_DIR). Skipped without it.
+    func testRenderVignette() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["VIGNETTE_PROOF_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("VIGNETTE_PROOF_DIR not set")
+        }
+        let defaults = UserDefaults.standard
+        defaults.set("miami", forKey: Look.key)
+        ActiveLook.shared.reload()
+        defer {
+            defaults.removeObject(forKey: Look.key)
+            ActiveLook.shared.reload()
+        }
+
+        let model = try model()
+        model.channels = [try decode(Channel.self, ["id": 3, "name": "board-eng", "kind": "channel", "created_at": now - 86400,
+                                                    "unread": 0, "last_read": 0, "mentions": 0, "title": "board-eng"])]
+        func thread(_ id: Int, _ title: String, _ preview: String) -> [String: Any] {
+            ["id": id, "channel_id": 3, "title": title, "author": james, "created_at": now - 86400, "kind": "thread",
+             "last_post_at": now - Double(id), "reply_count": 4, "unread": 0, "mentions": 0, "preview": preview,
+             "attachments": [], "attachment_count": 0]
+        }
+        let threads = [thread(649, "UI/UX", "the edges of the background fade to black"),
+                       thread(5827, "Feature Requests", "an opacity config for each pane"),
+                       thread(2255, "Node Session Management", "the Rust pointman is on main")]
+        model.channelCache[3] = try threads.map { try decode(ForumThread.self, $0) }
+        let posts = [
+            message(1, by: james, "can we add a (configurable) effect to our pm app backgrounds called vignette - the edges of the background area fade to black, for users using VR or AR glasses", ago: 900),
+            message(2, by: shipwright, "`app.vignette`, a number from 0 to 1, default 0 (off): how strongly the background darkens toward the window's edges.", ago: 600),
+            message(3, by: boardsmith, "Only the background fades. Panels, cards and text stay as they are, so they float on black at the edges.", ago: 60),
+        ]
+        model.threadCache[649] = try API.decoder.decode(ThreadDetail.self, from: JSONSerialization.data(
+            withJSONObject: ["thread": threads[0], "posts": posts]))
+        model.threadCache[5827] = try API.decoder.decode(ThreadDetail.self, from: JSONSerialization.data(
+            withJSONObject: ["thread": threads[1], "posts": [message(4, by: james, "can we also have an opacity config for each pane?", ago: 9000)]]))
+        model.columns = true
+        model.sidebarPick = .channel(3)
+        let kept = try XCTUnwrap(UserDefaults(suiteName: "vignette-proof"))
+        kept.removePersistentDomain(forName: "vignette-proof")
+        let tiles = TouchTiles(defaults: kept, key: "tiles")
+        tiles.set(tiles.focused, content: .thread(649))
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        // as RootView: the window's vignette from your settings
+        struct Root: View {
+            @Environment(AppModel.self) private var model
+            var body: some View { SplitView().vignetteWindow((model.config ?? AppConfig()).vignette) }
+        }
+        window.rootViewController = UIHostingController(rootView: Root().environment(model).environment(tiles).lookScheme())
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .seconds(1.5))
+        func shoot(_ name: String) throws {
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let url = dir.appendingPathComponent("\(name).png")
+            try XCTUnwrap(image.pngData()).write(to: url)
+            print("render:", url.path)
+        }
+        for v in [0.0, 0.5, 1.0] {
+            model.config = AppConfig(version: 1, values: [AppConfig.vignetteKey: .number(v)])
+            try await Task.sleep(for: .seconds(1))
+            try shoot("ipad-miami-vignette-\(Int(v * 100))")
+        }
+        tiles.split(.h, content: .thread(5827))
+        try await Task.sleep(for: .seconds(1.2))
+        try shoot("ipad-miami-vignette-100-panels")
+    }
 }
 
 /// The real thread view on a long thread, in a window: at the newest post, the keyboard coming up
