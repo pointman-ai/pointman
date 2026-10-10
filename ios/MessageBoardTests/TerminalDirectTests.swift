@@ -329,6 +329,83 @@ final class TerminalDirectTests: XCTestCase {
         session.close()
     }
 
+    /// The stall counts from the last ack that took something off: a slow path that keeps acking stays,
+    /// and an ack above what was sent (forged on the way) moves nothing.
+    func testASlowPathThatAcksStays() async throws {
+        TerminalSession.stall = 0.4
+        defer { TerminalSession.stall = 5 }
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        net.set("192.168.1.20", .attaches())
+        let (session, _) = try await open(net, addrs: ["192.168.1.20"])
+        try await waitFor { session.path != .core }
+        let link = try XCTUnwrap(net.attached.first)
+        for _ in 0..<6 { session.send(Data("x".utf8)) }
+        link.push(["t": "term_ack", "id": "term_7", "seq": 99])             // more than was sent: ignored
+        for seq in 0..<5 {                                                  // one at a time, the oldest older than the stall
+            try await Task.sleep(for: .milliseconds(300))
+            link.push(["t": "term_ack", "id": "term_7", "seq": seq])
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNotEqual(session.path, .core, "slow, not dead")
+        XCTAssertFalse(link.closed)
+        try await waitFor({ session.path == .core }, seconds: 3)            // then the acks stop: dead
+        XCTAssertEqual(session.path, .core)
+        session.close()
+    }
+
+    /// The cleartext around a path's frames can be forged on the network: a frame that doesn't open drops
+    /// that path, not the terminal, and the node's controls come through core only.
+    func testWhatsForgedOnAPathDropsOnlyThePath() async throws {
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        net.set("192.168.1.20", .attaches())
+        let (session, wire) = try await open(net, addrs: ["192.168.1.20"])
+        var shown = Data()
+        session.output = { shown.append($0) }
+        try await waitFor { session.path != .core }
+        let link = try XCTUnwrap(net.attached.first)
+        link.push(["t": "term_ctl", "id": "term_7", "op": "closed", "reason": "forged"])
+        link.push(["t": "term", "id": "term_7", "seq": 0, "data": try TermCipher().seal(Data("forged".utf8), seq: 0, direction: 1)])
+        try await waitFor { session.path == .core }
+        XCTAssertEqual(session.path, .core)
+        XCTAssertTrue(link.closed)
+        XCTAssertTrue(session.isOpen, "the terminal stays, through core")
+        XCTAssertEqual(shown, Data())
+        wire.push(["t": "term", "id": "term_7", "seq": 0, "data": try TermCipher(key: Self.key).seal(Data("real".utf8), seq: 0, direction: 1)])
+        try await waitFor { shown == Data("real".utf8) }
+        XCTAssertEqual(shown, Data("real".utf8))
+        session.close()
+    }
+
+    /// When a path attaches while core's stream is coming back, what was queued for core goes on the path
+    /// first, before anything new, and is kept for a resend.
+    func testQueuedForCoreGoesFirstOnAPath() async throws {
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        let first = FakeStream()
+        var dials = 0
+        let session = TerminalSession(.shell(on: "mac-m4", in: nil), cipher: TermCipher(key: Self.key), dial: net.dial)
+        session.resized(cols: 80, rows: 24)
+        await session.start(socket: {
+            dials += 1
+            if dials > 1 { try await Task.sleep(for: .seconds(30)) }      // core stays away for this test
+            return first
+        }, open: { _ in "term_7" }, sealedKey: try session.sealedKey(to: TerminalTests.pub))
+        first.push(["t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24,
+                    "direct": ["port": 7744, "addrs": ["192.168.1.20"]]])
+        try await waitFor { session.isLive }
+        first.close()
+        try await Task.sleep(for: .milliseconds(50))
+        session.send(Data("a".utf8))
+        session.send(Data("b".utf8))
+        net.set("192.168.1.20", .attaches())                               // the retry, 1 s on, attaches
+        try await waitFor({ session.path != .core }, seconds: 3)
+        let link = try XCTUnwrap(net.attached.first)
+        session.send(Data("c".utf8))
+        XCTAssertEqual(link.sent.filter { $0["t"] as? String == "term" }.compactMap { TermFrame.seq($0) }, [0, 1, 2])
+        link.drop()                                                         // none acked: all three go again
+        try await waitFor { session.path == .core }
+        session.close()
+    }
+
     // MARK: - a real WebSocket on 127.0.0.1
 
     /// DirectSocket and the attach against a listener on this machine's loopback, as the node's is.
@@ -355,6 +432,34 @@ final class TerminalDirectTests: XCTestCase {
             DirectSocket(url: $0)
         }
         XCTAssertNil(wrong, "a terminal it doesn't have: closed without a word")
+    }
+
+    /// A path that hears nothing at all (no frame, ack or pong) for the silence ends, though it never closed;
+    /// one whose node answers the pings stays.
+    func testASilentPathEnds() async throws {
+        DirectSocket.pingEvery = .milliseconds(100)
+        DirectSocket.silence = 0.5
+        defer { DirectSocket.pingEvery = .seconds(5); DirectSocket.silence = 15 }
+        for pongs in [false, true] {
+            let node = try LoopbackNode(key: TermAttach.key(Self.key), terminal: "term_7", pongs: pongs)
+            defer { node.stop() }
+            let port: UInt16
+            do { port = try await node.ready() } catch let error as NWError where error == .posix(.EPERM) {
+                throw XCTSkip("This test host can't listen on 127.0.0.1.")
+            }
+            let url = try XCTUnwrap(DirectInfo(port: Int(port), addrs: []).url("127.0.0.1"))
+            let won = await TermAttach.first([(url, .thisMac)], id: "term_7", key: TermAttach.key(Self.key), timeout: .seconds(3)) {
+                DirectSocket(url: $0)
+            }
+            let socket = try XCTUnwrap(won?.socket)
+            let start = Date()
+            let ended = Task { do { _ = try await socket.receive() } catch {}; return Date().timeIntervalSince(start) }
+            let quiet = Task { try await Task.sleep(for: .seconds(1.5)); socket.close() }  // our own end of the wait
+            let after = await ended.value
+            quiet.cancel()
+            XCTAssertEqual(after < 1.4, !pongs, pongs ? "pongs are something heard" : "silent past 0.5 s: ended")
+            socket.close()
+        }
     }
 
     // MARK: - helpers
@@ -510,11 +615,14 @@ final class LoopbackNode: @unchecked Sendable {
     private let key: SymmetricKey
     private let terminal: String
 
-    init(key: SymmetricKey, terminal: String) throws {
+    /// pongs: false for a node that goes silent
+    init(key: SymmetricKey, terminal: String, pongs: Bool = true) throws {
         self.key = key
         self.terminal = terminal
         let parameters = NWParameters.tcp
-        parameters.defaultProtocolStack.applicationProtocols.insert(NWProtocolWebSocket.Options(), at: 0)
+        let websocket = NWProtocolWebSocket.Options()
+        websocket.autoReplyPing = pongs
+        parameters.defaultProtocolStack.applicationProtocols.insert(websocket, at: 0)
         parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
         listener.newConnectionHandler = { [weak self] connection in self?.take(connection) }
@@ -543,7 +651,12 @@ final class LoopbackNode: @unchecked Sendable {
     }
 
     private func read(_ connection: NWConnection, challenge: Data, attached: Bool) {
-        connection.receiveMessage { [weak self] data, _, _, error in
+        connection.receiveMessage { [weak self] data, context, _, error in
+            let meta = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
+            if error == nil, let meta, meta.opcode != .text, meta.opcode != .binary {     // a ping, pong or close
+                if meta.opcode != .close { self?.read(connection, challenge: challenge, attached: attached) }
+                return
+            }
             guard let self, error == nil, let data,
                   let frame = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { connection.cancel(); return }
             if !attached {

@@ -148,9 +148,14 @@ enum TermAttach {
 }
 
 /// A WebSocket to a node's direct listener: JSON text both ways, the node speaking first. A ping every
-/// 5 s: one not answered within 5 s more ends it (Wi-Fi can stall without a word).
+/// 5 s, and a path that hears nothing at all for 15 s (no frame, ack or pong) ends: Wi-Fi can go silent
+/// without a word.
 final class DirectSocket: TermSocket {
+    static var pingEvery: Duration = .seconds(5)
+    static var silence: TimeInterval = 15
+
     private let task: URLSessionWebSocketTask
+    private let heard = Heard()
     private var ping: Task<Void, Never>?
 
     init(url: URL) {
@@ -159,16 +164,18 @@ final class DirectSocket: TermSocket {
         task = URLSession.shared.webSocketTask(with: req)
         task.maximumMessageSize = 1 << 20
         task.resume()
-        ping = Task { [task] in
+        let every = Self.pingEvery, silence = Self.silence
+        ping = Task { [task, heard] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(5))
+                try? await Task.sleep(for: every)
                 guard !Task.isCancelled else { return }
-                let answered = Answered()
-                task.sendPing { error in
-                    if error != nil { task.cancel(with: .goingAway, reason: nil) } else { answered.set() }
+                if heard.since > silence {
+                    task.cancel(with: .goingAway, reason: nil)
+                    return
                 }
-                try? await Task.sleep(for: .seconds(5))
-                if !answered.value { task.cancel(with: .goingAway, reason: nil); return }
+                task.sendPing { error in
+                    if error != nil { task.cancel(with: .goingAway, reason: nil) } else { heard.now() }
+                }
             }
         }
     }
@@ -181,7 +188,9 @@ final class DirectSocket: TermSocket {
     }
 
     func receive() async throws -> [String: Any] {
-        switch try await task.receive() {
+        let message = try await task.receive()
+        heard.now()
+        switch message {
         case .string(let text): return (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:]
         case .data(let data): return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         @unknown default: return [:]
@@ -195,11 +204,12 @@ final class DirectSocket: TermSocket {
 
     deinit { ping?.cancel() }
 
-    private final class Answered: @unchecked Sendable {
+    /// when it last heard anything, from any thread
+    private final class Heard: @unchecked Sendable {
         private let lock = NSLock()
-        private var answered = false
-        func set() { lock.withLock { answered = true } }
-        var value: Bool { lock.withLock { answered } }
+        private var at = Date()
+        func now() { lock.withLock { at = Date() } }
+        var since: TimeInterval { lock.withLock { Date().timeIntervalSince(at) } }
     }
 }
 

@@ -528,9 +528,12 @@ final class TerminalSession: Identifiable {
     @ObservationIgnored private var unacked = Unacked()
     /// frames waiting to go on the path while half its window is unacked, in order
     @ObservationIgnored private var waitingForAcks: [[String: Any]] = []
+    /// when an ack last took something off (or the path attached): a path is slow while that moves
+    @ObservationIgnored private var ackMoved = Date()
     @ObservationIgnored private var ackTimer: Task<Void, Never>?
     @ObservationIgnored private let dial: (URL) -> TermSocket
-    /// an unacked frame this old means the path stalled (an idle path has none, so it stays)
+    /// acks that haven't moved for this long while frames are unacked: the path stalled (a slow path that
+    /// keeps acking is slow, not dead; an idle one has nothing unacked, so it stays)
     static var stall: TimeInterval = 5
     /// this device's addresses, to tell whether the terminal's machine is this Mac
     static var ownAddresses: () -> Set<String> = LocalAddresses.mine
@@ -546,6 +549,9 @@ final class TerminalSession: Identifiable {
 
     /// Its key, sealed to the machine's (the vault's v1 in the terminal's own domain).
     func sealedKey(to machineKey: String) throws -> String { try cipher.sealed(to: machineKey, for: target) }
+
+    /// a frame from a path, already opened there: its plaintext rides with it
+    private static let opened = "_opened"
 
     /// What a signed terminal's frame starts with: keystrokes, or a control as JSON.
     static let keysTag: UInt8 = 0x00
@@ -764,7 +770,7 @@ final class TerminalSession: Identifiable {
             relay(frame)
         } else if let seq = TermFrame.seq(frame), let data = frame["data"] as? String {
             do {
-                let plain = try cipher.open(data, seq: seq)
+                let plain = try (frame[Self.opened] as? Data) ?? cipher.open(data, seq: seq)
                 bytesIn += plain.count
                 if phase != .live { opened(nil) }              // output means it's attached
                 deliver(plain)
@@ -867,7 +873,10 @@ final class TerminalSession: Identifiable {
 
     /// The node acked up to `seq`: what waited for room goes now.
     private func acked(through seq: UInt64) {
+        guard seq < sendSeq else { return }              // above what was sent: forged on the way
+        let before = unacked.frames.count
         unacked.acked(through: seq)
+        if unacked.frames.count < before { ackMoved = Date() }
         let waiting = waitingForAcks
         waitingForAcks = []
         waiting.forEach(put)
@@ -899,12 +908,18 @@ final class TerminalSession: Identifiable {
         link = socket
         path = kind
         attachTries = 0
+        ackMoved = Date()
+        let pending = forCore                            // still queued for core: first, and kept for a resend
+        forCore = []
+        pending.forEach(put)
         linkReader = Task { [weak self] in await self?.readLink(socket) }
-        linkWatch = Task { [weak self] in                 // an ack that doesn't come: the path stalled
+        linkWatch = Task { [weak self] in                 // acks that stop moving: the path stalled
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self, !Task.isCancelled, self.link === socket else { return }
-                if let oldest = self.unacked.oldest, Date().timeIntervalSince(oldest) > Self.stall { self.dropLink() }
+                if let oldest = self.unacked.oldest, Date().timeIntervalSince(max(oldest, self.ackMoved)) > Self.stall {
+                    self.dropLink()
+                }
             }
         }
     }
@@ -925,12 +940,21 @@ final class TerminalSession: Identifiable {
             guard link === socket, phase.isOpen else { return }
             guard let id = terminalID, frame["id"] as? String == id else { continue }
             switch frame["t"] as? String {
-            case "term", "term_ctl":
-                await take(frame)
+            case "term":
+                // the cleartext around a frame can be forged on the network: one that doesn't open drops
+                // this path, not the terminal, and it's opened once, here
+                guard let seq = TermFrame.seq(frame), let data = frame["data"] as? String,
+                      let plain = try? cipher.open(data, seq: seq) else {
+                    dropLink()
+                    return
+                }
+                var opened = frame
+                opened[Self.opened] = plain
+                await take(opened)
             case "term_ack":
                 if let seq = TermFrame.seq(frame) { acked(through: seq) }
             default:
-                continue
+                continue                                // the node's controls come through core
             }
         }
     }
@@ -969,6 +993,8 @@ final class TerminalSession: Identifiable {
 
     /// A frame from the node, for attach: as it came, or kept until attach connects.
     private func relay(_ frame: [String: Any]) {
+        var frame = frame
+        frame[Self.opened] = nil                        // attach opens its own
         let op = frame["op"] as? String
         if frame["t"] as? String == "term" || op == "opened" { if phase != .live { opened(nil) } }
         if let outside { outside.send(frame) } else if forOutside.count < 4096 { forOutside.append(frame) }
