@@ -77,6 +77,23 @@ enum PanelKeys {
         let kind = panel.flatMap { panels.tree.panel($0) }.map { $0.content.map { "\($0.kind)" } ?? "empty" } ?? "none"
         let room = panel.flatMap { frames[$0] }.map { " [\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))]" } ?? ""
         Perf.mark("CLICK \(Int(p.x)),\(Int(p.y)) panel \(kind)\(room)\(panel == panels.focused ? " (focused)" : "") → \(path.joined(separator: " < ")) at \(box)")
+        // SwiftUI's own element there, by the accessibility hit test (AppKit's stops at the hosting view), and
+        // every panel's room, to say what covers a panel that takes no clicks (1018 [6919])
+        if let host = hit, String(describing: type(of: host)).hasPrefix("NSHostingView"), let window = event.window {
+            let screen = window.convertPoint(toScreen: event.locationInWindow)
+            if let element = host.accessibilityHitTest(screen) as? NSObject {
+                func value(_ key: String) -> String {
+                    (element.responds(to: NSSelectorFromString(key)) ? element.value(forKey: key) : nil).map { "\($0)".prefix(48).description } ?? ""
+                }
+                let r = (element.value(forKey: "accessibilityFrame") as? NSRect).map { window.convertFromScreen($0) }
+                    .map { "\(Int($0.minX)),\(Int(frame.bounds.height - $0.maxY)) \(Int($0.width))x\(Int($0.height))" } ?? "-"
+                Perf.mark("CLICK element \(type(of: element)) role \(value("accessibilityRole")) label '\(value("accessibilityLabel"))' id '\(value("accessibilityIdentifier"))' at \(r)")
+            }
+            let rooms = panels.tree.leaves.compactMap { leaf in
+                frames[leaf.id].map { "\(leaf.content.map { "\($0.kind)" } ?? "empty") \(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" }
+            }
+            Perf.mark("CLICK panels: \(rooms.joined(separator: " | "))")
+        }
     }
 
     private static func isMain(_ window: NSWindow?) -> Bool {
