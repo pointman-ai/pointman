@@ -28,6 +28,15 @@ struct TerminalTarget: Hashable, Identifiable {
     var handle: String? = nil
     /// a shell: where it starts (the login shell's home when nil)
     var folder: String? = nil
+    /// a shell an agent asked for to type in (Panel Control, thread 7347 [7363]): that agent, granted
+    /// with the open
+    var driver: String? = nil
+    /// a shell's layout pane, which core routes an agent's reading and typing by (every shell has one,
+    /// [7374]): sent with the open, never signed
+    var paneRef: String? = nil
+
+    /// a fresh `ref` for a shell's pane
+    static func newRef() -> String { "ref_" + (0..<8).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined() }
 
     var id: String { [kind.rawValue, machine, handle ?? "", folder ?? ""].joined(separator: "|") }
 
@@ -35,9 +44,9 @@ struct TerminalTarget: Hashable, Identifiable {
         TerminalTarget(kind: .session, machine: machine, handle: handle)
     }
 
-    static func shell(on machine: String, in folder: String?) -> TerminalTarget {
+    static func shell(on machine: String, in folder: String?, driver: String? = nil, paneRef: String? = nil) -> TerminalTarget {
         let f = folder?.trimmingCharacters(in: .whitespaces)
-        return TerminalTarget(kind: .shell, machine: machine, folder: f?.isEmpty == false ? f : nil)
+        return TerminalTarget(kind: .shell, machine: machine, folder: f?.isEmpty == false ? f : nil, driver: driver, paneRef: paneRef)
     }
 
     /// "@shipwright's session on mac-m4", "Shell on nixos · ~/Documents"
@@ -139,6 +148,31 @@ struct TerminalRequest {
     /// a signed open (MB-274): the id it was signed with, and the signature
     var openID: String? = nil
     var signed: SignedRequest? = nil
+    /// how long the target's driver may type, in unix seconds (signed with the rest)
+    var driverUntil: Int? = nil
+}
+
+/// An agent let into a shell (Panel Control, thread 7347 [7363], [7374]): who, reading or typing, and until
+/// when. The node holds it and says when it's set, renewed, taken back or runs out; the person grants it
+/// with the open (an agent's pane: typing), or later with Let @x read or type, and takes it back.
+struct TerminalDriver: Equatable {
+    enum Mode: String { case read, type }
+
+    let handle: String
+    let until: Date
+    var mode: Mode = .type
+
+    /// "@panels is typing", "@panels is reading"
+    var words: String { "@\(handle) is \(mode == .type ? "typing" : "reading")" }
+
+    /// an hour, the grant's default; 8 hours at most, as long as a terminal lives
+    static let grant: TimeInterval = 3600
+    static let most: TimeInterval = 8 * 3600
+
+    /// the grant's end as the node and core take it: unix seconds
+    static func until(_ length: TimeInterval = grant, from now: Date = Date()) -> Int {
+        Int(now.timeIntervalSince1970 + min(length, most))
+    }
 }
 
 /// The keys an on-screen key bar sends (Esc, Tab and the arrows); Ctrl is a modifier on the next key.
@@ -462,6 +496,10 @@ final class TerminalSession: Identifiable {
     private(set) var phase: Phase = .connecting
     /// the node takes keys: a shell from the start, a session after "Take the keys"
     private(set) var keysOn: Bool
+    /// the agent typing in it now, as the node last said (or as this app just granted)
+    private(set) var driver: TerminalDriver?
+    /// the grant the open carries, when an agent asked for this shell (unix seconds)
+    @ObservationIgnored private var openGrant: Int?
     /// core's id for it, once the open is in
     private(set) var terminalID: String?
     /// a session's pane, as the node said it is (the view draws it at that size)
@@ -595,7 +633,9 @@ final class TerminalSession: Identifiable {
     /// sealed to the machine (`sealedKey(to:)`), and its signature when it's signed.
     func start(socket connect: @escaping () async throws -> TermSocket,
                open: @escaping (TerminalRequest) async throws -> String,
-               sealedKey sealed: String, openID: String? = nil, signature: SignedRequest? = nil) async {
+               sealedKey sealed: String, openID: String? = nil, signature: SignedRequest? = nil,
+               driverUntil: Int? = nil) async {
+        openGrant = target.driver == nil ? nil : driverUntil
         do {
             phase = .connecting
             let socket = try await connect()
@@ -606,8 +646,11 @@ final class TerminalSession: Identifiable {
             let size = await sizeFromView()
             phase = .opening
             let id = try await open(TerminalRequest(target: target, cols: size.cols, rows: size.rows, sealedKey: sealed,
-                                                    openID: openID, signed: signature))
+                                                    openID: openID, signed: signature, driverUntil: openGrant))
             terminalID = id
+            if let handle = target.driver, let until = openGrant {         // until the node says otherwise
+                driver = TerminalDriver(handle: handle, until: Date(timeIntervalSince1970: TimeInterval(until)))
+            }
             guard phase.isOpen else {                                // ended while core was opening it
                 socket.send(TermFrame.control(id, "close", ["reason": "app"]))
                 Task { try? await Task.sleep(for: .milliseconds(300)); socket.close() }
@@ -665,6 +708,25 @@ final class TerminalSession: Identifiable {
         guard target.kind == .session, terminalID != nil, phase.isOpen else { return }
         keysOn = on
         control("keys", ["on": on])
+    }
+
+    /// A shell this device opened, signed, can be handed to an agent: the grant is a sealed control, so
+    /// core can't make one.
+    var canHandOver: Bool { signed && target.kind == .shell && isLive && outsideApp == nil }
+
+    /// Let @x read, or type, for an hour (thread 7347 [7363], [7374]).
+    func hand(to handle: String, _ mode: TerminalDriver.Mode, for length: TimeInterval = TerminalDriver.grant) {
+        guard canHandOver else { return }
+        let until = TerminalDriver.until(length)
+        control("driver", ["handle": handle, "until": until, "mode": mode.rawValue])
+        driver = TerminalDriver(handle: handle, until: Date(timeIntervalSince1970: TimeInterval(until)), mode: mode)
+    }
+
+    /// Take back: the agent stops typing here at once.
+    func takeBack() {
+        guard signed, isLive, driver != nil else { return }
+        control("driver", ["handle": NSNull()])
+        driver = nil
     }
 
     /// Closes it from the app: the node and core hear, then the stream goes.
@@ -785,6 +847,13 @@ final class TerminalSession: Identifiable {
         if op == "resumed" {
             let n: Int? = TermFrame.field(frame, "epoch")
             if let n, n >= 0, n <= Int(UInt32.max) { resumed(UInt32(n)) }
+        }
+        if op == "driver" {                               // the node's word on who types: set, renewed, gone
+            let handle: String? = TermFrame.field(frame, "handle")
+            let until: NSNumber? = TermFrame.field(frame, "until")
+            let mode = (TermFrame.field(frame, "mode") as String?).flatMap(TerminalDriver.Mode.init) ?? .type
+            driver = handle.flatMap { h in until.map { TerminalDriver(handle: h, until: Date(timeIntervalSince1970: $0.doubleValue), mode: mode) } }
+            return
         }
         if outsideApp != nil {
             relay(frame)
@@ -1179,6 +1248,7 @@ final class TerminalSession: Identifiable {
     }
 
     private func finish(_ why: String, ended: Bool = false) {
+        driver = nil
         reader?.cancel()
         reader = nil
         heartbeat?.cancel()
@@ -1218,6 +1288,8 @@ extension AppModel {
             return
         }
         let v1 = BoardV1(api)
+        var target = target
+        if target.kind == .shell, target.paneRef == nil { target.paneRef = TerminalTarget.newRef() }   // agents find it by this
         do {
             // 1. the machine's key, as one the person confirmed on this device (S4: core can't swap it)
             guard let ws = try await workspaceID(v1) else { throw TerminalProblem("Couldn't find the workspace.") }
@@ -1240,8 +1312,10 @@ extension AppModel {
             #endif
             let sealed = try session.sealedKey(to: key)
             let openID = signing ? TerminalSigning.openID() : nil
+            let grant = target.driver == nil ? nil : TerminalDriver.until()       // an agent asked to type: an hour
             let signature = try openID.map {
-                try TerminalSigning.sign(try TerminalSigning.openPayload(target, ws: ws, sealedKey: sealed, openID: $0), context: context)
+                try TerminalSigning.sign(try TerminalSigning.openPayload(target, ws: ws, sealedKey: sealed, openID: $0,
+                                                                          driverUntil: grant), context: context)
             }
             // 3. open it: on the Mac beside the others, each in its panel; a phone's sheet holds one
             #if os(macOS)
@@ -1261,7 +1335,7 @@ extension AppModel {
             #endif
             await session.start(socket: { try await StreamSocket.connect(api, app: app) },
                                 open: { try await v1.openTerminal($0, in: ws) },
-                                sealedKey: sealed, openID: openID, signature: signature)
+                                sealedKey: sealed, openID: openID, signature: signature, driverUntil: grant)
         } catch is CancellationError {
             return
         } catch {
@@ -1380,6 +1454,86 @@ struct TerminalAwayLine: View {
         .background(.black.opacity(0.7))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("terminal-away")
+    }
+}
+
+// MARK: - agents in your shells (Panel Control, thread 7347 [7363], [7374])
+
+/// Shells an agent's layout pane asked for, opened once each by this app (by the pane's ref): a pane
+/// that closes, or one this device couldn't open, doesn't open again by itself.
+@MainActor
+enum AgentShells {
+    private static var opened: Set<String> = []
+
+    /// true the first time for a pane an agent asked to type in, false after (and for any other pane)
+    static func claim(_ target: TerminalTarget) -> Bool {
+        guard target.kind == .shell, target.driver != nil else { return false }
+        let key = target.paneRef ?? [target.machine, target.folder ?? "", target.driver ?? ""].joined(separator: "|")
+        return opened.insert(key).inserted
+    }
+}
+
+extension AppModel {
+    /// An agent's layout pane with a shell to type in: opened here at once, signed by this device, with no
+    /// card (James, 1018 [7321]; thread 7347 [7365]). The banner over it is the person's control.
+    func openForAgent(_ target: TerminalTarget?, opened: ((TerminalSession) -> Void)? = nil) async {
+        guard let target, canOpenTerminals, TerminalTyping.allowed, AgentShells.claim(target) else { return }
+        await openTerminal(target, opened: opened)
+    }
+
+    /// Agents a shell can be handed to: the thread's first (latest to post first), then the rest by handle.
+    func handOverAgents(thread: Int? = nil) -> [Member] {
+        var order: [String] = []
+        for post in (thread.flatMap { threadCache[$0]?.posts } ?? []).reversed() {
+            if let h = post.author?.handle, !order.contains(h) { order.append(h) }
+        }
+        return members.filter { $0.isAgent && !$0.isSession }.sorted { a, b in
+            let (i, j) = (order.firstIndex(of: a.handle) ?? .max, order.firstIndex(of: b.handle) ?? .max)
+            return i != j ? i < j : a.handle < b.handle
+        }
+    }
+}
+
+/// "@panels is typing · until 16:20 · Take back", over a shell while an agent is let in.
+struct TerminalDriverLine: View {
+    let session: TerminalSession
+
+    var body: some View {
+        if let d = session.driver {
+            HStack(spacing: Space.s) {
+                Image(systemName: d.mode == .type ? "keyboard" : "eye")
+                Text("\(d.words) · until \(d.until.formatted(date: .omitted, time: .shortened))").lineLimit(1)
+                Button("Take back") { session.takeBack() }
+                    .buttonStyle(.bordered).tint(.white).controlSize(.small)
+                    .accessibilityIdentifier("terminal-take-back")
+            }
+            .font(.callout).foregroundStyle(.white)
+            .padding(.leading, Space.m).padding(.trailing, Space.s).padding(.vertical, Space.xs)
+            .background(.black.opacity(0.72), in: Capsule())
+            .padding(Space.s)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("terminal-driver")
+        }
+    }
+}
+
+/// Let an agent read or type in a shell, or take it back: the terminal's menu, on the Mac (its panel's
+/// and the menu bar's) and iOS. `agents` in the order to offer them (AppModel.handOverAgents).
+struct TerminalHandOverItems: View {
+    let session: TerminalSession
+    let agents: [Member]
+
+    var body: some View {
+        if let d = session.driver {
+            Button { session.takeBack() } label: { Label("Take Back from @\(d.handle)", systemImage: "hand.raised") }
+        } else if session.canHandOver {
+            Menu {
+                ForEach(agents) { a in Button("@\(a.handle)") { session.hand(to: a.handle, .read) } }
+            } label: { Label("Let an Agent Read", systemImage: "eye") }
+            Menu {
+                ForEach(agents) { a in Button("@\(a.handle)") { session.hand(to: a.handle, .type) } }
+            } label: { Label("Let an Agent Type", systemImage: "keyboard") }
+        }
     }
 }
 

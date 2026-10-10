@@ -28,10 +28,13 @@ extension BoardV1 {
     /// key, and answers with the terminal's id for the frames (201). 409: no node there takes
     /// terminals; 400: that agent isn't on that machine.
     func openTerminal(_ r: TerminalRequest, in ws: String) async throws -> String {
+        // an agent's pane: who may type and until when (signed too), and the pane's ref core routes by
+        let driving = r.target.driver != nil && r.driverUntil != nil
         let body = Components.Schemas.NewTerminal(
-            cols: r.cols, folder: r.target.folder, handle: r.target.handle,
-            kind: r.target.kind == .shell ? .shell : .session, machine: r.target.machine, openId: r.openID, rows: r.rows,
-            sealedKey: r.sealedKey, signed: r.signed.map(Self.signed))
+            cols: r.cols, driver: driving ? r.target.driver : nil, driverMode: driving ? ._type : nil,
+            driverUntil: driving ? r.driverUntil : nil, folder: r.target.folder, handle: r.target.handle,
+            kind: r.target.kind == .shell ? .shell : .session, machine: r.target.machine, openId: r.openID,
+            paneRef: r.target.paneRef, rows: r.rows, sealedKey: r.sealedKey, signed: r.signed.map(Self.signed))
         switch try await client.openTerminal(path: .init(ws: ws), body: .json(body)) {
         case .created(let made): return try made.body.json.id
         case .unprocessableContent: throw Failure.invalid("Core couldn't take that terminal.")

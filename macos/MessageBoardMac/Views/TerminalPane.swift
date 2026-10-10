@@ -50,6 +50,7 @@ struct TerminalPane: View {
             }
             overlay
         }
+        .overlay(alignment: .topTrailing) { TerminalDriverLine(session: session) }   // an agent let in (thread 7347)
         .clipShape(shape)
     }
 
