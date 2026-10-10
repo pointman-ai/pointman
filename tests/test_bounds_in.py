@@ -4,6 +4,7 @@ and an image 5e18 px wide crashed the apps). Each is refused at the edge, saying
 
 import logging
 import math
+from contextlib import contextmanager
 
 import pytest
 
@@ -23,6 +24,26 @@ JUNK = (math.nan, math.inf, -math.inf, True, "5")
 
 def message(r) -> str:
     return r.json()["error"]["message"]
+
+
+@contextmanager
+def warned(name: str):
+    """What the logger `name` (and those under it) warns of meanwhile, one line each (the suite runs with
+    `-p no:logging`, so no caplog)."""
+    lines, log = [], logging.getLogger(name)
+
+    class Keep(logging.Handler):
+        def emit(self, record):
+            lines.append(record.getMessage())
+
+    keep, level = Keep(logging.WARNING), log.level
+    log.addHandler(keep)
+    log.setLevel(logging.WARNING)
+    try:
+        yield lines
+    finally:
+        log.removeHandler(keep)
+        log.setLevel(level)
 
 
 def test_an_estimate_is_a_number_from_0_to_1000():
@@ -62,13 +83,13 @@ def test_an_items_estimate_is_bounded_however_it_comes_in(env):  # noqa: F811
         assert r.status_code == 422 and "0 to 1000" in r.text, (bad, r.text)
 
 
-def test_an_estimate_out_of_bounds_from_linear_is_left_out(spark, caplog):  # noqa: F811
+def test_an_estimate_out_of_bounds_from_linear_is_left_out(spark):  # noqa: F811
     spark["fake"].issues["i-1893"]["estimate"] = 1e19
-    with caplog.at_level(logging.WARNING, logger=linear_mirror.__name__):
+    with warned(linear_mirror.__name__) as warnings:
         assert linear_mirror.sync_once(spark["db"]) == 2          # the issue still comes in
     bug = item(spark, "ALA-1893")
     assert bug["estimate"] is None and bug["title"] == "/v1/content/filter ignores title"
-    assert "ALA-1893's estimate 1e+19 left out" in caplog.text
+    assert any("ALA-1893's estimate 1e+19 left out" in w for w in warnings), warnings
     assert not [w for w in spark["fake"].writes if "estimate" in w[1]]          # and isn't sent back
     spark["fake"].issues["i-1893"]["estimate"] = 3
     spark["fake"].issues["i-1893"]["updatedAt"] = "2026-10-05T10:00:00.000Z"
@@ -93,10 +114,10 @@ def test_a_files_width_height_and_duration(env):  # noqa: F811
         assert message(r).endswith(f" {bound}"), r.text
 
 
-def test_a_nodes_publish_leaves_out_a_size_it_couldnt_measure(env, caplog):  # noqa: F811
+def test_a_nodes_publish_leaves_out_a_size_it_couldnt_measure(env):  # noqa: F811
     c, mac = env["client"], env["mac"]
     sha = upload_api(c, mac, png(), "image/png")
-    with caplog.at_level(logging.WARNING, logger="messageboard.server"):
+    with warned("messageboard.server") as warnings:
         out = publish(c, mac, "shots/wide.png", [{"role": "image", "sha256": sha, "name": "wide.png",
                                                   "width": 5e18, "height": 0, "duration": 1e300}])
     conn = db.connect(env["data"] / "board.db")
@@ -107,7 +128,7 @@ def test_a_nodes_publish_leaves_out_a_size_it_couldnt_measure(env, caplog):  # n
         conn.close()
     assert (f["width"], f["height"], f["duration"]) == (None, None, None)       # the file's in; its size isn't
     for left_out in ("width 5e+18", "height 0", "duration 1e+300"):
-        assert f"publish: {left_out} left out" in caplog.text, caplog.text
+        assert any(f"publish: {left_out} left out" in w for w in warnings), warnings
 
 
 def test_a_notes_moment_and_spot(env):  # noqa: F811
