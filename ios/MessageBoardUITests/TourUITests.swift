@@ -42,13 +42,26 @@ final class TourUITests: XCTestCase {
 
     private func open(_ app: XCUIApplication, _ text: String) {
         let e = app.staticTexts[text].firstMatch
-        XCTAssertTrue(e.waitForExistence(timeout: 15), text)
+        _ = e.waitForExistence(timeout: 15)
+        for _ in 0..<6 where !(e.exists && e.isHittable) { app.swipeUp() }     // big text: further down
+        XCTAssertTrue(e.exists, text)
         e.tap()
     }
 
-    private func back(_ app: XCUIApplication) {
-        let b = app.navigationBars.buttons.element(boundBy: 0)
-        if b.exists { b.tap() }
+    /// A channel's number on the board, by its name.
+    private func channel(_ name: String) throws -> Int {
+        guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else { throw XCTSkip("no board") }
+        var req = URLRequest(url: URL(string: server + "/v1/workspaces/ws_1/channels")!)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        var id: Int?
+        let done = expectation(description: "channels")
+        URLSession.shared.dataTask(with: req) { data, _, _ in
+            let list = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [[String: Any]] } ?? []
+            id = list.first { $0["name"] as? String == name }.flatMap { ($0["id"] as? String)?.split(separator: "_").last }.flatMap { Int($0) }
+            done.fulfill()
+        }.resume()
+        wait(for: [done], timeout: 10)
+        return try XCTUnwrap(id, name)
     }
 
     /// Saves your layout in the board (as PanesUITests does): its front tab's tree.
@@ -100,6 +113,24 @@ final class TourUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
+    /// A big text file (`TEST_RUNNER_TOUR_LOG_ASSET`: a document of a megabyte or so) opens and scrolls at
+    /// once: drawn as one Text it was laid out whole on the main thread, for seconds.
+    @MainActor
+    func testABigTextFileOpens() throws {
+        guard let asset = env["TOUR_LOG_ASSET"] else { throw XCTSkip("set TEST_RUNNER_TOUR_LOG_ASSET") }
+        guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else { throw XCTSkip("no board") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesAsset", asset]
+        app.launch()
+        let first = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'handled request 1 in'")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 15), "its start is drawn")
+        shot(app, "log-1-open")
+        let start = Date()
+        for _ in 0..<3 { app.swipeUp(velocity: .fast) }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 15, "it scrolls without stalling")
+        shot(app, "log-2-scrolled")
+    }
+
     @MainActor
     func testTour() throws {
         let app = try launch()
@@ -118,7 +149,7 @@ final class TourUITests: XCTestCase {
         shot(app, "04-thread-images")
 
         // the composer: @ then /
-        let box = app.textFields["composer"].exists ? app.textFields["composer"] : app.textViews["composer"]
+        let box = (app.textFields["composer"].exists ? app.textFields["composer"] : app.textViews["composer"]).firstMatch   // the iPad can show two
         if box.waitForExistence(timeout: 10) {
             box.tap()
             box.typeText("@")
@@ -143,9 +174,7 @@ final class TourUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         sleep(2)
 
-        back(app)
-        back(app)
-        open(app, "pm-ios")
+        app.open(URL(string: "pointman://channel/\(try channel("pm-ios"))")!)       // straight there: the bar has the panes' strip
         open(app, "Long thread: 150 posts")
         sleep(3)
         shot(app, "10-long-thread")

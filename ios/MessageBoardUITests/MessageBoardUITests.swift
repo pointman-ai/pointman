@@ -1525,10 +1525,12 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertTrue(keep.waitForExistence(timeout: 5))
         shot(app, "agent-2-editor")
         XCTAssertFalse(app.buttons["Save"].isEnabled, "nothing changed yet")
+        let wasOpen = (keep.value as? String) == "1"           // as a run before this one left it
         keep.switches.firstMatch.tap()
         XCTAssertTrue(app.buttons["Save"].isEnabled)
         app.buttons["Save"].tap()
-        let saved = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Stays open between posts'")).firstMatch
+        let now = wasOpen ? "A new run each time it's woken" : "Stays open between posts"
+        let saved = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", now)).firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 10), "saved, and back on the profile")
         shot(app, "agent-3-saved")
     }
