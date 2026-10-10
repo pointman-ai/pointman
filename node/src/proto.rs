@@ -147,6 +147,10 @@ pub struct Incoming {
     /// seconds; none from a core that doesn't (pane resume, thread 6216 [6278])
     #[serde(default)]
     pub pane_resume: Option<f64>,
+    /// How long core holds a dropped node's terminals for it to claim back (`term_ctl {op: "resume"}`), in
+    /// seconds; none from a core that doesn't (docs/dev/terminals.md, Resume)
+    #[serde(default)]
+    pub term_resume: Option<f64>,
     // error
     #[serde(default)]
     pub error: Option<String>,

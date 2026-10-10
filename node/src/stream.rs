@@ -171,6 +171,8 @@ pub struct Stream {
     /// What the last welcome said of pane resume: how long core holds a dropped node's panes, in ms (0:
     /// it doesn't)
     pane_resume: AtomicU64,
+    /// The same for terminals (`term_resume`).
+    term_resume: AtomicU64,
     /// Bytes handed to the connection and not yet written: a terminal waits while it's high.
     queued: AtomicUsize,
     /// The routine calls since the last summary, by route (`POST /v1/node/runs/N`): how many, their total
@@ -197,6 +199,7 @@ impl Stream {
             wait,
             generation: AtomicU64::new(0),
             pane_resume: AtomicU64::new(0),
+            term_resume: AtomicU64::new(0),
             calls: Mutex::new((Instant::now(), BTreeMap::new())),
             queued: AtomicUsize::new(0),
         })
@@ -215,6 +218,12 @@ impl Stream {
     /// its last welcome said: none from a core that doesn't.
     pub fn pane_resume(&self) -> Option<Duration> {
         Some(self.pane_resume.load(Ordering::Relaxed)).filter(|ms| *ms > 0).map(Duration::from_millis)
+    }
+
+    /// How long core holds this node's terminals when the stream drops, for the node to claim them back, as
+    /// its last welcome said: none from a core that doesn't.
+    pub fn term_resume(&self) -> Option<Duration> {
+        Some(self.term_resume.load(Ordering::Relaxed)).filter(|ms| *ms > 0).map(Duration::from_millis)
     }
 
     /// Follows the connection going up and down.
@@ -520,9 +529,9 @@ impl Stream {
         .map_err(|_| anyhow!("no welcome from core in {CONNECT_TIMEOUT:?}"))??;
 
         let ping = ping_interval(welcome.ping);
-        let resume =
-            welcome.pane_resume.filter(|s| s.is_finite() && *s > 0.0).map_or(0, |s| (s.min(600.0) * 1000.0) as u64);
-        self.pane_resume.store(resume, Ordering::Relaxed);
+        let ms = |s: Option<f64>| s.filter(|s| s.is_finite() && *s > 0.0).map_or(0, |s| (s.min(600.0) * 1000.0) as u64);
+        self.pane_resume.store(ms(welcome.pane_resume), Ordering::Relaxed);
+        self.term_resume.store(ms(welcome.term_resume), Ordering::Relaxed);
         let dead = ping * DEAD_AFTER_PINGS;
         if welcome.protocol.is_some_and(|p| p != PROTOCOL) {
             warn!("core answered with protocol {:?}; this node speaks {PROTOCOL}", welcome.protocol);

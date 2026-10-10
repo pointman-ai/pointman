@@ -31,19 +31,27 @@
 //!   it's repainted: the whole screen first, then the rows that changed), and types what comes in
 //!   only after `keys on`. **A shell** takes keys from the start (`keys` true) and resizes.
 //! - **Closing:** after 15 minutes without a frame from the app that opens (output and anything
-//!   unsealed don't count), after 8 hours whatever happens, when the stream drops (core doesn't send
-//!   `terminal.open` again after a reconnect), when the app or core closes it, or when the shell or
-//!   session ends. A shell's whole session is hung up, every job it started included. Logs say
+//!   unsealed don't count), after 8 hours whatever happens, when the app or core closes it, or when the
+//!   shell or session ends. A shell's whole session is hung up, every job it started included. Logs say
 //!   which terminal, its kind, size and bytes, never what's in it.
+//! - **Resume** (docs/dev/terminals.md; James, thread 1018 [6661]): each terminal has a keeper of its own
+//!   (termkeep.rs), which outlives the node: a shell's holds its PTY, and every one holds the terminal's key
+//!   and epoch, in its memory only, and talks only to the node's binary. With a core that takes terminals
+//!   back (its welcome's `term_resume`), a terminal waits when the stream drops: its output held, its direct
+//!   paths dropped, no frame from the app taken, and at once in its next epoch (the keeper's count plus one,
+//!   [`epoch_key`]; the counts from 0 each way). When the stream's back, the node claims it (`term_ctl {op:
+//!   "resume", terminals: [{id, epoch}]}`). A node started next adopts the keepers it finds, in their next
+//!   epoch, once node-allow.toml still allows the terminal and the device that opened it is still trusted.
+//!   With any other core, the stream dropping closes them all.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Write as _;
 use std::net::SocketAddr;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD as B64;
@@ -52,11 +60,11 @@ use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
-use tokio::io::unix::AsyncFd;
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Notify};
 use tokio::time::Instant;
 use tracing::{debug, info, warn};
+use zeroize::Zeroize;
 
 use crate::config;
 use crate::direct;
@@ -67,6 +75,7 @@ use crate::secrets::Vault;
 use crate::sessions::{self, Sessions, State};
 use crate::signed::{self, Here, Nonces};
 use crate::stream::Stream;
+use crate::termkeep::{self, FromKeeper};
 use crate::wakes::{self, Allow};
 
 /// The command kinds this module answers.
@@ -112,6 +121,10 @@ const VIA_CORE_KEPT: Duration = Duration::from_secs(5);
 /// The node's frames sent direct and not yet acked, at most; past either, the path counts as dead.
 const MAX_UNACKED_FRAMES: usize = 1024;
 const MAX_UNACKED_BYTES: usize = 1 << 20;
+/// A terminal waits this much longer than core holds it for the stream to come back, and one a node before
+/// this one left waits this long for the first welcome.
+const AWAY_GRACE: Duration = Duration::from_secs(30);
+const ADOPTED_WAIT: Duration = Duration::from_secs(90);
 
 // ------------------------------------------------------------------------------- frames' sealing
 
@@ -151,6 +164,39 @@ impl Sealer {
         let raw = B64.decode(data).ok()?;
         self.0.decrypt(Nonce::from_slice(&nonce(direction, seq)), raw.as_slice()).ok()
     }
+}
+
+/// The key frames are sealed with in `epoch` (docs/dev/terminals.md, Resume): epoch 0's is the terminal's
+/// key; epoch n's is HKDF-SHA256 of it, no salt, info `pointman-term-epoch-v1` and n as a big-endian u32. A
+/// resumed terminal counts from 0 again under a key never used before, so no nonce is used twice.
+pub fn epoch_key(key: &[u8; 32], epoch: u32) -> [u8; 32] {
+    if epoch == 0 {
+        return *key;
+    }
+    let mut info = b"pointman-term-epoch-v1".to_vec();
+    info.extend_from_slice(&epoch.to_be_bytes());
+    let mut out = [0u8; 32];
+    hkdf::Hkdf::<Sha256>::new(None, key).expand(&info, &mut out).expect("32 bytes is HKDF-SHA256's to give");
+    out
+}
+
+/// A terminal's keys in one epoch: its frames', and what an app proves it holds to attach a direct path
+/// (from the epoch's key).
+struct Crypt {
+    epoch: u32,
+    sealer: Sealer,
+    attach: [u8; 32],
+}
+
+impl Crypt {
+    fn new(key: &[u8; 32], epoch: u32) -> Crypt {
+        let k = zeroize::Zeroizing::new(epoch_key(key, epoch));
+        Crypt { epoch, sealer: Sealer::new(&k), attach: direct::attach_key(&k) }
+    }
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 // ------------------------------------------------------------------------------- keys used before
@@ -370,7 +416,7 @@ fn os_err<T>(r: libc::c_int, ok: T) -> std::io::Result<T> {
 /// A PTY: its master (non-blocking) and its slave, sized. Both are close-on-exec from the moment they
 /// open (`/dev/ptmx` and the slave opened with O_CLOEXEC, as posix_openpt does), so no program another
 /// thread starts meanwhile inherits either (shipwright's review).
-fn open_pty(cols: u16, rows: u16) -> std::io::Result<(OwnedFd, OwnedFd)> {
+pub(crate) fn open_pty(cols: u16, rows: u16) -> std::io::Result<(OwnedFd, OwnedFd)> {
     let flags = libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC;
     // SAFETY: a path that's a C string, flags as above
     let m = unsafe { libc::open(c"/dev/ptmx".as_ptr(), flags) };
@@ -403,7 +449,7 @@ fn open_pty(cols: u16, rows: u16) -> std::io::Result<(OwnedFd, OwnedFd)> {
     Ok((master, slave))
 }
 
-fn set_size(master: &OwnedFd, cols: u16, rows: u16) {
+pub(crate) fn set_size(master: &OwnedFd, cols: u16, rows: u16) {
     let size = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
     // SAFETY: TIOCSWINSZ reads one winsize; the kernel tells the shell (SIGWINCH)
     unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ as _, &size) };
@@ -439,7 +485,7 @@ pub fn login_shell() -> PathBuf {
 
 /// The shell, as a login shell (`-zsh`), in its own session with the PTY as its terminal, in
 /// `folder`, with a small environment of its own (never the node's).
-fn spawn_shell(shell: &Path, folder: &Path, slave: OwnedFd) -> std::io::Result<tokio::process::Child> {
+pub(crate) fn spawn_shell(shell: &Path, folder: &Path, slave: OwnedFd) -> std::io::Result<tokio::process::Child> {
     let name = shell.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "sh".into());
     let home = config::home();
     let user = account().0.unwrap_or_default();
@@ -483,7 +529,7 @@ fn spawn_shell(shell: &Path, folder: &Path, slave: OwnedFd) -> std::io::Result<t
 /// Every process in a session (the shell's: its id is the shell's pid), whatever process group each is
 /// in: the shell, and every job it started. Found by asking each process its session (`getsid`), since
 /// a Mac's `pkill` and `ps` can't say. Never session 0 or 1.
-fn session_members(sid: u32) -> Vec<libc::pid_t> {
+pub(crate) fn session_members(sid: u32) -> Vec<libc::pid_t> {
     if sid <= 1 {
         return Vec::new();
     }
@@ -501,7 +547,7 @@ fn session_members(sid: u32) -> Vec<libc::pid_t> {
 }
 
 /// A signal to every process in a session.
-fn signal_session(sid: u32, signal: libc::c_int) {
+pub(crate) fn signal_session(sid: u32, signal: libc::c_int) {
     for p in session_members(sid) {
         // SAFETY: a signal to a process in the shell's own session
         unsafe { libc::kill(p, signal) };
@@ -509,7 +555,7 @@ fn signal_session(sid: u32, signal: libc::c_int) {
 }
 
 /// Reads what's there now: Ok(0) at the end (the shell's gone: EIO on a Mac).
-fn read_master(fd: &OwnedFd, buf: &mut [u8]) -> std::io::Result<usize> {
+pub(crate) fn read_master(fd: &OwnedFd, buf: &mut [u8]) -> std::io::Result<usize> {
     // SAFETY: reads into a buffer of its own length
     let n = unsafe { libc::read(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
     if n >= 0 {
@@ -522,7 +568,7 @@ fn read_master(fd: &OwnedFd, buf: &mut [u8]) -> std::io::Result<usize> {
     Err(e)
 }
 
-fn write_master(fd: &OwnedFd, buf: &[u8]) -> std::io::Result<usize> {
+pub(crate) fn write_master(fd: &OwnedFd, buf: &[u8]) -> std::io::Result<usize> {
     // SAFETY: writes from a buffer of its own length
     let n = unsafe { libc::write(fd.as_raw_fd(), buf.as_ptr().cast(), buf.len()) };
     if n >= 0 {
@@ -530,6 +576,12 @@ fn write_master(fd: &OwnedFd, buf: &[u8]) -> std::io::Result<usize> {
     } else {
         Err(std::io::Error::last_os_error())
     }
+}
+
+/// A keeper told to hang up (a terminal not carried on), and why.
+async fn hung_up(to: &mut termkeep::Writer, why: impl Into<String>) -> String {
+    let _ = to.hangup().await;
+    why.into()
 }
 
 // ------------------------------------------------------------------------------- one terminal
@@ -542,6 +594,10 @@ async fn shut(closed: &mut tokio::sync::watch::Receiver<bool>) {
 enum Input {
     Keys(Vec<u8>),
     Resize(u16, u16),
+    /// The keeper moves the epoch on; its answer goes here.
+    NextEpoch(tokio::sync::oneshot::Sender<u32>),
+    /// The keys the keeper hands a node started next.
+    KeysOn(bool),
 }
 
 /// The app's frames, put in order whichever path they come by: the seq due next, and the ones above it
@@ -617,9 +673,11 @@ struct Term {
     kind: Kind,
     /// What it's open on: `@handle` or the folder (for logs and the job's message).
     target: String,
-    sealer: Sealer,
-    /// What an app proves it holds to attach a direct path.
-    attach: [u8; 32],
+    /// Its key, from which each epoch's comes.
+    key: zeroize::Zeroizing<[u8; 32]>,
+    crypt: RwLock<Crypt>,
+    /// While the stream's down (or, adopted, before it's first up): when it gives up waiting.
+    away: Mutex<Option<Instant>>,
     keys: AtomicBool,
     /// The device that signed its open: its frames then start with a tag (0x00 keys, 0x01 a control).
     signer: Option<String>,
@@ -649,6 +707,14 @@ impl Term {
     fn is_closed(&self) -> bool {
         *self.closed.borrow()
     }
+
+    fn is_away(&self) -> bool {
+        self.away.lock().unwrap().is_some()
+    }
+
+    fn epoch(&self) -> u32 {
+        self.crypt.read().unwrap().epoch
+    }
 }
 
 pub struct Options {
@@ -670,6 +736,8 @@ pub struct Options {
     /// How the iroh endpoint reaches out (agent.toml's `[terminals] iroh`), and its key's file.
     pub iroh: irohpaths::Mode,
     pub iroh_key: PathBuf,
+    /// This program: each shell's keeper is `<keeper> term-keep`.
+    pub keeper: PathBuf,
 }
 
 pub struct Terminals {
@@ -690,6 +758,8 @@ pub struct Terminals {
     iroh: tokio::sync::OnceCell<Option<irohpaths::Iroh>>,
     /// Its streams now: a budget of their own, apart from the listener's.
     iroh_live: Arc<AtomicUsize>,
+    /// The node is stopping: its terminals are left for the next one (their keepers, their state).
+    stopping: AtomicBool,
 }
 
 /// An id being opened; let go when the open's done, whichever way.
@@ -718,10 +788,13 @@ impl Terminals {
             live: Arc::default(),
             iroh: tokio::sync::OnceCell::new(),
             iroh_live: Arc::default(),
+            stopping: AtomicBool::new(false),
         })
     }
 
-    /// Takes the stream's terminal frames, closes idle terminals, and closes them all when the stream drops.
+    /// Takes the stream's terminal frames; carries on with what a node before this one left; holds the
+    /// terminals while the stream's down and claims them when it's back (or closes them, for a core that
+    /// doesn't take them back); closes idle ones, and ones that waited too long.
     pub fn start(self: &Arc<Self>) {
         let (tx, mut rx) = mpsc::unbounded_channel();
         self.stream.take_terminal_frames(tx);
@@ -741,47 +814,249 @@ impl Terminals {
         });
         let me = self.clone();
         tokio::spawn(async move {
+            me.adopt().await;
             let mut up = me.stream.watch_up();
+            loop {
+                if up.wait_for(|u| *u).await.is_err() {
+                    return;
+                }
+                me.back();
+                if up.wait_for(|u| !*u).await.is_err() {
+                    return;
+                }
+                me.away().await;
+            }
+        });
+        let me = self.clone();
+        tokio::spawn(async move {
             let every = (me.opts.idle / 4).clamp(Duration::from_millis(50), Duration::from_secs(5));
             loop {
-                tokio::select! {
-                    changed = up.changed() => {
-                        if changed.is_err() {
-                            return;
+                tokio::time::sleep(every).await;
+                let due: Vec<(String, &str, bool)> = me
+                    .terms()
+                    .iter()
+                    .filter_map(|t| {
+                        if t.away.lock().unwrap().is_some_and(|until| Instant::now() >= until) {
+                            Some((t.id.clone(), "the node lost its connection to core", false))
+                        } else if t.opened.elapsed() >= me.opts.max_life {
+                            Some((t.id.clone(), "open too long", true))
+                        } else if !t.is_away() && t.activity.lock().unwrap().elapsed() >= me.opts.idle {
+                            Some((t.id.clone(), "idle", true))
+                        } else {
+                            None
                         }
-                        if !*up.borrow_and_update() {
-                            for id in me.ids() {
-                                me.close(&id, "the node lost its connection to core", false);
-                            }
-                        }
-                    }
-                    _ = tokio::time::sleep(every) => {
-                        let due: Vec<(String, &str)> = me
-                            .open
-                            .lock()
-                            .unwrap()
-                            .values()
-                            .filter_map(|t| {
-                                if t.opened.elapsed() >= me.opts.max_life {
-                                    Some((t.id.clone(), "open too long"))
-                                } else if t.activity.lock().unwrap().elapsed() >= me.opts.idle {
-                                    Some((t.id.clone(), "idle"))
-                                } else {
-                                    None
-                                }
-                            })
-                            .collect();
-                        for (id, why) in due {
-                            me.close(&id, why, true);
-                        }
-                    }
+                    })
+                    .collect();
+                for (id, why, tell) in due {
+                    me.close(&id, why, tell);
                 }
             }
         });
     }
 
+    /// The node is stopping (an update, a restart): its terminals stay as they are for the node started next,
+    /// rather than close as their jobs are dropped.
+    pub fn stop(&self) {
+        self.stopping.store(true, Ordering::Relaxed);
+    }
+
+    fn terms(&self) -> Vec<Arc<Term>> {
+        self.open.lock().unwrap().values().cloned().collect()
+    }
+
     fn ids(&self) -> Vec<String> {
         self.open.lock().unwrap().keys().cloned().collect()
+    }
+
+    // --------------------------------------------------------------------------- resume
+
+    /// The stream dropped: with a core that takes terminals back (its last welcome's `term_resume`), each
+    /// waits for it, a little longer than core holds it: its output held, its direct paths dropped, and at
+    /// once in its next epoch, so nothing from before can be replayed into it. With any other core, each
+    /// closes.
+    async fn away(self: &Arc<Self>) {
+        let Some(hold) = self.stream.term_resume() else {
+            for id in self.ids() {
+                self.close(&id, "the node lost its connection to core", false);
+            }
+            return;
+        };
+        let until = Instant::now() + hold + AWAY_GRACE;
+        let terms = self.terms();
+        for t in &terms {
+            *t.away.lock().unwrap() = Some(until);
+            let mut out = t.outbox.lock().unwrap();
+            for p in out.paths.drain(..) {
+                p.kill.notify_one();
+            }
+            out.current = None;
+        }
+        for t in &terms {
+            self.move_epoch(t).await;
+        }
+        if !terms.is_empty() {
+            info!(
+                "the stream dropped: {} terminal(s) wait up to {} s for it",
+                terms.len(),
+                (hold + AWAY_GRACE).as_secs()
+            );
+        }
+    }
+
+    /// A terminal into its next epoch: the keeper's count plus one, kept there before it answers, so no two
+    /// nodes ever seal under the same one. Everything starts again in it: the key, the counts each way, what
+    /// was held or unacked. One whose keeper doesn't answer closes.
+    async fn move_epoch(&self, t: &Arc<Term>) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let moved = t.input.send(Input::NextEpoch(tx)).is_ok();
+        match tokio::time::timeout(Duration::from_secs(5), rx).await {
+            Ok(Ok(epoch)) if moved && epoch > t.epoch() => {
+                let mut out = t.outbox.lock().unwrap();
+                let mut inbox = t.inbox.lock().unwrap();
+                *t.crypt.write().unwrap() = Crypt::new(&t.key, epoch);
+                *out = Outbox { count: out.count, ..Outbox::default() };
+                *inbox = Inbox::default();
+            }
+            _ => {
+                warn!("terminal {}: its keeper didn't move its epoch on", t.id);
+                self.close(&t.id, "its keeper didn't answer", false);
+            }
+        }
+    }
+
+    /// The stream is back: the terminals that waited, each already in its next epoch, are claimed (`term_ctl
+    /// {op: "resume"}`), and on from there; core answers a claim it can't take with `close`. For a core that
+    /// doesn't take terminals back, they close.
+    fn back(&self) {
+        let waiting: Vec<Arc<Term>> = self.terms().into_iter().filter(|t| t.is_away() && !t.is_closed()).collect();
+        if waiting.is_empty() {
+            return;
+        }
+        if self.stream.term_resume().is_none() {
+            for t in waiting {
+                self.close(&t.id, "core doesn't take terminals back", true);
+            }
+            return;
+        }
+        let claims: Vec<Value> = waiting.iter().map(|t| json!({"id": t.id, "epoch": t.epoch()})).collect();
+        let sent = self.stream.send_frame(json!({"t": "term_ctl", "op": "resume", "terminals": claims}).to_string());
+        for t in &waiting {
+            *t.away.lock().unwrap() = None;
+        }
+        info!(
+            "the stream is back: {} terminal(s) claimed{}",
+            claims.len(),
+            if sent { "" } else { ", but core wasn't told" }
+        );
+    }
+
+    fn terms_dir(&self) -> PathBuf {
+        self.opts.state_dir.join("terms")
+    }
+
+    /// A keeper for a new terminal (a shell's starts the shell), told what it holds.
+    async fn keeper_for(
+        &self,
+        spec: termkeep::Spec,
+        held: &termkeep::Held,
+    ) -> Result<(termkeep::Reader, termkeep::Writer), String> {
+        let dir = spec.dir.clone();
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        termkeep::start(&self.opts.keeper, &spec).await?;
+        let (mut from, mut to) =
+            termkeep::connect(&dir, &held.id).await.map_err(|e| format!("the terminal's keeper: {e}"))?;
+        let told = async {
+            to.setup(held).await.ok()?;
+            match from.recv().await? {
+                FromKeeper::Held(h) if h.id == held.id => Some(()),
+                _ => None,
+            }
+        };
+        match tokio::time::timeout(Duration::from_secs(5), told).await {
+            Ok(Some(())) => Ok((from, to)),
+            _ => {
+                let _ = to.hangup().await;
+                Err("the terminal's keeper didn't take it".into())
+            }
+        }
+    }
+
+    /// At start: the terminals a node before this one left, from their keepers (each holds its key and
+    /// epoch), as if the stream had just dropped, and each in its next epoch, for this node to claim once
+    /// it's connected. One node-allow.toml no longer allows, or whose device isn't trusted here any more,
+    /// is closed, its keeper too.
+    async fn adopt(self: &Arc<Self>) {
+        let dir = self.terms_dir();
+        for id in termkeep::found(&dir).await {
+            match self.adopt_one(&dir, &id).await {
+                Ok(what) => info!("terminal {id} carried on from the last node: {what}"),
+                Err(why) => warn!("terminal {id} not carried on: {why}"),
+            }
+        }
+    }
+
+    async fn adopt_one(self: &Arc<Self>, dir: &Path, id: &str) -> Result<String, String> {
+        let (mut from, mut to) = termkeep::connect(dir, id).await.map_err(|e| format!("its keeper: {e}"))?;
+        let held = match tokio::time::timeout(Duration::from_secs(5), from.recv()).await {
+            Ok(Some(FromKeeper::Held(h))) if h.id == id => h,
+            _ => return Err("its keeper said nothing of it".into()),
+        };
+        let kind = match held.kind.as_str() {
+            "shell" => Kind::Shell,
+            "session" => Kind::Session,
+            other => return Err(hung_up(&mut to, format!("a {other:?} terminal")).await),
+        };
+        // still allowed here, and opened by a device still trusted here
+        let allow = match Allow::load(&self.opts.allow_file) {
+            Ok(a) => a,
+            Err(e) => return Err(hung_up(&mut to, e).await),
+        };
+        if let Err(e) = allow.check_terminal(kind.as_str()) {
+            return Err(hung_up(&mut to, e).await);
+        }
+        let trusted =
+            |fp: &str| allow.devices.iter().any(|d| signed::normalize(&d.fingerprint) == signed::normalize(fp));
+        match &held.signer {
+            Some(fp) if !trusted(fp) => return Err(hung_up(&mut to, format!("{fp} isn't trusted here any more")).await),
+            None if allow.requires(kind.as_str()) => {
+                return Err(hung_up(
+                    &mut to,
+                    format!("this machine opens a {} only when a device signs it", kind.as_str()),
+                )
+                .await)
+            }
+            _ => {}
+        }
+        if unix_now().saturating_sub(held.opened) >= self.opts.max_life.as_secs() {
+            return Err(hung_up(&mut to, "open too long").await);
+        }
+        let mut raw = B64.decode(&held.key).unwrap_or_default();
+        let key: Result<[u8; 32], _> = raw.as_slice().try_into();
+        raw.zeroize();
+        let Ok(key) = key else { return Err(hung_up(&mut to, "its key isn't one").await) };
+        let key = zeroize::Zeroizing::new(key);
+        let pane = match (kind, &held.handle) {
+            (Kind::Session, Some(handle)) => match self.sessions.pane_of(handle).await {
+                Ok(Some(pane)) => Some(pane),
+                _ => return Err(hung_up(&mut to, format!("@{handle} has no session open on this machine")).await),
+            },
+            (Kind::Session, None) => return Err(hung_up(&mut to, "a session with no agent").await),
+            (Kind::Shell, _) => None,
+        };
+        let (term, input) = self.register(&held, kind, &key, Some(Instant::now() + ADOPTED_WAIT));
+        match pane {
+            Some(pane) => tokio::spawn(self.clone().run_session(term.clone(), pane, from, to, input)),
+            None => tokio::spawn(self.clone().run_shell(term.clone(), from, to, input)),
+        };
+        // never in its last epoch: nothing from before can be replayed into it
+        self.move_epoch(&term).await;
+        // its direct paths attach again, on the port `opened` said
+        let _ = self.listening().await;
+        Ok(format!("{} on {}, epoch {}", held.kind, held.target, term.epoch()))
     }
 
     fn ctl(&self, id: &str, op: &str, mut extra: Value) {
@@ -800,7 +1075,7 @@ impl Terminals {
             let mut out = term.outbox.lock().unwrap();
             let seq = out.next;
             out.next += 1;
-            let data = term.sealer.seal(TO_APP, seq, chunk);
+            let data = term.crypt.read().unwrap().sealer.seal(TO_APP, seq, chunk);
             let frame: Arc<str> = json!({"t": "term", "id": term.id, "seq": seq, "data": data}).to_string().into();
             let sent = Sent { seq, frame, sealed: chunk.len() + 16, direct: false, at: Instant::now() };
             if self.send_out(term, &mut out, sent) {
@@ -945,9 +1220,13 @@ impl Terminals {
         }
     }
 
-    /// Whether the terminal's output waits: on a direct path while half of what it may carry unacked is
-    /// (so a path that's only busy is never taken for dead), through core while the stream is behind.
+    /// Whether the terminal's output waits: while it waits for the stream; on a direct path while half of
+    /// what it may carry unacked is (so a path that's only busy is never taken for dead); through core while
+    /// the stream is behind.
     fn behind(&self, term: &Term) -> bool {
+        if term.is_away() {
+            return true;
+        }
         let out = term.outbox.lock().unwrap();
         if out.current.is_some() {
             out.unacked_bytes >= MAX_UNACKED_BYTES / 2 || out.unacked.len() >= MAX_UNACKED_FRAMES / 2
@@ -1021,9 +1300,10 @@ impl Terminals {
     /// A path, whatever carries it: attached as direct.rs says by `deadline`, then the terminal's frames
     /// both ways until it drops, the terminal closes or the node gives up on it.
     async fn run_path(self: Arc<Self>, mut wire: direct::Wire, peer: String, deadline: Instant, _conn: direct::Conn) {
+        // not while it waits for the stream: it attaches again under the next epoch's key
         let find = |id: &str| {
-            let term = self.open.lock().unwrap().get(id).cloned()?;
-            let key = term.attach;
+            let term = self.open.lock().unwrap().get(id).cloned().filter(|t| !t.is_away())?;
+            let key = term.crypt.read().unwrap().attach;
             Some((term, key))
         };
         let Ok(Some((term, attached))) = tokio::time::timeout_at(deadline, direct::attach(&mut wire, find)).await
@@ -1121,6 +1401,11 @@ impl Terminals {
             debug!("a {} frame for terminal {id:?}, which isn't open here", f["t"]);
             return;
         };
+        // while it waits for the stream, nothing from the app is taken: it's in its next epoch already
+        if term.is_away() {
+            debug!("terminal {id}: a {} frame while it's away, dropped", f["t"]);
+            return;
+        }
         self.from_app(&term, f, false);
     }
 
@@ -1167,7 +1452,8 @@ impl Terminals {
             debug!("terminal {}: frame {seq} came again or late, dropped", term.id);
             return true;
         }
-        let Some(bytes) = term.sealer.open(TO_NODE, seq, data) else {
+        let opened = term.crypt.read().unwrap().sealer.open(TO_NODE, seq, data);
+        let Some(bytes) = opened else {
             drop(inbox);
             warn!("terminal {}: frame {seq} doesn't open with its key", term.id);
             if !direct {
@@ -1287,6 +1573,8 @@ impl Terminals {
                 let on = f["on"].as_bool().unwrap_or(false);
                 term.keys.store(on, Ordering::Relaxed);
                 info!("terminal {id}: keys {}", if on { "on" } else { "off" });
+                // the keeper hands them on to a node started next
+                let _ = term.input.send(Input::KeysOn(on));
             }
             "close" => {
                 let reason = f["reason"].as_str().filter(|r| !r.is_empty()).unwrap_or("closed");
@@ -1325,7 +1613,10 @@ impl Terminals {
         struct CloseOnDrop<'a>(&'a Terminals, &'a str);
         impl Drop for CloseOnDrop<'_> {
             fn drop(&mut self) {
-                self.0.close(self.1, "cancelled", true); // nothing when it's closed already
+                // a node stopping (an update) leaves its terminals to the next one; a cancel closes it
+                if !self.0.stopping.load(Ordering::Relaxed) {
+                    self.0.close(self.1, "cancelled", true); // nothing when it's closed already
+                }
             }
         }
         let guard = CloseOnDrop(self, &term.id);
@@ -1523,27 +1814,30 @@ impl Terminals {
             .as_ref()
     }
 
+    /// A terminal open here from now: new (`away` none), or one a node before this one left.
     fn register(
         &self,
-        open: &Open,
-        target: String,
+        h: &termkeep::Held,
+        kind: Kind,
         key: &[u8; 32],
-        keys: bool,
+        away: Option<Instant>,
     ) -> (Arc<Term>, mpsc::UnboundedReceiver<Input>) {
         let (tx, rx) = mpsc::unbounded_channel();
+        let since = Duration::from_secs(unix_now().saturating_sub(h.opened));
         let term = Arc::new(Term {
-            id: open.terminal.clone(),
-            kind: open.kind,
-            target,
-            sealer: Sealer::new(key),
-            attach: direct::attach_key(key),
-            keys: AtomicBool::new(keys),
-            signer: open.signer.clone(),
-            plain_keys: open.plain_keys,
+            id: h.id.clone(),
+            kind,
+            target: h.target.clone(),
+            key: zeroize::Zeroizing::new(*key),
+            crypt: RwLock::new(Crypt::new(key, h.epoch)),
+            away: Mutex::new(away),
+            keys: AtomicBool::new(h.keys),
+            signer: h.signer.clone(),
+            plain_keys: h.plain_keys,
             inbox: Mutex::default(),
             outbox: Mutex::default(),
             activity: Mutex::new(Instant::now()),
-            opened: Instant::now(),
+            opened: Instant::now().checked_sub(since).unwrap_or_else(Instant::now),
             bytes_in: AtomicU64::new(0),
             bytes_out: AtomicU64::new(0),
             direct_up: AtomicU64::new(0),
@@ -1552,18 +1846,45 @@ impl Terminals {
             closed: tokio::sync::watch::Sender::new(false),
             reason: Mutex::new(None),
         });
-        self.open.lock().unwrap().insert(open.terminal.clone(), term.clone());
+        self.open.lock().unwrap().insert(h.id.clone(), term.clone());
         (term, rx)
     }
 
+    /// What a new terminal's keeper holds: its key, epoch 0, and what a node started next needs of it.
+    fn first_held(open: &Open, target: String, keys: bool, key: &[u8; 32]) -> termkeep::Held {
+        termkeep::Held {
+            id: open.terminal.clone(),
+            kind: open.kind.as_str().into(),
+            handle: open.handle.clone(),
+            target,
+            key: B64.encode(key),
+            epoch: 0,
+            signer: open.signer.clone(),
+            plain_keys: open.plain_keys,
+            keys,
+            opened: unix_now(),
+        }
+    }
+
+    /// A shell: its keeper started (it holds the PTY and the shell, and the key, termkeep.rs), then told
+    /// what it holds.
     async fn open_shell(self: &Arc<Self>, open: Open, key: &[u8; 32]) -> Result<(Arc<Term>, Value), String> {
         let folder = shell_folder(open.folder.as_deref())?;
         let shell = self.opts.shell.clone().unwrap_or_else(login_shell);
-        let (master, slave) = open_pty(open.cols, open.rows).map_err(|e| format!("making a terminal: {e}"))?;
-        let child = spawn_shell(&shell, &folder, slave).map_err(|e| format!("starting {}: {e}", shell.display()))?;
-        let master = AsyncFd::new(master).map_err(|e| format!("making a terminal: {e}"))?;
         let target = folder.display().to_string();
-        let (term, input) = self.register(&open, target.clone(), key, open.keys);
+        let held = Self::first_held(&open, target.clone(), open.keys, key);
+        let spec = termkeep::Spec {
+            dir: self.terms_dir(),
+            id: open.terminal.clone(),
+            shell: Some(shell.clone()),
+            folder: folder.clone(),
+            cols: open.cols,
+            rows: open.rows,
+            alone: termkeep::ALONE,
+        };
+        let (from, to) =
+            self.keeper_for(spec, &held).await.map_err(|e| format!("starting {}: {e}", shell.display()))?;
+        let (term, input) = self.register(&held, Kind::Shell, key, None);
         info!(
             "terminal {} opened: a shell ({}) in {target}, {}×{}, keys {}, {}",
             open.terminal,
@@ -1574,110 +1895,112 @@ impl Terminals {
             open.signer.as_deref().map(|f| format!("signed by {f}")).unwrap_or_else(|| "unsigned".into())
         );
         self.ctl(&open.terminal, "opened", self.opened(open.cols, open.rows).await);
-        tokio::spawn(self.clone().run_shell(term.clone(), master, child, input));
+        tokio::spawn(self.clone().run_shell(term.clone(), from, to, input));
         Ok((
             term,
             json!({"terminal": open.terminal, "kind": "shell", "folder": target, "cols": open.cols, "rows": open.rows}),
         ))
     }
 
+    /// What a keeper says, as it comes (the keeper holds back no more than 1 MiB the node hasn't acked).
+    fn keeper_said(mut from: termkeep::Reader) -> (mpsc::UnboundedReceiver<FromKeeper>, tokio::task::JoinHandle<()>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let reading = tokio::spawn(async move {
+            while let Some(said) = from.recv().await {
+                if tx.send(said).is_err() {
+                    return;
+                }
+            }
+        });
+        (rx, reading)
+    }
+
+    /// One of the node's asks of a keeper (the epoch, the keys it hands on). False once the keeper's gone.
+    async fn ask(
+        to: &mut termkeep::Writer,
+        input: Input,
+        epochs: &mut VecDeque<tokio::sync::oneshot::Sender<u32>>,
+    ) -> bool {
+        match input {
+            Input::NextEpoch(answer) => {
+                epochs.push_back(answer);
+                to.next_epoch().await.is_ok()
+            }
+            Input::KeysOn(on) => to.keys_on(on).await.is_ok(),
+            Input::Keys(_) | Input::Resize(..) => true,
+        }
+    }
+
+    /// A shell's frames, to and from its keeper, until it's closed (the keeper then hangs up the shell's
+    /// whole session) or the shell ends. Its output goes out while the terminal may send (not while it waits
+    /// for the stream, or while the way out is behind), and is acked to the keeper once it has; what isn't,
+    /// the keeper gives the node started next. When the node stops, the keeper carries on with the shell.
     async fn run_shell(
         self: Arc<Self>,
         term: Arc<Term>,
-        master: AsyncFd<OwnedFd>,
-        mut child: tokio::process::Child,
+        from: termkeep::Reader,
+        mut to: termkeep::Writer,
         mut input: mpsc::UnboundedReceiver<Input>,
     ) {
         let mut closed = term.closed.subscribe();
-        // the shell leads its own session: its id is the shell's pid (gone from `child` once it's waited on)
-        let sid = child.id().unwrap_or(0);
-        let mut buf = vec![0u8; CHUNK];
-        let mut pending: VecDeque<u8> = VecDeque::new();
+        let (mut said, reading) = Self::keeper_said(from);
+        let mut held: VecDeque<(u64, Vec<u8>)> = VecDeque::new();
+        let mut epochs: VecDeque<tokio::sync::oneshot::Sender<u32>> = VecDeque::new();
+        let mut look = tokio::time::interval(Duration::from_millis(20));
         let why = loop {
-            // output waits while the stream is behind
-            while self.behind(&term) && !*closed.borrow() {
-                tokio::time::sleep(Duration::from_millis(20)).await;
+            while !held.is_empty() && !self.behind(&term) && !*closed.borrow() {
+                let (at, bytes) = held.pop_front().expect("one's there");
+                self.output(&term, &bytes);
+                if to.ack(at + bytes.len() as u64).await.is_err() {
+                    break;
+                }
             }
             tokio::select! {
-                _ = shut(&mut closed) => break None,
-                status = child.wait() => {
-                    // what it printed last, then it's closed
-                    while let Ok(n) = read_master(master.get_ref(), &mut buf) {
-                        if n == 0 { break; }
-                        self.output(&term, &buf[..n]);
-                    }
-                    break Some(match status {
-                        Ok(s) => match s.code() {
-                            Some(c) => format!("the shell exited ({c})"),
-                            None => "the shell exited".to_string(),
-                        },
-                        Err(_) => "the shell exited".to_string(),
-                    });
+                _ = shut(&mut closed) => {
+                    let _ = to.hangup().await;
+                    break None;
                 }
-                ready = master.readable() => {
-                    let Ok(mut guard) = ready else { break Some("the terminal failed".into()) };
-                    match guard.try_io(|fd| read_master(fd.get_ref(), &mut buf)) {
-                        Ok(Ok(0)) => {
-                            // hung up; the shell's exit says how
-                            let status = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
-                            break Some(match status {
-                                Ok(Ok(s)) if s.code().is_some() => format!("the shell exited ({})", s.code().unwrap()),
-                                _ => "the shell exited".to_string(),
-                            });
+                got = said.recv() => match got {
+                    Some(FromKeeper::Output { at, bytes }) => held.push_back((at, bytes)),
+                    Some(FromKeeper::Epoch(n)) => {
+                        if let Some(answer) = epochs.pop_front() {
+                            let _ = answer.send(n);
                         }
-                        Ok(Ok(n)) => self.output(&term, &buf[..n]),
-                        Ok(Err(e)) => break Some(format!("the terminal failed: {e}")),
-                        Err(_would_block) => {}
                     }
-                }
-                ready = master.writable(), if !pending.is_empty() => {
-                    let Ok(mut guard) = ready else { break Some("the terminal failed".into()) };
-                    let (a, _) = pending.as_slices();
-                    match guard.try_io(|fd| write_master(fd.get_ref(), a)) {
-                        Ok(Ok(n)) => { pending.drain(..n); }
-                        Ok(Err(e)) => break Some(format!("the terminal failed: {e}")),
-                        Err(_would_block) => {}
+                    Some(FromKeeper::Held(_)) => {}
+                    Some(FromKeeper::Exited(why)) => {
+                        // what it printed last goes out first, if it can
+                        for (_, bytes) in held.drain(..) {
+                            if !term.is_away() {
+                                self.output(&term, &bytes);
+                            }
+                        }
+                        break Some(why);
                     }
-                }
+                    None => break Some("the shell's keeper ended".into()),
+                },
                 got = input.recv() => match got {
+                    // a message to the keeper is never left half written
                     Some(Input::Keys(bytes)) => {
-                        // never half a paste: a shell that isn't reading closes instead
-                        if pending.len() + bytes.len() > 4 * MAX_INPUT {
-                            break Some("the shell isn't taking input".into());
+                        if to.keys(&bytes).await.is_err() {
+                            break Some("the shell's keeper ended".into());
                         }
-                        pending.extend(bytes);
                     }
                     Some(Input::Resize(c, r)) => {
-                        set_size(master.get_ref(), c, r);
+                        let _ = to.resize(c, r).await;
                         debug!("terminal {}: resized to {c}×{r}", term.id);
+                    }
+                    Some(other) => {
+                        if !Self::ask(&mut to, other, &mut epochs).await {
+                            break Some("the shell's keeper ended".into());
+                        }
                     }
                     None => break None,
                 },
+                _ = look.tick(), if !held.is_empty() => {}
             }
         };
-        // hang up the shell's whole session (every job it started), then for good whatever lingers
-        drop(master);
-        if sid > 1 {
-            // SAFETY: a signal to the shell's own process group (it leads its session)
-            unsafe { libc::kill(-(sid as libc::pid_t), libc::SIGHUP) };
-            let _ = tokio::task::spawn_blocking(move || signal_session(sid, libc::SIGHUP)).await;
-            let deadline = Instant::now() + Duration::from_secs(2);
-            loop {
-                let _ = child.try_wait(); // the shell itself, once it's gone
-                let left = tokio::task::spawn_blocking(move || session_members(sid)).await.unwrap_or_default();
-                if left.is_empty() {
-                    break;
-                }
-                if Instant::now() > deadline {
-                    // SAFETY: as above, then each process that's left in the session
-                    unsafe { libc::kill(-(sid as libc::pid_t), libc::SIGKILL) };
-                    let _ = tokio::task::spawn_blocking(move || signal_session(sid, libc::SIGKILL)).await;
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-        }
-        let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+        reading.abort();
         if let Some(why) = why {
             self.close(&term.id, &why, true);
         }
@@ -1696,10 +2019,22 @@ impl Terminals {
         }
         let (cols, rows) = self.sessions.pane_size(&pane).await.unwrap_or((open.cols, open.rows));
         let target = format!("@{handle}");
-        let (term, input) = self.register(&open, target.clone(), key, false);
+        // the session lives in herdr; its keeper only holds the key and epoch, so it outlives the node too
+        let held = Self::first_held(&open, target.clone(), false, key);
+        let spec = termkeep::Spec {
+            dir: self.terms_dir(),
+            id: open.terminal.clone(),
+            shell: None,
+            folder: config::home(),
+            cols,
+            rows,
+            alone: termkeep::ALONE,
+        };
+        let (from, to) = self.keeper_for(spec, &held).await?;
+        let (term, input) = self.register(&held, Kind::Session, key, None);
         info!("terminal {} opened: {target}'s session (pane {pane}), {cols}×{rows}, keys off", open.terminal);
         self.ctl(&open.terminal, "opened", self.opened(cols, rows).await);
-        tokio::spawn(self.clone().run_session(term.clone(), pane.clone(), input));
+        tokio::spawn(self.clone().run_session(term.clone(), pane.clone(), from, to, input));
         Ok((
             term,
             json!({"terminal": open.terminal, "kind": "session", "handle": handle, "pane": pane, "cols": cols,
@@ -1707,15 +2042,37 @@ impl Terminals {
         ))
     }
 
-    async fn run_session(self: Arc<Self>, term: Arc<Term>, pane: String, mut input: mpsc::UnboundedReceiver<Input>) {
+    async fn run_session(
+        self: Arc<Self>,
+        term: Arc<Term>,
+        pane: String,
+        from: termkeep::Reader,
+        mut to: termkeep::Writer,
+        mut input: mpsc::UnboundedReceiver<Input>,
+    ) {
         let mut closed = term.closed.subscribe();
+        let (mut said, reading) = Self::keeper_said(from);
+        let mut epochs: VecDeque<tokio::sync::oneshot::Sender<u32>> = VecDeque::new();
         let mut shown: Option<Vec<String>> = None;
         let mut checked = Instant::now();
+        let mut epoch = term.epoch();
         // a character split across two frames waits for its other half
         let mut carry: Vec<u8> = Vec::new();
         let why = loop {
             tokio::select! {
-                _ = shut(&mut closed) => break None,
+                _ = shut(&mut closed) => {
+                    let _ = to.hangup().await;
+                    break None;
+                }
+                got = said.recv() => match got {
+                    Some(FromKeeper::Epoch(n)) => {
+                        if let Some(answer) = epochs.pop_front() {
+                            let _ = answer.send(n);
+                        }
+                    }
+                    Some(_) => {}
+                    None => break Some("the terminal's keeper ended".into()),
+                },
                 got = input.recv() => match got {
                     Some(Input::Keys(bytes)) => {
                         // only into the agent: once it's gone, the pane is a shell, and typing stops
@@ -1734,11 +2091,21 @@ impl Terminals {
                     }
                     // the pane's size is herdr's; the app's terminal is drawn again whole
                     Some(Input::Resize(..)) => shown = None,
+                    Some(other) => {
+                        if !Self::ask(&mut to, other, &mut epochs).await {
+                            break Some("the terminal's keeper ended".into());
+                        }
+                    }
                     None => break None,
                 },
                 _ = tokio::time::sleep(SESSION_POLL) => {
                     if self.behind(&term) {
                         continue;
+                    }
+                    // resumed: the app's view is drawn again whole, under the new epoch's key
+                    let now_epoch = term.epoch();
+                    if now_epoch != epoch {
+                        (epoch, shown) = (now_epoch, None);
                     }
                     if checked.elapsed() > Duration::from_secs(2) {
                         checked = Instant::now();
@@ -1759,6 +2126,7 @@ impl Terminals {
                 }
             }
         };
+        reading.abort();
         if let Some(why) = why {
             self.close(&term.id, &why, true);
         }
@@ -1916,6 +2284,24 @@ mod tests {
         assert_eq!(b, [0xE2, 0x82]);
         b.push(0xAC);
         assert_eq!(take_utf8(&mut b), "€");
+    }
+
+    #[test]
+    fn each_epoch_has_a_key_of_its_own() {
+        // known answers (from Python's hmac, HKDF written out over it), for the apps to check theirs against
+        let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+        let k = [9u8; 32];
+        assert_eq!(epoch_key(&k, 0), k, "epoch 0's is the terminal's key");
+        assert_eq!(hex(&epoch_key(&k, 1)), "09f407ba72fbe37969293c0c5b86af4a6fe4bd12dd75c2245343ddd95c213ec2");
+        assert_eq!(hex(&epoch_key(&k, 2)), "cfb53a099f9afd3cf9c205b41af1310c6638e657f9c435bcaabe1710dc347ff3");
+        // a direct path's attach key comes from the epoch's
+        let c = Crypt::new(&k, 1);
+        assert_eq!(hex(&c.attach), "edc3022b2bcf5186007ebf991d908a25d3af674bd6daac12104c43e877304005");
+        assert_eq!(c.attach, direct::attach_key(&epoch_key(&k, 1)));
+        // the same frame under each epoch's key is another
+        let frame = |e| Crypt::new(&k, e).sealer.seal(TO_APP, 0, b"same");
+        assert_ne!(frame(0), frame(1));
+        assert!(Crypt::new(&k, 1).sealer.open(TO_APP, 0, &frame(0)).is_none());
     }
 
     #[test]

@@ -35,6 +35,7 @@ mod socket;
 mod spawns;
 mod stream;
 mod terminals;
+mod termkeep;
 mod themes;
 mod usage;
 mod wakes;
@@ -105,6 +106,29 @@ enum Cmd {
         run: i64,
         #[arg(last = true)]
         argv: Vec<String>,
+    },
+    /// (The node's) hold one shell terminal's PTY, so the shell outlives a node restart (termkeep.rs).
+    #[command(hide = true, name = "term-keep")]
+    TermKeep {
+        #[arg(long)]
+        dir: PathBuf,
+        #[arg(long)]
+        id: String,
+        /// None: an agent's session's keeper, which only holds
+        #[arg(long)]
+        shell: Option<PathBuf>,
+        #[arg(long)]
+        folder: PathBuf,
+        #[arg(long)]
+        cols: u16,
+        #[arg(long)]
+        rows: u16,
+        /// (Tests') how long it waits for a node, in seconds
+        #[arg(long = "alone-secs", hide = true, default_value_t = termkeep::ALONE.as_secs())]
+        alone_secs: u64,
+        /// (Tests' only, never the node's) whoever connects, not only this program
+        #[arg(long = "any-peer", hide = true)]
+        any_peer: bool,
     },
     // P2 (MB-331): setup and sessions, native (cli/setup.rs)
     /// A new node on this machine: writes agent.toml and starts the Rust node as its background service (at login, and
@@ -697,6 +721,11 @@ fn main() -> Result<()> {
         }
         Cmd::SessionExec { file } => std::process::exit(sessions::exec_launch(&file)),
         Cmd::RunKeep { logs, run, argv } => std::process::exit(runs::keep(&logs, run, &argv)),
+        Cmd::TermKeep { dir, id, shell, folder, cols, rows, alone_secs, any_peer } => {
+            let alone = Duration::from_secs(alone_secs);
+            let spec = termkeep::Spec { dir, id, shell, folder, cols, rows, alone };
+            std::process::exit(if any_peer { termkeep::keep_for_any_peer(spec) } else { termkeep::keep(spec) })
+        }
         Cmd::Bench(a) => {
             logging(LevelFilter::WARN);
             let socket = a.socket.map(|p| config::expand(&p)).unwrap_or_else(config::default_socket);
@@ -964,13 +993,14 @@ async fn run(a: RunArgs) -> Result<()> {
             direct_listen,
             iroh: iroh_mode,
             iroh_key: irohpaths::key_file(),
+            keeper: std::env::current_exe()?,
         },
         stream.clone(),
         sessions.clone(),
         vault.clone(),
     );
     terminals.start();
-    let terminals_iroh = terminals.clone();
+    let terminals_stop = terminals.clone();
     // the person's app settings, kept in step with ~/.config/pointman/app.toml (MB-366)
     appconfig::follow(
         stream.clone(),
@@ -1027,7 +1057,8 @@ async fn run(a: RunArgs) -> Result<()> {
 
     stopped(stop).await;
     info!("stopping");
-    let _ = tokio::time::timeout(Duration::from_secs(2), terminals_iroh.close_iroh()).await;
+    terminals_stop.stop();
+    let _ = tokio::time::timeout(Duration::from_secs(2), terminals_stop.close_iroh()).await;
     if let Some(x) = &extensions {
         x.stop();
     }

@@ -457,6 +457,17 @@ mod tests {
     }
 
     #[test]
+    fn the_apps_vectors_agree() {
+        // ttyapp's, from CryptoKit (thread 6653 [6722]): key 0…31, node challenge 16…31, app challenge 32…47
+        let key: [u8; 32] = std::array::from_fn(|i| i as u8);
+        let (node, app): (Vec<u8>, Vec<u8>) = ((16..32).collect(), (32..48).collect());
+        let a = attach_key(&key);
+        assert_eq!(hex(&a), "1f6ab9acca5a6b5324d249810f9c8deb64c7e608eab42c40729f9ee8f105b829");
+        assert_eq!(B64.encode(proof(&a, "app", &node, "term_7")), "Zi0RXUpb8jYL01vGcdLAuzvwmCdHH0XT8JrasYH8nSQ=");
+        assert_eq!(B64.encode(proof(&a, "node", &app, "term_7")), "EswOh7/9FeNjkzlFLRgAph/BvS9ztUbSsPXrRDbVmzg=");
+    }
+
+    #[test]
     fn addresses_an_app_could_reach() {
         let ips: Vec<IpAddr> = [
             "127.0.0.1",

@@ -38,6 +38,15 @@ fn nonce(direction: u32, seq: u64) -> [u8; 12] {
 }
 
 impl App {
+    /// On to a terminal's next epoch (Resume): its key, and counts from 0.
+    fn enter_epoch(&mut self, base: &[u8; 32], epoch: u32) {
+        let mut info = b"pointman-term-epoch-v1".to_vec();
+        info.extend_from_slice(&epoch.to_be_bytes());
+        hkdf::Hkdf::<sha2::Sha256>::new(None, base).expand(&info, &mut self.key).unwrap();
+        self.cipher = ChaCha20Poly1305::new(Key::from_slice(&self.key));
+        self.next = 0;
+    }
+
     fn new(machine_key: &Path, byte: u8, kind: &str) -> App {
         App::for_machine(machine_key, byte, MACHINE, kind)
     }
@@ -1921,4 +1930,286 @@ async fn iroh_alone_is_said_and_attaches() {
     ctl.send(Ctl::Send(open_shell(918, "term_q3", &app, &dir.0))).unwrap();
     let opened = ctl_frame(&mut core, "term_q3", "opened", 10.0).await;
     assert!(opened["direct"]["port"].is_u64() && opened["direct"].get("iroh").is_none(), "{opened}");
+}
+
+// ------------------------------------------------------------------------------- resume
+
+fn claimed(f: &Value) -> bool {
+    f["t"] == "term_ctl" && f["op"] == "resume"
+}
+
+/// The node's claim (`term_ctl resume`), the next one core is sent.
+async fn claim(core: &mut Mock, secs: f64) -> Value {
+    core.wait(secs, |e| match e {
+        Event::Frame { frame, .. } if claimed(&frame) => Some(frame),
+        _ => None,
+    })
+    .await
+    .expect("the node claims its terminals")
+}
+
+#[tokio::test]
+async fn a_shell_carries_on_when_the_stream_comes_back() {
+    let dir = Scratch::new("tback");
+    let mut core = Mock::start(Opts { term_resume: Some(60.0), ..Opts::default() }).await;
+    let node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let (id, byte) = ("term_b1", 76u8);
+    let mut app = App::new(&dir.path("secret.key"), byte, "shell");
+    let port = open_direct(&mut core, &ctl, 901, id, &app, &dir).await;
+    ctl.send(Ctl::Send(app.frame(id, "X=41; echo SET_$((X))\n"))).unwrap();
+    Screen::new().until(&mut core, &app, id, "SET_41", 10.0).await.unwrap();
+    let mut path = attach(port, &app, id).await;
+
+    // the stream drops: the terminal waits (its direct path dropped), and when it's back the node claims it,
+    // in epoch 1, before anything else of it
+    ctl.send(Ctl::Close).unwrap();
+    assert!(closes(&mut path.ws, 5.0).await, "a direct path goes while the terminal waits");
+    let (_, _, _, ctl) = core.hello(15.0).await.expect("the node comes back");
+    assert_eq!(claim(&mut core, 5.0).await["terminals"], json!([{"id": id, "epoch": 1}]));
+
+    // the same shell, under epoch 1's key, counting from 0 each way
+    app.enter_epoch(&[byte; 32], 1);
+    ctl.send(Ctl::Send(app.frame(id, "echo AGAIN_$((X+1))\n"))).unwrap();
+    Screen::new().until(&mut core, &app, id, "AGAIN_42", 10.0).await.unwrap();
+    // a direct path attaches under epoch 1's attach key, never epoch 0's
+    let old = App::new(&dir.path("secret.key"), byte, "shell");
+    let mut ws = connect(port).await;
+    let theirs = hello(&mut ws).await;
+    send_ws(&mut ws, attach_msg(&old.key, id, &theirs, &[3; 16])).await;
+    assert!(closed_quietly(&mut ws, 2.0).await, "epoch 0's attach key");
+    let mut path = attach(port, &app, id).await;
+    path.send(app.frame(id, "echo DIRECT_$((X+2))\n")).await;
+    path.until(&app, id, "DIRECT_43", true, 10.0).await;
+    // nothing of it is on disk but its keeper's socket
+    let files = || std::fs::read_dir(dir.path("terms")).unwrap().flatten().map(|e| e.file_name()).collect::<Vec<_>>();
+    assert!(files().iter().all(|f| !f.to_string_lossy().ends_with(".json")), "{:?}", files());
+    ctl.send(Ctl::Send(json!({"t": "term_ctl", "id": id, "op": "close", "reason": "done"}))).unwrap();
+    ctl_frame(&mut core, id, "closed", 5.0).await;
+    assert!(node.log_text().contains("the stream is back: 1 terminal(s) claimed"), "{}", node.log_text());
+}
+
+#[tokio::test]
+async fn a_shell_outlives_its_node() {
+    let dir = Scratch::new("tkeep");
+    let mut core = Mock::start(Opts { term_resume: Some(60.0), ..Opts::default() }).await;
+    let mut first = node(&dir, &core, r#"["shell"]"#, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let (id, byte) = ("term_k1", 77u8);
+    let mut app = App::new(&dir.path("secret.key"), byte, "shell");
+    ctl.send(Ctl::Send(open_shell(902, id, &app, &dir.0))).unwrap();
+    ctl_frame(&mut core, id, "opened", 5.0).await;
+    ctl.send(Ctl::Send(app.frame(id, "X=41; echo SET_$((X))\n"))).unwrap();
+    Screen::new().until(&mut core, &app, id, "SET_41", 10.0).await.unwrap();
+
+    // the node stops (an update): its shell carries on in its keeper, and the next node claims it
+    unsafe { libc::kill(first.child.id() as i32, libc::SIGTERM) };
+    first.exited(10.0).await;
+    // what the shell prints meanwhile is kept for the next node
+    let second = node(&dir, &core, r#"["shell"]"#, &[]);
+    let (_, _, _, ctl) = core.hello(10.0).await.expect("the next node");
+    assert_eq!(claim(&mut core, 10.0).await["terminals"], json!([{"id": id, "epoch": 1}]));
+    app.enter_epoch(&[byte; 32], 1);
+    ctl.send(Ctl::Send(app.frame(id, "echo AGAIN_$((X+1))\n"))).unwrap();
+    Screen::new().until(&mut core, &app, id, "AGAIN_42", 10.0).await.unwrap();
+    assert!(second.log_text().contains("terminal term_k1 carried on from the last node"), "{}", second.log_text());
+
+    // closed by the app: its keeper hangs the shell up and goes, and so does its state
+    ctl.send(Ctl::Send(json!({"t": "term_ctl", "id": id, "op": "close", "reason": "done"}))).unwrap();
+    ctl_frame(&mut core, id, "closed", 5.0).await;
+    for _ in 0..50 {
+        if !dir.path("terms/term_k1.sock").exists() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the keeper stayed");
+}
+
+#[tokio::test]
+async fn a_shell_core_wont_take_back_is_closed() {
+    let dir = Scratch::new("tnothere");
+    let gone = |id: &str| !dir.path(&format!("terms/{id}.sock")).exists();
+    let mut core = Mock::start(Opts { term_resume: Some(60.0), ..Opts::default() }).await;
+    let mut first = node(&dir, &core, r#"["shell"]"#, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let app = App::new(&dir.path("secret.key"), 78, "shell");
+    ctl.send(Ctl::Send(open_shell(903, "term_n1", &app, &dir.0))).unwrap();
+    ctl_frame(&mut core, "term_n1", "opened", 5.0).await;
+    unsafe { libc::kill(first.child.id() as i32, libc::SIGTERM) };
+    first.exited(10.0).await;
+
+    // a core that doesn't take terminals back: the next node closes what it found, its keeper and all
+    let mut other = Mock::start(Opts::default()).await;
+    let mut second = node(&dir, &other, r#"["shell"]"#, &[]);
+    other.hello(10.0).await.expect("the next node");
+    let closed = ctl_frame(&mut other, "term_n1", "closed", 10.0).await;
+    assert_eq!(closed["reason"], "core doesn't take terminals back");
+    for _ in 0..50 {
+        if gone("term_n1") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(gone("term_n1"), "its keeper stayed:\n{}", second.log_text());
+    unsafe { libc::kill(second.child.id() as i32, libc::SIGTERM) };
+    second.exited(10.0).await;
+
+    // one core says it doesn't hold (its 60 s gone, say) is closed when it answers so
+    let mut third = node(&dir, &core, r#"["shell"]"#, &[]);
+    let (_, _, _, ctl) = core.hello(10.0).await.unwrap();
+    let app = App::new(&dir.path("secret.key"), 79, "shell");
+    ctl.send(Ctl::Send(open_shell(904, "term_n2", &app, &dir.0))).unwrap();
+    ctl_frame(&mut core, "term_n2", "opened", 5.0).await;
+    unsafe { libc::kill(third.child.id() as i32, libc::SIGTERM) };
+    third.exited(10.0).await;
+    let fourth = node(&dir, &core, r#"["shell"]"#, &[]);
+    let (_, _, _, ctl) = core.hello(10.0).await.unwrap();
+    assert_eq!(claim(&mut core, 10.0).await["terminals"], json!([{"id": "term_n2", "epoch": 1}]));
+    ctl.send(Ctl::Send(json!({"t": "term_ctl", "id": "term_n2", "op": "close", "reason": "not held"}))).unwrap();
+    assert_eq!(ctl_frame(&mut core, "term_n2", "closed", 5.0).await["reason"], "not held");
+    for _ in 0..50 {
+        if gone("term_n2") {
+            drop(fourth);
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the keeper stayed:\n{}", fourth.log_text());
+}
+
+#[tokio::test]
+async fn a_session_terminal_outlives_its_node() {
+    let dir = Scratch::new("tsessk");
+    let (herdr, xdg) = serve_herdr(&dir);
+    herdr.lock().unwrap().screen = "one\ntwo\n> ".into();
+    let mut core = Mock::start(Opts { term_resume: Some(60.0), ..Opts::default() }).await;
+    let allow = allow(&dir, r#"["session"]"#);
+    let mut first = node_on_herdr(&dir, &core, &xdg, "terminal.open", &allow);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let (id, byte) = ("term_w2", 81u8);
+    let mut app = App::new(&dir.path("secret.key"), byte, "session");
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 905, "kind": "terminal.open", "params": {
+        "terminal": id, "kind": "session", "handle": "scene", "cols": 80, "rows": 24, "sealed_key": app.sealed}})))
+        .unwrap();
+    ctl_frame(&mut core, id, "opened", 5.0).await;
+    Screen::new().until(&mut core, &app, id, "two", 5.0).await.unwrap();
+    ctl.send(Ctl::Send(json!({"t": "term_ctl", "id": id, "op": "keys", "on": true}))).unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    // the node stops; the next one claims the session's terminal, draws it whole under epoch 1's key, and
+    // its keys are still on
+    unsafe { libc::kill(first.child.id() as i32, libc::SIGTERM) };
+    first.exited(10.0).await;
+    let second = node_on_herdr(&dir, &core, &xdg, "terminal.open", &allow);
+    let (_, _, _, ctl) = core.hello(10.0).await.expect("the next node");
+    assert_eq!(claim(&mut core, 10.0).await["terminals"], json!([{"id": id, "epoch": 1}]));
+    app.enter_epoch(&[byte; 32], 1);
+    let mut screen = Screen::new();
+    screen.until(&mut core, &app, id, "two", 5.0).await.unwrap();
+    assert!(screen.out.starts_with("\x1b[?25l\x1b[0m\x1b[2J"), "drawn whole: {:?}", screen.out);
+    ctl.send(Ctl::Send(app.frame(id, "ok\r"))).unwrap();
+    for _ in 0..40 {
+        if herdr.lock().unwrap().typed.iter().any(|t| t == "ok\r") {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("not typed after the restart:\n{}", second.log_text());
+}
+
+/// Review (6653 [6840]): a keeper talks only to the node's binary. Any other process of the same user (an
+/// agent) that connects to its socket is refused, and the node keeps its shell.
+#[tokio::test]
+async fn a_local_process_cant_take_a_keepers_shell() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let dir = Scratch::new("thijk");
+    let mut core = Mock::start(Opts { term_resume: Some(60.0), ..Opts::default() }).await;
+    let _node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let id = "term_h1";
+    let mut app = App::new(&dir.path("secret.key"), 92, "shell");
+    ctl.send(Ctl::Send(open_shell(912, id, &app, &dir.0))).unwrap();
+    ctl_frame(&mut core, id, "opened", 5.0).await;
+    ctl.send(Ctl::Send(app.frame(id, "SECRET=hunter2\n"))).unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    // not the node: a plain connect, then keys
+    let mut s = tokio::net::UnixStream::connect(dir.path("terms/term_h1.sock")).await.expect("connects");
+    let cmd = b"echo HIJACK_$SECRET\n";
+    let mut m = vec![2u8];
+    m.extend_from_slice(&(cmd.len() as u32).to_be_bytes());
+    m.extend_from_slice(cmd);
+    let _ = s.write_all(&m).await;
+    let mut seen = Vec::new();
+    let mut buf = vec![0u8; 65536];
+    let _ = tokio::time::timeout(Duration::from_secs(3), async {
+        while let Ok(n) = s.read(&mut buf).await {
+            if n == 0 {
+                break;
+            }
+            seen.extend_from_slice(&buf[..n]);
+        }
+    })
+    .await;
+    assert!(seen.is_empty(), "the keeper said something to a stranger: {:?}", String::from_utf8_lossy(&seen));
+    // the shell is still the node's: nothing was typed into it, and the app goes on with it
+    ctl.send(Ctl::Send(app.frame(id, "echo STILL_${SECRET}_$((1+1))\n"))).unwrap();
+    let (out, _) = through_core(&mut core, &app, id, "STILL_hunter2_2", 10.0).await;
+    assert!(!out.contains("HIJACK_hunter2"), "{out}");
+}
+
+/// Review (6653 [6840]): the keeper moves the epoch on, so no two claims of a terminal, by one node or the
+/// next, are in the same epoch.
+#[tokio::test]
+async fn an_epoch_is_never_used_twice() {
+    let dir = Scratch::new("tepoch");
+    let mut core = Mock::start(Opts { term_resume: Some(60.0), ..Opts::default() }).await;
+    let mut first = node(&dir, &core, r#"["shell"]"#, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let id = "term_e1";
+    let app = App::new(&dir.path("secret.key"), 93, "shell");
+    ctl.send(Ctl::Send(open_shell(913, id, &app, &dir.0))).unwrap();
+    ctl_frame(&mut core, id, "opened", 5.0).await;
+    // the stream drops twice, then the node stops and the next one carries on: 1, 2, then 3
+    let mut seen = Vec::new();
+    let mut ctl = ctl;
+    for _ in 0..2 {
+        ctl.send(Ctl::Close).unwrap();
+        ctl = core.hello(15.0).await.expect("back").3;
+        seen.push(claim(&mut core, 5.0).await["terminals"][0]["epoch"].as_u64().unwrap());
+    }
+    unsafe { libc::kill(first.child.id() as i32, libc::SIGTERM) };
+    first.exited(10.0).await;
+    let _second = node(&dir, &core, r#"["shell"]"#, &[]);
+    core.hello(10.0).await.expect("the next node");
+    seen.push(claim(&mut core, 10.0).await["terminals"][0]["epoch"].as_u64().unwrap());
+    assert_eq!(seen, [1, 2, 3]);
+}
+
+/// Review (6653 [6840]): a node started next carries a terminal on only while node-allow.toml still allows it.
+#[tokio::test]
+async fn adopting_checks_this_machine_still_allows_it() {
+    let dir = Scratch::new("tallow");
+    let mut core = Mock::start(Opts { term_resume: Some(60.0), ..Opts::default() }).await;
+    let mut first = node(&dir, &core, r#"["shell"]"#, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let id = "term_a1";
+    let app = App::new(&dir.path("secret.key"), 94, "shell");
+    ctl.send(Ctl::Send(open_shell(914, id, &app, &dir.0))).unwrap();
+    ctl_frame(&mut core, id, "opened", 5.0).await;
+    unsafe { libc::kill(first.child.id() as i32, libc::SIGTERM) };
+    first.exited(10.0).await;
+    // shells aren't allowed here any more
+    let second = node(&dir, &core, r#"["session"]"#, &[]);
+    core.hello(10.0).await.expect("the next node");
+    for _ in 0..50 {
+        if !dir.path("terms/term_a1.sock").exists() {
+            let log = second.log_text();
+            assert!(log.contains("terminal term_a1 not carried on"), "{log}");
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("its keeper stayed:\n{}", second.log_text());
 }
