@@ -23,6 +23,21 @@ struct KeySettings: View {
     /// what core said to an action's change
     @State private var problems: [String: String] = [:]
     @State private var monitor: Any?
+    /// renders only: the row drawn as focused (an off-screen window has no focus)
+    private var shownFocus: String?
+
+    init() {}
+
+    #if DEBUG
+    /// As it is part way through a change, for renders: a key being recorded for `recording` (its presses so
+    /// far `steps`), what core said to others (`problems`), and the row drawn as focused.
+    init(recording: String?, steps: [KeyStroke] = [], problems: [String: String] = [:], focus: String? = nil) {
+        _recording = State(initialValue: recording.map { ($0, false) })
+        _steps = State(initialValue: steps)
+        _problems = State(initialValue: problems)
+        shownFocus = focus
+    }
+    #endif
 
     var body: some View {
         let groups = Keys.shared.groups()
@@ -44,7 +59,7 @@ struct KeySettings: View {
 
     private func row(_ action: KeyAction, _ order: [String]) -> some View {
         let keys = Keys.shared.keys(action.id)
-        let on = focus == action.id
+        let on = focus == action.id || shownFocus == action.id
         let recordingHere = recording?.id == action.id
         return VStack(alignment: .leading, spacing: Space.xs) {
             HStack(spacing: Space.s) {

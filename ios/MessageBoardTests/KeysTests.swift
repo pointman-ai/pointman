@@ -433,7 +433,7 @@ final class KeysTests: XCTestCase {
 /// A core on 127.0.0.1 for PUT /v1/me/config: it keeps each request's body, says no with a clash to ⌘E for
 /// New Thread once Split Right has it, and otherwise saves.
 final class ConfigCore: @unchecked Sendable {
-    static let clash = "cmd+e is Split Right's (app.keys.panels.split_right): a key does one thing"
+    static let clash = "cmd+e would be the key of both panels.split_right and new.thread: a key does one thing, so give one of them another (both can change at once)"
     private let listener: NWListener
     private let lock = NSLock()
     private var bodies: [[String: Any]] = []

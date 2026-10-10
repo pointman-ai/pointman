@@ -99,6 +99,7 @@ struct PanelsView: View {
         }
         .overlay { if panels.showingKeys { PanelKeysCard(single: !multi).transition(.opacity) } }
         .animation(.easeOut(duration: 0.15), value: panels.showingKeys)
+        .overlay(alignment: .bottom) { PendingKeys() }
         .onChange(of: panels.focused) { _, _ in
             if case .thread? = panels.focusedPanel?.content?.kind, let t = panels.focusedPanel?.content?.thread, nav.thread != t {
                 nav.show(thread: t)
@@ -874,6 +875,24 @@ extension Notification.Name {
     static let saveLayout = Notification.Name("mb.saveLayout")
     /// object: a PanelContent to open in a new panel (Open as Panel)
     static let openPanel = Notification.Name("mb.openPanel")
+}
+
+/// A key of several presses waiting for its next (⌃W, then h): what's been pressed, for its second.
+private struct PendingKeys: View {
+    var body: some View {
+        if let pending = Keys.shared.pending {
+            Text(pending.steps.map(\.symbol).joined(separator: " ") + " …")
+                .font(.callout.monospaced().weight(.semibold))
+                .padding(.horizontal, Space.m).padding(.vertical, Space.xs)
+                .background(.regularMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(LookEdge()))
+                .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
+                .padding(.bottom, 40)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+                .accessibilityLabel("Waiting for the next key")
+        }
+    }
 }
 
 /// While ⌘ is held: every panel key (asset 1392's last section). With one panel, the ones that make more.
