@@ -190,6 +190,8 @@ struct KeyAction: Identifiable, Equatable {
     static let platform = "ipad"
     #endif
 
+    /// the most keys an action takes (core's limit too)
+    static let most = 4
     /// the places whose keys only their views take
     static let places: Set<String> = ["list", "post", "files"]
 
@@ -345,9 +347,9 @@ struct KeyAction: Identifiable, Equatable {
         return Dictionary(uniqueKeysWithValues: all.map { ($0.members[0].id, $0) })
     }()
 
-    /// A run's keys as one: "⌘1–9", "⌥⌘ and an arrow", "⌃⌘ or ⌥⇧⌘ and an arrow"; nil when its members' keys
-    /// aren't the same modifiers each with its own key (then each is shown on its own).
-    func label(_ run: Run) -> String? {
+    /// A run's modifiers, when its members' keys are the same modifiers each with its own key: "⌥⌘", or
+    /// "⌃⌘ or ⌥⇧⌘" when each has two; nil when they aren't (then each is shown on its own).
+    func modifiers(_ run: Run) -> String? {
         let lists = run.members.map { keys($0.id) }
         guard let n = lists.first?.count, n > 0, lists.allSatisfy({ $0.count == n }) else { return nil }
         var mods: [String] = []
@@ -356,7 +358,19 @@ struct KeyAction: Identifiable, Equatable {
             for (list, member) in zip(lists, run.members) where list[i].modifiers != m || list[i].key != member.key { return nil }
             mods.append(m.symbols)
         }
-        return mods.joined(separator: " or ") + run.joiner + run.keys
+        return mods.joined(separator: " or ")
+    }
+
+    /// A run's keys as one: "⌘1–9", "⌥⌘ and an arrow", "⌃⌘ or ⌥⇧⌘ and an arrow"; nil when they aren't.
+    func label(_ run: Run) -> String? { modifiers(run).map { $0 + run.joiner + run.keys } }
+
+    /// An action's keys, short: "⌃⌘= ⌥⌘=", "" for none.
+    func symbols(_ id: String) -> String { keys(id).map(\.symbol).joined(separator: " ") }
+
+    /// A button's help: "Split right (⌘D)", or just what it does with no key.
+    func hint(_ what: String, _ id: String) -> String {
+        let keys = symbols(id)
+        return keys.isEmpty ? what : "\(what) (\(keys))"
     }
 
     /// One line to show: the keys, and what they do.
@@ -394,5 +408,26 @@ extension AppModel {
     func setKeys(_ id: String, _ keys: [KeyTrigger]?) async -> String? {
         let value: JSONValue = keys.map { .array($0.map { .string($0.description) }) } ?? .null
         return await setConfig(quiet: true) { _ in [Keys.prefix + id: value] }
+    }
+}
+
+/// What a key pressed while Settings › Keys records one for an action does.
+enum KeyRecord: Equatable {
+    /// Esc on its own: recording stops and nothing changes (so Esc alone can't be recorded)
+    case stop
+    /// not a key this action can have: why, and recording goes on
+    case keep(String)
+    /// the action's keys now
+    case save([KeyTrigger])
+
+    /// `trigger`: the key pressed (nil: one the format hasn't); `adding`: one more key, else in place of its keys.
+    static func pressed(_ trigger: KeyTrigger?, for action: KeyAction, keys: [KeyTrigger], adding: Bool) -> KeyRecord {
+        guard let trigger else { return .keep("That key can't be one: try a letter, a digit, an arrow or another named key") }
+        if trigger.key == "escape", trigger.modifiers.isEmpty { return .stop }
+        guard action.takes(trigger) else { return .keep("Hold ⌘, ⌥ or ⌃ with it: on its own it types") }
+        guard adding else { return .save([trigger]) }
+        if keys.contains(trigger) { return .save(keys) }
+        if keys.count >= Keys.most { return .keep("An action takes \(Keys.most) keys at most") }
+        return .save(keys + [trigger])
     }
 }

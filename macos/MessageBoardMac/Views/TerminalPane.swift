@@ -31,7 +31,7 @@ struct TerminalPane: View {
                     TerminalLiveBanner(session: session)
                     Button { model.terminalShown = false } label: { Image(systemName: "sidebar.trailing") }
                         .buttonStyle(.plain).hoverTarget()
-                        .help("Hide the terminal; it stays open (⌥⌘T)")
+                        .help(Keys.shared.hint("Hide the terminal; it stays open", "view.terminal"))
                         .accessibilityLabel("Hide the terminal")
                 }
                 screen(MacTerminalCanvas.card)

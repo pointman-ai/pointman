@@ -295,9 +295,9 @@ private struct PanelFrame: View {
                         .accessibilityLabel("Open on GitHub")
                 }
                 Button { panels.focus(panel.id); panels.split(.h) } label: { Image(systemName: "rectangle.split.2x1") }
-                    .help("Split right (⌘D)")
+                    .help(Keys.shared.hint("Split right", "panels.split_right"))
                 Button { panels.focus(panel.id); panels.split(.v) } label: { Image(systemName: "rectangle.split.1x2") }
-                    .help("Split down (⇧⌘D)")
+                    .help(Keys.shared.hint("Split down", "panels.split_down"))
                 Menu {
                     if case .thread? = panel.content?.kind, let t = panel.content?.thread {
                         Button("Copy Link") {
@@ -318,7 +318,7 @@ private struct PanelFrame: View {
                 } label: { Image(systemName: "ellipsis") }
                 .menuStyle(.button).menuIndicator(.hidden)
                 Button { withAnimation(.snappy(duration: 0.2)) { panels.close(panel.id) } } label: { Image(systemName: "xmark") }
-                    .help("Close the panel (⌘W)")
+                    .help(Keys.shared.hint("Close the panel", "panels.close"))
             }
             .buttonStyle(.plain).foregroundStyle(.secondary).hoverTarget()
         }
@@ -380,7 +380,8 @@ private struct PanelBody: View {
                 PanelChooser(panel: panel)
             } else {
                 ContentUnavailableView("No thread selected", systemImage: "bubble.left.and.bubble.right",
-                                       description: Text("Pick a thread, or start one with ⌘N."))
+                                       description: Text(Keys.shared.symbols("new.thread").isEmpty ? "Pick a thread, or start one."
+                                                         : "Pick a thread, or start one with \(Keys.shared.symbols("new.thread"))."))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)   // the whole pane: the sky behind it (1018 [2856])
             }
         case .thread?:
@@ -746,7 +747,8 @@ private struct PanelStatusLine: View {
                         Text("\(i + 1)").foregroundStyle(.secondary).monospacedDigit()
                         Text(layout.name)
                         if on && panels.edited {
-                            Circle().fill(Tone.warm).frame(width: 6, height: 6).help("Changed since it was saved: ⇧⌘S keeps it")
+                            Circle().fill(Tone.warm).frame(width: 6, height: 6).help(Keys.shared.symbols("panels.save_layout").isEmpty ? "Changed since it was saved"
+                                  : "Changed since it was saved: \(Keys.shared.symbols("panels.save_layout")) keeps it")
                         }
                     }
                     .font(.caption.weight(on ? .semibold : .regular))
@@ -755,7 +757,7 @@ private struct PanelStatusLine: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("\(layout.name) (⌃\(i + 1))")
+                .help(Keys.shared.hint(layout.name, "panels.layout_\(i + 1)"))
                 .contextMenu {
                     Button("Save the Window Here") { panels.save(as: layout.name, replacing: i) }
                     if panels.layouts.count > 1 { Button("Delete", role: .destructive) { panels.deleteLayout(i) } }
@@ -763,17 +765,18 @@ private struct PanelStatusLine: View {
             }
             Button { name = ""; saving = true } label: { Image(systemName: "plus") }
                 .buttonStyle(.plain).foregroundStyle(.secondary).hoverTarget(22)
-                .help("Save this layout (⇧⌘S)")
+                .help(Keys.shared.hint("Save this layout", "panels.save_layout"))
                 .popover(isPresented: $saving) { SaveLayoutPopover(name: $name, saving: $saving) }
             Spacer(minLength: Space.s)
             Group {
+                let keys = Keys.shared
                 if panels.edited, let c = panels.current {
                     Text("\(panels.layouts[c].name) has changes").foregroundStyle(.secondary)
-                    KeyHint(keys: "⇧⌘S", what: "save them")
+                    KeyHint(keys: keys.keys("panels.save_layout").first?.symbol, what: "save them")
                 }
-                KeyHint(keys: "⌘D", what: "split")
-                KeyHint(keys: "⌥⌘", what: "arrows move")
-                KeyHint(keys: "⌘W", what: "close")
+                KeyHint(keys: keys.keys("panels.split_right").first?.symbol, what: "split")
+                KeyHint(keys: Keys.runs["panels.focus_left"].flatMap(keys.modifiers), what: "arrows move")
+                KeyHint(keys: keys.keys("panels.close").first?.symbol, what: "close")
             }
             .font(.caption)
         }
@@ -783,10 +786,15 @@ private struct PanelStatusLine: View {
 }
 
 private struct KeyHint: View {
-    let keys: String
+    /// nil: no key does it now, so there's no hint
+    let keys: String?
     let what: String
 
     var body: some View {
+        if let keys { hint(keys) }
+    }
+
+    private func hint(_ keys: String) -> some View {
         HStack(spacing: 4) {
             Text(keys).font(.caption2.weight(.semibold)).padding(.horizontal, 4).padding(.vertical, 1)
                 .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.08)))
@@ -815,13 +823,19 @@ private struct SaveLayoutPopover: View {
                 }
                 Spacer()
                 Button("Cancel") { saving = false }.keyboardShortcut(.cancelAction)
-                Button(panels.layouts.count < 9 ? "Save as ⌃\(panels.layouts.count + 1)" : "Nine saved already", action: save)
+                Button(panels.layouts.count < 9 ? saveTitle(panels.layouts.count + 1) : "Nine saved already", action: save)
                     .keyboardShortcut(.defaultAction)
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || panels.layouts.count >= 9)
             }
         }
         .padding(Space.l)
         .frame(width: 300)
+    }
+
+    /// "Save as ⌃3": the key it'll open with
+    private func saveTitle(_ n: Int) -> String {
+        let key = Keys.shared.keys("panels.layout_\(n)").first?.symbol
+        return key.map { "Save as \($0)" } ?? "Save"
     }
 
     private func save() {
@@ -867,22 +881,40 @@ private struct PanelKeysCard: View {
     /// the window has one panel: only the keys that split it, bring one back or open a layout
     var single = false
 
-    private static let keys: [[(String, String)]] = [
-        [("Split right", "⌘D"), ("Split down", "⇧⌘D"), ("Zoom panel", "⇧⌘↩"), ("Close panel", "⌘W"), ("Reopen", "⇧⌘T")],
-        [("Move focus", "⌥⌘ ←↑↓→"), ("Previous, next", "⌘[ ⌘]"), ("Resize", "⌃⌘ ←↑↓→"), ("Even out", "⌃⌘="),
-         ("Swap panel", "⌃⇧⌘ ←↑↓→")],
-        [("Move panel", "drag title"), ("Save layout", "⇧⌘S"), ("Open layout", "⌃1–9"), ("Sidebar", "⌃⌘S")],
-    ]
-    private static let singleKeys: [[(String, String)]] = [
-        [("Split right", "⌘D"), ("Split down", "⇧⌘D"), ("Sidebar", "⌃⌘S")],
-        [("Reopen", "⇧⌘T"), ("Open layout", "⌃1–9")],
-    ]
+    /// The keys in force, each with what it does (one that has none isn't there).
+    private static func columns(single: Bool) -> [[(String, String)]] {
+        let keys = Keys.shared
+        func one(_ what: String, _ id: String) -> (String, String)? {
+            let k = keys.symbols(id)
+            return k.isEmpty ? nil : (what, k)
+        }
+        func arrows(_ what: String, _ first: String) -> (String, String)? {
+            guard let run = Keys.runs[first] else { return nil }
+            if let mods = keys.modifiers(run) { return (what, "\(mods) ←↑↓→") }
+            let each = run.members.compactMap { keys.keys($0.id).first?.symbol }
+            return each.isEmpty ? nil : (what, each.joined(separator: " "))
+        }
+        let layouts: (String, String)? = Keys.runs["panels.layout_1"].flatMap(keys.label).map { ("Open layout", $0) }
+        let around = [keys.symbols("panels.focus_previous"), keys.symbols("panels.focus_next")].filter { !$0.isEmpty }
+        let sidebar = one("Sidebar", "view.sidebar")
+        if single {
+            return [[one("Split right", "panels.split_right"), one("Split down", "panels.split_down"), sidebar].compactMap { $0 },
+                    [one("Reopen", "panels.reopen"), layouts].compactMap { $0 }]
+        }
+        return [
+            [one("Split right", "panels.split_right"), one("Split down", "panels.split_down"), one("Zoom panel", "panels.zoom"),
+             one("Close panel", "panels.close"), one("Reopen", "panels.reopen")].compactMap { $0 },
+            [arrows("Move focus", "panels.focus_left"), around.isEmpty ? nil : ("Previous, next", around.joined(separator: " ")),
+             arrows("Resize", "panels.resize_left"), one("Even out", "panels.even"), arrows("Swap panel", "panels.swap_left")].compactMap { $0 },
+            [("Move panel", "drag title"), one("Save layout", "panels.save_layout"), layouts, sidebar].compactMap { $0 },
+        ]
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.m) {
             Text("Panel keys").font(.headline)
             HStack(alignment: .top, spacing: Space.xl) {
-                ForEach(Array((single ? Self.singleKeys : Self.keys).enumerated()), id: \.offset) { _, column in
+                ForEach(Array(Self.columns(single: single).enumerated()), id: \.offset) { _, column in
                     VStack(alignment: .leading, spacing: Space.s) {
                         ForEach(column, id: \.0) { what, keys in
                             HStack(spacing: Space.m) {

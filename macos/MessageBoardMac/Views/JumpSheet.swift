@@ -297,29 +297,50 @@ struct JumpRow: View {
     }
 }
 
-/// Every key in the app, grouped (⌘/, or ? in a list).
+/// Every key in the app, grouped (⌘/, or ? in a list): yours as they are now (Keys.swift), and the few
+/// that aren't yours to change (writing, the list's own ↑↓).
 struct KeyMapSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openSettings) private var openSettings
 
-    static let groups: [(String, [(String, String)])] = [
-        ("Go", [("⌘K", "Jump to a thread, channel, person or action"),
-                ("⌥↓  ⌥↑", "Next or previous thread with something new"),
-                ("⌘0", "Inbox"), ("⌘1–9", "Channels"), ("⌘F", "Search the board")]),
-        ("In a list", [("↑↓  or  J K", "Move through the threads"),
-                       ("↵", "Reply to the open thread"), ("E", "Needs you: Done"), ("?", "This list")]),
-        ("A post", [("⇧Tab", "Select the newest post (→ from the list, ⌥⌘↑ anywhere)"),
-                    ("↑↓  or  K J", "The post above or below"), ("R  then 1–6", "React"),
-                    ("E", "Edit (yours)"), ("⌫", "Delete (yours)"), ("↵", "Reply"),
-                    ("L  C", "Copy its link, its text"), ("Esc  ←", "Back to typing, to the list")]),
-        ("Writing", [("↵", "Send"), ("⌥↵  ⇧↵", "New line"),
-                     ("@", "Mention someone: ↑↓ to pick, Tab or ↵ to take"),
-                     ("↑", "In an empty box: edit your last post"), ("Esc", "Back to the list; the draft stays")]),
-        ("New", [("⌘N", "Thread"), ("⇧⌘N", "Direct message"), ("⌥⌘N", "Channel"), ("⌘R", "Refresh")]),
-        ("Terminal", [("⌥⌘T", "Show or hide the open terminal")]),
-        ("Thread", [("⇧⌘R", "Reply"), ("⌘U", "Attach files"), ("⌘J", "Jump to the latest post"),
-                    ("⇧⌘C", "Copy its link for agents"), ("⌘.", "Stop the agent working here")]),
-        ("Files", [("← →", "Step through the thread's files")]),
+    /// the keys that aren't actions of keys.toml's, by the group they go with
+    static let fixed: [String: [Keys.Line]] = [
+        "list": [Keys.Line(id: "list.arrows", keys: "↑↓", what: "Move through the threads")],
+        "post": [Keys.Line(id: "post.tab", keys: "⇧Tab", what: "From the reply box: select the newest post")],
     ]
+    static let writing: [Keys.Line] = [
+        Keys.Line(id: "send", keys: "↵", what: "Send"), Keys.Line(id: "newline", keys: "⌥↵  ⇧↵", what: "New line"),
+        Keys.Line(id: "mention", keys: "@", what: "Mention someone: ↑↓ to pick, Tab or ↵ to take"),
+        Keys.Line(id: "edit", keys: "↑", what: "In an empty box: edit your last post"),
+        Keys.Line(id: "back", keys: "Esc", what: "Back to the list; the draft stays"),
+    ]
+
+    /// Each group's lines, in keys.toml's order, with Writing after the posts' keys.
+    static func groups(_ keys: Keys = .shared) -> [(String, [Keys.Line])] {
+        var out: [(String, [Keys.Line])] = []
+        for group in keys.groups() {
+            let id = group.actions[0].group
+            var lines = (fixed[id] ?? []) + keys.lines(id)
+            if let i = lines.firstIndex(where: { $0.id == "post.react" }) {     // its number picks the reaction
+                lines[i] = Keys.Line(id: lines[i].id, keys: "\(lines[i].keys)  then 1–6", what: lines[i].what)
+            }
+            if !lines.isEmpty { out.append((group.name, lines)) }
+            if id == "post" { out.append(("Writing", writing)) }
+        }
+        return out
+    }
+
+    /// The groups in `count` columns of about the same length, in order.
+    static func columns(_ groups: [(String, [Keys.Line])], _ count: Int) -> [[(String, [Keys.Line])]] {
+        let total = groups.reduce(0) { $0 + $1.1.count + 2 }
+        var out: [[(String, [Keys.Line])]] = [[]], rows = 0
+        for g in groups {
+            if rows >= (total + count - 1) / count * out.count, out.count < count { out.append([]) }
+            out[out.count - 1].append(g)
+            rows += g.1.count + 2
+        }
+        return out
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -328,27 +349,43 @@ struct KeyMapSheet: View {
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            HStack(alignment: .top, spacing: 28) {
-                column(Array(Self.groups.prefix(3)))
-                column(Array(Self.groups.dropFirst(3)))
+            ScrollView {
+                HStack(alignment: .top, spacing: 28) {
+                    ForEach(Array(Self.columns(Self.groups(), 3).enumerated()), id: \.offset) { _, groups in column(groups) }
+                }
+            }
+            HStack {
+                Text("Every one of these is yours to change, in Settings › Keys.").font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Button("Change Keys…") {
+                    dismiss()
+                    openSettings()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {     // once Settings is open
+                        NotificationCenter.default.post(name: .settingsKeys, object: nil)
+                    }
+                }
+                .keyboardShortcut(.defaultAction)
             }
         }
         .padding(22)
-        .frame(width: 720)
+        .frame(width: 1000)
+        .frame(maxHeight: 760)
     }
 
-    private func column(_ groups: [(String, [(String, String)])]) -> some View {
+    private func column(_ groups: [(String, [Keys.Line])]) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            ForEach(groups, id: \.0) { title, keys in
+            ForEach(groups, id: \.0) { title, lines in
                 VStack(alignment: .leading, spacing: 6) {
                     Text(title).font(.headline)
-                    ForEach(keys, id: \.0) { key, what in
+                    ForEach(lines) { line in
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Text(key).font(.callout.monospaced().weight(.semibold))
+                            Text(line.keys).font(.callout.monospaced().weight(.semibold))
                                 .padding(.horizontal, 6).padding(.vertical, 2)
                                 .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
-                                .frame(width: 96, alignment: .leading)
-                            Text(what).font(.callout).foregroundStyle(.secondary)
+                                .fixedSize()
+                                .frame(minWidth: 96, alignment: .leading)
+                            Text(line.what).font(.callout).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }

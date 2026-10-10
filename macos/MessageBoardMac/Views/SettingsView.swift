@@ -41,6 +41,7 @@ struct SettingsView: View {
             ExtensionsSection()
             TerminalAppSection()               // P9: terminals in Pointman or your own app
             PanesSection()                     // MB-345: may agents arrange your panes
+            if model.api != nil { KeySettings() }   // every key, yours to change (thread 5827 [6735])
             VaultSection()
             Section("Notifications") {
                 Toggle("Banners for mentions, DMs and replies in your threads", isOn: $notify)

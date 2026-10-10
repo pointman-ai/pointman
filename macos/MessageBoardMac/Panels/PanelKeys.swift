@@ -2,9 +2,11 @@ import AppKit
 import SwiftUI
 
 // The panels' keys: Ghostty's (and iTerm2's) as the defaults (James, 5179 [5613], [5617]), with the app's
-// older ones that don't clash kept. ⌘D, ⇧⌘D, ⇧⌘T, ⌃⌘=, ⇧⌘↩, ⇧⌘S and ⌃1–9 are in the Panels menu. The
-// arrows, ⌘[ ⌘], ⌥⌘= and ⌘W are taken here, and only when there's a panel to act on, so with one panel
-// ⌥⌘↑ still selects a post and ⌘W still closes the window. A click anywhere in a panel focuses it.
+// older ones that don't clash kept, and every one yours to change (keys.toml, Settings › Keys). The menus
+// take each action's first key. This monitor takes the rest: the `several` actions' keys (the arrows,
+// ⌘[ ⌘], ⌘W, …), only while there's more than one panel to act on, so with one panel ⌥⌘↑ still selects a
+// post and ⌘W still closes the window; and any action's keys after its first, which a menu can't take.
+// A click anywhere in a panel focuses it.
 
 @MainActor
 enum PanelKeys {
@@ -15,12 +17,12 @@ enum PanelKeys {
     private static var holding: Task<Void, Never>?
     private static var navigator: (() -> Navigator?)?
 
-    static func install(_ nav: @escaping () -> Navigator?) {
+    static func install(_ model: @escaping () -> AppModel?, nav: @escaping () -> Navigator?) {
         guard !installed else { return }
         installed = true
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard let panels = nav()?.panels, isMain(event.window), !panels.isSingle else { return event }
-            return key(event, panels) ? nil : event
+            guard let model = model(), let nav = nav(), isMain(event.window) else { return event }
+            return key(event, MacActions(model: model, nav: nav)) ? nil : event
         }
         // ⌘ held on its own for a moment: the panel keys show (with one panel, the ones that split it);
         // anything else hides them, as does leaving the app with ⌘ still down (⌘Tab)
@@ -80,89 +82,74 @@ enum PanelKeys {
         return window.identifier?.rawValue.hasPrefix("main") == true
     }
 
-    private static func key(_ event: NSEvent, _ panels: Panels) -> Bool {
-        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+    private static func key(_ event: NSEvent, _ act: MacActions) -> Bool {
+        let panels = act.nav.panels
         if event.keyCode == 53, panels.moving.panel != nil {         // esc: the panel being dragged stays put
             withAnimation(.snappy(duration: 0.2)) { panels.moving.cancel() }
             return true
         }
-        switch (flags, event.charactersIgnoringModifiers) {
-        case (.command, "w"):
-            withAnimation(.snappy(duration: 0.2)) { panels.close() }
-            return true
-        case (.command, "["), (.command, "]"):
-            panels.focusNext(forward: event.charactersIgnoringModifiers == "]")
-            return true
-        case ([.option, .command], "="):                              // the app's own key for it, before Ghostty's ⌃⌘=
-            withAnimation(.snappy(duration: 0.2)) { panels.even() }
-            return true
-        default: break
-        }
-        guard let d = direction(event.keyCode) else { return false }
-        switch flags {
-        case [.command, .option]: return panels.moveFocus(d)
-        case [.control, .command], [.option, .shift, .command]:       // Ghostty's, and the app's own from before
-            withAnimation(.snappy(duration: 0.15)) { panels.resize(d) }
-            return true
-        case [.control, .shift, .command]: return withAnimation(.snappy(duration: 0.2)) { panels.swap(d) }
-        default: return false
-        }
-    }
-
-    private static func direction(_ code: UInt16) -> PanelDirection? {
-        switch code {
-        case 123: .left
-        case 124: .right
-        case 125: .down
-        case 126: .up
-        default: nil
-        }
+        guard !event.modifierFlags.isDisjoint(with: [.command, .option, .control]),     // typing: not a key of the window's
+              let trigger = KeyTrigger(event: event),
+              let action = Keys.shared.action(for: trigger, several: !panels.isSingle) else { return false }
+        // a one-panel action's first key is its menu item's: the menu does it (or not, while it's off)
+        if !action.several, Keys.shared.keys(action.id).first == trigger, Keys.shared.shortcut(action.id) != nil { return false }
+        guard act.can(action.id) else { return false }
+        return act.run(action.id)
     }
 }
 
-/// The Panels menu.
+/// The Panels menu: its keys yours (Keys.swift), done by MacActions.
 struct PanelCommands: Commands {
     let model: AppModel
     let nav: Navigator
 
     var body: some Commands {
+        let act = MacActions(model: model, nav: nav)
+        let keys = Keys.shared
         CommandMenu("Panels") {
             let panels = nav.panels
-            Button("Split Right") { withAnimation(.snappy(duration: 0.2)) { panels.split(.h) } }
-                .keyboardShortcut("d")
-            Button("Split Down") { withAnimation(.snappy(duration: 0.2)) { panels.split(.v) } }
-                .keyboardShortcut("d", modifiers: [.command, .shift])
-            Button("Close Panel (⌘W)") { withAnimation(.snappy(duration: 0.2)) { panels.close() } }
-                .disabled(panels.isSingle)
-            Button("Reopen Closed Panel") { withAnimation(.snappy(duration: 0.2)) { panels.reopen() } }
-                .keyboardShortcut("t", modifiers: [.command, .shift])
-                .disabled(!panels.canReopen)
+            item("Split Right", "panels.split_right", act)
+            item("Split Down", "panels.split_down", act)
+            // its keys are the monitor's alone: with one panel ⌘W is the window's Close
+            Button(keys.label("panels.close").isEmpty ? "Close Panel" : "Close Panel (\(keys.label("panels.close")))") {
+                act.run("panels.close")
+            }
+            .disabled(!act.can("panels.close"))
+            item("Reopen Closed Panel", "panels.reopen", act)
             Divider()
-            Button(panels.zoomed == nil ? "Zoom Panel" : "Unzoom Panel") { withAnimation(.snappy(duration: 0.2)) { panels.toggleZoom() } }
-                .keyboardShortcut(.return, modifiers: [.command, .shift])
-                .disabled(panels.isSingle)
-            Button("Even Out") { withAnimation(.snappy(duration: 0.2)) { panels.even() } }
-                .keyboardShortcut("=", modifiers: [.control, .command])
-                .disabled(panels.isSingle)
+            item(panels.zoomed == nil ? "Zoom Panel" : "Unzoom Panel", "panels.zoom", act)
+            item("Even Out", "panels.even", act)
             Divider()
             Button("Open Inbox in a Panel") { withAnimation(.snappy(duration: 0.2)) { panels.split(.h, content: PanelContent(kind: .inbox)) } }
             Button("Open Claude Accounts in a Panel") {
                 withAnimation(.snappy(duration: 0.2)) { panels.split(.h, content: PanelContent(kind: .accounts)) }
             }
             Divider()
-            Button("Save Layout…") { NotificationCenter.default.post(name: .saveLayout, object: nil) }
-                .keyboardShortcut("s", modifiers: [.command, .shift])
-                .disabled(panels.isSingle)
-            ForEach(Array(panels.layouts.enumerated()), id: \.element.id) { i, layout in
-                Button(layout.name) { withAnimation(.snappy(duration: 0.2)) { panels.use(i) } }
-                    .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .control)
+            item("Save Layout…", "panels.save_layout", act)
+            ForEach(Array(panels.layouts.prefix(9).enumerated()), id: \.element.id) { i, layout in
+                item(layout.name, "panels.layout_\(i + 1)", act)
             }
             Divider()
-            Text("Move Focus: ⌥⌘ and an arrow")
-            Text("Previous or Next Panel: ⌘[ or ⌘]")
-            Text("Resize: ⌃⌘ and an arrow")
-            Text("Swap: ⌃⇧⌘ and an arrow")
+            ForEach(Self.help(keys), id: \.self) { Text($0) }
             Text("Move a Panel: drag its title bar")
         }
+    }
+
+    private func item(_ title: String, _ id: String, _ act: MacActions) -> some View {
+        Button(title) { act.run(id) }.keys(id).disabled(!act.can(id))
+    }
+
+    /// The menu's lines for the keys it has no items for, as they are now: "Move Focus: ⌥⌘ and an arrow".
+    static func help(_ keys: Keys) -> [String] {
+        func run(_ first: String, _ what: String) -> String? {
+            guard let run = Keys.runs[first] else { return nil }
+            if let label = keys.label(run) { return "\(what): \(label)" }
+            let each = run.members.compactMap { m in keys.keys(m.id).first.map(\.symbol) }
+            return each.isEmpty ? nil : "\(what): \(each.joined(separator: "  "))"
+        }
+        let previous = keys.label("panels.focus_previous"), next = keys.label("panels.focus_next")
+        let around = [previous, next].filter { !$0.isEmpty }.joined(separator: " or ")
+        return [run("panels.focus_left", "Move Focus"), around.isEmpty ? nil : "Previous or Next Panel: \(around)",
+                run("panels.resize_left", "Resize"), run("panels.swap_left", "Swap")].compactMap { $0 }
     }
 }

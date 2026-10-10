@@ -60,7 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         UNUserNotificationCenter.current().delegate = self
         WrappingFields.install()
         PostTextMenus.install()
-        PanelKeys.install { [weak self] in self?.nav }
+        PanelKeys.install { [weak self] in self?.model } nav: { [weak self] in self?.nav }
         #if DEBUG
         DebugSnapshot.install()
         #endif
@@ -82,95 +82,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
 // MARK: - menus
 
+/// The menus: each item an action of keys.toml's, its key yours (Keys.swift), done by MacActions.
 struct BoardCommands: Commands {
     let model: AppModel
     let nav: Navigator
 
     var body: some Commands {
+        let act = MacActions(model: model, nav: nav)
         CommandGroup(replacing: .newItem) {
-            Button("New Thread") { NotificationCenter.default.post(name: .newThread, object: nil) }
-                .keyboardShortcut("n")
-                .disabled(!model.isPaired)
-            Button("New Channel…") { NotificationCenter.default.post(name: .newChannel, object: nil) }
-                .keyboardShortcut("n", modifiers: [.command, .option])
-                .disabled(!model.isPaired)
-            Button("New Direct Message…") { NotificationCenter.default.post(name: .newDM, object: nil) }
-                .keyboardShortcut("n", modifiers: [.command, .shift])
-                .disabled(!model.isPaired)
+            item("New Thread", "new.thread", act)
+            item("New Channel…", "new.channel", act)
+            item("New Direct Message…", "new.dm", act)
         }
         CommandMenu("Thread") {
-            Button("Reply") { nav.replyFocus = true }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
-                .disabled(nav.thread == nil)
-            Button("Attach Files…") { NotificationCenter.default.post(name: .threadCommand, object: ThreadCommand.attach) }
-                .keyboardShortcut("u")
-                .disabled(nav.thread == nil)
-            Button("Select a Post") { nav.postsFocus = true }
-                .keyboardShortcut(.upArrow, modifiers: [.command, .option])
-                .disabled(nav.thread == nil)
-            Button("Edit Your Last Post…") { NotificationCenter.default.post(name: .threadCommand, object: ThreadCommand.editLast) }
-                .disabled(nav.thread == nil)
-            Button("Jump to Latest") { NotificationCenter.default.post(name: .threadCommand, object: ThreadCommand.jumpToLatest) }
-                .keyboardShortcut("j")
-                .disabled(nav.thread == nil)
+            item("Reply", "thread.reply", act)
+            item("Attach Files…", "thread.attach", act)
+            item("Select a Post", "thread.select_post", act)
+            item("Edit Your Last Post…", "thread.edit_last", act)
+            item("Jump to Latest", "thread.jump_latest", act)
             Divider()
-            Button("Copy Link") { NotificationCenter.default.post(name: .threadCommand, object: ThreadCommand.copyLink) }
-                .keyboardShortcut("c", modifiers: [.command, .shift])
-                .disabled(nav.thread == nil)
-            Button("Rename Thread…") { NotificationCenter.default.post(name: .threadCommand, object: ThreadCommand.rename) }
-                .disabled(nav.thread == nil)
-            Button("Stop the Agent Working Here") { NotificationCenter.default.post(name: .threadCommand, object: ThreadCommand.stopAgent) }
-                .keyboardShortcut(".")
-                .disabled(nav.thread == nil)
+            item("Copy Link", "thread.copy_link", act)
+            item("Rename Thread…", "thread.rename", act)
+            item("Stop the Agent Working Here", "thread.stop_agent", act)
             Divider()
-            Button("Mark Channel Read") { NotificationCenter.default.post(name: .threadCommand, object: ThreadCommand.markRead) }
-                .disabled({ if case .channel = nav.sidebar { return false }; return true }())
+            item("Mark Channel Read", "thread.mark_channel_read", act)
         }
         CommandGroup(replacing: .help) {
-            Button("Keyboard Shortcuts") { NotificationCenter.default.post(name: .keyMap, object: nil) }
-                .keyboardShortcut("/")
+            item("Keyboard Shortcuts", "view.shortcuts", act)
         }
         CommandGroup(before: .toolbar) {
-            Button("Refresh") {
-                Task { await model.refreshBoard(); NotificationCenter.default.post(name: .refresh, object: nil) }
-            }
-            .keyboardShortcut("r")
-            Button(model.terminalShown ? "Hide Terminal" : "Show Terminal") { model.terminalShown.toggle() }
-                .keyboardShortcut("t", modifiers: [.command, .option])
-                .disabled(model.terminal == nil)
+            item("Refresh", "view.refresh", act)
+            item(model.terminalShown ? "Hide Terminal" : "Show Terminal", "view.terminal", act)
+            item("Show or Hide Sidebar", "view.sidebar", act)
             Divider()
         }
         CommandMenu("Go") {
-            Button("Jump To…") { NotificationCenter.default.post(name: .jump, object: nil) }
-                .keyboardShortcut("k")
-                .disabled(!model.isPaired)
+            item("Jump To…", "go.jump", act)
             Divider()
-            Button("Inbox") { nav.sidebar = .inbox }.keyboardShortcut("0")
+            item("Inbox", "go.inbox", act)
             let channels = model.channels.filter { !$0.isDM }
             ForEach(Array(channels.prefix(9).enumerated()), id: \.element.id) { i, c in
-                Button(c.title) { nav.sidebar = .channel(c.id) }
-                    .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
+                item(c.title, "go.channel_\(i + 1)", act)
             }
             Divider()
             // Slack's ⌥↓ / ⌥↑: the next or previous thread with something new, in the open channel
-            Button("Next Unread Thread") { nextUnread(1) }
-                .keyboardShortcut(.downArrow, modifiers: .option)
-            Button("Previous Unread Thread") { nextUnread(-1) }
-                .keyboardShortcut(.upArrow, modifiers: .option)
+            item("Next Unread Thread", "go.next_unread", act)
+            item("Previous Unread Thread", "go.previous_unread", act)
+            item("Next Thread", "go.next_thread", act)
+            item("Previous Thread", "go.previous_thread", act)
+            item("Next Channel", "go.next_channel", act)
+            item("Previous Channel", "go.previous_channel", act)
             Divider()
-            Button("Search") { NotificationCenter.default.post(name: .focusSearch, object: nil) }
-                .keyboardShortcut("f")
+            item("Focus the Sidebar", "focus.sidebar", act)
+            item("Focus the Thread List", "focus.threads", act)
+            Divider()
+            item("Search", "go.search", act)
         }
     }
 
-    /// In a channel, its thread list picks the thread (it has the order and the counts). Anywhere
-    /// else, or with nothing new left there, the next channel with something new opens.
-    private func nextUnread(_ step: Int) {
-        if case .channel = nav.sidebar {
-            NotificationCenter.default.post(name: .nextUnread, object: step)
-        } else if let c = model.channels.first(where: { $0.unread > 0 }) {
-            nav.sidebar = .channel(c.id)
-        }
+    private func item(_ title: String, _ id: String, _ act: MacActions) -> some View {
+        Button(title) { act.run(id) }.keys(id).disabled(!act.can(id))
     }
 }
 

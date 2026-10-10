@@ -643,7 +643,7 @@ struct Composer: View {
                         .hoverTarget()
                 }
                 .buttonStyle(.plain).foregroundStyle(.secondary)
-                .help("Attach files (⌘U), or drop them on the thread")
+                .help(Keys.shared.hint("Attach files", "thread.attach") + ", or drop them on the thread")
                 .accessibilityLabel("Attach files")
                 TextField(placeholder, text: $text, axis: .vertical)
                     .textFieldStyle(.plain)

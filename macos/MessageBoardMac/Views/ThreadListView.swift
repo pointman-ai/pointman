@@ -80,7 +80,7 @@ struct ThreadListView: View {
                 Button { NotificationCenter.default.post(name: .newThread, object: nil) } label: {
                     Label("New Thread", systemImage: "square.and.pencil")
                 }
-                .help("New thread (⌘N)")
+                .help(Keys.shared.hint("New thread", "new.thread"))
             }
             ToolbarItem {
                 Button { Task { await markAllRead() } } label: { Label("Mark All Read", systemImage: "checkmark.circle") }
