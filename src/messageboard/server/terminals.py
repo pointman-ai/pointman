@@ -325,6 +325,34 @@ def drive(conn, term, agent, op: str, params: dict) -> int:
     return rid
 
 
+class DriveWaits:
+    """In-process: the agents' tools waiting on a drive's answer, woken the moment its node reports
+    (PATCH /api/requests/{id}, from a route's worker thread), not after the change feed's burst window."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._waits: dict[int, tuple[asyncio.AbstractEventLoop, asyncio.Event]] = {}
+
+    def add(self, rid: int) -> asyncio.Event:
+        ev = asyncio.Event()
+        with self._lock:
+            self._waits[rid] = (asyncio.get_running_loop(), ev)
+        return ev
+
+    def drop(self, rid: int) -> None:
+        with self._lock:
+            self._waits.pop(rid, None)
+
+    def answered(self, rid: int) -> None:
+        with self._lock:
+            got = self._waits.get(rid)
+        if got is not None:
+            got[0].call_soon_threadsafe(got[1].set)
+
+
+drive_waits = DriveWaits()
+
+
 def forget_drive(conn, rid: int) -> None:
     """A drive answered (or given up on): its job keeps which terminal, who and what op, never the text typed,
     the pattern or the screen it answered with."""

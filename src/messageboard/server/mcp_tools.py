@@ -5,6 +5,7 @@ bearer token, so what an agent posts is posted as that agent. Replies are
 compact text written for a model to read, with ids to refer back to.
 """
 
+import asyncio
 import json
 import logging
 import re
@@ -1788,19 +1789,31 @@ def build(ctx) -> MCPServer:
                 rid = terminals.drive(conn, term, p, op, params)
             except terminals.Refused as e:
                 raise ToolError(e.message) from None
-            deadline = time.monotonic() + wait + DRIVE_GRACE
-            while True:                         # woken by the job list's own notification, not a poll
-                seen = changes.jobs
-                r = conn.execute("SELECT status, message, result FROM requests WHERE id = ?", (rid,)).fetchone()
-                if r["status"] in ("done", "failed", "cancelled"):
-                    break
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    conn.execute("""UPDATE requests SET status = 'cancelled', updated_at = ? WHERE id = ?
-                                    AND status IN ('queued', 'running')""", (db.now(), rid))
-                    terminals.forget_drive(conn, rid)
-                    raise ToolError(f"{term['machine']}'s node didn't answer in time: is it online?")
-                await changes.until(lambda: changes.jobs > seen, min(left, 1.0))
+            # straight to the node and back, in this process: the node's claim is woken now, and its report
+            # wakes this wait, neither waiting on the change feed's burst window (James, 7347 [7420]: fast)
+            answered = terminals.drive_waits.add(rid)
+            try:
+                if kick := getattr(getattr(ctx, "streams", None), "kick_jobs", None):
+                    await kick()
+                deadline = time.monotonic() + wait + DRIVE_GRACE
+                while True:
+                    seen = changes.jobs
+                    r = conn.execute("SELECT status, message, result FROM requests WHERE id = ?", (rid,)).fetchone()
+                    if r["status"] in ("done", "failed", "cancelled"):
+                        break
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        conn.execute("""UPDATE requests SET status = 'cancelled', updated_at = ? WHERE id = ?
+                                        AND status IN ('queued', 'running')""", (db.now(), rid))
+                        terminals.forget_drive(conn, rid)
+                        raise ToolError(f"{term['machine']}'s node didn't answer in time: is it online?")
+                    feed = asyncio.ensure_future(changes.until(lambda: changes.jobs > seen, min(left, 1.0)))
+                    direct = asyncio.ensure_future(answered.wait())
+                    _, pending = await asyncio.wait({feed, direct}, return_when=asyncio.FIRST_COMPLETED)
+                    for task in pending:
+                        task.cancel()
+            finally:
+                terminals.drive_waits.drop(rid)
             terminals.forget_drive(conn, rid)        # what was typed and read goes no further than this answer
             if r["status"] != "done":
                 raise ToolError(r["message"] or f"the node couldn't {op} there")

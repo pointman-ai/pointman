@@ -210,6 +210,15 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
 
     streams.watch_jobs = watch_jobs
 
+    async def kick_jobs() -> None:
+        """Wake every node's claim at once, without waiting on the change feed's burst window: for a job
+        someone is waiting on now (an agent's terminal.drive)."""
+        async with jobs.cond:
+            jobs.version += 1
+            jobs.cond.notify_all()
+
+    streams.kick_jobs = kick_jobs
+
     async def jobs_wait(seen: int, timeout: float) -> None:
         """Until the job list changes (watch_jobs), or the timeout: without the watcher, every timeout."""
         async with jobs.cond:

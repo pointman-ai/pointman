@@ -1861,6 +1861,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if r["kind"] == spawn_folders.KIND and body.status in ("done", "failed", "cancelled") \
                 and r["status"] != body.status:
             spawn_folders.job_ended(conn, row, body.status, body.message)   # the agent starts, there or in ~/agents
+        if r["kind"] == terminals.DRIVE_KIND and body.status in ("done", "failed", "cancelled"):
+            terminals.drive_waits.answered(rid)       # the agent's tool, waiting on it now
         if r["kind"] == terminals.ANSWER_KIND and body.status == "failed" and r["status"] != "failed":
             terminals.answer_failed(conn, r)      # the pane didn't take it: the card is open again
         if r["kind"] == permissions.KIND and body.status in ("done", "failed", "cancelled") \
