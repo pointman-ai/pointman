@@ -2700,34 +2700,34 @@ final class DocsTests: XCTestCase {
     func testCoresListOfPages() {
         Docs.learn([(source: "docs/dev/extensions.md", page: "https://spacesheep.dev/@james/message-board-extensions"),
                     (source: nil, page: "https://spacesheep.dev/@james/message-board-docs")])
-        XCTAssertEqual(page("https://github.com/jamescalam/message-board/blob/main/docs/dev/extensions.md#claude-design"),
+        XCTAssertEqual(page("https://github.com/pointman-ai/pointman/blob/main/docs/dev/extensions.md#claude-design"),
                        "https://spacesheep.dev/@james/message-board-extensions#claude-design")
-        XCTAssertEqual(page("https://github.com/jamescalam/message-board/blob/4c6c3dd/docs/dev/extensions.md"),
+        XCTAssertEqual(page("https://github.com/pointman-ai/pointman/blob/4c6c3dd/docs/dev/extensions.md"),
                        "https://spacesheep.dev/@james/message-board-extensions")
-        XCTAssertEqual(page("https://github.com/jamescalam/message-board/blob/main/docs/dev/README.md"),
+        XCTAssertEqual(page("https://github.com/pointman-ai/pointman/blob/main/docs/dev/README.md"),
                        "https://spacesheep.dev/@james/message-board-docs")
-        XCTAssertEqual(page("https://github.com/jamescalam/message-board/blob/main/docs/dev/apps.md"),
+        XCTAssertEqual(page("https://github.com/pointman-ai/pointman/blob/main/docs/dev/apps.md"),
                        "https://spacesheep.dev/@james/message-board-apps")                      // not listed: by hand
-        XCTAssertNil(page("https://github.com/jamescalam/message-board/blob/main/src/messageboard/server/docs.py"))
+        XCTAssertNil(page("https://github.com/pointman-ai/pointman/blob/main/src/messageboard/server/docs.py"))
     }
 
     func testDocLinksBecomeTheirPages() {
-        XCTAssertEqual(page("https://github.com/jamescalam/message-board/blob/main/docs/dev/apps.md"),
+        XCTAssertEqual(page("https://github.com/pointman-ai/pointman/blob/main/docs/dev/apps.md"),
                        "https://spacesheep.dev/@james/message-board-apps")
-        XCTAssertEqual(page("https://github.com/jamescalam/message-board/blob/main/docs/dev/arch-prd.md#extensions"),
+        XCTAssertEqual(page("https://github.com/pointman-ai/pointman/blob/main/docs/dev/arch-prd.md#extensions"),
                        "https://spacesheep.dev/@james/message-board-arch-prd#extensions")
-        XCTAssertEqual(page("https://github.com/jamescalam/message-board/blob/main/docs/dev/README.md"),
+        XCTAssertEqual(page("https://github.com/pointman-ai/pointman/blob/main/docs/dev/README.md"),
                        "https://spacesheep.dev/@james/message-board-docs")
         XCTAssertEqual(page("https://spacesheep.dev/@james/message-board-tonight"), "https://spacesheep.dev/@james/message-board-tonight")
     }
 
     func testEverythingElseOpensAsBefore() {
-        XCTAssertNil(page("https://github.com/jamescalam/message-board/blob/main/docs/dev/extensions.md"))   // no page yet
-        XCTAssertNil(page("https://github.com/jamescalam/message-board/blob/main/src/messageboard/server/app.py#L10"))
-        XCTAssertNil(page("https://github.com/jamescalam/message-board/commit/0231e99"))
+        XCTAssertNil(page("https://github.com/pointman-ai/pointman/blob/main/docs/dev/extensions.md"))   // no page yet
+        XCTAssertNil(page("https://github.com/pointman-ai/pointman/blob/main/src/messageboard/server/app.py#L10"))
+        XCTAssertNil(page("https://github.com/pointman-ai/pointman/commit/0231e99"))
         XCTAssertNil(page("https://github.com/someone/else/blob/main/docs/dev/apps.md"))
         XCTAssertNil(page("http://spacesheep.dev/@james/x"))                                    // not https
-        XCTAssertEqual(page("https://github.com/jamescalam/message-board/blob/main/docs/dev/apps.md#L12-L20"),
+        XCTAssertEqual(page("https://github.com/pointman-ai/pointman/blob/main/docs/dev/apps.md#L12-L20"),
                        "https://spacesheep.dev/@james/message-board-apps")                      // lines, not a heading
     }
 }

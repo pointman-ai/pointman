@@ -24,4 +24,14 @@ final class LinkTests: XCTestCase {
         }
         XCTAssertEqual(AppModel.route(for: URL(string: "pointman://asset/5?t=12.5&v=3")!), .asset(5, seek: 12.5, version: 3))
     }
+
+    /// A doc's link at the repo's name since 7 Oct opens as its page in the app: the apps still matched
+    /// jamescalam/message-board, so links in posts since opened on GitHub (iobugs, thread 7376).
+    func testADocLinkAtTheRepoOpensAsItsPage() {
+        Docs.pages = [:]
+        defer { Docs.pages = [:] }
+        XCTAssertEqual(Docs.page(for: URL(string: "https://github.com/pointman-ai/pointman/blob/main/docs/dev/apps.md")!)?.absoluteString,
+                       "https://spacesheep.dev/@james/message-board-apps")
+        XCTAssertNil(Docs.page(for: URL(string: "https://github.com/jamescalam/message-board/blob/main/docs/dev/apps.md")!))
+    }
 }

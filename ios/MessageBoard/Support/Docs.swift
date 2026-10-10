@@ -13,7 +13,8 @@ enum Docs {
     /// docs/dev pages published on Spacesheep by hand (docs/dev/tools/spaces.json); README is the index.
     static let published: Set<String> = ["agents-mcp", "api", "apps", "arch-prd", "architecture", "cli",
                                          "mac-agent", "operations", "overview", "server"]
-    static let repo = "jamescalam/message-board"
+    /// the repo the docs are in (it moved here from jamescalam/message-board on 7 Oct)
+    static let repo = "pointman-ai/pointman"
     static let index = "docs/dev/README.md"
 
     /// Core's pages, by the doc's path in the repo (docs/dev/extensions.md); empty until core has said.
