@@ -71,7 +71,7 @@ source = "ios/MessageBoard/Support/Backdrops.swift"
 key = "themeMotion"
 type = "bool"
 default = true
-doc = "Whether a theme's scene moves (its file's `[scene] motion`). Even when on, it stays still with Reduce Motion or Low Power Mode, and moves at most 30 frames a second, only while it's on screen."
+doc = "Whether a theme's scene moves (its file's `[scene] motion`). Even when on, it stays still while Reduce Motion or Low Power Mode is on, to save battery. A Mac whose Low Power Mode is \"Only on Battery\" (System Settings › Battery) stills it the moment it's unplugged, and moves it again once it's plugged in: Settings › Theme › Motion then reads \"Still in Low Power Mode\". It moves at most 30 frames a second, and only while it's on screen."
 source = "ios/MessageBoard/Support/Backdrops.swift"
 
 [[group]]
