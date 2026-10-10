@@ -48,15 +48,17 @@ enum JumpAction: String, CaseIterable, Hashable {
         }
     }
 
+    /// its keys as they are now (yours, Keys.swift)
     var keys: String {
-        switch self {
-        case .newThread: "⌘N"
-        case .newDM: "⇧⌘N"
-        case .newChannel: "⌥⌘N"
-        case .search: "⌘F"
-        case .keys: "⌘/"
-        case .refresh: "⌘R"
+        let id = switch self {
+        case .newThread: "new.thread"
+        case .newDM: "new.dm"
+        case .newChannel: "new.channel"
+        case .search: "go.search"
+        case .keys: "view.shortcuts"
+        case .refresh: "view.refresh"
         }
+        return Keys.shared.symbols(id)
     }
 }
 
@@ -305,14 +307,15 @@ struct KeyMapSheet: View {
 
     /// the keys that aren't actions of keys.toml's, by the group they go with
     static let fixed: [String: [Keys.Line]] = [
-        "list": [Keys.Line(id: "list.arrows", keys: "↑↓", what: "Move through the threads")],
-        "post": [Keys.Line(id: "post.tab", keys: "⇧Tab", what: "From the reply box: select the newest post")],
+        "sidebar": [Keys.Line(id: "sidebar.arrows", keys: ["↑↓"], what: "Move through it")],
+        "list": [Keys.Line(id: "list.arrows", keys: ["↑↓"], what: "Move through the threads")],
+        "post": [Keys.Line(id: "post.tab", keys: ["⇧⇥"], what: "From the reply box: select the newest post")],
     ]
     static let writing: [Keys.Line] = [
-        Keys.Line(id: "send", keys: "↵", what: "Send"), Keys.Line(id: "newline", keys: "⌥↵  ⇧↵", what: "New line"),
-        Keys.Line(id: "mention", keys: "@", what: "Mention someone: ↑↓ to pick, Tab or ↵ to take"),
-        Keys.Line(id: "edit", keys: "↑", what: "In an empty box: edit your last post"),
-        Keys.Line(id: "back", keys: "Esc", what: "Back to the list; the draft stays"),
+        Keys.Line(id: "send", keys: ["↩"], what: "Send"), Keys.Line(id: "newline", keys: ["⌥↩", "⇧↩"], what: "New line"),
+        Keys.Line(id: "mention", keys: ["@"], what: "Mention someone: ↑↓ to pick, ⇥ or ↩ to take"),
+        Keys.Line(id: "edit", keys: ["↑"], what: "In an empty box: edit your last post"),
+        Keys.Line(id: "back", keys: ["⎋"], what: "Back to the list; the draft stays"),
     ]
 
     /// Each group's lines, in keys.toml's order, with Writing after the posts' keys.
@@ -322,7 +325,7 @@ struct KeyMapSheet: View {
             let id = group.actions[0].group
             var lines = (fixed[id] ?? []) + keys.lines(id)
             if let i = lines.firstIndex(where: { $0.id == "post.react" }) {     // its number picks the reaction
-                lines[i] = Keys.Line(id: lines[i].id, keys: "\(lines[i].keys)  then 1–6", what: lines[i].what)
+                lines[i] = Keys.Line(id: lines[i].id, keys: lines[i].keys, what: "\(lines[i].what), then 1–6")
             }
             if !lines.isEmpty { out.append((group.name, lines)) }
             if id == "post" { out.append(("Writing", writing)) }
@@ -351,7 +354,7 @@ struct KeyMapSheet: View {
             }
             ScrollView {
                 HStack(alignment: .top, spacing: 28) {
-                    ForEach(Array(Self.columns(Self.groups(), 3).enumerated()), id: \.offset) { _, groups in column(groups) }
+                    ForEach(Array(Self.columns(Self.groups(), 4).enumerated()), id: \.offset) { _, groups in column(groups) }
                 }
             }
             HStack {
@@ -368,8 +371,8 @@ struct KeyMapSheet: View {
             }
         }
         .padding(22)
-        .frame(width: 1000)
-        .frame(maxHeight: 760)
+        .frame(width: 1240)
+        .frame(maxHeight: 860)
     }
 
     private func column(_ groups: [(String, [Keys.Line])]) -> some View {
@@ -379,11 +382,12 @@ struct KeyMapSheet: View {
                     Text(title).font(.headline)
                     ForEach(lines) { line in
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Text(line.keys).font(.callout.monospaced().weight(.semibold))
-                                .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
-                                .fixedSize()
-                                .frame(minWidth: 96, alignment: .leading)
+                            // each way of pressing it a cap, side by side while they fit, else one under another
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 4) { caps(line.keys) }
+                                VStack(alignment: .leading, spacing: 3) { caps(line.keys) }
+                            }
+                            .frame(width: 118, alignment: .leading)
                             Text(line.what).font(.callout).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -392,5 +396,14 @@ struct KeyMapSheet: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func caps(_ keys: [String]) -> some View {
+        ForEach(keys, id: \.self) { key in
+            Text(key).font(.callout.monospaced().weight(.semibold))
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
+                .fixedSize()
+        }
     }
 }

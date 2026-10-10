@@ -165,9 +165,12 @@ struct PanelCommands: Commands {
             let each = run.members.compactMap { m in keys.keys(m.id).first.map(\.symbol) }
             return each.isEmpty ? nil : "\(what): \(each.joined(separator: "  "))"
         }
-        let previous = keys.label("panels.focus_previous"), next = keys.label("panels.focus_next")
-        let around = [previous, next].filter { !$0.isEmpty }.joined(separator: " or ")
-        return [run("panels.focus_left", "Move Focus"), around.isEmpty ? nil : "Previous or Next Panel: \(around)",
-                run("panels.resize_left", "Resize"), run("panels.swap_left", "Swap")].compactMap { $0 }
+        func one(_ id: String, _ what: String) -> String? {
+            let label = keys.label(id)
+            return label.isEmpty ? nil : "\(what): \(label)"
+        }
+        return [run("panels.focus_left", "Move Focus"), one("panels.focus_previous", "Previous Panel"),
+                one("panels.focus_next", "Next Panel"), run("panels.resize_left", "Resize"), run("panels.swap_left", "Swap")]
+            .compactMap { $0 }
     }
 }

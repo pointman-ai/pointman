@@ -900,12 +900,12 @@ private struct PanelKeysCard: View {
     /// the window has one panel: only the keys that split it, bring one back or open a layout
     var single = false
 
-    /// The keys in force, each with what it does (one that has none isn't there).
+    /// The keys in force, each action's first with what it does (one that has none isn't there): the rest,
+    /// Neovim's ⌃W ones among them, are in Keyboard Shortcuts.
     private static func columns(single: Bool) -> [[(String, String)]] {
         let keys = Keys.shared
         func one(_ what: String, _ id: String) -> (String, String)? {
-            let k = keys.symbols(id)
-            return k.isEmpty ? nil : (what, k)
+            keys.keys(id).first.map { (what, $0.symbol) }
         }
         func arrows(_ what: String, _ first: String) -> (String, String)? {
             guard let run = Keys.runs[first] else { return nil }
@@ -914,7 +914,7 @@ private struct PanelKeysCard: View {
             return each.isEmpty ? nil : (what, each.joined(separator: " "))
         }
         let layouts: (String, String)? = Keys.runs["panels.layout_1"].flatMap(keys.label).map { ("Open layout", $0) }
-        let around = [keys.symbols("panels.focus_previous"), keys.symbols("panels.focus_next")].filter { !$0.isEmpty }
+        let around = ["panels.focus_previous", "panels.focus_next"].compactMap { keys.keys($0).first?.symbol }
         let sidebar = one("Sidebar", "view.sidebar")
         if single {
             return [[one("Split right", "panels.split_right"), one("Split down", "panels.split_down"), sidebar].compactMap { $0 },
@@ -949,6 +949,9 @@ private struct PanelKeysCard: View {
             if single {
                 Text("Or drag a thread from the list onto an edge of this one.").font(.caption).foregroundStyle(.secondary)
             }
+            let all = Keys.shared.symbols("view.shortcuts")
+            Text(all.isEmpty ? "Their other keys are in Keyboard Shortcuts." : "Their other keys are in Keyboard Shortcuts (\(all)).")
+                .font(.caption).foregroundStyle(.secondary)
         }
         .padding(Space.l)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))

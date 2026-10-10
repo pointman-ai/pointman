@@ -339,18 +339,19 @@ final class KeysTests: XCTestCase {
         XCTAssertEqual(keys.label(try XCTUnwrap(Keys.runs["go.channel_1"])), "⌘1–9")
         XCTAssertEqual(keys.label(try XCTUnwrap(Keys.runs["panels.layout_1"])), "⌃1–9")
         let panels = keys.lines("panels", on: "mac")
-        XCTAssertEqual(panels.first { $0.id == "panels.focus_left" }?.keys, "⌥⌘ and an arrow or ⌃W then h l k j")
+        XCTAssertEqual(panels.first { $0.id == "panels.focus_left" }?.keys, ["⌥⌘ ←→↑↓", "⌃W h l k j"])
         XCTAssertNil(panels.first { $0.id == "panels.focus_up" }, "in the run's line")
 
         keys.adopt(config(["app.keys.panels.focus_up": .array([.string("ctrl+up")]), "app.keys.go.channel_3": .array([])]))
         XCTAssertNil(keys.label(try XCTUnwrap(Keys.runs["panels.focus_left"])))
         let now = keys.lines("panels", on: "mac")
-        XCTAssertEqual(now.first { $0.id == "panels.focus_up" }?.keys, "⌃↑")
+        XCTAssertEqual(now.first { $0.id == "panels.focus_up" }?.keys, ["⌃↑"])
         XCTAssertEqual(now.first { $0.id == "panels.focus_left" }?.what, "Focus Left")
-        XCTAssertEqual(now.first { $0.id == "panels.focus_left" }?.keys, "⌥⌘← or ⌃W h")
+        XCTAssertEqual(now.first { $0.id == "panels.focus_left" }?.keys, ["⌥⌘←", "⌃W h"])
         let go = keys.lines("go", on: "mac")
         XCTAssertNil(go.first { $0.id == "go.channel_3" }, "no key: not shown")
-        XCTAssertEqual(go.first { $0.id == "go.channel_4" }?.keys, "⌘4")
+        XCTAssertEqual(go.first { $0.id == "go.channel_4" }?.keys, ["⌘4"])
+        XCTAssertEqual(keys.lines("go", on: "mac").first { $0.id == "go.jump" }?.keys, ["⌘K", "⌘P"])
     }
 
     // MARK: Settings › Keys' recording

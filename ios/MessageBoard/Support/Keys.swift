@@ -444,17 +444,19 @@ struct KeyAction: Identifiable, Equatable {
         let what: String
         /// the actions, each with the key it ends in by name
         let members: [(id: String, key: String)]
-        /// how the keys after the modifiers are shown: "1–9", "an arrow"
+        /// how the keys after the modifiers are said ("1–9", "and an arrow") and shown short ("1–9", "←→↑↓")
         let keys: String
+        let short: String
         let joiner: String
     }
 
     static let runs: [String: Run] = {
         func digits(_ prefix: String, _ what: String) -> Run {
-            Run(what: what, members: (1...9).map { ("\(prefix)\($0)", "\($0)") }, keys: "1–9", joiner: "")
+            Run(what: what, members: (1...9).map { ("\(prefix)\($0)", "\($0)") }, keys: "1–9", short: "1–9", joiner: "")
         }
         func arrows(_ prefix: String, _ what: String) -> Run {
-            Run(what: what, members: ["left", "right", "up", "down"].map { ("\(prefix)\($0)", $0) }, keys: "and an arrow", joiner: " ")
+            Run(what: what, members: ["left", "right", "up", "down"].map { ("\(prefix)\($0)", $0) }, keys: "and an arrow",
+                short: "←→↑↓", joiner: " ")
         }
         let all = [digits("go.channel_", "Channels"), digits("panels.layout_", "Saved layouts"),
                    arrows("panels.focus_", "Move focus"), arrows("panels.resize_", "Resize"), arrows("panels.swap_", "Swap")]
@@ -467,15 +469,19 @@ struct KeyAction: Identifiable, Equatable {
 
     /// A run's keys as one: "⌘1–9", "⌥⌘ and an arrow", "⌃⌘ and an arrow or ⌃W then < > - +"; nil when its
     /// members' keys aren't alike (then each is shown on its own).
-    func label(_ run: Run) -> String? {
+    func label(_ run: Run) -> String? { parts(run)?.joined(separator: " or ") }
+
+    /// A run's keys as one, each way of pressing them: ["⌥⌘ and an arrow", "⌃W then h l k j"], or short
+    /// ["⌥⌘ ←→↑↓", "⌃W h l k j"]; nil when they aren't alike.
+    func parts(_ run: Run, short: Bool = false) -> [String]? {
         guard let lists = runLists(run) else { return nil }
         var parts: [String] = []
         for i in lists[0].indices {
-            if let mods = sameKeys(run, lists, i) { parts.append(mods + run.joiner + run.keys) }
-            else if let start = sameStart(lists, i) { parts.append(start) }
+            if let mods = sameKeys(run, lists, i) { parts.append(mods + run.joiner + (short ? run.short : run.keys)) }
+            else if let start = sameStart(lists, i, short: short) { parts.append(start) }
             else { return nil }
         }
-        return parts.joined(separator: " or ")
+        return parts
     }
 
     /// each member's keys, when they have as many each
@@ -494,12 +500,14 @@ struct KeyAction: Identifiable, Equatable {
         return mods.symbols
     }
 
-    /// "⌃W then h l k j" when the members' keys at `i` are sequences alike but for their last presses
-    private func sameStart(_ lists: [[KeyTrigger]], _ i: Int) -> String? {
+    /// "⌃W then h l k j" (short: "⌃W h l k j") when the members' keys at `i` are sequences alike but for
+    /// their last presses
+    private func sameStart(_ lists: [[KeyTrigger]], _ i: Int, short: Bool) -> String? {
         let keys = lists.map { $0[i] }
         let start = keys[0].steps.dropLast()
         guard !start.isEmpty, keys.allSatisfy({ $0.steps.count == start.count + 1 && $0.steps.dropLast() == start }) else { return nil }
-        return start.map(\.symbol).joined(separator: " ") + " then " + keys.compactMap { $0.steps.last?.symbol }.joined(separator: " ")
+        return start.map(\.symbol).joined(separator: " ") + (short ? " " : " then ")
+            + keys.compactMap { $0.steps.last?.symbol }.joined(separator: " ")
     }
 
     /// An action's keys, short: "⌃⌘= ⌥⌘=", "" for none.
@@ -511,10 +519,10 @@ struct KeyAction: Identifiable, Equatable {
         return keys.isEmpty ? what : "\(what) (\(keys))"
     }
 
-    /// One line to show: the keys, and what they do.
+    /// One line to show: the keys, each way of pressing them, and what they do.
     struct Line: Identifiable, Equatable {
         let id: String
-        let keys: String
+        let keys: [String]
         let what: String
     }
 
@@ -524,11 +532,11 @@ struct KeyAction: Identifiable, Equatable {
         let here = actions(on: platform).filter { $0.group == group }
         var out: [Line] = [], done: Set<String> = []
         for a in here where !done.contains(a.id) {
-            if let run = Self.runs[a.id], let keys = label(run) {
+            if let run = Self.runs[a.id], let keys = parts(run, short: true) {
                 out.append(Line(id: a.id, keys: keys, what: run.what))
                 done.formUnion(run.members.map(\.id))
             } else if !keys(a.id).isEmpty {
-                out.append(Line(id: a.id, keys: label(a.id), what: a.name))
+                out.append(Line(id: a.id, keys: keys(a.id).map(\.symbol), what: a.name))
             }
         }
         return out
