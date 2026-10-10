@@ -41,6 +41,14 @@ type = "handles"
 default = []
 doc = "Agents that may not arrange your panes even while app.panes.agents is on, by handle."
 
+# James, thread 5404 [7152]: web links in a pane or in your browser, the ones you tap and the ones agents show you
+[[setting]]
+key = "app.links.open"
+type = "enum"
+values = ["pane", "browser"]
+default = "pane"
+doc = "Where web links open: `pane`, in a pane beside the thread, where agents also open web pages to show you; `browser`, in your default browser, and agents post the link instead."
+
 # James, thread 5827 [6494]: panes you can see the theme through, and a terminal in a theme of its own
 [[setting]]
 key = "app.panes.opacity"
