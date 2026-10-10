@@ -1159,6 +1159,29 @@ final class MessageBoardUITests: XCTestCase {
         }
     }
 
+    /// The lists flicked through (with DAILIES_PERF set), for their FRAMES lines: a channel's threads
+    /// (DAILIES_PERF_LIST_CHANNEL, telemetry), then the Inbox, DAILIES_PERF_SWIPES flicks each way (6), twice.
+    func testListScrolls() throws {
+        guard env["DAILIES_PERF"] != nil else { throw XCTSkip("set TEST_RUNNER_DAILIES_PERF=1") }
+        let swipes = Int(env["DAILIES_PERF_SWIPES"] ?? "") ?? 6
+        let app = try launch(["-DailiesTab", "board"])
+        let channel = app.staticTexts[env["DAILIES_PERF_LIST_CHANNEL"] ?? "telemetry"].firstMatch
+        XCTAssertTrue(scroll(app, to: channel))
+        channel.tap()
+        XCTAssertTrue(app.buttons["new-thread"].waitForExistence(timeout: 15))
+        Thread.sleep(forTimeInterval: 2)
+        for _ in 0..<2 {
+            for _ in 0..<swipes { app.swipeUp(velocity: .fast) }
+            for _ in 0..<swipes { app.swipeDown(velocity: .fast) }
+        }
+        app.tabBars.buttons["Inbox"].tap()
+        Thread.sleep(forTimeInterval: 3)
+        for _ in 0..<2 {
+            for _ in 0..<swipes { app.swipeUp(velocity: .fast) }
+            for _ in 0..<swipes { app.swipeDown(velocity: .fast) }
+        }
+    }
+
     /// Tap-to-content on James's paths (with DAILIES_PERF set): a channel, the biggest thread, a
     /// long thread scrolled hard, then the Inbox, each twice. The app logs each timing ("PERF …",
     /// Support/Perf.swift); scroll hitches are measured here.

@@ -267,6 +267,7 @@ struct CategoryView: View {
             }
         }
         .listStyle(.plain)
+        .timesScrolling("channel \(channelId)")
         .lookSky()
         .navigationTitle(channel?.title ?? "")
         .navigationBarTitleDisplayMode(.inline)
@@ -1297,6 +1298,7 @@ struct InboxView: View {
             }
         }
         .listStyle(.plain)
+        .timesScrolling("inbox")
         .lookSky()
         .overlay {
             if loaded && items.isEmpty && needs.isEmpty {

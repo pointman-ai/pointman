@@ -1,5 +1,6 @@
 import Foundation
 import os
+import SwiftUI
 #if os(macOS)
 import AppKit
 #else
@@ -311,6 +312,15 @@ final class ScrollFrames: NSObject {
         let seconds = last - first
         guard seconds > 0.25 else { return }
         Perf.frames(what, seconds: seconds, frames: frames, hitches: hitches, lateMs: lateMs, worstMs: worstMs)
+    }
+}
+
+extension View {
+    /// FRAMES lines for this scroll view's scrolling, named `what` (ScrollFrames).
+    func timesScrolling(_ what: String) -> some View {
+        onScrollPhaseChange { _, phase in
+            if phase == .idle { ScrollFrames.shared.stop() } else { ScrollFrames.shared.start(what) }
+        }
     }
 }
 #endif
