@@ -939,8 +939,18 @@
       "title": "Key",
       "type": "string"
      },
+     "max": {
+      "description": "a number's most",
+      "title": "Max",
+      "type": "number"
+     },
+     "min": {
+      "description": "a number's least",
+      "title": "Min",
+      "type": "number"
+     },
      "type": {
-      "description": "enum | bool",
+      "description": "enum | bool | handles | number | theme",
       "title": "Type",
       "type": "string"
      },

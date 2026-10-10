@@ -1553,10 +1553,12 @@ class LayoutOut(BaseModel):
 class ConfigKeyOut(BaseModel):
     """One setting: what it takes, its default, and what it does (`pointman config show --defaults`)."""
     key: str = Field(examples=["app.panes.terminal.on_exit"])
-    type: str = Field(description="enum | bool")
+    type: str = Field(description="enum | bool | handles | number | theme")
     default: Any = None
     doc: str
     values: list[str] | None = Field(None, description="an enum's")
+    min: float | None = Field(None, description="a number's least")
+    max: float | None = Field(None, description="a number's most")
 
 
 class ConfigSchemaOut(BaseModel):

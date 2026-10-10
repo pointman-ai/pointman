@@ -6,6 +6,8 @@ here: the panes switch is `app.panes.agents` and `app.panes.blocked` (James, [56
 
 from __future__ import annotations
 
+import math
+import re
 from dataclasses import dataclass
 
 from . import audit, db
@@ -14,10 +16,12 @@ from . import audit, db
 @dataclass(frozen=True)
 class Key:
     key: str
-    type: str                   # "enum" | "bool" | "handles"
+    type: str                   # "enum" | "bool" | "handles" | "number" | "theme"
     default: object
     doc: str
     values: tuple = ()          # an enum's
+    min: float | None = None    # a number's
+    max: float | None = None
 
 
 KEYS: tuple[Key, ...] = (
@@ -31,6 +35,16 @@ KEYS: tuple[Key, ...] = (
         "Whether agents may open, move and close your panes."),
     Key("app.panes.blocked", "handles", [],
         "Agents that may not arrange your panes even while app.panes.agents is on, by handle."),
+    # James, thread 5827 [6494]: panes you can see the theme through, and a terminal in a theme of its own
+    Key("app.panes.opacity", "number", 1.0,
+        "How solid every pane's background is, from 0.1 to 1: lower lets the theme's sky show through. What's "
+        "in the pane stays solid.", min=0.1, max=1.0),
+    Key("app.panes.terminal.opacity", "number", 1.0,
+        "How solid a terminal pane's background is, from 0.1 to 1: lower shows the theme's sky behind the text.",
+        min=0.1, max=1.0),
+    Key("app.panes.terminal.theme", "theme", "auto",
+        "Whose colours terminals take: `auto`, the Pointman theme showing; or a theme's id, a built-in one like "
+        "`miami` or one of yours, whose `[terminal]` they wear (today's dark terminal if it has none)."),
 )
 BY_KEY = {k.key: k for k in KEYS}
 
@@ -56,12 +70,35 @@ def check(key: str, value):
         if not isinstance(value, list) or not all(isinstance(h, str) for h in value) or len(value) > 200:
             raise Refused(400, f"{key} is a list of handles, like [\"scene\"]")
         return sorted({h.strip().lstrip("@").lower() for h in value if h.strip()})
+    if k.type == "number":
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
+                or not k.min <= value <= k.max:
+            raise Refused(400, f"{key} is a number from {k.min:g} to {k.max:g}, not {value!r}")
+        return float(value)
+    if k.type == "theme":
+        if not isinstance(value, str) or not (value == "auto" or THEME_ID.fullmatch(value)):
+            raise Refused(400, f"{key} is auto or a theme's id, like \"miami\", not {value!r}")
+        return value
     return value
+
+
+THEME_ID = re.compile(r"[a-z][a-z0-9-]{1,31}")
+
+
+def known_theme(conn, member_id: int, theme_id: str) -> bool:
+    """A theme this person can wear: a built-in one, or one of theirs."""
+    from . import themes
+
+    if theme_id in themes.builtin_ids():
+        return True
+    return conn.execute("SELECT 1 FROM person_theme_files WHERE member_id = ? AND id = ?",
+                        (member_id, theme_id)).fetchone() is not None
 
 
 def schema() -> list[dict]:
     return [{"key": k.key, "type": k.type, "default": k.default, "doc": k.doc,
-             **({"values": list(k.values)} if k.values else {})} for k in KEYS]
+             **({"values": list(k.values)} if k.values else {}),
+             **({"min": k.min, "max": k.max} if k.min is not None else {})} for k in KEYS]
 
 
 def get(conn, member_id: int) -> dict:
@@ -85,6 +122,9 @@ def save(conn, member_id: int, version: int, changes: dict, by: int) -> dict:
     if not isinstance(changes, dict) or not changes:
         raise Refused(400, "values: the settings to change, like {\"app.panes.terminal.on_exit\": \"close\"}")
     checked = {k: check(k, v) for k, v in changes.items()}
+    for k, v in checked.items():
+        if BY_KEY[k].type == "theme" and v not in (None, "auto") and not known_theme(conn, member_id, v):
+            raise Refused(400, f"{k}: there's no theme called {v} (`pointman themes list` has them)")
     t = db.now()
     with db.transaction(conn):
         row = conn.execute("SELECT version, config FROM person_config WHERE member_id = ? FOR UPDATE",

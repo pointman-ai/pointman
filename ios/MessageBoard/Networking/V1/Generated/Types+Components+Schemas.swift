@@ -1305,7 +1305,15 @@ extension Components {
             internal var doc: Swift.String
             /// - Remark: Generated from `#/components/schemas/ConfigKeyOut/key`.
             internal var key: Swift.String
-            /// enum | bool
+            /// a number's most
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfigKeyOut/max`.
+            internal var max: Swift.Double?
+            /// a number's least
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfigKeyOut/min`.
+            internal var min: Swift.Double?
+            /// enum | bool | handles | number | theme
             ///
             /// - Remark: Generated from `#/components/schemas/ConfigKeyOut/type`.
             internal var _type: Swift.String
@@ -1319,18 +1327,24 @@ extension Components {
             ///   - _default:
             ///   - doc:
             ///   - key:
-            ///   - _type: enum | bool
+            ///   - max: a number's most
+            ///   - min: a number's least
+            ///   - _type: enum | bool | handles | number | theme
             ///   - values: an enum's
             internal init(
                 _default: OpenAPIRuntime.OpenAPIValueContainer? = nil,
                 doc: Swift.String,
                 key: Swift.String,
+                max: Swift.Double? = nil,
+                min: Swift.Double? = nil,
                 _type: Swift.String,
                 values: [Swift.String]? = nil
             ) {
                 self._default = _default
                 self.doc = doc
                 self.key = key
+                self.max = max
+                self.min = min
                 self._type = _type
                 self.values = values
             }
@@ -1338,6 +1352,8 @@ extension Components {
                 case _default = "default"
                 case doc
                 case key
+                case max
+                case min
                 case _type = "type"
                 case values
             }
