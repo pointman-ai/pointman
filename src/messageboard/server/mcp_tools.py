@@ -1798,8 +1798,10 @@ def build(ctx) -> MCPServer:
                 if left <= 0:
                     conn.execute("""UPDATE requests SET status = 'cancelled', updated_at = ? WHERE id = ?
                                     AND status IN ('queued', 'running')""", (db.now(), rid))
+                    terminals.forget_drive(conn, rid)
                     raise ToolError(f"{term['machine']}'s node didn't answer in time: is it online?")
                 await changes.until(lambda: changes.jobs > seen, min(left, 1.0))
+            terminals.forget_drive(conn, rid)        # what was typed and read goes no further than this answer
             if r["status"] != "done":
                 raise ToolError(r["message"] or f"the node couldn't {op} there")
             result = db.loads(r["result"], {}) or {}

@@ -325,6 +325,14 @@ def drive(conn, term, agent, op: str, params: dict) -> int:
     return rid
 
 
+def forget_drive(conn, rid: int) -> None:
+    """A drive answered (or given up on): its job keeps which terminal, who and what op, never the text typed,
+    the pattern or the screen it answered with."""
+    row = conn.execute("SELECT params FROM requests WHERE id = ?", (rid,)).fetchone()
+    kept = {k: v for k, v in (db.loads(row["params"], {}) if row else {}).items() if k in ("terminal", "handle", "op")}
+    conn.execute("UPDATE requests SET params = ?, result = NULL WHERE id = ?", (json.dumps(kept), rid))
+
+
 def record_close(conn, tid: int, reason: str, up: int, down: int) -> None:
     """A terminal closed: its record, its job finished (without its sealed key), and the audit's entry."""
     row = conn.execute("SELECT * FROM terminals WHERE id = ?", (tid,)).fetchone()

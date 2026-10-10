@@ -89,6 +89,8 @@ def test_an_agent_opens_a_shell_and_types_in_it_while_the_person_watches(core):
     audit = [json.loads(r["detail"]) for r in rows(core, "SELECT detail FROM audit WHERE action = 'terminal.driven' ORDER BY id")]
     assert [a["op"] for a in audit] == ["send", "wait", "read"] and audit[0]["bytes"] == len("ls -la") + len("Enter")
     assert all("text" not in a and "pattern" not in a for a in audit)           # never what was typed or read
+    for r in rows(core, "SELECT params, result FROM requests WHERE kind = 'terminal.drive'"):
+        assert set(json.loads(r["params"])) == {"terminal", "handle", "op"} and r["result"] is None, r
 
 
 def test_the_node_says_who_may_drive_and_core_routes_by_it(core):
