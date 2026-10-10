@@ -901,25 +901,27 @@ enum GlowPart { case code, titles }
 /// The text drawn twice more behind itself, blurred: a near halo and a wide one, in the text's own colours.
 /// With a `halo`, that's what glows instead: code passes its text with only the tokens that glow coloured
 /// (keywords, functions, types, keys), as Synthwave '84 did. Only when the theme showing glows that part, and
-/// `when` holds (a list's titles glow only while unread); never hit or read.
+/// `when` holds (a list's titles glow only while unread); never hit or read. The halo is made only then: a
+/// code block's is a second pass of Syntax, which every block paid on every draw (iothread, thread 7376).
 private struct NeonGlow<Halo: View>: ViewModifier {
     let part: GlowPart
     let when: Bool
-    let halo: Halo?
+    let halo: (() -> Halo)?
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
         let glow = ActiveLook.shared.shown(scheme).glow
         if when, let glow, glow.strength > 0, part == .code ? glow.code : glow.titles {
+            let made = halo?()
             content
-                .background { lit(radius: glow.radius, opacity: glow.strength, content) }
-                .background { lit(radius: glow.radius * 0.35, opacity: min(1, glow.strength * 1.2), content) }
+                .background { lit(radius: glow.radius, opacity: glow.strength, made, content) }
+                .background { lit(radius: glow.radius * 0.35, opacity: min(1, glow.strength * 1.2), made, content) }
         } else {
             content
         }
     }
 
-    @ViewBuilder private func lit(radius: Double, opacity: Double, _ content: Content) -> some View {
+    @ViewBuilder private func lit(radius: Double, opacity: Double, _ halo: Halo?, _ content: Content) -> some View {
         Group {
             if let halo { halo } else { content }
         }
@@ -934,7 +936,7 @@ extension View {
     }
 
     /// This glows like neon, as `halo` (laid out as it is) when the theme showing glows `part`.
-    func neonGlow<Halo: View>(_ part: GlowPart, halo: Halo) -> some View {
+    func neonGlow<Halo: View>(_ part: GlowPart, @ViewBuilder halo: @escaping () -> Halo) -> some View {
         modifier(NeonGlow(part: part, when: true, halo: halo))
     }
 }

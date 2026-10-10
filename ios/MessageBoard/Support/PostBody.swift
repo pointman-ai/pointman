@@ -167,7 +167,7 @@ struct PostCode: View {
             ScrollView(.horizontal) {
                 let palette = ActiveLook.shared.syntax
                 Group {                                       // in the theme's syntax colours when it knows the language
-                    if let styled = Syntax.attributed(text, fence: code.language, palette: palette) {
+                    if let styled = CodeColours.of(text, fence: code.language, palette: palette) {
                         Text(styled)
                     } else {
                         Text(verbatim: text)
@@ -177,11 +177,11 @@ struct PostCode: View {
                     .lineSpacing(2)
                     .fixedSize()                              // as wide as its longest line: no wrapping
                     .textSelection(.enabled)
-                    .neonGlow(.code, halo: Group {            // a theme that glows (Synthwave '84): its keywords,
-                        if let lit = Syntax.attributed(text, fence: code.language, palette: palette.glowing) {
+                    .neonGlow(.code) {                        // a theme that glows (Synthwave '84): its keywords,
+                        if let lit = CodeColours.of(text, fence: code.language, palette: palette.glowing) {
                             Text(lit).font(Self.font).lineSpacing(2).fixedSize()   // functions, types and keys
                         }
-                    })
+                    }
                     .padding(.horizontal, Space.m).padding(.bottom, Space.s)
             }
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
@@ -196,6 +196,31 @@ struct PostCode: View {
         #if os(iOS)
         .background { CodeFrame.reader }                     // where it is, so a sideways drag here scrolls it
         #endif
+    }
+}
+
+/// Each code block's colours, made once per block and palette (iothread, thread 7376): a thread draws
+/// its blocks again as it scrolls and updates, and colouring one is the highlighter over every line,
+/// and a guess at its language when the fence names none.
+@MainActor
+enum CodeColours {
+    private struct Key: Hashable {
+        let text: String
+        let fence: String?
+        let palette: SyntaxPalette
+    }
+
+    private static var made: [Key: AttributedString?] = [:]
+    /// blocks kept; past it, they're all let go and made again as they're drawn
+    static let limit = 500
+
+    static func of(_ text: String, fence: String?, palette: SyntaxPalette) -> AttributedString? {
+        let key = Key(text: text, fence: fence, palette: palette)
+        if let hit = made[key] { return hit }
+        let out = Syntax.attributed(text, fence: fence, palette: palette)
+        if made.count >= limit { made.removeAll(keepingCapacity: true) }
+        made[key] = .some(out)
+        return out
     }
 }
 

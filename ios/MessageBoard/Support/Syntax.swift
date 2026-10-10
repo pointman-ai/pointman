@@ -7,7 +7,7 @@ import SwiftUI
 // the Mac.
 
 /// The colours a theme gives code: one per kind of token.
-struct SyntaxPalette: Equatable {
+struct SyntaxPalette: Hashable {
     var plain: Color
     var keyword: Color
     var string: Color
