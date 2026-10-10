@@ -123,9 +123,10 @@ enum FrameClock {
         Ticks(seconds: seconds, done).run()
     }
 
-    /// Coming back to the front, timed: "PERF resume" from the app's will-enter-foreground to the first
-    /// frame once it's active, then the longest frame of the second after. Only after the background:
-    /// a launch enters the foreground too.
+    /// Coming back to the front, timed: "PERF resume" from the app's will-enter-foreground to its first
+    /// frame, then once it's active (iOS's own move to the front takes a few hundred ms more, which isn't
+    /// the app's), the longest frame of the second after, where what runs on coming back would show.
+    /// Only after the background: a launch enters the foreground too.
     static func watchResumes() {
         let center = NotificationCenter.default
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
@@ -135,18 +136,23 @@ enum FrameClock {
             MainActor.assumeIsolated {
                 guard wasAway else { return }
                 wasAway = false
+                resuming = DispatchTime.now().uptimeNanoseconds
                 Perf.start("resume")
+                next { Perf.end("resume") }
             }
         }
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
-                next {
-                    Perf.end("resume")
-                    longest(for: 1) { Perf.mark("resume: longest frame \(Int($0)) ms in the next 1 s") }
-                }
+                guard let since = resuming else { return }
+                resuming = nil
+                Perf.mark("resume: active after \((DispatchTime.now().uptimeNanoseconds - since) / 1_000_000) ms")
+                longest(for: 1) { Perf.mark("resume: longest frame \(Int($0)) ms in the next 1 s") }
             }
         }
     }
+
+    /// when the app last began coming back to the front, until it's active
+    private static var resuming: UInt64?
 
     /// A display link that stops itself after `frames` frames or `seconds`, telling the longest gap.
     @MainActor
