@@ -14,7 +14,7 @@
 # --with-wakes: it also takes core's wakes (agent.wake/prompt/stop, docs/dev/sessions.md), for every agent
 # on this machine (agent.run: one that isn't resident runs as `claude -p`, node/src/runs.rs),
 # and its allowlist gets each folder in this machine's wake.toml.
-# --with-terminals: it also takes the apps' terminals and agents' questions (terminal.open, session.answer;
+# --with-terminals: it also takes the apps' terminals and agents' questions (terminal.open, terminal.drive, session.answer;
 # MB-259), and its allowlist switches on both kinds of terminal (session, shell) and agents' questions.
 # Undo them with `pointman allow --terminals off --questions off`: the node then refuses every terminal and
 # answer, whatever core sends.
@@ -67,7 +67,7 @@ if [ "$ALONE" = yes ] && [ -z "${POINTMAN_SWITCHING:-}" ] && grep -qE '(pointman
 fi
 KINDS=${1:-node_ping,secret_read,secret_save,secret_reseal}
 if [ "$WAKES" = yes ]; then KINDS="$KINDS,agent.wake,agent.prompt,agent.stop,agent.run"; fi
-if [ "$TERMINALS" = yes ]; then KINDS="$KINDS,terminal.open,session.answer,device.allow,device.remove,permission.add,permission.list,folder.allow"; fi
+if [ "$TERMINALS" = yes ]; then KINDS="$KINDS,terminal.open,terminal.drive,session.answer,device.allow,device.remove,permission.add,permission.list,folder.allow"; fi
 FLAGS=""
 if [ "$ALONE" = yes ]; then
     KINDS="$KINDS,spawn,despawn,rename_agent,health.check,health.fix,extension.install,extension.remove"

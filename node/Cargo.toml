@@ -53,6 +53,8 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 # P3 (cli/board.rs): `pointman pair`'s QR code in the terminal, and the page references `push` bundles
 qrcode = { version = "0.14", default-features = false }
 regex = "1"
+# terminals.rs: a shell's screen as a terminal draws it, for an agent driving it to read (Panel Control)
+vt100 = "0.16"
 # MB-356: a board file shared as a .zip (a .blend and its textures), unpacked as the Python node did
 zip = { version = "8", default-features = false, features = ["deflate-flate2"] }
 

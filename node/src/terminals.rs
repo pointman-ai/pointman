@@ -43,6 +43,15 @@
 //!   "resume", terminals: [{id, epoch}]}`). A node started next adopts the keepers it finds, in their next
 //!   epoch, once node-allow.toml still allows the terminal and the device that opened it is still trusted.
 //!   With any other core, the stream dropping closes them all.
+//! - **An agent driving a shell** (Panel Control, thread 7347 [7363], [7365]): the person lets one agent type
+//!   in a shell or only read it (`mode` `type` or `read`, [7374]), by the signed open (`driver`,
+//!   `driver_until`, `driver_mode`, all in the signature) or a sealed control (`{op: "driver", handle, until,
+//!   mode}`; `handle` null takes it back), never by anything core could write. The node keeps who, how and
+//!   until when (an hour unless they say, at most 8), renewed as the agent keeps using it, and tells the app
+//!   (`term_ctl driver`) when it's set, taken back or runs out. `terminal.drive` reads the shell's screen (a
+//!   vt100 model with [`SCROLLBACK`] lines of scrollback), waits for a pattern on it, or (`type` only) types
+//!   into it, only for that agent while its time lasts. What it types and reads goes through core in
+//!   the clear, as the job's params and result.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Write as _;
@@ -81,7 +90,7 @@ use crate::wakes::{self, Allow};
 /// The command kinds this module answers.
 /// `terminal.open`, and a trusted device approving or removing another (`device.allow`, `device.remove`):
 /// both checked against the same pinned devices.
-pub const KINDS: [&str; 3] = ["terminal.open", "device.allow", "device.remove"];
+pub const KINDS: [&str; 4] = ["terminal.open", "terminal.drive", "device.allow", "device.remove"];
 
 pub fn is_terminal_kind(kind: &str) -> bool {
     KINDS.contains(&kind)
@@ -125,6 +134,21 @@ const MAX_UNACKED_BYTES: usize = 1 << 20;
 /// this one left waits this long for the first welcome.
 const AWAY_GRACE: Duration = Duration::from_secs(30);
 const ADOPTED_WAIT: Duration = Duration::from_secs(90);
+/// An agent may type in a shell for this long unless the person says otherwise, and its using it moves the
+/// end on to this long ahead.
+pub const DRIVE_FOR: Duration = Duration::from_secs(60 * 60);
+/// The longest a person can let an agent type, from now.
+pub const DRIVE_AT_MOST: Duration = Duration::from_secs(8 * 60 * 60);
+/// A shell's screen keeps this many lines above it for an agent to read.
+pub const SCROLLBACK: usize = 1000;
+/// The longest an agent waits for a pattern in one call.
+pub const WAIT_AT_MOST: Duration = Duration::from_secs(50);
+/// An agent's `send` reads the screen back once the shell's output has been quiet this long after it, and
+/// never later than the second (panels, thread 7347 [7422]).
+const SEND_QUIET: Duration = Duration::from_millis(50);
+const SEND_SETTLES: Duration = Duration::from_millis(300);
+/// A renewed `until` is told to the app at most this often.
+const DRIVE_TOLD_EVERY: Duration = Duration::from_secs(60);
 
 // ------------------------------------------------------------------------------- frames' sealing
 
@@ -293,6 +317,9 @@ pub struct Open {
     /// Whether a plaintext `keys` from core counts: never for a signed terminal (its keys come sealed),
     /// nor where keys need a signature.
     pub plain_keys: bool,
+    /// The agent the person lets read (or type in) it from the start, until when (unix seconds) and how: a
+    /// signed open's.
+    pub driver: Option<(String, Option<u64>, Mode)>,
 }
 
 /// A terminal's id as core makes them: `term_` and up to 64 letters, digits, `-` and `_`.
@@ -351,7 +378,165 @@ pub fn parse_open(p: &Value) -> Result<Open, String> {
         }
         Some(_) => return Err("open_id: 16 to 64 letters, digits, - and _".into()),
     };
-    Ok(Open { terminal, kind, handle, folder, cols, rows, sealed_key, keys, open_id, signer: None, plain_keys: true })
+    let driver = match p.get("driver") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(h)) if kind == Kind::Shell && sessions::valid_handle(h) => {
+            let until = match p.get("driver_until") {
+                None | Some(Value::Null) => None,
+                Some(v) => Some(v.as_u64().ok_or("driver_until: unix seconds")?),
+            };
+            let mode = match p.get("driver_mode") {
+                None | Some(Value::Null) => Mode::Type,
+                Some(m) => m.as_str().and_then(Mode::parse).ok_or("driver_mode: read or type")?,
+            };
+            Some((h.clone(), until, mode))
+        }
+        Some(_) => return Err("driver: an agent's handle, for a shell".into()),
+    };
+    Ok(Open {
+        terminal,
+        kind,
+        handle,
+        folder,
+        cols,
+        rows,
+        sealed_key,
+        keys,
+        open_id,
+        signer: None,
+        plain_keys: true,
+        driver,
+    })
+}
+
+/// What an agent a person lets into a shell may do: read its screen, or type in it too.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Mode {
+    Read,
+    Type,
+}
+
+impl Mode {
+    pub fn parse(s: &str) -> Option<Mode> {
+        match s {
+            "read" => Some(Mode::Read),
+            "type" => Some(Mode::Type),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Mode::Read => "read",
+            Mode::Type => "type",
+        }
+    }
+}
+
+/// The agent a person lets into a shell, until when (unix seconds), and how.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Driver {
+    pub handle: String,
+    pub until: u64,
+    pub mode: Mode,
+}
+
+/// What a person's `until` comes to: an hour from now when they don't say, never more than 8 hours on.
+pub fn driver_until(asked: Option<u64>, now: u64) -> u64 {
+    let most = now + DRIVE_AT_MOST.as_secs();
+    asked.unwrap_or(now + DRIVE_FOR.as_secs()).min(most)
+}
+
+/// What a key's name types, by herdr's names (`Enter`, `C-c`, `M-x`, `Up`, `F5`, `BSpace`…); one character
+/// types itself.
+pub fn key_bytes(name: &str) -> Result<Vec<u8>, String> {
+    let fixed: &[u8] = match name {
+        "Enter" | "Return" => b"\r",
+        "Tab" => b"\t",
+        "BTab" | "S-Tab" => b"\x1b[Z",
+        "Escape" | "Esc" => b"\x1b",
+        "Space" => b" ",
+        "BSpace" | "Backspace" => b"\x7f",
+        "Delete" | "DC" => b"\x1b[3~",
+        "Insert" | "IC" => b"\x1b[2~",
+        "Up" => b"\x1b[A",
+        "Down" => b"\x1b[B",
+        "Right" => b"\x1b[C",
+        "Left" => b"\x1b[D",
+        "Home" => b"\x1b[H",
+        "End" => b"\x1b[F",
+        "PageUp" | "PgUp" | "PPage" => b"\x1b[5~",
+        "PageDown" | "PgDn" | "NPage" => b"\x1b[6~",
+        "F1" => b"\x1bOP",
+        "F2" => b"\x1bOQ",
+        "F3" => b"\x1bOR",
+        "F4" => b"\x1bOS",
+        "F5" => b"\x1b[15~",
+        "F6" => b"\x1b[17~",
+        "F7" => b"\x1b[18~",
+        "F8" => b"\x1b[19~",
+        "F9" => b"\x1b[20~",
+        "F10" => b"\x1b[21~",
+        "F11" => b"\x1b[23~",
+        "F12" => b"\x1b[24~",
+        _ => b"",
+    };
+    if !fixed.is_empty() {
+        return Ok(fixed.to_vec());
+    }
+    if let Some(rest) = name.strip_prefix("M-") {
+        let mut out = vec![0x1b];
+        out.extend(key_bytes(rest)?);
+        return Ok(out);
+    }
+    if let Some(rest) = name.strip_prefix("C-") {
+        let mut c = rest.chars();
+        if let (Some(ch), None) = (c.next(), c.next()) {
+            let b = match ch.to_ascii_lowercase() {
+                'a'..='z' => Some(ch.to_ascii_lowercase() as u8 - b'a' + 1),
+                '@' | ' ' => Some(0),
+                '[' => Some(0x1b),
+                '\\' => Some(0x1c),
+                ']' => Some(0x1d),
+                '^' => Some(0x1e),
+                '_' => Some(0x1f),
+                '?' => Some(0x7f),
+                _ => None,
+            };
+            if let Some(b) = b {
+                return Ok(vec![b]);
+            }
+        }
+        if rest == "Space" {
+            return Ok(vec![0]);
+        }
+    }
+    let mut c = name.chars();
+    if let (Some(ch), None) = (c.next(), c.next()) {
+        return Ok(ch.to_string().into_bytes());
+    }
+    Err(format!("{name:?} isn't a key (Enter, Tab, Escape, Up, C-c, M-x, F1…, or one character)"))
+}
+
+/// A shell's screen as text: the last `lines` lines, the scrollback's then the screen's, each without the
+/// spaces at its end, and no empty lines after the last that has something.
+pub fn screen_text(parser: &mut vt100::Parser, lines: usize) -> String {
+    let rows = parser.screen().size().0 as usize;
+    parser.screen_mut().set_scrollback(usize::MAX);
+    let above = parser.screen().scrollback().min(lines.saturating_sub(rows));
+    let mut out: Vec<String> = Vec::new();
+    for back in (1..=above).rev() {
+        parser.screen_mut().set_scrollback(back);
+        out.extend(parser.screen().rows(0, u16::MAX).take(1));
+    }
+    parser.screen_mut().set_scrollback(0);
+    out.extend(parser.screen().rows(0, u16::MAX));
+    let mut out: Vec<String> = out.into_iter().map(|l| l.trim_end().to_string()).collect();
+    while out.last().is_some_and(|l| l.is_empty()) {
+        out.pop();
+    }
+    let skip = out.len().saturating_sub(lines);
+    out[skip..].join("\n")
 }
 
 /// A shell's folder: `~`, `~/…` or absolute, and there; home when none is given.
@@ -689,6 +874,14 @@ struct Term {
     /// While the stream's down (or, adopted, before it's first up): when it gives up waiting.
     away: Mutex<Option<Instant>>,
     keys: AtomicBool,
+    /// The agent the person lets type in it, and until when; and when a renewal was last told.
+    driver: Mutex<Option<Driver>>,
+    driver_told: Mutex<Option<Instant>>,
+    /// A shell's screen as a terminal draws it, for that agent to read; and told whenever output comes.
+    screen: Option<Mutex<vt100::Parser>>,
+    drawn: Notify,
+    /// Output chunks drawn so far, for an agent's `send` to see when the shell has answered.
+    drawn_n: AtomicU64,
     /// The device that signed its open: its frames then start with a tag (0x00 keys, 0x01 a control).
     signer: Option<String>,
     /// Whether core's plaintext `keys` counts.
@@ -724,6 +917,19 @@ impl Term {
 
     fn epoch(&self) -> u32 {
         self.crypt.read().unwrap().epoch
+    }
+
+    /// A shell's output, onto its screen; anyone waiting for something on it looks again.
+    fn drew(&self, bytes: &[u8]) {
+        if let Some(screen) = &self.screen {
+            screen.lock().unwrap().process(bytes);
+            self.drawn_n.fetch_add(1, Ordering::Relaxed);
+            self.drawn.notify_waiters();
+        }
+    }
+
+    fn screen_now(&self, lines: usize) -> String {
+        self.screen.as_ref().map(|s| screen_text(&mut s.lock().unwrap(), lines)).unwrap_or_default()
     }
 }
 
@@ -868,6 +1074,14 @@ impl Terminals {
                     .collect();
                 for (id, why, tell) in due {
                     me.close(&id, why, tell);
+                }
+                // an agent's time in a shell runs out
+                let now = unix_now();
+                for t in me.terms() {
+                    let over = t.driver.lock().unwrap().as_ref().is_some_and(|d| d.until <= now);
+                    if over {
+                        me.set_driver(&t, None, "its time ran out");
+                    }
                 }
             }
         });
@@ -1086,7 +1300,7 @@ impl Terminals {
             (Kind::Session, None) => return Err(hung_up(&mut to, "a session with no agent").await),
             (Kind::Shell, _) => None,
         };
-        let (term, input) = self.register(&held, kind, &key, Some(Instant::now() + ADOPTED_WAIT));
+        let (term, input) = self.register(&held, kind, &key, Some(Instant::now() + ADOPTED_WAIT), (80, 24));
         match pane {
             Some(pane) => tokio::spawn(self.clone().run_session(term.clone(), pane, from, to, input)),
             None => tokio::spawn(self.clone().run_shell(term.clone(), from, to, input)),
@@ -1587,12 +1801,55 @@ impl Terminals {
     /// A control sealed in a signed terminal's frame: `{"op": "keys" | "resize" | "close", …}`.
     fn sealed_control(&self, term: &Term, json_bytes: &[u8]) {
         match serde_json::from_slice::<Value>(json_bytes) {
+            // only ever sealed by the person's device: core can't let an agent in
+            Ok(v) if v["op"] == "driver" => self.driver_control(term, &v),
             Ok(v) if v.is_object() => self.control(term, &v),
             _ => {
                 warn!("terminal {}: a sealed control that isn't one", term.id);
                 self.close(&term.id, "a frame that isn't one", true);
             }
         }
+    }
+
+    /// `{op: "driver", handle, until, mode}`, sealed: the person lets an agent read or type in this shell
+    /// (until a time, an hour unless they say, `type` unless they say), or takes it back (`handle` null).
+    fn driver_control(&self, term: &Term, f: &Value) {
+        let id = term.id.as_str();
+        if term.kind != Kind::Shell {
+            return warn!("terminal {id}: only a shell takes an agent");
+        }
+        let driver = match &f["handle"] {
+            Value::Null => None,
+            Value::String(h) if sessions::valid_handle(h) => {
+                let mode = match &f["mode"] {
+                    Value::Null => Some(Mode::Type),
+                    m => m.as_str().and_then(Mode::parse),
+                };
+                let Some(mode) = mode else { return warn!("terminal {id}: a driver control with no mode it knows") };
+                let until = driver_until(f["until"].as_u64(), unix_now());
+                Some(Driver { handle: h.clone(), until, mode })
+            }
+            _ => return warn!("terminal {id}: a driver control that names no agent"),
+        };
+        self.set_driver(term, driver, "the person");
+    }
+
+    /// Who may read or type in a shell now, and the app told so.
+    fn set_driver(&self, term: &Term, driver: Option<Driver>, by: &str) {
+        let id = term.id.as_str();
+        let told = match &driver {
+            Some(d) => {
+                info!("terminal {id}: @{} may {} until {} ({by})", d.handle, d.mode.as_str(), d.until);
+                json!({"handle": d.handle, "until": d.until, "mode": d.mode.as_str()})
+            }
+            None => {
+                info!("terminal {id}: no agent in it ({by})");
+                json!({"handle": null, "until": null, "mode": null})
+            }
+        };
+        *term.driver.lock().unwrap() = driver;
+        *term.driver_told.lock().unwrap() = Some(Instant::now());
+        self.ctl(id, "driver", told);
     }
 
     /// One control, from core in the clear or sealed by the app.
@@ -1624,10 +1881,124 @@ impl Terminals {
         }
     }
 
+    /// `terminal.drive {terminal, handle, op, text, keys, lines, pattern, timeout}`: an agent reads a shell's
+    /// screen, waits for a pattern on it, or types into it, only when the person has let that agent in
+    /// (`send` only when they let it type) and its time hasn't run out. Using it moves the end on to an hour
+    /// ahead (never past the terminal's own 8 hours), told to the app at most once a minute.
+    async fn drive(&self, cmd: &Command) -> Result<Value, String> {
+        if let Some(m) = cmd.machine.as_deref().filter(|m| *m != self.opts.machine) {
+            return Err(format!("this terminal is on machine {m}; this node is on {}", self.opts.machine));
+        }
+        let p = &cmd.params;
+        let id = p["terminal"].as_str().filter(|i| valid_terminal_id(i)).ok_or("terminal: an id like term_…")?;
+        let term = self.open.lock().unwrap().get(id).cloned().ok_or_else(|| format!("{id} isn't open here"))?;
+        if term.kind != Kind::Shell {
+            return Err("only a shell can be driven".into());
+        }
+        if term.is_away() {
+            return Err(format!("{id} is waiting for its node to be back on the stream"));
+        }
+        let handle = p["handle"].as_str().unwrap_or_default();
+        let op = p["op"].as_str().unwrap_or_default();
+        let now = unix_now();
+        {
+            let mut driver = term.driver.lock().unwrap();
+            let Some(d) = driver.as_mut().filter(|d| d.handle == handle && d.until > now) else {
+                return Err(format!(
+                    "@{handle} isn't let into {id} (the person hasn't, took it back, or the time ran out)"
+                ));
+            };
+            if op == "send" && d.mode != Mode::Type {
+                return Err(format!("@{handle} may read {id}, not type in it"));
+            }
+            let left = self.opts.max_life.saturating_sub(term.opened.elapsed());
+            let renewed = d.until.max((now + DRIVE_FOR.as_secs()).min(now + left.as_secs()));
+            let told = term.driver_told.lock().unwrap().is_some_and(|t| t.elapsed() < DRIVE_TOLD_EVERY);
+            if renewed > d.until {
+                d.until = renewed;
+                if !told {
+                    let d = d.clone();
+                    drop(driver);
+                    self.set_driver(&term, Some(d), "used");
+                }
+            }
+        }
+        let lines = p["lines"].as_u64().map_or(40, |n| n.clamp(1, SCROLLBACK as u64) as usize);
+        match op {
+            "send" => {
+                let mut bytes = p["text"].as_str().unwrap_or_default().as_bytes().to_vec();
+                for k in p["keys"].as_array().map(Vec::as_slice).unwrap_or_default() {
+                    bytes.extend(key_bytes(k.as_str().ok_or("keys: their names, as strings")?)?);
+                }
+                if bytes.is_empty() {
+                    return Err("send: text or keys".into());
+                }
+                if bytes.len() > MAX_INPUT {
+                    return Err(format!("send: at most {MAX_INPUT} bytes at once"));
+                }
+                let n = bytes.len();
+                let before = term.drawn_n.load(Ordering::Relaxed);
+                let cap = Instant::now() + SEND_SETTLES;
+                term.input.send(Input::Keys(bytes)).map_err(|_| format!("{id} is closing"))?;
+                info!("terminal {id}: @{handle} typed {n} bytes");
+                // what it did, once the shell has answered and gone quiet (or the cap)
+                let (mut seen, mut quiet_from) = (before, None);
+                loop {
+                    // made before looking, so a chunk that comes between still wakes it
+                    let drawn = term.drawn.notified();
+                    let now_n = term.drawn_n.load(Ordering::Relaxed);
+                    if now_n != seen {
+                        (seen, quiet_from) = (now_n, Some(Instant::now()));
+                    }
+                    let until = quiet_from.map_or(cap, |t| (t + SEND_QUIET).min(cap));
+                    if Instant::now() >= until || term.is_closed() {
+                        break;
+                    }
+                    let _ = tokio::time::timeout_at(until, drawn).await;
+                }
+                Ok(json!({"text": term.screen_now(lines), "sent": n}))
+            }
+            "read" => Ok(json!({"text": term.screen_now(lines)})),
+            "wait" => {
+                let pattern =
+                    p["pattern"].as_str().filter(|x| !x.is_empty() && x.len() <= 1000).ok_or("wait: a pattern")?;
+                // `^` and `$` at each line's ends: a screen is lines
+                let re = regex::RegexBuilder::new(pattern)
+                    .multi_line(true)
+                    .size_limit(1 << 20)
+                    .build()
+                    .map_err(|e| format!("wait: the pattern: {e}"))?;
+                let secs = p["timeout"].as_f64().unwrap_or(30.0).clamp(0.0, WAIT_AT_MOST.as_secs_f64());
+                let deadline = Instant::now() + Duration::from_secs_f64(secs);
+                loop {
+                    // registered before looking, so output that comes between is never missed
+                    let drawn = term.drawn.notified();
+                    let screen = term.screen_now(lines);
+                    if re.is_match(&screen) {
+                        return Ok(json!({"matched": true, "text": screen}));
+                    }
+                    if term.is_closed() || tokio::time::timeout_at(deadline, drawn).await.is_err() {
+                        return Ok(json!({"matched": false, "text": term.screen_now(lines)}));
+                    }
+                }
+            }
+            other => Err(format!("op {other:?}: send, read or wait")),
+        }
+    }
+
     /// One `terminal.open`. Its job lasts as long as the terminal: core takes the job ending as the
     /// terminal closing (and finishes it itself when it closes one), so it's done once it's closed,
     /// or failed with why it couldn't open. Cancelling the job closes the terminal.
     pub async fn perform(self: &Arc<Self>, cmd: &Command) -> Outcome {
+        if cmd.kind == "terminal.drive" {
+            return match self.drive(cmd).await {
+                Ok(result) => Outcome { status: "done", message: "done".into(), result: Some(result) },
+                Err(why) => {
+                    warn!("terminal.drive refused or failed: {why}");
+                    Outcome { status: "failed", message: why, result: None }
+                }
+            };
+        }
         if cmd.kind != "terminal.open" {
             return match self.device_change(cmd).await {
                 Ok((message, result)) => Outcome { status: "done", message, result: Some(result) },
@@ -1772,11 +2143,27 @@ impl Terminals {
                 ("open_id", field("open_id")),
                 ("sealed_key_sha256", json!(signed::sha256_hex(&raw))),
             ])?;
+            // an agent let in by the open, exactly as signed: core can neither add one nor widen one (a longer
+            // time, typing where the person said read) by leaving a signed field out
+            if open.driver.is_some() {
+                for k in ["driver", "driver_until", "driver_mode"] {
+                    match cmd.params.get(k).filter(|x| !x.is_null()) {
+                        Some(x) => v.matches(&[(k, x.clone())])?,
+                        None if v.payload.get(k).is_some_and(|x| !x.is_null()) => {
+                            return Err(format!("what {} signed doesn't match the request ({k})", v.device.fingerprint))
+                        }
+                        None => {}
+                    }
+                }
+            }
             open.signer = Some(v.device.fingerprint.clone());
         } else if allow.requires(kind) {
             return Err(format!(
                 "this machine opens a {kind} only when a device pinned here signs it (`pointman devices add`)"
             ));
+        }
+        if open.signer.is_none() && open.driver.take().is_some() {
+            warn!("terminal {}: an agent named in an open no device signed; not let in", open.terminal);
         }
         open.plain_keys = open.signer.is_none() && !allow.requires("keys");
         open.keys = open.keys && (open.signer.is_some() || !allow.requires("keys"));
@@ -1860,6 +2247,7 @@ impl Terminals {
         kind: Kind,
         key: &[u8; 32],
         away: Option<Instant>,
+        size: (u16, u16),
     ) -> (Arc<Term>, mpsc::UnboundedReceiver<Input>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let since = Duration::from_secs(unix_now().saturating_sub(h.opened));
@@ -1871,6 +2259,11 @@ impl Terminals {
             crypt: RwLock::new(Crypt::new(key, h.epoch)),
             away: Mutex::new(away),
             keys: AtomicBool::new(h.keys),
+            driver: Mutex::new(None),
+            driver_told: Mutex::new(None),
+            screen: (kind == Kind::Shell).then(|| Mutex::new(vt100::Parser::new(size.1, size.0, SCROLLBACK))),
+            drawn: Notify::new(),
+            drawn_n: AtomicU64::new(0),
             signer: h.signer.clone(),
             plain_keys: h.plain_keys,
             inbox: Mutex::default(),
@@ -1924,7 +2317,7 @@ impl Terminals {
         };
         let (from, to) =
             self.keeper_for(spec, &held).await.map_err(|e| format!("starting {}: {e}", shell.display()))?;
-        let (term, input) = self.register(&held, Kind::Shell, key, None);
+        let (term, input) = self.register(&held, Kind::Shell, key, None, (open.cols, open.rows));
         info!(
             "terminal {} opened: a shell ({}) in {target}, {}×{}, keys {}, {}",
             open.terminal,
@@ -1935,6 +2328,10 @@ impl Terminals {
             open.signer.as_deref().map(|f| format!("signed by {f}")).unwrap_or_else(|| "unsigned".into())
         );
         self.ctl(&open.terminal, "opened", self.opened(open.cols, open.rows).await);
+        if let Some((handle, until, mode)) = &open.driver {
+            let until = driver_until(*until, unix_now());
+            self.set_driver(&term, Some(Driver { handle: handle.clone(), until, mode: *mode }), "the signed open");
+        }
         tokio::spawn(self.clone().run_shell(term.clone(), from, to, input));
         Ok((
             term,
@@ -2001,7 +2398,10 @@ impl Terminals {
                     break None;
                 }
                 got = said.recv() => match got {
-                    Some(FromKeeper::Output { at, bytes }) => held.push_back((at, bytes)),
+                    Some(FromKeeper::Output { at, bytes }) => {
+                        term.drew(&bytes);
+                        held.push_back((at, bytes));
+                    }
                     Some(FromKeeper::Epoch(n)) => {
                         if let Some(answer) = epochs.pop_front() {
                             let _ = answer.send(n);
@@ -2027,6 +2427,9 @@ impl Terminals {
                         }
                     }
                     Some(Input::Resize(c, r)) => {
+                        if let Some(screen) = &term.screen {
+                            screen.lock().unwrap().screen_mut().set_size(r, c);
+                        }
                         let _ = to.resize(c, r).await;
                         debug!("terminal {}: resized to {c}×{r}", term.id);
                     }
@@ -2072,7 +2475,7 @@ impl Terminals {
             node_exe: self.opts.node_exe.clone(),
         };
         let (from, to) = self.keeper_for(spec, &held).await?;
-        let (term, input) = self.register(&held, Kind::Session, key, None);
+        let (term, input) = self.register(&held, Kind::Session, key, None, (cols, rows));
         info!("terminal {} opened: {target}'s session (pane {pane}), {cols}×{rows}, keys off", open.terminal);
         self.ctl(&open.terminal, "opened", self.opened(cols, rows).await);
         tokio::spawn(self.clone().run_session(term.clone(), pane.clone(), from, to, input));
@@ -2343,6 +2746,62 @@ mod tests {
         let frame = |e| Crypt::new(&k, e).sealer.seal(TO_APP, 0, b"same");
         assert_ne!(frame(0), frame(1));
         assert!(Crypt::new(&k, 1).sealer.open(TO_APP, 0, &frame(0)).is_none());
+    }
+
+    #[test]
+    fn keys_by_their_names() {
+        assert_eq!(key_bytes("Enter").unwrap(), b"\r");
+        assert_eq!(key_bytes("C-c").unwrap(), [3]);
+        assert_eq!(key_bytes("C-D").unwrap(), [4]);
+        assert_eq!(key_bytes("C-[").unwrap(), [0x1b]);
+        assert_eq!(key_bytes("M-x").unwrap(), b"\x1bx");
+        assert_eq!(key_bytes("M-Enter").unwrap(), b"\x1b\r");
+        assert_eq!(key_bytes("Up").unwrap(), b"\x1b[A");
+        assert_eq!(key_bytes("F5").unwrap(), b"\x1b[15~");
+        assert_eq!(key_bytes("BSpace").unwrap(), [0x7f]);
+        assert_eq!(key_bytes("q").unwrap(), b"q");
+        assert_eq!(key_bytes("é").unwrap(), "é".as_bytes());
+        assert!(key_bytes("Bogus").unwrap_err().contains("isn't a key"));
+        assert!(key_bytes("C-").is_err() && key_bytes("").is_err());
+    }
+
+    #[test]
+    fn a_screen_reads_as_its_last_lines() {
+        let mut p = vt100::Parser::new(5, 20, SCROLLBACK);
+        for n in 1..=12 {
+            p.process(format!("line{n}   \r\n").as_bytes());
+        }
+        let all = screen_text(&mut p, 40);
+        assert_eq!(all, (1..=12).map(|n| format!("line{n}")).collect::<Vec<_>>().join("\n"));
+        assert_eq!(screen_text(&mut p, 3), "line10\nline11\nline12");
+        // colours and cursor moves aren't text; the view's back at the bottom afterwards
+        p.process(b"\x1b[31mred\x1b[0m");
+        assert!(screen_text(&mut p, 2).ends_with("line12\nred"));
+        assert_eq!(p.screen().scrollback(), 0);
+        assert_eq!(screen_text(&mut vt100::Parser::new(5, 20, 0), 10), "");
+    }
+
+    #[test]
+    fn an_agent_is_let_in_for_an_hour_and_never_more_than_8() {
+        let now = 1_760_000_000;
+        assert_eq!(driver_until(None, now), now + 3600);
+        assert_eq!(driver_until(Some(now + 60), now), now + 60);
+        assert_eq!(driver_until(Some(now + 10 * 3600), now), now + 8 * 3600);
+        let o = parse_open(&json!({"terminal": "term_1", "kind": "shell", "sealed_key": "k", "driver": "panels",
+                                   "driver_until": now + 60, "driver_mode": "read"}))
+        .unwrap();
+        assert_eq!(o.driver, Some(("panels".into(), Some(now + 60), Mode::Read)));
+        let o = parse_open(&json!({"terminal": "term_1", "kind": "shell", "sealed_key": "k", "driver": "panels"}));
+        assert_eq!(o.unwrap().driver, Some(("panels".into(), None, Mode::Type)));
+        let refused = |p: Value| parse_open(&p).unwrap_err();
+        assert!(refused(json!({"terminal": "term_1", "kind": "session", "handle": "scene", "sealed_key": "k",
+                               "driver": "panels"}))
+        .contains("driver"));
+        assert!(refused(json!({"terminal": "term_1", "kind": "shell", "sealed_key": "k", "driver": "Panels!"}))
+            .contains("driver"));
+        assert!(refused(json!({"terminal": "term_1", "kind": "shell", "sealed_key": "k", "driver": "panels",
+                               "driver_mode": "root"}))
+        .contains("driver_mode"));
     }
 
     #[test]

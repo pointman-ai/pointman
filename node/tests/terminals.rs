@@ -2315,3 +2315,171 @@ async fn adopting_checks_this_machine_still_allows_it() {
     }
     panic!("its keeper stayed:\n{}", second.log_text());
 }
+
+// ------------------------------------------------------------------------------- an agent drives a shell
+
+/// A node taking terminals and agents' drives, its shells signed by `phone`.
+fn driving_node(dir: &Scratch, core: &Mock, phone: &Phone, extra: &[&str]) -> Node {
+    let (key, allow) =
+        (dir.path("secret.key").to_string_lossy().into_owned(), pinned(dir, r#"["shell"]"#, false, &[phone]));
+    let mut args = vec![
+        "--kinds",
+        "terminal.open,terminal.drive",
+        "--machine",
+        MACHINE,
+        "--key-file",
+        &key,
+        "--allow-file",
+        &allow,
+        "--shell",
+        "/bin/sh",
+    ];
+    args.extend_from_slice(extra);
+    Node::start(dir, &core.url(), TOKEN, &args)
+}
+
+/// A signed shell's open with an agent let in (`driver` fields in the signature and the body alike).
+fn driven_shell(job: i64, id: &str, app: &App, dir: &Scratch, phone: &Phone, nonce: u32, driver: Value) -> Value {
+    let oid = format!("open-{nonce:016x}");
+    let mut payload = open_payload(app, &oid, &dir.0, nonce);
+    let mut cmd = signed_shell(job, id, app, &dir.0, &oid, Value::Null);
+    for (k, v) in driver.as_object().unwrap() {
+        payload[k] = v.clone();
+        cmd["params"][k] = v.clone();
+    }
+    cmd["params"]["signed"] = phone.sign(&payload);
+    cmd
+}
+
+fn drive(job: i64, id: &str, handle: &str, op: Value) -> Value {
+    let mut params = json!({"terminal": id, "handle": handle});
+    for (k, v) in op.as_object().unwrap() {
+        params[k] = v.clone();
+    }
+    json!({"t": "command", "id": job, "kind": "terminal.drive", "params": params})
+}
+
+/// A sealed control in a signed terminal's frame (tag 0x01).
+fn sealed(app: &mut App, id: &str, control: Value) -> Value {
+    let mut b = vec![1u8];
+    b.extend(serde_json::to_vec(&control).unwrap());
+    app.frame_bytes(id, &b)
+}
+
+/// Panel Control (thread 7347): an agent the person lets in types into the shell, reads it and waits on it;
+/// read only when that's all it's let do; never an agent it didn't name, nor after the person takes it back.
+#[tokio::test]
+async fn an_agent_drives_a_shell_the_person_lets_it_into() {
+    let dir = Scratch::new("tdrive");
+    let mut core = Mock::start(Opts::default()).await;
+    let phone = Phone::new(21);
+    let _node = driving_node(&dir, &core, &phone, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let (id, mut app) = ("term_dv1", App::new(&dir.path("secret.key"), 101, "shell"));
+    let until = unix_now() as u64 + 600;
+    let driver = json!({"driver": "panels", "driver_until": until, "driver_mode": "type"});
+    ctl.send(Ctl::Send(driven_shell(1201, id, &app, &dir, &phone, 1, driver))).unwrap();
+    ctl_frame(&mut core, id, "opened", 5.0).await;
+    let told = ctl_frame(&mut core, id, "driver", 5.0).await;
+    assert_eq!((told["handle"].clone(), told["mode"].clone()), (json!("panels"), json!("type")), "{told}");
+    assert_eq!(told["until"], json!(until));
+
+    // it types, and the screen comes back
+    ctl.send(Ctl::Send(drive(
+        1202,
+        id,
+        "panels",
+        json!({"op": "send", "text": "echo DRIVE_$((6*7))", "keys": ["Enter"]}),
+    )))
+    .unwrap();
+    let r = report(&mut core, 1202).await;
+    assert_eq!(r["status"], "done", "{r}");
+    // it waits for what a slower command prints, and reads a few lines
+    ctl.send(Ctl::Send(drive(
+        1203,
+        id,
+        "panels",
+        json!({"op": "send", "text": "sleep 0.5; echo WAITED_$((1+1))", "keys": ["Enter"]}),
+    )))
+    .unwrap();
+    report(&mut core, 1203).await;
+    ctl.send(Ctl::Send(drive(1204, id, "panels", json!({"op": "wait", "pattern": "^WAITED_\\d+$", "timeout": 10}))))
+        .unwrap();
+    let r = report(&mut core, 1204).await;
+    assert_eq!(r["result"]["matched"], true, "{r}");
+    let text = r["result"]["text"].as_str().unwrap();
+    assert!(text.contains("DRIVE_42") && text.contains("WAITED_2"), "{text}");
+    ctl.send(Ctl::Send(drive(1205, id, "panels", json!({"op": "read", "lines": 2})))).unwrap();
+    let r = report(&mut core, 1205).await;
+    assert!(r["result"]["text"].as_str().unwrap().lines().count() <= 2, "{r}");
+    // a wait that never matches says so, in its time
+    ctl.send(Ctl::Send(drive(1206, id, "panels", json!({"op": "wait", "pattern": "NEVER_HERE", "timeout": 1}))))
+        .unwrap();
+    assert_eq!(report(&mut core, 1206).await["result"]["matched"], false);
+    // another agent isn't let in
+    refused(&mut core, &ctl, 1207, drive(0, id, "scene", json!({"op": "read"})), "isn't let into").await;
+
+    // the person lets it only read now (sealed): it reads, but can't type
+    let control = json!({"op": "driver", "handle": "panels", "until": until, "mode": "read"});
+    ctl.send(Ctl::Send(sealed(&mut app, id, control))).unwrap();
+    assert_eq!(ctl_frame(&mut core, id, "driver", 5.0).await["mode"], "read");
+    refused(&mut core, &ctl, 1208, drive(0, id, "panels", json!({"op": "send", "text": "x"})), "may read").await;
+    ctl.send(Ctl::Send(drive(1209, id, "panels", json!({"op": "read"})))).unwrap();
+    assert_eq!(report(&mut core, 1209).await["status"], "done");
+
+    // core can't let anyone in: a driver control in the clear is ignored
+    ctl.send(Ctl::Send(json!({"t": "term_ctl", "id": id, "op": "driver", "handle": "scene", "mode": "type"}))).unwrap();
+    refused(&mut core, &ctl, 1210, drive(0, id, "scene", json!({"op": "send", "text": "x"})), "isn't let into").await;
+
+    // the person takes it back
+    ctl.send(Ctl::Send(sealed(&mut app, id, json!({"op": "driver", "handle": null})))).unwrap();
+    assert_eq!(ctl_frame(&mut core, id, "driver", 5.0).await["handle"], Value::Null);
+    refused(&mut core, &ctl, 1211, drive(0, id, "panels", json!({"op": "read"})), "isn't let into").await;
+}
+
+/// Panel Control: an agent is let in only by what the person's device signed or sealed. An unsigned open's
+/// driver is ignored, and a signed one whose driver fields core changed (or left out) is refused.
+#[tokio::test]
+async fn core_cant_let_an_agent_in() {
+    let dir = Scratch::new("tdrivenot");
+    let mut core = Mock::start(Opts::default()).await;
+    let phone = Phone::new(22);
+    let _node = driving_node(&dir, &core, &phone, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let until = unix_now() as u64 + 600;
+
+    // a driver in the body the device didn't sign
+    let app = App::new(&dir.path("secret.key"), 102, "shell");
+    let mut cmd = driven_shell(0, "term_dn1", &app, &dir, &phone, 2, json!({}));
+    cmd["params"]["driver"] = json!("panels");
+    refused(&mut core, &ctl, 1221, cmd, "doesn't match the request (driver)").await;
+    // read, as signed, made type by core leaving the mode out
+    let app = App::new(&dir.path("secret.key"), 103, "shell");
+    let signed = json!({"driver": "panels", "driver_until": until, "driver_mode": "read"});
+    let mut cmd = driven_shell(0, "term_dn2", &app, &dir, &phone, 3, signed);
+    cmd["params"].as_object_mut().unwrap().remove("driver_mode");
+    refused(&mut core, &ctl, 1222, cmd, "doesn't match the request (driver_mode)").await;
+    // a longer time than signed
+    let app = App::new(&dir.path("secret.key"), 104, "shell");
+    let mut cmd =
+        driven_shell(0, "term_dn3", &app, &dir, &phone, 4, json!({"driver": "panels", "driver_until": until}));
+    cmd["params"]["driver_until"] = json!(until + 3600);
+    refused(&mut core, &ctl, 1223, cmd, "doesn't match the request (driver_until)").await;
+}
+
+/// Panel Control: an agent's time in a shell runs out, and the app hears so.
+#[tokio::test]
+async fn an_agents_time_runs_out() {
+    let dir = Scratch::new("tdriveend");
+    let mut core = Mock::start(Opts::default()).await;
+    let phone = Phone::new(23);
+    let _node = driving_node(&dir, &core, &phone, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let (id, app) = ("term_de1", App::new(&dir.path("secret.key"), 105, "shell"));
+    let driver = json!({"driver": "panels", "driver_until": unix_now() as u64 + 2});
+    ctl.send(Ctl::Send(driven_shell(1231, id, &app, &dir, &phone, 5, driver))).unwrap();
+    assert_eq!(ctl_frame(&mut core, id, "driver", 5.0).await["handle"], "panels");
+    let over = ctl_frame(&mut core, id, "driver", 10.0).await;
+    assert_eq!(over["handle"], Value::Null, "{over}");
+    refused(&mut core, &ctl, 1232, drive(0, id, "panels", json!({"op": "read"})), "isn't let into").await;
+}

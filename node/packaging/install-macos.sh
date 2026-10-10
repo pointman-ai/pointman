@@ -12,7 +12,7 @@
 # on this machine (agent.run: one that isn't resident runs as `claude -p`, node/src/runs.rs),
 # and its allowlist gets each folder in this machine's wake.toml (nothing else: add more with
 # `pointman allow --folder <path>`).
-# --with-terminals: it also takes the apps' terminals and agents' questions (terminal.open, session.answer;
+# --with-terminals: it also takes the apps' terminals and agents' questions (terminal.open, terminal.drive, session.answer;
 # MB-259), and its allowlist switches on both kinds of terminal (session, shell) and agents' questions.
 # Undo them with `pointman allow --terminals off --questions off`: the node then refuses every terminal and
 # answer, whatever core sends.
@@ -50,7 +50,7 @@ while [ $# -gt 0 ]; do
 done
 KINDS=${1:-node_ping,secret_read,secret_save,secret_reseal}
 if [ "$WAKES" = yes ]; then KINDS="$KINDS,agent.wake,agent.prompt,agent.stop,agent.run"; fi
-if [ "$TERMINALS" = yes ]; then KINDS="$KINDS,terminal.open,session.answer,device.allow,device.remove,permission.add,permission.list,folder.allow"; fi
+if [ "$TERMINALS" = yes ]; then KINDS="$KINDS,terminal.open,terminal.drive,session.answer,device.allow,device.remove,permission.add,permission.list,folder.allow"; fi
 if [ "$ALONE" = yes ]; then KINDS="$KINDS,spawn,despawn,rename_agent,health.check,health.fix,extension.install,extension.remove"; fi
 cargo build --release --manifest-path "$HERE/Cargo.toml"
 mkdir -p "$HOME/.local/bin" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
