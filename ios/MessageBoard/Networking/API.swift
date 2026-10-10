@@ -73,6 +73,67 @@ struct API {
         return Me(name: me.name, role: me.workspaces.first?.role ?? me.role ?? "member")
     }
 
+    // MARK: the first screen
+
+    /// Everything the first screen needs, in one request (GET …/launch; ionet and iolaunch, thread 7376):
+    /// it was about 17. Each part is what its own call here gives, nil when core couldn't make it
+    /// (`errors` says why), so the rest still draws. `since`: the app's local midnight, for Today's runs,
+    /// results and tasks done.
+    func launch(since: Date) async throws -> Launch {
+        let v1 = v1
+        let got = try await v1.launch(in: try await ws(), since: since)
+        if let me = got.me { await v1.learn(me) }          // first: channels are titled by who you are
+        let agents = got.agents.map { Dictionary($0.map { ($0.handle, $0) }, uniquingKeysWith: { a, _ in a }) }
+        return Launch(
+            cursor: got.cursor,
+            me: got.me.map { WhoAmI(name: $0.name, role: $0.workspaces.first?.role ?? $0.role ?? "member", member: V1Models.member($0)) },
+            members: got.members.map { $0.map { V1Models.member($0, agents: agents) } },
+            channels: got.channels.map { $0.compactMap { V1Models.channel($0, me: Directory.shared.me) } },
+            inbox: got.inbox.map(V1Models.inbox),
+            needsYou: got.needsYou.map { $0.compactMap(V1Models.needsYou) },
+            runs: got.runs.map { $0.items.compactMap(V1Models.run) },
+            status: got.status.map { V1Models.status($0, nodes: got.nodes ?? []) },
+            machineKeys: got.machineKeys.map { $0.map(V1Models.machineKey) },
+            config: got.config.flatMap(AppConfig.init(core:)),
+            themes: got.themes?.version,
+            layout: got.layout.flatMap(PaneLayout.init(core:)),
+            docs: got.docs,
+            extensions: got.extensions,
+            projects: got.projects.map { $0.compactMap { p in
+                (try? JSONEncoder().encode(p)).flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }.flatMap(ConnectedProject.init)
+            } },
+            closed: got.closed?.items,
+            errors: got.errors?.additionalProperties ?? [:])
+    }
+
+    /// The first screen as GET …/launch answers it, in the apps' own models.
+    struct Launch {
+        /// where to follow core's events from: read before the rest, so nothing made meanwhile is missed
+        var cursor: String
+        var me: WhoAmI?
+        var members: [Member]?
+        var channels: [Channel]?
+        /// what's arrived since `since`
+        var inbox: InboxPage?
+        var needsYou: [NeedsYouItem]?
+        /// every run at work since `since`, the running ones too
+        var runs: [AgentRun]?
+        /// core and the machines' nodes (`status()`)
+        var status: ServerStatus?
+        var machineKeys: [MachineKey]?
+        var config: AppConfig?
+        /// your themes' version: asked for (`myThemes`) only when it moved
+        var themes: Int?
+        var layout: PaneLayout?
+        var docs: [BoardV1.Doc]?
+        var extensions: [BoardV1.Extension]?
+        var projects: [ConnectedProject]?
+        /// tasks done since `since`
+        var closed: [BoardV1.Item]?
+        /// the parts core couldn't make, and why
+        var errors: [String: String]
+    }
+
     // MARK: channels
 
     func channels() async throws -> [Channel] {

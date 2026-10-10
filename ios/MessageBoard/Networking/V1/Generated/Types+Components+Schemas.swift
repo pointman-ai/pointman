@@ -1525,6 +1525,10 @@ extension Components {
             internal var key: Swift.String
             /// - Remark: Generated from `#/components/schemas/DeviceOut/name`.
             internal var name: Swift.String
+            /// shares its panes with the person's other devices that share (PUT /v1/me/devices/{id})
+            ///
+            /// - Remark: Generated from `#/components/schemas/DeviceOut/shares`.
+            internal var shares: Swift.Bool?
             /// Creates a new `DeviceOut`.
             ///
             /// - Parameters:
@@ -1534,13 +1538,15 @@ extension Components {
             ///   - id:
             ///   - key:
             ///   - name:
+            ///   - shares: shares its panes with the person's other devices that share (PUT /v1/me/devices/{id})
             internal init(
                 createdAt: Swift.String,
                 current: Swift.Bool? = nil,
                 fingerprint: Swift.String,
                 id: Swift.String,
                 key: Swift.String,
-                name: Swift.String
+                name: Swift.String,
+                shares: Swift.Bool? = nil
             ) {
                 self.createdAt = createdAt
                 self.current = current
@@ -1548,6 +1554,7 @@ extension Components {
                 self.id = id
                 self.key = key
                 self.name = name
+                self.shares = shares
             }
             internal enum CodingKeys: String, CodingKey {
                 case createdAt = "created_at"
@@ -1556,6 +1563,24 @@ extension Components {
                 case id
                 case key
                 case name
+                case shares
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/DeviceSettings`.
+        internal struct DeviceSettings: Codable, Hashable, Sendable {
+            /// on: this device moves onto the shared layout (its own becomes it when there's none yet); off: it gets a copy of the shared one as its own
+            ///
+            /// - Remark: Generated from `#/components/schemas/DeviceSettings/share_panes`.
+            internal var sharePanes: Swift.Bool
+            /// Creates a new `DeviceSettings`.
+            ///
+            /// - Parameters:
+            ///   - sharePanes: on: this device moves onto the shared layout (its own becomes it when there's none yet); off: it gets a copy of the shared one as its own
+            internal init(sharePanes: Swift.Bool) {
+                self.sharePanes = sharePanes
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case sharePanes = "share_panes"
             }
         }
         /// - Remark: Generated from `#/components/schemas/DocOut`.
@@ -1707,7 +1732,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/job`.
             internal var job: Components.Schemas.JobOut?
-            /// layout.updated (yours): your layout as it is now
+            /// layout.updated: this device's layout as it is now
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/layout`.
             internal var layout: Components.Schemas.LayoutOut?
@@ -1755,7 +1780,7 @@ extension Components {
             internal var themes: Components.Schemas.ThemesVersion?
             /// - Remark: Generated from `#/components/schemas/EventOut/thread`.
             internal var thread: Swift.String?
-            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (yours: your panes' layout, saved from another device or by an agent of yours) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now)
+            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/type`.
             internal var _type: Swift.String
@@ -1777,7 +1802,7 @@ extension Components {
             ///   - folder: folder.updated: the card as it is now (also in `post`)
             ///   - item: item.created / item.updated / item.moved: the item as it is now
             ///   - job: job.updated: the job as it is now
-            ///   - layout: layout.updated (yours): your layout as it is now
+            ///   - layout: layout.updated: this device's layout as it is now
             ///   - move: item.moved: the move
             ///   - permission: permission.updated: the request as it is now (also in `post`)
             ///   - post:
@@ -1790,7 +1815,7 @@ extension Components {
             ///   - status: thread.status: what's going on in the thread now
             ///   - themes: themes.updated (yours): your themes' version now; GET /v1/me/themes has them
             ///   - thread:
-            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (yours: your panes' layout, saved from another device or by an agent of yours) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now)
+            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now)
             ///   - work: work.updated: that agent at work now, as GET …/at-work shows it (empty: it's stopped)
             ///   - workspace:
             internal init(
@@ -4245,6 +4270,191 @@ extension Components {
                 case title
             }
         }
+        /// What an app's first screen needs, each part as its own route answers it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/LaunchOut`.
+        internal struct LaunchOut: Codable, Hashable, Sendable {
+            /// …/agents: which wake when mentioned
+            ///
+            /// - Remark: Generated from `#/components/schemas/LaunchOut/agents`.
+            internal var agents: [Components.Schemas.AgentOut]?
+            /// …/channels, with your unread counts
+            ///
+            /// - Remark: Generated from `#/components/schemas/LaunchOut/channels`.
+            internal var channels: [Components.Schemas.ChannelOut]?
+            /// …/items: tasks done since `since` (up to 500); null without it
+            ///
+            /// - Remark: Generated from `#/components/schemas/LaunchOut/closed`.
+            internal var closed: Components.Schemas.PageItemOut?
+            /// GET /v1/me/config
+            ///
+            /// - Remark: Generated from `#/components/schemas/LaunchOut/config`.
+            internal var config: Components.Schemas.ConfigOut?
+            /// follow `…/events` from here: read before the rest, so nothing that changed while this was built is missed
+            ///
+            /// - Remark: Generated from `#/components/schemas/LaunchOut/cursor`.
+            internal var cursor: Swift.String
+            /// …/docs
+            ///
+            /// - Remark: Generated from `#/components/schemas/LaunchOut/docs`.
+            internal var docs: [Components.Schemas.DocOut]?
+            /// each part that failed (it's null), and why
+            ///
+            /// - Remark: Generated from `#/components/schemas/LaunchOut/errors`.
+            internal struct ErrorsPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: [String: Swift.String]
+                /// Creates a new `ErrorsPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: [String: Swift.String] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// each part that failed (it's null), and why
+            ///
+            /// - Remark: Generated from `#/components/schemas/LaunchOut/errors`.
+            internal var errors: Components.Schemas.LaunchOut.ErrorsPayload?
+            /// …/extensions
+            ///
+            /// - Remark: Generated from `#/components/schemas/LaunchOut/extensions`.
+            internal var extensions: [Components.Schemas.WorkspaceExtensionOut]?
+            /// …/inbox: since `since` (up to 200), else its first 100
+            ///
+            /// - Remark: Generated from `#/components/schemas/LaunchOut/inbox`.
+            internal var inbox: Components.Schemas.InboxPage?
+            /// …/layout: this device's
+            ///
+            /// - Remark: Generated from `#/components/schemas/LaunchOut/layout`.
+            internal var layout: Components.Schemas.LayoutOut?
+            /// …/machines: machines' keys for secrets
+            ///
+            /// - Remark: Generated from `#/components/schemas/LaunchOut/machine_keys`.
+            internal var machineKeys: [Components.Schemas.MachineKeyOut]?
+            /// GET /v1/me
+            ///
+            /// - Remark: Generated from `#/components/schemas/LaunchOut/me`.
+            internal var me: Components.Schemas.MeOut?
+            /// …/members
+            ///
+            /// - Remark: Generated from `#/components/schemas/LaunchOut/members`.
+            internal var members: [Components.Schemas.MemberOut]?
+            /// …/needs-you
+            ///
+            /// - Remark: Generated from `#/components/schemas/LaunchOut/needs_you`.
+            internal var needsYou: [Components.Schemas.NeedsYouItem]?
+            /// …/nodes
+            ///
+            /// - Remark: Generated from `#/components/schemas/LaunchOut/nodes`.
+            internal var nodes: [Components.Schemas.NodeOut]?
+            /// …/projects
+            ///
+            /// - Remark: Generated from `#/components/schemas/LaunchOut/projects`.
+            internal var projects: [Components.Schemas.ConnectedProject]?
+            /// …/runs: those at work at any time since `since` (the running ones too, up to 100), else the running ones
+            ///
+            /// - Remark: Generated from `#/components/schemas/LaunchOut/runs`.
+            internal var runs: Components.Schemas.PageRunOut?
+            /// …/status: core's version and the workspace's counts
+            ///
+            /// - Remark: Generated from `#/components/schemas/LaunchOut/status`.
+            internal var status: Components.Schemas.StatusOut?
+            /// your themes' version: GET /v1/me/themes once it moved
+            ///
+            /// - Remark: Generated from `#/components/schemas/LaunchOut/themes`.
+            internal var themes: Components.Schemas.ThemesVersion?
+            /// Creates a new `LaunchOut`.
+            ///
+            /// - Parameters:
+            ///   - agents: …/agents: which wake when mentioned
+            ///   - channels: …/channels, with your unread counts
+            ///   - closed: …/items: tasks done since `since` (up to 500); null without it
+            ///   - config: GET /v1/me/config
+            ///   - cursor: follow `…/events` from here: read before the rest, so nothing that changed while this was built is missed
+            ///   - docs: …/docs
+            ///   - errors: each part that failed (it's null), and why
+            ///   - extensions: …/extensions
+            ///   - inbox: …/inbox: since `since` (up to 200), else its first 100
+            ///   - layout: …/layout: this device's
+            ///   - machineKeys: …/machines: machines' keys for secrets
+            ///   - me: GET /v1/me
+            ///   - members: …/members
+            ///   - needsYou: …/needs-you
+            ///   - nodes: …/nodes
+            ///   - projects: …/projects
+            ///   - runs: …/runs: those at work at any time since `since` (the running ones too, up to 100), else the running ones
+            ///   - status: …/status: core's version and the workspace's counts
+            ///   - themes: your themes' version: GET /v1/me/themes once it moved
+            internal init(
+                agents: [Components.Schemas.AgentOut]? = nil,
+                channels: [Components.Schemas.ChannelOut]? = nil,
+                closed: Components.Schemas.PageItemOut? = nil,
+                config: Components.Schemas.ConfigOut? = nil,
+                cursor: Swift.String,
+                docs: [Components.Schemas.DocOut]? = nil,
+                errors: Components.Schemas.LaunchOut.ErrorsPayload? = nil,
+                extensions: [Components.Schemas.WorkspaceExtensionOut]? = nil,
+                inbox: Components.Schemas.InboxPage? = nil,
+                layout: Components.Schemas.LayoutOut? = nil,
+                machineKeys: [Components.Schemas.MachineKeyOut]? = nil,
+                me: Components.Schemas.MeOut? = nil,
+                members: [Components.Schemas.MemberOut]? = nil,
+                needsYou: [Components.Schemas.NeedsYouItem]? = nil,
+                nodes: [Components.Schemas.NodeOut]? = nil,
+                projects: [Components.Schemas.ConnectedProject]? = nil,
+                runs: Components.Schemas.PageRunOut? = nil,
+                status: Components.Schemas.StatusOut? = nil,
+                themes: Components.Schemas.ThemesVersion? = nil
+            ) {
+                self.agents = agents
+                self.channels = channels
+                self.closed = closed
+                self.config = config
+                self.cursor = cursor
+                self.docs = docs
+                self.errors = errors
+                self.extensions = extensions
+                self.inbox = inbox
+                self.layout = layout
+                self.machineKeys = machineKeys
+                self.me = me
+                self.members = members
+                self.needsYou = needsYou
+                self.nodes = nodes
+                self.projects = projects
+                self.runs = runs
+                self.status = status
+                self.themes = themes
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agents
+                case channels
+                case closed
+                case config
+                case cursor
+                case docs
+                case errors
+                case extensions
+                case inbox
+                case layout
+                case machineKeys = "machine_keys"
+                case me
+                case members
+                case needsYou = "needs_you"
+                case nodes
+                case projects
+                case runs
+                case status
+                case themes
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/Layout`.
         internal struct Layout: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Layout/PanelsPayload`.
@@ -4329,10 +4539,15 @@ extension Components {
                 case windows
             }
         }
-        /// A person's layout in a workspace: the same on each of their devices (docs/dev/panes.md).
+        /// A device's layout in a workspace: its own, or the one its person's devices that share use
+        /// (docs/dev/panes.md, thread 7235).
         ///
         /// - Remark: Generated from `#/components/schemas/LayoutOut`.
         internal struct LayoutOut: Codable, Hashable, Sendable {
+            /// the device whose layout this is, the caller's; null for a token with no device (the CLI, a node), which reads the shared one
+            ///
+            /// - Remark: Generated from `#/components/schemas/LayoutOut/device`.
+            internal var device: Components.Schemas.PaneDevice?
             /// - Remark: Generated from `#/components/schemas/LayoutOut/updated_at`.
             internal var updatedAt: Swift.String?
             /// who saved it last (a handle: you, or an agent of yours)
@@ -4368,22 +4583,26 @@ extension Components {
             /// Creates a new `LayoutOut`.
             ///
             /// - Parameters:
+            ///   - device: the device whose layout this is, the caller's; null for a token with no device (the CLI, a node), which reads the shared one
             ///   - updatedAt:
             ///   - updatedBy: who saved it last (a handle: you, or an agent of yours)
             ///   - version: 0: none saved yet
             ///   - windows:
             internal init(
+                device: Components.Schemas.PaneDevice? = nil,
                 updatedAt: Swift.String? = nil,
                 updatedBy: Swift.String? = nil,
                 version: Swift.Int,
                 windows: Components.Schemas.LayoutOut.WindowsPayload? = nil
             ) {
+                self.device = device
                 self.updatedAt = updatedAt
                 self.updatedBy = updatedBy
                 self.version = version
                 self.windows = windows
             }
             internal enum CodingKeys: String, CodingKey {
+                case device
                 case updatedAt = "updated_at"
                 case updatedBy = "updated_by"
                 case version
@@ -6015,6 +6234,25 @@ extension Components {
         internal struct NewTerminal: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/NewTerminal/cols`.
             internal var cols: Swift.Int
+            /// shell: the agent (its handle, no @) let type in it, as the layout pane an agent opened says (docs/dev/agent-terminals.md); signed with driver_until
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewTerminal/driver`.
+            internal var driver: Swift.String?
+            /// what the driver may do: read it, or type and read
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewTerminal/driver_mode`.
+            internal enum DriverModePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case read = "read"
+                case _type = "type"
+            }
+            /// what the driver may do: read it, or type and read
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewTerminal/driver_mode`.
+            internal var driverMode: Components.Schemas.NewTerminal.DriverModePayload?
+            /// until when the driver may type: unix seconds, at most 8 h ahead
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewTerminal/driver_until`.
+            internal var driverUntil: Swift.Int?
             /// shell: where it starts; default home
             ///
             /// - Remark: Generated from `#/components/schemas/NewTerminal/folder`.
@@ -6036,6 +6274,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NewTerminal/open_id`.
             internal var openId: Swift.String?
+            /// the layout pane's `ref` this opens, for routing an agent's typing; not signed
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewTerminal/pane_ref`.
+            internal var paneRef: Swift.String?
             /// - Remark: Generated from `#/components/schemas/NewTerminal/rows`.
             internal var rows: Swift.Int
             /// a fresh random 32-byte key, sealed to the machine's key (docs/dev/terminals.md)
@@ -6050,42 +6292,58 @@ extension Components {
             ///
             /// - Parameters:
             ///   - cols:
+            ///   - driver: shell: the agent (its handle, no @) let type in it, as the layout pane an agent opened says (docs/dev/agent-terminals.md); signed with driver_until
+            ///   - driverMode: what the driver may do: read it, or type and read
+            ///   - driverUntil: until when the driver may type: unix seconds, at most 8 h ahead
             ///   - folder: shell: where it starts; default home
             ///   - handle: session: the agent (its one session)
             ///   - kind:
             ///   - machine:
             ///   - openId: a random id the app picks, in its signature: the node binds the terminal to it
+            ///   - paneRef: the layout pane's `ref` this opens, for routing an agent's typing; not signed
             ///   - rows:
             ///   - sealedKey: a fresh random 32-byte key, sealed to the machine's key (docs/dev/terminals.md)
             ///   - signed: op "terminal.open", kind, handle, folder, open_id and sealed_key_sha256 (of its 92 bytes, lowercase hex)
             internal init(
                 cols: Swift.Int,
+                driver: Swift.String? = nil,
+                driverMode: Components.Schemas.NewTerminal.DriverModePayload? = nil,
+                driverUntil: Swift.Int? = nil,
                 folder: Swift.String? = nil,
                 handle: Swift.String? = nil,
                 kind: Components.Schemas.NewTerminal.KindPayload,
                 machine: Swift.String,
                 openId: Swift.String? = nil,
+                paneRef: Swift.String? = nil,
                 rows: Swift.Int,
                 sealedKey: Swift.String,
                 signed: Components.Schemas.Signed? = nil
             ) {
                 self.cols = cols
+                self.driver = driver
+                self.driverMode = driverMode
+                self.driverUntil = driverUntil
                 self.folder = folder
                 self.handle = handle
                 self.kind = kind
                 self.machine = machine
                 self.openId = openId
+                self.paneRef = paneRef
                 self.rows = rows
                 self.sealedKey = sealedKey
                 self.signed = signed
             }
             internal enum CodingKeys: String, CodingKey {
                 case cols
+                case driver
+                case driverMode = "driver_mode"
+                case driverUntil = "driver_until"
                 case folder
                 case handle
                 case kind
                 case machine
                 case openId = "open_id"
+                case paneRef = "pane_ref"
                 case rows
                 case sealedKey = "sealed_key"
                 case signed
@@ -6872,6 +7130,40 @@ extension Components {
                 case code
                 case expiresAt = "expires_at"
                 case link
+            }
+        }
+        /// One of a person's devices, as its panes go (James, thread 7235): its own layout, or the one it shares
+        /// with their other devices that share.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneDevice`.
+        internal struct PaneDevice: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneDevice/id`.
+            internal var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PaneDevice/name`.
+            internal var name: Swift.String
+            /// uses the layout shared by the person's devices that share; off by default
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneDevice/shares`.
+            internal var shares: Swift.Bool
+            /// Creates a new `PaneDevice`.
+            ///
+            /// - Parameters:
+            ///   - id:
+            ///   - name:
+            ///   - shares: uses the layout shared by the person's devices that share; off by default
+            internal init(
+                id: Swift.String,
+                name: Swift.String,
+                shares: Swift.Bool
+            ) {
+                self.id = id
+                self.name = name
+                self.shares = shares
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case name
+                case shares
             }
         }
         /// A pane: its frames go on the stream as `pane` and `pane_ctl` with this id (docs/dev/panes.md).

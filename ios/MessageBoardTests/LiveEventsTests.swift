@@ -73,6 +73,30 @@ final class LiveEventsTests: XCTestCase {
         XCTAssertEqual(model.liveItems.map(\.id), ["item_5"])
     }
 
+    /// The first screen in one request (GET …/launch), each part in the apps' own models. Needs a board:
+    /// TEST_RUNNER_DAILIES_SERVER and _TOKEN.
+    func testTheFirstScreenIsOneRequest() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let server = env["DAILIES_SERVER"].flatMap(URL.init(string:)), let token = env["DAILIES_TOKEN"] else {
+            throw XCTSkip("set TEST_RUNNER_DAILIES_SERVER and _TOKEN")
+        }
+        let api = API(baseURL: server, token: token)
+        let got = try await api.launch(since: Calendar.current.startOfDay(for: .now))
+        XCTAssertEqual(got.errors, [:])
+        XCTAssertTrue(got.cursor.hasPrefix("evt_"), got.cursor)
+        XCTAssertNotNil(got.me)
+        XCTAssertFalse(got.channels?.isEmpty ?? true, "a board has #general at least")
+        XCTAssertNotNil(got.members)
+        XCTAssertNotNil(got.inbox)
+        XCTAssertNotNil(got.needsYou)
+        XCTAssertNotNil(got.runs)
+        XCTAssertNotNil(got.status)
+        XCTAssertNotNil(got.config)
+        XCTAssertNotNil(got.closed)
+        let channels = try await api.channels()
+        XCTAssertEqual(got.channels?.map(\.id), channels.map(\.id), "the same channels as their own route")
+    }
+
     /// Away, the long polls under way stop at once, and no other is asked until the app is back.
     func testAwayStopsTheLongPollsUntilBack() async throws {
         let model = try model()

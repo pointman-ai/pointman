@@ -140,6 +140,16 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /me/devices`.
     /// - Remark: Generated from `#/paths//me/devices/post(addDevice)`.
     func addDevice(_ input: Operations.AddDevice.Input) async throws -> Operations.AddDevice.Output
+    /// Set Device
+    ///
+    /// One of your devices' settings: `share_panes` (James, thread 7235). Each device keeps its own panes
+    /// unless you share them: on, it moves onto the layout your devices that share use (its own becomes it when
+    /// there's none yet); off, it gets a copy of that as its own. Its apps get `layout.updated`. Yours only;
+    /// audited.
+    ///
+    /// - Remark: HTTP `PUT /me/devices/{device}`.
+    /// - Remark: Generated from `#/paths//me/devices/{device}/put(setDevice)`.
+    func setDevice(_ input: Operations.SetDevice.Input) async throws -> Operations.SetDevice.Output
     /// Remove Device
     ///
     /// Forget one of your devices' keys here. Nodes that pinned it keep it until it's unpinned there
@@ -356,8 +366,9 @@ internal protocol APIProtocol: Sendable {
     /// List Events
     ///
     /// What happened since `after`, oldest first. Without `after`: no events, just the cursor to
-    /// follow from. With `wait`, a long poll: it answers as soon as there's something. Apps on the
-    /// stream get the same events pushed (`event` frames).
+    /// follow from. With `wait`, a long poll: it answers as soon as there's something, or, when all there is
+    /// are `batch` kinds, once they've gathered for `batch_wait` seconds (ionet, thread 7376 [7455]). Apps on
+    /// the stream get the same events pushed (`event` frames).
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/events`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/events/get(listEvents)`.
@@ -664,8 +675,8 @@ internal protocol APIProtocol: Sendable {
     /// List Items
     ///
     /// Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer
-    /// (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`. With
-    /// `q`, the best matches first instead, in one page.
+    /// (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`;
+    /// `closed_since`. With `q`, the best matches first instead, in one page.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/items`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/items/get(listItems)`.
@@ -767,17 +778,27 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/jobs/{job}/cancel`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/jobs/{job}/cancel/post(cancelJob)`.
     func cancelJob(_ input: Operations.CancelJob.Input) async throws -> Operations.CancelJob.Output
+    /// Launch
+    ///
+    /// Everything an app's first screen needs, in one answer (thread 7376): each part as its own route
+    /// answers it, the events cursor read first. A part that fails is null and named in `errors`.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/launch`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/launch/get(launch)`.
+    func launch(_ input: Operations.Launch.Input) async throws -> Operations.Launch.Output
     /// Get Layout
     ///
-    /// Your layout in this workspace: which panes, where. The same on each of your devices.
+    /// This device's layout in this workspace: which panes, where. Its own, unless it shares (PUT
+    /// /v1/me/devices/{id}); a token with no device reads the shared one.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/layout`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/layout/get(getLayout)`.
     func getLayout(_ input: Operations.GetLayout.Input) async throws -> Operations.GetLayout.Output
     /// Put Layout
     ///
-    /// Save your layout, with the version you read (0 for none): 409 with the newer one when another of
-    /// your devices (or an agent of yours) saved since. Your other apps get `layout.updated`.
+    /// Save this device's layout, with the version you read (0 for none): 409 with the newer one when
+    /// another device sharing it (or an agent of yours) saved since. The other apps that use it get
+    /// `layout.updated`.
     ///
     /// - Remark: HTTP `PUT /workspaces/{ws}/layout`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/layout/put(putLayout)`.
@@ -1600,6 +1621,26 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// Set Device
+    ///
+    /// One of your devices' settings: `share_panes` (James, thread 7235). Each device keeps its own panes
+    /// unless you share them: on, it moves onto the layout your devices that share use (its own becomes it when
+    /// there's none yet); off, it gets a copy of that as its own. Its apps get `layout.updated`. Yours only;
+    /// audited.
+    ///
+    /// - Remark: HTTP `PUT /me/devices/{device}`.
+    /// - Remark: Generated from `#/paths//me/devices/{device}/put(setDevice)`.
+    internal func setDevice(
+        path: Operations.SetDevice.Input.Path,
+        headers: Operations.SetDevice.Input.Headers = .init(),
+        body: Operations.SetDevice.Input.Body
+    ) async throws -> Operations.SetDevice.Output {
+        try await setDevice(Operations.SetDevice.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Remove Device
     ///
     /// Forget one of your devices' keys here. Nodes that pinned it keep it until it's unpinned there
@@ -2052,8 +2093,9 @@ extension APIProtocol {
     /// List Events
     ///
     /// What happened since `after`, oldest first. Without `after`: no events, just the cursor to
-    /// follow from. With `wait`, a long poll: it answers as soon as there's something. Apps on the
-    /// stream get the same events pushed (`event` frames).
+    /// follow from. With `wait`, a long poll: it answers as soon as there's something, or, when all there is
+    /// are `batch` kinds, once they've gathered for `batch_wait` seconds (ionet, thread 7376 [7455]). Apps on
+    /// the stream get the same events pushed (`event` frames).
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/events`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/events/get(listEvents)`.
@@ -2710,8 +2752,8 @@ extension APIProtocol {
     /// List Items
     ///
     /// Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer
-    /// (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`. With
-    /// `q`, the best matches first instead, in one page.
+    /// (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`;
+    /// `closed_since`. With `q`, the best matches first instead, in one page.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/items`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/items/get(listItems)`.
@@ -2941,9 +2983,28 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Launch
+    ///
+    /// Everything an app's first screen needs, in one answer (thread 7376): each part as its own route
+    /// answers it, the events cursor read first. A part that fails is null and named in `errors`.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/launch`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/launch/get(launch)`.
+    internal func launch(
+        path: Operations.Launch.Input.Path,
+        query: Operations.Launch.Input.Query = .init(),
+        headers: Operations.Launch.Input.Headers = .init()
+    ) async throws -> Operations.Launch.Output {
+        try await launch(Operations.Launch.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
     /// Get Layout
     ///
-    /// Your layout in this workspace: which panes, where. The same on each of your devices.
+    /// This device's layout in this workspace: which panes, where. Its own, unless it shares (PUT
+    /// /v1/me/devices/{id}); a token with no device reads the shared one.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/layout`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/layout/get(getLayout)`.
@@ -2958,8 +3019,9 @@ extension APIProtocol {
     }
     /// Put Layout
     ///
-    /// Save your layout, with the version you read (0 for none): 409 with the newer one when another of
-    /// your devices (or an agent of yours) saved since. Your other apps get `layout.updated`.
+    /// Save this device's layout, with the version you read (0 for none): 409 with the newer one when
+    /// another device sharing it (or an agent of yours) saved since. The other apps that use it get
+    /// `layout.updated`.
     ///
     /// - Remark: HTTP `PUT /workspaces/{ws}/layout`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/layout/put(putLayout)`.

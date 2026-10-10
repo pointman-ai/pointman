@@ -2273,6 +2273,199 @@ internal enum Operations {
             }
         }
     }
+    /// Set Device
+    ///
+    /// One of your devices' settings: `share_panes` (James, thread 7235). Each device keeps its own panes
+    /// unless you share them: on, it moves onto the layout your devices that share use (its own becomes it when
+    /// there's none yet); off, it gets a copy of that as its own. Its apps get `layout.updated`. Yours only;
+    /// audited.
+    ///
+    /// - Remark: HTTP `PUT /me/devices/{device}`.
+    /// - Remark: Generated from `#/paths//me/devices/{device}/put(setDevice)`.
+    internal enum SetDevice {
+        internal static let id: Swift.String = "setDevice"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/me/devices/{device}/PUT/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/me/devices/{device}/PUT/path/device`.
+                internal var device: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - device:
+                internal init(device: Swift.String) {
+                    self.device = device
+                }
+            }
+            internal var path: Operations.SetDevice.Input.Path
+            /// - Remark: Generated from `#/paths/me/devices/{device}/PUT/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.SetDevice.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.SetDevice.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.SetDevice.Input.Headers
+            /// - Remark: Generated from `#/paths/me/devices/{device}/PUT/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/me/devices/{device}/PUT/requestBody/content/application\/json`.
+                case json(Components.Schemas.DeviceSettings)
+            }
+            internal var body: Operations.SetDevice.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.SetDevice.Input.Path,
+                headers: Operations.SetDevice.Input.Headers = .init(),
+                body: Operations.SetDevice.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/me/devices/{device}/PUT/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/me/devices/{device}/PUT/responses/200/content/application\/json`.
+                    case json(Components.Schemas.PaneDevice)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.PaneDevice {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.SetDevice.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.SetDevice.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//me/devices/{device}/put(setDevice)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.SetDevice.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.SetDevice.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            internal struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/me/devices/{device}/PUT/responses/422/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/me/devices/{device}/PUT/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.SetDevice.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.SetDevice.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//me/devices/{device}/put(setDevice)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.SetDevice.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Operations.SetDevice.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Remove Device
     ///
     /// Forget one of your devices' keys here. Nodes that pinned it keep it until it's unpinned there
@@ -7378,8 +7571,9 @@ internal enum Operations {
     /// List Events
     ///
     /// What happened since `after`, oldest first. Without `after`: no events, just the cursor to
-    /// follow from. With `wait`, a long poll: it answers as soon as there's something. Apps on the
-    /// stream get the same events pushed (`event` frames).
+    /// follow from. With `wait`, a long poll: it answers as soon as there's something, or, when all there is
+    /// are `batch` kinds, once they've gathered for `batch_wait` seconds (ionet, thread 7376 [7455]). Apps on
+    /// the stream get the same events pushed (`event` frames).
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/events`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/events/get(listEvents)`.
@@ -7409,20 +7603,41 @@ internal enum Operations {
                 internal var wait: Swift.Double?
                 /// - Remark: Generated from `#/paths/workspaces/{ws}/events/GET/query/limit`.
                 internal var limit: Swift.Int?
+                /// event kinds this app never wants, comma-separated (like work.updated): left out, and the cursor moves past them
+                ///
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/events/GET/query/except`.
+                internal var except: Swift.String?
+                /// event kinds that can wait, comma-separated (like thread.status,thread.present,run.updated): with `wait`, they gather for up to `batch_wait` seconds and come as one page, while any other kind (a post) answers at once with them
+                ///
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/events/GET/query/batch`.
+                internal var batch: Swift.String?
+                /// how long `batch` kinds gather
+                ///
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/events/GET/query/batch_wait`.
+                internal var batchWait: Swift.Double?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
                 ///   - after:
                 ///   - wait: seconds to wait for something new
                 ///   - limit:
+                ///   - except: event kinds this app never wants, comma-separated (like work.updated): left out, and the cursor moves past them
+                ///   - batch: event kinds that can wait, comma-separated (like thread.status,thread.present,run.updated): with `wait`, they gather for up to `batch_wait` seconds and come as one page, while any other kind (a post) answers at once with them
+                ///   - batchWait: how long `batch` kinds gather
                 internal init(
                     after: Swift.String? = nil,
                     wait: Swift.Double? = nil,
-                    limit: Swift.Int? = nil
+                    limit: Swift.Int? = nil,
+                    except: Swift.String? = nil,
+                    batch: Swift.String? = nil,
+                    batchWait: Swift.Double? = nil
                 ) {
                     self.after = after
                     self.wait = wait
                     self.limit = limit
+                    self.except = except
+                    self.batch = batch
+                    self.batchWait = batchWait
                 }
             }
             internal var query: Operations.ListEvents.Input.Query
@@ -13614,17 +13829,24 @@ internal enum Operations {
                 internal var after: Swift.String?
                 /// - Remark: Generated from `#/paths/workspaces/{ws}/inbox/GET/query/limit`.
                 internal var limit: Swift.Int?
+                /// ISO 8601: only what arrived since then (Today's results since midnight)
+                ///
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/inbox/GET/query/since`.
+                internal var since: Swift.String?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
                 ///   - after:
                 ///   - limit:
+                ///   - since: ISO 8601: only what arrived since then (Today's results since midnight)
                 internal init(
                     after: Swift.String? = nil,
-                    limit: Swift.Int? = nil
+                    limit: Swift.Int? = nil,
+                    since: Swift.String? = nil
                 ) {
                     self.after = after
                     self.limit = limit
+                    self.since = since
                 }
             }
             internal var query: Operations.ListInbox.Input.Query
@@ -14793,8 +15015,8 @@ internal enum Operations {
     /// List Items
     ///
     /// Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer
-    /// (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`. With
-    /// `q`, the best matches first instead, in one page.
+    /// (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`;
+    /// `closed_since`. With `q`, the best matches first instead, in one page.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/items`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/items/get(listItems)`.
@@ -14850,6 +15072,10 @@ internal enum Operations {
                 ///
                 /// - Remark: Generated from `#/paths/workspaces/{ws}/items/GET/query/q`.
                 internal var q: Swift.String?
+                /// ISO 8601: only items closed (done or dropped) since then
+                ///
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/items/GET/query/closed_since`.
+                internal var closedSince: Swift.String?
                 /// - Remark: Generated from `#/paths/workspaces/{ws}/items/GET/query/after`.
                 internal var after: Swift.String?
                 /// - Remark: Generated from `#/paths/workspaces/{ws}/items/GET/query/limit`.
@@ -14870,6 +15096,7 @@ internal enum Operations {
                 ///   - mine: only items you own or do
                 ///   - open: only open items (not done or cancelled)
                 ///   - q: search: a number or ref (MB-28) matches refs as typed, words match titles, refs, labels and bodies; best first, open first, in one page
+                ///   - closedSince: ISO 8601: only items closed (done or dropped) since then
                 ///   - after:
                 ///   - limit:
                 internal init(
@@ -14886,6 +15113,7 @@ internal enum Operations {
                     mine: Swift.Bool? = nil,
                     open: Swift.Bool? = nil,
                     q: Swift.String? = nil,
+                    closedSince: Swift.String? = nil,
                     after: Swift.String? = nil,
                     limit: Swift.Int? = nil
                 ) {
@@ -14902,6 +15130,7 @@ internal enum Operations {
                     self.mine = mine
                     self.open = open
                     self.q = q
+                    self.closedSince = closedSince
                     self.after = after
                     self.limit = limit
                 }
@@ -17599,9 +17828,219 @@ internal enum Operations {
             }
         }
     }
+    /// Launch
+    ///
+    /// Everything an app's first screen needs, in one answer (thread 7376): each part as its own route
+    /// answers it, the events cursor read first. A part that fails is null and named in `errors`.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/launch`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/launch/get(launch)`.
+    internal enum Launch {
+        internal static let id: Swift.String = "launch"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/launch/GET/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/launch/GET/path/ws`.
+                internal var ws: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - ws:
+                internal init(ws: Swift.String) {
+                    self.ws = ws
+                }
+            }
+            internal var path: Operations.Launch.Input.Path
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/launch/GET/query`.
+            internal struct Query: Sendable, Hashable {
+                /// just these parts, comma separated; the rest are null
+                ///
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/launch/GET/query/only`.
+                internal var only: Swift.String?
+                /// ISO 8601, the app's local midnight: `inbox`, `runs` and `closed` are what's happened since then
+                ///
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/launch/GET/query/since`.
+                internal var since: Swift.String?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - only: just these parts, comma separated; the rest are null
+                ///   - since: ISO 8601, the app's local midnight: `inbox`, `runs` and `closed` are what's happened since then
+                internal init(
+                    only: Swift.String? = nil,
+                    since: Swift.String? = nil
+                ) {
+                    self.only = only
+                    self.since = since
+                }
+            }
+            internal var query: Operations.Launch.Input.Query
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/launch/GET/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.Launch.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.Launch.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.Launch.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - query:
+            ///   - headers:
+            internal init(
+                path: Operations.Launch.Input.Path,
+                query: Operations.Launch.Input.Query = .init(),
+                headers: Operations.Launch.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.query = query
+                self.headers = headers
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/launch/GET/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/launch/GET/responses/200/content/application\/json`.
+                    case json(Components.Schemas.LaunchOut)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.LaunchOut {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.Launch.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.Launch.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/launch/get(launch)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.Launch.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.Launch.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            internal struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/launch/GET/responses/422/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/launch/GET/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.Launch.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.Launch.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/launch/get(launch)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.Launch.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Operations.Launch.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Get Layout
     ///
-    /// Your layout in this workspace: which panes, where. The same on each of your devices.
+    /// This device's layout in this workspace: which panes, where. Its own, unless it shares (PUT
+    /// /v1/me/devices/{id}); a token with no device reads the shared one.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/layout`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/layout/get(getLayout)`.
@@ -17782,8 +18221,9 @@ internal enum Operations {
     }
     /// Put Layout
     ///
-    /// Save your layout, with the version you read (0 for none): 409 with the newer one when another of
-    /// your devices (or an agent of yours) saved since. Your other apps get `layout.updated`.
+    /// Save this device's layout, with the version you read (0 for none): 409 with the newer one when
+    /// another device sharing it (or an agent of yours) saved since. The other apps that use it get
+    /// `layout.updated`.
     ///
     /// - Remark: HTTP `PUT /workspaces/{ws}/layout`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/layout/put(putLayout)`.

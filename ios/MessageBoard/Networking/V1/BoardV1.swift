@@ -21,6 +21,7 @@ struct BoardV1 {
     typealias Event = Components.Schemas.EventOut
     typealias Post = Components.Schemas.PostOut
     typealias Doc = Components.Schemas.DocOut
+    typealias Launch = Components.Schemas.LaunchOut
 
     /// A page of events: what happened, oldest first, the cursor to follow on from, and whether
     /// this app fell too far behind to catch up from events (then it reloads what it shows).
@@ -104,8 +105,9 @@ struct BoardV1 {
     }
 
     /// This app's workspace (the first of GET /me's) and your role in it: asked of core once per
-    /// token, then kept for every call after. The calls that come while it's being asked wait for that
-    /// answer: at launch each screen's first request asked GET /me again (18 in a minute, MB-311).
+    /// token, then kept for every call after, and on this device, so a launch's first request is its
+    /// first screen (`launch`), not GET /me before it. The calls that come while it's being asked wait
+    /// for that answer: at launch each screen's first request asked GET /me again (18 in a minute, MB-311).
     func workspace() async throws -> Workspace {
         if let known = await BoardV1.workspaces.get(token) { return known }
         let ask = self
@@ -119,22 +121,55 @@ struct BoardV1 {
         }
     }
 
+    /// What a launch's `me` says the workspace is now (your role in it may have changed).
+    func learn(_ me: Me) async {
+        Directory.shared.learn(me: me.handle)
+        if let first = me.workspaces.first { await BoardV1.workspaces.keep(first, for: token) }
+    }
+
+    /// Everything the first screen needs, in one request (GET …/launch): each part the model of the route
+    /// it stands for, nil with its reason in `errors` if that part failed. `since` (the app's local
+    /// midnight): the runs at work, the inbox and the tasks closed since then.
+    func launch(in ws: String, since: Date) async throws -> Launch {
+        switch try await client.launch(path: .init(ws: ws), query: .init(since: BoardV1.fractional.string(from: since))) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't read `since`.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
     private static let workspaces = Workspaces()
 
     private actor Workspaces {
         private var known: [String: Workspace] = [:]
         private var inflight: [String: Task<Workspace, Error>] = [:]
-        func get(_ token: String) -> Workspace? { known[token] }
+
+        func get(_ token: String) -> Workspace? {
+            if let w = known[token] { return w }
+            guard let data = UserDefaults.standard.data(forKey: Self.key(token)),
+                  let kept = try? JSONDecoder().decode(Workspace.self, from: data) else { return nil }
+            known[token] = kept
+            return kept
+        }
+
+        func keep(_ w: Workspace, for token: String) {
+            guard known[token] != w else { return }
+            known[token] = w
+            UserDefaults.standard.set(try? JSONEncoder().encode(w), forKey: Self.key(token))
+        }
+
+        /// Under the token's hash, never the token.
+        private static func key(_ token: String) -> String { "workspace-" + sha256Hex(Data(token.utf8)).prefix(16) }
 
         /// The token's workspace from `ask`, asked once however many want it meanwhile.
         func asking(_ token: String, _ ask: @escaping @Sendable () async throws -> Workspace) async throws -> Workspace {
-            if let w = known[token] { return w }
+            if let w = get(token) { return w }
             if let going = inflight[token] { return try await going.value }
             let going = Task { try await ask() }
             inflight[token] = going
             defer { inflight[token] = nil }
             let w = try await going.value
-            known[token] = w
+            keep(w, for: token)
             return w
         }
     }
@@ -394,7 +429,7 @@ struct BoardV1 {
         return (fractional.date(from: time) ?? whole.date(from: time))?.timeIntervalSince1970
     }
 
-    private static let fractional: ISO8601DateFormatter = {
+    static let fractional: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return f

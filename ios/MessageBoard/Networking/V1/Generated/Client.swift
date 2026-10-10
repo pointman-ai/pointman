@@ -1215,6 +1215,104 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Set Device
+    ///
+    /// One of your devices' settings: `share_panes` (James, thread 7235). Each device keeps its own panes
+    /// unless you share them: on, it moves onto the layout your devices that share use (its own becomes it when
+    /// there's none yet); off, it gets a copy of that as its own. Its apps get `layout.updated`. Yours only;
+    /// audited.
+    ///
+    /// - Remark: HTTP `PUT /me/devices/{device}`.
+    /// - Remark: Generated from `#/paths//me/devices/{device}/put(setDevice)`.
+    internal func setDevice(_ input: Operations.SetDevice.Input) async throws -> Operations.SetDevice.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.SetDevice.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/me/devices/{}",
+                    parameters: [
+                        input.path.device
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .put
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.SetDevice.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.PaneDevice.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                case 422:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.SetDevice.Output.UnprocessableContent.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.HTTPValidationError.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .unprocessableContent(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// Remove Device
     ///
     /// Forget one of your devices' keys here. Nodes that pinned it keep it until it's unpinned there
@@ -3715,8 +3813,9 @@ internal struct Client: APIProtocol {
     /// List Events
     ///
     /// What happened since `after`, oldest first. Without `after`: no events, just the cursor to
-    /// follow from. With `wait`, a long poll: it answers as soon as there's something. Apps on the
-    /// stream get the same events pushed (`event` frames).
+    /// follow from. With `wait`, a long poll: it answers as soon as there's something, or, when all there is
+    /// are `batch` kinds, once they've gathered for `batch_wait` seconds (ionet, thread 7376 [7455]). Apps on
+    /// the stream get the same events pushed (`event` frames).
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/events`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/events/get(listEvents)`.
@@ -3756,6 +3855,27 @@ internal struct Client: APIProtocol {
                     explode: true,
                     name: "limit",
                     value: input.query.limit
+                )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "except",
+                    value: input.query.except
+                )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "batch",
+                    value: input.query.batch
+                )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "batch_wait",
+                    value: input.query.batchWait
                 )
                 converter.setAcceptHeader(
                     in: &request.headerFields,
@@ -6704,6 +6824,13 @@ internal struct Client: APIProtocol {
                     name: "limit",
                     value: input.query.limit
                 )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "since",
+                    value: input.query.since
+                )
                 converter.setAcceptHeader(
                     in: &request.headerFields,
                     contentTypes: input.headers.accept
@@ -7246,8 +7373,8 @@ internal struct Client: APIProtocol {
     /// List Items
     ///
     /// Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer
-    /// (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`. With
-    /// `q`, the best matches first instead, in one page.
+    /// (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`;
+    /// `closed_since`. With `q`, the best matches first instead, in one page.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/items`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/items/get(listItems)`.
@@ -7357,6 +7484,13 @@ internal struct Client: APIProtocol {
                     explode: true,
                     name: "q",
                     value: input.query.q
+                )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "closed_since",
+                    value: input.query.closedSince
                 )
                 try converter.setQueryItemAsURI(
                     in: &request,
@@ -8652,9 +8786,111 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Launch
+    ///
+    /// Everything an app's first screen needs, in one answer (thread 7376): each part as its own route
+    /// answers it, the events cursor read first. A part that fails is null and named in `errors`.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/launch`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/launch/get(launch)`.
+    internal func launch(_ input: Operations.Launch.Input) async throws -> Operations.Launch.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.Launch.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/workspaces/{}/launch",
+                    parameters: [
+                        input.path.ws
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .get
+                )
+                suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "only",
+                    value: input.query.only
+                )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "since",
+                    value: input.query.since
+                )
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.Launch.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.LaunchOut.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                case 422:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.Launch.Output.UnprocessableContent.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.HTTPValidationError.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .unprocessableContent(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// Get Layout
     ///
-    /// Your layout in this workspace: which panes, where. The same on each of your devices.
+    /// This device's layout in this workspace: which panes, where. Its own, unless it shares (PUT
+    /// /v1/me/devices/{id}); a token with no device reads the shared one.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/layout`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/layout/get(getLayout)`.
@@ -8740,8 +8976,9 @@ internal struct Client: APIProtocol {
     }
     /// Put Layout
     ///
-    /// Save your layout, with the version you read (0 for none): 409 with the newer one when another of
-    /// your devices (or an agent of yours) saved since. Your other apps get `layout.updated`.
+    /// Save this device's layout, with the version you read (0 for none): 409 with the newer one when
+    /// another device sharing it (or an agent of yours) saved since. The other apps that use it get
+    /// `layout.updated`.
     ///
     /// - Remark: HTTP `PUT /workspaces/{ws}/layout`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/layout/put(putLayout)`.
