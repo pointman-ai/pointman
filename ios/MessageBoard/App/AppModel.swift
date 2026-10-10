@@ -313,7 +313,7 @@ final class AppModel {
         defer { restoring = false }
         if inboxCache == nil { inboxCache = disk.inbox() }
         if needsYouCache == nil { needsYouCache = disk.needsYou() }
-        if channelCache.isEmpty, let kept = disk.channels() { channelCache = kept }
+        if channelCache.isEmpty { disk.channels { [weak self] in self?.restore(channels: $0) } }
         if channels.isEmpty, let kept = disk.board() {
             keptBoard = kept
             channels = kept.channels
@@ -324,6 +324,15 @@ final class AppModel {
             }
             if me == nil { me = kept.me }
         }
+    }
+
+    /// The channels' lists as this device kept them; any loaded while they were read win (and then all
+    /// of them are kept again, as the load's save had only its own).
+    private func restore(channels kept: [Int: [ForumThread]]) {
+        let loaded = channelCache
+        restoring = loaded.isEmpty
+        defer { restoring = false }
+        channelCache = kept.merging(loaded) { _, new in new }
     }
 
     var isPaired: Bool { api != nil }

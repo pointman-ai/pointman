@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 
 // MB-201 (experiment; latency epic MB-196): the screen cache survives a relaunch. ScreenCache keeps 30
 // threads in memory, so after a relaunch or a force quit every thread was cold again. Now the threads
@@ -44,32 +45,57 @@ struct DiskCache {
         return out
     }
 
+    /// The same, read off the main thread (after the writes already asked for), for a launch: every
+    /// channel's list is the biggest thing kept, and the first screen doesn't need it.
+    func channels(then done: @escaping @MainActor ([Int: [ForumThread]]) -> Void) {
+        Self.writes.async(qos: .userInitiated, flags: .enforceQoS) {
+            guard let kept = channels() else { return }
+            Task { @MainActor in done(kept) }
+        }
+    }
+
     func save(channels: [Int: [ForumThread]]) {
         var stored: [String: [ForumThread]] = [:]
         for (k, v) in channels { stored[String(k)] = v }
         write(stored, "channels.json")
     }
 
-    /// Everything kept for this board (signing out).
-    func clear() { try? FileManager.default.removeItem(at: folder) }
+    /// Everything kept for this board (signing out), after any writes still on their way.
+    func clear() {
+        let folder = folder
+        Self.writes.async { try? FileManager.default.removeItem(at: folder) }
+    }
 
     private func read<T: Decodable>(_ name: String) -> T? {
         guard let data = try? Data(contentsOf: folder.appending(path: name)) else { return nil }
         return try? JSONDecoder().decode(T.self, from: data)
     }
 
-    /// Encoded here, written off the main thread (atomically); with `keep`, the folder keeps only the
-    /// newest that many files.
+    /// Encoded and written (atomically) off the main thread, one at a time in the order asked: every channel's
+    /// list, or a long thread, is tens of ms of JSON, and encoding it on the main thread was a hitch with
+    /// each change (iolaunch, thread 7376). A write overtaken by a newer one of the same file is skipped.
+    /// With `keep`, the folder keeps only the newest that many files.
     private func write<T: Encodable>(_ value: T, _ name: String, keep: Int? = nil) {
-        guard let data = try? JSONEncoder().encode(value) else { return }
         let url = folder.appending(path: name)
-        Task.detached(priority: .utility) {
-            let dir = url.deletingLastPathComponent()
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try? data.write(to: url, options: [.atomic])
-            if let keep { DiskCache.prune(dir, keep: keep) }
+        let ticket = Self.latest.withLock { latest in
+            latest[url, default: 0] += 1
+            return latest[url]!
+        }
+        Self.writes.async {
+            guard Self.latest.withLock({ $0[url] == ticket }) else { return }      // a newer one follows
+            if let data = try? JSONEncoder().encode(value) {
+                let dir = url.deletingLastPathComponent()
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try? data.write(to: url, options: [.atomic])
+                if let keep { DiskCache.prune(dir, keep: keep) }
+            }
+            Self.latest.withLock { if $0[url] == ticket { $0[url] = nil } }
         }
     }
+
+    private static let writes = DispatchQueue(label: "ai.aurelio.messageboard.disk-cache", qos: .utility)
+    /// each file's newest write asked for, while one is on its way
+    private static let latest = OSAllocatedUnfairLock(initialState: [URL: Int]())
 
     /// The newest `keep` files in a folder stay; the rest go.
     static func prune(_ dir: URL, keep: Int) {
