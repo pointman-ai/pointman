@@ -6,7 +6,8 @@
 //! - **The endpoint** comes up with the node when node-allow.toml lets it take terminals (else with the
 //!   first one: it can take a few seconds to find its relay), and stays up while the node runs. Its key is
 //!   `~/.config/pointman/iroh.key` (`$XDG_CONFIG_HOME/pointman`), made at first start, owner-only: its ID is
-//!   what `opened.direct.iroh` says, with the relay it uses as `relay`.
+//!   what `opened.direct.iroh` says, with the relay it uses as `relay`. A relay found after it came up, or
+//!   another one later, is said again (ttyapp, 7347 [7581]).
 //! - **ALPN `pointman/term/1`,** one bidirectional stream per terminal. The app opens it and writes an empty
 //!   line first (QUIC shows a stream to its accepting side only once something's written on it); then the
 //!   same messages as on the listener, one a line, and the same attach. An iroh connection finds a dead peer
@@ -26,7 +27,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use iroh::endpoint::{presets, PortmapperConfig, QuicTransportConfig, VarInt};
-use iroh::{Endpoint, RelayMode, SecretKey};
+use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey, Watcher};
 use tracing::{debug, info, warn};
 
 use crate::config;
@@ -112,16 +113,24 @@ fn transport() -> QuicTransportConfig {
         .build()
 }
 
-/// The endpoint while it's up: each stream it's given goes to `on` as a path.
+/// The endpoint while it's up: each stream it's given goes to `on` as a path, and `moved` is called when its
+/// relay changes.
 pub struct Iroh {
     pub endpoint: Endpoint,
     accepting: tokio::task::JoinHandle<()>,
+    relaying: tokio::task::JoinHandle<()>,
 }
 
 impl Drop for Iroh {
     fn drop(&mut self) {
         self.accepting.abort();
+        self.relaying.abort();
     }
+}
+
+/// The relay an address goes through, if any.
+fn relay_of(addr: &EndpointAddr) -> Option<String> {
+    addr.relay_urls().next().map(|u| u.to_string())
 }
 
 impl Iroh {
@@ -130,6 +139,7 @@ impl Iroh {
         key: SecretKey,
         live: Arc<AtomicUsize>,
         on: Arc<dyn Fn(Wire, String, Conn) + Send + Sync>,
+        moved: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Iroh, String> {
         let builder = match mode {
             Mode::Off => return Err("iroh is off".into()),
@@ -154,6 +164,20 @@ impl Iroh {
             let _ = tokio::time::timeout(std::time::Duration::from_secs(3), endpoint.online()).await;
         }
         info!("iroh: up as {} on {:?}", endpoint.id(), endpoint.bound_sockets());
+        // a relay found after that (`online` gave up first: run 2 of 7347 [7581] waited 26 s for one), or
+        // another one later: the apps hear it, so one away from home tries again at once
+        let mut addrs = endpoint.watch_addr();
+        let mut said = relay_of(&addrs.get());
+        let relaying = tokio::spawn(async move {
+            while let Ok(addr) = addrs.updated().await {
+                let now = relay_of(&addr);
+                if now != said {
+                    info!("iroh: relay now {}", now.as_deref().unwrap_or("none"));
+                    said = now;
+                    moved();
+                }
+            }
+        });
         let ep = endpoint.clone();
         let connections = Arc::new(AtomicUsize::new(0));
         let accepting = tokio::spawn(async move {
@@ -205,12 +229,13 @@ impl Iroh {
                 });
             }
         });
-        Ok(Iroh { endpoint, accepting })
+        Ok(Iroh { endpoint, accepting, relaying })
     }
 
     /// Closes it: its connections end at once, so apps see their paths go.
     pub async fn close(&self) {
         self.accepting.abort();
+        self.relaying.abort();
         self.endpoint.close().await;
     }
 
@@ -221,8 +246,7 @@ impl Iroh {
 
     /// The relay it's reachable through now, if it has one yet.
     pub fn relay(&self) -> Option<String> {
-        let addr = self.endpoint.addr();
-        let relay = addr.relay_urls().next().map(|u| u.to_string());
+        let relay = relay_of(&self.endpoint.addr());
         if relay.is_none() {
             debug!("iroh: no relay yet");
         }
@@ -236,12 +260,13 @@ pub async fn try_start(
     key_path: &Path,
     live: Arc<AtomicUsize>,
     on: Arc<dyn Fn(Wire, String, Conn) + Send + Sync>,
+    moved: Arc<dyn Fn() + Send + Sync>,
 ) -> Option<Iroh> {
     if *mode == Mode::Off {
         return None;
     }
     let result = match key(key_path) {
-        Ok(k) => Iroh::start(mode, k, live, on).await,
+        Ok(k) => Iroh::start(mode, k, live, on, moved).await,
         Err(e) => Err(e),
     };
     match result {

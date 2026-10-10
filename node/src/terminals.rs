@@ -2236,6 +2236,16 @@ impl Terminals {
         (!d.is_empty()).then_some(Value::Object(d))
     }
 
+    /// iroh's relay changed (one found after iroh came up, or another): each open terminal's app hears where
+    /// it can reach the node now, as after `opened` (ttyapp, 7347 [7581]).
+    async fn reach_moved(self: &Arc<Self>) {
+        let Some(Some(i)) = self.iroh.get() else { return };
+        let Some(d) = self.reach(Some(i)).await else { return };
+        for term in self.terms().into_iter().filter(|t| !t.is_away() && !t.is_closed()) {
+            self.ctl(&term.id, "direct", json!({"direct": d}));
+        }
+    }
+
     /// The node is stopping: its iroh endpoint closes, so apps see their paths over it go at once.
     pub async fn close_iroh(&self) {
         if let Some(Some(i)) = self.iroh.get() {
@@ -2256,7 +2266,13 @@ impl Terminals {
                             tokio::spawn(me.run_path(wire, peer, deadline, conn));
                         }
                     });
-                irohpaths::try_start(&self.opts.iroh, &self.opts.iroh_key, self.iroh_live.clone(), on).await
+                let me = Arc::downgrade(self);
+                let moved: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+                    if let Some(me) = me.upgrade() {
+                        tokio::spawn(async move { me.reach_moved().await });
+                    }
+                });
+                irohpaths::try_start(&self.opts.iroh, &self.opts.iroh_key, self.iroh_live.clone(), on, moved).await
             })
             .await
             .as_ref()
