@@ -91,6 +91,13 @@ The node reads with a screen model of its PTY (the `vt100` crate, 1000 lines of 
 
 A shell just put on the screen takes the app a moment to open, so the terminal tools wait up to 8 s for it.
 
+**Fast, in one process.** A drive skips the change feed's burst window both ways: the tool wakes the nodes'
+claim in-process (`streams.kick_jobs`), and the node's report wakes the tool in-process
+(`terminals.drive_waits`). That assumes one core process, as the terminal relay does already. With more
+than one worker, a drive whose node or report is on another worker isn't lost or stuck: it falls back to
+the change feed (Postgres NOTIFY reaches every process), about 20 ms slower each way. Loopback, release
+node: `terminal_read` 10 ms, `terminal_send` 65 ms (50 of them the node waiting for output to settle).
+
 ## What this changes about terminals
 
 Terminals stay end to end everywhere else: core never sees a frame. **While an agent drives a shell**,
