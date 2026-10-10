@@ -270,7 +270,7 @@ can't: a person's panes are theirs alone.
 
   | Tool | Does |
   |---|---|
-  | `open_pane(extension, pane, target \| thread_id \| terminal_of \| project, at?, split?, new_tab?)` | Opens one: an extension's pane, a thread, a terminal on an agent's session, or a project's board (its key). Beside `at` (a pane, or into a tab), else beside the thread the agent is working in, else in the front tab; `new_tab` puts it in a new tab. Answers its address |
+  | `open_pane(extension, pane, target \| thread_id \| terminal_of \| project \| page, at?, split?, new_tab?)` | Opens one: an extension's pane, a thread, a terminal on an agent's session, a project's board (its key), or a web page by its https:// link (the apps' own `page` pane, as a Spacesheep page an agent made; thread 6914). Beside `at` (a pane, or into a tab), else beside the thread the agent is working in, else in the front tab; `new_tab` puts it in a new tab. Answers its address |
   | `move_pane(pane, to, split?)` | Moves one beside another, or into a tab |
   | `close_pane(pane)` | Closes one |
   | `read_layout()` | Each pane's address, tab and what it is, never what's in it |

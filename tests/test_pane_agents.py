@@ -93,6 +93,20 @@ def test_an_agent_arranges_the_panes_of_the_person_it_works_for(woken):
     assert audit == ["layout.opened", "layout.opened", "layout.opened", "layout.moved", "layout.closed"]
 
 
+def test_an_agent_opens_a_web_page_by_its_link(woken):
+    """A page an agent made (a Spacesheep page), beside the thread, as the apps' own page pane (thread 6914)."""
+    c, james, scene = woken["client"], woken["james"], woken["scene"]
+    thread = f"thr_{woken['root']}"
+    c.put("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout(T(thread))["windows"]})
+    text, err = call(c, scene, "open_pane", page="https://spacesheep.dev/@james/explainer")
+    assert not err and "w1:t1:p2" in text, text
+    _, windows = saved(woken)
+    assert windows[0]["tabs"][0]["root"]["children"][1]["pane"] == {
+        "kind": "page", "url": "https://spacesheep.dev/@james/explainer", "opened_by": "scene"}
+    text, err = call(c, scene, "open_pane", page="http://spacesheep.dev/@james/explainer")
+    assert err and "https://" in text, text
+
+
 def test_a_shell_is_a_request_and_nobody_elses_panes_move(woken):
     c, james, scene = woken["client"], woken["james"], woken["scene"]
     text, err = call(c, scene, "open_pane", extension="github", target={"item": "MB-344"})

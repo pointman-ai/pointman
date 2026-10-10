@@ -1561,13 +1561,13 @@ def build(ctx) -> MCPServer:
     @mcp.tool()
     async def open_pane(context: Context, extension: str | None = None, pane: str = "view",
                         target: dict | None = None, thread_id: int | None = None, terminal_of: str | None = None,
-                        project: str | None = None, at: str | None = None, split: str = "h",
-                        new_tab: str | None = None) -> str:
+                        project: str | None = None, page: str | None = None, at: str | None = None,
+                        split: str = "h", new_tab: str | None = None) -> str:
         """Open a pane on the screen of the person you're working for (whoever's post woke you), to show
         them what you're talking about: an extension's pane (extension, pane = which of its [[panes]],
         target as it takes it, like {"url": "https://github.com/…/pull/42"}), a thread (thread_id), a project's
-        board (project = its key, like MB or a Linear team's), or a terminal on an agent's session (terminal_of =
-        its handle). It goes beside
+        board (project = its key, like MB or a Linear team's), a terminal on an agent's session (terminal_of =
+        its handle), or a web page (page = its https:// link, like a Spacesheep page you made). It goes beside
         `at` (w1:t2:p3, or a tab: t2), else beside the thread you're working in; split h or v; new_tab: in a
         new tab with that title. They see it at once, marked as yours, with an Undo. Returns its address."""
         async with session(context) as (conn, p, url):
@@ -1582,8 +1582,10 @@ def build(ctx) -> MCPServer:
                 spec = {"kind": "terminal", "terminal": {"kind": "session", "handle": terminal_of.lstrip("@").lower()}}
             elif project:
                 spec = {"kind": "project", "project": project.strip().upper()}
+            elif page:
+                spec = {"kind": "page", "url": page.strip()}
             else:
-                raise ToolError("say what to open: extension (+ pane, target), thread_id, terminal_of or project")
+                raise ToolError("say what to open: extension (+ pane, target), thread_id, terminal_of, project or page")
             try:
                 version, address = pane_agents.open_pane(conn, p, person, ws, pane=spec, at=at, split=split,
                                                          thread=pane_agents.working_in(conn, p.member_id), tab=new_tab)

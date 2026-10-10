@@ -5,7 +5,7 @@
 [extension]
 id = "spacesheep"
 name = "Spacesheep"
-version = "0.1.0"
+version = "0.1.1"
 publisher = "aurelio"
 summary = "Publish pages and sites to Spacesheep from any agent, signed in once from the phone."
 node = ">=0.1,<1"
@@ -28,4 +28,11 @@ show = ["title"]
 [mcp]
 url = "https://mcp.spacesheep.dev/mcp"
 scopes = ["spacesheep:read", "spacesheep:write", "offline_access"]
-instructions = "Spacesheep publishes pages and sites: use it to share HTML pages and docs at a URL."
+# What every session with Spacesheep is told about using it (James, thread 6914 [6917]); the node gives
+# it as this server's instructions.
+instructions = """
+Spacesheep publishes pages and sites at a URL people open on any device. While you have it:
+- Write documents, reports and explainers as Spacesheep pages, not Markdown files or long posts, unless the person asks for another format.
+- Make technical explainers visual and interactive: show rather than tell (diagrams, live examples, toggles, tables), with few and short words. When code changes are involved, include interactive diffs that show each change and explain it beside the code.
+- When you create or update a page, open it beside the thread for the person you're working for: the board's open_pane tool, with page set to the page's https:// link. Then post the link in the thread.
+"""
