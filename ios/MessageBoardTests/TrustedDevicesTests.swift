@@ -56,6 +56,25 @@ final class TrustedDevicesTests: XCTestCase {
         XCTAssertTrue(DeviceApproval.same("ca7b-1cd5-f5d4-94ad", Self.mac))
     }
 
+    /// A machine-key check asked while another is still open (Open tapped again): the first is a no, not a
+    /// wait for ever, and the second is the one on screen (iobugs, thread 7376).
+    @MainActor func testASecondKeyCheckAnswersTheFirst() async {
+        let model = AppModel()
+        let answered = expectation(description: "the first is answered")
+        final class Said: @unchecked Sendable { var yes: Bool? }
+        let first = Said()
+        Task { @MainActor in first.yes = await model.confirmMachineKey("mac-m4", fingerprint: "AAAA"); answered.fulfill() }
+        while model.keyCheck == nil { await Task.yield() }
+        let second = Task { await model.confirmMachineKey("mac-m4", fingerprint: "BBBB") }
+        await fulfillment(of: [answered], timeout: 2)
+        XCTAssertEqual(first.yes, false)
+        XCTAssertEqual(model.keyCheck?.fingerprint, "BBBB", "the second stays up")
+        model.keyCheck?.answer(true)
+        let secondSaid = await second.value
+        XCTAssertTrue(secondSaid)
+        XCTAssertNil(model.keyCheck)
+    }
+
     /// What Trust on … signs: the op and the other device's fingerprint, with the workspace, machine,
     /// time and nonce, as core's `checked` and the node's `signed::verify` read it.
     func testWhatItSigns() throws {

@@ -137,9 +137,11 @@ struct MachineKeyCheck: Identifiable {
 
 extension AppModel {
     /// Asks the person to compare a machine key with what the machine shows; true once they've said it
-    /// matches. Answered once, however the sheet goes away.
+    /// matches. Answered once, however the sheet goes away; one still open when another is asked (Open
+    /// tapped again) is a no, else its terminal waited for ever (iobugs, thread 7376).
     func confirmMachineKey(_ machine: String, fingerprint: String) async -> Bool {
         await withCheckedContinuation { done in
+            keyCheck?.answer(false)
             var answered = false
             keyCheck = MachineKeyCheck(machine: machine, fingerprint: fingerprint) { [weak self] yes in
                 guard !answered else { return }
