@@ -5,8 +5,8 @@ import SwiftUI
 // force, and all of it by keyboard. ↑↓ move between the actions; Return records a key in place of its keys,
 // + records one more (a second press within a second makes a sequence, up to three: ⌃W then h); ⌫ leaves it
 // with none; D puts its defaults back; Esc stops recording. A change is saved to your settings
-// (`app.keys.<id>`), so it follows you to each device and to app.toml; when core says no (a key another
-// action has), its message shows under the action, as it is.
+// (`app.keys.<id>`), so it follows you to each device and to app.toml; a key another action has isn't sent
+// (the app checks, as core no longer does), and what's wrong shows under the action, as does what core says.
 
 struct KeySettings: View {
     @Environment(AppModel.self) private var model
@@ -20,7 +20,7 @@ struct KeySettings: View {
     @State private var finishing: Task<Void, Never>?
     /// why the last key pressed while recording can't be the action's
     @State private var hint: String?
-    /// what core said to an action's change
+    /// what's wrong with an action's change (a clash, or what core said)
     @State private var problems: [String: String] = [:]
     @State private var monitor: Any?
     /// renders only: the row drawn as focused (an off-screen window has no focus)
@@ -30,7 +30,7 @@ struct KeySettings: View {
 
     #if DEBUG
     /// As it is part way through a change, for renders: a key being recorded for `recording` (its presses so
-    /// far `steps`), what core said to others (`problems`), and the row drawn as focused.
+    /// far `steps`), what's wrong with others' (`problems`), and the row drawn as focused.
     init(recording: String?, steps: [KeyStroke] = [], problems: [String: String] = [:], focus: String? = nil) {
         _recording = State(initialValue: recording.map { ($0, false) })
         _steps = State(initialValue: steps)

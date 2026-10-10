@@ -397,23 +397,58 @@ final class KeysTests: XCTestCase {
         let changed = try XCTUnwrap(Keys.shared.shortcut("panels.split_right"))
         XCTAssertEqual(changed.key, KeyEquivalent("e"))
         XCTAssertEqual(changed.modifiers, [.control, .command])
-        // config.updated from another device: back to its defaults, as core fills them in
-        model.adoptConfig(config(["app.keys.panels.split_right": .array([.string("cmd+d"), .string("ctrl+w>v")])], version: 8))
+        // config.updated from another device that put it back: core fills in no defaults, so the key's gone
+        model.adoptConfig(config([:], version: 8))
         XCTAssertEqual(Keys.shared.shortcut("panels.split_right")?.key, KeyEquivalent("d"))
+        XCTAssertTrue(Keys.shared.isDefault("panels.split_right"))
+        // and a list that's its defaults is its defaults too
+        model.adoptConfig(config(["app.keys.panels.split_right": .array([.string("cmd+d"), .string("ctrl+w>v")])], version: 9))
         XCTAssertTrue(Keys.shared.isDefault("panels.split_right"))
         #if os(iOS)
         XCTAssertEqual(TileKeys.extra(Keys.shared).map { "\($0.id) \($0.key)" }, [],
                        "by default each one-press key is a menu item's; the iPad has no sequences")
         model.adoptConfig(config(["app.keys.panels.even": .array([.string("ctrl+w>="), .string("opt+cmd+="), .string("ctrl+cmd+=")])],
-                                 version: 9))
+                                 version: 10))
         XCTAssertEqual(Keys.shared.shortcut("panels.even")?.modifiers, [.option, .command], "the first one-press key")
         XCTAssertEqual(TileKeys.extra(Keys.shared).filter { $0.id == "panels.even" }.map(\.key.description), ["ctrl+cmd+="])
         #endif
     }
 
-    /// Settings › Keys saves through PUT /v1/me/config; a clash is core's 400, and its message comes back as
-    /// it is, with the keys as they were.
-    func testSavingAndCoresClashMessage() async throws {
+    /// One key does one thing: the app checks it before saving, as core did before it stored settings as they
+    /// come (James, thread 649 [7053]). Each message here is what core's keybindings.clash said for the same keys.
+    func testAClashAsCoreSaidIt() {
+        let keys = Keys.shared
+        XCTAssertNil(keys.clash([:]), "the defaults share no key")
+        XCTAssertEqual(keys.clash(["app.keys.panels.split_right": .array([.string("cmd+e")]), "app.keys.new.thread": .array([.string("cmd+e")])]),
+                       "cmd+e would be the key of both new.thread and panels.split_right: a key does one thing, so give one of them "
+                       + "another (both can change at once)")
+        XCTAssertEqual(keys.clash(["app.keys.new.thread": .array([.string("cmd+shift+n")])]),
+                       "shift+cmd+n would be the key of both new.thread and new.dm: a key does one thing, so give one of them "
+                       + "another (both can change at once)", "written as core keeps it")
+        XCTAssertEqual(keys.clash(["app.keys.list.next": .array([.string("k")]), "app.keys.post.next": .array([.string("k")])]),
+                       "k would be the key of both list.next and list.previous: a key does one thing, so give one of them "
+                       + "another (both can change at once)", "a place's own keys clash")
+
+        // one key starting another's: the longer could never be pressed
+        XCTAssertEqual(keys.clash(["app.keys.list.next": .array([.string("g")])]),
+                       "g for list.next and g>g for list.first would overlap: one starts the other, so the longer could never be "
+                       + "pressed; give one of them another (both can change at once)")
+        XCTAssertEqual(keys.clash(["app.keys.new.thread": .array([.string("ctrl+w")])]),
+                       "ctrl+w for new.thread and ctrl+w>v for panels.split_right would overlap: one starts the other, so the "
+                       + "longer could never be pressed; give one of them another (both can change at once)")
+        XCTAssertNil(keys.clash(["app.keys.panels.split_right": .array([.string("ctrl+w>v>v")])]))
+
+        // but for a several-panels one and one that isn't, two places', and one action's own
+        XCTAssertNil(keys.clash(["app.keys.panels.zoom": .array([.string("opt+cmd+n")])]), "New Channel's, with one panel")
+        XCTAssertNil(keys.clash(["app.keys.list.next": .array([.string("n")]), "app.keys.post.next": .array([.string("n")])]),
+                     "the list's and a post's")
+        XCTAssertNil(keys.clash(["app.keys.list.first": .array([.string("g"), .string("g>g")])]))
+        XCTAssertNil(keys.clash(["app.keys.new.thread": .null, "app.keys.new.dm": .string("cmd+n")]), "not a list: its defaults")
+    }
+
+    /// Settings › Keys saves through PUT /v1/me/config; keys that clash aren't sent, and what's wrong comes
+    /// back with the keys as they were.
+    func testSavingAndAClashNeverSent() async throws {
         let core: ConfigCore
         do { core = try await ConfigCore.start() } catch let error as NWError where error == .posix(.EPERM) {
             // the Mac's test host is sandboxed and can't listen; it waited for a listener that never came (loupe, 5827 [6968])
@@ -430,8 +465,11 @@ final class KeysTests: XCTestCase {
         XCTAssertEqual(Keys.shared.symbols("panels.split_right"), "⌘E")
 
         let clash = await model.setKeys("new.thread", [try XCTUnwrap(KeyTrigger("cmd+e"))])
-        XCTAssertEqual(clash, ConfigCore.clash)
-        XCTAssertEqual(Keys.shared.symbols("new.thread"), "⌘N", "put back")
+        XCTAssertEqual(clash, "cmd+e would be the key of both new.thread and panels.split_right: a key does one thing, so give "
+                       + "one of them another (both can change at once)")
+        XCTAssertEqual(core.sent.count, 1, "nothing sent")
+        XCTAssertEqual(Keys.shared.symbols("new.thread"), "⌘N", "as it was")
+        XCTAssertEqual(model.config?.version, 4)
         XCTAssertNil(model.notice, "Settings › Keys shows it under the action")
 
         let back = await model.setKeys("panels.split_right", nil)
@@ -441,10 +479,9 @@ final class KeysTests: XCTestCase {
     }
 }
 
-/// A core on 127.0.0.1 for PUT /v1/me/config: it keeps each request's body, says no with a clash to ⌘E for
-/// New Thread once Split Right has it, and otherwise saves.
+/// A core on 127.0.0.1 for PUT /v1/me/config: it keeps each request's body and saves it as it comes, sending
+/// back only the keys set, as core does (James, thread 649 [7053]).
 final class ConfigCore: @unchecked Sendable {
-    static let clash = "cmd+e would be the key of both panels.split_right and new.thread: a key does one thing, so give one of them another (both can change at once)"
     private let listener: NWListener
     private let lock = NSLock()
     private var bodies: [[String: Any]] = []
@@ -499,27 +536,22 @@ final class ConfigCore: @unchecked Sendable {
                 if !finished, error == nil { read(c, all) }
                 return
             }
-            let (status, answer) = answer(Data(body.prefix(length)))
-            let json = (try? JSONSerialization.data(withJSONObject: answer)) ?? Data()
-            var reply = Data(("HTTP/1.1 \(status) \(status == 200 ? "OK" : "Bad Request")\r\nContent-Type: application/json\r\n"
+            let json = (try? JSONSerialization.data(withJSONObject: answer(Data(body.prefix(length))))) ?? Data()
+            var reply = Data(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
                               + "Content-Length: \(json.count)\r\nConnection: close\r\n\r\n").utf8)
             reply.append(json)
             c.send(content: reply, completion: .contentProcessed { _ in c.cancel() })
         }
     }
 
-    private func answer(_ body: Data) -> (Int, Any) {
+    private func answer(_ body: Data) -> [String: Any] {
         lock.withLock {
             let request = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
             bodies.append(request)
             let change = request["values"] as? [String: Any] ?? [:]
-            if let keys = change["app.keys.new.thread"] as? [String], keys.contains("cmd+e"),
-               (values["app.keys.panels.split_right"] as? [String])?.contains("cmd+e") == true {
-                return (400, ["error": ["code": "bad_request", "message": Self.clash]])
-            }
             for (k, v) in change { values[k] = v is NSNull ? nil : v }
             version += 1
-            return (200, ["version": version, "values": values])
+            return ["version": version, "values": values]
         }
     }
 }

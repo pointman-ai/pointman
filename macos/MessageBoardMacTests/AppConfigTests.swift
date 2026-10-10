@@ -24,7 +24,8 @@ final class AppConfigTests: XCTestCase {
         XCTAssertEqual(AppConfig(core: core), c)
     }
 
-    func testCoresDefaultsWhereAKeyIsMissing() {
+    /// Core sends only the keys you've set; the rest are the app's defaults (settings/app.toml's: AppSettingsTests).
+    func testTheDefaultsWhereAKeyIsMissing() {
         let none = AppConfig()
         XCTAssertTrue(none.panesAgents)
         XCTAssertEqual(none.panesBlocked, [])
@@ -59,7 +60,6 @@ final class AppConfigTests: XCTestCase {
         }
         let api = API(baseURL: server, token: token)
         let start = try await api.config()
-        XCTAssertNotNil(start.values[AppConfig.onExitKey], "every key comes, its default filled in")
 
         // one device saves, then another that read before it saves: a 409 with theirs
         guard case .saved(let one) = try await api.saveConfig([AppConfig.onExitKey: .string("retry")], version: start.version)
@@ -90,7 +90,8 @@ final class AppConfigTests: XCTestCase {
         let event = try XCTUnwrap(page.items.first { $0._type == "config.updated" })
         let sent = try XCTUnwrap(event.config.flatMap(AppConfig.init(core:)))
         XCTAssertEqual(sent.version, one.version + 2)
-        XCTAssertEqual(sent.terminalOnExit, .close, "null: back to its default")
+        XCTAssertNil(sent.values[AppConfig.onExitKey], "null: unset, and core fills in no default")
+        XCTAssertEqual(sent.terminalOnExit, .close, "the app's default")
         XCTAssertTrue(sent.panesAgents)
         model.apply(page.items)
         XCTAssertEqual(model.config, sent)

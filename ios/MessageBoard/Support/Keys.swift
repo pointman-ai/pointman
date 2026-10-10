@@ -69,7 +69,7 @@ struct KeyStroke: Hashable, CustomStringConvertible {
     /// f1 to f12, which work on their own
     var isFunction: Bool { key.count > 1 && key.hasPrefix("f") && Int(key.dropFirst()) != nil }
 
-    /// as core stores it: ctrl, opt, shift, cmd, then the key
+    /// as it's saved: ctrl, opt, shift, cmd, then the key
     var description: String { (Modifiers.all.filter { modifiers.contains($0.0) }.map(\.1) + [key]).joined(separator: "+") }
 
     /// As menus and Settings show it: ⌥⌘↑ and ⌘D with ctrl, opt or cmd; G and ? with shift alone; j, / and ↩
@@ -187,7 +187,7 @@ struct KeyTrigger: Hashable, CustomStringConvertible {
     /// the press it is when it's one
     var single: KeyStroke? { steps.count == 1 ? steps[0] : nil }
 
-    /// as core stores it: "ctrl+w>h"
+    /// as it's saved: "ctrl+w>h"
     var description: String { steps.map(\.description).joined(separator: ">") }
     /// as shown: "⌃W h", "g g", "⌥⌘↑"
     var symbol: String { steps.map(\.symbol).joined(separator: " ") }
@@ -244,7 +244,7 @@ struct KeyAction: Identifiable, Equatable {
     static let platform = "ipad"
     #endif
 
-    /// the most keys an action takes (core's limit too)
+    /// the most keys an action takes
     static let most = 4
     /// the places whose keys only their views take
     static let places: Set<String> = ["sidebar", "list", "post", "files"]
@@ -431,13 +431,48 @@ struct KeyAction: Identifiable, Equatable {
     func adopt(_ config: AppConfig?) {
         var got: [String: [KeyTrigger]] = [:]
         for a in actions {
-            guard case .array(let list)? = config?.values[a.setting] else { continue }
-            let triggers = list.compactMap { $0.string.flatMap { KeyTrigger($0) } }.filter(a.takes)
-            var unique: [KeyTrigger] = []
-            for t in triggers where !unique.contains(t) { unique.append(t) }
-            if unique != a.defaults { got[a.id] = unique }
+            if let keys = Self.keys(config?.values[a.setting], for: a), keys != a.defaults { got[a.id] = keys }
         }
         if got != yours { yours = got }
+    }
+
+    /// The keys an action's setting gives it: a list's keys it can have, each once; nil if it isn't a list.
+    static func keys(_ value: JSONValue?, for a: KeyAction) -> [KeyTrigger]? {
+        guard case .array(let list)? = value else { return nil }
+        var unique: [KeyTrigger] = []
+        for t in list.compactMap({ $0.string.flatMap { KeyTrigger($0) } }) where a.takes(t) && !unique.contains(t) {
+            unique.append(t)
+        }
+        return unique
+    }
+
+    /// What's wrong with the keys these settings give every action (keys.toml's, on either app, yours over
+    /// the defaults), if two actions have one key or one's key starts another's ("g" and "g>g": the longer could
+    /// never be pressed): but for one of the `several` ones and one that isn't, and for two places' (list.*,
+    /// post.*, sidebar.*, files.*), which act at different times. Core's rule and wording, from before core
+    /// stopped checking (James, thread 649 [7053]).
+    func clash(_ values: [String: JSONValue]) -> String? {
+        func kind(_ a: KeyAction) -> String { a.several ? "several" : a.place ?? "anywhere" }
+        func share(_ x: String, _ y: String) -> Bool {
+            Set([x, y]) == ["several", "anywhere"] || (x != y && Self.places.contains(x) && Self.places.contains(y))
+        }
+        var seen: [(key: KeyTrigger, action: KeyAction)] = []
+        for a in actions {
+            for k in Self.keys(values[a.setting], for: a) ?? a.defaults {
+                if case let (j, other)? = seen.first(where: { j, other in
+                    other.id != a.id && !share(kind(a), kind(other)) && (k.steps.starts(with: j.steps) || j.steps.starts(with: k.steps))
+                }) {
+                    if k == j {
+                        return "\(k) would be the key of both \(other.id) and \(a.id): a key does one thing, so give one of them "
+                            + "another (both can change at once)"
+                    }
+                    return "\(j) for \(other.id) and \(k) for \(a.id) would overlap: one starts the other, so the longer could "
+                        + "never be pressed; give one of them another (both can change at once)"
+                }
+                seen.append((k, a))
+            }
+        }
+        return nil
     }
 
     // MARK: lines to show
@@ -565,11 +600,17 @@ extension View {
 }
 
 extension AppModel {
-    /// Sets an action's keys (nil: back to its defaults): shown at once, then saved. What core says when it
-    /// says no (a key another action has: its message names that one) comes back as it is.
+    /// Sets an action's keys (nil: back to its defaults): shown at once, then saved. Keys that clash with
+    /// another action's aren't sent (core stores them as they come), and what's wrong comes back, naming that
+    /// one; so does what core says when it says no.
     func setKeys(_ id: String, _ keys: [KeyTrigger]?) async -> String? {
         let value: JSONValue = keys.map { .array($0.map { .string($0.description) }) } ?? .null
-        return await setConfig(quiet: true) { _ in [Keys.prefix + id: value] }
+        return await setConfig(quiet: true) { config in
+            var values = config.values
+            values[Keys.prefix + id] = value
+            if let clash = Keys.shared.clash(values) { throw ConfigRefused(message: clash) }
+            return [Keys.prefix + id: value]
+        }
     }
 }
 
