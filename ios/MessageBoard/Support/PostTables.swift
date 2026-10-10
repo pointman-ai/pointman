@@ -8,8 +8,8 @@ import SwiftUI
 // (PostCode, in PostBody.swift).
 
 /// A GitHub-style table: `| a | b |`, then `|---|:--:|`, then its rows.
-struct MarkdownTable: Equatable {
-    enum Align: Equatable { case leading, center, trailing }
+struct MarkdownTable: Hashable {
+    enum Align: Hashable { case leading, center, trailing }
 
     var header: [String]
     var align: [Align]
@@ -182,17 +182,17 @@ struct PostTable: View {
     private var grid: some View {
         let shown = shown
         let me = model?.me?.handle
-        let font = TableCell.measuring(typeSize)
-        return TableLayout(columns: table.header.count, floors: floors(font),
-                           cap: min(TableCell.wrapAt * font.pointSize, TableCell.widest)) {
+        let sized = TableMemo.floors(table, typeSize) { floors(TableCell.measuring(typeSize)) }
+        return TableLayout(columns: table.header.count, floors: sized.floors,
+                           cap: min(TableCell.wrapAt * sized.em, TableCell.widest)) {
             ForEach(Array(table.header.enumerated()), id: \.offset) { c, cell in
-                TableCell(text: MessageText.attributed(cell, me: me), column: nil, align: align(c),
+                TableCell(text: TableMemo.cell(cell, me: me), column: nil, align: align(c),
                           header: true, last: shown.isEmpty)
             }
             ForEach(Array(shown.enumerated()), id: \.offset) { r, row in
                 ForEach(Array(row.enumerated()), id: \.offset) { c, cell in
                     tappable(r) {
-                        TableCell(text: MessageText.attributed(cell, me: me), column: table.header[c], align: align(c),
+                        TableCell(text: TableMemo.cell(cell, me: me), column: table.header[c], align: align(c),
                                   header: false, last: r == shown.count - 1)
                     }
                 }
@@ -209,12 +209,12 @@ struct PostTable: View {
                 tappable(r) {
                     VStack(alignment: .leading, spacing: Space.xs) {
                         if let first = row.first, !first.isEmpty {
-                            Text(MessageText.attributed(first, me: me)).font(TableCell.font.weight(.semibold))
+                            Text(TableMemo.cell(first, me: me)).font(TableCell.font.weight(.semibold))
                         }
                         ForEach(Array(row.enumerated().dropFirst()), id: \.offset) { c, cell in
                             if !cell.isEmpty {
                                 (Text(table.header[c].isEmpty ? "" : table.header[c] + ": ").foregroundStyle(.secondary)
-                                 + Text(MessageText.attributed(cell, me: me)))
+                                 + Text(TableMemo.cell(cell, me: me)))
                                     .font(TableCell.font)
                             }
                         }
@@ -239,23 +239,66 @@ struct PostTable: View {
         }
     }
 
-    /// Each column's narrowest: its longest word (in the header's weight, so a little over), padded.
-    private func floors(_ font: TableCell.PlatformFont) -> [CGFloat] {
+    /// Each column's narrowest: its longest word (in the header's weight, so a little over), padded; and
+    /// the font's size, for the widest a cell grows.
+    private func floors(_ font: TableCell.PlatformFont) -> (floors: [CGFloat], em: CGFloat) {
         var out = Array(repeating: CGFloat(0), count: table.header.count)
         for row in [table.header] + table.rows {
             for (c, cell) in row.enumerated() where c < out.count {
-                let plain = String(MessageText.attributed(cell).characters)
+                let plain = String(TableMemo.cell(cell, me: nil).characters)
                 for word in plain.split(whereSeparator: \.isWhitespace) {
                     let w = (String(word) as NSString).size(withAttributes: [.font: font]).width
                     out[c] = max(out[c], (w + 2 * Space.s + 1).rounded(.up))
                 }
             }
         }
-        return out
+        return (out, font.pointSize)
     }
 
     private func align(_ column: Int) -> MarkdownTable.Align {
         column < table.align.count ? table.align[column] : .leading
+    }
+}
+
+/// A table's column floors and its cells' text, made once (iothread, thread 7376): every draw of a post
+/// with a table read each cell's Markdown three times (both layouts ViewThatFits builds, and the floors)
+/// and measured every word in the table with CoreText. Cells with a link in them are made each time: a
+/// link to a channel or thread is named from what the app has loaded.
+@MainActor
+enum TableMemo {
+    private struct Sized: Hashable {
+        let table: MarkdownTable
+        let size: DynamicTypeSize
+    }
+
+    private struct Cell: Hashable {
+        let text: String
+        let me: String?
+    }
+
+    private static var floors: [Sized: (floors: [CGFloat], em: CGFloat)] = [:]
+    private static var cells: [Cell: (links: [ExtensionLinks.Rule], tasks: Set<String>, text: AttributedString)] = [:]
+    /// kept; past it, they're all let go and made again as they're drawn
+    static let limit = 3000
+
+    static func floors(_ table: MarkdownTable, _ size: DynamicTypeSize,
+                       _ make: () -> (floors: [CGFloat], em: CGFloat)) -> (floors: [CGFloat], em: CGFloat) {
+        let key = Sized(table: table, size: size)
+        if let hit = floors[key] { return hit }
+        let made = make()
+        if floors.count >= limit { floors.removeAll(keepingCapacity: true) }
+        floors[key] = made
+        return made
+    }
+
+    static func cell(_ text: String, me: String?) -> AttributedString {
+        guard !text.contains("://") else { return MessageText.attributed(text, me: me) }
+        let key = Cell(text: text, me: me), links = ExtensionLinks.rules, tasks = TaskRefs.keys
+        if let hit = cells[key], hit.links == links, hit.tasks == tasks { return hit.text }
+        let made = MessageText.attributed(text, me: me)
+        if cells.count >= limit { cells.removeAll(keepingCapacity: true) }
+        cells[key] = (links, tasks, made)
+        return made
     }
 }
 
