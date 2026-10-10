@@ -86,11 +86,11 @@ def main() -> None:
 
         # the machine: agent.toml, its node's allowlist with the phone pinned, and a settings file
         home = scratch / "home"
-        (home / ".config/message-board").mkdir(parents=True)
+        (home / ".config/pointman").mkdir(parents=True)
         (home / ".claude").mkdir()
-        (home / ".config/message-board/agent.toml").write_text(
+        (home / ".config/pointman/agent.toml").write_text(
             f'server = "{server}"\ntoken = "{tok["localnode"]}"\nname = "{MACHINE}"\n')
-        allow = home / ".config/message-board/node-allow.toml"
+        allow = home / ".config/pointman/node-allow.toml"
         allow.write_text(f'workspace = "ws_1"\n[[devices]]\nname = "e2e phone"\nkey = "{phone.b64}"\n'
                          f'fingerprint = "{phone.fp}"\nhandle = "james"\n')
         settings = home / ".claude/settings.json"

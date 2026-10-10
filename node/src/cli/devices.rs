@@ -16,7 +16,7 @@ use crate::{config, signed, wakes};
 pub struct DevicesArgs {
     #[command(subcommand)]
     pub cmd: Option<DevicesCmd>,
-    /// The allowlist [default: ~/.config/message-board/node-allow.toml]
+    /// The allowlist [default: ~/.config/pointman/node-allow.toml]
     #[arg(long, global = true, hide = true)]
     pub allow_file: Option<PathBuf>,
 }

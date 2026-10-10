@@ -76,7 +76,7 @@ pub struct AskArgs {
     /// The thread the card goes in (its number)
     #[arg(long)]
     pub thread: String,
-    /// Ask as this agent (its token from ~/.config/message-board/agents/<handle>.token)
+    /// Ask as this agent (its token from ~/.config/pointman/agents/<handle>.token)
     #[arg(long = "as", value_name = "HANDLE")]
     pub as_agent: Option<String>,
     /// A person's or agent's token (default $POINTMAN_TOKEN, else agent.toml's projects_token)

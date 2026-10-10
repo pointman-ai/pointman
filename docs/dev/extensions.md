@@ -541,7 +541,7 @@ shipwright's part; what it needs from the manifest:
   Both are audited. The node starts one within 10 seconds, Resolve's and MCP servers too.
 - **The node has the last word** (shipwright, thread 1832 [1880]): core and an owner's token can
   only ask. The node installs only extensions named in its own allowlist,
-  `~/.config/message-board/node-allow.toml` (the file the Rust node reads for wakes), read for
+  `~/.config/pointman/node-allow.toml` (the file the Rust node reads for wakes), read for
   every install:
 
   ```toml
@@ -740,7 +740,7 @@ node's side is [`node/src/health`](../../node/src/health).
   | mcp server | moves its pin to the newest, from the next session on: Claude Code's through `claude mcp remove` and `add-json` (every session rewrites `~/.claude.json`, so only Claude Code's own writer changes it), Codex's in its `config.toml`, Gemini's in its `settings.json` | none: each session starts its own | a remote one moves behind the node (below) and its person gets a sign-in link; otherwise "Sign in on studio: run /mcp in Claude Code", `codex mcp login <name>`, or `/mcp auth <name>` in Gemini CLI |
 
 - **The machine has the last word:** updating and restarting need this machine's
-  `~/.config/message-board/node-allow.toml` to allow them. A sign-in needs no entry, because it
+  `~/.config/pointman/node-allow.toml` to allow them. A sign-in needs no entry, because it
   only makes a link:
 
   ```toml
@@ -782,7 +782,7 @@ Everything is built and core is deployed. These steps need James, or a restart h
    ~/.local/share/message-board/extensions/$e; done`. Add `extensions = ["resolve", "blender",
    "spacesheep"]` to `agent.toml`, and restart with `mb launchd install --agent`. Instead of
    linking, an owner can tap **Add** in Settings › Extensions once the new node is running, for
-   the ones the Mac's own `~/.config/message-board/node-allow.toml` lists
+   the ones the Mac's own `~/.config/pointman/node-allow.toml` lists
    (`extensions = ["resolve", "blender", "spacesheep"]`); with no list, the node refuses every install.
    **Check:** `GET /v1/workspaces/ws_1/extensions` shows Blender and Spacesheep `ready` on the Mac.
 2. **Resolve** (James, Resolve open, External scripting: Local): `resolve.status` shows the open

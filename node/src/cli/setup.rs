@@ -73,6 +73,8 @@ impl Machine for Real {
 /// Where these commands read and write: this machine's, or a test's own.
 pub struct Places {
     pub home: PathBuf,
+    /// This machine's config folder (`~/.config/pointman`): `pointman open`'s MCP configs go in it
+    pub config_dir: PathBuf,
     pub agent_toml: PathBuf,
     pub wake_toml: PathBuf,
     pub allow_file: PathBuf,
@@ -85,6 +87,7 @@ impl Places {
     pub fn here() -> Places {
         Places {
             home: config::home(),
+            config_dir: config::config_dir(),
             agent_toml: config::default_config_path(),
             wake_toml: wake_path(),
             allow_file: wakes::default_allow_file(),
@@ -95,11 +98,11 @@ impl Places {
     }
 }
 
-/// wake.py's `WAKE_PATH`: `$POINTMAN_WAKE_CONFIG` (or `MB_`), else ~/.config/message-board/wake.toml.
+/// `$POINTMAN_WAKE_CONFIG` (or `MB_`), else wake.toml in this machine's config folder (`~/.config/pointman`).
 pub fn wake_path() -> PathBuf {
     match config::env("WAKE_CONFIG") {
         Some(p) => config::expand(Path::new(&p)),
-        None => config::home().join(".config/message-board/wake.toml"),
+        None => config::config_dir().join("wake.toml"),
     }
 }
 
@@ -1536,7 +1539,7 @@ fn open_here(handle: &str, p: &Places, board: &super::Board, machine: &str) -> R
     let wanted = board.core(None).ok().and_then(|c| behaviors_from_core(&c, handle));
     let files = OpenFiles {
         claude_json: &p.home.join(".claude.json"),
-        mcp_dir: &p.home.join(".config/message-board/wake-mcp"),
+        mcp_dir: &p.config_dir.join("wake-mcp"),
         extensions_dir: &extensions_dir,
         allowed: &allowed,
     };
@@ -1603,9 +1606,10 @@ mod tests {
     fn places(home: &Path, mac: bool) -> Places {
         Places {
             home: home.to_path_buf(),
-            agent_toml: home.join(".config/message-board/agent.toml"),
-            wake_toml: home.join(".config/message-board/wake.toml"),
-            allow_file: home.join(".config/message-board/node-allow.toml"),
+            config_dir: home.join(".config/pointman"),
+            agent_toml: home.join(".config/pointman/agent.toml"),
+            wake_toml: home.join(".config/pointman/wake.toml"),
+            allow_file: home.join(".config/pointman/node-allow.toml"),
             mac,
             uid: 501,
         }

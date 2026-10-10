@@ -19,7 +19,7 @@ const KINDS: &str = "spawn,despawn,rename_agent";
 fn home(tag: &str) -> Scratch {
     let dir = Scratch::new(tag);
     std::fs::create_dir_all(dir.path("agents")).unwrap();
-    let conf = dir.path(".config/message-board");
+    let conf = dir.path("xdg/pointman");
     std::fs::create_dir_all(&conf).unwrap();
     let root = dir.path("agents").canonicalize().unwrap();
     std::fs::write(
@@ -87,7 +87,7 @@ async fn a_spawn_makes_its_folder_and_token_file_and_core_closes_it() {
     // the folder, made two levels down, inside the allowed root
     assert!(dir.path("agents/scout/work").is_dir());
     // the token, where wakes read it: owner-only, in an owner-only folder
-    let agents = dir.path(".config/message-board/agents");
+    let agents = dir.path("xdg/pointman/agents");
     assert_eq!(std::fs::read_to_string(agents.join("scout.token")).unwrap(), "spawn-token-41");
     assert_eq!((mode(&agents.join("scout.token")), mode(&agents)), (0o600, 0o700));
     let got = calls(&core);
@@ -143,7 +143,7 @@ async fn a_spawn_outside_the_allowed_folders_or_of_another_type_is_refused() {
 
     // refused before the board was asked for a token, and no token file made
     assert!(!calls(&core).iter().any(|c| c.contains("/agent/spawns/")), "{:?}", calls(&core));
-    assert!(!dir.path(".config/message-board/agents").exists());
+    assert!(!dir.path("xdg/pointman/agents").exists());
     assert!(!dir.path("agents/scout").exists() && !dir.path("agents/evil").exists());
 }
 
@@ -157,7 +157,7 @@ async fn a_spawn_core_turns_down_fails_saying_why() {
         ended(&core, 951, &node).await,
         ("failed".to_string(), "the board didn't give @late a token: 400 request 951 isn't a spawn in progress".into())
     );
-    assert!(!dir.path(".config/message-board/agents/late.token").exists());
+    assert!(!dir.path("xdg/pointman/agents/late.token").exists());
     // cancelled while it was being set up: its ready refused
     send(&ctl, 901, "spawn", json!({"handle": "later", "type": "claude", "dir": "~/agents/later"}));
     assert_eq!(
@@ -184,7 +184,7 @@ async fn a_spawn_where_claude_isnt_installed_is_refused() {
 #[tokio::test]
 async fn a_rename_moves_the_token_file_and_a_despawn_removes_it() {
     let dir = home("rename");
-    let agents = dir.path(".config/message-board/agents");
+    let agents = dir.path("xdg/pointman/agents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("old.token"), "tok-old").unwrap();
     std::fs::write(agents.join("one.token"), "tok-one").unwrap();

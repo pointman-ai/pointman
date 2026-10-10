@@ -56,8 +56,8 @@ def main() -> None:
                        (MACHINE, time.time(), time.time()))
 
         home = scratch / "home"
-        (home / ".config/message-board").mkdir(parents=True)
-        (home / ".config/message-board/agent.toml").write_text(
+        (home / ".config/pointman").mkdir(parents=True)
+        (home / ".config/pointman/agent.toml").write_text(
             f'server = "{server}"\ntoken = "{tok["localnode"]}"\nname = "{MACHINE}"\n')
         app_toml = home / ".config/pointman/app.toml"
         env = {k: v for k, v in os.environ.items()

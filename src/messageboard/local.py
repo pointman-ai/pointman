@@ -22,7 +22,7 @@ from pathlib import Path
 
 from .env import env
 
-CONFIG_PATH = Path(env("AGENT_CONFIG", "~/.config/message-board/agent.toml")).expanduser()
+CONFIG_PATH = Path(env("AGENT_CONFIG", "~/.config/pointman/agent.toml")).expanduser()
 
 
 @dataclass

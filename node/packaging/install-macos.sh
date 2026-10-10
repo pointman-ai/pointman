@@ -60,9 +60,23 @@ mkdir -p "$HOME/.local/bin" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 cp "${CARGO_TARGET_DIR:-$HERE/target}/release/pointman" "$BIN.new" \
     && "$HERE/packaging/sign-macos.sh" "$BIN.new" && mv -f "$BIN.new" "$BIN"
 
+# MB-117: this machine's config folder is ~/.config/pointman now. The node moves ~/.config/message-board
+# into it at its start; this moves it first, so what's written below goes beside the files already there.
+# One the new folder already has is kept, and the old one left where it was.
+OLD_CONF="$HOME/.config/message-board"
+NEW_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/pointman"
+if [ -d "$OLD_CONF" ]; then
+    mkdir -p "$NEW_CONF"
+    for f in "$OLD_CONF"/* "$OLD_CONF"/.[!.]*; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        if [ -e "$NEW_CONF/${f##*/}" ]; then echo "kept $NEW_CONF/${f##*/} and left $f" >&2; else mv "$f" "$NEW_CONF/"; fi
+    done
+    rmdir "$OLD_CONF" 2>/dev/null && echo "moved $OLD_CONF to $NEW_CONF"
+fi
+
 if [ "$WAKES" = yes ]; then
     # the node's allowlist: the folders this machine's agents already run in (wake.toml), nothing more
-    python3 - "$HOME/.config/message-board/wake.toml" <<'PY' | while IFS= read -r dir; do "$BIN" allow --folder "$dir"; done
+    python3 - "$NEW_CONF/wake.toml" <<'PY' | while IFS= read -r dir; do "$BIN" allow --folder "$dir"; done
 import sys, tomllib
 from pathlib import Path
 p = Path(sys.argv[1])
@@ -79,7 +93,7 @@ fi
 
 EXTRA=""
 PY="$HOME/.local/share/uv/tools/message-board/bin/python3"
-AGENT_TOML="${MB_AGENT_CONFIG:-$HOME/.config/message-board/agent.toml}"
+AGENT_TOML="${MB_AGENT_CONFIG:-$NEW_CONF/agent.toml}"
 if [ "$ALONE" = yes ]; then
     EXTRA="<string>--reports</string>"
     # the Python node goes first, so the two never both report or run one extension (MB-283)

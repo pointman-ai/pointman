@@ -76,7 +76,7 @@ Each command has one name. The old ones (`mb …`, `node add`, `node upgrade`, `
 
 Sets this machine up as a node, in three steps:
 
-1. **Writes `~/.config/message-board/agent.toml`** with core's address and this machine's token (a
+1. **Writes `~/.config/pointman/agent.toml`** with core's address and this machine's token (a
    `daemon` token, from an admin: `pointman member add studio`, then
    `pointman core token create studio --role daemon --member studio`). `--node` names
    the node (letters, digits, `-` and `_`; the default is the computer's name). `--root` is the folder
@@ -123,7 +123,7 @@ pointman allow --folder ~/Documents/youtube
 pointman allow --terminals session,shell --questions on
 ```
 
-It writes `~/.config/message-board/node-allow.toml`. Agents can't run it without asking you.
+It writes `~/.config/pointman/node-allow.toml`. Agents can't run it without asking you.
 
 ### `pointman devices list|add|remove`
 
@@ -564,7 +564,7 @@ agent.toml is one any of them could read and use.
 ### One binary
 
 `pointman` is one Rust binary ([`node/`](../../node/README.md)): the node and the command line. It reads
-agent.toml (`$POINTMAN_AGENT_CONFIG`, else `~/.config/message-board/agent.toml`) for core's address and
+agent.toml (`$POINTMAN_AGENT_CONFIG`, else `~/.config/pointman/agent.toml`) for core's address and
 this machine's token, and calls core's `/v1` API. Each path it calls is listed in
 `node/src/cli/api.rs`'s `PATHS`, and `tests/test_rust_cli.py` checks that core serves each one with
 that method.
@@ -587,10 +587,15 @@ behind.
 
 | File | What's in it |
 |---|---|
-| `~/.config/message-board/agent.toml` | Core's address, this machine's token and name, the folder it publishes, `projects_token` |
-| `~/.config/message-board/node-allow.toml` | What `pointman allow` sets, and the extensions on this node |
-| `~/.config/message-board/wake.toml` | The agents `pointman agents` adds |
+| `~/.config/pointman/agent.toml` | Core's address, this machine's token and name, the folder it publishes, `projects_token` |
+| `~/.config/pointman/node-allow.toml` | What `pointman allow` sets, and the extensions on this node |
+| `~/.config/pointman/wake.toml` | The agents `pointman agents` adds |
 | `~/.claude/settings.json` | The rules `pointman permissions` adds |
+
+They're in `$XDG_CONFIG_HOME/pointman` when that's set, beside app.toml, themes/ and extensions/. They
+used to be in `~/.config/message-board`: the node moves that folder's files once, when it starts, and the
+installers do it before they write anything (MB-117). A file both folders have stays as the new one has it,
+and the node's log says so.
 
 ### Environment
 

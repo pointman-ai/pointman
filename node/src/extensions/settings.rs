@@ -36,7 +36,7 @@ pub const MOVED: &str = "settings-moved.json";
 
 /// `$XDG_CONFIG_HOME/pointman/extensions`, else `~/.config/pointman/extensions`: a folder for each.
 pub fn default_root() -> PathBuf {
-    appconfig::config_home().join("extensions")
+    crate::config::config_dir().join("extensions")
 }
 
 /// `<root>/<id>/config.toml`.

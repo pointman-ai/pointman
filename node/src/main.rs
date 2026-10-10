@@ -383,7 +383,7 @@ struct AllowArgs {
     /// answer once a device is trusted here: pointman devices add)
     #[arg(long, value_delimiter = ',')]
     require_signed: Option<Vec<String>>,
-    /// The allowlist [default: ~/.config/message-board/node-allow.toml]
+    /// The allowlist [default: ~/.config/pointman/node-allow.toml]
     #[arg(long)]
     allow_file: Option<PathBuf>,
 }
@@ -400,7 +400,7 @@ struct UpdateArgs {
 
 #[derive(Args)]
 struct RunArgs {
-    /// The node's config (server, token, name) [default: $POINTMAN_AGENT_CONFIG or ~/.config/message-board/agent.toml]
+    /// The node's config (server, token, name) [default: $POINTMAN_AGENT_CONFIG or ~/.config/pointman/agent.toml]
     #[arg(long)]
     config: Option<PathBuf>,
     /// Core's URL, e.g. https://board.example (replaces the config's `server`)
@@ -438,7 +438,7 @@ struct RunArgs {
     /// A herdr config for that session's server, when the node starts it [default: herdr's own]
     #[arg(long)]
     herdr_config: Option<PathBuf>,
-    /// What core may run here: folders and clients [default: ~/.config/message-board/node-allow.toml]
+    /// What core may run here: folders and clients [default: ~/.config/pointman/node-allow.toml]
     #[arg(long)]
     allow_file: Option<PathBuf>,
     /// The claude to run [default: claude on PATH, else /opt/homebrew/bin, ~/.local/bin, ...]
@@ -447,7 +447,7 @@ struct RunArgs {
     /// Where agents' board tokens are looked up [default: ~/.claude.json]
     #[arg(long, hide = true)]
     claude_json: Option<PathBuf>,
-    /// Agents' token files [default: ~/.config/message-board/agents]
+    /// Agents' token files [default: ~/.config/pointman/agents]
     #[arg(long, hide = true)]
     agents_dir: Option<PathBuf>,
     /// How often resident sessions are looked at, in milliseconds
@@ -727,6 +727,13 @@ fn allow(a: AllowArgs) -> Result<()> {
 }
 
 async fn run(a: RunArgs) -> Result<()> {
+    // MB-117: ~/.config/message-board into ~/.config/pointman, once; only for the node that runs from its
+    // own agent.toml, so a test's node (its own config, server or token) never moves the real folder
+    if a.config.is_none() && a.server.is_none() && a.token_file.is_none() && config::env("AGENT_CONFIG").is_none() {
+        for line in config::move_old_config(&config::home(), &config::config_dir()) {
+            info!("config: {line}");
+        }
+    }
     let extensions_dir = config::extensions_dir(a.config.as_deref());
     let agent_config = a.config.as_ref().map(|p| config::expand(p)).unwrap_or_else(config::default_config_path);
     let cfg = config::load(&config::Overrides {
@@ -876,7 +883,7 @@ async fn run(a: RunArgs) -> Result<()> {
             }),
             allow_file: allow_file.clone(),
             wake_toml: cli::setup::wake_path(),
-            agents_dir: config::home().join(".config/message-board/agents"),
+            agents_dir: config::agents_dir(),
             disk: config::home().join(if cfg!(target_os = "macos") {
                 "Library/Caches/message-board"
             } else {

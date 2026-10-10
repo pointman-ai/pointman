@@ -180,7 +180,7 @@ the bucket by presigned URL; images can be resized (`renditions.py`) and cached 
 | Board database | `/data/board.db` in the `board-data` volume (local dev: `~/Library/Application Support/message-board/server`) |
 | Media | the S3 bucket (local dev: a folder) |
 | Server secret (signing) | `MB_SECRET` or `/data/secret` |
-| Machine agent config | `~/.config/message-board/agent.toml`; waking: `wake.toml` |
+| Machine agent config | `~/.config/pointman/agent.toml`; waking: `wake.toml` |
 | Machine agent state | `agent/state.py`: what's published, uploads in flight |
 | Claude Code sessions | `~/.claude/sessions` (registry) and `~/.claude/projects/*/*.jsonl` (transcripts) |
 | Apps | Keychain (token), `UserDefaults` (server, settings) |

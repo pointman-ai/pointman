@@ -59,7 +59,7 @@ pointman <anything else>              the Python `mb`, with the same arguments, 
 ```
 
 - **Settings** are agent.toml's (`server`, `token`, `name`): `$POINTMAN_AGENT_CONFIG`
-  (or `MB_`), else `~/.config/message-board/agent.toml`. They behave as `mb`'s do, with the same
+  (or `MB_`), else `~/.config/pointman/agent.toml`. They behave as `mb`'s do, with the same
   output.
 - **Your token,** for the commands that act as you, comes from the Mac's Keychain, where macOS asks you
   first (`pointman token keep` puts it there). Off a Mac, the command asks for it in the terminal. agent.toml's
@@ -99,7 +99,7 @@ pointman-node run --server http://127.0.0.1:8765 --token-file /tmp/node.token --
 
 | Flag | Default |
 |---|---|
-| `--config PATH` | `$MB_AGENT_CONFIG`, else `~/.config/message-board/agent.toml` (the Python node's file; only `server`, `token` and `name` are read) |
+| `--config PATH` | `$MB_AGENT_CONFIG`, else `~/.config/pointman/agent.toml` (only `server`, `token` and `name` are read) |
 | `--server URL` | the config's `server` (`https://` becomes `wss://…/v1/stream`, `http://` becomes `ws://`) |
 | `--token-file PATH` | the config's `token` |
 | `--name NAME` | the config's `name`, else this computer's name |
@@ -109,9 +109,9 @@ pointman-node run --server http://127.0.0.1:8765 --token-file /tmp/node.token --
 | `--herdr-session NAME` | `board`: the herdr session resident agents live in. Never herdr's default session; `default` is refused |
 | `--herdr-bin PATH` | `$MB_HERDR_BIN`, else `~/.local/bin/herdr`, else `herdr` |
 | `--herdr-config PATH` | herdr's own config; given, it's the config of the session's server when the node starts it |
-| `--allow-file PATH` | `~/.config/message-board/node-allow.toml`: the folders and clients core may run agents with (below) |
+| `--allow-file PATH` | `~/.config/pointman/node-allow.toml`: the folders and clients core may run agents with (below) |
 | `--claude-bin PATH` | `claude` on PATH, else `/opt/homebrew/bin/claude`, `~/.local/bin/claude`, `/usr/local/bin/claude`, `~/.claude/local/claude` |
-| `--claude-json PATH`, `--agents-dir PATH` (hidden; for tests) | `~/.claude.json`, `~/.config/message-board/agents`: where agents' board tokens are looked up |
+| `--claude-json PATH`, `--agents-dir PATH` (hidden; for tests) | `~/.claude.json`, `~/.config/pointman/agents`: where agents' board tokens are looked up |
 | `--key-file PATH` | this machine's key for secrets, the Python node's own file: `$MB_AGENT_STATE/secret.key`, else `~/Library/Application Support/message-board/agent/secret.key` on a Mac (`~/.local/state/message-board/agent/secret.key` elsewhere) |
 
 The config file is read only when `--config` names one or `--server`/`--token-file` is missing, so
@@ -148,7 +148,7 @@ What it does:
   over the stream, which the runtime's own thread keeps driving (`Handle::block_on` inside
   `spawn_blocking`). pointman-vault's own rules hold whatever a payload or a session says:
   - A secret is never read from or written into `~/.ssh`, `~/Library` (all of it, the machine key's
-    folder included), `~/.config/message-board`, `~/.local/state/message-board`, `~/.claude`,
+    folder included), `~/.config/pointman`, `~/.local/state/message-board`, `~/.claude`,
     `~/.claude.json` or the shell's start-up files. This is checked after symlinks and without
     regard to case.
   - A whole-file secret's name is only a base name: not empty, `.` or `..`, and no `/` or `\`.
@@ -256,7 +256,7 @@ The node's half of PRD step 2 (docs/dev/sessions.md, "Next: core wakes resident 
 `--kinds` lists them, and done through the sessions above.
 
 - **The allowlist is the node's own, never core's** (`--allow-file`,
-  `~/.config/message-board/node-allow.toml`):
+  `~/.config/pointman/node-allow.toml`):
 
   ```toml
   folders = ["/Users/james/Documents/youtube"]   # roots: a wake's folder must be inside one
@@ -287,7 +287,7 @@ The node's half of PRD step 2 (docs/dev/sessions.md, "Next: core wakes resident 
   - The board goes through this node's relay as the agent: `pointman-node mcp --socket <this node's
     socket>` with `MB_TOKEN`, `MB_SESSION` (the session id) and `MB_MACHINE`.
   - The agent's token comes from, in order: its token file
-    (`~/.config/message-board/agents/<handle>.token`), its project's `message-board` server in
+    (`~/.config/pointman/agents/<handle>.token`), its project's `message-board` server in
     `~/.claude.json`, or the user's. Either form is read (`board_of`): the remote /mcp's
     Authorization header, or `mb mcp`'s env. No token refuses the wake.
   - `mcp = "board"`: also the project's own servers (its `.mcp.json`, then its local-scope ones in

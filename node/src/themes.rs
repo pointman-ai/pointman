@@ -34,11 +34,7 @@ pub const MAX_BYTES: usize = 64 * 1024;
 
 /// `$XDG_CONFIG_HOME/pointman/themes`, else `~/.config/pointman/themes`.
 pub fn folder() -> PathBuf {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| config::home().join(".config"));
-    base.join("pointman/themes")
+    config::config_dir().join("themes")
 }
 
 /// Each theme as it was when the folder last agreed with core, kept with the node's state: the merge's base.

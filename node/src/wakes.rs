@@ -88,9 +88,9 @@ fn expand(s: &str) -> PathBuf {
 
 // ------------------------------------------------------------------------------- the allowlist
 
-/// `~/.config/message-board/node-allow.toml`.
+/// node-allow.toml in this machine's config folder (`~/.config/pointman`).
 pub fn default_allow_file() -> PathBuf {
-    config::home().join(".config/message-board/node-allow.toml")
+    config::config_dir().join("node-allow.toml")
 }
 
 /// What this node lets core run: `folders` (roots) and `clients`. The node's own, never core's.
@@ -688,10 +688,7 @@ pub fn token_of(server: &Value) -> Option<String> {
 
 impl Board {
     pub fn default_sources() -> Board {
-        Board {
-            claude_json: config::home().join(".claude.json"),
-            agents_dir: config::home().join(".config/message-board/agents"),
-        }
+        Board { claude_json: config::home().join(".claude.json"), agents_dir: config::agents_dir() }
     }
 
     /// The agent's token and its project's local-scope MCP servers.

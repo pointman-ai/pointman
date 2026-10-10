@@ -1,5 +1,5 @@
-//! Where the node finds core, its token and its name: the same `agent.toml` the Python node reads
-//! (`server`, `token`, `name`), or flags that replace it.
+//! Where the node finds core, its token and its name: `agent.toml` (`server`, `token`, `name`) in this
+//! machine's config folder, or flags that replace it.
 
 use std::path::{Path, PathBuf};
 
@@ -40,12 +40,62 @@ pub fn expand(p: &Path) -> PathBuf {
     }
 }
 
-/// `$POINTMAN_AGENT_CONFIG` (or `MB_`), else `~/.config/message-board/agent.toml` (as config.py).
+/// `$XDG_CONFIG_HOME/pointman`, else `~/.config/pointman`: every file of this machine's that you edit
+/// (agent.toml, wake.toml, node-allow.toml, agents/, app.toml, themes/, extensions/).
+pub fn config_dir() -> PathBuf {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home().join(".config"));
+    base.join("pointman")
+}
+
+/// `$POINTMAN_AGENT_CONFIG` (or `MB_`), else agent.toml in [`config_dir`].
 pub fn default_config_path() -> PathBuf {
     match env("AGENT_CONFIG") {
         Some(p) => expand(Path::new(&p)),
-        None => home().join(".config/message-board/agent.toml"),
+        None => config_dir().join("agent.toml"),
     }
+}
+
+/// Each agent's token, `<handle>.token`, in [`config_dir`].
+pub fn agents_dir() -> PathBuf {
+    config_dir().join("agents")
+}
+
+/// Where [`config_dir`]'s files were before (MB-117), relative to the home folder.
+const OLD_DIR: &str = ".config/message-board";
+
+/// `~/.config/message-board`'s files and folders moved into `to`, once (MB-117; James, thread 5827 [6626]):
+/// the node does it at its start, and nothing reads the old folder again. One `to` has already is kept, and
+/// the old one is left where it was, said each time; the old folder goes once it's empty. What to log.
+pub fn move_old_config(home: &Path, to: &Path) -> Vec<String> {
+    let old = home.join(OLD_DIR);
+    let Ok(entries) = std::fs::read_dir(&old) else { return vec![] };
+    if let Err(e) = std::fs::create_dir_all(to) {
+        return vec![format!("couldn't make {} to move {} into: {e}", to.display(), old.display())];
+    }
+    let (mut said, mut moved) = (vec![], 0);
+    let mut names: Vec<_> = entries.flatten().map(|e| e.file_name()).collect();
+    names.sort();
+    for name in names {
+        let (from, dest) = (old.join(&name), to.join(&name));
+        if dest.symlink_metadata().is_ok() {
+            said.push(format!("kept {} and left {}: both folders have it", dest.display(), from.display()));
+            continue;
+        }
+        match std::fs::rename(&from, &dest) {
+            Ok(()) => moved += 1,
+            Err(e) => said.push(format!("couldn't move {} to {}: {e}", from.display(), dest.display())),
+        }
+    }
+    if moved > 0 {
+        said.insert(0, format!("moved {moved} file(s) and folder(s) from {} to {}", old.display(), to.display()));
+    }
+    if std::fs::remove_dir(&old).is_ok() {
+        said.push(format!("{} is gone", old.display()));
+    }
+    said
 }
 
 /// The local socket sessions reach the node on (stream.md).
@@ -156,6 +206,41 @@ pub fn stream_url(server: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// MB-117: a home folder of its own, never this machine's ~/.config.
+    #[test]
+    fn the_old_config_folder_moves_once() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = std::env::temp_dir().join(format!("mbn-config-move-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let (old, to) = (home.join(".config/message-board"), home.join(".config/pointman"));
+        std::fs::create_dir_all(old.join("agents")).unwrap();
+        std::fs::write(old.join("agent.toml"), "token = \"t\"\n").unwrap();
+        std::fs::set_permissions(old.join("agent.toml"), std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::write(old.join("agents/scene.token"), "s\n").unwrap();
+        std::fs::write(old.join("wake.toml"), "old\n").unwrap();
+        // app.toml's folder is already there, with a wake.toml of its own: that one is kept
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(to.join("app.toml"), "").unwrap();
+        std::fs::write(to.join("wake.toml"), "new\n").unwrap();
+
+        let said = move_old_config(&home, &to);
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[0].starts_with("moved 2 file(s) and folder(s) from "), "{said:?}");
+        assert!(said[1].starts_with(&format!("kept {}", to.join("wake.toml").display())), "{said:?}");
+        assert_eq!(std::fs::read_to_string(to.join("agent.toml")).unwrap(), "token = \"t\"\n");
+        assert_eq!(std::fs::metadata(to.join("agent.toml")).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read_to_string(to.join("agents/scene.token")).unwrap(), "s\n");
+        assert_eq!(std::fs::read_to_string(to.join("wake.toml")).unwrap(), "new\n");
+        assert_eq!(std::fs::read_to_string(old.join("wake.toml")).unwrap(), "old\n", "left where it was");
+
+        // with the clash gone, the old folder empties and goes; after that there's nothing to say
+        std::fs::remove_file(old.join("wake.toml")).unwrap();
+        assert_eq!(move_old_config(&home, &to), [format!("{} is gone", old.display())]);
+        assert!(!old.exists());
+        assert!(move_old_config(&home, &to).is_empty());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
 
     #[test]
     fn urls() {

@@ -58,7 +58,7 @@ SETTINGS: tuple[Setting, ...] = (
       default_doc="`./extensions` where core runs, else the repo's `extensions/`"),
     S("NODE_BINARIES", "list", "/app/node-dist:/app/node-bin", "Where core finds the `pointman` node binaries it "
       "serves to nodes, `:`-separated. A later folder wins.", "process"),
-    S("AGENT_CONFIG", "path", "~/.config/message-board/agent.toml", "The agent.toml `pointman core`'s commands "
+    S("AGENT_CONFIG", "path", "~/.config/pointman/agent.toml", "The agent.toml `pointman core`'s commands "
       "read core's address and your token from.", "process"),
     # database
     S("DATABASE_URL", "secret", None, "Core's Postgres database (`postgresql://…`). Compose sets it to its "

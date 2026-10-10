@@ -30,7 +30,7 @@ For what the pieces *are*, start with the [overview](overview.md).
 |---|---|---|---|
 | `board.aurelio.ai` | `board` + `caddy` containers | `/opt/message-board/deploy/.env` | `docker compose logs -f board` |
 | The bucket | media, DB backups | `MB_S3_*` in `.env` | — |
-| The Mac | launchd `ai.aurelio.messageboard.agent` (+ a `--moved-to` stub server) | `~/.config/message-board/agent.toml`, `wake.toml` | `~/Library/Logs/message-board/` |
+| The Mac | launchd `ai.aurelio.messageboard.agent` (+ a `--moved-to` stub server) | `~/.config/pointman/agent.toml`, `wake.toml` | `~/Library/Logs/message-board/` |
 | nixos | systemd user unit `mb-agent` | the same two files | `journalctl --user -u mb-agent`, `~/.local/state/message-board/logs/` |
 | Your checkout | `uv run pytest`, a scratch `mb serve` | env vars | the terminal |
 

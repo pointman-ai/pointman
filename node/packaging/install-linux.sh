@@ -112,10 +112,24 @@ elif [ ! -x "$BIN" ]; then
     exit 1
 fi
 
+# MB-117: this machine's config folder is ~/.config/pointman now. The node moves ~/.config/message-board
+# into it at its start; this moves it first, so what's written below goes beside the files already there.
+# One the new folder already has is kept, and the old one left where it was.
+OLD_CONF="$HOME/.config/message-board"
+NEW_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/pointman"
+if [ -d "$OLD_CONF" ]; then
+    mkdir -p "$NEW_CONF"
+    for f in "$OLD_CONF"/* "$OLD_CONF"/.[!.]*; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        if [ -e "$NEW_CONF/${f##*/}" ]; then echo "kept $NEW_CONF/${f##*/} and left $f" >&2; else mv "$f" "$NEW_CONF/"; fi
+    done
+    rmdir "$OLD_CONF" 2>/dev/null && echo "moved $OLD_CONF to $NEW_CONF"
+fi
+
 if [ "$WAKES" = yes ]; then
     # the node's allowlist: the folders this machine's agents already run in (wake.toml), nothing more
     if command -v python3 >/dev/null 2>&1; then
-        python3 - "$HOME/.config/message-board/wake.toml" <<'PY' | while IFS= read -r dir; do "$BIN" allow --folder "$dir"; done
+        python3 - "$NEW_CONF/wake.toml" <<'PY' | while IFS= read -r dir; do "$BIN" allow --folder "$dir"; done
 import sys, tomllib
 from pathlib import Path
 p = Path(sys.argv[1])
@@ -155,7 +169,7 @@ if [ "$ALONE" = yes ]; then
     else
         echo "pointman stays the Python CLI until the package has pointman-py (\`pointman upgrade\`, MB-328)" >&2
     fi
-    if grep -q '^moved *=' "$HOME/.config/message-board/agent.toml" 2>/dev/null; then
+    if grep -q '^moved *=' "$NEW_CONF/agent.toml" 2>/dev/null; then
         echo "agent.toml has a \`moved\` line: take it out, so this node runs every extension" >&2
     fi
 fi

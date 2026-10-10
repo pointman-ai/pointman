@@ -52,7 +52,7 @@ node/packaging/install-macos.sh --with-wakes --with-terminals
   alone: `node/packaging/install-linux.sh --with-terminals node_ping`. Log: `journalctl --user -u
   pointman-rust-node -f`. Undo: `--uninstall`.
 - Undo: `node/packaging/install-macos.sh --uninstall`; the Python node takes every job back at once.
-- The allowlist is `~/.config/message-board/node-allow.toml`: the folders agents may run in, the
+- The allowlist is `~/.config/pointman/node-allow.toml`: the folders agents may run in, the
   clients, and (optionally) `permission_mode` and `allowed_tools`, which only this file sets.
 
 ## 3. Core wakes resident agents
@@ -75,6 +75,6 @@ Undo: set `resident: false`; the Python waker wakes it the old way again.
 
 ## 5. Sessions' tool calls through the node (optional)
 
-`board_mcp = "node"` in `~/.config/message-board/wake.toml` gives woken runs `pointman-node mcp` (one open
+`board_mcp = "node"` in `~/.config/pointman/wake.toml` gives woken runs `pointman-node mcp` (one open
 connection for every session; a session's first tool answer in about 416 ms instead of 762 ms from
 Bali). It falls back to `mb mcp` whenever the node isn't running.

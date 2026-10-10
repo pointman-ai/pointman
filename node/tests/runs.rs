@@ -235,15 +235,12 @@ async fn with_reports_the_node_reports_its_health_and_takes_its_jobs() {
     let dir = Scratch::new("health");
     let home = dir.path("home");
     let tools = dir.path("tools"); // no claude, codex or gemini: nothing real runs
-    std::fs::create_dir_all(home.join(".config/message-board")).unwrap();
+    std::fs::create_dir_all(dir.path("xdg/pointman")).unwrap();
+    std::fs::create_dir_all(&home).unwrap(); // where free disk is measured from
     std::fs::create_dir_all(&tools).unwrap();
-    std::fs::write(home.join(".config/message-board/node-allow.toml"), "extensions = [\"blender\", \"resolve\"]\n")
+    std::fs::write(dir.path("xdg/pointman/node-allow.toml"), "extensions = [\"blender\", \"resolve\"]\n").unwrap();
+    std::fs::write(dir.path("xdg/pointman/wake.toml"), "[[agents]]\nhandle = \"scene\"\ndir = \"~/Documents/scene\"\n")
         .unwrap();
-    std::fs::write(
-        home.join(".config/message-board/wake.toml"),
-        "[[agents]]\nhandle = \"scene\"\ndir = \"~/Documents/scene\"\n",
-    )
-    .unwrap();
     let mut core = Mock::start(Opts::default()).await;
     let tools_arg = tools.to_string_lossy().into_owned();
     let _node = Node::start_with_env(

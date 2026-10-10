@@ -320,13 +320,13 @@ fn canonical(p: &Path) -> PathBuf {
 }
 
 /// Places under home a secret is never read from or written to, even when a session asks: keys
-/// and the board's own credentials (`.ssh`, `.claude`, `.claude.json`, `.config/message-board`,
+/// and the board's own credentials (`.ssh`, `.claude`, `.claude.json`, `.config/pointman`,
 /// the machine key's folder: `Library/…` on a Mac, `.local/state/message-board` elsewhere), all of
 /// `~/Library`, and the shell's start-up files (a line there runs in every new shell).
 pub const PROTECTED: &[&str] = &[
     ".ssh",
     "Library",
-    ".config/message-board",
+    ".config/pointman",
     ".local/state/message-board",
     ".claude",
     ".claude.json",
@@ -797,7 +797,7 @@ mod tests {
         for place in [
             ".ssh",
             "Library/Application Support/message-board/agent",
-            ".config/message-board/agents",
+            ".config/pointman/agents",
             ".claude",
             "LIBRARY/Keychains",
         ] {

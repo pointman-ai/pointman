@@ -73,8 +73,8 @@ def main() -> None:
         cursor = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]
 
         home = scratch / "home"
-        (home / ".config/message-board").mkdir(parents=True)
-        (home / ".config/message-board/agent.toml").write_text(
+        (home / ".config/pointman").mkdir(parents=True)
+        (home / ".config/pointman/agent.toml").write_text(
             f'server = "{server}"\ntoken = "{tok["localnode"]}"\nname = "{MACHINE}"\n')
         folder = home / ".config/pointman/themes"
         env = {k: v for k, v in os.environ.items()

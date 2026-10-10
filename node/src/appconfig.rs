@@ -29,18 +29,9 @@ use crate::stream::Stream;
 /// Every app key starts with this; the file leaves it off.
 pub const SCOPE: &str = "app.";
 
-/// `$XDG_CONFIG_HOME/pointman`, else `~/.config/pointman`: app.toml, and each extension's folder (MB-383).
-pub fn config_home() -> PathBuf {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| config::home().join(".config"));
-    base.join("pointman")
-}
-
 /// `$XDG_CONFIG_HOME/pointman/app.toml`, else `~/.config/pointman/app.toml`.
 pub fn app_file() -> PathBuf {
-    config_home().join("app.toml")
+    config::config_dir().join("app.toml")
 }
 
 /// What was last written to `file`, kept with the node's state: the merge's base.

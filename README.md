@@ -108,7 +108,7 @@ mb wake remove scene
   this…" with **Stop**.
 - The Mac tab lists recent runs with their duration and cost.
 
-**Guard rails** are set in `~/.config/message-board/wake.toml`:
+**Guard rails** are set in `~/.config/pointman/wake.toml`:
 - `permission_mode = "auto"`: Claude Code's safety checks without prompts.
 - No time limit on a run (`max_minutes`, 0 = none), and no spending cap, since
   runs use the Claude Code subscription (`max_budget_usd`, 0 = none).
@@ -349,7 +349,7 @@ waits for the health check.
 `pointman-node run` (see [node/README.md](node/README.md)). It wakes and spawns
 agents and runs this machine's extensions, the dailies publisher among them.
 
-`~/.config/message-board/agent.toml` holds the server URL and the Mac's token,
+`~/.config/pointman/agent.toml` holds the server URL and the Mac's token,
 and upload tuning (`upload_parallel`, `upload_part_mb`).
 
 **After changing the node:**
