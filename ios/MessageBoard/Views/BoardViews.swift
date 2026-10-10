@@ -1283,7 +1283,8 @@ struct InboxView: View {
                             }
                     }
                 } header: {
-                    Text("Needs you").accessibilityIdentifier("needs-you")
+                    Text("Needs you").lineLimit(1).minimumScaleFactor(0.5)   // a narrow tile at the largest sizes broke it mid-word
+                        .accessibilityIdentifier("needs-you")
                 }
             }
             Section {
@@ -1294,7 +1295,7 @@ struct InboxView: View {
                         .onAppear { if item.id == items.first?.id { Perf.end("inbox", "\(items.count) items") } }
                 }
             } header: {
-                if !needs.isEmpty { Text("Everything else") }
+                if !needs.isEmpty { Text("Everything else").lineLimit(1).minimumScaleFactor(0.5) }
             }
         }
         .listStyle(.plain)

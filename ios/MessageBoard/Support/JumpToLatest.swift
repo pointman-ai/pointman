@@ -94,7 +94,10 @@ struct JumpToLatestButton: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: "arrow.down")
-                if unseen > 0 { Text(unseen == 1 ? "1 new post" : "\(unseen) new posts") }
+                if unseen > 0 {
+                    Text(unseen == 1 ? "1 new post" : "\(unseen) new posts")    // one line, smaller in a narrow tile at
+                        .lineLimit(1).minimumScaleFactor(0.5)                     // the largest text sizes (it broke mid-word)
+                }
             }
             .font(.subheadline.weight(.semibold))
             .padding(.horizontal, unseen > 0 ? 14 : 10).padding(.vertical, 9)
