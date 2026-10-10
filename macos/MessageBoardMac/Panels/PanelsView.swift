@@ -243,11 +243,6 @@ private struct PanelFrame: View {
             }
             if near != nearTop { withAnimation(.easeOut(duration: 0.12)) { nearTop = near } }
         }
-        // which panel SwiftUI gives a click to (James, 1018 [6853]: a page took none until it was zoomed)
-        .simultaneousGesture(SpatialTapGesture(coordinateSpace: .global).onEnded { tap in
-            guard chrome else { return }
-            Perf.mark("TAP panel \(number) \(panel.content.map { "\($0.kind)" } ?? "empty") at \(Int(tap.location.x)),\(Int(tap.location.y))")
-        })
         .environment(\.panelFocused, focused)
         .environment(\.inPanel, chrome)
         .environment(\.panelBar, bar)
@@ -517,9 +512,6 @@ private struct PanelDivider: View {
                 .onChanged { changed(ratio($0.location), false) }
                 .onEnded { changed(ratio($0.location), true) })
             .simultaneousGesture(TapGesture(count: 2).onEnded { even() })
-            .simultaneousGesture(SpatialTapGesture(coordinateSpace: .global).onEnded { tap in
-                Perf.mark("TAP divider \(axis) \(Int(hit.minX)),\(Int(hit.minY)) \(Int(hit.width))x\(Int(hit.height)) at \(Int(tap.location.x)),\(Int(tap.location.y))")
-            })
             .overlay(alignment: .topLeading) {
                 if let share {
                     let a = Int((share * 100).rounded())

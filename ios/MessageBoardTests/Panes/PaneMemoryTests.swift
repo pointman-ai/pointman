@@ -26,15 +26,28 @@ final class PaneMemoryTests: XCTestCase {
     static let accounts = PaneRequest(ext: "rota", open: "accounts", target: .object([:]), machine: "mac-m4")
     static let rows: [[String: Any]] = [["type": "text", "text": "acct 1: 42% of the week"]]
 
+    /// every test's socket, closed after it so its hub ends (else its retry goes on opening rota)
+    private var sockets: [Socket] = []
+
+    private func makeSocket() -> Socket {
+        let s = Socket()
+        sockets.append(s)
+        return s
+    }
+
     override func setUp() { PaneMemory.saveAfter = .milliseconds(10) }
-    override func tearDown() { PaneMemory.saveAfter = .seconds(3) }
+    override func tearDown() {
+        PaneMemory.saveAfter = .seconds(3)
+        sockets.forEach { $0.close() }
+        sockets = []
+    }
 
     private func file() -> URL {
         FileManager.default.temporaryDirectory.appending(path: "pane-memory-\(UUID().uuidString)/panes.json")
     }
 
     func testAViewShowsWhatItShowedLastWhileItOpens() async throws {
-        let socket = Socket()
+        let socket = makeSocket()
         let memory = PaneMemory(file: nil)
         let hub = PaneHub(connect: { socket }, open: { r in
             PaneOpened(id: "pane_1", extension: r.ext, machine: r.machine, state: "opening", format: .blocks)

@@ -32,7 +32,13 @@ final class PaneHubTests: XCTestCase {
     var deleted: [String] = []
 
     override func setUp() { PaneHub.parkFor = .milliseconds(30) }
-    override func tearDown() { PaneHub.parkFor = .seconds(2) }
+    override func tearDown() {
+        PaneHub.parkFor = .seconds(2)
+        // a hub's reader keeps it alive while its socket is open, and its retry kept opening rota every 15 s
+        // after the test (configurate, thread 5827 [6974])
+        sockets.forEach { $0.close() }
+        sockets = []
+    }
 
     func hub(early: [String: Any]? = nil, slow: Duration = .milliseconds(20)) -> PaneHub {
         PaneHub(connect: { [unowned self] in
