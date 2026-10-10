@@ -346,10 +346,14 @@ Uncommenting a line sets it; taking a line out puts the key back to its default.
   parts of a key (`app.pan` matches nothing, and says so); `app.` may be left off (`panes`). It works
   with `--defaults` too.
 - `pointman config get <key>` prints one value (a string bare), for scripts. `app.` may be left off.
-- `pointman config set <key> <value>` checks the key against core's schema and the value against its type
-  (an enum's values, true/false, a number) before core checks both again. `unset <key>` puts it back.
+- `pointman config set <key> <value>` checks everything before it's sent, as core keeps what it's given
+  (James, thread 649 [7053]): the key against the list built into the binary (settings/app.toml and
+  keys/keys.toml), the value against its type (an enum's values, true/false, a number in its range, a theme
+  that's `auto`, built in or in ~/.config/pointman/themes), and an `app.keys.*` against the rest for a clash
+  (core's old rule and words). `unset <key>` puts it back. Defaults come from the list too.
 - `pointman config edit` opens app.toml in `$VISUAL` or `$EDITOR`, and sends what you changed when you close
-  it. A mistake (an unknown key, a bad value, broken TOML) sends nothing and leaves the file as you saved it.
+  it. A mistake (an unknown key, a bad value, a clash, broken TOML) sends nothing and leaves the file as you
+  saved it; the node does the same with a save it sees.
 
 Keeping the file in step is a three-way merge (node/src/appconfig.rs): the file, what was last written to
 it (`~/.local/state/message-board/app.toml.synced`), and core. Only the keys changed in the file since it
