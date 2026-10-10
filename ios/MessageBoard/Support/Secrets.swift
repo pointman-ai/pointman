@@ -148,6 +148,33 @@ enum VaultWrite {
     }
 }
 
+/// Handles typed for who else may use a secret (James, 649 [6585]: spaces, commas, whatever's between them):
+/// each one an @handle, lowercase, one space between them. The one being typed stays as it is, a lone "@" too,
+/// so the @ list can suggest it; a separator after it finishes it.
+enum HandleList {
+    static let separators: Set<Character> = [" ", ",", ";", "\n", "\t"]
+
+    static func formatted(_ text: String) -> String {
+        let raw = text.split(whereSeparator: { separators.contains($0) })
+        let ended = text.last.map { separators.contains($0) } ?? true
+        var out = raw.map { $0.drop(while: { $0 == "@" }).lowercased() }.filter { !$0.isEmpty }.map { "@" + $0 }
+        if !ended, let last = raw.last, last.allSatisfy({ $0 == "@" }) { out.append("@") }
+        return out.joined(separator: " ") + (ended && !out.isEmpty ? " " : "")
+    }
+
+    /// The handles in it, without their @s.
+    static func handles(in text: String) -> [String] {
+        text.split(whereSeparator: { separators.contains($0) }).map { $0.drop(while: { $0 == "@" }).lowercased() }.filter { !$0.isEmpty }
+    }
+
+    /// What's typed after the @ of the handle being typed, or nil when none is (the text ends with a separator).
+    static func typing(_ text: String) -> String? {
+        guard let last = text.last, !separators.contains(last) else { return nil }
+        let word = text.split(whereSeparator: { separators.contains($0) }).last ?? ""
+        return word.hasPrefix("@") ? String(word.dropFirst()) : nil
+    }
+}
+
 /// The sheet: the name, the value in a hidden field, who else may use it, and Store. Nothing here
 /// is posted; once it's stored the value is gone from the app too.
 struct SecretSheet: View {
@@ -157,6 +184,9 @@ struct SecretSheet: View {
     /// once it's in the vault (a request's card then says so before the thread reloads)
     var onStored: () -> Void = {}
     @State private var others = ""
+    #if os(macOS)
+    @State private var picker = MentionPicker()
+    #endif
     @State private var storing = false
     @State private var problem: String?
     @FocusState private var valueFocused: Bool
@@ -189,7 +219,7 @@ struct SecretSheet: View {
                 }
             }
             .onAppear {
-                others = draft.access.map { "@" + $0 }.joined(separator: " ")
+                others = draft.access.map { "@" + $0 + " " }.joined()
                 if draft.value.isEmpty && !(draft.form?.form.asksLabel ?? false) && draft.form?.form.signIn != true {
                     valueFocused = true
                 }
@@ -289,12 +319,43 @@ struct SecretSheet: View {
                 .autocorrectionDisabled()
                 #if os(iOS)
                 .textInputAutocapitalization(.never)
+                #else
+                .mentionKeys(picker, text: $others) { picker.suggestions(for: others, members: model.members, me: model.me?.id) }
                 #endif
+                // each one an @handle, one space between them, whatever was typed between (James, 649 [6585])
+                .onChange(of: others) { _, now in
+                    let tidy = HandleList.formatted(now)
+                    if tidy != now { others = tidy }
+                }
+                .accessibilityIdentifier("secret-access")
+            if HandleList.typing(others) != nil {       // who's on the board, as for an @ in a reply
+                #if os(macOS)
+                MentionSuggestions(picker: picker, text: $others)
+                #else
+                MentionSuggestions(text: $others)
+                #endif
+            }
         } header: {
             Text("Who else may use it")
         } footer: {
-            Text("Agents use it by name: save_secret or use_secret.")
+            VStack(alignment: .leading, spacing: 4) {
+                if !unknown.isEmpty {
+                    Text("Not on this board: \(unknown.map { "@" + $0 }.joined(separator: ", "))").foregroundStyle(Tone.needsYou)
+                }
+                Text("Agents use it by name: save_secret or use_secret.")
+            }
         }
+    }
+
+    /// Handles typed in full that nobody on the board has (core would refuse them).
+    private var unknown: [String] {
+        let known = Set(model.members.map { $0.handle.lowercased() })
+        guard !known.isEmpty else { return [] }
+        var typed = HandleList.handles(in: others)
+        if HandleList.typing(others) != nil || !(others.last.map(HandleList.separators.contains) ?? true) {
+            typed = Array(typed.dropLast())     // the one still being typed
+        }
+        return typed.filter { !known.contains($0) }
     }
 
     private func store() async {
@@ -304,7 +365,7 @@ struct SecretSheet: View {
         defer { storing = false }
         var d = draft
         if let form = d.form?.form { d.name = form.asksLabel ? form.name(label: d.label) : form.item }
-        d.access = others.split(whereSeparator: { $0 == " " || $0 == "," }).map { String($0.drop(while: { $0 == "@" })) }.filter { !$0.isEmpty }
+        d.access = HandleList.handles(in: others)
         do {
             let made = try await VaultWrite.store(d, api: api, ws: ws)
             draft.value = ""

@@ -257,6 +257,8 @@ targets:
       # a permission request's signed payload and card (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/PermissionCardTests.swift
       - path: ../ios/MessageBoardTests/FolderCardTests.swift
+      # who else may use a secret, as typed in its add card (shared with the iOS tests)
+      - path: ../ios/MessageBoardTests/SecretHandlesTests.swift
       # the server's own output for each chart type (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/chart-specs.json
         buildPhase: resources
