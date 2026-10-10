@@ -121,6 +121,19 @@ final class PaneBoardTests: XCTestCase {
         XCTAssertNil(PaneBoard(.array([])), "a board is an object")
     }
 
+    /// A number past what an Int holds, where a board has ids (a sprint's), is left out rather than trapping
+    /// the app (iobugs, thread 7376); a whole number still reads as one.
+    func testANumberTooBigForAnIdIsLeftOut() throws {
+        let json = try XCTUnwrap(PaneJSON.value([
+            "groups": ["sprints": [["id": 1e19, "name": "too big"], ["id": 7, "name": "Seven"], ["id": "s8", "name": "Eight"]]],
+            "items": [] as [Any],
+        ] as [String: Any]))
+        let board = try XCTUnwrap(PaneBoard(json))
+        XCTAssertEqual(board.sprints.map(\.id), ["7", "s8"])
+        XCTAssertNil(JSONValue.number(-1e19).int)
+        XCTAssertEqual(JSONValue.number(3.7).int, 3)
+    }
+
     // MARK: columns and order
 
     func testColumnsByCategoryAndCardsByRank() {

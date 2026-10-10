@@ -345,7 +345,9 @@ enum JSONValue: Codable, Hashable {
 
     var string: String? { if case .string(let s) = self { return s }; return nil }
     var double: Double? { if case .number(let n) = self { return n }; return nil }
-    var int: Int? { double.map { Int($0) } }
+    /// a number as a whole one, towards zero; nil past what an Int holds (Int(1e19) trapped on what a pane's
+    /// extension sent: a board's ids, iobugs, thread 7376)
+    var int: Int? { double.flatMap { Int(exactly: $0.rounded(.towardZero)) } }
     var bool: Bool? { if case .bool(let b) = self { return b }; return nil }
     var object: [String: JSONValue]? { if case .object(let o) = self { return o }; return nil }
 
