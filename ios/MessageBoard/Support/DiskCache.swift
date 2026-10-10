@@ -33,6 +33,9 @@ struct DiskCache {
     func today() -> KeptToday? { read("today.json") }
     func save(today: KeptToday) { write(today, "today.json") }
 
+    func board() -> KeptBoard? { read("board.json") }
+    func save(board: KeptBoard) { write(board, "board.json") }
+
     /// Each channel's threads (JSON's keys are strings, so the ids go as text).
     func channels() -> [Int: [ForumThread]]? {
         guard let stored: [String: [ForumThread]] = read("channels.json") else { return nil }
@@ -76,4 +79,12 @@ struct DiskCache {
         func date(_ u: URL) -> Date { (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
         for old in files.sorted(by: { date($0) > date($1) }).dropFirst(keep) { try? fm.removeItem(at: old) }
     }
+}
+
+/// The channels, who's on the board and you, as last loaded (iolaunch, thread 7376): the Board's list,
+/// the iPad's sidebar and the faces show at once after a relaunch, not "Loading…" until core answers.
+struct KeptBoard: Codable, Equatable {
+    let channels: [Channel]
+    let members: [Member]
+    let me: Member?
 }

@@ -56,6 +56,10 @@ final class AppModel {
     var channels: [Channel] = []
     var members: [Member] = []
     @ObservationIgnored private var membersLoaded = Date.distantPast
+    /// you, as core said this launch (`me` may be this device's copy from the last one)
+    @ObservationIgnored private var meLoaded = false
+    /// the channels, members and you as last kept on this device (DiskCache.board)
+    @ObservationIgnored private var keptBoard: KeptBoard?
     var inboxUnread = 0
     /// open decisions and questions for you
     var needsYou = 0
@@ -310,6 +314,16 @@ final class AppModel {
         if inboxCache == nil { inboxCache = disk.inbox() }
         if needsYouCache == nil { needsYouCache = disk.needsYou() }
         if channelCache.isEmpty, let kept = disk.channels() { channelCache = kept }
+        if channels.isEmpty, let kept = disk.board() {
+            keptBoard = kept
+            channels = kept.channels
+            Directory.shared.learn(channels: kept.channels)
+            if members.isEmpty {                         // core's list replaces them on the first refresh
+                members = kept.members
+                Directory.shared.learn(members: kept.members)
+            }
+            if me == nil { me = kept.me }
+        }
     }
 
     var isPaired: Bool { api != nil }
@@ -326,6 +340,7 @@ final class AppModel {
         deviceName = name ?? me.name
         UserDefaults.standard.set(deviceName, forKey: "deviceName")
         api = candidate
+        meLoaded = false                                 // you, as this board has you
         restoreFromDisk()
         await refreshStatus()
     }
@@ -431,7 +446,7 @@ final class AppModel {
             // members again every minute: agents rename themselves and get pictures, and the faces
             // and "working on this" rows find them here (posts carry only their author's name). The
             // first time, before the channels: a DM is titled by the names of who it's with.
-            let needMe = me == nil, needMembers = members.isEmpty || Date().timeIntervalSince(membersLoaded) > 60
+            let needMe = !meLoaded, needMembers = members.isEmpty || Date().timeIntervalSince(membersLoaded) > 60
             async let people = needMembers ? (try? await api.members()) : nil
             if members.isEmpty { learn(await people) }
             async let chans = api.channels()
@@ -447,13 +462,25 @@ final class AppModel {
             inboxUnread = try await unread
             if let n = await waiting { keepNeedsYou(n) }
             prefetchLists(inboxChanged: inboxUnread != before)
-            if let w = await who { me = w }
+            if let w = await who {
+                meLoaded = true
+                if w != me { me = w }
+            }
             learn(await people)
+            keepBoard()
             boardError = nil
         } catch {
             boardError = LoadFailure(error)
             await tryFallback(after: error)
         }
+    }
+
+    /// The channels, members and you on this device for the next launch, when they've changed.
+    private func keepBoard() {
+        let now = KeptBoard(channels: channels, members: members, me: me)
+        guard now != keptBoard else { return }
+        keptBoard = now
+        disk?.save(board: now)
     }
 
     /// Everyone on the board, for the faces on posts and the @ list (and V1Models, through Directory).
@@ -757,6 +784,8 @@ final class AppModel {
         status = nil
         config = nil
         me = nil
+        meLoaded = false
+        keptBoard = nil
         channels = []
         members = []
     }
