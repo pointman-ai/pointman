@@ -34,6 +34,9 @@ final class TourUITests: XCTestCase {
             XCTAssertTrue(b.waitForExistence(timeout: 15), name)
             b.tap()
         } else {
+            // at large text with two tiles the sidebar steps aside: its button brings it back
+            let show = app.buttons["Show Sidebar"].firstMatch
+            if show.waitForExistence(timeout: 2) { show.tap(); sleep(1) }
             let b = app.buttons[name].firstMatch.exists ? app.buttons[name].firstMatch : app.staticTexts[name].firstMatch
             XCTAssertTrue(b.waitForExistence(timeout: 15), name)
             b.tap()
@@ -167,7 +170,9 @@ final class TourUITests: XCTestCase {
         app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesThread", thread]
         app.launch()
         let link = app.links.matching(NSPredicate(format: "identifier == 'https://pointman.ai/docs'")).firstMatch
-        XCTAssertTrue(link.waitForExistence(timeout: 15))
+        _ = link.waitForExistence(timeout: 15)
+        for _ in 0..<8 where !(link.exists && link.isHittable) { app.swipeDown() }   // newer posts may be below it
+        XCTAssertTrue(link.exists)
         sleep(3)                                        // the setting comes with the config, after launch
         link.tap()
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
