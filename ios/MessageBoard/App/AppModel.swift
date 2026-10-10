@@ -511,7 +511,10 @@ final class AppModel {
                 channelRevs[ch] = e.cursor
             }
             if e._type == "layout.updated" {
-                if let l = e.layout.flatMap(PaneLayout.init(core:)), l.version > (paneLayout?.version ?? -1) { paneLayout = l }
+                if var l = e.layout.flatMap(PaneLayout.init(core:)), l.version > (paneLayout?.version ?? -1) {
+                    if l.device == nil { l.device = paneLayout?.device }    // an event's layout is this device's
+                    paneLayout = l
+                }
                 continue
             }
             if e._type == "project.updated" {               // a project connected, made or taken away (MB-376)

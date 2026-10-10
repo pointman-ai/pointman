@@ -157,3 +157,19 @@ struct ArrangedToast: View {
         }
     }
 }
+
+extension AppModel {
+    /// Shares this device's panes with your other devices that share, or gives it its own again (James,
+    /// thread 7235 [7331]; off by default). Core moves it to that layout, which the tiles then show:
+    /// another layout, so its version doesn't follow on from this one's. Says what went wrong, or nil.
+    func sharePanes(_ on: Bool) async -> String? {
+        guard let api, let device = paneLayout?.device else { return nil }
+        do {
+            _ = try await api.sharePanes(device: device.id, on)
+            paneLayout = try await api.paneLayout()
+            return nil
+        } catch {
+            return LoadFailure(error).message
+        }
+    }
+}

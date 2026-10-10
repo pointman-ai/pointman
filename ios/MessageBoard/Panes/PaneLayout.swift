@@ -14,6 +14,16 @@ struct PaneLayout: Codable, Hashable {
     var windows: [Window] = [Window()]
     /// who saved it last (a handle): an agent's change says so, with an Undo (read only; never sent)
     var updatedBy: String?
+    /// the device whose panes these are (read only; never sent): nil for a token with no device
+    var device: Device?
+
+    /// This device, as core knows it (James, thread 7235 [7331]): its own panes, unless it shares
+    /// one layout with the other devices of yours that share.
+    struct Device: Codable, Hashable {
+        let id: String
+        let name: String
+        var shares: Bool
+    }
 
     init(version: Int = 0, windows: [Window] = [Window()], updatedBy: String? = nil) {
         self.version = version
@@ -22,7 +32,7 @@ struct PaneLayout: Codable, Hashable {
     }
 
     private enum Keys: String, CodingKey {
-        case version, windows
+        case version, windows, device
         case updatedBy = "updated_by"
     }
 
@@ -32,6 +42,7 @@ struct PaneLayout: Codable, Hashable {
         windows = try c.decodeIfPresent([Window].self, forKey: .windows) ?? [Window()]
         if windows.isEmpty { windows = [Window()] }
         updatedBy = try c.decodeIfPresent(String.self, forKey: .updatedBy)
+        device = try c.decodeIfPresent(Device.self, forKey: .device)
     }
 
     /// what's saved: the version it was made on and the windows

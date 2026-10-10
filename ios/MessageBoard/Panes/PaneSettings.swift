@@ -12,6 +12,13 @@ struct PanesSection: View {
 
     var body: some View {
         Section {
+            // this device's own (James, thread 7235 [7331]): off, its panes are its own
+            if let device = model.paneLayout?.device {
+                Toggle("Share panes with my other devices", isOn: Binding(get: { device.shares }, set: { on in
+                    Task { if let said = await model.sharePanes(on) { model.notice = "Couldn't change that: \(said)" } }
+                }))
+                .accessibilityIdentifier("panes-share")
+            }
             if let settings = model.config {
                 Toggle("Let agents arrange my panes", isOn: Binding(get: { settings.panesAgents }, set: { on in
                     save { _ in [AppConfig.agentsKey: .bool(on)] }
@@ -58,7 +65,7 @@ struct PanesSection: View {
         } header: {
             Text("Panes")
         } footer: {
-            Text("Agents you work with open, move and close panes beside their work, each change with Undo. They never see what's in a pane, and a shell still needs this device to sign. Below 100%, the theme's backdrop shows through panes and terminals. These follow you to each of your devices and to ~/.config/pointman/app.toml.")
+            Text("Each device has panes of its own, unless you share them: devices that share show the same ones. Agents you work with open, move and close panes beside their work, on the device they name, each change with Undo. They never see what's in a pane, and a shell still needs this device to sign. Below 100%, the theme's backdrop shows through panes and terminals. These follow you to each of your devices and to ~/.config/pointman/app.toml.")
         }
         .task { await model.refreshConfig() }
     }

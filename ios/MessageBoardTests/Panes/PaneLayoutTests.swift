@@ -33,6 +33,17 @@ final class PaneLayoutTests: XCTestCase {
         XCTAssertEqual(again.windows[1].tabs[0].root.panes[0].raw["future"], .bool(true))
     }
 
+    /// The device whose panes these are (James, thread 7235 [7331]): read, never sent back, as core works
+    /// it out from the token.
+    func testCarriesItsDeviceButNeverSendsIt() throws {
+        let json = #"{"version": 2, "windows": [], "device": {"id": "dev_7", "name": "James's iPhone", "shares": false}}"#
+        let l = try JSONDecoder().decode(PaneLayout.self, from: Data(json.utf8))
+        XCTAssertEqual(l.device, PaneLayout.Device(id: "dev_7", name: "James's iPhone", shares: false))
+        let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(l)) as? [String: Any]
+        XCTAssertNil(sent?["device"])
+        XCTAssertNil(try JSONDecoder().decode(PaneLayout.self, from: Data(#"{"version": 1}"#.utf8)).device, "a token with no device")
+    }
+
     func testAddresses() throws {
         XCTAssertEqual(PaneAddress("w1:t2:p3"), PaneAddress(window: 1, tab: 2, pane: 3))
         XCTAssertEqual(PaneAddress("t2:p3"), PaneAddress(tab: 2, pane: 3))

@@ -628,6 +628,12 @@ struct API {
         return .saved(try JSONDecoder().decode(PaneLayout.self, from: try checked(data, response)))
     }
 
+    /// This device's panes shared with your other devices that share, or its own (James, thread 7235 [7331]).
+    func sharePanes(device id: String, _ on: Bool) async throws -> PaneLayout.Device {
+        let body = try JSONSerialization.data(withJSONObject: ["share_panes": on])
+        return try JSONDecoder().decode(PaneLayout.Device.self, from: try await fetch(request("PUT", "/v1/me/devices/\(id)", body: body)))
+    }
+
     // MARK: connected projects (MB-376/377; Panes/ProjectPane.swift)
     // Plain requests too: a project's source is core's own or an extension's target, which is the
     // extension's shape.
