@@ -74,6 +74,16 @@ struct BoardV1 {
 
     static let maxWait = 50.0
 
+    /// Events neither app uses: every agent's rows at work changing ended the long poll about once a
+    /// second on James's board (with run and status events, 25-81 polls a minute, thread 7376 [7455]).
+    static let ignored = ["work.updated", "agent.updated"]
+    /// Events that change something in place and can wait a few seconds: a thread's status and faces, a
+    /// run's step, a job, a project's item, a reaction. They come together, every `gatherFor` seconds at
+    /// most, or at once with a post.
+    static let gathered = ["thread.status", "thread.present", "run.updated", "job.updated", "item.created",
+                           "item.updated", "item.moved", "reaction.changed"]
+    static let gatherFor = 5.0
+
     /// how long a long poll waits for its answer: core's wait and 5 s
     static let longPollWait = maxWait + 5
 
@@ -282,8 +292,13 @@ struct BoardV1 {
     /// What happened in a workspace since `after`, waiting up to `wait` seconds (at most 55) for
     /// something: a long poll that answers as soon as anything happens. Without `after`, no events,
     /// only the cursor to follow from. Call it on `BoardV1.following(_:)`, whose requests may wait.
+    /// Kinds the apps never use aren't sent (`ignored`), and kinds that can wait gather for
+    /// `gatherFor` seconds into one answer (`gathered`), while anything else answers at once.
     func events(in ws: String, after: String?, wait: Double) async throws -> Events {
-        switch try await client.listEvents(path: .init(ws: ws), query: .init(after: after, wait: wait)) {
+        // and up to 500 a page (core's most), so coming back after a while catches up in few requests
+        let query = Operations.ListEvents.Input.Query(after: after, wait: wait, limit: 500, except: Self.ignored.joined(separator: ","),
+                                                       batch: Self.gathered.joined(separator: ","), batchWait: Self.gatherFor)
+        switch try await client.listEvents(path: .init(ws: ws), query: query) {
         case .ok(let ok):
             let page = try ok.body.json
             return Events(items: page.items, next: page.next, gap: page.gap ?? false)

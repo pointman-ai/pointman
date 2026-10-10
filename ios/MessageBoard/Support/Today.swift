@@ -236,7 +236,7 @@ struct TodayView: View {
             }
         }
         // and the rest from core's events too, not every 30 s (four requests each time; ionet, thread 7376):
-        // the inbox's results when it moves, tasks as they close, the machines with their refresh; whole
+        // the inbox's newest when a result (✅) is posted, tasks as they close, the machines with their refresh; whole
         // again each new day and after a gap in the events
         .task { await load() }
         .task(id: day) {
@@ -247,7 +247,7 @@ struct TodayView: View {
             await load()
         }
         .onChange(of: model.gaps) { _, _ in Task { await load() } }
-        .onChange(of: model.inboxRev) { _, _ in if loaded { Task { await loadInbox() } } }
+        .onChange(of: model.resultsRev) { _, _ in if loaded { Task { await loadInbox() } } }
         .onChange(of: model.liveItems) { old, new in
             let changed = new.filter { !old.contains($0) }
             guard loaded, !changed.isEmpty else { return }
@@ -322,7 +322,7 @@ struct TodayView: View {
         loaded = true
     }
 
-    /// Today's results since the newest one here, when the inbox moves: one page, not the whole day.
+    /// Today's results since the newest one here, when one is posted: one page, not the whole day.
     private func loadInbox() async {
         guard let api = model.api else { return }
         let newest = inboxToday.map(\.message.createdAt).max() ?? day

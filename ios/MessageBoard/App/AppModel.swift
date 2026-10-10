@@ -106,6 +106,7 @@ final class AppModel {
     @ObservationIgnored private var needsYouReload: Task<Void, Never>?
     @ObservationIgnored private var needsYouAt = Date.distantPast
     @ObservationIgnored private var inboxMoved = false
+    @ObservationIgnored private var inboxAheadAt = Date.distantPast
     /// core's events have carried the badges (`counts`): reads and coming back needn't ask for them
     @ObservationIgnored private(set) var countsInEvents = false
     /// the board refresh going on, and the one waiting to follow it (refreshBoard)
@@ -184,6 +185,9 @@ final class AppModel {
     var liveItems: [BoardV1.Item] = []
     /// goes up when Needs you's list changes (keepNeedsYou), for the screens that show it
     var needsYouRev = 0
+    /// goes up when someone posts a result (✅): Today's done list asks for the inbox's newest then, not
+    /// each time the inbox moves (agents' every post was a request)
+    var resultsRev = 0
     /// how many times events fell too far behind to follow: open screens load again
     var gaps = 0
     @ObservationIgnored private var eventCursor: String?
@@ -595,6 +599,7 @@ final class AppModel {
                 if threadPresent[thread] != here { threadPresent[thread] = here }
             case "thread.created", "post.created":
                 threadRevs[thread] = e.cursor
+                if let post = e.post, post.author.handle != me?.handle, TodayState.isResult(post.text) { resultsRev += 1 }
             case "post.edited", "reaction.changed", "question.updated", "permission.updated", "folder.updated":   // cards follow their pane, or their node
                 guard let post = e.post, var m = V1Models.message(post) else { break }
                 if let q = e.question { m.question = V1Models.question(q) }
@@ -680,7 +685,13 @@ final class AppModel {
             needsYouAt = Date()
             guard !Task.isCancelled, let api else { return }
             if let n = try? await api.needsYou() { keepNeedsYou(n) }
-            if inboxMoved { inboxMoved = false; prefetchLists(inboxChanged: true) }
+            // the inbox's list ahead, for its next open, at most once a minute: while agents post to
+            // you, every 15 s was 4 requests a minute for a screen that loads as it opens anyway
+            if inboxMoved, Date().timeIntervalSince(inboxAheadAt) > 60 {
+                inboxMoved = false
+                inboxAheadAt = Date()
+                prefetchLists(inboxChanged: true)
+            }
         }
     }
 
