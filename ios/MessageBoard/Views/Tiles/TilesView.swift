@@ -44,6 +44,7 @@ struct TilesView: View {
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .coordinateSpace(name: "tiles")
         }
+        .background { TileKeys() }
         .background {
             if multi {
                 // see-through panels (`app.panes.opacity`) show the theme's backdrop, its scene with Background on
@@ -353,38 +354,79 @@ private struct TileDropHighlight: View {
     }
 }
 
-/// ⌘D, ⇧⌘D, ⌘W, ⇧⌘T, ⌥⌘=, and the arrows with ⌥⌘ (focus), ⌃⌘ (swap) and ⌥⇧⌘ (resize), as on the Mac.
-/// In the iPad's menu bar, and only while the tiles show.
+/// The Panels menu: the actions keys.toml has for the iPad, each with your first key for it (Keys.swift), as
+/// on the Mac; their other keys are TileKeys'. In the iPad's menu bar, and only while the tiles show.
 struct PanelCommands: Commands {
     let model: AppModel
     let tiles: TouchTiles
 
     var body: some Commands {
         CommandMenu("Panels") {
-            Button("Split Right") { act { tiles.split(.h) } }.keyboardShortcut("d")
-            Button("Split Down") { act { tiles.split(.v) } }.keyboardShortcut("d", modifiers: [.command, .shift])
-            Button("Close Panel") { act { tiles.close() } }.keyboardShortcut("w").disabled(!model.columns || tiles.isSingle)
-            Button("Reopen Closed Panel") { act { tiles.reopen() } }.keyboardShortcut("t", modifiers: [.command, .shift])
-            Button("Even Out") { act { tiles.even() } }.keyboardShortcut("=", modifiers: [.command, .option])
+            item("Split Right", "panels.split_right")
+            item("Split Down", "panels.split_down")
+            item("Close Panel", "panels.close").disabled(!model.columns || tiles.isSingle)
+            item("Reopen Closed Panel", "panels.reopen")
+            item("Even Out", "panels.even")
             Divider()
-            arrows("Focus", [.command, .option]) { tiles.moveFocus($0) }
+            arrows("Focus", "panels.focus_")
             Divider()
-            arrows("Swap", [.command, .control]) { tiles.swap($0) }
+            arrows("Swap", "panels.swap_")
             Divider()
-            arrows("Resize", [.command, .option, .shift]) { tiles.resize($0) }
+            arrows("Resize", "panels.resize_")
         }
     }
 
     @ViewBuilder
-    private func arrows(_ what: String, _ modifiers: EventModifiers, _ go: @escaping (PanelDirection) -> Void) -> some View {
-        Button("\(what) Left") { act { go(.left) } }.keyboardShortcut(.leftArrow, modifiers: modifiers)
-        Button("\(what) Right") { act { go(.right) } }.keyboardShortcut(.rightArrow, modifiers: modifiers)
-        Button("\(what) Up") { act { go(.up) } }.keyboardShortcut(.upArrow, modifiers: modifiers)
-        Button("\(what) Down") { act { go(.down) } }.keyboardShortcut(.downArrow, modifiers: modifiers)
+    private func arrows(_ what: String, _ prefix: String) -> some View {
+        item("\(what) Left", prefix + "left")
+        item("\(what) Right", prefix + "right")
+        item("\(what) Up", prefix + "up")
+        item("\(what) Down", prefix + "down")
     }
 
-    private func act(_ change: () -> Void) {
+    private func item(_ title: String, _ id: String) -> some View {
+        Button(title) { TileKeys.run(id, model: model, tiles: tiles) }.keys(id)
+    }
+}
+
+/// The iPad's panel keys after each action's first (a menu item takes one): ⌥⌘= evens out, ⌥⇧⌘ and an
+/// arrow resizes, and any you add. Buttons with nothing to see, behind the tiles.
+struct TileKeys: View {
+    @Environment(AppModel.self) private var model
+    @Environment(TouchTiles.self) private var tiles
+
+    var body: some View {
+        ZStack {
+            ForEach(Array(Self.extra(Keys.shared).enumerated()), id: \.offset) { _, extra in
+                Button("") { Self.run(extra.id, model: model, tiles: tiles) }
+                    .keyboardShortcut(extra.key.shortcut)
+            }
+        }
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .accessibilityHidden(true)
+    }
+
+    /// Every key of the iPad's panel actions but the first, which its menu item has.
+    static func extra(_ keys: Keys) -> [(id: String, key: KeyTrigger)] {
+        keys.actions(on: "ipad").flatMap { a in keys.keys(a.id).dropFirst().map { (a.id, $0) } }
+    }
+
+    static func run(_ id: String, model: AppModel, tiles: TouchTiles) {
         guard model.columns else { return }
-        withAnimation(TilesView.spring) { change() }
+        withAnimation(TilesView.spring) {
+            switch id {
+            case "panels.split_right": tiles.split(.h)
+            case "panels.split_down": tiles.split(.v)
+            case "panels.close": tiles.close()
+            case "panels.reopen": tiles.reopen()
+            case "panels.even": tiles.even()
+            default:
+                guard let d = PanelDirection(action: id) else { return }
+                if id.hasPrefix("panels.focus_") { _ = tiles.moveFocus(d) }
+                else if id.hasPrefix("panels.swap_") { _ = tiles.swap(d) }
+                else if id.hasPrefix("panels.resize_") { tiles.resize(d) }
+            }
+        }
     }
 }

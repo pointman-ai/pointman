@@ -397,6 +397,19 @@ struct KeyAction: Identifiable, Equatable {
     }
 }
 
+extension PanelDirection {
+    /// .left for "panels.focus_left": the way an action's id ends
+    init?(action id: String) {
+        switch id.split(separator: "_").last {
+        case "left": self = .left
+        case "right": self = .right
+        case "up": self = .up
+        case "down": self = .down
+        default: return nil
+        }
+    }
+}
+
 extension View {
     /// The action's key in force as this menu item's (or button's) shortcut, following your settings.
     func keys(_ id: String) -> some View { keyboardShortcut(Keys.shared.shortcut(id)) }

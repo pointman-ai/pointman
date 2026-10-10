@@ -110,14 +110,7 @@ struct MacActions {
     }
 
     static func direction(_ id: String, after prefix: String) -> PanelDirection? {
-        guard id.hasPrefix(prefix) else { return nil }
-        switch id.dropFirst(prefix.count) {
-        case "left": return .left
-        case "right": return .right
-        case "up": return .up
-        case "down": return .down
-        default: return nil
-        }
+        id.hasPrefix(prefix) ? PanelDirection(action: id) : nil
     }
 }
 
