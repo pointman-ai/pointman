@@ -107,9 +107,11 @@ extension AppModel {
 
     /// Changes some settings: shown at once, then saved with the version they were read at. `change`
     /// says what to send given the settings as they are, so a 409 (another device saved first) sends it
-    /// again on top of theirs. `.null` puts a key back to its default. Put back if core says no.
-    func setConfig(_ change: @escaping (AppConfig) -> [String: JSONValue]) async {
-        guard let api else { return }
+    /// again on top of theirs. `.null` puts a key back to its default. Put back if core says no, and what it
+    /// said comes back: core's own message as it is (`quiet`: not in the notice too, the caller shows it).
+    @discardableResult
+    func setConfig(quiet: Bool = false, _ change: @escaping (AppConfig) -> [String: JSONValue]) async -> String? {
+        guard let api else { return nil }
         let before = config
         var base = config ?? AppConfig()
         for _ in 0..<3 {
@@ -121,17 +123,19 @@ extension AppModel {
                 switch try await api.saveConfig(values, version: base.version) {
                 case .saved(let saved):
                     adoptConfig(saved)
-                    return
+                    return nil
                 case .newer(let current):
                     adoptConfig(current)
                     base = current
                 }
             } catch {
                 config = before
-                notice = "Couldn't save that: \(LoadFailure(error).message)"
-                return
+                let said = if case APIError.http(_, let message) = error, !message.isEmpty { message } else { LoadFailure(error).message }
+                if !quiet { notice = "Couldn't save that: \(said)" }
+                return said
             }
         }
         config = before
+        return "Another device kept saving first: try again"
     }
 }

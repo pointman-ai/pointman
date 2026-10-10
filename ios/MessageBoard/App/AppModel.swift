@@ -124,8 +124,8 @@ final class AppModel {
     /// your layout as core has it last (Panes/PaneLayout.swift): read at launch, saved, and moved on by
     /// layout.updated when another of your apps or an agent changes it
     var paneLayout: PaneLayout?
-    /// your settings as core has them last (Support/AppConfig.swift): nil until read
-    var config: AppConfig?
+    /// your settings as core has them last (Support/AppConfig.swift): nil until read. Your keys follow them.
+    var config: AppConfig? { didSet { Keys.shared.adopt(config) } }
     @ObservationIgnored var configAskedAt: Date?
     /// a machine key the person is checking before anything is sealed to it (Support/TerminalSigning.swift)
     var keyCheck: MachineKeyCheck?

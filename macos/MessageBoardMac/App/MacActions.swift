@@ -1,0 +1,128 @@
+import SwiftUI
+
+// What each of keys.toml's actions does on the Mac (James, thread 5827 [6735]): the menus' items and the
+// key monitor (PanelKeys) both do it from here, so every key of an action does the same, its first from
+// its menu item and the rest from the monitor. A place's keys (list.*, post.*, files.*) are its view's own
+// (Keys.pressed(in:)).
+
+@MainActor
+struct MacActions {
+    let model: AppModel
+    let nav: Navigator
+
+    private var channels: [Channel] { model.channels.filter { !$0.isDM } }
+
+    /// Whether it can be done now: its menu item is on, and its other keys act.
+    func can(_ id: String) -> Bool {
+        let panels = nav.panels
+        if let n = Self.number(id, after: "go.channel_") { return n <= channels.count }
+        if let n = Self.number(id, after: "panels.layout_") { return n <= panels.layouts.count }
+        if Keys.shared.action(id)?.several == true, panels.isSingle { return false }
+        switch id {
+        case "new.thread", "new.channel", "new.dm", "go.jump": return model.isPaired
+        case "thread.mark_channel_read":
+            if case .channel = nav.sidebar { return true }
+            return false
+        case "view.terminal": return model.terminal != nil
+        case "panels.reopen": return panels.canReopen
+        default: return id.hasPrefix("thread.") ? nav.thread != nil : true
+        }
+    }
+
+    /// Does it. False when there was nothing to do, so its key goes on: ⌥⌘↑ with no panel above still
+    /// selects a post.
+    @discardableResult func run(_ id: String) -> Bool {
+        let panels = nav.panels
+        let snappy = Animation.snappy(duration: 0.2)
+        if let n = Self.number(id, after: "go.channel_") {
+            guard n <= channels.count else { return false }
+            nav.sidebar = .channel(channels[n - 1].id)
+            return true
+        }
+        if let n = Self.number(id, after: "panels.layout_") {
+            guard n <= panels.layouts.count else { return false }
+            withAnimation(snappy) { panels.use(n - 1) }
+            return true
+        }
+        if let d = Self.direction(id, after: "panels.focus_") { return panels.moveFocus(d) }
+        if let d = Self.direction(id, after: "panels.swap_") { return withAnimation(snappy) { panels.swap(d) } }
+        if let d = Self.direction(id, after: "panels.resize_") {
+            withAnimation(.snappy(duration: 0.15)) { panels.resize(d) }
+            return true
+        }
+        switch id {
+        case "new.thread": post(.newThread)
+        case "new.channel": post(.newChannel)
+        case "new.dm": post(.newDM)
+        case "thread.reply": nav.replyFocus = true
+        case "thread.attach": post(.threadCommand, ThreadCommand.attach)
+        case "thread.select_post": nav.postsFocus = true
+        case "thread.edit_last": post(.threadCommand, ThreadCommand.editLast)
+        case "thread.jump_latest": post(.threadCommand, ThreadCommand.jumpToLatest)
+        case "thread.copy_link": post(.threadCommand, ThreadCommand.copyLink)
+        case "thread.rename": post(.threadCommand, ThreadCommand.rename)
+        case "thread.stop_agent": post(.threadCommand, ThreadCommand.stopAgent)
+        case "thread.mark_channel_read": post(.threadCommand, ThreadCommand.markRead)
+        case "view.refresh": Task { await model.refreshBoard(); post(.refresh) }
+        case "view.terminal": model.terminalShown.toggle()
+        case "view.shortcuts": post(.keyMap)
+        case "go.jump": post(.jump)
+        case "go.inbox": nav.sidebar = .inbox
+        case "go.next_unread": nextUnread(1)
+        case "go.previous_unread": nextUnread(-1)
+        case "go.search": post(.focusSearch)
+        // the window's own parts do these (MainWindow, ThreadListView): the sidebar, where the focus is, and
+        // the thread or channel next to the open one
+        case "view.sidebar", "focus.sidebar", "focus.threads",
+             "go.next_thread", "go.previous_thread", "go.next_channel", "go.previous_channel":
+            post(.keyAction, id)
+        case "panels.split_right": withAnimation(snappy) { panels.split(.h) }
+        case "panels.split_down": withAnimation(snappy) { panels.split(.v) }
+        case "panels.close": withAnimation(snappy) { panels.close() }
+        case "panels.reopen": withAnimation(snappy) { panels.reopen() }
+        case "panels.zoom": withAnimation(snappy) { panels.toggleZoom() }
+        case "panels.even": withAnimation(snappy) { panels.even() }
+        case "panels.focus_previous": panels.focusNext(forward: false)
+        case "panels.focus_next": panels.focusNext(forward: true)
+        case "panels.save_layout": post(.saveLayout)
+        default: return false
+        }
+        return true
+    }
+
+    /// In a channel, its thread list picks the thread (it has the order and the counts). Anywhere
+    /// else, or with nothing new left there, the next channel with something new opens.
+    private func nextUnread(_ step: Int) {
+        if case .channel = nav.sidebar {
+            post(.nextUnread, step)
+        } else if let c = model.channels.first(where: { $0.unread > 0 }) {
+            nav.sidebar = .channel(c.id)
+        }
+    }
+
+    private func post(_ name: Notification.Name, _ object: Any? = nil) {
+        NotificationCenter.default.post(name: name, object: object)
+    }
+
+    /// 3 for "go.channel_3" after "go.channel_"
+    static func number(_ id: String, after prefix: String) -> Int? {
+        id.hasPrefix(prefix) ? Int(id.dropFirst(prefix.count)) : nil
+    }
+
+    static func direction(_ id: String, after prefix: String) -> PanelDirection? {
+        guard id.hasPrefix(prefix) else { return nil }
+        switch id.dropFirst(prefix.count) {
+        case "left": return .left
+        case "right": return .right
+        case "up": return .up
+        case "down": return .down
+        default: return nil
+        }
+    }
+}
+
+extension Notification.Name {
+    /// object: the id of an action the window's parts do (view.sidebar, focus.sidebar, focus.threads,
+    /// go.next_thread, go.previous_thread, go.next_channel, go.previous_channel)
+    static let keyAction = Notification.Name("mb.keyAction")
+}

@@ -36,6 +36,10 @@ targets:
       - path: ../themes
         type: folder
         buildPhase: resources
+      # every action's keys by default (keys/keys.toml, James, thread 5827 [6735]): a folder in the app, as themes/
+      - path: ../keys
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: OpenAPIRuntime
       - package: OpenAPIURLSession

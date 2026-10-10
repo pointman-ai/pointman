@@ -90,6 +90,13 @@ targets:
       - path: ../themes
         type: folder
         buildPhase: resources
+      # your keys (James, thread 5827 [6735]): every action's keys by default (a folder in the app, as themes/),
+      # with yours from your settings over them
+      - path: ../ios/MessageBoard/Support/Keys.swift
+        group: Shared
+      - path: ../keys
+        type: folder
+        buildPhase: resources
       - path: ../ios/MessageBoard/Support/SceneLayers.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/SceneKindsMore.swift
@@ -257,6 +264,8 @@ targets:
       - path: ../ios/MessageBoardTests/Panes
       # theme files: the TOML reader, the schema's checks, the built-ins, yours (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/ThemeTests.swift
+      # keys.toml, triggers and yours over the defaults (shared with the iOS tests)
+      - path: ../ios/MessageBoardTests/KeysTests.swift
       # a permission request's signed payload and card (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/PermissionCardTests.swift
       - path: ../ios/MessageBoardTests/FolderCardTests.swift
