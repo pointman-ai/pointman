@@ -195,3 +195,35 @@ def test_a_session_that_isnt_a_run_works_for_whoever_mentioned_it_last(woken):
     conn.execute("UPDATE messages SET created_at = created_at - 7 * 3600")       # all of it hours ago: the owner
     assert pane_agents.person_for(conn, woken["ids"]["scene"]) == woken["ids"]["james"]
 
+
+
+def test_a_panes_state_goes_both_ways(woken):
+    """Pane state (docs/dev/panes.md, "Pane state"; James, 7347 [7418]): an agent changes where a project pane
+    is at, the person's app follows; the app writes where they've moved to, and the agent reads it."""
+    c, james, scene = woken["client"], woken["james"], woken["scene"]
+    text, err = call(c, scene, "open_pane", project="MB")
+    assert not err, text
+    text, err = call(c, scene, "update_pane", pane="w1:t1:p1", state={"view": "timeline", "item": "MB-388",
+                                                                      "filter": {"status": ["In progress"]}})
+    assert not err and '"item":"MB-388"' in text, text
+    version, windows = saved(woken)
+    pane = windows[0]["tabs"][0]["root"]["pane"]
+    assert pane["state"] == {"view": "timeline", "item": "MB-388", "filter": {"status": ["In progress"]}}
+    # the person opens another card on the board: their app saves it, and the agent reads where they are
+    pane["state"] = {"view": "board", "item": "MB-12"}
+    r = c.put("/v1/workspaces/ws_1/layout", headers=james, json={"version": version, "windows": windows})
+    assert r.status_code == 200, r.text
+    text, err = call(c, scene, "read_layout")
+    assert not err and "project MB · board · MB-12 open" in text, text
+    # a null clears a field; fields a kind doesn't have, and ill-formed ones, are refused
+    text, err = call(c, scene, "update_pane", pane="w1:t1:p1", state={"item": None})
+    assert not err and saved(woken)[1][0]["tabs"][0]["root"]["pane"]["state"] == {"view": "board"}
+    for bad in ({"view": "kanban"}, {"item": "mb-1"}, {"colour": "red"}, {"filter": {"owner": "x"}}, {}):
+        text, err = call(c, scene, "update_pane", pane="w1:t1:p1", state=bad)
+        assert err, (bad, text)
+    windows = saved(woken)[1]
+    windows[0]["tabs"][0]["root"]["pane"]["state"] = {"x": "y" * 5000}
+    r = c.put("/v1/workspaces/ws_1/layout", headers=james, json={"version": saved(woken)[0], "windows": windows})
+    assert r.status_code == 400 and "state" in r.text
+    audit = woken["conn"].execute("SELECT action FROM audit WHERE action = 'layout.updated'").fetchall()
+    assert len(audit) == 2

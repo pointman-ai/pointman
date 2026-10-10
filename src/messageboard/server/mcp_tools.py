@@ -1666,6 +1666,24 @@ def build(ctx) -> MCPServer:
                 raise ToolError(e.message) from None
             return f"Closed {pane} on @{handle}'s screen (version {version})."
 
+    @mcp.tool()
+    async def update_pane(pane: str, state: dict, context: Context) -> str:
+        """Change where a pane on your person's screen is at: `pane` its address (read_layout), `state` the
+        fields to change (null clears one). A project pane: {"view": "board" | "timeline", "item": "MB-12"
+        (its card open), "filter": {"status": ["In progress"], "assignee": "panels", "sprint": "…", "label":
+        [...]}}. A thread: {"post": 7320} (scrolled to it). Their app follows at once, and writes the same
+        state back as they move around, so read_layout says where they are: go through tasks with them,
+        one card at a time."""
+        async with session(context) as (conn, p, url):
+            person, ws, handle = _for_person(conn, p)
+            on, (place,) = _device(conn, person, None, pane)
+            try:
+                version, now = pane_agents.update_pane(conn, p, person, ws, place, state, device=on)
+            except (pane_agents.Refused, panes.Refused) as e:
+                raise ToolError(e.message) from None
+            return (f"{pane} on @{handle}'s screen is now {json.dumps(now, separators=(',', ':'))} "
+                    f"(version {version}). {_seen(person, on)}")
+
     def _pane_lines(conn, ws: int, person: int, found: list[dict]) -> list[str]:
         lines = []
         for x in found:
@@ -1678,8 +1696,22 @@ def build(ctx) -> MCPServer:
                     else f"project {x.get('project') or '(picking one)'}" if x.get("kind") == "project"
                     else x.get("kind"))
             by = f" · opened by @{x['opened_by']}" if x.get("opened_by") else ""
-            lines.append(f"- {x['address']} ({x['tab']}{', in front' if x['front'] else ''}): {what}{by}")
+            lines.append(f"- {x['address']} ({x['tab']}{', in front' if x['front'] else ''}): {what}"
+                         f"{_state_words(x.get('kind'), x.get('state'))}{by}")
         return lines
+
+    def _state_words(kind, state) -> str:
+        """Where a pane is at (its state, which the person's app keeps up to date), as read_layout says it."""
+        if not state:
+            return ""
+        if kind == "project":
+            f = state.get("filter") or {}
+            bits = [state.get("view"), f"{state['item']} open" if state.get("item") else None,
+                    ", ".join(f"{k} {'/'.join(v) if isinstance(v, list) else v}" for k, v in f.items() if v) or None]
+            return "".join(f" · {b}" for b in bits if b)
+        if kind == "thread" and state.get("post"):
+            return f" · at post {state['post']}"
+        return f" · {json.dumps(state, separators=(',', ':'))[:200]}"
 
     @mcp.tool()
     async def read_layout(context: Context) -> str:
@@ -1740,29 +1772,33 @@ def build(ctx) -> MCPServer:
     async def _drive(context: Context, address: str, op: str, params: dict, wait: float) -> str:
         """terminal.drive on the node holding the shell, and what it answers."""
         async with session(context) as (conn, p, url):
+            changes = ctx.changes
             deadline = time.monotonic() + OPEN_WAIT
             while True:                         # a shell just put on their screen takes the app a moment to open
+                seen = changes.version
                 try:
                     term = _terminal_for(conn, p, address)
                     break
-                except ToolError:
-                    if time.monotonic() > deadline:
+                except ToolError as e:
+                    if "isn't open yet" not in str(e) or time.monotonic() > deadline:
                         raise
-                    await anyio.sleep(0.25)
+                    await changes.wait(seen, min(deadline - time.monotonic(), 0.5))
             try:
                 rid = terminals.drive(conn, term, p, op, params)
             except terminals.Refused as e:
                 raise ToolError(e.message) from None
             deadline = time.monotonic() + wait + DRIVE_GRACE
-            while True:
+            while True:                         # woken by the job list's own notification, not a poll
+                seen = changes.jobs
                 r = conn.execute("SELECT status, message, result FROM requests WHERE id = ?", (rid,)).fetchone()
                 if r["status"] in ("done", "failed", "cancelled"):
                     break
-                if time.monotonic() > deadline:
+                left = deadline - time.monotonic()
+                if left <= 0:
                     conn.execute("""UPDATE requests SET status = 'cancelled', updated_at = ? WHERE id = ?
                                     AND status IN ('queued', 'running')""", (db.now(), rid))
                     raise ToolError(f"{term['machine']}'s node didn't answer in time: is it online?")
-                await anyio.sleep(0.1)
+                await changes.until(lambda: changes.jobs > seen, min(left, 1.0))
             if r["status"] != "done":
                 raise ToolError(r["message"] or f"the node couldn't {op} there")
             result = db.loads(r["result"], {}) or {}

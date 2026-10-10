@@ -240,7 +240,7 @@ def places(layout: dict | None, device: dict | None = None) -> list[dict]:
         for ti, tab in enumerate(win.get("tabs") or []):
             for n, (_, pane) in enumerate(tree_panes(tab.get("root"))):
                 what = {k: pane[k] for k in ("kind", "extension", "open", "target", "thread", "terminal", "project", "title",
-                                             "opened_by", "ref") if k in pane}
+                                             "opened_by", "ref", "state") if k in pane}
                 out.append({"address": f"{on}w{wi + 1}:t{ti + 1}:p{n + 1}", "tab": tab.get("title") or f"Tab {ti + 1}",
                             "front": win.get("tab", 0) == ti, **what})
     return out
@@ -435,6 +435,32 @@ def move_pane(conn, agent, person: int, workspace_id: int, address: str, to: str
     target_tab["root"] = insert(_unmarked(root) if root else None, taken, to_path, split=split)
     return _save(conn, person, workspace_id, version, layout, agent, "moved", {"pane": _label(taken), "to": to},
                  device)
+
+
+def update_pane(conn, agent, person: int, workspace_id: int, address: str, state: dict,
+                device: dict | None = None) -> tuple[int, dict]:
+    """Merges `state` into a pane's (a field set to None goes) on one device, as the person's app does when
+    they change where it's at (docs/dev/panes.md, "Pane state"): (new version, the pane's state now)."""
+    if not isinstance(state, dict) or not state:
+        raise Refused("state: what to change, like {\"view\": \"timeline\", \"item\": \"MB-12\"}")
+    version, layout = current(conn, person, workspace_id, device)
+    layout = copy.deepcopy(layout)
+    wi, ti, path = resolve(layout, address)
+    if path is None:
+        raise Refused("name a pane (w1:t2:p3), not a tab")
+    pane = node_at(layout["windows"][wi]["tabs"][ti]["root"], path)[0]["pane"]
+    merged = {k: v for k, v in {**(pane.get("state") or {}), **state}.items() if v is not None}
+    try:
+        panes.check_state(pane.get("kind"), merged)
+    except panes.Refused as e:
+        raise Refused(e.message.removeprefix("layout: ")) from None
+    if merged:
+        pane["state"] = merged
+    else:
+        pane.pop("state", None)
+    new = _save(conn, person, workspace_id, version, layout, agent, "updated",
+                {"pane": _label(pane), "fields": sorted(state)}, device)
+    return new, merged
 
 
 def pane_at(conn, person: int, workspace_id: int, address: str, device: dict | None = None) -> dict:

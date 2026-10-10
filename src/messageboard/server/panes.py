@@ -60,6 +60,8 @@ RESUME_SECONDS = 60                     # a pane whose node left (or core restar
 CLAIM_SECONDS = 5                       # a node back on the stream claims its machine's panes by then, or they close
 MAX_CLAIMS = 256                        # panes one resume names
 MAX_TARGET = 4096                       # a pane's target and context, as JSON
+MAX_STATE = 4096                        # a pane's state (where it's at, either side writes it), as JSON
+ITEM_KEY = re.compile(r"[A-Z][A-Z0-9]{1,9}-[0-9]{1,6}")
 MAX_LAYOUT = 64 * 1024
 MAX_LAYOUT_PANES = 64
 MAX_LAYOUT_DEPTH = 8
@@ -884,6 +886,8 @@ def check_tree(root, count: list[int]) -> None:
                     isinstance(pane["project"], str) and re.fullmatch(r"[A-Z][A-Z0-9]{1,9}", pane["project"])):
                 raise Refused(400, "invalid_request", "layout: a project pane names its project's key (like MB), "
                                                       "or none while it's picking one")
+            if "state" in pane:
+                check_state(pane.get("kind"), pane["state"])
             if pane.get("kind") == "page" and not (isinstance(pane.get("url"), str)
                                                    and pane["url"].startswith("https://") and len(pane["url"]) <= 2048):
                 raise Refused(400, "invalid_request", "layout: a page pane has its https:// url")
@@ -894,6 +898,50 @@ def check_tree(root, count: list[int]) -> None:
             raise Refused(400, "invalid_request", "layout: each part is a split or a pane")
 
     walk(root, 0)
+
+
+def check_state(kind, state) -> None:
+    """A pane's `state` (docs/dev/panes.md, "Pane state"): where it's at, which the person's app and agents
+    both write. The kinds core draws have their fields; any other pane's is an object for its extension.
+    At most MAX_STATE as JSON."""
+    def bad(why: str):
+        raise Refused(400, "invalid_request", f"layout: a {kind or 'pane'} pane's state: {why}")
+
+    if not isinstance(state, dict):
+        bad("an object")
+    if len(compact(state)) > MAX_STATE:
+        bad(f"at most {MAX_STATE // 1024} KiB")
+    fields = STATE_FIELDS.get(kind)
+    if fields is None:
+        return
+    if unknown := sorted(set(state) - set(fields)):
+        bad(f"{', '.join(unknown)} isn't one of its fields ({', '.join(fields)})")
+    for k, v in state.items():
+        if v is not None and not fields[k](v):
+            bad(f"{k} isn't well formed")
+
+
+def _short_list(v) -> bool:
+    return isinstance(v, list) and len(v) <= 20 and all(isinstance(x, str) and 0 < len(x) <= 64 for x in v)
+
+
+def _short(v) -> bool:
+    return isinstance(v, str) and 0 < len(v) <= 64
+
+
+def _filter(v) -> bool:
+    return isinstance(v, dict) and set(v) <= {"status", "assignee", "sprint", "label"} and all(
+        x is None or (_short_list(x) if k in ("status", "label") else _short(x)) for k, x in v.items())
+
+
+# each kind core draws, its state's fields (None always clears one)
+STATE_FIELDS = {
+    "project": {"view": lambda v: v in ("board", "timeline"),
+                "item": lambda v: isinstance(v, str) and bool(ITEM_KEY.fullmatch(v)),
+                "filter": _filter},
+    "thread": {"post": lambda v: type(v) is int and v > 0},
+    "page": {"anchor": _short},
+}
 
 
 def device_of(conn, member_id: int, token_id: int | None) -> dict | None:

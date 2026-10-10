@@ -299,7 +299,8 @@ can't: a person's panes are theirs alone.
   | `open_pane(extension, pane, target \| thread_id \| terminal_of \| project \| page \| shell, device?, at?, split?, new_tab?)` | Opens one on `device`: an extension's pane, a thread, a terminal on an agent's session, a shell it types in (`{machine, folder}`), a project's board (its key), or a web page by its https:// link (the apps' own `page` pane, as a Spacesheep page an agent made; thread 6914). Beside `at` (a pane, or into a tab), else beside the thread the agent is working in, else in the front tab; `new_tab` puts it in a new tab. Answers its address and whether that device's app is open now |
   | `move_pane(pane, to, split?)` | Moves one beside another, or into a tab, on the same device |
   | `close_pane(pane)` | Closes one |
-  | `read_layout()` | Each device (open now or not), then each of its panes' address, tab and what it is, never what's in it; for a shell, who may read or type in it |
+  | `read_layout()` | Each device (open now or not), then each of its panes' address, tab and what it is, and where it's at (its `state`), never what's in it; for a shell, who may read or type in it |
+  | `update_pane(pane, state)` | Changes where a pane is at: a project pane's view, open card and filter, a thread's post ([Pane state](#pane-state-both-ways)) |
   | `terminal_send(pane, text?, keys?)`, `terminal_read(pane, lines?)`, `terminal_wait(pane, pattern, timeout?)` | Type in, read, or wait on a shell the agent was let drive ([agent-terminals.md](agent-terminals.md)) |
 
   The person's switch is two settings ([config.md](config.md)): `app.panes.agents` (all agents) and
@@ -319,6 +320,40 @@ can't: a person's panes are theirs alone.
   agent read or type in a shell of their own (Let @x read, Let @x type), and takes it back with a tap.
 - **What an agent can't do with them:** see inside a pane, unless it's a shell it was let read or type in;
   open anything for someone else.
+
+## Pane state, both ways
+
+James, 7347 [7418]: pane control goes both ways. An agent moves a pane to where it wants the person to
+look, and sees where the person has moved it since. One field carries both: each pane in the layout has
+an optional `state`, where it's at, and either side writes it.
+
+```json
+{"pane": {"kind": "project", "project": "MB", "opened_by": "panels",
+          "state": {"view": "timeline", "item": "MB-388", "filter": {"status": ["In progress"]}}}}
+```
+
+| Kind | `state` fields (each optional; null clears one) |
+|---|---|
+| `project` | `view`: `board` or `timeline` · `item`: an item's key (`MB-388`), its card open · `filter`: `status` and `label` (lists), `assignee` (a handle), `sprint` |
+| `thread` | `post`: a post's number, scrolled to and lit |
+| `page` | `anchor`: a fragment on the page |
+| `terminal` (a shell) | none: who may read or type there is the node's to say (`term_ctl driver`, [agent-terminals.md](agent-terminals.md)) |
+| an extension's | any object, for the extension (its pane's own `state`) |
+
+- **Agent → app.** `update_pane(pane, state)` merges the fields into the pane's state and saves a layout
+  version (`layout.updated`, audited as `layout.updated` with the fields' names). The app follows at once:
+  switches the view, opens the card, applies the filter, scrolls to the post. Undo works as for any
+  change an agent makes.
+- **App → agent.** When the person changes view, opens or closes a card, filters, or scrolls a thread to
+  a post they then act on, the app writes the same `state` with its next layout save (`PUT …/layout`),
+  debounced to 300 ms so one gesture is one version. `read_layout` shows it ("project MB · board · MB-12
+  open"), so an agent going through tasks with someone knows where they are.
+- **Checked by core** on every save: an object of at most 4 KiB, with only the kind's fields, each well
+  formed. Anything else is 400.
+- **The same layout, two writers.** Saves carry `version`, as always. A save that loses (409) reads the
+  layout again and writes its change on top. The app keeps the person's own change in front: an agent's
+  `update_pane` never moves a pane the person is using right now. The app shows it as a highlight they
+  can follow instead, when they've touched that pane in the last 5 seconds.
 
 ## Terminals: built in, or your own
 
