@@ -36,6 +36,28 @@ final class PaneBlocksViewTests: XCTestCase {
         XCTAssertTrue(sent.allSatisfy { $0 == .scrollEnd(block: "commits") }, "\(sent)")
     }
 
+    /// What an extension can send that the node lets through (iobugs, thread 7376): a table with no columns
+    /// drew -1 rows and crashed the app; a chart with a row shorter than its columns read past the row's end.
+    /// The table draws (empty) and the chart is left out as a problem, as core leaves out a posted one.
+    func testATableWithNoColumnsDrawsAndARaggedChartIsAProblem() throws {
+        guard case .object(var spec) = try PaneFixture.chart(Bundle(for: Self.self)),
+              case .object(var data)? = spec["data"], case .array(var rows)? = data["rows"],
+              case .array(let first)? = rows.first else { return XCTFail("the fixture's chart has rows") }
+        rows[0] = .array(Array(first.dropLast()))
+        data["rows"] = .array(rows)
+        spec["data"] = .object(data)
+        let (blocks, problems) = PaneBlocks.decode(.array([
+            PaneFixture.json(#"{"type": "table", "id": "none", "columns": [], "rows": []}"#),
+            PaneFixture.json(#"{"type": "table", "id": "empty", "columns": [], "rows": [{"id": "r", "cells": [1, 2]}]}"#),
+            .object(["type": .string("chart"), "id": .string("ragged"), "spec": .object(spec)]),
+        ]))
+        XCTAssertEqual(blocks.map(\.id), ["none", "empty"])
+        XCTAssertEqual(problems, ["ragged (chart): spec isn't a chart/v1 spec"])
+        let png = try draw(PaneBlocksView(blocks: blocks, enabled: true, problems: []) { _ in }.environment(AppModel()),
+                           name: "pane-blocks-no-columns")
+        XCTAssertGreaterThan(png.count, 0)
+    }
+
     /// The view drawn in a window off screen, as a PNG (also left in the temporary folder, to look at).
     private func draw(_ view: some View, name: String) throws -> Data {
         #if os(macOS)

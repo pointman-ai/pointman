@@ -19,6 +19,18 @@ struct ChartSpec: Codable, Hashable {
     struct Rows: Codable, Hashable {
         let columns: [String]
         let rows: [[JSONValue]]
+
+        /// Every row has a value per column, as core checks a posted chart's (RAGGED_ROWS): a pane's or an
+        /// extension's chart isn't checked on the way, and drawing a short row read past its end (iobugs).
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            columns = try c.decode([String].self, forKey: .columns)
+            rows = try c.decode([[JSONValue]].self, forKey: .rows)
+            if let i = rows.firstIndex(where: { $0.count != columns.count }) {
+                throw DecodingError.dataCorruptedError(forKey: .rows, in: c,
+                    debugDescription: "row \(i) has \(rows[i].count) values but data.columns declares \(columns.count)")
+            }
+        }
     }
 
     struct Channel: Codable, Hashable {

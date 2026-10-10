@@ -325,7 +325,7 @@ private struct TableLayout: Layout {
 
     func makeCache(subviews: Subviews) -> [CGFloat] {
         var natural = Array(repeating: CGFloat(0), count: max(columns, 1))
-        for (i, cell) in subviews.enumerated() {
+        for (i, cell) in subviews.enumerated() where columns > 0 {
             let w = min(cap, cell.sizeThatFits(.unspecified).width.rounded(.up))
             natural[i % columns] = max(natural[i % columns], w)
         }
@@ -353,7 +353,9 @@ private struct TableLayout: Layout {
     }
 
     private func heights(_ widths: [CGFloat], _ subviews: Subviews) -> [CGFloat] {
-        var rows = Array(repeating: CGFloat(0), count: (subviews.count + columns - 1) / max(columns, 1))
+        // a pane's table block can have no columns (only its list is checked): no rows, rather than -1 of them
+        guard columns > 0 else { return [] }
+        var rows = Array(repeating: CGFloat(0), count: (subviews.count + columns - 1) / columns)
         for (i, cell) in subviews.enumerated() {
             let h = cell.sizeThatFits(ProposedViewSize(width: widths[i % columns], height: nil)).height
             rows[i / columns] = max(rows[i / columns], h.rounded(.up))
