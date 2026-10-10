@@ -308,9 +308,30 @@ closing.
 through a drop only when it says so, and closes them at once otherwise.
 
 **The node keeps its shells.** A shell's PTY is held by a keeper of its own, which outlives the node, as
-a run's keeper does (run-keep). The keeper also holds the terminal's key, its epoch (below), and up to
-1 MiB of the shell's output since the node went. An agent's session already lives in herdr or tmux, so it
-needs no keeper. The node started next adopts the keepers it finds.
+a run's keeper does (run-keep). An agent's session already lives in herdr or tmux, and survives the same
+way. The node started next adopts the keepers it finds.
+
+- **The keeper is the one place the key and epoch live** while the node is gone, in its memory and never
+  on disk. Nothing the node saves holds the key, sealed or not: the machine's key is a plain file that any
+  process of the same user can read. The keeper also holds up to 1 MiB of output the node hasn't
+  confirmed it received. A machine that restarts loses its shells anyway.
+- **It moves the epoch on:** the node asks the keeper for the next epoch, and the keeper answers with its
+  own count plus one, kept before it answers. Two nodes, or one that crashed, can never get the same
+  epoch twice.
+- **Only the node may talk to it.** Agents run as the same user (review B2), so a socket's permissions
+  aren't enough. The keeper checks who connected before it answers:
+  - on macOS, the peer's pid (`LOCAL_PEERPID`): its executable must be the node's binary, with a valid
+    signature that meets the node's designated requirement;
+  - on Linux, `SO_PEERCRED`: the same uid, and an executable that's the node's binary (the file, device
+    and inode the keeper recorded when it started).
+
+  Any other connection is refused. It never replaces the node. Only the node's `run` speaks to keepers:
+  no command hands a keeper's input or output to whoever runs it. The keeper's socket is in a 0700 folder,
+  and a keeper whose socket name is already taken fails to start rather than trusting what's there.
+- **While a terminal is away, the node takes no app frames for it.** An adopted terminal starts in its next
+  epoch, never its last, so nothing from before can be replayed into it.
+- **On adopting, the node checks again** that `node-allow.toml` still allows terminals and that the device
+  that opened it is still trusted, and closes it otherwise.
 
 **Claiming.** Straight after its hello, with the panes' `resume`, the node sends:
 
