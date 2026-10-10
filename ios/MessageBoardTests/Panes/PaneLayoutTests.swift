@@ -59,4 +59,12 @@ final class PaneLayoutTests: XCTestCase {
         XCTAssertNil(l.resolve(PaneAddress(window: 3, pane: 1)))
         XCTAssertEqual(PaneLayout.address(window: 0, tab: 1, pane: 0).description, "w1:t2:p1")
     }
+
+    /// A window with no tabs has one, as a layout with no windows has one: core takes `"tabs": []`, and the
+    /// tab in front was tabs[-1] on every device (iobugs, thread 7376).
+    func testAWindowWithNoTabsHasOne() throws {
+        let l = try JSONDecoder().decode(PaneLayout.self, from: Data(#"{"version": 1, "windows": [{"tabs": [], "tab": 0}]}"#.utf8))
+        XCTAssertEqual(l.windows[0].tabs.count, 1)
+        XCTAssertEqual(l.front, PaneLayout.Tab())
+    }
 }

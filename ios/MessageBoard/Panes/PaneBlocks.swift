@@ -296,8 +296,11 @@ private struct Reading {
             }
             return .diff(files: files, lines: try f.may("lines", \.numbers, "[from, to]"))
         case "image":
+            let width = try f.may("width", \.double, "a number")
+            // it sizes the picture fetched too: 5e18 trapped in Int() there (iobugs, thread 7376)
+            guard width.map({ $0 >= 1 && $0 <= 4096 }) ?? true else { throw Unfit(why: "width must be 1 to 4096") }
             return .image(file: try f.need("file", \.string, "an asset's id or a URL"), alt: try f.may("alt", \.string, "a string"),
-                          width: try f.may("width", \.double, "a number"))
+                          width: width)
         case "timeline":
             var events: [PaneBlock.Event] = []
             for (i, x) in try f.need("events", \.list, "a list").enumerated() {

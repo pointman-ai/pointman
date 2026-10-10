@@ -88,6 +88,9 @@ final class GitHubViewerTests: XCTestCase {
         XCTAssertEqual(lines[1].text, "-- a rule")                         // a removed line that starts "--"
         XCTAssertEqual(lines[2].text, "++ a heading")
         XCTAssertEqual(GitHubDiff.lines(""), [])
+        // a header whose line numbers are past nine digits isn't a hunk: +9223372036854775807 overflowed
+        // counting on (a pane's diff block, from an extension; iobugs, thread 7376)
+        XCTAssertEqual(GitHubDiff.lines("@@ -1 +9223372036854775807 @@\n+x\n x"), [])
     }
 
     func testALongFileShowsTheLinesAroundTheLink() {

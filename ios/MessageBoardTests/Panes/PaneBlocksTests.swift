@@ -163,7 +163,8 @@ final class PaneBlocksTests: XCTestCase {
           {"type": "list", "id": "l", "items": [{"id": "x", "title": "a"}, {"id": "x", "title": "b"}]},
           {"type": "chart", "id": "c", "spec": {"type": "line"}},
           {"type": "code", "id": "code", "text": "x", "lines": [5, 2]},
-          {"type": "stack", "id": "st", "axis": "diagonal", "children": []}
+          {"type": "stack", "id": "st", "axis": "diagonal", "children": []},
+          {"type": "image", "id": "img", "file": "asset_12", "width": 5e18}
         ]
         """)
         XCTAssertEqual(blocks.map(\.id), ["ok"])
@@ -183,6 +184,7 @@ final class PaneBlocksTests: XCTestCase {
             "c (chart): spec isn't a chart/v1 spec",
             "code (code): lines must be [from, to]",
             "st (stack): axis must be v or h",
+            "img (image): width must be 1 to 4096",
         ])
     }
 

@@ -71,6 +71,20 @@ struct PaneLayout: Codable, Hashable {
         var tabs: [Tab] = [Tab()]
         /// the tab in front (0-based on the wire)
         var tab: Int = 0
+
+        init(tabs: [Tab] = [Tab()], tab: Int = 0) {
+            self.tabs = tabs
+            self.tab = tab
+        }
+
+        /// A window with no tabs has one, as a layout with no windows has one: core takes `"tabs": []`,
+        /// and the tab in front was tabs[-1], which crashed every device on that layout (iobugs, thread 7376).
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            tabs = try c.decodeIfPresent([Tab].self, forKey: .tabs) ?? [Tab()]
+            if tabs.isEmpty { tabs = [Tab()] }
+            tab = try c.decodeIfPresent(Int.self, forKey: .tab) ?? 0
+        }
     }
 
     struct Tab: Codable, Hashable {

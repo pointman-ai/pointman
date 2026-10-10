@@ -18,7 +18,9 @@ enum Estimate {
         let first = ns.substring(with: m.range(at: 1)).lowercased()
         let upper = m.range(at: 2).location != NSNotFound ? Double(ns.substring(with: m.range(at: 2))) : nil
         guard let n = upper ?? (first.hasPrefix("a") ? 1 : Double(first)), n > 0 else { return nil }
-        return ns.substring(with: m.range(at: 3)).lowercased().hasPrefix("h") ? n * 60 : n
+        let minutes = ns.substring(with: m.range(at: 3)).lowercased().hasPrefix("h") ? n * 60 : n
+        // a run's, so a week at most: "about 1e19 min" made the row's Int() trap every second (iobugs)
+        return minutes <= 7 * 24 * 60 ? minutes : nil
     }
 
     /// When the run said it would be done: its latest post in the thread since it started that

@@ -169,4 +169,18 @@ final class PaneSessionTests: XCTestCase {
         XCTAssertEqual(pane.phase, .live)
         XCTAssertEqual(pane.format, .board)
     }
+
+    /// Numbers past what an Int holds in a node's frames are left out, not trapped on (iobugs, thread 7376):
+    /// a seq of 1e20, and a file's req and status.
+    func testNumbersTooBigInFramesAreLeftOut() {
+        let pane = open(Sent())
+        pane.receive(["t": "pane_ctl", "id": "pane_12", "op": "opened", "format": "blocks"])
+        let before = pane.content
+        pane.receive(["t": "pane", "id": "pane_12", "seq": 1e20, "op": "set", "blocks": [["type": "empty", "id": "e", "title": "huge"]]])
+        XCTAssertEqual(pane.content, before, "a seq past UInt64 isn't one")
+        pane.receive(["t": "pane", "id": "pane_12", "seq": 1, "op": "file", "req": 1e20, "status": 1e20, "data": "", "last": true])
+        XCTAssertNil(TermFrame.seq(["seq": 1e20]))
+        XCTAssertNil(TermFrame.seq(["seq": -1.0]))
+        XCTAssertEqual(TermFrame.seq(["seq": 7.0]), 7)
+    }
 }

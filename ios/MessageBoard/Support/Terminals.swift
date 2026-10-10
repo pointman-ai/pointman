@@ -295,7 +295,7 @@ enum TermFrame {
     static func seq(_ frame: [String: Any]) -> UInt64? {
         if let n = frame["seq"] as? UInt64 { return n }
         if let n = frame["seq"] as? Int, n >= 0 { return UInt64(n) }
-        if let n = frame["seq"] as? Double, n >= 0 { return UInt64(n) }
+        if let n = frame["seq"] as? Double { return UInt64(exactly: n) }     // 1e20 trapped as UInt64(n) (iobugs)
         return nil
     }
 

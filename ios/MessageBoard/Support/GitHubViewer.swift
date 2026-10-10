@@ -189,7 +189,8 @@ enum GitHubDiff {
         var out: [DiffLine] = []
         var old = 0, new = 0, inHunk = false
         for raw in GitHubViewer.fileLines(patch) {
-            if raw.hasPrefix("@@"), let m = raw.firstMatch(of: /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/) {
+            // nine digits at most: a header saying +9223372036854775807 overflowed counting on (iobugs)
+            if raw.hasPrefix("@@"), let m = raw.firstMatch(of: /^@@ -(\d{1,9})(?:,\d+)? \+(\d{1,9})(?:,\d+)? @@/) {
                 old = Int(m.1) ?? 0
                 new = Int(m.2) ?? 0
                 inHunk = true

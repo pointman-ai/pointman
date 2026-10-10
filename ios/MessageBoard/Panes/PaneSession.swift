@@ -237,10 +237,10 @@ final class PaneSession: Identifiable {
 
     /// One part of a page's file: kept until the last, then handed to whoever asked.
     private func file(_ frame: [String: Any]) {
-        let req = (frame["req"] as? Int) ?? (frame["req"] as? Double).map { Int($0) }
+        let req = (frame["req"] as? Int) ?? (frame["req"] as? Double).flatMap { Int(exactly: $0) }   // 1e20 trapped (iobugs)
         guard let req, var f = files[req] else { return }
         if let b64 = frame["data"] as? String, let d = Data(base64Encoded: b64) { f.parts.append(d) }
-        if let status = (frame["status"] as? Int) ?? (frame["status"] as? Double).map({ Int($0) }) { f.status = status }
+        if let status = (frame["status"] as? Int) ?? (frame["status"] as? Double).flatMap({ Int(exactly: $0) }) { f.status = status }
         if let type = frame["type"] as? String { f.type = type }
         if frame["last"] as? Bool ?? true {
             files[req] = nil

@@ -146,7 +146,7 @@ struct PaneCardView: View {
             }
             row("Estimate", key: "E", pick: .estimate) {
                 let e = source.field(id, "estimate")?.double
-                Text(e.map { $0 == $0.rounded() ? String(Int($0)) : String($0) } ?? "None").foregroundStyle(e == nil ? .secondary : .primary)
+                Text(e.map(Self.estimate) ?? "None").foregroundStyle(e == nil ? .secondary : .primary)
             }
             if !(board?.sprints.isEmpty ?? true) {
                 row("Sprint", key: "Y", pick: .sprint) {
@@ -334,6 +334,12 @@ struct PaneCardView: View {
 
 /// A card's field picked by keyboard (KeyPicker): its state, owner, priority, labels (several), due date,
 /// estimate or sprint. Return picks, Esc goes back to the card.
+extension PaneCardView {
+    /// An item's estimate as its card shows it: a whole number without its ".0", else as it is (Int() of an
+    /// estimate of 1e19 an extension sent trapped; iobugs, thread 7376).
+    static func estimate(_ e: Double) -> String { Int(exactly: e).map(String.init) ?? String(e) }
+}
+
 struct PaneCardPicker: View {
     let source: PaneBoardSource
     let id: String

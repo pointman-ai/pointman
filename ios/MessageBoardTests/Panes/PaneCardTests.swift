@@ -138,4 +138,11 @@ final class PaneCardTests: XCTestCase {
                        .object(["kind": .string("comment"), "item": .string("lin_1"), "body": .string("hi")]))
         XCTAssertNil(PaneInput.comment(item: "lin_1", body: "hi").block)
     }
+
+    /// An estimate shows whole without its ".0", and one too big for an Int as it is (iobugs, thread 7376).
+    func testAnEstimateOfAnySize() {
+        XCTAssertEqual(PaneCardView.estimate(3), "3")
+        XCTAssertEqual(PaneCardView.estimate(2.5), "2.5")
+        XCTAssertEqual(PaneCardView.estimate(1e19), String(1e19))
+    }
 }
