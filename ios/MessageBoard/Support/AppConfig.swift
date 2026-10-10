@@ -62,6 +62,31 @@ struct AppConfig: Codable, Equatable {
     }
 
     var panesBar: Bar { values[Self.barKey]?.string.flatMap(Bar.init) ?? .hover }
+
+    // How see-through panes are, and whose colours a terminal has (James, thread 5827 [6494]).
+    static let opacityKey = "app.panes.opacity"
+    static let terminalOpacityKey = "app.panes.terminal.opacity"
+    static let terminalThemeKey = "app.panes.terminal.theme"
+    /// a terminal in the colours of the theme showing
+    static let automaticTerminal = "auto"
+    /// the most see-through a pane goes, so it's never gone
+    static let leastOpacity = 0.1
+
+    /// Every pane's own background, 0.1 to 1 (1: as it's always been): the theme's backdrop shows through
+    /// it, and what's in the pane stays solid.
+    var panesOpacity: Double { Self.opacity(values[Self.opacityKey]) }
+    /// A terminal's background, 0.1 to 1: the sky shows behind its text.
+    var terminalOpacity: Double { Self.opacity(values[Self.terminalOpacityKey]) }
+    /// "auto" (the theme showing's terminal colours), or the id of the theme whose colours it has.
+    var terminalTheme: String {
+        guard let id = values[Self.terminalThemeKey]?.string, !id.isEmpty else { return Self.automaticTerminal }
+        return id
+    }
+
+    private static func opacity(_ value: JSONValue?) -> Double {
+        guard let v = value?.double, v.isFinite else { return 1 }
+        return min(1, max(leastOpacity, v))
+    }
 }
 
 extension AppModel {

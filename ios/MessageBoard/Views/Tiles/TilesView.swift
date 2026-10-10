@@ -44,7 +44,12 @@ struct TilesView: View {
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .coordinateSpace(name: "tiles")
         }
-        .background { if multi { SkyBackground() } }
+        .background {
+            if multi {
+                // see-through panels (`app.panes.opacity`) show the theme's backdrop, its scene with Background on
+                if (model.config ?? AppConfig()).panesOpacity < 1 { PaneBackdrop().ignoresSafeArea() } else { SkyBackground() }
+            }
+        }
         // several panels each have a strip; one is the column as it always was, its bar with a split button
         .toolbar(multi ? .hidden : .automatic, for: .navigationBar)
         .toolbar { if !multi { ToolbarItem(placement: .topBarTrailing) { TileSplitButton() } } }
@@ -93,6 +98,8 @@ private struct TilePanel: View {
     @State private var hovering = false
 
     private var bar: AppConfig.Bar { chrome ? (model.config ?? AppConfig()).panesBar : .hidden }
+    /// how much of its own sky it draws (`app.panes.opacity`; alone, it has none of its own)
+    private var opacity: Double { chrome ? (model.config ?? AppConfig()).panesOpacity : 1 }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
@@ -106,7 +113,8 @@ private struct TilePanel: View {
         }
         .onHover { inside in withAnimation(.easeOut(duration: 0.12)) { hovering = inside } }
         .animation(.easeOut(duration: 0.12), value: focused)
-        .background { if chrome { SkyBackground() } }
+        .environment(\.paneSky, opacity < 1 ? opacity : nil)       // what's in it leaves out its own sky
+        .background { if chrome { PaneSky(opacity: opacity) } }
         .clipShape(shape)
         .overlay {
             if chrome {

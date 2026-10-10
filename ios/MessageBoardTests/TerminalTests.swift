@@ -1,4 +1,5 @@
 import CryptoKit
+import SwiftUI
 import XCTest
 #if os(macOS)
 @testable import Message_Board
@@ -372,5 +373,132 @@ final class FakeStream: TermSocket {
         closed = true
         waiting?.resume(throwing: URLError(.cancelled))
         waiting = nil
+    }
+}
+
+/// How see-through panes and terminals are, and whose colours a terminal has (`app.panes.opacity`,
+/// `app.panes.terminal.opacity` and `.theme`; James, thread 5827 [6494]). Compiled into the Mac's tests too.
+@MainActor
+final class PaneLookTests: XCTestCase {
+    func testTheSettingsAndTheirDefaults() throws {
+        let none = AppConfig()
+        XCTAssertEqual(none.panesOpacity, 1)
+        XCTAssertEqual(none.terminalOpacity, 1)
+        XCTAssertEqual(none.terminalTheme, "auto")
+
+        let json = #"""
+        {"version": 2, "values": {"app.panes.opacity": 0.6, "app.panes.terminal.opacity": 0.45,
+         "app.panes.terminal.theme": "miami"}}
+        """#
+        let set = try JSONDecoder().decode(AppConfig.self, from: Data(json.utf8))
+        XCTAssertEqual(set.panesOpacity, 0.6)
+        XCTAssertEqual(set.terminalOpacity, 0.45)
+        XCTAssertEqual(set.terminalTheme, "miami")
+
+        // null (core's "back to the default") and anything that isn't a number are 1; out of range is kept to 0.1–1
+        func opacity(_ v: JSONValue) -> (Double, Double) {
+            let c = AppConfig(values: [AppConfig.opacityKey: v, AppConfig.terminalOpacityKey: v])
+            return (c.panesOpacity, c.terminalOpacity)
+        }
+        XCTAssertTrue(opacity(.null) == (1, 1))
+        XCTAssertTrue(opacity(.string("0.5")) == (1, 1))
+        XCTAssertTrue(opacity(.number(0)) == (0.1, 0.1))
+        XCTAssertTrue(opacity(.number(-3)) == (0.1, 0.1))
+        XCTAssertTrue(opacity(.number(0.05)) == (0.1, 0.1))
+        XCTAssertTrue(opacity(.number(7)) == (1, 1))
+        XCTAssertEqual(AppConfig(values: [AppConfig.terminalThemeKey: .null]).terminalTheme, "auto")
+        XCTAssertEqual(AppConfig(values: [AppConfig.terminalThemeKey: .string("")]).terminalTheme, "auto")
+        XCTAssertEqual(AppConfig(values: [AppConfig.terminalThemeKey: .number(3)]).terminalTheme, "auto")
+    }
+
+    func testWhichColoursATerminalHas() throws {
+        let themes = ThemeRegistry(cache: nil)
+        let showing = TerminalPalette(background: ThemeColor(r: 1, g: 2, b: 3), foreground: ThemeColor(r: 200, g: 200, b: 200),
+                                      cursor: ThemeColor(r: 9, g: 9, b: 9), selection: ThemeColor(r: 50, g: 50, b: 50))
+        func palette(_ id: String) -> TerminalPalette? { ActiveLook.terminal(id, in: themes) { showing } }
+
+        XCTAssertEqual(palette("auto"), showing, "auto: the theme showing's")
+        let miami = try XCTUnwrap(themes.theme("miami")?.terminal, "Miami has terminal colours of its own")
+        XCTAssertEqual(palette("miami"), miami)
+        XCTAssertEqual(miami.background, ThemeColor(r: 0x07, g: 0x14, b: 0x28))
+        XCTAssertNil(try XCTUnwrap(themes.theme("dawn")).terminal)
+        XCTAssertNil(palette("dawn"), "a theme with no [terminal]: today's dark terminal")
+        XCTAssertEqual(palette("no-such-theme"), showing, "an id the app doesn't know: auto")
+        XCTAssertEqual(palette(""), showing)
+
+        // as a terminal draws it from your settings
+        let look = TerminalLook.of(AppConfig(values: [AppConfig.terminalThemeKey: .string("miami"),
+                                                      AppConfig.terminalOpacityKey: .number(0.6)]), .dark)
+        XCTAssertEqual(look.palette, ThemeRegistry.shared.theme("miami")?.terminal)
+        XCTAssertEqual(look.opacity, 0.6)
+        XCTAssertTrue(look.seeThrough)
+        let unset = TerminalLook.of(nil, .dark)
+        XCTAssertEqual(unset.palette, ActiveLook.shared.terminal(.dark))
+        XCTAssertEqual(unset.opacity, 1)
+        XCTAssertFalse(unset.seeThrough)
+    }
+
+    func testThePickerAndTheSteps() {
+        let choices = PaneLooks.terminalThemes(ThemeRegistry(cache: nil))
+        XCTAssertEqual(choices.first, PaneLooks.Choice(id: "auto", name: "Automatic"))
+        let rest = Array(choices.dropFirst())
+        XCTAssertTrue(rest.contains { $0.id == "miami" })
+        XCTAssertFalse(rest.contains { $0.id == "dawn" }, "only themes with terminal colours of their own")
+        XCTAssertEqual(rest.map { $0.name.lowercased() }, rest.map { $0.name.lowercased() }.sorted(), "by name")
+
+        XCTAssertEqual(PaneLooks.stepped(0.6, by: 1), 0.65)
+        XCTAssertEqual(PaneLooks.stepped(0.6, by: -2), 0.5)
+        XCTAssertEqual(PaneLooks.stepped(1, by: 1), 1)
+        XCTAssertEqual(PaneLooks.stepped(0.12, by: -1), 0.1)
+        XCTAssertEqual(PaneLooks.stepped(0.6000000000000001, by: 0), 0.6)
+        XCTAssertEqual(PaneLooks.stepped(0.437, by: 0), 0.44, "whole percents")
+    }
+
+    /// A pane's own sky at its opacity, the skies of what's in it left out: one see-through sky, not several.
+    func testAPanesSkyIsTheOneSkyInIt() throws {
+        let inside = ZStack {
+            PaneSky(opacity: 0.5)
+            SkyBackground().environment(\.paneSky, 0.5)                 // what's in the pane, its own sky
+            PaneBackdrop(style: .sky).environment(\.paneSky, 0.5)
+        }
+        XCTAssertEqual(Double(try alpha(inside)), 0.5 * 255, accuracy: 3)
+        XCTAssertEqual(try alpha(SkyBackground()), 255, "anywhere else, as it's always been")
+        XCTAssertEqual(try alpha(PaneSky(opacity: 1)), 255)
+    }
+
+    #if os(iOS)
+    /// SwiftTerm fills what it redraws and then each line over that: two coats come out at the terminal's
+    /// opacity, so the sky shows through it as much as the setting says.
+    func testASeeThroughTerminalComesOutAtItsOpacity() throws {
+        XCTAssertEqual(TerminalScreen.coat(1), 1)
+        for opacity in [0.3, 0.6, 0.9] {
+            let tv = KeyedTerminalView(frame: CGRect(x: 0, y: 0, width: 320, height: 200),
+                                       font: .monospacedSystemFont(ofSize: 13, weight: .regular))
+            TerminalScreen.paint(tv, TerminalLook(palette: nil, opacity: opacity))
+            tv.layoutIfNeeded()
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = false
+            let image = try XCTUnwrap(UIGraphicsImageRenderer(size: tv.bounds.size, format: format).image { _ in tv.draw(tv.bounds) }.cgImage)
+            XCTAssertEqual(Double(alpha(image, x: 160, y: 60)), opacity * 255, accuracy: 4, "a blank line at \(opacity)")
+        }
+    }
+    #endif
+
+    /// The middle pixel's alpha of a view drawn on nothing.
+    private func alpha(_ view: some View) throws -> UInt8 {
+        let renderer = ImageRenderer(content: view.frame(width: 40, height: 40))
+        renderer.scale = 1
+        return alpha(try XCTUnwrap(renderer.cgImage), x: 20, y: 20)
+    }
+
+    private func alpha(_ image: CGImage, x: Int, y: Int) -> UInt8 {
+        var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        bytes.withUnsafeMutableBytes { raw in
+            CGContext(data: raw.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?
+                .draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
+        return bytes[(y * image.width + x) * 4 + 3]
     }
 }

@@ -59,6 +59,72 @@ private struct BackdropLayer: View {
     }
 }
 
+// The Mac's panes, and see-through panels on the Mac and the iPad (MB-76; app.panes.opacity): with the
+// theme's Background on, the sky with its horizon softly along the bottom; with it off, the sky alone.
+
+enum PaneStyle: String, CaseIterable {
+    case flat, sky, scene
+}
+
+/// What sits behind a pane's list: the scene while the theme's Background is on, else its sky.
+struct PaneBackdrop: View {
+    /// a given look (the renders); nil follows the theme's Background switch
+    var style: PaneStyle? = nil
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.look) private var look
+    @Environment(\.paneSky) private var paneSky
+
+    var body: some View {
+        if paneSky != nil {
+            Color.clear            // in a see-through panel: the backdrop behind the panels shows through it
+        } else if let style {
+            drawn(style)
+        } else {
+            let theme = look.resolved(scheme)
+            FollowsBackground(theme: theme) { on in drawn(on && theme.scene != nil ? .scene : .sky) }.id(theme.id)
+        }
+    }
+
+    @ViewBuilder private func drawn(_ style: PaneStyle) -> some View {
+        switch style {
+        case .flat:
+            Color.clear
+        case .sky:
+            SkyBackground()
+        case .scene:
+            // the sky, with the scene's horizon (its ridges, sun or lights) along the bottom of the
+            // pane, softly blurred and fading up into the sky, so the rows above stay on the plain sky
+            GeometryReader { geo in
+                ZStack(alignment: .bottom) {
+                    SkyBackground()
+                    BackdropScene(theme: look.resolved(scheme))
+                        .frame(width: geo.size.width, height: max(geo.size.height * 0.55, 260))
+                        .blur(radius: 6)
+                        .opacity(0.6)                      // under rows of text: there, not loud
+                        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.7), location: 0.45),
+                                                     .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom))
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
+                .clipped()
+            }
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+/// The theme's Background switch (Settings › Theme), read for one theme.
+private struct FollowsBackground<Content: View>: View {
+    @AppStorage private var on: Bool
+    let content: (Bool) -> Content
+
+    init(theme: Theme, @ViewBuilder content: @escaping (Bool) -> Content) {
+        _on = AppStorage(wrappedValue: Backdrop.defaultOn, Backdrop.key(theme.id))
+        self.content = content
+    }
+
+    var body: some View { content(on) }
+}
+
 /// A theme's scene under its veil: dark themes dim it, light ones lighten it.
 struct BackdropScene: View {
     let theme: Theme

@@ -15,6 +15,8 @@ struct PanelsView: View {
 
     private var panels: Panels { nav.panels }
     private var multi: Bool { panels.count > 1 }
+    /// panels whose own sky is see-through (`app.panes.opacity`): the theme's backdrop is behind them
+    private var seeThrough: Bool { multi && (model.config ?? AppConfig()).panesOpacity < 1 }
     static let gap: CGFloat = 6
 
     var body: some View {
@@ -24,6 +26,8 @@ struct PanelsView: View {
                 let frames = frames(in: room)
                 let lifted = panels.moving.panel
                 ZStack(alignment: .topLeading) {
+                    // see-through panels show the theme's backdrop, its scene with Background on, as the list beside them does
+                    if seeThrough { PaneBackdrop().allowsHitTesting(false).accessibilityHidden(true) }
                     ForEach(Array(panels.tree.leaves.enumerated()), id: \.element.id) { i, p in
                         let f = frames[p.id] ?? .zero
                         let hidden = panels.zoomed != nil && panels.zoomed != p.id
@@ -42,7 +46,9 @@ struct PanelsView: View {
                     if multi {
                         PanelCorners(frames: Array(frames.values), radius: Radius.card)
                             .fill(.clear)
-                            .overlay { SkyBackground() }        // the same sky the column has behind the panels
+                            .overlay {                          // what's behind the panels: the column's sky, or the backdrop
+                                if seeThrough { PaneBackdrop() } else { SkyBackground() }
+                            }
                             .mask { PanelCorners(frames: Array(frames.values), radius: Radius.card) }
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
@@ -212,6 +218,8 @@ private struct PanelFrame: View {
     static let band: CGFloat = 42
 
     private var bar: AppConfig.Bar { chrome ? (model.config ?? AppConfig()).panesBar : .hidden }
+    /// how much of its own sky it draws (`app.panes.opacity`; alone, it has none of its own)
+    private var opacity: Double { chrome ? (model.config ?? AppConfig()).panesOpacity : 1 }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
@@ -236,6 +244,7 @@ private struct PanelFrame: View {
         .environment(\.panelFocused, focused)
         .environment(\.inPanel, chrome)
         .environment(\.panelBar, bar)
+        .environment(\.paneSky, opacity < 1 ? opacity : nil)
         // with the strip turned off, the band where it would be picks the panel up as the strip does (James,
         // 5966 [6043]); beside the content's own clicks and drags, so nothing under it stops working
         .simultaneousGesture(moveDrag(fromBand: true), including: bar == .hidden && chrome ? .all : .subviews)
@@ -250,7 +259,7 @@ private struct PanelFrame: View {
         // the panel's sky is rounded, not what's in it: a clipShape around selectable text (its AppKit
         // selection overlay) loops SwiftUI's layout and froze the Mac (7 Oct, 42ad238; again 8 Oct 14:35,
         // under every thread, since Tiles clipped even a lone panel to a rectangle)
-        .background { if chrome { PaneBackdrop(style: .sky).clipShape(shape) } }
+        .background { if chrome { PaneSky(opacity: opacity).clipShape(shape) } }
         .overlay {
             if chrome {
                 shape.strokeBorder(focused ? AnyShapeStyle(Tone.working) : AnyShapeStyle(LookEdge()), lineWidth: focused ? 1.5 : 1)
