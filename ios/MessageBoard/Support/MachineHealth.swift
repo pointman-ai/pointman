@@ -109,9 +109,19 @@ struct AllGoodRow: View {
     let machines: Int
 
     var body: some View {
+        if machines == 0 {
+            Label(Self.words(machines), systemImage: "circle.dashed").foregroundStyle(.secondary)
+        } else {
+            Label(Self.words(machines), systemImage: "checkmark.circle.fill").foregroundStyle(Tone.done)
+        }
+    }
+
+    /// What it says: with no machines yet, that there's nothing to check ("All 0 machines are online" was
+    /// a new board's first sight of Machines; iobugs, thread 7376).
+    static func words(_ machines: Int) -> String {
+        if machines == 0 { return "No machines yet, so nothing to check." }
         let who = machines == 1 ? "The machine is" : machines == 2 ? "Both machines are" : "All \(machines) machines are"
-        Label("\(who) online, and nothing failed today.", systemImage: "checkmark.circle.fill")
-            .foregroundStyle(Tone.done)
+        return "\(who) online, and nothing failed today."
     }
 }
 
