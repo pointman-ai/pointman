@@ -255,6 +255,8 @@ targets:
       properties:
         com.apple.security.app-sandbox: true
         com.apple.security.network.client: true
+        # iroh binds a UDP socket for terminals' path away from home (thread 6653 [6874]); its endpoint takes no ALPN
+        com.apple.security.network.server: true
         com.apple.security.files.user-selected.read-write: true
         com.apple.security.files.downloads.read-write: true
   MessageBoardMacTests:
