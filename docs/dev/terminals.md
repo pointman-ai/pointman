@@ -244,6 +244,9 @@ direct terminal adds two rules (ttyapp, thread 6653 [6662]):
   next (another direct one, or core), and the receiver drops the duplicates by `seq`.
   - Resending the same sealed frame reuses no nonce on new data.
   - At most 1 MiB or 1,024 frames go unacked. Past that, the sender takes the path for dead and drops it.
+  - **Senders slow down first:** output waits while half of that window is unacked, so fast output (a
+    `cat` of a big file) can't push a healthy path past the cap.
+  - **A path with no ack for 5 s** while it has frames unacked counts as dead (ttydirect, 6653 [6711]).
 
 - **The node sends** on the path attached last. When that path drops, it sends through core again until
   the app attaches anew.
