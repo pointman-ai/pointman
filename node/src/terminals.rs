@@ -738,6 +738,9 @@ pub struct Options {
     pub iroh_key: PathBuf,
     /// This program: each shell's keeper is `<keeper> term-keep`.
     pub keeper: PathBuf,
+    /// The path the node runs from, which stays its own through an update (termkeep::node_exe): on Linux a
+    /// keeper answers whatever file is there when a node connects.
+    pub node_exe: PathBuf,
 }
 
 pub struct Terminals {
@@ -812,6 +815,12 @@ impl Terminals {
                 me.on_frame(&frame);
             }
         });
+        if !termkeep::outlives_updates() {
+            info!(
+                "this node is signed ad hoc, so a keeper won't know its next version: its terminals close when it \
+                 stops or loses core, as they did before resume"
+            );
+        }
         let me = self.clone();
         tokio::spawn(async move {
             me.adopt().await;
@@ -855,8 +864,21 @@ impl Terminals {
     }
 
     /// The node is stopping (an update, a restart): its terminals stay as they are for the node started next,
-    /// rather than close as their jobs are dropped.
-    pub fn stop(&self) {
+    /// rather than close as their jobs are dropped. A node whose terminals can't outlive an update
+    /// (termkeep::outlives_updates) closes them instead, as before resume, and waits a moment for their keepers
+    /// to hang up.
+    pub async fn stop(&self) {
+        if !termkeep::outlives_updates() {
+            let ids = self.ids();
+            for id in &ids {
+                self.close(id, "the node stopped (signed ad hoc, it can't keep terminals)", true);
+            }
+            let dir = self.terms_dir();
+            let until = Instant::now() + Duration::from_secs(5);
+            while ids.iter().any(|id| termkeep::socket_path(&dir, id).exists()) && Instant::now() < until {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
         self.stopping.store(true, Ordering::Relaxed);
     }
 
@@ -875,8 +897,13 @@ impl Terminals {
     /// once in its next epoch, so nothing from before can be replayed into it. With any other core, each
     /// closes.
     async fn away(self: &Arc<Self>) {
-        let Some(hold) = self.stream.term_resume() else {
-            for id in self.ids() {
+        let hold = self.stream.term_resume().filter(|_| termkeep::outlives_updates());
+        let Some(hold) = hold else {
+            let ids = self.ids();
+            if !ids.is_empty() && !termkeep::outlives_updates() {
+                info!("the stream dropped: {} terminal(s) close (signed ad hoc, this node can't keep them)", ids.len());
+            }
+            for id in ids {
                 self.close(&id, "the node lost its connection to core", false);
             }
             return;
@@ -1000,10 +1027,12 @@ impl Terminals {
     }
 
     async fn adopt_one(self: &Arc<Self>, dir: &Path, id: &str) -> Result<String, String> {
-        let (mut from, mut to) = termkeep::connect(dir, id).await.map_err(|e| format!("its keeper: {e}"))?;
+        // (from a file an update may have replaced since: on Linux the same user is enough, termkeep.rs)
+        let (mut from, mut to) = termkeep::connect_to_adopt(dir, id).await.map_err(|e| format!("its keeper: {e}"))?;
+        // from here on, a terminal not carried on is hung up rather than left to its keeper's 120 s
         let held = match tokio::time::timeout(Duration::from_secs(5), from.recv()).await {
             Ok(Some(FromKeeper::Held(h))) if h.id == id => h,
-            _ => return Err("its keeper said nothing of it".into()),
+            _ => return Err(hung_up(&mut to, "its keeper said nothing of it").await),
         };
         let kind = match held.kind.as_str() {
             "shell" => Kind::Shell,
@@ -1881,6 +1910,7 @@ impl Terminals {
             cols: open.cols,
             rows: open.rows,
             alone: termkeep::ALONE,
+            node_exe: self.opts.node_exe.clone(),
         };
         let (from, to) =
             self.keeper_for(spec, &held).await.map_err(|e| format!("starting {}: {e}", shell.display()))?;
@@ -2029,6 +2059,7 @@ impl Terminals {
             cols,
             rows,
             alone: termkeep::ALONE,
+            node_exe: self.opts.node_exe.clone(),
         };
         let (from, to) = self.keeper_for(spec, &held).await?;
         let (term, input) = self.register(&held, Kind::Session, key, None);

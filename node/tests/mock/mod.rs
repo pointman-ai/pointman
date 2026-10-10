@@ -770,11 +770,23 @@ impl Node {
     }
 
     pub fn start_with_env(dir: &Scratch, server: &str, token: &str, extra: &[&str], env: &[(&str, &Path)]) -> Node {
+        Self::start_from(Path::new(env!("CARGO_BIN_EXE_pointman")), dir, server, token, extra, env)
+    }
+
+    /// As `start_with_env`, run from `exe` (a copy of the binary, say, as an update replaces it).
+    pub fn start_from(
+        exe: &Path,
+        dir: &Scratch,
+        server: &str,
+        token: &str,
+        extra: &[&str],
+        env: &[(&str, &Path)],
+    ) -> Node {
         let token_file = dir.path("token");
         std::fs::write(&token_file, format!("{token}\n")).unwrap();
         let socket = dir.path("node.sock");
         let log = dir.path("node.log");
-        let child = Command::new(env!("CARGO_BIN_EXE_pointman"))
+        let child = Command::new(exe)
             .args(["run", "--server", server, "--name", "testnode", "--socket"])
             .arg(&socket)
             // never a herdr session anyone uses: one that doesn't run, unless the test names its own

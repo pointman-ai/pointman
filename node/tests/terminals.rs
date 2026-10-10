@@ -2027,6 +2027,108 @@ async fn a_shell_outlives_its_node() {
 }
 
 #[tokio::test]
+async fn a_shell_outlives_an_update_that_moves_a_new_file_in() {
+    let dir = Scratch::new("tupd");
+    // the node runs from its own copy, as from ~/.local/bin/pointman-node
+    std::fs::create_dir_all(dir.path("bin")).unwrap();
+    let exe = dir.path("bin/pointman-node");
+    std::fs::copy(env!("CARGO_BIN_EXE_pointman"), &exe).unwrap();
+    let mut core = Mock::start(Opts { term_resume: Some(60.0), ..Opts::default() }).await;
+    let from = |dir: &Scratch, core: &Mock| {
+        let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), allow(dir, r#"["shell"]"#));
+        let args = [
+            "--kinds",
+            "node_ping,terminal.open",
+            "--machine",
+            MACHINE,
+            "--key-file",
+            &key,
+            "--allow-file",
+            &allow,
+            "--shell",
+            "/bin/sh",
+        ];
+        Node::start_from(&exe, dir, &core.url(), TOKEN, &args, &[])
+    };
+    let mut first = from(&dir, &core);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let (id, byte) = ("term_u1", 78u8);
+    let mut app = App::new(&dir.path("secret.key"), byte, "shell");
+    ctl.send(Ctl::Send(open_shell(905, id, &app, &dir.0))).unwrap();
+    ctl_frame(&mut core, id, "opened", 5.0).await;
+    ctl.send(Ctl::Send(app.frame(id, "X=41; echo SET_$((X))\n"))).unwrap();
+    Screen::new().until(&mut core, &app, id, "SET_41", 10.0).await.unwrap();
+    unsafe { libc::kill(first.child.id() as i32, libc::SIGTERM) };
+    first.exited(10.0).await;
+
+    // the update: a new file at the same path (copied in, then moved over it, as the installers do)
+    use std::os::unix::fs::MetadataExt;
+    let before = std::fs::metadata(&exe).unwrap().ino();
+    std::fs::copy(env!("CARGO_BIN_EXE_pointman"), dir.path("bin/pointman-node.new")).unwrap();
+    std::fs::rename(dir.path("bin/pointman-node.new"), &exe).unwrap();
+    assert_ne!(std::fs::metadata(&exe).unwrap().ino(), before, "the update is a new file");
+
+    // the node started from it again adopts the shell, and the keeper takes it
+    let second = from(&dir, &core);
+    let (_, _, _, ctl) = core.hello(10.0).await.expect("the next node");
+    assert_eq!(claim(&mut core, 10.0).await["terminals"], json!([{"id": id, "epoch": 1}]));
+    app.enter_epoch(&[byte; 32], 1);
+    ctl.send(Ctl::Send(app.frame(id, "echo AGAIN_$((X+1))\n"))).unwrap();
+    Screen::new().until(&mut core, &app, id, "AGAIN_42", 10.0).await.unwrap();
+    assert!(second.log_text().contains("terminal term_u1 carried on from the last node"), "{}", second.log_text());
+    ctl.send(Ctl::Send(json!({"t": "term_ctl", "id": id, "op": "close", "reason": "done"}))).unwrap();
+    ctl_frame(&mut core, id, "closed", 5.0).await;
+}
+
+#[tokio::test]
+async fn a_keeper_a_node_left_before_setting_it_up_is_hung_up_at_once() {
+    let dir = Scratch::new("tnoset");
+    let terms = dir.path("terms");
+    std::fs::create_dir_all(&terms).unwrap();
+    std::fs::set_permissions(&terms, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    // a node started this keeper and stopped before it said what it holds
+    let mut keeper = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
+        .args(["term-keep", "--id", "term_n1", "--shell", "/bin/sh", "--cols", "80", "--rows", "24", "--dir"])
+        .arg(&terms)
+        .arg("--folder")
+        .arg(&dir.0)
+        .env("HOME", &dir.0)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    for _ in 0..200 {
+        if terms.join("term_n1.sock").exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let mut core = Mock::start(Opts { term_resume: Some(60.0), ..Opts::default() }).await;
+    let node = node(&dir, &core, r#"["shell"]"#, &[]);
+    core.hello(5.0).await.unwrap();
+    // the next node finds it, hears nothing of it, and hangs it up rather than leave it 120 s
+    let mut ended = None;
+    for _ in 0..150 {
+        ended = keeper.try_wait().unwrap();
+        if ended.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    if ended.is_none() {
+        let _ = keeper.kill();
+    }
+    assert!(ended.is_some_and(|s| s.success()), "the keeper was left running");
+    assert!(
+        node.log_text().contains("terminal term_n1 not carried on: its keeper said nothing of it"),
+        "{}",
+        node.log_text()
+    );
+    assert!(!terms.join("term_n1.sock").exists());
+}
+
+#[tokio::test]
 async fn a_shell_core_wont_take_back_is_closed() {
     let dir = Scratch::new("tnothere");
     let gone = |id: &str| !dir.path(&format!("terms/{id}.sock")).exists();

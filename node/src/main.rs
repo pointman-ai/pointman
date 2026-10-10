@@ -126,7 +126,12 @@ enum Cmd {
         /// (Tests') how long it waits for a node, in seconds
         #[arg(long = "alone-secs", hide = true, default_value_t = termkeep::ALONE.as_secs())]
         alone_secs: u64,
-        /// (Tests' only, never the node's) whoever connects, not only this program
+        /// The path the node runs from, whose file (as it is then) a node must be run from to talk to it
+        /// (Linux) [default: this program]
+        #[arg(long = "node-exe")]
+        node_exe: Option<PathBuf>,
+        /// (Tests' only, never the node's, and only in debug builds) whoever connects, not only this program
+        #[cfg(debug_assertions)]
         #[arg(long = "any-peer", hide = true)]
         any_peer: bool,
     },
@@ -721,10 +726,26 @@ fn main() -> Result<()> {
         }
         Cmd::SessionExec { file } => std::process::exit(sessions::exec_launch(&file)),
         Cmd::RunKeep { logs, run, argv } => std::process::exit(runs::keep(&logs, run, &argv)),
-        Cmd::TermKeep { dir, id, shell, folder, cols, rows, alone_secs, any_peer } => {
+        Cmd::TermKeep {
+            dir,
+            id,
+            shell,
+            folder,
+            cols,
+            rows,
+            alone_secs,
+            node_exe,
+            #[cfg(debug_assertions)]
+            any_peer,
+        } => {
             let alone = Duration::from_secs(alone_secs);
-            let spec = termkeep::Spec { dir, id, shell, folder, cols, rows, alone };
-            std::process::exit(if any_peer { termkeep::keep_for_any_peer(spec) } else { termkeep::keep(spec) })
+            let node_exe = node_exe.or_else(|| std::env::current_exe().ok()).unwrap_or_default();
+            let spec = termkeep::Spec { dir, id, shell, folder, cols, rows, alone, node_exe };
+            #[cfg(debug_assertions)]
+            if any_peer {
+                std::process::exit(termkeep::keep_for_any_peer(spec))
+            }
+            std::process::exit(termkeep::keep(spec))
         }
         Cmd::Bench(a) => {
             logging(LevelFilter::WARN);
@@ -994,6 +1015,7 @@ async fn run(a: RunArgs) -> Result<()> {
             iroh: iroh_mode,
             iroh_key: irohpaths::key_file(),
             keeper: std::env::current_exe()?,
+            node_exe: termkeep::node_exe(),
         },
         stream.clone(),
         sessions.clone(),
@@ -1057,7 +1079,7 @@ async fn run(a: RunArgs) -> Result<()> {
 
     stopped(stop).await;
     info!("stopping");
-    terminals_stop.stop();
+    terminals_stop.stop().await;
     let _ = tokio::time::timeout(Duration::from_secs(2), terminals_stop.close_iroh()).await;
     if let Some(x) = &extensions {
         x.stop();

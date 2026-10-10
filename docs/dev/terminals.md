@@ -344,14 +344,26 @@ way. The node started next adopts the keepers it finds.
   epoch twice.
 - **Only the node may talk to it.** Agents run as the same user (review B2), so a socket's permissions
   aren't enough. The keeper checks who connected before it answers:
-  - on macOS, the peer's pid (`LOCAL_PEERPID`): its executable must be the node's binary, with a valid
-    signature that meets the node's designated requirement;
-  - on Linux, `SO_PEERCRED`: the same uid, and an executable that's the node's binary (the file, device
-    and inode the keeper recorded when it started).
+  - on macOS, the peer's audit token (`LOCAL_PEERTOKEN`): its code must have a valid signature that meets
+    the node's designated requirement;
+  - on Linux, `SO_PEERCRED`: the same uid, and an executable that's the file at the path the node runs
+    from (`--node-exe`: `~/.local/bin/pointman-node`, or the nixos profile's), looked up when the peer
+    connects.
 
   Any other connection is refused. It never replaces the node. Only the node's `run` speaks to keepers:
   no command hands a keeper's input or output to whoever runs it. The keeper's socket is in a 0700 folder,
-  and a keeper whose socket name is already taken fails to start rather than trusting what's there.
+  and a keeper whose socket name is already taken fails to start rather than trusting what's there. The
+  node checks the keeper the same way when it starts one.
+- **Through an update** (shipwright's review, 6653 [7007]). The installers move a new file in, and a nixos
+  profile points at a new store path, so the new node is never the file the keeper started from:
+  - on Linux, the keeper looks at the node's path as it is now, so the new node passes; the new node
+    adopting a keeper asks only that it's the same user, since a keeper someone else put there learns
+    nothing (the key comes from it, so the app's frames don't open under its key and none reach it);
+  - on macOS, the next version signed by the same team meets the same requirement. A node signed ad hoc
+    (sign-macos.sh's fallback, no team) can't be known by its next version, so it doesn't keep terminals:
+    they close when it stops or loses core, their keepers hung up, as before resume, and it logs why. Debug
+    builds keep them, for the tests.
+- **A terminal the node doesn't carry on is hung up,** its keeper with it, rather than left for 120 s.
 - **While a terminal is away, the node takes no app frames for it.** An adopted terminal starts in its next
   epoch, never its last, so nothing from before can be replayed into it.
 - **On adopting, the node checks again** that `node-allow.toml` still allows terminals and that the device

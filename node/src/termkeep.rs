@@ -13,11 +13,15 @@
 //!   ever get the same epoch.
 //! - **Only the node's own program may talk to it.** Before it reads a byte of a connection it checks who
 //!   made it: on macOS its audit token (`LOCAL_PEERTOKEN`), whose code must be validly signed and meet the
-//!   keeper's own designated requirement; on Linux `SO_PEERCRED`, the same uid, and `/proc/<pid>/exe` the
-//!   very file (device and inode) the keeper ran from. Anyone else is closed at once, logged with their pid
-//!   and path, and never takes the node's place. (`--any-peer`, hidden, is for tests only; the node never
-//!   passes it.) [`connect`] checks the keeper the same way, so a socket put in a keeper's place gets no
-//!   keystrokes.
+//!   keeper's own designated requirement (the next version of a node signed by a team meets it too); on
+//!   Linux `SO_PEERCRED`, the same uid, and `/proc/<pid>/exe` the file (device and inode) at the path the
+//!   node runs from (`--node-exe`) as it is when the peer connects, so a node updated in place (a new file
+//!   moved in at that path) still passes (shipwright's review, 6653 [7007]). Anyone else is closed at once,
+//!   logged with their pid and path, and never takes the node's place. (`--any-peer`, hidden, is for tests
+//!   only, and in debug builds only.) [`connect`] checks the keeper the same way, so a socket put in a
+//!   keeper's place gets no keystrokes; [`connect_to_adopt`] asks less of one a node before this left.
+//! - **Whether terminals outlive an update** at all is [`outlives_updates`]: not on a Mac whose node is
+//!   signed ad hoc, whose requirement no other build can meet.
 //! - **One node at a time** talks to it, on a Unix socket `<dir>/<id>.sock` (owner-only, in an owner-only
 //!   folder). A new connection from the node replaces the one before.
 //! - **It keeps the shell's output until the node acks it** (`ACK`), up to [`HOLD_BYTES`]; past that it
@@ -123,6 +127,35 @@ pub struct Spec {
     pub rows: u16,
     /// [`ALONE`], but shorter in tests.
     pub alone: Duration,
+    /// The path the node runs from ([`node_exe`]): on Linux, the file a node must be run from to talk to it.
+    pub node_exe: PathBuf,
+}
+
+/// The path the node was started as, which stays the node's across an update (`~/.local/bin/pointman-node`,
+/// or the nixos profile's): its `argv[0]` when that's absolute, else the file it runs from. Taken once, early,
+/// before an update can replace the file.
+pub fn node_exe() -> PathBuf {
+    static PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| {
+        std::env::args_os()
+            .next()
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::current_exe().ok())
+            .unwrap_or_default()
+    })
+    .clone()
+}
+
+/// Whether this node's terminals outlive it through an update, so it leaves them to the node started next
+/// (shipwright's review, 6653 [7007]). A debug build: always (the tests). On macOS: only when it's signed
+/// with a team's identity, whose designated requirement the next version meets too; signed ad hoc
+/// (sign-macos.sh's fallback), the requirement is this build's own hash, which no other build meets, so its
+/// terminals close as they did before resume. On Linux: always (a keeper checks the file at the node's path
+/// as it is then).
+pub fn outlives_updates() -> bool {
+    static KEEPS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *KEEPS.get_or_init(|| cfg!(debug_assertions) || peer::outlives_updates())
 }
 
 /// What a keeper holds for its terminal, in its memory only: what the node gave it at `SETUP`, the epoch as
@@ -239,9 +272,10 @@ impl Frames {
 
 // ------------------------------------------------------------------------------- who's on the other end
 
-/// Who may talk to a keeper: the node's own program, or (tests' `--any-peer`) anyone.
+/// Who may talk to a keeper: the node's own program, or (tests' `--any-peer`, debug builds only) anyone.
 enum Peers {
     Node(peer::Program),
+    #[cfg(debug_assertions)]
     Any,
 }
 
@@ -249,6 +283,7 @@ impl Peers {
     fn check(&self, fd: RawFd) -> Result<(), String> {
         match self {
             Peers::Node(p) => p.check(fd),
+            #[cfg(debug_assertions)]
             Peers::Any => Ok(()),
         }
     }
@@ -271,6 +306,39 @@ mod peer {
             flags: u32,
             requirement: *mut *const std::ffi::c_void,
         ) -> i32;
+        // a SecStaticCodeRef or SecCodeRef in, a CFDictionaryRef out
+        fn SecCodeCopySigningInformation(
+            code: *const std::ffi::c_void,
+            flags: u32,
+            information: *mut *const std::ffi::c_void,
+        ) -> i32;
+        static kSecCodeInfoTeamIdentifier: core_foundation::string::CFStringRef;
+    }
+
+    /// kSecCSSigningInformation
+    const SIGNING_INFORMATION: u32 = 1 << 1;
+
+    /// The team that signed a code object (static or running), if one did: none when it's signed ad hoc.
+    pub(super) fn team_of(code: *const std::ffi::c_void) -> Option<String> {
+        use core_foundation::base::{CFType, TCFType};
+        use core_foundation::dictionary::CFDictionary;
+        use core_foundation::string::CFString;
+        let mut info = std::ptr::null();
+        // SAFETY: a code object in, a dictionary it then owns out (create rule)
+        let status = unsafe { SecCodeCopySigningInformation(code, SIGNING_INFORMATION, &mut info) };
+        if status != 0 || info.is_null() {
+            return None;
+        }
+        // SAFETY: just copied, owned here; the key is a constant of Security's
+        let info: CFDictionary<CFString, CFType> = unsafe { CFDictionary::wrap_under_create_rule(info as _) };
+        let key = unsafe { CFString::wrap_under_get_rule(kSecCodeInfoTeamIdentifier) };
+        let team = info.find(&key)?.downcast::<CFString>()?.to_string();
+        (!team.is_empty()).then_some(team)
+    }
+
+    /// Signed by a team: a requirement the next version of the node meets too.
+    pub fn outlives_updates() -> bool {
+        SecCode::for_self(Flags::NONE).ok().and_then(|me| team_of(me.as_concrete_TypeRef().cast())).is_some()
     }
 
     /// Its designated requirement, taken when the process starts (its file may be replaced later, by an
@@ -278,6 +346,16 @@ mod peer {
     pub struct Program(SecRequirement);
 
     impl Program {
+        /// For a keeper: the node, as this program's requirement says (`node_exe` is Linux's).
+        pub fn for_node(_node_exe: &std::path::Path) -> Result<Program, String> {
+            Program::here()
+        }
+
+        /// For a node adopting a keeper a node before it left: as for one it started.
+        pub fn to_adopt() -> Result<Program, String> {
+            Program::here()
+        }
+
         pub fn here() -> Result<Program, String> {
             let me = SecCode::for_self(Flags::NONE).map_err(|e| format!("its own code: {e}"))?;
             let mut req = std::ptr::null();
@@ -335,11 +413,21 @@ mod peer {
 mod peer {
     use std::os::fd::RawFd;
     use std::os::unix::fs::MetadataExt;
+    use std::path::{Path, PathBuf};
 
-    /// Its user, and the file it runs from (device and inode), taken when the process starts.
+    /// Its user, and the file the peer must run from.
     pub struct Program {
         uid: u32,
-        exe: (u64, u64),
+        exe: Exe,
+    }
+
+    enum Exe {
+        /// This process's own file (device and inode), taken when it starts.
+        Ours((u64, u64)),
+        /// The file at this path when the peer connects: the node's, as an update leaves it.
+        At(PathBuf),
+        /// Any: the same user is enough.
+        Any,
     }
 
     fn cred(fd: RawFd) -> Result<libc::ucred, String> {
@@ -355,11 +443,41 @@ mod peer {
         Ok(cred)
     }
 
+    fn file(p: &Path) -> Result<(u64, u64), String> {
+        let m = std::fs::metadata(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        Ok((m.dev(), m.ino()))
+    }
+
+    fn uid() -> u32 {
+        // SAFETY: getuid can't fail
+        unsafe { libc::getuid() }
+    }
+
+    /// The keeper checks the node's file at its path when a node connects: an update (a new file moved
+    /// in at that path, or a new nixos profile) passes, as on macOS the node's next signed version does.
+    pub fn outlives_updates() -> bool {
+        true
+    }
+
     impl Program {
+        /// For a keeper: run as the file at `node_exe`, as it is when the node connects. Anyone who can
+        /// put a file there can run their own node anyway.
+        pub fn for_node(node_exe: &Path) -> Result<Program, String> {
+            file(node_exe)?;
+            Ok(Program { uid: uid(), exe: Exe::At(node_exe.to_path_buf()) })
+        }
+
+        /// For a node adopting a keeper a node before it left (from the file it ran from then, maybe
+        /// replaced since): the same user is enough. A keeper someone else put there learns nothing: the
+        /// key comes from it, so what the app sends under the terminal's own key doesn't open under its
+        /// key, and none of it goes to the keeper.
+        pub fn to_adopt() -> Result<Program, String> {
+            Ok(Program { uid: uid(), exe: Exe::Any })
+        }
+
+        /// This process's own file, as it is now: for a node checking a keeper it has just started.
         pub fn here() -> Result<Program, String> {
-            let m = std::fs::metadata("/proc/self/exe").map_err(|e| format!("its own file: {e}"))?;
-            // SAFETY: getuid can't fail
-            Ok(Program { uid: unsafe { libc::getuid() }, exe: (m.dev(), m.ino()) })
+            Ok(Program { uid: uid(), exe: Exe::Ours(file(Path::new("/proc/self/exe"))?) })
         }
 
         pub fn check(&self, fd: RawFd) -> Result<(), String> {
@@ -367,8 +485,12 @@ mod peer {
             if cred.uid != self.uid {
                 return Err(format!("user {}, not {}", cred.uid, self.uid));
             }
-            let m = std::fs::metadata(format!("/proc/{}/exe", cred.pid)).map_err(|e| format!("its file: {e}"))?;
-            if (m.dev(), m.ino()) != self.exe {
+            let want = match &self.exe {
+                Exe::Any => return Ok(()),
+                Exe::Ours(id) => *id,
+                Exe::At(p) => file(p)?,
+            };
+            if file(Path::new(&format!("/proc/{}/exe", cred.pid))).map_err(|e| format!("its file: {e}"))? != want {
                 return Err("not this program".into());
             }
             Ok(())
@@ -395,7 +517,8 @@ pub fn keep(spec: Spec) -> i32 {
     keep_with(spec, false)
 }
 
-/// `pointman term-keep --any-peer`, for tests: as [`keep`], but anyone may connect.
+/// `pointman term-keep --any-peer`, for tests: as [`keep`], but anyone may connect. Debug builds only.
+#[cfg(debug_assertions)]
 pub fn keep_for_any_peer(spec: Spec) -> i32 {
     keep_with(spec, true)
 }
@@ -422,8 +545,12 @@ async fn keeper(spec: &Spec, any_peer: bool) -> Result<(), String> {
     check_id(&spec.id)?;
     // from the start, so a stop that comes early still hangs the shell up
     let signals = [SignalKind::terminate(), SignalKind::interrupt(), SignalKind::hangup()].map(|k| signal(k).ok());
-    // this program as it is now, before an update can replace its file
-    let peers = if any_peer { Peers::Any } else { Peers::Node(peer::Program::here()?) };
+    // the node: on macOS this program's requirement, taken now, before an update can replace its file
+    let peers = match any_peer {
+        #[cfg(debug_assertions)]
+        true => Peers::Any,
+        _ => Peers::Node(peer::Program::for_node(&spec.node_exe)?),
+    };
     own_dir(&spec.dir).map_err(|e| format!("its folder {}: {e}", spec.dir.display()))?;
     let log_file = log_path(&spec.dir, &spec.id);
     let lock = std::fs::OpenOptions::new()
@@ -968,6 +1095,8 @@ pub async fn start(exe: &Path, spec: &Spec) -> Result<(), String> {
         .arg(spec.rows.to_string())
         .arg("--alone-secs")
         .arg(spec.alone.as_secs().max(1).to_string())
+        .arg("--node-exe")
+        .arg(&spec.node_exe)
         .current_dir("/")
         .env_clear()
         .stdin(std::process::Stdio::null())
@@ -1048,16 +1177,26 @@ pub struct Writer(OwnedWriteHalf, Vec<u8>);
 /// Connects to the keeper of terminal `id` in `dir`, once it's checked that the keeper is this program too:
 /// a socket another process put in its place gets nothing.
 pub async fn connect(dir: &Path, id: &str) -> std::io::Result<(Reader, Writer)> {
+    connect_as(dir, id, peer::Program::here).await
+}
+
+/// Connects to the keeper of terminal `id` that a node before this one left (maybe from a file an update has
+/// replaced since): on Linux the same user is enough, on macOS as [`connect`].
+pub async fn connect_to_adopt(dir: &Path, id: &str) -> std::io::Result<(Reader, Writer)> {
+    connect_as(dir, id, peer::Program::to_adopt).await
+}
+
+async fn connect_as(
+    dir: &Path,
+    id: &str,
+    keeper: fn() -> Result<peer::Program, String>,
+) -> std::io::Result<(Reader, Writer)> {
     let s = tokio::net::UnixStream::connect(socket_path(dir, id)).await?;
-    check_keeper(s.as_raw_fd()).map_err(|why| {
+    keeper().and_then(|k| k.check(s.as_raw_fd())).map_err(|why| {
         std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("not this node's keeper: {why}"))
     })?;
     let (r, w) = s.into_split();
     Ok((Reader(r, Frames::default()), Writer(w, Vec::new())))
-}
-
-fn check_keeper(fd: RawFd) -> Result<(), String> {
-    peer::Program::here()?.check(fd)
 }
 
 impl Reader {
@@ -1323,6 +1462,7 @@ mod tests {
             cols: arg("--cols").unwrap().parse().unwrap(),
             rows: arg("--rows").unwrap().parse().unwrap(),
             alone: Duration::from_secs(arg("--alone-secs").unwrap().parse().unwrap()),
+            node_exe: arg("--node-exe").unwrap().into(),
         }))
     }
 
@@ -1335,7 +1475,31 @@ mod tests {
             cols: 80,
             rows: 24,
             alone: ALONE,
+            // this test binary: the keeper's program, and the node's
+            node_exe: std::env::current_exe().unwrap(),
         }
+    }
+
+    #[test]
+    fn a_build_signed_ad_hoc_doesnt_outlive_updates_but_a_debug_one_keeps_terminals() {
+        // cargo's builds are signed ad hoc (no team) on a Mac; a debug one keeps its terminals all the same
+        #[cfg(target_os = "macos")]
+        assert!(!peer::outlives_updates());
+        assert_eq!(outlives_updates(), cfg!(debug_assertions) || cfg!(target_os = "linux"));
+    }
+
+    /// `TERMKEEP_TEAM_OF=<a binary> cargo test team_of -- --ignored`: the team that signed it, as the node
+    /// reads its own (a node installed signed by a team keeps its terminals through updates).
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn team_of() {
+        use core_foundation::base::TCFType;
+        use security_framework::os::macos::code_signing::{Flags, SecStaticCode};
+        let path = std::env::var("TERMKEEP_TEAM_OF").expect("TERMKEEP_TEAM_OF");
+        let url = core_foundation::url::CFURL::from_path(&path, false).unwrap();
+        let code = SecStaticCode::from_path(&url, Flags::NONE).unwrap();
+        println!("{path}: team {:?}", peer::team_of(code.as_concrete_TypeRef().cast()));
     }
 
     /// The keeper's next message, within 10 s.
