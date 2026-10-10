@@ -1572,6 +1572,7 @@ def build(ctx) -> MCPServer:
         new tab with that title. They see it at once, marked as yours, with an Undo. Returns its address."""
         async with session(context) as (conn, p, url):
             person, ws, handle = _for_person(conn, p)
+            working = pane_agents.working_in(conn, p.member_id)
             if extension:
                 spec = {"extension": extension.strip().lower(), "open": (pane or "view").strip().lower(),
                         "target": target or {}}
@@ -1583,12 +1584,14 @@ def build(ctx) -> MCPServer:
             elif project:
                 spec = {"kind": "project", "project": project.strip().upper()}
             elif page:
-                spec = {"kind": "page", "url": page.strip()}
+                # with the thread it's for, as a link opened from a thread is: the Mac draws a page with its
+                # thread, where Add to Chat goes (thread 6914)
+                spec = {"kind": "page", "url": page.strip()} | ({"thread": working} if working else {})
             else:
                 raise ToolError("say what to open: extension (+ pane, target), thread_id, terminal_of, project or page")
             try:
                 version, address = pane_agents.open_pane(conn, p, person, ws, pane=spec, at=at, split=split,
-                                                         thread=pane_agents.working_in(conn, p.member_id), tab=new_tab)
+                                                         thread=working, tab=new_tab)
             except (pane_agents.Refused, panes.Refused) as e:
                 raise ToolError(e.message) from None
             return f"Opened at {address} on @{handle}'s screen (layout version {version}). " + _seen(person)

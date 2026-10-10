@@ -102,7 +102,7 @@ def test_an_agent_opens_a_web_page_by_its_link(woken):
     assert not err and "w1:t1:p2" in text, text
     _, windows = saved(woken)
     assert windows[0]["tabs"][0]["root"]["children"][1]["pane"] == {
-        "kind": "page", "url": "https://spacesheep.dev/@james/explainer", "opened_by": "scene"}
+        "kind": "page", "url": "https://spacesheep.dev/@james/explainer", "thread": thread, "opened_by": "scene"}
     text, err = call(c, scene, "open_pane", page="http://spacesheep.dev/@james/explainer")
     assert err and "https://" in text, text
 
