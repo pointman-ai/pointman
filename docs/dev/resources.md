@@ -44,7 +44,18 @@ Core keeps the numbers with the session (`machine_sessions`) and lists them on e
 
 ## 2. Garbage collection (next)
 
-The node collects what an agent leaves, by when it can no longer be in use:
+**Report only for now** (`node/src/gc.rs`): 5 minutes after it starts and every 6 hours, the node logs what
+it would stop and remove, and why (`gc (report only): would remove …`), and touches nothing. On mac-m4 on
+11 October it found 80 build folders untouched for a day, about 63 GB, all helpers' Rust builds from 8–9
+October, and no processes to stop. What it looks for now:
+
+- a gone session's processes, under launchd or init and working in its scratch folder (gone: not open, and
+  not one of the node's agents', whose sessions resume with the same id);
+- a gone session's scratch folder, untouched for 3 days;
+- build output (`CACHEDIR.TAG`: Cargo's `target`, uv's `.venv`) untouched for a day, in the scratch folders
+  and /tmp, unless a process works in it.
+
+Once the reports look right, it does what it says. The rest of the plan:
 
 - **An agent is despawned:** its processes stop (TERM, then KILL after 10 s), and its scratch folder goes to
   a trash folder that's emptied after a day.

@@ -24,7 +24,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use crate::stream::Stream;
 
@@ -397,11 +397,12 @@ impl Reports {
 
     pub fn start(self) {
         let me = Arc::new(self);
-        let (a, b, c, d) = (me.clone(), me.clone(), me.clone(), me);
+        let (a, b, c, d, e) = (me.clone(), me.clone(), me.clone(), me.clone(), me);
         tokio::spawn(async move { a.heartbeat().await });
         tokio::spawn(async move { b.sessions().await });
         tokio::spawn(async move { c.metrics().await });
         tokio::spawn(async move { d.scratch().await });
+        tokio::spawn(async move { e.collect().await });
     }
 
     /// What the heartbeat says (the Python node's `info()`, less what moved: Resolve is an extension now).
@@ -496,6 +497,52 @@ impl Reports {
             })
             .await;
             tokio::time::sleep(Duration::from_secs(60)).await;
+        }
+    }
+
+    /// What garbage collection would take (gc.rs), logged 5 minutes after the node starts and every 6 hours
+    /// after. Report only: it stops and removes nothing yet.
+    async fn collect(self: Arc<Self>) {
+        tokio::time::sleep(Duration::from_secs(300)).await;
+        loop {
+            let (registry, claude_json, skip) = (self.registry.clone(), self.claude_json.clone(), self.skip.clone());
+            let agents = self.agents.as_ref().map(|a| a()).unwrap_or_default();
+            let _ = tokio::task::spawn_blocking(move || {
+                let mut keep: std::collections::HashSet<String> = agents.into_keys().collect();
+                keep.extend(
+                    live_sessions(&registry, &claude_json, &skip).iter().filter_map(|s| s["session_id"].as_str().map(String::from)),
+                );
+                let tmp = PathBuf::from("/tmp").canonicalize().unwrap_or_else(|_| PathBuf::from("/tmp"));
+                let plan = crate::gc::plan(
+                    &crate::footprint::processes(),
+                    &crate::footprint::claude_tmp(),
+                    &[tmp],
+                    &keep,
+                    SystemTime::now(),
+                );
+                let (mut procs, mut proc_mb, mut folders, mut folder_mb) = (0, 0.0, 0, 0.0);
+                for c in &plan {
+                    match c {
+                        crate::gc::Collect::Stop { pid, name, mb, why } => {
+                            (procs, proc_mb) = (procs + 1, proc_mb + mb);
+                            info!("gc (report only): would stop {name} ({pid}, {mb} MB): {why}");
+                        }
+                        crate::gc::Collect::Remove { path, why } => {
+                            let (mb, all) = crate::footprint::size_mb(path, crate::footprint::SIZE_CAP);
+                            (folders, folder_mb) = (folders + 1, folder_mb + mb);
+                            let more = if all { "" } else { " or more" };
+                            info!("gc (report only): would remove {} ({mb} MB{more}): {why}", path.display());
+                        }
+                    }
+                }
+                info!(
+                    "gc (report only): would stop {procs} process(es) ({proc_mb:.0} MB) and remove {folders} folder(s) \
+                     ({:.1} GB)",
+                    folder_mb / 1024.0
+                );
+            })
+            .await;
+            tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
         }
     }
 

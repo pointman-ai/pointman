@@ -15,6 +15,7 @@ mod docs_publish;
 mod extensions;
 mod files;
 mod footprint;
+mod gc;
 mod health;
 mod irohpaths;
 mod jobs;
