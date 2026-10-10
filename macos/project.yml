@@ -10,6 +10,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
+    # Apple silicon only: iroh's Mac slice is arm64 (terminals' iroh path, thread 6653), as the installed builds were
+    ARCHS: arm64
     DEVELOPMENT_TEAM: 73UM3JNDJ3
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: "0.1.0"
@@ -29,6 +31,11 @@ packages:
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm
     exactVersion: 1.11.2
+  # terminals' iroh path (thread 6653: a path of their own away from home): n0's Swift bindings, a prebuilt
+  # XCFramework whose Mac slice is arm64 only. +12.7 MB to the app
+  IrohLib:
+    url: https://github.com/n0-computer/iroh-ffi
+    exactVersion: 1.1.0
 targets:
   MessageBoardMac:
     type: application
@@ -203,6 +210,9 @@ targets:
       - package: OpenAPIRuntime
       - package: OpenAPIURLSession
       - package: SwiftTerm
+      - package: IrohLib
+      - sdk: SystemConfiguration.framework      # iroh's network watching
+      - sdk: CoreWLAN.framework
     settings:
       base:
         PRODUCT_NAME: Pointman

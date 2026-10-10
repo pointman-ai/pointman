@@ -532,6 +532,8 @@ final class TerminalSession: Identifiable {
     @ObservationIgnored private var ackMoved = Date()
     @ObservationIgnored private var ackTimer: Task<Void, Never>?
     @ObservationIgnored private let dial: (URL) -> TermSocket
+    /// a stream to the node by its iroh ID and relay (IrohPaths; a test's fake)
+    @ObservationIgnored private let iroh: @Sendable (String, String?) async throws -> TermSocket
     /// acks that haven't moved for this long while frames are unacked: the path stalled (a slow path that
     /// keeps acking is slow, not dead; an idle one has nothing unacked, so it stays)
     static var stall: TimeInterval = 5
@@ -539,11 +541,13 @@ final class TerminalSession: Identifiable {
     static var ownAddresses: () -> Set<String> = LocalAddresses.mine
 
     init(_ target: TerminalTarget, cipher: TermCipher = TermCipher(), signed: Bool = false,
-         dial: @escaping (URL) -> TermSocket = { DirectSocket(url: $0) }) {
+         dial: @escaping (URL) -> TermSocket = { DirectSocket(url: $0) },
+         iroh: @escaping @Sendable (String, String?) async throws -> TermSocket = { try await IrohPaths.dial(node: $0, relay: $1) }) {
         self.target = target
         self.cipher = cipher
         self.signed = signed
         self.dial = dial
+        self.iroh = iroh
         keysOn = target.kind == .shell
     }
 
@@ -883,10 +887,11 @@ final class TerminalSession: Identifiable {
     }
 
     /// Looks for a path of its own: this Mac's listener first (it fails at once when no node listens
-    /// there), then the machine's addresses together. The first to attach takes the frames.
+    /// there), then the machine's addresses and iroh together (iroh gets longer: a relay takes a moment).
+    /// The first to attach takes the frames.
     private func attachSoon(after wait: Duration = .zero) {
         guard attaching == nil, link == nil, phase.isOpen, let direct, let id = terminalID else { return }
-        let key = TermAttach.key(cipher.key), dial = dial
+        let key = TermAttach.key(cipher.key), dial = dial, iroh = iroh
         attaching = Task { [weak self] in
             if wait > .zero { try? await Task.sleep(for: wait) }
             guard !Task.isCancelled else { return }
@@ -894,8 +899,13 @@ final class TerminalSession: Identifiable {
             if let here = direct.loopback(mine: Self.ownAddresses()) {
                 won = await TermAttach.first([(here, .thisMac)], id: id, key: key, timeout: .seconds(1), dial: dial)
             }
-            if won == nil, !direct.lan.isEmpty, !Task.isCancelled {
-                won = await TermAttach.first(direct.lan.map { ($0, .home) }, id: id, key: key, timeout: .seconds(3), dial: dial)
+            var places = direct.lan.map { url in TermAttach.Place(path: .home, timeout: .seconds(3)) { dial(url) } }
+            if let node = direct.iroh {
+                let relay = direct.relay
+                places.append(TermAttach.Place(path: .relayed, timeout: .seconds(8)) { try await iroh(node, relay) })
+            }
+            if won == nil, !places.isEmpty, !Task.isCancelled {
+                won = await TermAttach.first(places, id: id, key: key)
             }
             guard let self, !Task.isCancelled else { won?.socket.close(); return }
             self.attaching = nil
@@ -906,7 +916,7 @@ final class TerminalSession: Identifiable {
     private func attached(_ socket: TermSocket, _ kind: TermPath) {
         guard phase.isOpen, link == nil else { socket.close(); return }
         link = socket
-        path = kind
+        path = (socket as? RelayAware).map { $0.relayed ? .relayed : .peer } ?? kind
         attachTries = 0
         ackMoved = Date()
         let pending = forCore                            // still queued for core: first, and kept for a resend
@@ -917,6 +927,10 @@ final class TerminalSession: Identifiable {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self, !Task.isCancelled, self.link === socket else { return }
+                if let iroh = socket as? RelayAware {           // iroh may punch through after a relayed start
+                    let now: TermPath = iroh.relayed ? .relayed : .peer
+                    if self.path != now { self.path = now }
+                }
                 if let oldest = self.unacked.oldest, Date().timeIntervalSince(max(oldest, self.ackMoved)) > Self.stall {
                     self.dropLink()
                 }

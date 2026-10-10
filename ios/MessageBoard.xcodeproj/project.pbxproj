@@ -10,6 +10,7 @@
 		01377DB3F63327EDCE4211FA /* TOML.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC47B4A92BAA05855605B74C /* TOML.swift */; };
 		014A6D2F319450759BBCDDFC /* ScreenCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35765EBF765E722B695DF7C6 /* ScreenCache.swift */; };
 		01ED8FB44E89F2070EB962AD /* PaneLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = B91728CC30953E8BCE9ADA6A /* PaneLayout.swift */; };
+		02882C4FEDE6A0DDEA59B91A /* SystemConfiguration.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6F9CED9E457AC07BDA7DEDD0 /* SystemConfiguration.framework */; };
 		04EF370A906E20B3234E6960 /* SceneLayers.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50D9DCC8FFBE122A0AC65AB /* SceneLayers.swift */; };
 		060B92E9CFC1C49C29CB4DF8 /* Pane.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF20871834DEEC9D3E6EDD7E /* Pane.swift */; };
 		0C7F935ACBCA261C2908CC27 /* SecretHandlesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD09805B3F1E05C13BF651C1 /* SecretHandlesTests.swift */; };
@@ -20,6 +21,7 @@
 		0E233E80BAA81E73AD040398 /* Docs.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF210EDF3E0F439BC7795B94 /* Docs.swift */; };
 		0FF02A69B4F67CADF7E9171B /* KeyPickerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39DF7557A271CEC48746A28F /* KeyPickerTests.swift */; };
 		120EA80C196F9F36F76BDCBB /* PanelTree.swift in Sources */ = {isa = PBXBuildFile; fileRef = E104C6742175D3AF01E6E0A6 /* PanelTree.swift */; };
+		14D0539B860CD2112DA8FDC9 /* IrohLib in Frameworks */ = {isa = PBXBuildFile; productRef = 4EA73BA68FF1DB30C1AC7A1E /* IrohLib */; };
 		1577022E32D034D516BC0416 /* Estimate.swift in Sources */ = {isa = PBXBuildFile; fileRef = C449D392857B4AD77CE23D52 /* Estimate.swift */; };
 		15F848B0543BD7131E951635 /* PaneBlocks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12ECA571E550F4698473E511 /* PaneBlocks.swift */; };
 		17F1FB09C4EBE8AFB8999C75 /* ThreadStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7507A14BE6659E2398F8A6AC /* ThreadStatus.swift */; };
@@ -278,6 +280,7 @@
 		67B9E1CDECE2D8079001E53E /* GitHubViewerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubViewerTests.swift; sourceTree = "<group>"; };
 		6D2F01E40B267216811A0199 /* AgentSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSettings.swift; sourceTree = "<group>"; };
 		6E07B56F66D2A3660B0C5153 /* PaneBlocksViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneBlocksViewTests.swift; sourceTree = "<group>"; };
+		6F9CED9E457AC07BDA7DEDD0 /* SystemConfiguration.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SystemConfiguration.framework; path = System/Library/Frameworks/SystemConfiguration.framework; sourceTree = SDKROOT; };
 		6FFAE2F57D79DD8A2380641E /* DecisionCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecisionCard.swift; sourceTree = "<group>"; };
 		73DB7DEEF4C5853F1279B0E2 /* SecretsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretsTests.swift; sourceTree = "<group>"; };
 		74341A11F8FD74F598C5EB0F /* Timings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Timings.swift; sourceTree = "<group>"; };
@@ -402,6 +405,8 @@
 				F396FE2218513D35C2CA6B28 /* OpenAPIRuntime in Frameworks */,
 				29AA5A002629ECB366D0F2A0 /* OpenAPIURLSession in Frameworks */,
 				671162EF5361BC2CC1BB9B31 /* SwiftTerm in Frameworks */,
+				14D0539B860CD2112DA8FDC9 /* IrohLib in Frameworks */,
+				02882C4FEDE6A0DDEA59B91A /* SystemConfiguration.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -434,6 +439,7 @@
 				9CC0B05B6A0B5E69B9D87B74 /* MessageBoard */,
 				E96328880CE7FDD6E37D2DB5 /* MessageBoardTests */,
 				662AB3B91F0A8F5C846EFF25 /* MessageBoardUITests */,
+				3B0C275710928D79F0572650 /* Frameworks */,
 				34E39AA5E3A34EAE40E9E278 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -466,6 +472,14 @@
 				78376CE72D7CDD87742D148A /* MessageBoardUITests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		3B0C275710928D79F0572650 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				6F9CED9E457AC07BDA7DEDD0 /* SystemConfiguration.framework */,
+			);
+			name = Frameworks;
 			sourceTree = "<group>";
 		};
 		662AB3B91F0A8F5C846EFF25 /* MessageBoardUITests */ = {
@@ -799,6 +813,7 @@
 				7F75D317C09359BD2357F33F /* OpenAPIRuntime */,
 				9583507BC49028AF93357950 /* OpenAPIURLSession */,
 				6972A9EE3FF00EE046E10258 /* SwiftTerm */,
+				4EA73BA68FF1DB30C1AC7A1E /* IrohLib */,
 			);
 			productName = MessageBoard;
 			productReference = 144FCCFF3402D444AD9930C3 /* MessageBoard.app */;
@@ -838,6 +853,7 @@
 			mainGroup = 10B5A0850DD0BD951B2AA8D9;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				EDEB0431F4475BC6FD66EF3B /* XCRemoteSwiftPackageReference "iroh-ffi" */,
 				5BE4DFA094B9ED737A20749A /* XCRemoteSwiftPackageReference "swift-openapi-runtime" */,
 				C405A8D1FA026EB171FBC104 /* XCRemoteSwiftPackageReference "swift-openapi-urlsession" */,
 				5BEC6008D7A77A4A6CEE1277 /* XCRemoteSwiftPackageReference "SwiftTerm" */,
@@ -1387,9 +1403,22 @@
 				minimumVersion = 1.3.2;
 			};
 		};
+		EDEB0431F4475BC6FD66EF3B /* XCRemoteSwiftPackageReference "iroh-ffi" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/n0-computer/iroh-ffi";
+			requirement = {
+				kind = exactVersion;
+				version = 1.1.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		4EA73BA68FF1DB30C1AC7A1E /* IrohLib */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = EDEB0431F4475BC6FD66EF3B /* XCRemoteSwiftPackageReference "iroh-ffi" */;
+			productName = IrohLib;
+		};
 		6972A9EE3FF00EE046E10258 /* SwiftTerm */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 5BEC6008D7A77A4A6CEE1277 /* XCRemoteSwiftPackageReference "SwiftTerm" */;
