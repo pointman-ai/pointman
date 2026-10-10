@@ -342,11 +342,13 @@ class KeptViewHost: NSView {
     private static let hosts = NSHashTable<KeptViewHost>.weakObjects()
 
     /// This host shows `view`: at once when SwiftUI has just made it (`force`), else once no host on
-    /// screen has it (an update, so two hosts on screen don't pass it back and forth).
+    /// screen has it (an update, so two hosts on screen don't pass it back and forth). An update off
+    /// screen waits too: SwiftUI updates hidden hosts (such as the terminal's inspector while a panel has it),
+    /// and one that took the view as a setting changed left the panel's terminal blank (James, 5827 [6700]).
     func keep(_ view: NSView, force: Bool = true) {
         kept = view
         Self.hosts.add(self)
-        take(force: force || window == nil)
+        take(force: force)
     }
 
     private func take(force: Bool) {

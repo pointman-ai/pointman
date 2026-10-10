@@ -265,6 +265,25 @@ final class PanelPlacementTests: XCTestCase {
 }
 
 extension PanelPlacementTests {
+    /// James, 5827 [6700]: a setting changed (the terminal's opacity) and the terminal's panel went blank.
+    /// Every host of the terminal was updated, a hidden one off screen last, and it took the terminal.
+    func testAnUpdateOffScreenLeavesTheViewInThePanel() {
+        let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: true)
+        defer { window.contentView = nil }
+        let tv = NSView(), panel = KeptViewHost(), hidden = KeptViewHost()
+        window.contentView!.addSubview(panel)
+        hidden.keep(tv)                       // made first, while the panel's wasn't there
+        panel.keep(tv)                        // the panel's, on screen
+        panel.keep(tv, force: false)          // a setting changes: each is updated, the hidden one last
+        hidden.keep(tv, force: false)
+        XCTAssertTrue(tv.superview === panel, "the terminal stays in the panel on screen")
+
+        let dropped = KeptViewHost()          // MB-334 still: a host SwiftUI made and dropped gives it back
+        dropped.keep(tv)
+        panel.layout()
+        XCTAssertTrue(tv.superview === panel)
+    }
+
     /// The real thing: a page panel beside a thread, and where its AppKit view ends up.
     func testAPagePanelsViewIsInItsPanel() throws {
         guard let a = FileManager.default.contents(atPath: "/tmp/loupe-649.json") else { throw XCTSkip("no thread cache") }
