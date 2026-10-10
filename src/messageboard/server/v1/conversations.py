@@ -689,11 +689,16 @@ def list_inbox(after: str | None = None, limit: int = Query(50, ge=1, le=200),
 def list_needs_you(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
                    x=Depends(core)):
     """What's waiting on you, newest first: decisions for you, and agents' questions you haven't answered."""
-    chans = {r["id"] for r in c.execute("SELECT id FROM channels WHERE workspace_id = ?", (w.id,))}
-    items = [(r, kind) for r, kind in decisions.needs_you(c, p.member_id) if r["channel_id"] in chans]
-    posts = posts_out(c, x, p.member_id, [r for r, _ in items])
+    return needs_you_items(c, x, p.member_id, w.id)
+
+
+def needs_you_items(c: sqlite3.Connection, x, member_id: int, workspace_id: int) -> list[NeedsYouItem]:
+    """GET …/needs-you's answer, for a needs_you.changed too."""
+    chans = {r["id"] for r in c.execute("SELECT id FROM channels WHERE workspace_id = ?", (workspace_id,))}
+    items = [(r, kind) for r, kind in decisions.needs_you(c, member_id) if r["channel_id"] in chans]
+    posts = posts_out(c, x, member_id, [r for r, _ in items])
     roots = {r["thread_id"] or r["id"] for r, _ in items}
-    threads = {int(t.id[4:]): t for t in threads_out(c, x, p.member_id, c.execute(
+    threads = {int(t.id[4:]): t for t in threads_out(c, x, member_id, c.execute(
         f"SELECT * FROM messages WHERE id IN ({marks(roots)})", list(roots)).fetchall())} if roots else {}
     return [NeedsYouItem(kind=kind, post=o, thread=threads[r["thread_id"] or r["id"]])
             for o, (r, kind) in zip(posts, items)]
@@ -705,6 +710,7 @@ def done_needs_you(post: str, w: Workspace = Depends(workspace), p=Depends(actor
     """Take an item off Needs you (you dealt with it somewhere else)."""
     row = post_row(c, w, p, post)
     decisions.mark_done(c, p.member_id, row["id"])
+    decisions.refresh(c, [p.member_id])          # needs_you.changed for their other apps, at once
     return Response(status_code=204)
 
 

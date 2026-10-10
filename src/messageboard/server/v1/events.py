@@ -18,10 +18,10 @@ from types import SimpleNamespace
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import board
+from .. import board, decisions
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, workspace
-from .conversations import actor, list_channels, posts_out, present_out, status_out
+from .conversations import actor, list_channels, needs_you_items, posts_out, present_out, status_out
 from .models import EventCounts, EventOut, EventPage, ThemesVersion
 
 router = APIRouter()
@@ -128,6 +128,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
     counted = {r["id"]: r["channel_id"] or channel_of(c, r["subject"]) for r in rows if r["kind"] in COUNTED}
     badges = board.channel_counts(c, member_id, [ch for ch in set(counted.values()) if ch])
     inbox = board.inbox_count(c, member_id) if counted else 0
+    waiting = {ws: len(found) for ws, found in decisions.by_workspace(c, member_id).items()} if counted else {}
     layouts = {}        # the reader's device's layout in each workspace a layout.updated is for (only its own reach it)
     spaces = list({r["workspace_id"] for r in rows if r["kind"] == "layout.updated"})
     if spaces:
@@ -152,6 +153,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
     for ws in {r["workspace_id"] for r in rows if r["kind"] in MEMBERS}:
         who = list({r["subject"] for r in rows if r["kind"] in MEMBERS and r["workspace_id"] == ws})
         members |= {(ws, i): m for i, m in members_by_id(c, ctx, ws, who).items()}
+    needs = {ws: needs_you_items(c, ctx, member_id, ws)      # the reader's, for a needs_you.changed (only theirs reach them)
+             for ws in {r["workspace_id"] for r in rows if r["kind"] == "needs_you.changed"}}
     nodes = {}          # (workspace, node) -> it as the workspace's list has it, for a node.updated
     for ws in {r["workspace_id"] for r in rows if r["kind"] == "node.updated"}:
         nodes |= {(ws, decode("node", n.id)): n for n in nodes_out(c, ctx, ws)}
@@ -166,7 +169,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
     for r in rows:
         post = posts.get(r["subject"]) if r["kind"] in POSTS else None
         ch = counted.get(r["id"])
-        counts = EventCounts(unread=badges[ch][0], mentions=badges[ch][1], inbox=inbox) if ch in badges else None
+        counts = EventCounts(unread=badges[ch][0], mentions=badges[ch][1], inbox=inbox,
+                             needs_you=waiting.get(r["workspace_id"], 0)) if ch in badges else None
         run = runs.get(r["subject"]) if r["kind"] == "run.updated" else None
         if r["kind"] in ("thread.read", "thread.present", "thread.status"):
             thread = r["subject"]
@@ -185,7 +189,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                                                           "run.updated", "agent.updated", "job.updated",
                                                           "work.updated", "layout.updated", "config.updated",
                                                           "themes.updated", "project.updated", "channel.updated",
-                                                          "node.updated", *MEMBERS)
+                                                          "node.updated", "needs_you.changed", *MEMBERS)
                             or r["kind"].startswith("item.")
                             else encode("post", r["subject"]),
                             run=run, agent=agents.get(r["subject"]) if r["kind"] == "agent.updated" else None,
@@ -210,7 +214,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                             channel_info=channels.get((r["workspace_id"], r["subject"]))
                             if r["kind"] == "channel.updated" else None,
                             member=members.get((r["workspace_id"], r["subject"])) if r["kind"] in MEMBERS else None,
-                            node=nodes.get((r["workspace_id"], r["subject"])) if r["kind"] == "node.updated" else None))
+                            node=nodes.get((r["workspace_id"], r["subject"])) if r["kind"] == "node.updated" else None,
+                            needs_you=needs.get(r["workspace_id"]) if r["kind"] == "needs_you.changed" else None))
     return out
 
 

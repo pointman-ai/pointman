@@ -2137,6 +2137,26 @@ CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE ON node_status
     FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
 CREATE OR REPLACE TRIGGER events_node AFTER INSERT OR UPDATE ON node_status
     FOR EACH ROW EXECUTE FUNCTION events_node();
+-- each person's Needs you in each workspace, as core last saw it (decisions.refresh): a change is a
+-- needs_you.changed for them alone, its subject how many there are now
+CREATE TABLE IF NOT EXISTS needs_you_status (
+    member_id bigint NOT NULL,
+    workspace_id bigint NOT NULL,
+    fingerprint text NOT NULL,
+    count integer NOT NULL,
+    updated_at double precision NOT NULL,
+    PRIMARY KEY (member_id, workspace_id)
+);
+CREATE OR REPLACE FUNCTION events_needs_you() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO events (at, workspace_id, member_id, kind, subject)
+    VALUES (mb_now(), new.workspace_id, new.member_id, 'needs_you.changed', new.count);
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE ON needs_you_status
+    FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
+CREATE OR REPLACE TRIGGER events_needs_you AFTER INSERT OR UPDATE ON needs_you_status
+    FOR EACH ROW EXECUTE FUNCTION events_needs_you();
 
 -- the change feed (db.changes): a commit that changed any table wakes the long polls (NOTIFY is sent
 -- at commit, once per transaction); SQLite's PRAGMA data_version does this there

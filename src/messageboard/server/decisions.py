@@ -321,6 +321,42 @@ def needs_you(conn, member_id: int, limit: int = 50) -> list[tuple[dict, str]]:
     return []
 
 
+def by_workspace(conn, member_id: int) -> dict[int, list[tuple[dict, str]]]:
+    """needs_you, each workspace's apart (by its post's channel)."""
+    found = needs_you(conn, member_id)
+    chans = list({r["channel_id"] for r, _ in found})
+    spaces = {r[0]: r[1] for r in conn.execute(
+        f"SELECT id, workspace_id FROM channels WHERE id IN ({','.join('?' * len(chans))})", chans)} if chans else {}
+    out: dict[int, list[tuple[dict, str]]] = {}
+    for r, kind in found:
+        if r["channel_id"] in spaces:
+            out.setdefault(spaces[r["channel_id"]], []).append((r, kind))
+    return out
+
+
+def refresh(conn, member_ids: list[int] | None = None) -> int:
+    """Each person's Needs you, as a fingerprint in needs_you_status per workspace: a change there is a
+    needs_you.changed for them (its trigger), so their apps needn't ask again after every post (ionet, thread
+    7376 [7455]). Everyone's (people, not agents) unless named. Returns how many changed."""
+    people = member_ids or [r[0] for r in conn.execute(
+        "SELECT DISTINCT m.id FROM members m JOIN workspace_members w ON w.member_id = m.id WHERE m.kind = 'human'")]
+    changed = 0
+    for m in people:
+        found = by_workspace(conn, m)
+        kept = {r["workspace_id"]: r["fingerprint"] for r in conn.execute(
+            "SELECT workspace_id, fingerprint FROM needs_you_status WHERE member_id = ?", (m,))}
+        for ws in {r[0] for r in conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ?", (m,))}:
+            items = found.get(ws, [])
+            fp = ",".join(f"{r['id']}:{kind}" for r, kind in items)
+            if kept.get(ws, "" if not items else None) != fp:
+                conn.execute("""INSERT INTO needs_you_status (member_id, workspace_id, fingerprint, count, updated_at)
+                                VALUES (?, ?, ?, ?, ?) ON CONFLICT (member_id, workspace_id) DO UPDATE SET
+                                fingerprint = excluded.fingerprint, count = excluded.count, updated_at = excluded.updated_at""",
+                             (m, ws, fp, len(items), db.now()))
+                changed += 1
+    return changed
+
+
 def mark_done(conn, member_id: int, message_id: int) -> None:
     conn.execute("INSERT INTO needs_you_done (member_id, message_id, at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
                  (member_id, message_id, db.now()))

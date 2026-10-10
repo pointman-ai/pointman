@@ -114,3 +114,31 @@ def test_a_node_coming_going_or_changing_what_it_runs_is_an_event(tmp_path, monk
                           json={"info": {"version": "0.9.1", "disk_free_gb": 120.2}}).status_code == 200
         got = nodes(after)
         assert len(got) == 1 and got[0]["version"] == "0.9.1" and got[0]["disk_free_gb"] == 120.2
+
+
+def test_what_needs_you_comes_as_an_event_and_in_the_counts(env):  # noqa: F811
+    from tests.test_board import channel_id
+    from tests.test_terminals import eventually
+
+    c, james, scene = env["client"], env["james"], env["scene"]
+    general = channel_id(c, james, "general")
+    start = cursor(env)
+    asked = c.post(f"/api/channels/{general}/messages", headers=scene,
+                   json={"body": "@james which grade do you want, warm or cool?"}).json()
+
+    def lists(after):
+        return [[i["post"]["id"] for i in e["needs_you"]] for e in since(env, after, kinds={"needs_you.changed"})]
+
+    eventually(lambda: lists(start) and lists(start)[-1] == [f"post_{asked['id']}"])
+    created = [e for e in since(env, start, kinds={"thread.created"}) if e["post_id"] == f"post_{asked['id']}"]
+    assert created[0]["counts"]["needs_you"] == 1
+    assert since(env, start, "editor", kinds={"needs_you.changed"}) == []          # James's alone
+    # done on one of his apps: the others hear at once
+    after = cursor(env)
+    assert c.post(f"/v1/workspaces/ws_1/needs-you/post_{asked['id']}/done", headers=james).status_code == 204
+    assert lists(after) == [[]]
+    # nothing new: no more events
+    after = cursor(env)
+    c.post(f"/api/channels/{general}/messages", headers=scene, json={"body": "Grading now."})
+    time.sleep(2)
+    assert lists(after) == []

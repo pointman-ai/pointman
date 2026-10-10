@@ -655,7 +655,8 @@ class EventOut(BaseModel):
                                   "member.created (someone joined the workspace: `member`) | member.updated (a "
                                   "member's name, handle, picture, description, kind or role changed, or an agent "
                                   "was taken away or brought back: `member`) | node.updated (a node came or went, "
-                                  "or its version, disk or extensions' states changed: `node`)")
+                                  "or its version, disk or extensions' states changed: `node`) | "
+                                  "needs_you.changed (yours: what's waiting on you changed: `needs_you`)")
     at: str
     workspace: str
     channel: str | None = None
@@ -691,6 +692,8 @@ class EventOut(BaseModel):
                                                          "…/members lists them now (null: no longer listed, like an "
                                                          "agent taken away)")
     node: "NodeOut | None" = Field(None, description="node.updated: the node as GET …/nodes lists it now")
+    needs_you: "list[NeedsYouItem] | None" = Field(None, description="needs_you.changed (yours): what's waiting on "
+                                                                    "you now, as GET …/needs-you lists it")
 
 
 class EventCounts(BaseModel):
@@ -698,6 +701,8 @@ class EventCounts(BaseModel):
     unread: int = Field(description="the event's channel: threads with new posts from someone else")
     mentions: int = Field(description="the event's channel: unread posts that @mention you")
     inbox: int = Field(description="your inbox: posts waiting for you")
+    needs_you: int | None = Field(None, description="what's waiting on you in the event's workspace (GET "
+                                                    "…/needs-you); needs_you.changed brings the list")
 
 
 class EventPage(BaseModel):

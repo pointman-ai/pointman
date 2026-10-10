@@ -43,11 +43,14 @@ def without(d: dict, *keys) -> dict:
 def test_each_part_is_its_own_routes_answer(env):
     c, james = env["client"], env["james"]
     s = seeded(env)
+    before = c.get(f"{BASE}/events", headers=james).json()["next"]
     r = c.get(f"{BASE}/launch", headers=james)
     assert r.status_code == 200, r.text
     out = r.json()
     assert out["errors"] == {}
-    assert out["cursor"] == c.get(f"{BASE}/events", headers=james).json()["next"]
+    # the newest event when it was read (core's own, like needs_you.changed, can follow at any moment)
+    after = c.get(f"{BASE}/events", headers=james).json()["next"]
+    assert int(before[4:]) <= int(out["cursor"][4:]) <= int(after[4:])
     same = {"me": "/v1/me", "agents": f"{BASE}/agents", "channels": f"{BASE}/channels",
             "needs_you": f"{BASE}/needs-you", "nodes": f"{BASE}/nodes", "machine_keys": f"{BASE}/machines",
             "config": "/v1/me/config", "layout": f"{BASE}/layout", "docs": f"{BASE}/docs",

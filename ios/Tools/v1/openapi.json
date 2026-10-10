@@ -1219,6 +1219,11 @@
       "title": "Mentions",
       "type": "integer"
      },
+     "needs_you": {
+      "description": "what's waiting on you in the event's workspace (GET \u2026/needs-you); needs_you.changed brings the list",
+      "title": "Needs You",
+      "type": "integer"
+     },
      "unread": {
       "description": "the event's channel: threads with new posts from someone else",
       "title": "Unread",
@@ -1247,6 +1252,10 @@
      "channel": {
       "title": "Channel",
       "type": "string"
+     },
+     "channel_info": {
+      "$ref": "#/components/schemas/ChannelOut",
+      "description": "channel.updated: the channel as GET \u2026/channels lists it for you now (null: archived, or not one you see)"
      },
      "config": {
       "$ref": "#/components/schemas/ConfigOut",
@@ -1280,9 +1289,25 @@
       "$ref": "#/components/schemas/LayoutOut",
       "description": "layout.updated: this device's layout as it is now"
      },
+     "member": {
+      "$ref": "#/components/schemas/MemberOut",
+      "description": "member.created / member.updated: the member as GET \u2026/members lists them now (null: no longer listed, like an agent taken away)"
+     },
      "move": {
       "$ref": "#/components/schemas/MoveOut",
       "description": "item.moved: the move"
+     },
+     "needs_you": {
+      "description": "needs_you.changed (yours): what's waiting on you now, as GET \u2026/needs-you lists it",
+      "items": {
+       "$ref": "#/components/schemas/NeedsYouItem"
+      },
+      "title": "Needs You",
+      "type": "array"
+     },
+     "node": {
+      "$ref": "#/components/schemas/NodeOut",
+      "description": "node.updated: the node as GET \u2026/nodes lists it now"
      },
      "permission": {
       "$ref": "#/components/schemas/Permission",
@@ -1342,7 +1367,7 @@
       "type": "string"
      },
      "type": {
-      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now)",
+      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`)",
       "examples": [
        "post.created"
       ],

@@ -611,7 +611,9 @@ def test_events_carry_your_badges(env):
     page = c.get("/v1/workspaces/ws_1/events", params={"after": start}, headers=james).json()
     made = next(e for e in page["items"] if e["type"] == "thread.created")
     listed = next(ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json() if ch["id"] == general)
-    assert made["counts"] == {"unread": listed["unread"], "mentions": listed["mentions"], "inbox": 1}
+    waiting = len(c.get("/v1/workspaces/ws_1/needs-you", headers=james).json())           # scene asked him
+    assert made["counts"] == {"unread": listed["unread"], "mentions": listed["mentions"], "inbox": 1,
+                              "needs_you": waiting} and waiting == 1
     assert made["counts"]["unread"] == 1 and made["counts"]["mentions"] == 1
     # scene's own view of the same event: nothing new for scene
     theirs = c.get("/v1/workspaces/ws_1/events", params={"after": start}, headers=scene).json()["items"]

@@ -746,7 +746,27 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     log.exception("thread status failed")
                 await asyncio.sleep(30)
 
+        async def needs_you_watch():
+            """Each person's Needs you, looked at again when a post, a mention or a DM changes (at most once a
+            second), and every 30 s for what time alone changes (a run gone quiet): a change is their
+            needs_you.changed (decisions.refresh; ionet, thread 7376 [7455])."""
+            def look() -> int:
+                conn = db.connect(db_path)
+                try:
+                    return decisions.refresh(conn)
+                finally:
+                    conn.close()
+            while not changes.closing:
+                seen = changes.inbox
+                try:
+                    await asyncio.to_thread(look)
+                except Exception:  # noqa: BLE001 - one bad pass mustn't stop it
+                    log.exception("needs you: refreshing failed")
+                await asyncio.sleep(1)
+                await changes.until(lambda: changes.inbox > seen, 30)
+
         task = asyncio.create_task(janitor())
+        needs_you = asyncio.create_task(needs_you_watch())
         mirror = asyncio.create_task(mirroring())
         clock_task = asyncio.create_task(clock())
         waker = asyncio.create_task(core_wakes())
@@ -769,6 +789,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     await streams.drain(5)
         finally:
             task.cancel()
+            needs_you.cancel()
             router.cancel()
             indexer.cancel()
             mirror.cancel()
