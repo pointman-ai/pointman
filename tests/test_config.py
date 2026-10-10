@@ -159,12 +159,12 @@ def test_every_app_key_is_a_setting_from_keys_toml(env):  # noqa: F811
     for a in actions:
         k = schema[f"app.keys.{a['id']}"]
         assert k["type"] == "keys" and k["default"] == a["keys"] and a["name"] in k["doc"]
-        alone = keybindings.place(a["id"]) is not None                      # list.*, post.*, files.*
+        alone = keybindings.place(a["id"]) is not None                      # list.*, post.*, sidebar.*, files.*
         assert all(keybindings.normalize(t, alone) == t for t in a["keys"]), a   # canonical already
         assert set(a["on"]) <= {"mac", "ipad"}
     assert keybindings.clash({}) is None, "the defaults clash"
     values = c.get("/v1/me/config", headers=james).json()["values"]
-    assert values["app.keys.panels.split_right"] == ["cmd+d"] and values["app.keys.thread.rename"] == []
+    assert values["app.keys.panels.split_right"] == ["cmd+d", "ctrl+w>v"] and values["app.keys.thread.edit_last"] == []
 
     # kept canonical; one key twice is once; [] is none
     r = c.put("/v1/me/config", headers=james, json={"version": 0, "values": {
@@ -189,11 +189,36 @@ def test_every_app_key_is_a_setting_from_keys_toml(env):  # noqa: F811
     v = r.json()["version"]
     # the old ⌘D is free now that Split Right has another; a panel key with several panels may share one
     r = c.put("/v1/me/config", headers=james, json={"version": v, "values": {
-        "app.keys.thread.copy_link": ["cmd+d"], "app.keys.panels.focus_left": ["cmd+d"]}})
+        "app.keys.thread.copy_link": ["cmd+d"], "app.keys.panels.focus_up": ["cmd+d"]}})
     assert r.status_code == 200, r.text
     r = c.put("/v1/me/config", headers=james, json={"version": r.json()["version"], "values": {
-        "app.keys.panels.focus_right": ["cmd+d"]}})
-    assert r.status_code == 400 and "panels.focus_left" in r.json()["error"]["message"]
+        "app.keys.panels.focus_down": ["cmd+d"]}})
+    assert r.status_code == 400 and "panels.focus_up" in r.json()["error"]["message"]
+
+
+def test_keys_one_after_the_other_as_in_neovim_and_ghostty(env):  # noqa: F811
+    """James, thread 5827 [6771]: Neovim first, then Ghostty. A sequence is its keys joined by ">" (Ghostty's
+    syntax): ctrl+w>h moves to the panel on the left, gg goes to the top. A key that starts another clashes
+    with it, as the longer could never be pressed."""
+    from messageboard.server import keybindings
+
+    c, james = env["client"], env["james"]
+    values = c.get("/v1/me/config", headers=james).json()["values"]
+    assert values["app.keys.panels.focus_left"] == ["opt+cmd+left", "ctrl+w>h"]
+    assert values["app.keys.list.first"] == ["g>g", "home"] and values["app.keys.thread.rename"] == ["f2"]
+    assert keybindings.normalize("ctrl+w>shift+h") == "ctrl+w>shift+h"
+    r = c.put("/v1/me/config", headers=james, json={"version": 0, "values": {
+        "app.keys.panels.split_right": ["ctrl+w>shift+v", "cmd+d"], "app.keys.thread.edit_last": ["f3"],
+        "app.keys.sidebar.open": ["o", "l"]}})
+    assert r.status_code == 200, r.text
+    v = r.json()["version"]
+    for bad, says in (({"app.keys.thread.rename": ["ctrl+w"]}, "panels.split_right"),       # starts ctrl+w>v
+                      ({"app.keys.list.done": ["g"]}, "list.first"),                      # starts g>g
+                      ({"app.keys.thread.rename": ["g>g"]}, "starts with ctrl, opt or cmd"),
+                      ({"app.keys.thread.rename": ["ctrl+a>b>c>d"]}, "at most 3"),
+                      ({"app.keys.thread.rename": ["ctrl+w>"]}, "> joins")):
+        r = c.put("/v1/me/config", headers=james, json={"version": v, "values": bad})
+        assert r.status_code == 400 and says in r.json()["error"]["message"], (bad, r.text)
 
 
 def test_the_thread_lists_a_posts_and_a_files_keys_can_be_one_key(env):  # noqa: F811

@@ -1,21 +1,33 @@
 # The apps' keys: every action you can bind, what it does and its keys by default (James, thread 5827
-# [6735]). One file for core (each action is a setting of yours, `app.keys.<id>`, in app.toml and
-# `pointman config`), the apps (the Mac's menus and panel keys, the iPad's Panels menu) and the docs.
+# [6735], [6746]). One file for core (each action is a setting of yours, `app.keys.<id>`, in app.toml and
+# `pointman config`), the apps (the Mac's menus and keys, the iPad's Panels menu) and the docs.
+#
+# The defaults follow Neovim first, then Ghostty, then the keys most keyboard-first tools share (James,
+# [6771]: Jakob's law): j/k and h/l to move, gg and G for the top and bottom, y to copy, / to search, i to
+# type, Neovim's ctrl+w window keys for panels beside Ghostty's ⌘D, ⌥⌘←, ⌃⌘=, ⇧⌘↩; ⌘B for the sidebar, ⌘K
+# and ⌘P to jump, ⌃` for the terminal, F2 to rename.
 #
 # A key is its modifiers and then the key itself, joined by "+": ctrl, opt, shift and cmd, in that order,
 # then a lowercase letter, a digit, one of ` - = [ ] \ ; ' , . / or a name: up, down, left, right, enter,
-# escape, tab, space, delete (⌫), home, end, pageup, pagedown, f1 to f12. It takes ctrl, opt or cmd
-# (shift on its own would take a capital letter from what you type). "opt+cmd+up", "ctrl+shift+cmd+left",
-# "cmd+/". The keys of a place, list.* (the thread list), post.* (a selected post) and files.* (a file
-# open full size), are taken only there, never while you type, so they can be a key on its own or with
-# shift: "j", "shift+/" (?).
+# escape, tab, space, delete (⌫), home, end, pageup, pagedown, f1 to f12. "opt+cmd+up", "cmd+/", "shift+g".
+# Two or three keys one after the other are joined by ">", as in Ghostty: "ctrl+w>h" is ctrl+w, then h;
+# "g>g" is g twice. The next key comes within a second.
 #
-# An action takes a list: none ([], nothing does it from the keyboard), one key or more. A key does one
-# thing: two actions can't have the same key, but for these, which act in different places:
+# Where a key works:
+#   - anywhere (most actions): its first key takes ctrl, opt or cmd, or is f1 to f12, so it never takes
+#     what you type. Later keys of a sequence can be any.
+#   - in one place: list.* (the thread list), post.* (a selected post), sidebar.* (the sidebar) and files.*
+#     (a file open full size) are taken only while that place has the focus, never while you type, so
+#     they can be a key on its own: "j", "shift+/" (?).
+#   - not in a terminal: a terminal keeps every key without cmd (ctrl+w, ctrl+c, ctrl+h are the shell's
+#     and Neovim's there), as in Ghostty; ⌘ keys still work.
+#
+# An action takes a list: none ([], nothing does it from the keyboard), one key or more, up to 4. A key
+# does one thing: two actions can't have the same key, nor can one's key start another's ("g" and "g>g"),
+# but for these, which act at different times:
 #   - one of the `several` ones (they act only with two or more panels open) and one that isn't, as ⌥⌘↑
 #     moves to the panel above with several panels and selects a post with one;
-#   - two in different places (list.*, post.*, files.*), as E marks a thread done in the list and edits
-#     a selected post.
+#   - two in different places, as E marks a thread done in the list and edits a selected post.
 #
 #   id       the setting's name after app.keys.
 #   name     as the menu and Settings › Keys say it
@@ -95,15 +107,15 @@ on = ["mac"]
 [[action]]
 id = "thread.rename"
 name = "Rename Thread"
-keys = []
+keys = ["f2"]
 doc = "Rename the open thread"
 on = ["mac"]
 
 [[action]]
 id = "thread.stop_agent"
 name = "Stop the Agent Working Here"
-keys = ["cmd+."]
-doc = "Stop the agent working in the open thread"
+keys = ["cmd+.", "ctrl+c"]
+doc = "Stop the agent working in the open thread (ctrl+c, as in a terminal)"
 on = ["mac"]
 
 [[action]]
@@ -125,14 +137,14 @@ on = ["mac"]
 [[action]]
 id = "view.terminal"
 name = "Show or Hide Terminal"
-keys = ["opt+cmd+t"]
+keys = ["ctrl+`", "opt+cmd+t"]
 doc = "Show or hide the open terminal beside the thread"
 on = ["mac"]
 
 [[action]]
 id = "view.sidebar"
 name = "Show or Hide Sidebar"
-keys = ["ctrl+cmd+s"]
+keys = ["cmd+b", "ctrl+cmd+s"]
 doc = "Show the sidebar (channels, inbox, machines) or hide it, with the same key"
 on = ["mac"]
 
@@ -148,7 +160,7 @@ on = ["mac"]
 [[action]]
 id = "go.jump"
 name = "Jump To"
-keys = ["cmd+k"]
+keys = ["cmd+k", "cmd+p"]
 doc = "Find a channel, thread or person by name and go there"
 on = ["mac"]
 
@@ -223,16 +235,30 @@ doc = "Go to the ninth channel in the sidebar"
 on = ["mac"]
 
 [[action]]
+id = "go.next_channel"
+name = "Next Channel"
+keys = ["opt+down"]
+doc = "Open the channel below the open one in the sidebar"
+on = ["mac"]
+
+[[action]]
+id = "go.previous_channel"
+name = "Previous Channel"
+keys = ["opt+up"]
+doc = "Open the channel above the open one in the sidebar"
+on = ["mac"]
+
+[[action]]
 id = "go.next_unread"
 name = "Next Unread Thread"
-keys = ["opt+down"]
+keys = ["opt+shift+down"]
 doc = "Open the next thread with something new in the open channel, else the next channel with something new"
 on = ["mac"]
 
 [[action]]
 id = "go.previous_unread"
 name = "Previous Unread Thread"
-keys = ["opt+up"]
+keys = ["opt+shift+up"]
 doc = "Open the previous thread with something new in the open channel"
 on = ["mac"]
 
@@ -248,20 +274,6 @@ id = "go.previous_thread"
 name = "Previous Thread"
 keys = ["ctrl+opt+up"]
 doc = "Open the thread above the open one in the thread list"
-on = ["mac"]
-
-[[action]]
-id = "go.next_channel"
-name = "Next Channel"
-keys = ["ctrl+opt+shift+down"]
-doc = "Open the channel below the open one in the sidebar"
-on = ["mac"]
-
-[[action]]
-id = "go.previous_channel"
-name = "Previous Channel"
-keys = ["ctrl+opt+shift+up"]
-doc = "Open the channel above the open one in the sidebar"
 on = ["mac"]
 
 [[action]]
@@ -287,6 +299,50 @@ keys = ["opt+cmd+2"]
 doc = "Put the focus in the thread list: the list's keys work there"
 on = ["mac"]
 
+# In the sidebar (sidebar.*), when it has the focus
+
+[[action]]
+id = "sidebar.next"
+name = "Next in the Sidebar"
+keys = ["j"]
+doc = "Select the channel below (↓ always does it too)"
+on = ["mac"]
+
+[[action]]
+id = "sidebar.previous"
+name = "Previous in the Sidebar"
+keys = ["k"]
+doc = "Select the channel above (↑ always does it too)"
+on = ["mac"]
+
+[[action]]
+id = "sidebar.first"
+name = "Top of the Sidebar"
+keys = ["g>g", "home"]
+doc = "Select the first one"
+on = ["mac"]
+
+[[action]]
+id = "sidebar.last"
+name = "Bottom of the Sidebar"
+keys = ["shift+g", "end"]
+doc = "Select the last one"
+on = ["mac"]
+
+[[action]]
+id = "sidebar.open"
+name = "Open It"
+keys = ["l", "right"]
+doc = "Open the selected channel and go to its thread list (↵ opens it too)"
+on = ["mac"]
+
+[[action]]
+id = "sidebar.search"
+name = "Search"
+keys = ["/"]
+doc = "Search the board"
+on = ["mac"]
+
 # In the thread list (list.*), when it has the focus
 
 [[action]]
@@ -304,17 +360,38 @@ doc = "Select the thread above (↑ always does it too)"
 on = ["mac"]
 
 [[action]]
+id = "list.first"
+name = "Top of the List"
+keys = ["g>g", "home"]
+doc = "Select the first thread"
+on = ["mac"]
+
+[[action]]
+id = "list.last"
+name = "Bottom of the List"
+keys = ["shift+g", "end"]
+doc = "Select the last thread"
+on = ["mac"]
+
+[[action]]
 id = "list.reply"
 name = "Reply to It"
-keys = ["enter"]
-doc = "Put the cursor in the selected thread's reply box"
+keys = ["enter", "i"]
+doc = "Put the cursor in the selected thread's reply box (i: start typing, as in Neovim)"
 on = ["mac"]
 
 [[action]]
 id = "list.select_post"
 name = "Into Its Posts"
-keys = ["right"]
+keys = ["l", "right"]
 doc = "Select the selected thread's newest post"
+on = ["mac"]
+
+[[action]]
+id = "list.to_sidebar"
+name = "Back to the Sidebar"
+keys = ["h", "left"]
+doc = "Leave the list for the sidebar"
 on = ["mac"]
 
 [[action]]
@@ -322,6 +399,13 @@ id = "list.done"
 name = "Done"
 keys = ["e"]
 doc = "In Needs you: mark the selected one done"
+on = ["mac"]
+
+[[action]]
+id = "list.search"
+name = "Search"
+keys = ["/"]
+doc = "Search the board"
 on = ["mac"]
 
 [[action]]
@@ -336,15 +420,29 @@ on = ["mac"]
 [[action]]
 id = "post.next"
 name = "Next Post"
-keys = ["down", "j"]
+keys = ["j", "down"]
 doc = "Select the post below"
 on = ["mac"]
 
 [[action]]
 id = "post.previous"
 name = "Previous Post"
-keys = ["up", "k"]
+keys = ["k", "up"]
 doc = "Select the post above"
+on = ["mac"]
+
+[[action]]
+id = "post.first"
+name = "First Post"
+keys = ["g>g", "home"]
+doc = "Select the thread's first post"
+on = ["mac"]
+
+[[action]]
+id = "post.last"
+name = "Newest Post"
+keys = ["shift+g", "end"]
+doc = "Select the thread's newest post"
 on = ["mac"]
 
 [[action]]
@@ -364,43 +462,57 @@ on = ["mac"]
 [[action]]
 id = "post.delete"
 name = "Delete"
-keys = ["delete"]
-doc = "Delete the selected post, if it's yours"
+keys = ["d>d", "delete"]
+doc = "Delete the selected post, if it's yours (dd, as in Neovim)"
 on = ["mac"]
 
 [[action]]
 id = "post.reply"
 name = "Reply"
-keys = ["enter"]
-doc = "Reply to the selected post"
-on = ["mac"]
-
-[[action]]
-id = "post.copy_link"
-name = "Copy Its Link"
-keys = ["l"]
-doc = "Copy the selected post's link"
+keys = ["o", "enter"]
+doc = "Reply to the selected post (o: a new line below, as in Neovim)"
 on = ["mac"]
 
 [[action]]
 id = "post.copy_text"
 name = "Copy Its Text"
-keys = ["c"]
-doc = "Copy the selected post's text"
+keys = ["y"]
+doc = "Copy the selected post's text (y: yank)"
+on = ["mac"]
+
+[[action]]
+id = "post.copy_link"
+name = "Copy Its Link"
+keys = ["shift+y"]
+doc = "Copy the selected post's link"
 on = ["mac"]
 
 [[action]]
 id = "post.to_reply"
 name = "Back to Typing"
-keys = ["escape"]
-doc = "Leave the posts for the reply box; the draft is still there"
+keys = ["i", "escape"]
+doc = "Leave the posts for the reply box (i: start typing); the draft is still there"
 on = ["mac"]
 
 [[action]]
 id = "post.to_list"
 name = "Back to the List"
-keys = ["left"]
+keys = ["h", "left"]
 doc = "Leave the posts for the thread list"
+on = ["mac"]
+
+[[action]]
+id = "post.search"
+name = "Search"
+keys = ["/"]
+doc = "Search the board"
+on = ["mac"]
+
+[[action]]
+id = "post.shortcuts"
+name = "Keyboard Shortcuts"
+keys = ["shift+/"]
+doc = "Show every key and what it does"
 on = ["mac"]
 
 # A file open full size (files.*)
@@ -408,37 +520,37 @@ on = ["mac"]
 [[action]]
 id = "files.next"
 name = "Next File"
-keys = ["right"]
+keys = ["l", "right"]
 doc = "The thread's next file"
 on = ["mac"]
 
 [[action]]
 id = "files.previous"
 name = "Previous File"
-keys = ["left"]
+keys = ["h", "left"]
 doc = "The thread's previous file"
 on = ["mac"]
 
-# Panels
+# Panels: Ghostty's keys and Neovim's ctrl+w ones
 
 [[action]]
 id = "panels.split_right"
 name = "Split Right"
-keys = ["cmd+d"]
+keys = ["cmd+d", "ctrl+w>v"]
 doc = "Open a panel to the right of the focused one"
 on = ["mac", "ipad"]
 
 [[action]]
 id = "panels.split_down"
 name = "Split Down"
-keys = ["shift+cmd+d"]
+keys = ["shift+cmd+d", "ctrl+w>s"]
 doc = "Open a panel below the focused one"
 on = ["mac", "ipad"]
 
 [[action]]
 id = "panels.close"
 name = "Close Panel"
-keys = ["cmd+w"]
+keys = ["cmd+w", "ctrl+w>q"]
 doc = "Close the focused panel (with one panel, ⌘W closes the window as always)"
 on = ["mac", "ipad"]
 several = true
@@ -453,7 +565,7 @@ on = ["mac", "ipad"]
 [[action]]
 id = "panels.zoom"
 name = "Zoom Panel"
-keys = ["shift+cmd+enter"]
+keys = ["shift+cmd+enter", "ctrl+w>o"]
 doc = "Fill the window with the focused panel, or put it back"
 on = ["mac"]
 several = true
@@ -461,7 +573,7 @@ several = true
 [[action]]
 id = "panels.even"
 name = "Even Out"
-keys = ["ctrl+cmd+=", "opt+cmd+="]
+keys = ["ctrl+cmd+=", "ctrl+w>="]
 doc = "Give every panel the same room"
 on = ["mac", "ipad"]
 several = true
@@ -469,7 +581,7 @@ several = true
 [[action]]
 id = "panels.focus_previous"
 name = "Previous Panel"
-keys = ["cmd+["]
+keys = ["cmd+[", "ctrl+w>shift+w"]
 doc = "Focus the panel before the focused one"
 on = ["mac"]
 several = true
@@ -477,7 +589,7 @@ several = true
 [[action]]
 id = "panels.focus_next"
 name = "Next Panel"
-keys = ["cmd+]"]
+keys = ["cmd+]", "ctrl+w>w"]
 doc = "Focus the panel after the focused one"
 on = ["mac"]
 several = true
@@ -485,23 +597,21 @@ several = true
 [[action]]
 id = "panels.focus_left"
 name = "Focus Left"
-keys = ["opt+cmd+left"]
-doc = "Focus the panel to the left"
+keys = ["opt+cmd+left", "ctrl+w>h"]
+doc = "Focus the panel to the left; from the leftmost, the thread list, then the sidebar"
 on = ["mac", "ipad"]
-several = true
 
 [[action]]
 id = "panels.focus_right"
 name = "Focus Right"
-keys = ["opt+cmd+right"]
-doc = "Focus the panel to the right"
+keys = ["opt+cmd+right", "ctrl+w>l"]
+doc = "Focus the panel to the right; from the sidebar, the thread list, then the panels"
 on = ["mac", "ipad"]
-several = true
 
 [[action]]
 id = "panels.focus_up"
 name = "Focus Up"
-keys = ["opt+cmd+up"]
+keys = ["opt+cmd+up", "ctrl+w>k"]
 doc = "Focus the panel above"
 on = ["mac", "ipad"]
 several = true
@@ -509,7 +619,7 @@ several = true
 [[action]]
 id = "panels.focus_down"
 name = "Focus Down"
-keys = ["opt+cmd+down"]
+keys = ["opt+cmd+down", "ctrl+w>j"]
 doc = "Focus the panel below"
 on = ["mac", "ipad"]
 several = true
@@ -517,7 +627,7 @@ several = true
 [[action]]
 id = "panels.resize_left"
 name = "Resize Left"
-keys = ["ctrl+cmd+left", "opt+shift+cmd+left"]
+keys = ["ctrl+cmd+left", "ctrl+w>shift+,"]
 doc = "Move the focused panel's edge left"
 on = ["mac", "ipad"]
 several = true
@@ -525,7 +635,7 @@ several = true
 [[action]]
 id = "panels.resize_right"
 name = "Resize Right"
-keys = ["ctrl+cmd+right", "opt+shift+cmd+right"]
+keys = ["ctrl+cmd+right", "ctrl+w>shift+."]
 doc = "Move the focused panel's edge right"
 on = ["mac", "ipad"]
 several = true
@@ -533,7 +643,7 @@ several = true
 [[action]]
 id = "panels.resize_up"
 name = "Resize Up"
-keys = ["ctrl+cmd+up", "opt+shift+cmd+up"]
+keys = ["ctrl+cmd+up", "ctrl+w>-"]
 doc = "Move the focused panel's edge up"
 on = ["mac", "ipad"]
 several = true
@@ -541,7 +651,7 @@ several = true
 [[action]]
 id = "panels.resize_down"
 name = "Resize Down"
-keys = ["ctrl+cmd+down", "opt+shift+cmd+down"]
+keys = ["ctrl+cmd+down", "ctrl+w>shift+="]
 doc = "Move the focused panel's edge down"
 on = ["mac", "ipad"]
 several = true
@@ -549,7 +659,7 @@ several = true
 [[action]]
 id = "panels.swap_left"
 name = "Swap Left"
-keys = ["ctrl+shift+cmd+left"]
+keys = ["ctrl+shift+cmd+left", "ctrl+w>shift+h"]
 doc = "Swap the focused panel with the one to its left"
 on = ["mac", "ipad"]
 several = true
@@ -557,7 +667,7 @@ several = true
 [[action]]
 id = "panels.swap_right"
 name = "Swap Right"
-keys = ["ctrl+shift+cmd+right"]
+keys = ["ctrl+shift+cmd+right", "ctrl+w>shift+l"]
 doc = "Swap the focused panel with the one to its right"
 on = ["mac", "ipad"]
 several = true
@@ -565,7 +675,7 @@ several = true
 [[action]]
 id = "panels.swap_up"
 name = "Swap Up"
-keys = ["ctrl+shift+cmd+up"]
+keys = ["ctrl+shift+cmd+up", "ctrl+w>shift+k"]
 doc = "Swap the focused panel with the one above"
 on = ["mac", "ipad"]
 several = true
@@ -573,7 +683,7 @@ several = true
 [[action]]
 id = "panels.swap_down"
 name = "Swap Down"
-keys = ["ctrl+shift+cmd+down"]
+keys = ["ctrl+shift+cmd+down", "ctrl+w>shift+j"]
 doc = "Swap the focused panel with the one below"
 on = ["mac", "ipad"]
 several = true

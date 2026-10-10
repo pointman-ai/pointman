@@ -49,40 +49,59 @@ A new key is a line in `person_config.KEYS` (server/person_config.py), with its 
 
 ### The apps' keys: `app.keys.*`
 
-Every key the apps have is a setting of yours too (James, thread 5827 [6735]): one per action, `app.keys.<id>`,
-59 of them, from the menus to the panel keys, ⌘1–9 and the saved layouts. `keys/keys.toml` lists them, each with
-its name, what it does and its keys by default, and core (`server/keybindings.py`), the apps and the Settings page
-read it. A new action is an entry there.
+Every key the apps have is a setting of yours too (James, thread 5827 [6735], [6746]): one per action,
+`app.keys.<id>`, 98 of them, from the menus to the panel keys, ⌘1–9, the saved layouts, the sidebar, and the
+thread list's, a post's and a file's own keys. `keys/keys.toml` lists them, each with its name, what it does and
+its keys by default, and core (`server/keybindings.py`), the apps and the Settings page read it. A new action is
+an entry there.
+
+The defaults follow Neovim first, then Ghostty, then the keys most keyboard-first tools share (James, [6771]):
+
+| | Keys |
+|---|---|
+| Move in a list, the sidebar, the posts | `j` `k`, `h` `l` (back, in), `gg` `G` (top, bottom), `/` search, `?` the keys |
+| A post | `y` copy, `Y` copy its link, `o` reply, `i` back to typing, `e` edit, `dd` delete, `r` react |
+| Panels | Ghostty's ⌘D ⇧⌘D ⌘W ⌥⌘←↑↓→ ⌃⌘←↑↓→ ⌃⌘= ⇧⌘↩ ⌘[ ⌘], and Neovim's `ctrl+w` then `v` `s` `q` `h` `j` `k` `l` `w` `=` `o` `<` `>` `+` `-` `H` `J` `K` `L` |
+| The window | ⌘B (or ⌃⌘S) the sidebar, ⌘K or ⌘P jump to, ⌃\` the terminal, F2 rename, ⌘F search, ⌘1–9 channels |
 
 In app.toml:
 
 ```toml
 [keys.panels]
-split_right = ["cmd+e"]                     # ⌘D by default
-even = ["ctrl+cmd+=", "opt+cmd+="]          # an action can have up to 4
+split_right = ["cmd+e"]                     # ⌘D and ctrl+w then v by default
+focus_left = ["ctrl+h", "opt+cmd+left"]     # LazyVim's, if you'd rather
+[keys.post]
+copy_text = ["y", "c"]                      # an action can have up to 4
 [keys.thread]
-rename = ["shift+cmd+e"]                    # none by default
 stop_agent = []                             # none: nothing does it from the keyboard
 ```
 
 ```
 pointman config set app.keys.panels.split_right cmd+e
-pointman config set app.keys.panels.even "ctrl+cmd+=,opt+cmd+="
+pointman config set app.keys.panels.focus_left "ctrl+h,opt+cmd+left"
 pointman config set app.keys.thread.stop_agent none
-pointman config unset app.keys.panels.split_right     # ⌘D again
+pointman config unset app.keys.panels.split_right     # the default again
 ```
 
 - **A key** is its modifiers, then the key, joined by `+`: `ctrl`, `opt`, `shift`, `cmd`, and a lowercase
   letter, a digit, one of `` ` - = [ ] \ ; ' , . / `` or a name (`up`, `down`, `left`, `right`, `enter`,
-  `escape`, `tab`, `space`, `delete`, `home`, `end`, `pageup`, `pagedown`, `f1` to `f12`). It takes `ctrl`,
-  `opt` or `cmd`, so it never takes what you type. Core keeps it with the modifiers in that order
-  (`cmd+shift+d` is kept as `shift+cmd+d`), so app.toml, the apps and a clash compare them as they are.
-- **A key does one thing.** Core refuses a change that would give two actions the same key, naming both; to
-  swap two, change both in one `PUT`. The exception: an action marked `several` in keys.toml acts only with two
-  or more panels open, so it may share a key with one that isn't, as ⌥⌘↑ moves to the panel above with several
-  panels and selects a post with one.
+  `escape`, `tab`, `space`, `delete`, `home`, `end`, `pageup`, `pagedown`, `f1` to `f12`). Core keeps it with
+  the modifiers in that order (`cmd+shift+d` is kept as `shift+cmd+d`), so app.toml, the apps and a clash
+  compare them as they are.
+- **A sequence** is up to 3 keys joined by `>`, as in Ghostty: `ctrl+w>h` is ctrl+w, then h; `g>g` is g twice.
+  The next key comes within a second.
+- **Where a key works.** Most actions work anywhere, so a key's first key starts with `ctrl`, `opt` or `cmd`
+  (or is `f1` to `f12`) and never takes what you type. The keys of a place, `list.*`, `post.*`, `sidebar.*`
+  and `files.*`, work only while it has the focus, so they can be a key on its own. A terminal keeps every key
+  without `cmd`, as in Ghostty: there `ctrl+w`, `ctrl+c` and `ctrl+h` are the shell's and Neovim's.
+- **A key does one thing.** Core refuses a change that would give two actions the same key, or one a key that
+  starts another's (`g` and `g>g`), naming both; to swap two, change both in one `PUT`. The exceptions act at
+  different times: an action marked `several` in keys.toml (only with two or more panels open) and one that
+  isn't, as ⌥⌘↑ moves to the panel above with several panels and selects a post with one; and two in
+  different places, as E marks a thread done in the list and edits a selected post.
 - **The apps** lay your keys over keys.toml's and follow `config.updated`, so a change shows in the menus at
-  once. Settings › Keys records a key as you press it. The iPad's Panels menu takes the same panel keys.
+  once (a menu shows an action's first single key). Settings › Keys records a key, or a sequence, as you
+  press it. The iPad's Panels menu takes the same panel keys.
 
 ## Extension settings: a folder each
 

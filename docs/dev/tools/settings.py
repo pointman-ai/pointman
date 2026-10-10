@@ -242,7 +242,7 @@ def takes(k) -> str | None:
     if k.type == "theme":
         return "auto, or a theme's id"
     if k.type == "keys":
-        return "keys, like cmd+d or opt+cmd+up ([] for none): keys/keys.toml has the format"
+        return "keys, like cmd+d, opt+cmd+up or ctrl+w>h ([] for none): keys/keys.toml has the format"
     return None
 
 

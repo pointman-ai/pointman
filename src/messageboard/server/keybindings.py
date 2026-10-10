@@ -1,8 +1,8 @@
-"""The apps' keys (James, thread 5827 [6735]): every action you can bind is in keys/keys.toml, with what it
-does and its keys by default, and each is a setting of yours, `app.keys.<id>` (person_config.KEYS). A key is
-written as its modifiers and then the key itself, joined by "+" (keys.toml's header has the format); core keeps
-each one canonical, its modifiers in the order ctrl, opt, shift, cmd, so the apps, app.toml and a clash
-compare them as they are."""
+"""The apps' keys (James, thread 5827 [6735], [6746], [6771]): every action you can bind is in keys/keys.toml,
+with what it does and its keys by default, and each is a setting of yours, `app.keys.<id>` (person_config.KEYS).
+A key is written as its modifiers and then the key itself, joined by "+", and a sequence's keys by ">" as in
+Ghostty ("ctrl+w>h"); keys.toml's header has the format. Core keeps each one canonical, its modifiers in the
+order ctrl, opt, shift, cmd, so the apps, app.toml and a clash compare them as they are."""
 
 from __future__ import annotations
 
@@ -16,7 +16,9 @@ NAMED = ("up", "down", "left", "right", "enter", "escape", "tab", "space", "dele
          "pageup", "pagedown", *(f"f{n}" for n in range(1, 13)))
 PUNCTUATION = "`-=[]\\;',./"
 MOST = 4                    # keys an action can have
-PLACES = ("list", "post", "files")      # actions taken only there (their ids' first part), never while typing
+STEPS = 3                   # keys in a sequence
+PLACES = ("list", "post", "sidebar", "files")   # actions taken only there (their ids' first part), not while typing
+FUNCTION = {f"f{n}" for n in range(1, 13)}
 
 
 @dataclass(frozen=True)
@@ -45,20 +47,31 @@ def actions() -> tuple[Action, ...]:
 
 
 def place(action_id: str) -> str | None:
-    """Where an action's keys are taken, if only in one place (the thread list, a selected post, a file)."""
+    """Where an action's keys are taken, if only in one place (the thread list, a selected post, the sidebar, a
+    file open full size)."""
     first = action_id.split(".", 1)[0]
     return first if first in PLACES else None
 
 
 def normalize(trigger: str, alone: bool = False) -> str:
-    """A key as core keeps it ("shift+cmd+d" for "cmd+shift+d"'s order), or ValueError saying what's wrong.
-    `alone`: a place's key, which may be a key on its own or with shift."""
+    """A key or a sequence as core keeps it ("shift+cmd+d" for "cmd+shift+d"; "ctrl+w>h"), or ValueError saying
+    what's wrong. `alone`: a place's, whose first key may be one on its own or with shift."""
     if not isinstance(trigger, str) or not trigger.strip():
         raise ValueError("a key, like cmd+d")
     t = trigger.strip()
-    if t.endswith("+"):
+    steps = t.split(">")
+    if len(steps) > STEPS:
+        raise ValueError(f"{t}: at most {STEPS} keys one after the other")
+    out = [_step(t, step, alone or i > 0) for i, step in enumerate(steps)]
+    return ">".join(out)
+
+
+def _step(t: str, step: str, alone: bool) -> str:
+    if not step:
+        raise ValueError(f"{t}: > joins the keys of a sequence, with a key on each side")
+    if step.endswith("+"):
         raise ValueError(f"{t}: + joins a key's parts; for the key + is on, write shift and =")
-    *mods, key = t.split("+")
+    *mods, key = step.split("+")
     seen = set()
     for m in mods:
         if m not in MODIFIERS:
@@ -72,9 +85,9 @@ def normalize(trigger: str, alone: bool = False) -> str:
             raise ValueError(f"{t}: a letter is lowercase; add shift for a capital")
         raise ValueError(f"{t}: {key or 'nothing'} isn't a key (a letter, a digit, one of {PUNCTUATION} or a name "
                          f"like up, enter, escape, f1)")
-    if not alone and not seen & {"ctrl", "opt", "cmd"}:
-        raise ValueError(f"{t}: a key takes ctrl, opt or cmd, so it never takes what you type (only the keys of "
-                         f"the thread list, a post or a file can be one on its own)")
+    if not alone and not seen & {"ctrl", "opt", "cmd"} and key not in FUNCTION:
+        raise ValueError(f"{t}: a key starts with ctrl, opt or cmd (or is f1 to f12), so it never takes what you "
+                         f"type (only the keys of the thread list, a post, the sidebar or a file can be one on its own)")
     return "+".join([m for m in MODIFIERS if m in seen] + [key])
 
 
@@ -93,21 +106,30 @@ def check(value, alone: bool = False) -> list[str]:
 
 
 def clash(bound: dict[str, list[str]]) -> str | None:
-    """What's wrong with these keys (action id: its keys, every action's), if two actions have one key: but
-    for one of the `several` ones (they act only with two or more panels open) and one that isn't, and for
-    two that act in different places (list.*, post.*, files.*)."""
+    """What's wrong with these keys (action id: its keys, every action's), if two actions have one key, or one's
+    key starts another's ("g" and "g>g": the second could never be pressed): but for one of the `several` ones
+    (they act only with two or more panels open) and one that isn't, and for two that act in different places
+    (list.*, post.*, sidebar.*, files.*)."""
     def kind(a: Action) -> str:
         return "several" if a.several else place(a.id) or "anywhere"
 
     def share(x: str, y: str) -> bool:
         return {x, y} == {"several", "anywhere"} or (x != y and x in PLACES and y in PLACES)
 
-    taken: dict[str, list[Action]] = {}
+    def overlap(k: str, j: str) -> bool:
+        a, b = k.split(">"), j.split(">")
+        return a[:len(b)] == b or b[:len(a)] == a
+
+    seen: list[tuple[str, Action]] = []
     for a in actions():
         for k in bound.get(a.id, list(a.keys)):
-            for other in taken.setdefault(k, []):
-                if not share(kind(a), kind(other)):
-                    return (f"{k} would be the key of both {other.id} and {a.id}: a key does one thing, so give "
-                            f"one of them another (both can change at once)")
-            taken[k].append(a)
+            for j, other in seen:
+                if other.id != a.id and not share(kind(a), kind(other)) and overlap(k, j):
+                    what = "the key of both" if k == j else f"{j} for {other.id} and {k} for"
+                    if k == j:
+                        return (f"{k} would be {what} {other.id} and {a.id}: a key does one thing, so give one of them "
+                                f"another (both can change at once)")
+                    return (f"{what} {a.id} would overlap: one starts the other, so the longer could never be "
+                            f"pressed; give one of them another (both can change at once)")
+            seen.append((k, a))
     return None

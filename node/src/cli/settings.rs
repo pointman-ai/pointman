@@ -404,7 +404,7 @@ fn describe(keys: &[Key]) -> String {
         } else if k.kind == "theme" {
             out.push_str("# auto, or a theme's id (pointman themes list)\n");
         } else if k.kind == "keys" {
-            out.push_str("# keys, like cmd+d or shift+cmd+d (ctrl, opt, shift, cmd and a key); [] for none\n");
+            out.push_str("# keys, like cmd+d, shift+cmd+d or ctrl+w>h (ctrl, opt, shift, cmd and a key; > between keys pressed one after the other); [] for none\n");
         } else {
             out.push_str(&format!("# a {}\n", k.kind));
         }
