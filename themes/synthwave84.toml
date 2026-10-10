@@ -1,0 +1,93 @@
+# Synthwave '84: Robb Owen's VS Code theme, as Pointman wears it (James, thread 5827 [6491]). Its deep purple,
+# its pink, cyan and yellow, and what made it: text that glows like neon, here code and thread titles.
+format = 1
+
+[theme]
+id = "synthwave84"
+name = "Synthwave '84"
+summary = "Neon text that glows, on a deep purple night"
+scheme = "dark"
+order = 330
+
+[sky]
+stops = [{ color = "#2A2139", at = 0.0 }, { color = "#262335", at = 0.35 }, { color = "#1E1A2B", at = 0.7 }, { color = "#171520", at = 1.0 }]
+surface = "#FFFFFF0D"
+edge = "#FF7EDB26"
+track = "#FFFFFF1A"
+glows = [{ color = "#FF7EDB1F", x = 0.2, y = 0.0 }, { color = "#36F9F614", x = 0.85, y = 0.05 }]
+
+[hues]
+accent = "#FF7EDB"
+highlight = "#36F9F6"
+alert = "#FE4450"
+warm = "#FF8B39"
+done = "#72F1B8"
+ink = "#262335"
+series = ["#FF7EDB", "#36F9F6", "#FEDE5D", "#72F1B8", "#FF8B39", "#B893CE"]
+
+[syntax]
+plain = "#FFFFFF"
+keyword = "#FEDE5D"
+string = "#FF8B39"
+number = "#F97E72"
+comment = "#848BBD"
+type = "#FF7EDB"
+function = "#36F9F6"
+key = "#72F1B8"
+added = "#72F1B8"
+removed = "#FF7782"
+
+[terminal]
+background = "#262335"
+foreground = "#FFFFFF"
+cursor = "#FF7EDB"
+selection = "#FF7EDB40"
+palette = ["#241B2F", "#FF5C68", "#72F1B8", "#FEDE5D", "#03EDF9", "#FF7EDB", "#36F9F6", "#E0DCEB",
+           "#5C5478", "#FF6E7A", "#9AF7D0", "#FFF0A0", "#6FF4FF", "#FFA6EA", "#8BFBF9", "#FFFFFF"]
+
+[glow]
+code = true
+titles = true
+radius = 6
+strength = 0.85
+
+[scene]
+caption = "A neon horizon at midnight"
+sky = ["#171520", "#241B2F", "#3B2559", "#7A2E7E"]
+motion = true
+
+[[scene.layer]]
+kind = "stars"
+count = 120
+color = "#FFE9FB"
+twinkle = true
+
+[[scene.layer]]
+kind = "ridge"
+base = 0.62
+rise = 0.1
+waves = 9
+phase = 0.8
+top = "#2A1740"
+bottom = "#171520"
+stroke = "#FF7EDB"
+mesh = 2
+
+[[scene.layer]]
+kind = "grid"
+horizon = 0.62
+color = "#36F9F6"
+spacing = 0.07
+rows = 14
+line = 1.2
+floor = ["#2A1740", "#171520"]
+glow = "#FF7EDB66"
+speed = 0.35
+
+[[scene.layer]]
+kind = "scanlines"
+spacing = 3
+weight = 0.5
+color = "#000000"
+opacity = 0.12
+vignette = 0.3

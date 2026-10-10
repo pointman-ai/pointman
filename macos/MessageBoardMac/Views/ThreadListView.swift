@@ -208,6 +208,7 @@ struct ThreadRow: View {
                     Text(thread.title)
                         .fontWeight(thread.unread > 0 ? .semibold : .regular)
                         .lineLimit(2)
+                        .neonGlow(.titles)
                     Spacer(minLength: 6)
                     Text(Fmt.ago(thread.lastPostAt)).font(.caption).foregroundStyle(.secondary)
                 }

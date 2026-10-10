@@ -123,7 +123,20 @@ function paint(canvas, t, time) {
     const text = scheme === "dark" ? "#FFFFFF" : "#000000", y = h * 0.66;
     ctx.fillStyle = hex(t.doc.sky.surface, scheme); ctx.strokeStyle = hex(t.doc.sky.edge, scheme); ctx.lineWidth = 1;
     ctx.beginPath(); ctx.roundRect(16, y, w - 32, 132, 16); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = text; ctx.font = "600 17px -apple-system, sans-serif"; ctx.fillText("Today", 32, y + 32);
+    // a theme's [glow] (Synthwave '84's): its text drawn with a near and a wide halo in its own colour
+    const lit = t.doc.glow, glows = (part) => lit && lit[part] && (lit.strength ?? 0.7) > 0;
+    const neon = (part, color, draw) => {
+      if (glows(part)) {
+        const r = (lit.radius ?? 4) * scale, a = lit.strength ?? 0.7;
+        ctx.save(); ctx.shadowColor = color;
+        ctx.globalAlpha = a; ctx.shadowBlur = r * 2; draw();
+        ctx.globalAlpha = Math.min(1, a * 1.2); ctx.shadowBlur = r * 0.7; draw();
+        ctx.restore();
+      }
+      draw();
+    };
+    ctx.fillStyle = text; ctx.font = "600 17px -apple-system, sans-serif";
+    neon("titles", text, () => ctx.fillText("Today", 32, y + 32));
     ctx.font = "15px -apple-system, sans-serif"; ctx.fillText("A post on the board, on its card", 32, y + 58);
     ctx.fillStyle = hex(t.doc.hues.accent, scheme); ctx.fillText("a link in the accent", 32, y + 82);
     ctx.fillStyle = hex(t.doc.hues.highlight, scheme); ctx.fillText("a highlighted word", 180, y + 82);
@@ -133,6 +146,18 @@ function paint(canvas, t, time) {
     };
     badge(32, t.doc.hues.accent, t.doc.hues.ink ?? "#FFFFFF", "3 new");
     badge(92, t.doc.hues.alert ?? "system.red", t.doc.hues.alert_ink ?? "#FFFFFF", "@2");
+    if (glows("code") && t.doc.syntax) {                 // a line of code on a card of its own, glowing
+      const sx = t.doc.syntax, cy = y + 146;
+      ctx.fillStyle = hex(t.doc.sky.surface, scheme); ctx.beginPath(); ctx.roundRect(16, cy, w - 32, 40, 12); ctx.fill(); ctx.stroke();
+      ctx.font = "14px ui-monospace, Menlo, monospace";
+      let x = 32;
+      for (const [part, color] of [["const ", sx.keyword], ["neon", sx.plain], [" = ", sx.plain], ['"glow"', sx.string],
+                                   ["; ", sx.plain], ["// '84", sx.comment]]) {
+        const c = hex(color, scheme);
+        ctx.fillStyle = c; neon("code", c, () => ctx.fillText(part, x, cy + 25));
+        x += ctx.measureText(part).width;
+      }
+    }
   } catch (e) { if (!t.errors.includes(e.message)) { t.errors.push(e.message); t.card?.showErrors(); } }
 }
 const scratches = [];

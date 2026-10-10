@@ -384,7 +384,7 @@ struct ThreadView: View {
     private func titleBar(_ t: ForumThread) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if !(inPanel && bar == .always) {                    // a strip that's always there has it
-                Text(t.title).font(.title2.bold()).lineLimit(2).textSelection(.enabled)
+                Text(t.title).font(.title2.bold()).lineLimit(2).textSelection(.enabled).neonGlow(.titles)
             }
             HStack(spacing: 6) {
                 if !(inPanel && bar == .always) {                   // and names the channel

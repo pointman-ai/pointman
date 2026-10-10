@@ -369,6 +369,7 @@ struct ThreadRow: View {
                     Text(thread.title)
                         .font(.body.weight(thread.unread > 0 ? .semibold : .regular))
                         .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                        .neonGlow(.titles)
                     Spacer(minLength: 6)
                     if !typeSize.isAccessibilitySize {
                         Text(Fmt.ago(thread.lastPostAt)).font(.caption).foregroundStyle(.secondary)
@@ -797,6 +798,7 @@ struct ThreadView: View {
     private func header(_ t: ForumThread) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(t.title).font(.title3.bold()).textSelection(.enabled)
+                .neonGlow(.titles)
                 .accessibilityIdentifier("thread-title")
             HStack(spacing: 6) {
                 Text(model.channels.first { $0.id == t.channelId }?.title ?? "")

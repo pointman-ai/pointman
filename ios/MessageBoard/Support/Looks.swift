@@ -788,3 +788,45 @@ struct ThemeRow: View {
         .overlay(shape.stroke(.secondary.opacity(0.3), lineWidth: 0.5))
     }
 }
+
+/// Text that glows like neon in its own colours: a theme's `[glow]` (Synthwave '84's, James, thread 5827 [6491]).
+struct Glow: Equatable {
+    /// code glows, each token in its own colour
+    var code = false
+    /// thread titles glow
+    var titles = false
+    /// how far, in points
+    var radius = 4.0
+    /// how bright, 0 to 1
+    var strength = 0.7
+}
+
+/// What glows, when the theme showing says so.
+enum GlowPart { case code, titles }
+
+/// The text drawn twice more behind itself, blurred: a near halo and a wide one, in the text's own colours,
+/// so each token of code glows in its colour. Only when the theme showing glows that part; never hit or read.
+private struct NeonGlow: ViewModifier {
+    let part: GlowPart
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let glow = ActiveLook.shared.shown(scheme).glow
+        if let glow, glow.strength > 0, part == .code ? glow.code : glow.titles {
+            content
+                .background { halo(content, radius: glow.radius, opacity: glow.strength) }
+                .background { halo(content, radius: glow.radius * 0.35, opacity: min(1, glow.strength * 1.2)) }
+        } else {
+            content
+        }
+    }
+
+    private func halo(_ content: Content, radius: Double, opacity: Double) -> some View {
+        content.blur(radius: radius).opacity(opacity).allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+extension View {
+    /// This text glows like neon when the theme showing glows `part` (its `[glow]`).
+    func neonGlow(_ part: GlowPart) -> some View { modifier(NeonGlow(part: part)) }
+}

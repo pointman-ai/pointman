@@ -71,6 +71,12 @@ cursor = "#FF2E97"
 selection = "#FF2E9740"
 palette = ["#000000", "#FF3B3B", ...]   # the 16 ANSI colours, 0 to 15, all or none
 
+[glow]                             # optional: text that glows like neon in its own colours (Synthwave '84's)
+code = true                        # code in posts glows, each token in its own colour
+titles = true                      # thread titles glow, the thread's own and its row in the list
+radius = 6                         # how far it spreads, in points (0.5 to 12, default 4)
+strength = 0.85                    # how bright (0 to 1, default 0.7)
+
 [scene]                            # optional: the picture behind Today and the Mac's list panes
 caption = "Neon sun over the grid" # required with [scene]: Settings › Theme › Background's line
 sky = ["#1A0533", "#3B0A57", "#FF2E97"]   # its own gradient, top to bottom (2 or more)

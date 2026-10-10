@@ -176,6 +176,7 @@ struct PostCode: View {
                     .lineSpacing(2)
                     .fixedSize()                              // as wide as its longest line: no wrapping
                     .textSelection(.enabled)
+                    .neonGlow(.code)                          // a theme that glows (Synthwave '84)
                     .padding(.horizontal, Space.m).padding(.bottom, Space.s)
             }
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)

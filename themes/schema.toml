@@ -64,6 +64,13 @@ keys.cursor = { type = "color", required = true }
 keys.selection = { type = "color", required = true }
 keys.palette = { type = "colors", min = 16, max = 16, doc = "The 16 ANSI colours, 0 to 15" }
 
+[glow]
+doc = "Text that glows like neon, in its own colours (Synthwave '84's). Left out: nothing glows"
+keys.code = { type = "bool", default = false, doc = "Code glows: each token in its own colour" }
+keys.titles = { type = "bool", default = false, doc = "Thread titles glow: the thread's own, and its row in the list" }
+keys.radius = { type = "number", default = 4, min = 0.5, max = 12, doc = "How far the glow spreads, in points" }
+keys.strength = { type = "number", default = 0.7, min = 0, max = 1, doc = "How bright it is" }
+
 [scene]
 doc = "The picture behind Today and the Mac's list panes"
 keys.caption = { type = "string", required = true, max = 40, doc = "Settings › Theme › Background's line" }

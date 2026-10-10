@@ -380,6 +380,8 @@ struct Theme: Identifiable, Equatable {
     /// nil: today's dark terminal
     let terminal: TerminalPalette?
     let scene: ScenePalette?
+    /// text that glows like neon (nil: none does)
+    var glow: Glow? = nil
     /// one the app comes with (else one of yours)
     let builtIn: Bool
     /// its file
@@ -458,6 +460,18 @@ struct Theme: Identifiable, Equatable {
             if case .bool(let b)? = s["motion"] { motion = b }
             scene = ScenePalette(caption: string(s, "caption"), sky: colors(s, "sky"), motion: motion, layers: layers)
         }
+        var glow: Glow?
+        if let g = checked["glow"] {
+            func on(_ key: String) -> Bool { if case .bool(let b)? = g[key] { return b }; return false }
+            func number(_ key: String, _ fallback: Double) -> Double {
+                switch g[key] {
+                case .number(let n)?: n
+                case .int(let n)?: Double(n)
+                default: fallback
+                }
+            }
+            glow = Glow(code: on("code"), titles: on("titles"), radius: number("radius", 4), strength: number("strength", 0.7))
+        }
         return .success(Theme(
             id: themeID, name: string(theme, "name"), summary: string(theme, "summary"), scheme: scheme,
             family: string(theme, "family"), unlock: ThemeUnlock(string(theme, "unlock")), order: order, font: font,
@@ -465,7 +479,7 @@ struct Theme: Identifiable, Equatable {
             hues: Hues(accent: color(hues, "accent"), highlight: color(hues, "highlight"), alert: color(hues, "alert"),
                        warm: color(hues, "warm"), done: color(hues, "done"), ink: color(hues, "ink"),
                        alertInk: color(hues, "alert_ink"), series: colors(hues, "series")),
-            syntax: syntax, terminal: terminal, scene: scene, builtIn: builtIn, source: text))
+            syntax: syntax, terminal: terminal, scene: scene, glow: glow, builtIn: builtIn, source: text))
     }
 
     /// Whether you can pick it: a free one always, one you unlock once earned (and from then on), or

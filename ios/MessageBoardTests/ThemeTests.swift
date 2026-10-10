@@ -423,6 +423,17 @@ final class ThemeTests: XCTestCase {
         XCTAssertFalse(UserDefaults.standard.object(forKey: key) as? Bool ?? Backdrop.defaultOn)
     }
 
+    /// A theme's [glow]: Synthwave '84 glows its code and titles (James, thread 5827 [6491]); one without it, nothing.
+    func testGlowComesFromTheFile() throws {
+        let registry = ThemeRegistry(cache: nil)
+        let synth = try XCTUnwrap(registry.theme("synthwave84"))
+        let glow = try XCTUnwrap(synth.glow)
+        XCTAssertTrue(glow.code && glow.titles)
+        XCTAssertEqual(glow.radius, 6)
+        XCTAssertEqual(glow.strength, 0.85, accuracy: 0.001)
+        XCTAssertNil(try XCTUnwrap(registry.theme("pulse")).glow)
+    }
+
     /// 5: "automatic" is Settings' own.
     func testAutomaticIsReserved() {
         XCTAssertEqual(problems(file { $0 = $0.replacingOccurrences(of: "id = \"neon\"", with: "id = \"automatic\"") }, id: "automatic"),
