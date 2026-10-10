@@ -28,6 +28,13 @@ final class TerminalBytes: NSObject, TerminalViewDelegate {
     func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
 }
 
+/// Ends the run as a failure, never a crash: a trap in an app shows macOS's "quit unexpectedly" dialog on the
+/// screen of whoever's at the Mac, who took it for Pointman (loupe, thread 5827 [6990]).
+func stop(_ why: String) -> Never {
+    print("FAIL", why)
+    exit(1)
+}
+
 var results: [(String, Bool, String)] = []
 func check(_ what: String, _ ok: Bool, _ detail: String = "") {
     results.append((what, ok, detail))
@@ -56,11 +63,11 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
         case "opt": flags.insert(.option)
         case "shift": flags.insert(.shift)
         case "cmd": flags.insert(.command)
-        default: fatalError(m)
+        default: stop("\(m) in \(spec.debugDescription) isn't a modifier")
         }
     }
     if ["left", "right", "up", "down"].contains(key) { flags.formUnion([.function, .numericPad]) }
-    let code = codes[key]!
+    guard let code = codes[key] else { stop("no key code for \(key.debugDescription) in \(spec.debugDescription)") }
     var plain = named[key] ?? key
     if flags.contains(.shift), named[key] == nil { plain = shifted[key] ?? key.uppercased() }
     var typed = plain
@@ -68,9 +75,11 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
         typed = String(UnicodeScalar(UInt8(c.value - 96)))
     }
     return [NSEvent.EventType.keyDown, .keyUp].map {
-        NSEvent.keyEvent(with: $0, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
-                         windowNumber: window.windowNumber, context: nil, characters: typed,
-                         charactersIgnoringModifiers: plain, isARepeat: false, keyCode: code)!
+        guard let e = NSEvent.keyEvent(with: $0, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: window.windowNumber, context: nil, characters: typed,
+                                       charactersIgnoringModifiers: plain, isARepeat: false, keyCode: code)
+        else { stop("no key event for \(spec.debugDescription)") }
+        return e
     }
 }
 
@@ -91,7 +100,8 @@ func member(_ id: Int, _ handle: String, _ name: String, kind: String = "agent")
     ["id": id, "handle": handle, "name": name, "kind": kind]
 }
 func decode<T: Decodable>(_ type: T.Type, _ json: [String: Any]) -> T {
-    try! API.decoder.decode(T.self, from: JSONSerialization.data(withJSONObject: json))
+    do { return try API.decoder.decode(T.self, from: JSONSerialization.data(withJSONObject: json)) }
+    catch { stop("a fixture \(T.self) doesn't decode: \(error)") }
 }
 
 func textView(_ window: NSWindow) -> NSTextView? { window.firstResponder as? NSTextView }

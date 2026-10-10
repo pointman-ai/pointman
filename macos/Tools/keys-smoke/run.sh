@@ -4,7 +4,11 @@
 # An accessory app with its own bundle id: never activated, no Keychain, no notification prompt, nothing
 # typed reaches another app. Unlike the Mac XCTest host, it never takes the focus from the Pointman you use.
 #
-#   macos/Tools/keys-smoke/run.sh        # builds into $TMPDIR/keys-smoke, runs, exits 1 on a failure
+#   macos/Tools/keys-smoke/run.sh               # builds into $TMPDIR/keys-smoke, runs, exits 1 on a failure
+#   macos/Tools/keys-smoke/run.sh --build-only  # builds it and stops
+#
+# Copying it for your own checks? Keep its failures exits (stop(_:)), never traps: an app that crashes puts
+# macOS's "quit unexpectedly" dialog on the screen of whoever's at the Mac (thread 5827 [6990]).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
@@ -64,5 +68,6 @@ cd "$work"
 xcodegen --spec project.yml --quiet
 xcodebuild -project KeysSmoke.xcodeproj -scheme KeysSmoke -configuration Debug -derivedDataPath "$work/build" \
     CODE_SIGNING_ALLOWED=NO build -quiet
+[[ "${1:-}" == "--build-only" ]] && { echo "built: $work/build/Build/Products/Debug/KeysSmoke.app"; exit 0; }
 "$work/build/Build/Products/Debug/KeysSmoke.app/Contents/MacOS/KeysSmoke" 2>&1 | grep -E "^(PASS|FAIL|[0-9]+ of)"
 exit "${PIPESTATUS[0]}"
