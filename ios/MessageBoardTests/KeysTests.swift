@@ -414,7 +414,11 @@ final class KeysTests: XCTestCase {
     /// Settings › Keys saves through PUT /v1/me/config; a clash is core's 400, and its message comes back as
     /// it is, with the keys as they were.
     func testSavingAndCoresClashMessage() async throws {
-        let core = try await ConfigCore.start()
+        let core: ConfigCore
+        do { core = try await ConfigCore.start() } catch let error as NWError where error == .posix(.EPERM) {
+            // the Mac's test host is sandboxed and can't listen; it waited for a listener that never came (loupe, 5827 [6968])
+            throw XCTSkip("This test host can't listen on 127.0.0.1.")
+        }
         defer { core.stop() }
         let model = AppModel(api: API(baseURL: URL(string: "http://127.0.0.1:\(core.port)")!, token: "t"))
         model.config = config([:], version: 3)
@@ -458,13 +462,23 @@ final class ConfigCore: @unchecked Sendable {
             c.start(queue: .global())
             core.read(c, Data())
         }
-        let ready = AsyncStream<Void> { go in
+        let ready = AsyncThrowingStream<Void, Error> { go in
             core.listener.stateUpdateHandler = { state in
-                if case .ready = state { go.yield(); go.finish() }
+                switch state {
+                case .ready: go.yield(); go.finish()
+                case .failed(let error), .waiting(let error): go.finish(throwing: error)
+                case .cancelled: go.finish(throwing: CancellationError())
+                default: break
+                }
             }
         }
         core.listener.start(queue: .global())
-        for await _ in ready { break }
+        do {
+            for try await _ in ready { break }
+        } catch {
+            core.stop()
+            throw error
+        }
         return core
     }
 
