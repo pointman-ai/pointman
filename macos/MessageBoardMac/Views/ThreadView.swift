@@ -597,9 +597,9 @@ struct ThreadView: View {
         }
     }
 
-    /// The keys while a post is selected (Slack's): move, react, edit, delete, reply, copy, leave.
+    /// The keys while a post is selected (Slack's): move, react, edit, delete, reply, copy, leave, each
+    /// keys.toml's post.* with yours over them.
     private func postKey(_ press: KeyPress, _ proxy: ScrollViewProxy) -> KeyPress.Result {
-        if press.modifiers.contains(.command) { return .ignored }       // menu shortcuts go through
         let ids = posts.map(\.id)
         guard let m = posts.first(where: { $0.id == selected }) ?? posts.last else { return .ignored }
         func move(_ by: Int) -> KeyPress.Result {
@@ -608,52 +608,56 @@ struct ThreadView: View {
             if let selected { withAnimation(.snappy(duration: 0.15)) { proxy.scrollTo(selected) } }
             return .handled
         }
-        if reacting, let n = Int(press.characters), (1...MessageRow.quickReactions.count).contains(n) {
+        let plain = !press.modifiers.contains(.command)                  // menu shortcuts go through
+        if reacting, plain, let n = Int(press.characters), (1...MessageRow.quickReactions.count).contains(n) {
             reacting = false
             Task { await react(m, MessageRow.quickReactions[n - 1]) }
             return .handled
         }
-        switch press.key {
-        case .upArrow: return move(-1)
-        case .downArrow: return move(1)
-        case .escape:
-            if reacting { reacting = false } else { postsFocused = false; nav?.replyFocus = true }
+        if reacting, press.key == .escape {                              // Esc lets go of R, whatever Back to Typing's keys
+            reacting = false
             return .handled
-        case .leftArrow:
-            postsFocused = false
-            nav?.listFocus = true
-            return .handled
-        case .return:
+        }
+        let mine = m.author?.id == model.me?.id && !m.deleted && !m.isDailies
+        switch Keys.shared.pressed(in: "post") {
+        case "post.next": return move(1)
+        case "post.previous": return move(-1)
+        case "post.react": reacting = true
+        case "post.edit":
+            if mine { editing = m } else { model.notice = "You can only edit your own posts" }
+        case "post.delete":
+            if mine { deleting = m } else { model.notice = "You can only delete your own posts" }
+        case "post.reply":
             text = PostActions.reply(to: m, me: model.me?.id, draft: text)
             postsFocused = false
             nav?.replyFocus = true
-            return .handled
-        case .delete, .deleteForward:
-            if m.author?.id == model.me?.id && !m.deleted && !m.isDailies { deleting = m }
-            else { model.notice = "You can only delete your own posts" }
-            return .handled
+        case "post.copy_link":
+            Pasteboard.copy(PostActions.link(m))
+            model.notice = "Copied the post's link"
+        case "post.copy_text":
+            Pasteboard.copy(m.body)
+            model.notice = "Copied the post"
+        case "post.to_reply":
+            postsFocused = false
+            nav?.replyFocus = true
+        case "post.to_list":
+            postsFocused = false
+            nav?.listFocus = true
         default:
-            break
+            return plain ? otherKey(press, m) : .ignored
         }
+        return .handled
+    }
+
+    /// A selected post's keys that aren't keys.toml's: a card's answer, and ? for every key.
+    private func otherKey(_ press: KeyPress, _ m: Message) -> KeyPress.Result {
         switch press.characters.lowercased() {
-        case "k": return move(-1)
-        case "j": return move(1)
-        case "r": reacting = true
-        case "e":
-            if m.author?.id == model.me?.id && !m.deleted && !m.isDailies { editing = m }
-            else { model.notice = "You can only edit your own posts" }
         case "a" where m.folder?.isOpen == true || m.permission?.isOpen == true,
              "n" where m.folder?.isOpen == true || m.permission?.isOpen == true:
             // a card's answer by keyboard (James, 5179 [5994]): A allows or approves, N says not now
             let allow = press.characters.lowercased() == "a"
             if m.folder?.isOpen == true { NotificationCenter.default.post(name: .folderCardKey, object: FolderCardKey(message: m.id, allow: allow)) }
             if m.permission?.isOpen == true { NotificationCenter.default.post(name: .permissionCardKey, object: FolderCardKey(message: m.id, allow: allow)) }
-        case "l":
-            Pasteboard.copy(PostActions.link(m))
-            model.notice = "Copied the post's link"
-        case "c":
-            Pasteboard.copy(m.body)
-            model.notice = "Copied the post"
         case "?":
             NotificationCenter.default.post(name: .keyMap, object: nil)
         default:

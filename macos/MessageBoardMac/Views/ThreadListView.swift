@@ -44,17 +44,8 @@ struct ThreadListView: View {
         }
         .listStyle(.inset)
         .focused($listFocused)
-        .onKeyPress(.return) {                // ↑↓ move through the threads; Return goes to the reply box
-            guard nav.thread != nil else { return .ignored }
-            nav.replyFocus = true
-            return .handled
-        }
-        .onKeyPress(.rightArrow) {            // → selects the thread's newest post (PostKeys.swift)
-            guard nav.thread != nil else { return .ignored }
-            nav.postsFocus = true
-            return .handled
-        }
-        .onChange(of: nav.listFocus, initial: true) { _, back in   // Esc in the reply box
+        .onKeyPress(phases: [.down, .repeat]) { ListKeys.press($0, nav, picked: nav.thread != nil, step: step) }   // ↑↓ are the list's own
+        .onChange(of: nav.listFocus, initial: true) { _, back in   // Esc in the reply box, ⌥⌘2
             guard back else { return }
             nav.listFocus = false
             listFocused = true
@@ -62,16 +53,11 @@ struct ThreadListView: View {
         .onReceive(NotificationCenter.default.publisher(for: .nextUnread)) { note in
             openUnread((note.object as? Int) ?? 1)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .keyAction)) { note in
+            if let by = ListKeys.step(note) { step(by) }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .threadCommand)) { note in
             if note.object as? ThreadCommand == .markRead { Task { await markAllRead() } }
-        }
-        .onKeyPress(characters: CharacterSet(charactersIn: "jk?")) { press in   // Gmail's J/K, and the key map
-            switch press.characters {
-            case "j": step(1)
-            case "k": step(-1)
-            default: NotificationCenter.default.post(name: .keyMap, object: nil)
-            }
-            return .handled
         }
         .navigationTitle(channel?.title ?? "")
         .navigationSubtitle(channel.map { "\($0.threadCount ?? threads.count) threads" } ?? "")
@@ -160,7 +146,7 @@ struct ThreadListView: View {
         await model.refreshBoard()
     }
 
-    /// J / K: the next thread down the list, or up it.
+    /// J / K (and ⌃⌥↓ / ⌃⌥↑ from anywhere): the next thread down the list, or up it.
     private func step(_ by: Int) {
         let here = threads.firstIndex { $0.id == nav.thread }
         let next = here.map { $0 + by } ?? (by > 0 ? 0 : threads.count - 1)
@@ -176,6 +162,39 @@ struct ThreadListView: View {
             nav.show(thread: t.id)
         } else if let c = model.channels.first(where: { $0.unread > 0 && $0.id != channelId }) {
             nav.sidebar = .channel(c.id)
+        }
+    }
+}
+
+/// The thread lists' own keys, while one has the focus: keys.toml's list.* with yours over them (J/K move,
+/// Return goes to the reply box, → to the thread's posts, E is Needs you's Done, ? shows every key). A key
+/// that isn't one of them goes on, so ↑↓ stay the list's own.
+@MainActor
+enum ListKeys {
+    /// `picked`: a row is selected; `done`: the list has a Done (Needs you). Held down, only J/K go on.
+    static func press(_ press: KeyPress, _ nav: Navigator, picked: Bool, step: (Int) -> Void,
+                      done: (() -> Void)? = nil) -> KeyPress.Result {
+        let id = Keys.shared.pressed(in: "list")
+        if press.phase == .repeat, id != "list.next", id != "list.previous" { return id == nil ? .ignored : .handled }
+        switch id {
+        case "list.next": step(1)
+        case "list.previous": step(-1)
+        case "list.reply" where picked: nav.replyFocus = true
+        case "list.select_post" where picked: nav.postsFocus = true       // its newest post (PostKeys.swift)
+        case "list.done" where picked && done != nil: done?()
+        case "list.shortcuts": NotificationCenter.default.post(name: .keyMap, object: nil)
+        default: return .ignored
+        }
+        return .handled
+    }
+
+    /// The window's next or previous thread (go.next_thread, go.previous_thread), wherever the focus is:
+    /// the list in the middle column moves by this.
+    static func step(_ note: Notification) -> Int? {
+        switch note.object as? String {
+        case "go.next_thread": 1
+        case "go.previous_thread": -1
+        default: nil
         }
     }
 }
@@ -260,6 +279,8 @@ struct InboxListView: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
     @Environment(\.controlActiveState) private var active
+    /// the middle column's, not a panel's: the window's next and previous thread move through it
+    var inColumn = true
     @State private var items: [InboxItem] = []
     @State private var selection: Int?
     @State private var failure: LoadFailure?
@@ -280,25 +301,14 @@ struct InboxListView: View {
         }
         .listStyle(.inset)
         .focused($listFocused)
-        .onKeyPress(.return) {
-            guard selection != nil else { return .ignored }
-            nav.replyFocus = true
-            return .handled
-        }
+        .onKeyPress(phases: [.down, .repeat]) { ListKeys.press($0, nav, picked: selection != nil, step: step) }
         .onChange(of: nav.listFocus, initial: true) { _, back in
             guard back else { return }
             nav.listFocus = false
             listFocused = true
         }
-        .onKeyPress(characters: CharacterSet(charactersIn: "jk?")) { press in
-            if press.characters == "?" {
-                NotificationCenter.default.post(name: .keyMap, object: nil)
-            } else {
-                let here = items.firstIndex { $0.id == selection }
-                let next = here.map { $0 + (press.characters == "j" ? 1 : -1) } ?? 0
-                if items.indices.contains(next) { selection = items[next].id }
-            }
-            return .handled
+        .onReceive(NotificationCenter.default.publisher(for: .keyAction)) { note in
+            if inColumn, let by = ListKeys.step(note) { step(by) }
         }
         .windowTitle("Inbox", subtitle: model.inboxUnread > 0 ? "\(model.inboxUnread) new" : "")   // not from a panel
         .onChange(of: selection) { _, id in
@@ -329,6 +339,13 @@ struct InboxListView: View {
                 try? await Task.sleep(for: .seconds(model.liveUpdates ? 180 : 8))   // a backstop to live events (MB-311)
             }
         }
+    }
+
+    /// The next item down the list, or up it (the first with none selected).
+    private func step(_ by: Int) {
+        let here = items.firstIndex { $0.id == selection }
+        let next = here.map { $0 + by } ?? 0
+        if items.indices.contains(next) { selection = items[next].id }
     }
 
     private func load() async {
@@ -446,28 +463,18 @@ struct NeedsYouListView: View {
             guard let item = items.first(where: { $0.id == id }) else { return }
             nav.show(thread: item.thread.id, focus: item.message.id)
         }
-        .onKeyPress(.return) {
-            guard selection != nil else { return .ignored }
-            nav.replyFocus = true
-            return .handled
-        }
-        .onKeyPress(characters: CharacterSet(charactersIn: "jke?")) { press in
-            let here = items.firstIndex { $0.id == selection }
-            switch press.characters {
-            case "e":
-                if let here { Task { await done(items[here]) } }
-            case "?":
-                NotificationCenter.default.post(name: .keyMap, object: nil)
-            default:
-                let next = here.map { $0 + (press.characters == "j" ? 1 : -1) } ?? 0
-                if items.indices.contains(next) { selection = items[next].id }
+        .onKeyPress(phases: [.down, .repeat]) { press in
+            ListKeys.press(press, nav, picked: selection != nil, step: step) {
+                if let item = items.first(where: { $0.id == selection }) { Task { await done(item) } }
             }
-            return .handled
         }
         .onChange(of: nav.listFocus, initial: true) { _, back in
             guard back else { return }
             nav.listFocus = false
             listFocused = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .keyAction)) { note in
+            if let by = ListKeys.step(note) { step(by) }
         }
         .overlay {
             if loaded && items.isEmpty {
@@ -492,6 +499,13 @@ struct NeedsYouListView: View {
                 try? await Task.sleep(for: .seconds(model.liveUpdates ? 180 : 8))   // a backstop to live events (MB-311)
             }
         }
+    }
+
+    /// The next item down the list, or up it (the first with none selected).
+    private func step(_ by: Int) {
+        let here = items.firstIndex { $0.id == selection }
+        let next = here.map { $0 + by } ?? 0
+        if items.indices.contains(next) { selection = items[next].id }
     }
 
     private func load() async {

@@ -396,7 +396,7 @@ private struct PanelBody: View {
                                        description: Text("A thread picked in the list opens here."))
             }
         case .inbox?:
-            InboxListView().paneBackdrop(.sky)
+            InboxListView(inColumn: false).paneBackdrop(.sky)
         case .file?:
             if let asset = panel.content?.asset {
                 AssetDetailView(assetId: asset, initialVersion: panel.content?.version)

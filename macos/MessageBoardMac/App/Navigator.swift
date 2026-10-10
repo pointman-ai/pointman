@@ -55,8 +55,10 @@ final class Navigator {
     /// The reply box should take the keys (Return or a click in a list). Opening a thread doesn't
     /// do it by itself, so ↑↓ keep moving through the list.
     var replyFocus = false
-    /// The list beside the thread should take the keys back (Esc in the reply box).
+    /// The list beside the thread should take the keys back (Esc in the reply box, ⌥⌘2).
     var listFocus = false
+    /// The sidebar should take the keys (⌥⌘1): ↑↓ move through it, Return goes on to the list.
+    var sidebarFocus = false
     /// The open thread's posts should take the keys, the newest selected (⇧Tab in the reply box,
     /// → in the list, ⌥⌘↑): PostKeys.swift.
     var postsFocus = false

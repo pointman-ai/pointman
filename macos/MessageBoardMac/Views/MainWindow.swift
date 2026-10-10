@@ -93,6 +93,9 @@ struct BoardSplitView: View {
         .searchable(text: $nav.search, placement: .sidebar, prompt: "Search the board")
         .searchFocused($searchFocused)
         .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in searchFocused = true }
+        .onReceive(NotificationCenter.default.publisher(for: .keyAction)) { note in
+            if let id = note.object as? String { keyAction(id) }
+        }
         .task { await live() }
         .task { await model.followEvents() }        // others' posts the moment they're written
         .task { await model.registerDevice() }      // MB-271: this device's key, for signed terminals
@@ -230,6 +233,56 @@ struct BoardSplitView: View {
         return nav.sidebar == .roadmap
     }
 
+    /// whether the sidebar shows: a project's board has two columns, the rest three
+    private var sidebarShown: Bool { onBoard ? columns != .detailOnly : columns == .all }
+
+    /// the middle column is a list of threads (a channel's, the inbox, Needs you), which can take the keys
+    private var middleList: Bool {
+        guard !onBoard, nav.search.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+        switch nav.sidebar {
+        case .channel?, .inbox?, .needsYou?, nil: return true
+        default: return false
+        }
+    }
+
+    /// The keys for the window's parts (MacActions posts them, keys.toml's): the sidebar shown or hidden,
+    /// the focus in it or in the thread list, and the channel next to the open one. The next and previous
+    /// thread are the list's (ListKeys).
+    private func keyAction(_ id: String) {
+        let snappy = Animation.snappy(duration: 0.25)
+        switch id {
+        case "view.sidebar":
+            let show = !sidebarShown
+            withAnimation(snappy) { columns = show ? .all : (onBoard ? .detailOnly : .doubleColumn) }
+            fold.folded = false                    // yours: widening the window doesn't bring it back
+        case "focus.sidebar":
+            if sidebarShown { nav.sidebarFocus = true; return }
+            withAnimation(snappy) { columns = .all }
+            Task { try? await Task.sleep(for: .milliseconds(300)); nav.sidebarFocus = true }   // once it's there
+        case "focus.threads":
+            guard middleList else { return }
+            if nav.pageFills {                     // a page has the window: the columns come back first
+                nav.pageFull = false
+                Task { try? await Task.sleep(for: .milliseconds(300)); nav.listFocus = true }
+            } else {
+                nav.listFocus = true
+            }
+        case "go.next_channel": stepChannel(1)
+        case "go.previous_channel": stepChannel(-1)
+        default: break
+        }
+    }
+
+    /// The channel below (1) or above (-1) the open one in the sidebar, channels then direct messages;
+    /// from anything else there, the first (or the last).
+    private func stepChannel(_ by: Int) {
+        let order = model.channels.filter { !$0.isDM } + model.channels.filter(\.isDM)
+        var here: Int?
+        if case .channel(let id)? = nav.sidebar { here = order.firstIndex { $0.id == id } }
+        let next = here.map { $0 + by } ?? (by > 0 ? 0 : order.count - 1)
+        if order.indices.contains(next) { nav.sidebar = .channel(order[next].id) }
+    }
+
     private var currentChannel: Int? {
         if case .channel(let id) = nav.sidebar { return id }
         return model.channels.first { !$0.isDM }?.id
@@ -352,6 +405,7 @@ struct RouteView: View {
 struct Sidebar: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
+    @FocusState private var focused: Bool
 
     private var channels: [Channel] { model.channels.filter { !$0.isDM } }
     private var dms: [Channel] { model.channels.filter(\.isDM) }
@@ -409,6 +463,16 @@ struct Sidebar: View {
             }
         }
         .listStyle(.sidebar)
+        .focused($focused)
+        .onChange(of: nav.sidebarFocus, initial: true) { _, now in   // ⌥⌘1: ↑↓ open what they move to
+            guard now else { return }
+            nav.sidebarFocus = false
+            focused = true
+        }
+        .onKeyPress(.return) {                     // on to its list (focus.threads), where there is one
+            NotificationCenter.default.post(name: .keyAction, object: "focus.threads")
+            return .handled
+        }
         .onChange(of: nav.sidebar) { _, _ in nav.search = "" }
         .task {
             guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }

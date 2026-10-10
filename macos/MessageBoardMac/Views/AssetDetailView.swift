@@ -659,18 +659,23 @@ struct AssetPager: View {
             .focusable()
             .focusEffectDisabled()
             .focused($focused)
-            .onKeyPress(.leftArrow) { step(-1) ? .handled : .ignored }
-            .onKeyPress(.rightArrow) { step(1) ? .handled : .ignored }
+            .onKeyPress(phases: [.down, .repeat]) { _ in  // ← → (keys.toml's files.*, yours over them)
+                switch Keys.shared.pressed(in: "files") {
+                case "files.next": step(1) ? .handled : .ignored
+                case "files.previous": step(-1) ? .handled : .ignored
+                default: .ignored
+                }
+            }
             // a three-column window doesn't show toolbar items or titles from views pushed in the
             // detail column, so the thread's position and arrows sit over the page itself
             .safeAreaInset(edge: .top, spacing: 0) {
                 if pages.count > 1 {
                     HStack(spacing: 10) {
                         Button { _ = step(-1) } label: { Image(systemName: "chevron.left") }
-                            .disabled(index == 0).help("Previous file in the thread (←)")
+                            .disabled(index == 0).help(Self.help("Previous file in the thread", "files.previous"))
                         Text("\(index + 1) of \(pages.count)").font(.callout.monospacedDigit().weight(.medium))
                         Button { _ = step(1) } label: { Image(systemName: "chevron.right") }
-                            .disabled(index == pages.count - 1).help("Next file in the thread (→)")
+                            .disabled(index == pages.count - 1).help(Self.help("Next file in the thread", "files.next"))
                     }
                     .buttonStyle(.borderless).clickable()
                     .padding(.horizontal, 12).padding(.vertical, 5)
@@ -682,6 +687,12 @@ struct AssetPager: View {
             }
             .task { focused = true; await load() }
             .task(id: selection) { prefetchNeighbours() }
+    }
+
+    /// "Next file in the thread (→)": with the action's keys in force, if it has any
+    private static func help(_ what: String, _ id: String) -> String {
+        let keys = Keys.shared.label(id)
+        return keys.isEmpty ? what : "\(what) (\(keys))"
     }
 
     private func step(_ delta: Int) -> Bool {
