@@ -282,24 +282,13 @@ struct BoardSplitView: View {
     private func focusAcross(_ d: PanelDirection) {
         switch (nav.keysIn, d) {
         case (.sidebar?, .left): break
-        case (.sidebar?, _): if middleList { keyAction("focus.threads") } else { enterPanel() }
+        case (.sidebar?, _): if middleList { keyAction("focus.threads") } else { nav.enterPanel() }
         case (.list?, .left): keyAction("focus.sidebar")
-        case (.list?, _): enterPanel()
+        case (.list?, _): nav.enterPanel()
         case (nil, _):
-            if nav.panels.moveFocus(d) || d != .left { return }
-            keyAction(middleList ? "focus.threads" : "focus.sidebar")
-        }
-    }
-
-    /// The keys into the focused panel: a thread's posts (its newest selected), a terminal's lines; else
-    /// out of the sidebar and the list.
-    private func enterPanel() {
-        NSApp.keyWindow?.makeFirstResponder(nil)
-        guard let content = nav.panels.focusedPanel?.content else { return }
-        switch content.kind {
-        case .thread where nav.detailPath.isEmpty: nav.postsFocus = true
-        case .terminal: if let id = content.session.flatMap(UUID.init(uuidString:)) { MacTerminalViewCache.focus(id) }
-        default: break
+            let typing = Navigator.typing
+            if nav.panels.moveFocus(d) { nav.enterPanel(typing: typing); return }
+            if d == .left { keyAction(middleList ? "focus.threads" : "focus.sidebar") }
         }
     }
 

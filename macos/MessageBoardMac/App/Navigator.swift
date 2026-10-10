@@ -1,3 +1,5 @@
+import AppKit
+import SwiftTerm
 import Foundation
 import Observation
 import SwiftUI
@@ -173,5 +175,28 @@ final class Navigator {
         }
         open(route)
         return true
+    }
+}
+
+extension Navigator {
+    /// Whether the keys are in something you type into: a reply box, a terminal.
+    @MainActor static var typing: Bool {
+        let responder = PanelKeys.window?.firstResponder
+        return (responder as? NSTextView)?.isEditable == true || responder is TerminalView
+    }
+
+    /// The keys into the focused panel, after a key moved the focus there, so what you type goes where the
+    /// outline is (James, thread 1018 [7147]): a thread's reply box if you were `typing`, else its posts (the
+    /// newest selected); a terminal's lines; a page takes them itself. None stay with the panel you left.
+    @MainActor func enterPanel(typing: Bool = false) {
+        PanelKeys.window?.makeFirstResponder(nil)
+        guard let content = panels.focusedPanel?.content else { return }
+        switch content.kind {
+        case .thread where detailPath.isEmpty:
+            if let t = content.thread, thread != t { show(thread: t) }     // its views take the keys for nav.thread
+            if typing { replyFocus = true } else { postsFocus = true }
+        case .terminal: if let id = content.session.flatMap(UUID.init(uuidString:)) { MacTerminalViewCache.focus(id) }
+        default: break
+        }
     }
 }

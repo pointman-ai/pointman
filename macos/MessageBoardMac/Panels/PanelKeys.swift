@@ -60,6 +60,9 @@ enum PanelKeys {
         }
     }
 
+    /// The window the panels are in (the key window is another while Settings has the keys).
+    static var window: NSWindow? { NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true } }
+
     private static func isMain(_ window: NSWindow?) -> Bool {
         guard let window, window.attachedSheet == nil else { return false }
         return window.identifier?.rawValue.hasPrefix("main") == true

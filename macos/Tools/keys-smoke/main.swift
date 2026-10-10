@@ -396,6 +396,39 @@ Task { @MainActor in
     await settle(0.2)
     check("⌃W still reaches the terminal", bytes.sent.contains([0x17]) && Keys.shared.pending == nil, "sent \(bytes.sent)")
 
+    // 8. what you type goes with the focus (1018 [7147]): two threads side by side, ⌥H from the right one's reply box
+    // lands in the left one's, from its posts in the left one's posts, and from a terminal in the left one's reply box
+    window.makeFirstResponder(nil)
+    nav.panels.focus(nav.panels.tree.leaves.last!.id)
+    nav.panels.split(.h, content: .thread(102))
+    nav.panels.split(.h, content: .thread(103))
+    await settle(0.6)
+    let pair = nav.panels.tree.leaves.map(\.id).suffix(2)
+    let (west, east) = (pair.first!, pair.last!)
+    nav.replyFocus = true
+    await settle(0.6)
+    let rightBox = textView(window)?.delegate as AnyObject?
+    let movedFromReply = await across("opt+h", from: east, window.firstResponder)
+    await settle(0.4)
+    let leftBox = textView(window)?.delegate as AnyObject?
+    check("⌥H from a reply box: typing goes on in the left thread's", movedFromReply == west && nav.thread == 102
+          && rightBox != nil && leftBox != nil && leftBox !== rightBox,
+          "focused left \(movedFromReply == west), thread \(nav.thread ?? -1), boxes \(rightBox != nil) → \(leftBox != nil), same \(leftBox === rightBox)")
+    nav.panels.focus(east)
+    await settle(0.4)
+    nav.postsFocus = true
+    await settle(0.5)
+    let postsBefore = window.firstResponder.map { "\(type(of: $0))" } ?? "nil"
+    let movedFromPosts = await across("opt+h", from: east, window.firstResponder)
+    await settle(0.4)
+    check("⌥H from a thread's posts: the left thread's posts have the keys", movedFromPosts == west && nav.thread == 102
+          && textView(window) == nil && window.firstResponder !== window,
+          "thread \(nav.thread ?? -1), first responder \(postsBefore) → \(window.firstResponder.map { "\(type(of: $0))" } ?? "nil")")
+    let movedFromTerminal = await across("opt+h", from: east, terminal)
+    await settle(0.4)
+    check("⌥H from a terminal: typing goes on in the left thread's reply box", movedFromTerminal == west && textView(window) != nil,
+          "first responder \(window.firstResponder.map { "\(type(of: $0))" } ?? "nil")")
+
     let failed = results.filter { !$0.1 }
     print("\(results.count - failed.count) of \(results.count) passed")
     window.orderOut(nil)

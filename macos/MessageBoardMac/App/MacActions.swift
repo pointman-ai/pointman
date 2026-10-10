@@ -49,7 +49,12 @@ struct MacActions {
             post(.keyAction, id)
             return true
         }
-        if let d = Self.direction(id, after: "panels.focus_") { return panels.moveFocus(d) }
+        if let d = Self.direction(id, after: "panels.focus_") {
+            let typing = Navigator.typing
+            guard panels.moveFocus(d) else { return false }
+            nav.enterPanel(typing: typing)
+            return true
+        }
         if let d = Self.direction(id, after: "panels.swap_") { return withAnimation(snappy) { panels.swap(d) } }
         if let d = Self.direction(id, after: "panels.resize_") {
             withAnimation(.snappy(duration: 0.15)) { panels.resize(d) }
@@ -87,8 +92,10 @@ struct MacActions {
         case "panels.reopen": withAnimation(snappy) { panels.reopen() }
         case "panels.zoom": withAnimation(snappy) { panels.toggleZoom() }
         case "panels.even": withAnimation(snappy) { panels.even() }
-        case "panels.focus_previous": panels.focusNext(forward: false)
-        case "panels.focus_next": panels.focusNext(forward: true)
+        case "panels.focus_previous", "panels.focus_next":
+            let typing = Navigator.typing, was = panels.focused
+            panels.focusNext(forward: id == "panels.focus_next")
+            if panels.focused != was { nav.enterPanel(typing: typing) }
         case "panels.save_layout": post(.saveLayout)
         default: return false
         }
