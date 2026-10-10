@@ -704,7 +704,8 @@ async fn node_stops_cleanly_and_removes_its_socket() {
     core.hello(5.0).await.unwrap();
     node.socket_ready().await;
     unsafe { libc::kill(node.child.id() as i32, libc::SIGTERM) };
-    let gone = core.wait(3.0, |e| matches!(e, Event::Gone { .. }).then_some(())).await;
+    // 10 s: at a load of 14 the node took longer than 3 to say goodbye (9 and 10 Oct)
+    let gone = core.wait(10.0, |e| matches!(e, Event::Gone { .. }).then_some(())).await;
     assert!(gone.is_some(), "core sees the node leave");
     let status = node.exited(5.0).await;
     assert!(status.success());
