@@ -25,6 +25,7 @@ struct TerminalSheet: View {
             }
             .lookSky()
             .navigationTitle(choosing ? "Open a terminal" : session.target.title)
+            .terminalPath(choosing || !session.isLive ? nil : session.path)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -604,5 +605,18 @@ extension ThemeColor {
             return SwiftTerm.Color(red: v(0), green: v(1), blue: v(2))
         }
         return SwiftTerm.Color(red: UInt16(r) * 257, green: UInt16(g) * 257, blue: UInt16(b) * 257)
+    }
+}
+
+extension View {
+    /// The way a live terminal's frames go (this Mac, home or via core; thread 6653), under its title
+    /// where iOS draws a subtitle.
+    @ViewBuilder
+    func terminalPath(_ path: TermPath?) -> some View {
+        if #available(iOS 26.0, *), let path {
+            navigationSubtitle(path.label)
+        } else {
+            self
+        }
     }
 }

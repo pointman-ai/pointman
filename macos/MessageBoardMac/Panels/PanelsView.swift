@@ -181,15 +181,16 @@ enum PanelTitles {
         case .artifact: return "artifact"
         case .project: return content.project.flatMap { model.connectedProjects.project($0)?.ext }
         case .terminal:
-            // what the live box said, now the box is gone (James, 4841 [5719]): a session's keys, the connection
+            // what the live box said, now the box is gone (James, 4841 [5719]): the path its frames take
+            // (this Mac, home or via core; thread 6653), a session's keys, the connection
             guard let s = content.session.flatMap({ id in model.terminals.first { $0.id.uuidString == id } }) else { return nil }
             switch s.phase {
             case .connecting, .opening: return "connecting…"
             case .closed: return "closed"
             case .live:
-                let words = [s.target.kind == .session ? (s.keysOn ? "you have the keys" : "read-only") : nil,
-                             s.reconnected > 0 ? "reconnected" : nil].compactMap { $0 }
-                return words.isEmpty ? nil : words.joined(separator: " · ")
+                return [s.path.label, s.target.kind == .session ? (s.keysOn ? "you have the keys" : "read-only") : nil,
+                        s.lost > 0 ? "some output was lost" : nil, s.reconnected > 0 ? "reconnected" : nil]
+                    .compactMap { $0 }.joined(separator: " · ")
             }
         case .pane:
             // an agent's pane says who opened it (panes.md, "Agents drive panes")

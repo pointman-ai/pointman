@@ -185,19 +185,26 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual(session.phase, .closed("A frame didn't open with this terminal's key, so it was closed."))
     }
 
-    /// Each side's seq is exactly the last plus 1, from 0: a frame that comes twice, or one missing, closes it.
+    /// Each side's seq counts from 0, and frames are taken in that order whichever path they came by
+    /// (direct paths, thread 6653): a copy is dropped, and one above the next waits for the gap to fill,
+    /// then is taken anyway after the hold. None of it closes the terminal.
     @MainActor
-    func testASeqThatIsntTheNextCloses() async throws {
-        for (seqs, last) in [([0, 0], 0), ([0, 2], 0), ([1], nil)] as [([UInt64], UInt64?)] {
+    func testFramesAreTakenInSeqOrder() async throws {
+        TerminalSession.gapHold = .milliseconds(80)
+        defer { TerminalSession.gapHold = .seconds(2) }
+        for (seqs, early, taken) in [([0, 0], 1, 1), ([0, 2], 1, 2), ([1], 0, 1), ([1, 0], 2, 2)] as [([UInt64], Int, Int)] {
             let wire = FakeStream()
             let node = TermCipher(key: Self.key)
             let session = TerminalSession(.session("scene", on: "studio"), cipher: TermCipher(key: Self.key))
             session.resized(cols: 80, rows: 24)
             await session.start(socket: { wire }, open: { _ in "term_9" }, sealedKey: try session.sealedKey(to: Self.pub))
             for seq in seqs { wire.push(["t": "term", "id": "term_9", "seq": seq, "data": try node.seal(Data("x".utf8), seq: seq, direction: 1)]) }
-            try await waitFor { !session.isOpen }
-            XCTAssertEqual(session.phase, .closed("Some of what the node sent went missing or came twice, so it was closed."), "\(seqs)")
-            XCTAssertEqual(session.bytesIn, last == nil ? 0 : 1)
+            try await Task.sleep(for: .milliseconds(30))
+            XCTAssertEqual(session.bytesIn, early, "before the hold: \(seqs)")
+            try await waitFor { session.bytesIn == taken }
+            XCTAssertEqual(session.bytesIn, taken, "after it: \(seqs)")
+            XCTAssertTrue(session.isOpen, "\(seqs)")
+            session.close()
         }
     }
 

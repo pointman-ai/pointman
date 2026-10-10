@@ -1,0 +1,686 @@
+import CryptoKit
+import Network
+import XCTest
+#if os(macOS)
+@testable import Message_Board
+#else
+@testable import MessageBoard
+#endif
+
+/// Direct paths (Support/TerminalDirect.swift; docs/dev/terminals.md, "Direct paths"; thread 6653): the
+/// attach as the node checks it (vectors from Python's hmac and hashlib), the race, a bad proof, frames in
+/// seq order across paths, acks, falling back to core and attaching again, all against fake listeners;
+/// and one attach over a real WebSocket on 127.0.0.1. Nothing here reaches the board, the Keychain or
+/// ~/.config. Compiled into the Mac's tests too.
+@MainActor
+final class TerminalDirectTests: XCTestCase {
+    static let key = SymmetricKey(data: Data(0..<32))
+
+    // MARK: - the attach, as the node has it
+
+    /// HKDF-SHA256(key, no salt, "pointman-term-attach-v1"), and HMAC-SHA256 of "app" ‖ node's challenge ‖
+    /// id and "node" ‖ app's challenge ‖ id: Python's `hmac.new(prk, info + b"\x01", sha256)` and
+    /// `hmac.new(attach, b"app" + nc + b"term_7", sha256)`.
+    func testTheAttachKeyAndProofs() {
+        let attach = TermAttach.key(Self.key)
+        XCTAssertEqual(attach.withUnsafeBytes { Data($0) }.hex,
+                       "1f6ab9acca5a6b5324d249810f9c8deb64c7e608eab42c40729f9ee8f105b829")
+        let nodeChallenge = Data(16..<32), appChallenge = Data(32..<48)
+        XCTAssertEqual(TermAttach.proof("app", challenge: nodeChallenge, id: "term_7", key: attach).base64EncodedString(),
+                       "Zi0RXUpb8jYL01vGcdLAuzvwmCdHH0XT8JrasYH8nSQ=")
+        XCTAssertEqual(TermAttach.proof("node", challenge: appChallenge, id: "term_7", key: attach).base64EncodedString(),
+                       "EswOh7/9FeNjkzlFLRgAph/BvS9ztUbSsPXrRDbVmzg=")
+        let good = Data(base64Encoded: "EswOh7/9FeNjkzlFLRgAph/BvS9ztUbSsPXrRDbVmzg=")!
+        XCTAssertTrue(TermAttach.verify(good, "node", challenge: appChallenge, id: "term_7", key: attach))
+        XCTAssertFalse(TermAttach.verify(good, "node", challenge: appChallenge, id: "term_8", key: attach), "another terminal's")
+        XCTAssertFalse(TermAttach.verify(good, "app", challenge: appChallenge, id: "term_7", key: attach), "the other side's")
+        XCTAssertNotEqual(attach.withUnsafeBytes { Data($0) }, Data(0..<32), "never the frames' key")
+        XCTAssertEqual(TermAttach.challenge().count, 16)
+    }
+
+    func testWhereTheNodeSaysItIs() throws {
+        let opened: [String: Any] = ["t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24,
+                                     "direct": ["port": 7744, "addrs": ["192.168.1.20", "fd7a::1", "evil.example", "fe80::1%en0"]]]
+        let info = try XCTUnwrap(DirectInfo(opened: opened))
+        XCTAssertEqual(info.port, 7744)
+        XCTAssertEqual(info.lan.map(\.absoluteString), ["ws://192.168.1.20:7744/term", "ws://[fd7a::1]:7744/term"],
+                       "addresses only: no names, no zones")
+        #if os(macOS)
+        XCTAssertEqual(info.loopback(mine: ["192.168.1.20"])?.absoluteString, "ws://127.0.0.1:7744/term", "the machine is this Mac")
+        XCTAssertNil(info.loopback(mine: ["192.168.1.30"]), "another machine's terminal doesn't knock here first")
+        XCTAssertNotNil(DirectInfo(port: 7744, addrs: []).loopback(mine: []), "named none: it may be this one")
+        #else
+        XCTAssertNil(info.loopback(mine: ["192.168.1.20"]), "no node listens on a phone")
+        #endif
+        XCTAssertTrue(LocalAddresses.mine().contains("127.0.0.1"), "this device's own addresses")
+        let under = try XCTUnwrap(DirectInfo(opened: ["op": "opened", "opened": ["direct": ["port": 1, "addrs": []]]]))
+        XCTAssertEqual(under.port, 1, "under its op, as other fields may be")
+        XCTAssertNil(DirectInfo(opened: ["op": "opened", "cols": 80]), "none: frames stay with core")
+        XCTAssertNil(DirectInfo(opened: ["op": "opened", "direct": ["port": 70000, "addrs": ["10.0.0.2"]]]))
+        let many = try XCTUnwrap(DirectInfo(opened: ["op": "opened", "direct": ["port": 7744, "addrs": (1...12).map { "10.0.0.\($0)" }]]))
+        XCTAssertEqual(many.addrs.count, 8)
+        XCTAssertEqual(TermPath.thisMac.label, "this Mac")
+        XCTAssertEqual(TermPath.home.label, "home")
+        XCTAssertEqual(TermPath.core.label, "via core")
+    }
+
+    // MARK: - in order, whichever path
+
+    func testFramesInSeqOrder() {
+        var order = SeqOrder<String>()
+        XCTAssertEqual(order.offer(0, "a"), ["a"])
+        XCTAssertEqual(order.offer(0, "a again"), [], "at or below the last: a copy")
+        XCTAssertEqual(order.offer(2, "c"), [], "above the next: held")
+        XCTAssertEqual(order.offer(3, "d"), [])
+        XCTAssertTrue(order.holding)
+        XCTAssertEqual(order.offer(1, "b"), ["b", "c", "d"], "the gap filled from the other path")
+        XCTAssertFalse(order.holding)
+        XCTAssertEqual(order.offer(5, "f"), [])
+        XCTAssertEqual(order.offer(7, "h"), [])
+        XCTAssertEqual(order.skipGap(), ["f"], "after the hold: on past the gap")
+        XCTAssertEqual(order.skipGap(), ["h"])
+        XCTAssertEqual(order.offer(6, "g"), [], "too late: below the last now")
+        XCTAssertEqual(order.last, 7)
+        XCTAssertEqual(order.skipped, 2)
+        var first = SeqOrder<String>()
+        XCTAssertEqual(first.offer(1, "b"), [], "the first is 0")
+        XCTAssertEqual(first.offer(0, "a"), ["a", "b"])
+    }
+
+    func testWhatsUnacked() {
+        var unacked = Unacked()
+        let start = Date()
+        for seq in 0..<3 { unacked.add(UInt64(seq), ["t": "term", "seq": seq, "data": "abcd"], at: start + Double(seq)) }
+        XCTAssertEqual(unacked.bytes, 12)
+        unacked.acked(through: 1)
+        XCTAssertEqual(unacked.frames.map(\.seq), [2])
+        XCTAssertEqual(unacked.oldest, start + 2)
+        XCTAssertEqual(unacked.takeAll().count, 1)
+        XCTAssertNil(unacked.oldest)
+        for seq in 0...Unacked.mostFrames { unacked.add(UInt64(seq), ["data": ""]) }
+        XCTAssertTrue(unacked.full, "past 1,024 frames the path counts as dead")
+        var big = Unacked()
+        big.add(0, ["data": String(repeating: "x", count: Unacked.mostBytes + 1)])
+        XCTAssertTrue(big.full, "past 1 MiB too")
+    }
+
+    // MARK: - a terminal against fake listeners
+
+    /// This Mac's listener first; elsewhere the machine's addresses together, the first that attaches
+    /// kept and the rest closed. Typed frames then go on the path, not through core.
+    func testItAttachesAndTypesOnThePath() async throws {
+        TerminalSession.ownAddresses = { ["fd7a::1"] }                    // the terminal's machine is this one
+        defer { TerminalSession.ownAddresses = LocalAddresses.mine }
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        net.set("192.168.1.20", .attaches(after: .milliseconds(300)))   // slower: loses the race, then closed
+        net.set("fd7a::1", .attaches())
+        #if os(macOS)
+        net.set("127.0.0.1", .attaches())
+        let expected = TermPath.thisMac
+        #else
+        let expected = TermPath.home
+        #endif
+        let (session, wire) = try await open(net, addrs: ["192.168.1.20", "fd7a::1"])
+        try await waitFor { session.path == expected }
+        XCTAssertEqual(session.path, expected)
+        XCTAssertTrue(TerminalLiveBanner.line(session, now: Date()).contains(" · \(expected.label) · "), "the header says which way")
+        let link = try XCTUnwrap(net.attached.first)
+        #if os(macOS)
+        XCTAssertEqual(net.dialed.map(\.host), ["127.0.0.1"], "this Mac first: the addresses aren't needed")
+        #else
+        XCTAssertEqual(Set(net.dialed.map(\.host)), ["192.168.1.20", "fd7a::1"], "tried together")
+        XCTAssertEqual(link.host, "fd7a::1")
+        try await waitFor { net.dialed.first { $0.host == "192.168.1.20" }?.closed == true }
+        XCTAssertEqual(net.dialed.first { $0.host == "192.168.1.20" }?.closed, true, "the slower one let go")
+        #endif
+
+        let before = wire.sent.count
+        session.send(Data("ls\r".utf8))
+        let typed = try XCTUnwrap(link.sent.last { $0["t"] as? String == "term" })
+        XCTAssertEqual(try TermCipher(key: Self.key).open(typed["data"] as! String, seq: 0, direction: TermCipher.fromApp), Data("ls\r".utf8))
+        XCTAssertEqual(wire.sent.count, before, "nothing through core")
+        session.resized(cols: 100, rows: 30)
+        XCTAssertNotNil(link.sent.last { $0["op"] as? String == "resize" }, "controls on the path too")
+        session.close()
+        XCTAssertNotNil(wire.sent.last { $0["op"] as? String == "close" }, "core hears the close, to record it")
+    }
+
+    /// A node that can't prove it holds the key isn't trusted with a frame: they stay with core.
+    func testABadProofIsntTrusted() async throws {
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        net.set("192.168.1.20", .attaches(proof: false))
+        net.set("127.0.0.1", .attaches(proof: false))
+        let (session, wire) = try await open(net, addrs: ["192.168.1.20"])
+        try await waitFor { net.dialed.allSatisfy(\.closed) && !net.dialed.isEmpty }
+        XCTAssertTrue(net.dialed.allSatisfy(\.closed), "closed without a frame on it")
+        XCTAssertTrue(net.dialed.allSatisfy { $0.sent.allSatisfy { $0["t"] as? String == "term_attach" } })
+        XCTAssertEqual(session.path, .core)
+        session.send(Data("x".utf8))
+        XCTAssertNotNil(wire.sent.last { $0["t"] as? String == "term" }, "through core")
+        session.close()
+    }
+
+    /// The node's frames come on the path and through core both: taken once each, in seq order, a copy
+    /// dropped and one in flight through core waited for. Acks go on the path, never through core.
+    func testTheNodesFramesInOrderAcrossPaths() async throws {
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        net.set("192.168.1.20", .attaches())
+        net.set("127.0.0.1", .attaches())
+        let (session, wire) = try await open(net, addrs: ["192.168.1.20"])
+        var shown = Data()
+        session.output = { shown.append($0) }
+        try await waitFor { session.path != .core }
+        let link = try XCTUnwrap(net.attached.first)
+        let node = TermCipher(key: Self.key)
+        func frame(_ seq: UInt64, _ text: String) throws -> [String: Any] {
+            ["t": "term", "id": "term_7", "seq": seq, "data": try node.seal(Data(text.utf8), seq: seq, direction: TermCipher.fromNode)]
+        }
+        wire.push(try frame(0, "a"))                     // through core before the switch
+        try await waitFor { shown == Data("a".utf8) }
+        link.push(try frame(2, "c"))                     // the path's first, before core's 1 arrives
+        link.push(try frame(3, "d"))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(shown, Data("a".utf8), "held for the gap")
+        wire.push(try frame(1, "b"))
+        try await waitFor { shown == Data("abcd".utf8) }
+        wire.push(try frame(3, "d"))                     // a copy: dropped
+        link.push(try frame(4, "e"))
+        try await waitFor { shown == Data("abcde".utf8) }
+        XCTAssertEqual(shown, Data("abcde".utf8))
+        try await waitFor { link.sent.last { $0["t"] as? String == "term_ack" }?["seq"] as? UInt64 == 4 }
+        XCTAssertEqual(link.sent.last { $0["t"] as? String == "term_ack" }?["seq"] as? UInt64, 4, "the highest taken in order")
+        XCTAssertNil(wire.sent.first { $0["t"] as? String == "term_ack" }, "never through core")
+        session.close()
+    }
+
+    /// A gap that doesn't fill within the hold is carried past, through core alone too.
+    func testAGapIsCarriedPast() async throws {
+        TerminalSession.gapHold = .milliseconds(80)
+        defer { TerminalSession.gapHold = .seconds(2) }
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        let (session, wire) = try await open(net, addrs: [])
+        var shown = Data()
+        session.output = { shown.append($0) }
+        let node = TermCipher(key: Self.key)
+        for (seq, text) in [(0, "a"), (2, "c"), (2, "c")] as [(UInt64, String)] {
+            wire.push(["t": "term", "id": "term_7", "seq": seq, "data": try node.seal(Data(text.utf8), seq: seq, direction: 1)])
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(shown, Data("a".utf8))
+        XCTAssertEqual(session.lost, 0)
+        try await waitFor { shown == Data("ac".utf8) }
+        XCTAssertEqual(shown, Data("ac".utf8))
+        XCTAssertTrue(session.isOpen)
+        // said, and the shell redraws: one row smaller and back, since its own size again signals nothing
+        XCTAssertEqual(session.lost, 1)
+        XCTAssertTrue(TerminalLiveBanner.line(session, now: Date()).contains("some output was lost"))
+        let resizes = wire.sent.filter { $0["op"] as? String == "resize" }.map { [$0["cols"] as? Int, $0["rows"] as? Int] }
+        XCTAssertEqual(resizes, [[80, 23], [80, 24]])
+        session.close()
+    }
+
+    /// The path drops: what the node hadn't acked goes again through core, before anything new, and the
+    /// app attaches again. A stall (no ack for too long) counts as a drop.
+    func testFallingBackAndAttachingAgain() async throws {
+        TerminalSession.stall = 0.3
+        defer { TerminalSession.stall = 5 }
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        net.set("192.168.1.20", .attaches())
+        net.set("127.0.0.1", .attaches())
+        let (session, wire) = try await open(net, addrs: ["192.168.1.20"])
+        try await waitFor { session.path != .core }
+        let first = try XCTUnwrap(net.attached.first)
+        session.send(Data("a".utf8))
+        session.send(Data("b".utf8))
+        first.push(["t": "term_ack", "id": "term_7", "seq": 0])   // the node took "a"
+        try await Task.sleep(for: .milliseconds(30))
+        first.drop()
+        try await waitFor { session.path == .core }
+        XCTAssertEqual(session.path, .core)
+        session.send(Data("c".utf8))
+        let core = wire.sent.filter { $0["t"] as? String == "term" }
+        XCTAssertEqual(core.compactMap { TermFrame.seq($0) }, [1, 2], "the unacked again, then the new")
+
+        try await waitFor({ net.attached.count == 2 }, seconds: 3)   // again after 1 s
+        let second = try XCTUnwrap(net.attached.last)
+        XCTAssertFalse(second === first)
+        XCTAssertNotEqual(session.path, .core)
+        session.send(Data("d".utf8))
+        XCTAssertEqual(second.sent.last { $0["t"] as? String == "term" }.flatMap { TermFrame.seq($0) }, 3)
+
+        // no ack for longer than the stall: dropped, and "d" goes again through core
+        try await waitFor({ session.path == .core }, seconds: 3)
+        XCTAssertEqual(session.path, .core)
+        XCTAssertTrue(second.closed)
+        XCTAssertEqual(wire.sent.filter { $0["t"] as? String == "term" }.compactMap { TermFrame.seq($0) }, [1, 2, 3])
+        session.close()
+    }
+
+    /// While half the window (512 frames) is unacked, what's sent next waits for acks, in order, so fast
+    /// sending can't push a healthy path past the cap. A drop sends the unacked, then what waited, through core.
+    func testSendsWaitWhileHalfTheWindowIsUnacked() async throws {
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        net.set("192.168.1.20", .attaches())
+        net.set("127.0.0.1", .attaches())
+        let (session, wire) = try await open(net, addrs: ["192.168.1.20"])
+        try await waitFor { session.path != .core }
+        let link = try XCTUnwrap(net.attached.first)
+        let half = Unacked.mostFrames / 2
+        for _ in 0..<(half + 2) { session.send(Data("x".utf8)) }
+        session.resized(cols: 90, rows: 30)
+        func onPath() -> [UInt64] { link.sent.filter { $0["t"] as? String == "term" }.compactMap { TermFrame.seq($0) } }
+        XCTAssertEqual(onPath().count, half, "the rest wait")
+        XCTAssertNil(link.sent.last { $0["op"] as? String == "resize" }, "a control waits its turn behind them")
+        link.push(["t": "term_ack", "id": "term_7", "seq": 0])
+        try await waitFor { onPath().count == half + 1 }
+        XCTAssertEqual(onPath().last, UInt64(half), "one acked, one more goes")
+        link.drop()
+        try await waitFor { session.path == .core }
+        let core = wire.sent.filter { $0["t"] as? String == "term" || $0["op"] as? String == "resize" }
+        XCTAssertEqual(core.compactMap { TermFrame.seq($0) }, Array(1...UInt64(half + 1)), "unacked, then what waited")
+        XCTAssertEqual(core.last?["op"] as? String, "resize", "in the order they were sent")
+        XCTAssertEqual(wire.sent.filter { $0["t"] as? String == "term_ack" }.count, 0)
+        session.close()
+    }
+
+    /// `term_ctl direct {on: false}` comes through core, so it can arrive after this app attached again:
+    /// it never drops a path, which goes by its own signals.
+    func testALateDirectOffKeepsThePath() async throws {
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        net.set("192.168.1.20", .attaches())
+        net.set("127.0.0.1", .attaches())
+        let (session, wire) = try await open(net, addrs: ["192.168.1.20"])
+        try await waitFor { session.path != .core }
+        wire.push(["t": "term_ctl", "id": "term_7", "op": "direct", "on": true])
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertNotEqual(session.path, .core)
+        wire.push(["t": "term_ctl", "id": "term_7", "op": "direct", "on": false])
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertNotEqual(session.path, .core)
+        XCTAssertFalse(try XCTUnwrap(net.attached.first).closed)
+        session.close()
+    }
+
+    /// The path drops while core's stream is coming back: what goes again through core waits for it, in order.
+    func testResentFramesWaitForCoresStream() async throws {
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        net.set("192.168.1.20", .attaches())
+        let first = FakeStream(), second = FakeStream()
+        var dials = 0
+        let session = TerminalSession(.shell(on: "mac-m4", in: nil), cipher: TermCipher(key: Self.key), dial: net.dial)
+        session.resized(cols: 80, rows: 24)
+        await session.start(socket: { dials += 1; return dials == 1 ? first : second }, open: { _ in "term_7" },
+                            sealedKey: try session.sealedKey(to: TerminalTests.pub))
+        first.push(["t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24,
+                    "direct": ["port": 7744, "addrs": ["192.168.1.20"]]])
+        try await waitFor { session.path != .core }
+        let link = try XCTUnwrap(net.attached.first)
+        session.send(Data("a".utf8))
+        session.send(Data("b".utf8))
+        first.close()                                   // core's stream drops; it comes back after 1 s
+        try await Task.sleep(for: .milliseconds(50))
+        link.drop()
+        try await waitFor { session.path == .core }
+        session.send(Data("c".utf8))
+        XCTAssertTrue(first.sent.filter { $0["t"] as? String == "term" }.isEmpty, "not into a stream that's gone")
+        try await waitFor({ second.sent.filter { $0["t"] as? String == "term" }.count == 3 }, seconds: 3)
+        XCTAssertEqual(second.sent.filter { $0["t"] as? String == "term" }.compactMap { TermFrame.seq($0) }, [0, 1, 2])
+        XCTAssertEqual(session.reconnected, 1)
+        session.close()
+    }
+
+    /// The stall counts from the last ack that took something off: a slow path that keeps acking stays,
+    /// and an ack above what was sent (forged on the way) moves nothing.
+    func testASlowPathThatAcksStays() async throws {
+        TerminalSession.stall = 0.4
+        defer { TerminalSession.stall = 5 }
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        net.set("192.168.1.20", .attaches())
+        let (session, _) = try await open(net, addrs: ["192.168.1.20"])
+        try await waitFor { session.path != .core }
+        let link = try XCTUnwrap(net.attached.first)
+        for _ in 0..<6 { session.send(Data("x".utf8)) }
+        link.push(["t": "term_ack", "id": "term_7", "seq": 99])             // more than was sent: ignored
+        for seq in 0..<5 {                                                  // one at a time, the oldest older than the stall
+            try await Task.sleep(for: .milliseconds(300))
+            link.push(["t": "term_ack", "id": "term_7", "seq": seq])
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNotEqual(session.path, .core, "slow, not dead")
+        XCTAssertFalse(link.closed)
+        try await waitFor({ session.path == .core }, seconds: 3)            // then the acks stop: dead
+        XCTAssertEqual(session.path, .core)
+        session.close()
+    }
+
+    /// The cleartext around a path's frames can be forged on the network: a frame that doesn't open drops
+    /// that path, not the terminal, and the node's controls come through core only.
+    func testWhatsForgedOnAPathDropsOnlyThePath() async throws {
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        net.set("192.168.1.20", .attaches())
+        let (session, wire) = try await open(net, addrs: ["192.168.1.20"])
+        var shown = Data()
+        session.output = { shown.append($0) }
+        try await waitFor { session.path != .core }
+        let link = try XCTUnwrap(net.attached.first)
+        link.push(["t": "term_ctl", "id": "term_7", "op": "closed", "reason": "forged"])
+        link.push(["t": "term", "id": "term_7", "seq": 0, "data": try TermCipher().seal(Data("forged".utf8), seq: 0, direction: 1)])
+        try await waitFor { session.path == .core }
+        XCTAssertEqual(session.path, .core)
+        XCTAssertTrue(link.closed)
+        XCTAssertTrue(session.isOpen, "the terminal stays, through core")
+        XCTAssertEqual(shown, Data())
+        wire.push(["t": "term", "id": "term_7", "seq": 0, "data": try TermCipher(key: Self.key).seal(Data("real".utf8), seq: 0, direction: 1)])
+        try await waitFor { shown == Data("real".utf8) }
+        XCTAssertEqual(shown, Data("real".utf8))
+        session.close()
+    }
+
+    /// When a path attaches while core's stream is coming back, what was queued for core goes on the path
+    /// first, before anything new, and is kept for a resend.
+    func testQueuedForCoreGoesFirstOnAPath() async throws {
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        let first = FakeStream()
+        var dials = 0
+        let session = TerminalSession(.shell(on: "mac-m4", in: nil), cipher: TermCipher(key: Self.key), dial: net.dial)
+        session.resized(cols: 80, rows: 24)
+        await session.start(socket: {
+            dials += 1
+            if dials > 1 { try await Task.sleep(for: .seconds(30)) }      // core stays away for this test
+            return first
+        }, open: { _ in "term_7" }, sealedKey: try session.sealedKey(to: TerminalTests.pub))
+        first.push(["t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24,
+                    "direct": ["port": 7744, "addrs": ["192.168.1.20"]]])
+        try await waitFor { session.isLive }
+        first.close()
+        try await Task.sleep(for: .milliseconds(50))
+        session.send(Data("a".utf8))
+        session.send(Data("b".utf8))
+        net.set("192.168.1.20", .attaches())                               // the retry, 1 s on, attaches
+        try await waitFor({ session.path != .core }, seconds: 3)
+        let link = try XCTUnwrap(net.attached.first)
+        session.send(Data("c".utf8))
+        XCTAssertEqual(link.sent.filter { $0["t"] as? String == "term" }.compactMap { TermFrame.seq($0) }, [0, 1, 2])
+        link.drop()                                                         // none acked: all three go again
+        try await waitFor { session.path == .core }
+        session.close()
+    }
+
+    // MARK: - a real WebSocket on 127.0.0.1
+
+    /// DirectSocket and the attach against a listener on this machine's loopback, as the node's is.
+    func testAttachingOverARealWebSocket() async throws {
+        let node = try LoopbackNode(key: TermAttach.key(Self.key), terminal: "term_7")
+        defer { node.stop() }
+        let port: UInt16
+        do { port = try await node.ready() } catch let error as NWError where error == .posix(.EPERM) {
+            // the Mac app's sandbox may connect but not listen, and its tests run inside it: the iOS run covers this
+            throw XCTSkip("This test host can't listen on 127.0.0.1.")
+        }
+        let url = try XCTUnwrap(DirectInfo(port: Int(port), addrs: []).url("127.0.0.1"))
+        let won = await TermAttach.first([(url, .thisMac)], id: "term_7", key: TermAttach.key(Self.key), timeout: .seconds(3)) {
+            DirectSocket(url: $0)
+        }
+        let path = try XCTUnwrap(won, "attached")
+        XCTAssertEqual(path.path, .thisMac)
+        path.socket.send(["t": "term", "id": "term_7", "seq": 0, "data": "AAAA"])
+        let echo = try await path.socket.receive()
+        XCTAssertEqual(echo["t"] as? String, "term_ack", "the node took a frame on it")
+        path.socket.close()
+
+        let wrong = await TermAttach.first([(url, .thisMac)], id: "term_9", key: TermAttach.key(Self.key), timeout: .seconds(2)) {
+            DirectSocket(url: $0)
+        }
+        XCTAssertNil(wrong, "a terminal it doesn't have: closed without a word")
+    }
+
+    /// A path that hears nothing at all (no frame, ack or pong) for the silence ends, though it never closed;
+    /// one whose node answers the pings stays.
+    func testASilentPathEnds() async throws {
+        DirectSocket.pingEvery = .milliseconds(100)
+        DirectSocket.silence = 0.5
+        defer { DirectSocket.pingEvery = .seconds(5); DirectSocket.silence = 15 }
+        for pongs in [false, true] {
+            let node = try LoopbackNode(key: TermAttach.key(Self.key), terminal: "term_7", pongs: pongs)
+            defer { node.stop() }
+            let port: UInt16
+            do { port = try await node.ready() } catch let error as NWError where error == .posix(.EPERM) {
+                throw XCTSkip("This test host can't listen on 127.0.0.1.")
+            }
+            let url = try XCTUnwrap(DirectInfo(port: Int(port), addrs: []).url("127.0.0.1"))
+            let won = await TermAttach.first([(url, .thisMac)], id: "term_7", key: TermAttach.key(Self.key), timeout: .seconds(3)) {
+                DirectSocket(url: $0)
+            }
+            let socket = try XCTUnwrap(won?.socket)
+            let start = Date()
+            let ended = Task { do { _ = try await socket.receive() } catch {}; return Date().timeIntervalSince(start) }
+            let quiet = Task { try await Task.sleep(for: .seconds(1.5)); socket.close() }  // our own end of the wait
+            let after = await ended.value
+            quiet.cancel()
+            XCTAssertEqual(after < 1.4, !pongs, pongs ? "pongs are something heard" : "silent past 0.5 s: ended")
+            socket.close()
+        }
+    }
+
+    // MARK: - helpers
+
+    private func open(_ net: FakeNetwork, addrs: [String]) async throws -> (TerminalSession, FakeStream) {
+        let wire = FakeStream()
+        let session = TerminalSession(.shell(on: "mac-m4", in: nil), cipher: TermCipher(key: Self.key), dial: net.dial)
+        session.resized(cols: 80, rows: 24)
+        await session.start(socket: { wire }, open: { _ in "term_7" }, sealedKey: try session.sealedKey(to: TerminalTests.pub))
+        var opened: [String: Any] = ["t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24]
+        if !addrs.isEmpty || net.has("127.0.0.1") { opened["direct"] = ["port": 7744, "addrs": addrs] }
+        wire.push(opened)
+        try await waitFor { session.isLive }
+        return (session, wire)
+    }
+
+    private func waitFor(_ done: @MainActor () -> Bool, seconds: Double = 2) async throws {
+        let end = Date().addingTimeInterval(seconds)
+        while !done(), Date() < end { try await Task.sleep(for: .milliseconds(10)) }
+    }
+}
+
+private extension Data {
+    var hex: String { map { String(format: "%02x", $0) }.joined() }
+}
+
+/// The places a test's node can be reached, by address: each dial makes a FakePath playing that
+/// address's listener. An address with none refuses at once, as a port nothing listens on does.
+final class FakeNetwork: @unchecked Sendable {
+    private let lock = NSLock()
+    private var nodes: [String: FakePath.Node] = [:]
+    private var paths: [FakePath] = []
+    let key: SymmetricKey
+    let terminal: String
+
+    init(key: SymmetricKey, terminal: String) {
+        self.key = key
+        self.terminal = terminal
+    }
+
+    func set(_ host: String, _ node: FakePath.Node) { lock.withLock { nodes[host] = node } }
+    func has(_ host: String) -> Bool { lock.withLock { nodes[host] != nil } }
+    var dialed: [FakePath] { lock.withLock { paths } }
+    var attached: [FakePath] { dialed.filter(\.attached) }
+
+    func dial(_ url: URL) -> TermSocket {
+        let host = url.host ?? ""
+        let path = FakePath(host: host, node: lock.withLock { nodes[host] } ?? .refuses, key: key, terminal: terminal)
+        lock.withLock { paths.append(path) }
+        return path
+    }
+}
+
+/// The app's end of one connection to a fake listener: the node's half of the attach as the doc has
+/// it, then frames both ways (`push` is the node sending, `sent` what the app sent).
+final class FakePath: TermSocket, @unchecked Sendable {
+    enum Node {
+        case refuses
+        case attaches(proof: Bool = true, after: Duration = .zero)
+    }
+
+    let host: String
+    private let node: Node
+    private let key: SymmetricKey
+    private let terminal: String
+    private let challenge = TermAttach.challenge()
+    private let lock = NSLock()
+    private var inbox: [[String: Any]] = []
+    private var waiting: CheckedContinuation<[String: Any], Error>?
+    private var _sent: [[String: Any]] = []
+    private var _closed = false
+    private var _attached = false
+
+    init(host: String, node: Node, key: SymmetricKey, terminal: String) {
+        self.host = host
+        self.node = node
+        self.key = key
+        self.terminal = terminal
+        switch node {
+        case .refuses: _closed = true
+        case .attaches: inbox = [["t": "hello", "v": 1, "challenge": challenge.base64EncodedString()]]
+        }
+    }
+
+    var sent: [[String: Any]] { lock.withLock { _sent } }
+    var closed: Bool { lock.withLock { _closed } }
+    var attached: Bool { lock.withLock { _attached } }
+
+    func send(_ frame: [String: Any]) {
+        lock.withLock { _sent.append(frame) }
+        guard frame["t"] as? String == "term_attach", case .attaches(let good, let after) = node else { return }
+        guard frame["id"] as? String == terminal,
+              let proof = (frame["proof"] as? String).flatMap({ Data(base64Encoded: $0) }),
+              TermAttach.verify(proof, "app", challenge: challenge, id: terminal, key: key),
+              let theirs = (frame["challenge"] as? String).flatMap({ Data(base64Encoded: $0) })
+        else { close(); return }
+        let mine = good ? TermAttach.proof("node", challenge: theirs, id: terminal, key: key) : Data(repeating: 7, count: 32)
+        let reply: [String: Any] = ["t": "term_attached", "id": terminal, "proof": mine.base64EncodedString()]
+        Task {
+            if after > .zero { try? await Task.sleep(for: after) }
+            lock.withLock { if !_closed { _attached = good } }
+            push(reply)
+        }
+    }
+
+    func push(_ frame: [String: Any]) {
+        lock.lock()
+        guard !_closed else { lock.unlock(); return }
+        if let waiting {
+            self.waiting = nil
+            lock.unlock()
+            waiting.resume(returning: frame)
+        } else {
+            inbox.append(frame)
+            lock.unlock()
+        }
+    }
+
+    func receive() async throws -> [String: Any] {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<[String: Any], Error>) in
+            lock.lock()
+            if !inbox.isEmpty {
+                let frame = inbox.removeFirst()
+                lock.unlock()
+                cont.resume(returning: frame)
+            } else if _closed {
+                lock.unlock()
+                cont.resume(throwing: URLError(.networkConnectionLost))
+            } else {
+                waiting = cont
+                lock.unlock()
+            }
+        }
+    }
+
+    func close() {
+        lock.lock()
+        _closed = true
+        let waiting = waiting
+        self.waiting = nil
+        lock.unlock()
+        waiting?.resume(throwing: URLError(.networkConnectionLost))
+    }
+
+    /// the path goes under the app (Wi-Fi, the node's restart)
+    func drop() { close() }
+}
+
+/// A WebSocket listener on 127.0.0.1 playing the node's: hello, the attach, then a term_ack for each frame.
+final class LoopbackNode: @unchecked Sendable {
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "loopback-node")
+    private let key: SymmetricKey
+    private let terminal: String
+
+    /// pongs: false for a node that goes silent
+    init(key: SymmetricKey, terminal: String, pongs: Bool = true) throws {
+        self.key = key
+        self.terminal = terminal
+        let parameters = NWParameters.tcp
+        let websocket = NWProtocolWebSocket.Options()
+        websocket.autoReplyPing = pongs
+        parameters.defaultProtocolStack.applicationProtocols.insert(websocket, at: 0)
+        parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: parameters)
+        listener.newConnectionHandler = { [weak self] connection in self?.take(connection) }
+    }
+
+    func ready() async throws -> UInt16 {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<UInt16, Error>) in
+            listener.stateUpdateHandler = { [listener] state in       // once: it's let go after either
+                switch state {
+                case .ready: listener.stateUpdateHandler = nil; cont.resume(returning: listener.port?.rawValue ?? 0)
+                case .failed(let error): listener.stateUpdateHandler = nil; cont.resume(throwing: error)
+                default: break
+                }
+            }
+            listener.start(queue: queue)
+        }
+    }
+
+    func stop() { listener.cancel() }
+
+    private func take(_ connection: NWConnection) {
+        connection.start(queue: queue)
+        let challenge = TermAttach.challenge()
+        send(["t": "hello", "v": 1, "challenge": challenge.base64EncodedString()], on: connection)
+        read(connection, challenge: challenge, attached: false)
+    }
+
+    private func read(_ connection: NWConnection, challenge: Data, attached: Bool) {
+        connection.receiveMessage { [weak self] data, context, _, error in
+            let meta = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
+            if error == nil, let meta, meta.opcode != .text, meta.opcode != .binary {     // a ping, pong or close
+                if meta.opcode != .close { self?.read(connection, challenge: challenge, attached: attached) }
+                return
+            }
+            guard let self, error == nil, let data,
+                  let frame = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { connection.cancel(); return }
+            if !attached {
+                guard frame["t"] as? String == "term_attach", frame["id"] as? String == self.terminal,
+                      let proof = (frame["proof"] as? String).flatMap({ Data(base64Encoded: $0) }),
+                      TermAttach.verify(proof, "app", challenge: challenge, id: self.terminal, key: self.key),
+                      let theirs = (frame["challenge"] as? String).flatMap({ Data(base64Encoded: $0) })
+                else { connection.cancel(); return }
+                let mine = TermAttach.proof("node", challenge: theirs, id: self.terminal, key: self.key)
+                self.send(["t": "term_attached", "id": self.terminal, "proof": mine.base64EncodedString()], on: connection)
+                self.read(connection, challenge: challenge, attached: true)
+            } else {
+                if frame["t"] as? String == "term", let seq = TermFrame.seq(frame) {
+                    self.send(["t": "term_ack", "id": self.terminal, "seq": seq], on: connection)
+                }
+                self.read(connection, challenge: challenge, attached: true)
+            }
+        }
+    }
+
+    private func send(_ frame: [String: Any], on connection: NWConnection) {
+        guard let data = try? JSONSerialization.data(withJSONObject: frame) else { return }
+        let message = NWProtocolWebSocket.Metadata(opcode: .text)
+        let context = NWConnection.ContentContext(identifier: "frame", metadata: [message])
+        connection.send(content: data, contentContext: context, isComplete: true, completion: .idempotent)
+    }
+}
