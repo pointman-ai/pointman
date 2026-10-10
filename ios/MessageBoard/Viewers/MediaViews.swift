@@ -416,6 +416,12 @@ struct ModelViewer: View {
         .quickLookPreview($quickLook)
     }
 
+    /// The model, read away from the main actor: a big USDZ parsed there froze the app, spinner and all,
+    /// after Rotate in 3D (iobugs, thread 7376).
+    nonisolated static func scene(at url: URL) async throws -> SCNScene {
+        try SCNScene(url: url, options: [.checkConsistency: false])
+    }
+
     /// A camera looking at the whole model from a three-quarter view, on a dark background.
     static func frame(_ scene: SCNScene) -> SCNNode {
         scene.background.contents = UIColor(white: 0.12, alpha: 1)
@@ -444,8 +450,7 @@ struct ModelViewer: View {
         loading = true
         defer { loading = false }
         do {
-            let url = try await download(file)
-            let loaded = try SCNScene(url: url, options: [.checkConsistency: false])
+            let loaded = try await Self.scene(at: try await download(file))
             camera = ModelViewer.frame(loaded)
             scene = loaded
             error = nil
@@ -458,7 +463,8 @@ struct ModelViewer: View {
 struct DocumentViewer: View {
     @Environment(AppModel.self) private var model
     let file: FileRef
-    @State private var text: String?
+    /// the text in pieces (DocumentViewer.pieces)
+    @State private var text: [String]?
     @State private var pdf: PDFDocument?
     @State private var error: String?
 
@@ -468,12 +474,16 @@ struct DocumentViewer: View {
                 PDFKitView(document: pdf).frame(height: 520).clipShape(RoundedRectangle(cornerRadius: 12))
             } else if let text {
                 ScrollView {
-                    if file.fileExtension == "md", let md = try? AttributedString(
-                        markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
-                        Text(md).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-                    } else {
-                        Text(text).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(text.enumerated()), id: \.offset) { _, piece in
+                            if file.fileExtension == "md", let md = try? AttributedString(
+                                markdown: piece, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+                                Text(md).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                            } else {
+                                Text(piece).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
                     }
                 }
                 .frame(maxHeight: 520)
@@ -489,11 +499,39 @@ struct DocumentViewer: View {
             guard let api = model.api else { return }
             do {
                 let url = try await MediaCache.shared.download(file, from: api.media(file))
-                if file.fileExtension == "pdf" { pdf = PDFDocument(url: url) } else {
-                    text = try String(contentsOf: url, encoding: .utf8)
-                }
+                if file.fileExtension == "pdf" { pdf = PDFDocument(url: url) } else { text = try await Self.text(at: url) }
             } catch { self.error = error.localizedDescription }
         }
+    }
+}
+
+extension DocumentViewer {
+    /// A text file's words in pieces of `lines` lines, read and cut away from the main actor. An agent's log can
+    /// be megabytes, and drawn as one Text it was laid out whole on the main thread: 14 s for 1 MB under load
+    /// (iobugs, thread 7376). Each piece is a Text of its own in a lazy stack, so only those on screen are.
+    nonisolated static func text(at url: URL, lines: Int = 100) async throws -> [String] {
+        pieces(try String(contentsOf: url, encoding: .utf8), lines: lines)
+    }
+
+    /// The text cut at every `lines`th line break, which goes (a piece ending in one drew a blank line after
+    /// it); joined by line breaks again, they're the text.
+    nonisolated static func pieces(_ text: String, lines: Int = 100) -> [String] {
+        var out: [String] = []
+        var start = text.startIndex, count = 0
+        var i = start
+        while i < text.endIndex {
+            if text[i].isNewline {
+                count += 1
+                if count == lines {
+                    out.append(String(text[start..<i]))
+                    start = text.index(after: i)
+                    count = 0
+                }
+            }
+            i = text.index(after: i)
+        }
+        if start < text.endIndex || out.isEmpty { out.append(String(text[start...])) }
+        return out
     }
 }
 
