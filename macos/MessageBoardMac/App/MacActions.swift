@@ -44,6 +44,11 @@ struct MacActions {
             withAnimation(snappy) { panels.use(n - 1) }
             return true
         }
+        // left and right go on past the panels to the thread list and the sidebar, as Neovim's windows (MainWindow)
+        if id == "panels.focus_left" || id == "panels.focus_right" {
+            post(.keyAction, id)
+            return true
+        }
         if let d = Self.direction(id, after: "panels.focus_") { return panels.moveFocus(d) }
         if let d = Self.direction(id, after: "panels.swap_") { return withAnimation(snappy) { panels.swap(d) } }
         if let d = Self.direction(id, after: "panels.resize_") {
@@ -116,6 +121,7 @@ struct MacActions {
 
 extension Notification.Name {
     /// object: the id of an action the window's parts do (view.sidebar, focus.sidebar, focus.threads,
-    /// go.next_thread, go.previous_thread, go.next_channel, go.previous_channel)
+    /// go.next_thread, go.previous_thread, go.next_channel, go.previous_channel, panels.focus_left and
+    /// panels.focus_right)
     static let keyAction = Notification.Name("mb.keyAction")
 }

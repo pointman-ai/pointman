@@ -7,20 +7,29 @@ import XCTest
 @testable import MessageBoard
 #endif
 
-/// Your keys (thread 5827 [6735], [6746]): keys/keys.toml as the apps have it, its keys by default being the
-/// ones the apps had before, keys read and shown, yours over the defaults, menus following a change, and a
-/// change saved to a core here (core's message when it says no, as it is). Compiled into the Mac's tests too.
+/// Your keys (thread 5827 [6735], [6746], [6771]): keys/keys.toml as the apps have it, its keys by default
+/// (the ones the apps had before, but for Neovim's and Ghostty's that [6771] brought), keys and sequences
+/// read and shown, a sequence waiting a second for its next press, yours over the defaults, menus following
+/// a change, and a change saved to a core here (core's message when it says no, as it is). Compiled into
+/// the Mac's tests too.
 @MainActor
 final class KeysTests: XCTestCase {
-    override func setUp() async throws { Keys.shared.adopt(nil) }
-    override func tearDown() async throws { Keys.shared.adopt(nil) }
+    override func setUp() async throws {
+        Keys.shared.adopt(nil)
+        Keys.shared.dropPending()
+    }
+
+    override func tearDown() async throws {
+        Keys.shared.adopt(nil)
+        Keys.shared.dropPending()
+    }
 
     // MARK: keys.toml
 
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 84)
+        XCTAssertEqual(keys.actions.count, 98)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -30,22 +39,22 @@ final class KeysTests: XCTestCase {
             XCTAssertTrue(a.defaults.allSatisfy(a.takes), a.id)
         }
         XCTAssertEqual(keys.groups(on: "mac").map(\.name),
-                       ["New", "Thread", "View", "Go", "Focus", "In the Thread List", "On a Selected Post", "A File Open Full Size", "Panels"])
+                       ["New", "Thread", "View", "Go", "Focus", "In the Sidebar", "In the Thread List", "On a Selected Post",
+                        "A File Open Full Size", "Panels"])
         XCTAssertEqual(keys.groups(on: "ipad").map(\.name), ["Panels"])
     }
 
-    /// The keys each action has by default are the ones the apps had hard-coded before keys.toml.
-    func testDefaultsAreTheKeysTheAppsHad() {
-        var today: [String: [String]] = [
+    /// The keys each action has by default: the ones the apps had hard-coded before keys.toml, but for the
+    /// ones James's [6771] changed (Neovim first, then Ghostty, then the keys keyboard-first tools share).
+    func testDefaultsAreTheKeysTheAppsHadAndNeovims() {
+        var had: [String: [String]] = [
             "new.thread": ["cmd+n"], "new.channel": ["opt+cmd+n"], "new.dm": ["shift+cmd+n"],
             "thread.reply": ["shift+cmd+r"], "thread.attach": ["cmd+u"], "thread.select_post": ["opt+cmd+up"],
             "thread.edit_last": [], "thread.jump_latest": ["cmd+j"], "thread.copy_link": ["shift+cmd+c"], "thread.rename": [],
             "thread.stop_agent": ["cmd+."], "thread.mark_channel_read": [],
-            "view.refresh": ["cmd+r"], "view.terminal": ["opt+cmd+t"], "view.sidebar": ["ctrl+cmd+s"], "view.shortcuts": ["cmd+/"],
+            "view.refresh": ["cmd+r"], "view.terminal": ["opt+cmd+t"], "view.shortcuts": ["cmd+/"],
             "go.jump": ["cmd+k"], "go.inbox": ["cmd+0"], "go.next_unread": ["opt+down"], "go.previous_unread": ["opt+up"],
-            "go.next_thread": ["ctrl+opt+down"], "go.previous_thread": ["ctrl+opt+up"],
-            "go.next_channel": ["ctrl+opt+shift+down"], "go.previous_channel": ["ctrl+opt+shift+up"], "go.search": ["cmd+f"],
-            "focus.sidebar": ["opt+cmd+1"], "focus.threads": ["opt+cmd+2"],
+            "go.search": ["cmd+f"],
             "list.next": ["j"], "list.previous": ["k"], "list.reply": ["enter"], "list.select_post": ["right"], "list.done": ["e"],
             "list.shortcuts": ["shift+/"],
             "post.next": ["down", "j"], "post.previous": ["up", "k"], "post.react": ["r"], "post.edit": ["e"], "post.delete": ["delete"],
@@ -56,33 +65,67 @@ final class KeysTests: XCTestCase {
             "panels.focus_previous": ["cmd+["], "panels.focus_next": ["cmd+]"], "panels.save_layout": ["shift+cmd+s"],
         ]
         for n in 1...9 {
-            today["go.channel_\(n)"] = ["cmd+\(n)"]
-            today["panels.layout_\(n)"] = ["ctrl+\(n)"]
+            had["go.channel_\(n)"] = ["cmd+\(n)"]
+            had["panels.layout_\(n)"] = ["ctrl+\(n)"]
         }
         for d in ["left", "right", "up", "down"] {
-            today["panels.focus_\(d)"] = ["opt+cmd+\(d)"]
-            today["panels.resize_\(d)"] = ["ctrl+cmd+\(d)", "opt+shift+cmd+\(d)"]   // Ghostty's, and the app's own from before
-            today["panels.swap_\(d)"] = ["ctrl+shift+cmd+\(d)"]
+            had["panels.focus_\(d)"] = ["opt+cmd+\(d)"]
+            had["panels.resize_\(d)"] = ["ctrl+cmd+\(d)", "opt+shift+cmd+\(d)"]
+            had["panels.swap_\(d)"] = ["ctrl+shift+cmd+\(d)"]
         }
-        XCTAssertEqual(Set(today.keys), Set(Keys.shared.actions.map(\.id)))
-        for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), today[a.id], a.id) }
+        let changed: [String: [String]] = [
+            // [6771]: F2 renames, ⌃C stops the agent too, ⌃` the terminal, ⌘B the sidebar, ⌘P jumps too, Slack's ⌥↑↓
+            // go by channel and ⌥⇧↑↓ by unread
+            "thread.rename": ["f2"], "thread.stop_agent": ["cmd+.", "ctrl+c"], "view.terminal": ["ctrl+`", "opt+cmd+t"],
+            "view.sidebar": ["cmd+b", "ctrl+cmd+s"], "go.jump": ["cmd+k", "cmd+p"],
+            "go.next_channel": ["opt+down"], "go.previous_channel": ["opt+up"],
+            "go.next_unread": ["opt+shift+down"], "go.previous_unread": ["opt+shift+up"],
+            "go.next_thread": ["ctrl+opt+down"], "go.previous_thread": ["ctrl+opt+up"],
+            "focus.sidebar": ["opt+cmd+1"], "focus.threads": ["opt+cmd+2"],
+            // Neovim's in each place: j/k, gg and G, h/l, / and ?, i to type, o to reply, y and Y to copy, dd to delete
+            "sidebar.next": ["j"], "sidebar.previous": ["k"], "sidebar.first": ["g>g", "home"], "sidebar.last": ["shift+g", "end"],
+            "sidebar.open": ["l", "right"], "sidebar.search": ["/"],
+            "list.first": ["g>g", "home"], "list.last": ["shift+g", "end"], "list.reply": ["enter", "i"],
+            "list.select_post": ["l", "right"], "list.to_sidebar": ["h", "left"], "list.search": ["/"],
+            "post.next": ["j", "down"], "post.previous": ["k", "up"], "post.first": ["g>g", "home"], "post.last": ["shift+g", "end"],
+            "post.delete": ["d>d", "delete"], "post.reply": ["o", "enter"], "post.copy_text": ["y"], "post.copy_link": ["shift+y"],
+            "post.to_reply": ["i", "escape"], "post.to_list": ["h", "left"], "post.search": ["/"], "post.shortcuts": ["shift+/"],
+            "files.next": ["l", "right"], "files.previous": ["h", "left"],
+            // Neovim's ⌃W window keys beside Ghostty's
+            "panels.split_right": ["cmd+d", "ctrl+w>v"], "panels.split_down": ["shift+cmd+d", "ctrl+w>s"],
+            "panels.close": ["cmd+w", "ctrl+w>q"], "panels.zoom": ["shift+cmd+enter", "ctrl+w>o"], "panels.even": ["ctrl+cmd+=", "ctrl+w>="],
+            "panels.focus_previous": ["cmd+[", "ctrl+w>shift+w"], "panels.focus_next": ["cmd+]", "ctrl+w>w"],
+            "panels.focus_left": ["opt+cmd+left", "ctrl+w>h"], "panels.focus_right": ["opt+cmd+right", "ctrl+w>l"],
+            "panels.focus_up": ["opt+cmd+up", "ctrl+w>k"], "panels.focus_down": ["opt+cmd+down", "ctrl+w>j"],
+            "panels.resize_left": ["ctrl+cmd+left", "ctrl+w>shift+,"], "panels.resize_right": ["ctrl+cmd+right", "ctrl+w>shift+."],
+            "panels.resize_up": ["ctrl+cmd+up", "ctrl+w>-"], "panels.resize_down": ["ctrl+cmd+down", "ctrl+w>shift+="],
+            "panels.swap_left": ["ctrl+shift+cmd+left", "ctrl+w>shift+h"], "panels.swap_right": ["ctrl+shift+cmd+right", "ctrl+w>shift+l"],
+            "panels.swap_up": ["ctrl+shift+cmd+up", "ctrl+w>shift+k"], "panels.swap_down": ["ctrl+shift+cmd+down", "ctrl+w>shift+j"],
+        ]
+        XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
+        for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }
 
-        // the panel keys that act only with several panels (the monitor took them only then), and the iPad's
+        // the panel keys that act only with several panels (the monitor took them only then; left and right
+        // now go on to the thread list and the sidebar), and the iPad's
         let arrows = ["focus", "resize", "swap"].flatMap { v in ["left", "right", "up", "down"].map { "panels.\(v)_\($0)" } }
         XCTAssertEqual(Set(Keys.shared.actions.filter(\.several).map(\.id)),
                        Set(["panels.close", "panels.zoom", "panels.even", "panels.focus_previous", "panels.focus_next",
-                            "panels.save_layout"] + arrows))
+                            "panels.save_layout"] + arrows).subtracting(["panels.focus_left", "panels.focus_right"]))
         XCTAssertEqual(Set(Keys.shared.actions(on: "ipad").map(\.id)),
                        Set(["panels.split_right", "panels.split_down", "panels.close", "panels.reopen", "panels.even"] + arrows))
     }
 
-    /// No key does two things, but for the two kinds of sharing the header allows.
+    /// No key does two things, nor starts another's, but for the two kinds of sharing the header allows.
     func testNoTwoActionsShareAKeyByDefault() {
         let mac = Keys.shared.actions(on: "mac")
         for (i, a) in mac.enumerated() {
-            for b in mac[(i + 1)...] where !Set(a.defaults).isDisjoint(with: b.defaults) {
-                let places = a.place != b.place
-                XCTAssertTrue(a.several != b.several || places, "\(a.id) and \(b.id) share a key")
+            for b in mac[(i + 1)...] where a.several == b.several && a.place == b.place {
+                for x in a.defaults {
+                    for y in b.defaults {
+                        XCTAssertNotEqual(x, y, "\(a.id) and \(b.id) share \(x)")
+                        XCTAssertFalse(x.continues(y.steps) || y.continues(x.steps), "\(x) of \(a.id) and \(y) of \(b.id)")
+                    }
+                }
             }
         }
     }
@@ -90,19 +133,40 @@ final class KeysTests: XCTestCase {
     // MARK: keys
 
     func testKeysReadAsCoreWritesThem() throws {
-        let k = try XCTUnwrap(KeyTrigger("opt+cmd+up"))
+        let k = try XCTUnwrap(KeyStroke("opt+cmd+up"))
         XCTAssertEqual(k.modifiers, [.opt, .cmd])
         XCTAssertEqual(k.key, "up")
+        XCTAssertEqual(KeyTrigger("opt+cmd+up")?.single, k)
         XCTAssertEqual(KeyTrigger("CMD+OPT+Up")?.description, "opt+cmd+up")          // any order and case; written canonical
         XCTAssertEqual(KeyTrigger("cmd+shift+ctrl+opt+left")?.description, "ctrl+opt+shift+cmd+left")
         XCTAssertEqual(KeyTrigger("shift+/")?.description, "shift+/")
         XCTAssertEqual(KeyTrigger("j")?.description, "j")
-        XCTAssertEqual(KeyTrigger("cmd+f12")?.key, "f12")
-        for bad in ["", "cmd+", "cmd+cmd+d", "hyper+d", "cmd+é", "cmd+f13", "cmd++", "cmd+d+", "cmd+return", "cmd+ab"] {
+        XCTAssertEqual(KeyTrigger("cmd+f12")?.single?.key, "f12")
+        for bad in ["", "cmd+", "cmd+cmd+d", "hyper+d", "cmd+é", "cmd+f13", "cmd++", "cmd+d+", "cmd+return", "cmd+ab",
+                    "ctrl+w>", ">h", "ctrl+w>>h", "a>b>c>d", "ctrl+w>hh"] {
             XCTAssertNil(KeyTrigger(bad), bad)
         }
         XCTAssertTrue(k.isCommand)
-        XCTAssertFalse(try XCTUnwrap(KeyTrigger("shift+j")).isCommand)
+        XCTAssertFalse(try XCTUnwrap(KeyStroke("shift+j")).isCommand)
+        XCTAssertTrue(try XCTUnwrap(KeyStroke("f2")).isFunction)
+        XCTAssertFalse(try XCTUnwrap(KeyStroke("f")).isFunction)
+
+        // presses one after the other, Ghostty's way
+        let w = try XCTUnwrap(KeyTrigger("CTRL+W>H"))
+        XCTAssertEqual(w.steps.map(\.description), ["ctrl+w", "h"])
+        XCTAssertEqual(w.description, "ctrl+w>h")
+        XCTAssertNil(w.single)
+        XCTAssertEqual(KeyTrigger("g>g>shift+g")?.steps.count, 3)
+        XCTAssertTrue(w.continues([try XCTUnwrap(KeyStroke("ctrl+w"))]))
+        XCTAssertFalse(w.continues(w.steps))
+    }
+
+    /// What may start a key: anywhere, ctrl, opt or cmd, or f1–f12 alone; a place's, any.
+    func testWhereAKeyWorks() throws {
+        let thread = try XCTUnwrap(Keys.shared.action("thread.rename")), first = try XCTUnwrap(Keys.shared.action("list.first"))
+        for ok in ["f2", "shift+f5", "ctrl+w>h", "cmd+k>x>y", "opt+e"] { XCTAssertTrue(thread.takes(try XCTUnwrap(KeyTrigger(ok))), ok) }
+        for no in ["e", "shift+e", "g>g", "enter", "h>ctrl+w"] { XCTAssertFalse(thread.takes(try XCTUnwrap(KeyTrigger(no))), no) }
+        for ok in ["e", "shift+/", "g>g", "d>d>d", "cmd+e"] { XCTAssertTrue(first.takes(try XCTUnwrap(KeyTrigger(ok))), ok) }
     }
 
     func testKeysShowAndActAsMenusTakeThem() throws {
@@ -110,32 +174,40 @@ final class KeysTests: XCTestCase {
         XCTAssertEqual(KeyTrigger("shift+cmd+enter")?.symbol, "⇧⌘↩")
         XCTAssertEqual(KeyTrigger("ctrl+opt+shift+cmd+d")?.symbol, "⌃⌥⇧⌘D")
         XCTAssertEqual(KeyTrigger("ctrl+cmd+=")?.symbol, "⌃⌘=")
-        XCTAssertEqual(KeyTrigger("shift+/")?.symbol, "⇧/")
         XCTAssertEqual(KeyTrigger("cmd+f5")?.symbol, "⌘F5")
+        XCTAssertEqual(KeyTrigger("f2")?.symbol, "F2")
+        // with shift alone, what it types; on its own, the key as it is
+        XCTAssertEqual(KeyTrigger("shift+/")?.symbol, "?")
+        XCTAssertEqual(KeyTrigger("shift+g")?.symbol, "G")
+        XCTAssertEqual(KeyTrigger("shift+enter")?.symbol, "⇧↩")
+        XCTAssertEqual(KeyTrigger("g>g")?.symbol, "g g")
+        XCTAssertEqual(KeyTrigger("ctrl+w>h")?.symbol, "⌃W h")
+        XCTAssertEqual(KeyTrigger("ctrl+w>shift+,")?.symbol, "⌃W <")
+        XCTAssertEqual(KeyTrigger("ctrl+`")?.symbol, "⌃`")
 
-        let d = try XCTUnwrap(KeyTrigger("shift+cmd+d")).shortcut
+        let d = try XCTUnwrap(KeyStroke("shift+cmd+d")).shortcut
         XCTAssertEqual(d.key, KeyEquivalent("d"))
         XCTAssertEqual(d.modifiers, [.shift, .command])
-        XCTAssertEqual(KeyTrigger("opt+cmd+up")?.equivalent, .upArrow)
-        XCTAssertEqual(KeyTrigger("ctrl+enter")?.equivalent, .return)
-        XCTAssertEqual(KeyTrigger("cmd+delete")?.equivalent, .delete)
-        XCTAssertEqual(KeyTrigger("cmd+f1")?.equivalent.character, Character(Unicode.Scalar(0xF704)!))   // NSF1FunctionKey
-        XCTAssertEqual(KeyTrigger("ctrl+opt+shift+cmd+x")?.eventModifiers, [.control, .option, .shift, .command])
+        XCTAssertEqual(KeyStroke("opt+cmd+up")?.equivalent, .upArrow)
+        XCTAssertEqual(KeyStroke("ctrl+enter")?.equivalent, .return)
+        XCTAssertEqual(KeyStroke("cmd+delete")?.equivalent, .delete)
+        XCTAssertEqual(KeyStroke("f1")?.equivalent.character, Character(Unicode.Scalar(0xF704)!))   // NSF1FunctionKey
+        XCTAssertEqual(KeyStroke("ctrl+opt+shift+cmd+x")?.eventModifiers, [.control, .option, .shift, .command])
     }
 
     /// The Mac's key codes: named keys by code, the rest by the character the layout gives with no modifiers.
     func testMacKeyCodes() {
-        XCTAssertEqual(KeyTrigger.key(code: 126, plain: "\u{F700}"), "up")
-        XCTAssertEqual(KeyTrigger.key(code: 36, plain: "\r"), "enter")
-        XCTAssertEqual(KeyTrigger.key(code: 76, plain: "\u{3}"), "enter")              // the keypad's
-        XCTAssertEqual(KeyTrigger.key(code: 51, plain: "\u{7F}"), "delete")
-        XCTAssertEqual(KeyTrigger.key(code: 122, plain: nil), "f1")
-        XCTAssertEqual(KeyTrigger.key(code: 2, plain: "d"), "d")
-        XCTAssertEqual(KeyTrigger.key(code: 2, plain: "D"), "d")
-        XCTAssertEqual(KeyTrigger.key(code: 24, plain: "="), "=")
-        XCTAssertNil(KeyTrigger.key(code: 10, plain: "§"))
-        XCTAssertNil(KeyTrigger.key(code: 117, plain: "\u{F728}"))                     // forward delete: the format has no name for it
-        XCTAssertNil(KeyTrigger.key(code: 0, plain: "up"))                             // a name is a key code's, not text's
+        XCTAssertEqual(KeyStroke.key(code: 126, plain: "\u{F700}"), "up")
+        XCTAssertEqual(KeyStroke.key(code: 36, plain: "\r"), "enter")
+        XCTAssertEqual(KeyStroke.key(code: 76, plain: "\u{3}"), "enter")              // the keypad's
+        XCTAssertEqual(KeyStroke.key(code: 51, plain: "\u{7F}"), "delete")
+        XCTAssertEqual(KeyStroke.key(code: 122, plain: nil), "f1")
+        XCTAssertEqual(KeyStroke.key(code: 2, plain: "d"), "d")
+        XCTAssertEqual(KeyStroke.key(code: 2, plain: "D"), "d")
+        XCTAssertEqual(KeyStroke.key(code: 24, plain: "="), "=")
+        XCTAssertNil(KeyStroke.key(code: 10, plain: "§"))
+        XCTAssertNil(KeyStroke.key(code: 117, plain: "\u{F728}"))                     // forward delete: the format has no name for it
+        XCTAssertNil(KeyStroke.key(code: 0, plain: "up"))                             // a name is a key code's, not text's
     }
 
     // MARK: yours
@@ -144,7 +216,7 @@ final class KeysTests: XCTestCase {
 
     func testYoursLieOverTheDefaults() throws {
         let keys = Keys(text: try String(contentsOf: XCTUnwrap(Keys.folder).appending(path: "keys.toml"), encoding: .utf8))
-        XCTAssertEqual(keys.symbols("panels.split_right"), "⌘D")
+        XCTAssertEqual(keys.symbols("panels.split_right"), "⌘D ⌃W v")
         XCTAssertTrue(keys.isDefault("panels.split_right"))
 
         keys.adopt(config(["app.keys.panels.split_right": .array([.string("cmd+e")]),
@@ -165,9 +237,13 @@ final class KeysTests: XCTestCase {
         XCTAssertEqual(keys.symbols("go.search"), "⌘F")
         XCTAssertTrue(keys.isDefault("panels.reopen"))
 
+        keys.adopt(config(["app.keys.panels.split_right": .array([.string("ctrl+w>v>v"), .string("ctrl+w>v>v>v")])]))
+        XCTAssertEqual(keys.keys("panels.split_right").map(\.description), ["ctrl+w>v>v"])   // three presses at most
+        XCTAssertNil(keys.shortcut("panels.split_right"), "a menu can't take a sequence")
+
         keys.adopt(nil)
-        XCTAssertEqual(keys.symbols("panels.split_right"), "⌘D")
-        XCTAssertEqual(keys.symbols("panels.even"), "⌃⌘= ⌥⌘=")
+        XCTAssertEqual(keys.symbols("panels.split_right"), "⌘D ⌃W v")
+        XCTAssertEqual(keys.symbols("panels.even"), "⌃⌘= ⌃W =")
     }
 
     /// One of the `several` ones may share a key with one that isn't: the monitor gives it to the panels
@@ -176,12 +252,14 @@ final class KeysTests: XCTestCase {
         let keys = Keys.shared
         let up = try XCTUnwrap(KeyTrigger("opt+cmd+up"))
         XCTAssertEqual(keys.action(for: up, several: true, on: "mac")?.id, "panels.focus_up")
+        XCTAssertNil(keys.shortcut("panels.focus_up", on: "mac"), "Select a Post's menu item has ⌥⌘↑")
+        XCTAssertNotNil(keys.shortcut("panels.focus_up", on: "ipad"), "the iPad selects no posts")
         XCTAssertEqual(keys.action(for: up, several: false, on: "mac")?.id, "thread.select_post")
         XCTAssertNil(keys.action(for: up, several: false, on: "ipad"))                  // the iPad selects no posts
 
         keys.adopt(config(["app.keys.panels.zoom": .array([.string("opt+cmd+n")])]))   // New Channel's
-        XCTAssertNil(keys.shortcut("panels.zoom"), "the menu leaves it to New Channel's item")
-        XCTAssertNotNil(keys.shortcut("new.channel"))
+        XCTAssertNil(keys.shortcut("panels.zoom", on: "mac"), "the menu leaves it to New Channel's item")
+        XCTAssertNotNil(keys.shortcut("new.channel", on: "mac"))
         XCTAssertEqual(keys.action(for: try XCTUnwrap(KeyTrigger("opt+cmd+n")), several: true, on: "mac")?.id, "panels.zoom")
     }
 
@@ -197,16 +275,71 @@ final class KeysTests: XCTestCase {
         XCTAssertEqual(Keys.shared.action(for: right, in: "list", on: "mac")?.id, "list.select_post")
     }
 
+    // MARK: presses one after the other
+
+    private func press(_ keys: Keys, _ text: String, _ scope: String = "window", several: Bool = false, terminal: Bool = false,
+                       at now: Date) throws -> KeyOutcome {
+        keys.feed(try XCTUnwrap(KeyStroke(text)), scope: scope, several: several, terminal: terminal, on: "mac", now: now)
+    }
+
+    func testASequenceWaitsASecondForItsNextPress() throws {
+        let keys = Keys.shared, t = Date()
+        XCTAssertEqual(try press(keys, "ctrl+w", at: t), .hold)
+        XCTAssertTrue(keys.waiting(in: "window", now: t))
+        XCTAssertEqual(keys.pending?.steps.map(\.symbol), ["⌃W"])
+        XCTAssertEqual(try press(keys, "h", at: t + 0.5), .act("panels.focus_left"))       // not several-only any more
+        XCTAssertNil(keys.pending)
+
+        // the several-panels ones only with several
+        XCTAssertEqual(try press(keys, "ctrl+w", at: t + 2), .hold)
+        XCTAssertEqual(try press(keys, "o", at: t + 2.1), .hold, "one panel: nothing zooms, and the o is spent")
+        XCTAssertEqual(try press(keys, "ctrl+w", at: t + 3), .hold)
+        XCTAssertEqual(try press(keys, "o", several: true, at: t + 3.1), .act("panels.zoom"))
+
+        // a second's quiet drops it: the next press starts over
+        XCTAssertEqual(try press(keys, "ctrl+w", at: t + 4), .hold)
+        XCTAssertFalse(keys.waiting(in: "window", now: t + 5.2))
+        XCTAssertEqual(try press(keys, "h", at: t + 5.2), .pass)
+
+        // a press that's no key's next drops it, spent; Esc too
+        XCTAssertEqual(try press(keys, "ctrl+w", at: t + 6), .hold)
+        XCTAssertEqual(try press(keys, "escape", at: t + 6.1), .hold)
+        XCTAssertNil(keys.pending)
+
+        // one press keys act at once, a place's sequences wait in their place
+        XCTAssertEqual(try press(keys, "cmd+d", at: t + 7), .act("panels.split_right"))
+        XCTAssertEqual(try press(keys, "g", "list", at: t + 8), .hold)
+        XCTAssertEqual(try press(keys, "g", at: t + 8.1), .pass, "the window's own look doesn't drop the list's")
+        XCTAssertEqual(try press(keys, "g", "list", at: t + 8.2), .act("list.first"))
+        XCTAssertEqual(try press(keys, "d", "post", at: t + 9), .hold)
+        XCTAssertEqual(try press(keys, "d", "post", at: t + 9.3), .act("post.delete"))
+        XCTAssertEqual(try press(keys, "shift+g", "sidebar", at: t + 10), .act("sidebar.last"))
+        XCTAssertEqual(try press(keys, "j", "files", at: t + 11), .pass)
+    }
+
+    /// A terminal keeps every key without ⌘; F keys work on their own elsewhere.
+    func testATerminalKeepsItsKeys() throws {
+        let keys = Keys.shared, t = Date()
+        XCTAssertEqual(try press(keys, "ctrl+c", at: t), .act("thread.stop_agent"))
+        XCTAssertEqual(try press(keys, "ctrl+c", terminal: true, at: t + 1), .pass)
+        XCTAssertEqual(try press(keys, "ctrl+w", terminal: true, at: t + 2), .pass)
+        XCTAssertEqual(try press(keys, "cmd+d", terminal: true, at: t + 3), .act("panels.split_right"))
+        XCTAssertEqual(try press(keys, "f2", at: t + 4), .act("thread.rename"))
+        XCTAssertEqual(try press(keys, "f2", terminal: true, at: t + 5), .pass)
+    }
+
     // MARK: lines to show
 
     func testRunsShowAsOneLineWhileTheyCan() throws {
         let keys = Keys.shared
-        XCTAssertEqual(keys.label(try XCTUnwrap(Keys.runs["panels.focus_left"])), "⌥⌘ and an arrow")
-        XCTAssertEqual(keys.label(try XCTUnwrap(Keys.runs["panels.resize_left"])), "⌃⌘ or ⌥⇧⌘ and an arrow")
+        XCTAssertEqual(keys.label(try XCTUnwrap(Keys.runs["panels.focus_left"])), "⌥⌘ and an arrow or ⌃W then h l k j")
+        XCTAssertEqual(keys.modifiers(try XCTUnwrap(Keys.runs["panels.focus_left"])), "⌥⌘")
+        XCTAssertEqual(keys.label(try XCTUnwrap(Keys.runs["panels.resize_left"])), "⌃⌘ and an arrow or ⌃W then < > - +")
+        XCTAssertEqual(keys.label(try XCTUnwrap(Keys.runs["panels.swap_left"])), "⌃⇧⌘ and an arrow or ⌃W then H L K J")
         XCTAssertEqual(keys.label(try XCTUnwrap(Keys.runs["go.channel_1"])), "⌘1–9")
         XCTAssertEqual(keys.label(try XCTUnwrap(Keys.runs["panels.layout_1"])), "⌃1–9")
         let panels = keys.lines("panels", on: "mac")
-        XCTAssertEqual(panels.first { $0.id == "panels.focus_left" }?.keys, "⌥⌘ and an arrow")
+        XCTAssertEqual(panels.first { $0.id == "panels.focus_left" }?.keys, "⌥⌘ and an arrow or ⌃W then h l k j")
         XCTAssertNil(panels.first { $0.id == "panels.focus_up" }, "in the run's line")
 
         keys.adopt(config(["app.keys.panels.focus_up": .array([.string("ctrl+up")]), "app.keys.go.channel_3": .array([])]))
@@ -214,6 +347,7 @@ final class KeysTests: XCTestCase {
         let now = keys.lines("panels", on: "mac")
         XCTAssertEqual(now.first { $0.id == "panels.focus_up" }?.keys, "⌃↑")
         XCTAssertEqual(now.first { $0.id == "panels.focus_left" }?.what, "Focus Left")
+        XCTAssertEqual(now.first { $0.id == "panels.focus_left" }?.keys, "⌥⌘← or ⌃W h")
         let go = keys.lines("go", on: "mac")
         XCTAssertNil(go.first { $0.id == "go.channel_3" }, "no key: not shown")
         XCTAssertEqual(go.first { $0.id == "go.channel_4" }?.keys, "⌘4")
@@ -223,18 +357,27 @@ final class KeysTests: XCTestCase {
 
     func testRecordingAKey() throws {
         let thread = try XCTUnwrap(Keys.shared.action("new.thread")), next = try XCTUnwrap(Keys.shared.action("list.next"))
-        let cmdE = try XCTUnwrap(KeyTrigger("cmd+e")), j = try XCTUnwrap(KeyTrigger("j"))
-        XCTAssertEqual(KeyRecord.pressed(KeyTrigger("escape"), for: thread, keys: thread.defaults, adding: false), .stop)
-        XCTAssertEqual(KeyRecord.pressed(KeyTrigger("cmd+escape"), for: thread, keys: [], adding: false),
-                       .save([try XCTUnwrap(KeyTrigger("cmd+escape"))]))
-        XCTAssertEqual(KeyRecord.pressed(cmdE, for: thread, keys: thread.defaults, adding: false), .save([cmdE]))
-        XCTAssertEqual(KeyRecord.pressed(cmdE, for: thread, keys: thread.defaults, adding: true), .save(thread.defaults + [cmdE]))
-        XCTAssertEqual(KeyRecord.pressed(cmdE, for: thread, keys: [cmdE], adding: true), .save([cmdE]))
-        guard case .keep = KeyRecord.pressed(j, for: thread, keys: [], adding: false) else { return XCTFail("a window's key needs ⌘, ⌥ or ⌃") }
-        XCTAssertEqual(KeyRecord.pressed(j, for: next, keys: next.defaults, adding: false), .save([j]))
-        guard case .keep = KeyRecord.pressed(nil, for: thread, keys: [], adding: false) else { return XCTFail("not a key") }
-        let four = ["ctrl+a", "ctrl+b", "ctrl+c", "ctrl+d"].compactMap(KeyTrigger.init)
-        guard case .keep = KeyRecord.pressed(cmdE, for: thread, keys: four, adding: true) else { return XCTFail("four at most") }
+        let stroke = { (t: String) in KeyStroke(t) }
+        let cmdE = try XCTUnwrap(KeyTrigger("cmd+e"))
+        XCTAssertEqual(KeyRecord.pressed(stroke("escape"), after: [], for: thread), .stop)
+        XCTAssertEqual(KeyRecord.pressed(stroke("escape"), after: [try XCTUnwrap(stroke("ctrl+w"))], for: thread), .stop)
+        XCTAssertEqual(KeyRecord.pressed(stroke("cmd+escape"), after: [], for: thread), .more([try XCTUnwrap(stroke("cmd+escape"))]))
+        XCTAssertEqual(KeyRecord.pressed(stroke("cmd+e"), after: [], for: thread), .more(cmdE.steps))
+        // the next within a second: a sequence, three presses at most
+        let two = [try XCTUnwrap(stroke("ctrl+w")), try XCTUnwrap(stroke("x"))]
+        XCTAssertEqual(KeyRecord.pressed(stroke("x"), after: Array(two.prefix(1)), for: thread), .more(two))
+        XCTAssertEqual(KeyRecord.pressed(stroke("y"), after: two, for: thread), .done(try XCTUnwrap(KeyTrigger("ctrl+w>x>y"))))
+        // a window's key starts with ⌘, ⌥, ⌃ or an F key; a place's with any
+        guard case .keep = KeyRecord.pressed(stroke("j"), after: [], for: thread) else { return XCTFail("a window's key needs ⌘, ⌥ or ⌃") }
+        XCTAssertEqual(KeyRecord.pressed(stroke("f5"), after: [], for: thread), .more([try XCTUnwrap(stroke("f5"))]))
+        XCTAssertEqual(KeyRecord.pressed(stroke("j"), after: [], for: next), .more([try XCTUnwrap(stroke("j"))]))
+        guard case .keep = KeyRecord.pressed(nil, after: [], for: thread) else { return XCTFail("not a key") }
+
+        XCTAssertEqual(KeyRecord.keys(cmdE, adding: false, to: thread.defaults), .save([cmdE]))
+        XCTAssertEqual(KeyRecord.keys(cmdE, adding: true, to: thread.defaults), .save(thread.defaults + [cmdE]))
+        XCTAssertEqual(KeyRecord.keys(cmdE, adding: true, to: [cmdE]), .save([cmdE]))
+        let four = ["ctrl+a", "ctrl+b", "ctrl+c", "ctrl+d"].compactMap { KeyTrigger($0) }
+        guard case .keep = KeyRecord.keys(cmdE, adding: true, to: four) else { return XCTFail("four at most") }
     }
 
     // MARK: following your settings
@@ -247,16 +390,17 @@ final class KeysTests: XCTestCase {
         let changed = try XCTUnwrap(Keys.shared.shortcut("panels.split_right"))
         XCTAssertEqual(changed.key, KeyEquivalent("e"))
         XCTAssertEqual(changed.modifiers, [.control, .command])
-        // config.updated from another device: back to the default
-        model.adoptConfig(config(["app.keys.panels.split_right": .array([.string("cmd+d")])], version: 8))
+        // config.updated from another device: back to its defaults, as core fills them in
+        model.adoptConfig(config(["app.keys.panels.split_right": .array([.string("cmd+d"), .string("ctrl+w>v")])], version: 8))
         XCTAssertEqual(Keys.shared.shortcut("panels.split_right")?.key, KeyEquivalent("d"))
         XCTAssertTrue(Keys.shared.isDefault("panels.split_right"))
         #if os(iOS)
-        XCTAssertEqual(TileKeys.extra(Keys.shared).filter { $0.id == "panels.even" }.map(\.key.description), ["opt+cmd+="])
-        XCTAssertEqual(TileKeys.extra(Keys.shared).filter { $0.id == "panels.resize_left" }.map(\.key.description), ["opt+shift+cmd+left"])
-        model.adoptConfig(config(["app.keys.panels.even": .array([.string("opt+cmd+=")])], version: 9))
-        XCTAssertFalse(TileKeys.extra(Keys.shared).contains { $0.id == "panels.even" }, "one key: the menu's")
-        XCTAssertEqual(Keys.shared.shortcut("panels.even")?.modifiers, [.option, .command])
+        XCTAssertEqual(TileKeys.extra(Keys.shared).map { "\($0.id) \($0.key)" }, [],
+                       "by default each one-press key is a menu item's; the iPad has no sequences")
+        model.adoptConfig(config(["app.keys.panels.even": .array([.string("ctrl+w>="), .string("opt+cmd+="), .string("ctrl+cmd+=")])],
+                                 version: 9))
+        XCTAssertEqual(Keys.shared.shortcut("panels.even")?.modifiers, [.option, .command], "the first one-press key")
+        XCTAssertEqual(TileKeys.extra(Keys.shared).filter { $0.id == "panels.even" }.map(\.key.description), ["ctrl+cmd+="])
         #endif
     }
 
@@ -282,7 +426,7 @@ final class KeysTests: XCTestCase {
         let back = await model.setKeys("panels.split_right", nil)
         XCTAssertNil(back)
         XCTAssertTrue((core.sent.last?["values"] as? [String: Any])?["app.keys.panels.split_right"] is NSNull)
-        XCTAssertEqual(Keys.shared.symbols("panels.split_right"), "⌘D")
+        XCTAssertEqual(Keys.shared.symbols("panels.split_right"), "⌘D ⌃W v")
     }
 }
 

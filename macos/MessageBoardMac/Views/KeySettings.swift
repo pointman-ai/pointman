@@ -1,11 +1,12 @@
 import AppKit
 import SwiftUI
 
-// Settings › Keys (James, thread 5827 [6735], [6746]): every action by group, each with its keys in force,
-// and all of it by keyboard. ↑↓ move between the actions; Return records a key in place of its keys, +
-// records one more; ⌫ leaves it with none; D puts its defaults back; Esc stops recording. A change is
-// saved to your settings (`app.keys.<id>`), so it follows you to each device and to app.toml; when core
-// says no (a key another action has), its message shows under the action, as it is.
+// Settings › Keys (James, thread 5827 [6735], [6746], [6771]): every action by group, each with its keys in
+// force, and all of it by keyboard. ↑↓ move between the actions; Return records a key in place of its keys,
+// + records one more (a second press within a second makes a sequence, up to three: ⌃W then h); ⌫ leaves it
+// with none; D puts its defaults back; Esc stops recording. A change is saved to your settings
+// (`app.keys.<id>`), so it follows you to each device and to app.toml; when core says no (a key another
+// action has), its message shows under the action, as it is.
 
 struct KeySettings: View {
     @Environment(AppModel.self) private var model
@@ -13,7 +14,10 @@ struct KeySettings: View {
     /// the action a key's being recorded for, and whether as one more
     @State private var recording: (id: String, adding: Bool)?
     /// modifiers held while recording
-    @State private var held: KeyTrigger.Modifiers = []
+    @State private var held: KeyStroke.Modifiers = []
+    /// the presses recorded so far, while a next one may come
+    @State private var steps: [KeyStroke] = []
+    @State private var finishing: Task<Void, Never>?
     /// why the last key pressed while recording can't be the action's
     @State private var hint: String?
     /// what core said to an action's change
@@ -30,7 +34,7 @@ struct KeySettings: View {
                 Text("Keys: \(group.name)")
             } footer: {
                 if i == groups.count - 1 {
-                    Text("↑↓ to move, Return to record a key in place of its keys, + to add one, ⌫ for none, D for its own, Esc to stop recording. Keys follow you to each of your devices and to ~/.config/pointman/app.toml.")
+                    Text("↑↓ to move, Return to record a key in place of its keys, + to add one, ⌫ for none, D for its own, Esc to stop recording. A second key within a second makes a sequence, as ⌃W then h. Keys follow you to each of your devices and to ~/.config/pointman/app.toml.")
                 }
             }
         }
@@ -48,7 +52,8 @@ struct KeySettings: View {
                 Spacer(minLength: Space.m)
                 if recordingHere {
                     if recording?.adding == true { ForEach(keys, id: \.self) { cap($0.symbol) } }
-                    cap(held.isEmpty ? "Press a key…" : held.symbols + "…", recording: true)
+                    cap(steps.isEmpty ? (held.isEmpty ? "Press a key…" : held.symbols + "…")
+                        : steps.map(\.symbol).joined(separator: " ") + " …", recording: true)
                 } else if keys.isEmpty {
                     Text("None").foregroundStyle(.secondary)
                 } else {
@@ -102,6 +107,7 @@ struct KeySettings: View {
     }
 
     /// The next key pressed is the action's (or one more of its keys): taken here before any menu sees it.
+    /// A press within a second of the last goes on the same key, up to three.
     private func record(_ action: KeyAction, adding: Bool) {
         stop()
         recording = (action.id, adding)
@@ -110,24 +116,43 @@ struct KeySettings: View {
         problems[action.id] = nil
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
             if event.type == .flagsChanged {
-                held = KeyTrigger.modifiers(event.modifierFlags)
+                held = KeyStroke.modifiers(event.modifierFlags)
                 return event
             }
-            switch KeyRecord.pressed(KeyTrigger(event: event), for: action, keys: Keys.shared.keys(action.id), adding: adding) {
+            switch KeyRecord.pressed(KeyStroke(event: event), after: steps, for: action) {
             case .stop: stop()
             case .keep(let why): hint = why
-            case .save(let keys):
-                stop()
-                save(action, keys)
+            case .more(let now):
+                steps = now
+                hint = nil
+                finishing?.cancel()
+                finishing = Task {
+                    try? await Task.sleep(for: .seconds(Keys.wait))
+                    if !Task.isCancelled, let key = KeyTrigger(now) { finish(action, key, adding: adding) }
+                }
+            case .done(let key): finish(action, key, adding: adding)
+            case .save: break
             }
             return nil
+        }
+    }
+
+    private func finish(_ action: KeyAction, _ key: KeyTrigger, adding: Bool) {
+        stop()
+        switch KeyRecord.keys(key, adding: adding, to: Keys.shared.keys(action.id)) {
+        case .save(let keys): save(action, keys)
+        case .keep(let why): problems[action.id] = why
+        default: break
         }
     }
 
     private func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        finishing?.cancel()
+        finishing = nil
         recording = nil
+        steps = []
         hint = nil
     }
 

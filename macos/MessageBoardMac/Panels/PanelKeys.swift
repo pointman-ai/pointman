@@ -1,12 +1,13 @@
 import AppKit
+import SwiftTerm
 import SwiftUI
 
-// The panels' keys: Ghostty's (and iTerm2's) as the defaults (James, 5179 [5613], [5617]), with the app's
-// older ones that don't clash kept, and every one yours to change (keys.toml, Settings › Keys). The menus
-// take each action's first key. This monitor takes the rest: the `several` actions' keys (the arrows,
-// ⌘[ ⌘], ⌘W, …), only while there's more than one panel to act on, so with one panel ⌥⌘↑ still selects a
-// post and ⌘W still closes the window; and any action's keys after its first, which a menu can't take.
-// A click anywhere in a panel focuses it.
+// The window's keys, every one yours to change (keys.toml, Settings › Keys; James, thread 5827 [6735],
+// [6771]). The menus show each action's first one-press key; in the main window this monitor does them all,
+// before the menus, sequences too (⌃W then h waits a second for its h). The `several` actions' keys (the
+// panel arrows, ⌘[ ⌘], ⌘W, …) act only while there's more than one panel, so with one panel ⌥⌘↑ still
+// selects a post and ⌘W still closes the window. A terminal with the focus keeps every key without ⌘, as in
+// Ghostty: ⌃W, ⌃C and ⌃H are its shell's and Neovim's. A click anywhere in a panel focuses it.
 
 @MainActor
 enum PanelKeys {
@@ -43,6 +44,7 @@ enum PanelKeys {
         navigator = nav
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
+                Keys.shared.dropPending()
                 holding?.cancel()
                 if let panels = navigator?()?.panels, panels.showingKeys { panels.showingKeys = false }
             }
@@ -88,13 +90,29 @@ enum PanelKeys {
             withAnimation(.snappy(duration: 0.2)) { panels.moving.cancel() }
             return true
         }
-        guard !event.modifierFlags.isDisjoint(with: [.command, .option, .control]),     // typing: not a key of the window's
-              let trigger = KeyTrigger(event: event),
-              let action = Keys.shared.action(for: trigger, several: !panels.isSingle) else { return false }
-        // a one-panel action's first key is its menu item's: the menu does it (or not, while it's off)
-        if !action.several, Keys.shared.keys(action.id).first == trigger, Keys.shared.shortcut(action.id) != nil { return false }
-        guard act.can(action.id) else { return false }
-        return act.run(action.id)
+        let keys = Keys.shared
+        let waiting = keys.waiting(in: "window")
+        let flags = event.modifierFlags
+        // what you type goes on unasked, unless it's a sequence's next press or an F key
+        if flags.isDisjoint(with: [.command, .option, .control]), !waiting, !isFunctionKey(event.keyCode) { return false }
+        guard let stroke = KeyStroke(event: event) else { return false }
+        let terminal = event.window?.firstResponder is TerminalView
+        if terminal, !waiting, !stroke.modifiers.contains(.cmd) {
+            // the terminal's, past the menus too (⌃` and ⌃C have items)
+            event.window?.firstResponder?.keyDown(with: event)
+            return true
+        }
+        switch keys.feed(stroke, scope: "window", several: !panels.isSingle, terminal: terminal) {
+        case .pass: return false
+        case .hold: return true
+        case .act(let id):
+            guard act.can(id) else { return waiting }                    // a sequence's last press is spent either way
+            return act.run(id) || waiting
+        }
+    }
+
+    private static func isFunctionKey(_ code: UInt16) -> Bool {
+        [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111].contains(code)
     }
 }
 

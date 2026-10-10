@@ -354,8 +354,10 @@ private struct TileDropHighlight: View {
     }
 }
 
-/// The Panels menu: the actions keys.toml has for the iPad, each with your first key for it (Keys.swift), as
-/// on the Mac; their other keys are TileKeys'. In the iPad's menu bar, and only while the tiles show.
+/// The Panels menu: the actions keys.toml has for the iPad, each with your first one-press key for it
+/// (Keys.swift), as on the Mac; their other one-press keys are TileKeys'. Sequences (⌃W then v) are the
+/// Mac's: the iPad has no monitor to wait for their next press. In the iPad's menu bar, and only while the
+/// tiles show.
 struct PanelCommands: Commands {
     let model: AppModel
     let tiles: TouchTiles
@@ -389,8 +391,8 @@ struct PanelCommands: Commands {
     }
 }
 
-/// The iPad's panel keys after each action's first (a menu item takes one): ⌥⌘= evens out, ⌥⇧⌘ and an
-/// arrow resizes, and any you add. Buttons with nothing to see, behind the tiles.
+/// The iPad's one-press panel keys after each action's menu key (a menu item takes one): any you add.
+/// Buttons with nothing to see, behind the tiles.
 struct TileKeys: View {
     @Environment(AppModel.self) private var model
     @Environment(TouchTiles.self) private var tiles
@@ -407,9 +409,11 @@ struct TileKeys: View {
         .accessibilityHidden(true)
     }
 
-    /// Every key of the iPad's panel actions but the first, which its menu item has.
-    static func extra(_ keys: Keys) -> [(id: String, key: KeyTrigger)] {
-        keys.actions(on: "ipad").flatMap { a in keys.keys(a.id).dropFirst().map { (a.id, $0) } }
+    /// Every one-press key of the iPad's panel actions but the one its menu item has.
+    static func extra(_ keys: Keys) -> [(id: String, key: KeyStroke)] {
+        keys.actions(on: "ipad").flatMap { a in
+            keys.keys(a.id).compactMap(\.single).filter { $0 != keys.menuKey(a.id) }.map { (a.id, $0) }
+        }
     }
 
     static func run(_ id: String, model: AppModel, tiles: TouchTiles) {

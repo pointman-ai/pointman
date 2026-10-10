@@ -4,15 +4,16 @@ import SwiftUI
 import AppKit
 #endif
 
-// Your keys (James, thread 5827 [6735], [6746]): every action the apps' keys do is in keys/keys.toml (a
-// folder in the app, as themes/ is), with its keys by default. Yours lie over those: the setting
-// `app.keys.<id>`, a list of keys ([]: none), kept in core with your other settings and followed on
-// `config.updated`. A menu item takes an action's first key; on the Mac the key monitor (PanelKeys) takes
-// the rest, and the `several` actions' keys while two or more panels are open. A place's keys (list.*,
-// post.*, files.*) are its view's alone: it asks `pressed(in:)`. Shared with the Mac.
+// Your keys (James, thread 5827 [6735], [6746], [6771]): every action the apps' keys do is in
+// keys/keys.toml (a folder in the app, as themes/ is), with its keys by default. Yours lie over those: the
+// setting `app.keys.<id>`, a list of keys ([]: none), kept in core with your other settings and followed on
+// `config.updated`. A key is one press or up to three one after the other ("ctrl+w>h", "g>g"), each within a
+// second of the last. A menu item shows an action's first one-press key; on the Mac the key monitor
+// (PanelKeys) does every key of the window's actions, and a place's view (list.*, post.*, sidebar.*,
+// files.*) asks `pressed(in:)` for its own. Shared with the Mac.
 
-/// One key: its modifiers, then the key itself, as keys.toml writes it ("opt+cmd+up").
-struct KeyTrigger: Hashable, CustomStringConvertible {
+/// One press: its modifiers, then the key itself, as keys.toml writes it ("opt+cmd+up").
+struct KeyStroke: Hashable, CustomStringConvertible {
     struct Modifiers: OptionSet, Hashable {
         let rawValue: Int
         static let ctrl = Modifiers(rawValue: 1)
@@ -33,6 +34,10 @@ struct KeyTrigger: Hashable, CustomStringConvertible {
     static let punctuation: Set<Character> = ["`", "-", "=", "[", "]", "\\", ";", "'", ",", ".", "/"]
     static let names: Set<String> = Set(["up", "down", "left", "right", "enter", "escape", "tab", "space", "delete",
                                          "home", "end", "pageup", "pagedown"] + (1...12).map { "f\($0)" })
+    /// what shift types on each key that isn't a letter, as a US keyboard has it (shown for a key with shift alone)
+    static let shifted: [Character: String] = ["`": "~", "-": "_", "=": "+", "[": "{", "]": "}", "\\": "|", ";": ":", "'": "\"",
+                                               ",": "<", ".": ">", "/": "?", "1": "!", "2": "@", "3": "#", "4": "$", "5": "%",
+                                               "6": "^", "7": "&", "8": "*", "9": "(", "0": ")"]
 
     /// nil unless `key` is a key
     init?(_ modifiers: Modifiers, _ key: String) {
@@ -40,9 +45,6 @@ struct KeyTrigger: Hashable, CustomStringConvertible {
         self.modifiers = modifiers
         self.key = key
     }
-
-    /// with ctrl, opt or cmd, as every key but a place's must be (shift on its own types a capital)
-    var isCommand: Bool { !modifiers.isDisjoint(with: [.ctrl, .opt, .cmd]) }
 
     /// "opt+cmd+up": the modifiers (in any order, each once), then the key, in any case; nil if it isn't one.
     init?(_ text: String) {
@@ -62,11 +64,23 @@ struct KeyTrigger: Hashable, CustomStringConvertible {
         return c.isLowercase || c.isNumber || punctuation.contains(c)
     }
 
+    /// with ctrl, opt or cmd, so it never takes what you type
+    var isCommand: Bool { !modifiers.isDisjoint(with: [.ctrl, .opt, .cmd]) }
+    /// f1 to f12, which work on their own
+    var isFunction: Bool { key.count > 1 && key.hasPrefix("f") && Int(key.dropFirst()) != nil }
+
     /// as core stores it: ctrl, opt, shift, cmd, then the key
     var description: String { (Modifiers.all.filter { modifiers.contains($0.0) }.map(\.1) + [key]).joined(separator: "+") }
 
-    /// as menus show it: ⌥⌘↑
-    var symbol: String { modifiers.symbols + Self.keySymbol(key) }
+    /// As menus and Settings show it: ⌥⌘↑ and ⌘D with ctrl, opt or cmd; G and ? with shift alone; j, / and ↩
+    /// on their own.
+    var symbol: String {
+        if !isCommand, modifiers == .shift, let c = key.first, key.count == 1 {
+            return c.isLetter ? key.uppercased() : Self.shifted[c] ?? "⇧" + key
+        }
+        let name = Self.keySymbol(key)
+        return modifiers.symbols + (isCommand && key.count == 1 ? name.uppercased() : name)
+    }
 
     static func keySymbol(_ key: String) -> String {
         switch key {
@@ -83,7 +97,7 @@ struct KeyTrigger: Hashable, CustomStringConvertible {
         case "end": "↘"
         case "pageup": "⇞"
         case "pagedown": "⇟"
-        default: key.uppercased()        // D, 1, F1, =
+        default: key.count > 1 ? key.uppercased() : key        // F2; d, 1, =
         }
     }
 
@@ -104,7 +118,7 @@ struct KeyTrigger: Hashable, CustomStringConvertible {
         case "pagedown": .pageDown
         default:
             // F1 is AppKit's NSF1FunctionKey, U+F704, and the rest follow it
-            if key.count > 1, let n = Int(key.dropFirst()), let f = Unicode.Scalar(0xF703 + n) { KeyEquivalent(Character(f)) }
+            if isFunction, let n = Int(key.dropFirst()), let f = Unicode.Scalar(0xF703 + n) { KeyEquivalent(Character(f)) }
             else { KeyEquivalent(Character(key)) }
         }
     }
@@ -151,6 +165,45 @@ struct KeyTrigger: Hashable, CustomStringConvertible {
     #endif
 }
 
+/// A key as an action has it: one press, or two or three one after the other ("ctrl+w>h").
+struct KeyTrigger: Hashable, CustomStringConvertible {
+    /// the most presses in one key
+    static let longest = 3
+    let steps: [KeyStroke]
+
+    init?(_ steps: [KeyStroke]) {
+        guard (1...Self.longest).contains(steps.count) else { return nil }
+        self.steps = steps
+    }
+
+    /// "ctrl+w>h": its presses joined by ">"; nil if one isn't a key, or there are more than three.
+    init?(_ text: String) {
+        let steps = text.split(separator: ">", omittingEmptySubsequences: false).map { KeyStroke(String($0)) }
+        guard steps.allSatisfy({ $0 != nil }) else { return nil }
+        self.init(steps.compactMap { $0 })
+    }
+
+    var first: KeyStroke { steps[0] }
+    /// the press it is when it's one
+    var single: KeyStroke? { steps.count == 1 ? steps[0] : nil }
+
+    /// as core stores it: "ctrl+w>h"
+    var description: String { steps.map(\.description).joined(separator: ">") }
+    /// as shown: "⌃W h", "g g", "⌥⌘↑"
+    var symbol: String { steps.map(\.symbol).joined(separator: " ") }
+
+    /// whether `steps` are where it starts, and it has more
+    func continues(_ steps: [KeyStroke]) -> Bool { self.steps.count > steps.count && Array(self.steps.prefix(steps.count)) == steps }
+}
+
+/// What a key pressed does: an action, a key spent on a sequence (it waits for the next, or a wrong one
+/// just dropped it), or nothing here (the key goes on).
+enum KeyOutcome: Equatable {
+    case act(String)
+    case hold
+    case pass
+}
+
 /// What one key does: keys.toml's `[[action]]`.
 struct KeyAction: Identifiable, Equatable {
     let id: String
@@ -163,15 +216,16 @@ struct KeyAction: Identifiable, Equatable {
     /// acts only with two or more panels open, so it may share a key with one that doesn't
     let several: Bool
 
-    /// the id's first part: new, thread, view, go, focus, list, post, files, panels
+    /// the id's first part: new, thread, view, go, focus, sidebar, list, post, files, panels
     var group: String { String(id.prefix { $0 != "." }) }
 
-    /// the place whose view alone takes its keys: list (the thread list), post (a selected post), files (a
-    /// file open full size); nil for the window's keys
+    /// the place whose view alone takes its keys: sidebar, list (the thread list), post (a selected post),
+    /// files (a file open full size); nil for the window's keys
     var place: String? { Keys.places.contains(group) ? group : nil }
 
-    /// whether it can have this key: a place's any, the window's only with ctrl, opt or cmd
-    func takes(_ key: KeyTrigger) -> Bool { place != nil || key.isCommand }
+    /// Whether it can have this key: a place's any; the window's only if it starts with ctrl, opt or cmd,
+    /// or with f1–f12, so it never takes what you type (the presses after the first can be any).
+    func takes(_ key: KeyTrigger) -> Bool { place != nil || key.first.isCommand || key.first.isFunction }
 
     /// its setting in your settings
     var setting: String { Keys.prefix + id }
@@ -193,7 +247,9 @@ struct KeyAction: Identifiable, Equatable {
     /// the most keys an action takes (core's limit too)
     static let most = 4
     /// the places whose keys only their views take
-    static let places: Set<String> = ["list", "post", "files"]
+    static let places: Set<String> = ["sidebar", "list", "post", "files"]
+    /// how long a sequence waits for its next press
+    static let wait: TimeInterval = 1
 
     /// The keys/ folder the app comes with.
     static let folder: URL? = Bundle.main.url(forResource: "keys", withExtension: nil)
@@ -234,7 +290,7 @@ struct KeyAction: Identifiable, Equatable {
             }
             let several = if case .bool(let b)? = t["several"] { b } else { false }
             var action = KeyAction(id: id, name: name, defaults: [], doc: string("doc") ?? "", on: Set(on), several: several)
-            let triggers = keys.compactMap(KeyTrigger.init).filter(action.takes)
+            let triggers = keys.compactMap { KeyTrigger($0) }.filter(action.takes)
             if triggers.count != keys.count { problems.append("line \(t.line): \(id) has a key that isn't one: \(keys)") }
             if !seen.insert(id).inserted { problems.append("line \(t.line): \(id) twice") }
             action = KeyAction(id: id, name: name, defaults: triggers, doc: action.doc, on: action.on, several: several)
@@ -260,6 +316,7 @@ struct KeyAction: Identifiable, Equatable {
 
     static func groupName(_ group: String) -> String {
         switch group {
+        case "sidebar": "In the Sidebar"
         case "list": "In the Thread List"
         case "post": "On a Selected Post"
         case "files": "A File Open Full Size"
@@ -273,16 +330,17 @@ struct KeyAction: Identifiable, Equatable {
     /// whether an action's keys are its defaults
     func isDefault(_ id: String) -> Bool { yours[id] == nil }
 
-    /// The key a menu item shows and takes: the action's first. None for a `several` one whose first key
-    /// a one-panel action has too: that key is the monitor's alone, so with one panel the other one's menu
-    /// item has it.
-    func shortcut(_ id: String) -> KeyboardShortcut? {
-        guard let first = keys(id).first, byID[id]?.place == nil else { return nil }
-        if byID[id]?.several == true,
-           actions(on: Keys.platform).contains(where: { !$0.several && $0.place == nil && keys($0.id).contains(first) }) {
-            return nil
-        }
-        return first.shortcut
+    /// The key a menu item shows and takes: the action's first that's one press (a menu can't take a
+    /// sequence). None for a `several` one whose key a one-panel action has too: with one panel the other
+    /// one's menu item has it.
+    func shortcut(_ id: String, on platform: String = Keys.platform) -> KeyboardShortcut? { menuKey(id, on: platform)?.shortcut }
+
+    func menuKey(_ id: String, on platform: String = Keys.platform) -> KeyStroke? {
+        guard byID[id]?.place == nil, let first = keys(id).lazy.compactMap(\.single).first else { return nil }
+        if byID[id]?.several == true, actions(on: platform).contains(where: {
+            !$0.several && $0.place == nil && keys($0.id).contains { $0.single == first }
+        }) { return nil }
+        return first
     }
 
     /// An action's keys as shown: "⌃⌘= or ⌥⌘=", or "" for none.
@@ -300,12 +358,68 @@ struct KeyAction: Identifiable, Equatable {
         actions(on: platform).first { $0.place == place && keys($0.id).contains(trigger) }
     }
 
+    // MARK: presses, one after the other
+
+    /// The presses so far of a key that has more, where ("window" or a place), and when the last came:
+    /// shown while it waits (observed), dropped after a second.
+    struct Pending: Equatable {
+        let scope: String
+        let steps: [KeyStroke]
+        let at: Date
+    }
+
+    private(set) var pending: Pending?
+
+    /// One press toward the keys of `scope`'s actions ("window": the window's, else a place's): `several`
+    /// panels open lets the several-panels ones act (and they come first); in a terminal only keys that
+    /// start with ⌘ are the window's. A press that goes on a waiting sequence of the same scope is its next.
+    func feed(_ stroke: KeyStroke, scope: String, several: Bool = false, terminal: Bool = false,
+              on platform: String = Keys.platform, now: Date = Date()) -> KeyOutcome {
+        let waiting = pending.flatMap { $0.scope == scope && now.timeIntervalSince($0.at) < Self.wait ? $0 : nil }
+        let steps = (waiting?.steps ?? []) + [stroke]
+        let here = actions(on: platform).filter { a in
+            scope == "window" ? a.place == nil && (several || !a.several) : a.place == scope
+        }
+        var exact: KeyAction?, more = false
+        for a in here {
+            for key in keys(a.id) where !terminal || key.first.modifiers.contains(.cmd) {
+                if key.steps == steps, exact == nil || (a.several && exact?.several == false) { exact = a }
+                if key.continues(steps) { more = true }
+            }
+        }
+        if more {
+            let p = Pending(scope: scope, steps: steps, at: now)
+            pending = p
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.wait) { [weak self] in
+                if self?.pending == p { self?.pending = nil }
+            }
+            return .hold
+        }
+        if let exact {
+            pending = nil
+            return .act(exact.id)
+        }
+        if waiting != nil {                     // a press that isn't the next of any: the sequence is dropped, and the press with it
+            pending = nil
+            return .hold
+        }
+        return .pass                            // another scope's waiting sequence stays
+    }
+
+    /// Drops a waiting sequence (the app went to the back).
+    func dropPending() { if pending != nil { pending = nil } }
+
+    /// whether a sequence of `scope` is waiting for its next press now
+    func waiting(in scope: String, now: Date = Date()) -> Bool {
+        pending.map { $0.scope == scope && now.timeIntervalSince($0.at) < Self.wait } ?? false
+    }
+
     #if os(macOS)
-    /// What a place's view asks in its onKeyPress: the id of its action the key being pressed does, if any
-    /// (nil: let the key go on, so the list's own ↑↓ still work).
-    func pressed(in place: String, _ event: NSEvent? = NSApp.currentEvent) -> String? {
-        guard let event, let trigger = KeyTrigger(event: event) else { return nil }
-        return action(for: trigger, in: place)?.id
+    /// What a place's view asks in its onKeyPress, for the key being pressed: its action there to do, a
+    /// press spent on a sequence (.handled either way), or .pass (.ignored, so the list's own ↑↓ still work).
+    func pressed(in place: String, _ event: NSEvent? = NSApp.currentEvent) -> KeyOutcome {
+        guard let event, let stroke = KeyStroke(event: event) else { return .pass }
+        return feed(stroke, scope: place)
     }
     #endif
 
@@ -315,7 +429,7 @@ struct KeyAction: Identifiable, Equatable {
         var got: [String: [KeyTrigger]] = [:]
         for a in actions {
             guard case .array(let list)? = config?.values[a.setting] else { continue }
-            let triggers = list.compactMap { $0.string.flatMap(KeyTrigger.init) }.filter(a.takes)
+            let triggers = list.compactMap { $0.string.flatMap { KeyTrigger($0) } }.filter(a.takes)
             var unique: [KeyTrigger] = []
             for t in triggers where !unique.contains(t) { unique.append(t) }
             if unique != a.defaults { got[a.id] = unique }
@@ -347,22 +461,46 @@ struct KeyAction: Identifiable, Equatable {
         return Dictionary(uniqueKeysWithValues: all.map { ($0.members[0].id, $0) })
     }()
 
-    /// A run's modifiers, when its members' keys are the same modifiers each with its own key: "⌥⌘", or
-    /// "⌃⌘ or ⌥⇧⌘" when each has two; nil when they aren't (then each is shown on its own).
-    func modifiers(_ run: Run) -> String? {
-        let lists = run.members.map { keys($0.id) }
-        guard let n = lists.first?.count, n > 0, lists.allSatisfy({ $0.count == n }) else { return nil }
-        var mods: [String] = []
-        for i in 0..<n {
-            let m = lists[0][i].modifiers
-            for (list, member) in zip(lists, run.members) where list[i].modifiers != m || list[i].key != member.key { return nil }
-            mods.append(m.symbols)
+    /// A run's first keys' modifiers, when each is one press of the same modifiers and its own key: "⌥⌘";
+    /// nil when they aren't.
+    func modifiers(_ run: Run) -> String? { runLists(run).flatMap { sameKeys(run, $0, 0) } }
+
+    /// A run's keys as one: "⌘1–9", "⌥⌘ and an arrow", "⌃⌘ and an arrow or ⌃W then < > - +"; nil when its
+    /// members' keys aren't alike (then each is shown on its own).
+    func label(_ run: Run) -> String? {
+        guard let lists = runLists(run) else { return nil }
+        var parts: [String] = []
+        for i in lists[0].indices {
+            if let mods = sameKeys(run, lists, i) { parts.append(mods + run.joiner + run.keys) }
+            else if let start = sameStart(lists, i) { parts.append(start) }
+            else { return nil }
         }
-        return mods.joined(separator: " or ")
+        return parts.joined(separator: " or ")
     }
 
-    /// A run's keys as one: "⌘1–9", "⌥⌘ and an arrow", "⌃⌘ or ⌥⇧⌘ and an arrow"; nil when they aren't.
-    func label(_ run: Run) -> String? { modifiers(run).map { $0 + run.joiner + run.keys } }
+    /// each member's keys, when they have as many each
+    private func runLists(_ run: Run) -> [[KeyTrigger]]? {
+        let lists = run.members.map { keys($0.id) }
+        guard let n = lists.first?.count, n > 0, lists.allSatisfy({ $0.count == n }) else { return nil }
+        return lists
+    }
+
+    /// "⌥⌘" when the members' keys at `i` are each one press, of the same modifiers and the member's own key
+    private func sameKeys(_ run: Run, _ lists: [[KeyTrigger]], _ i: Int) -> String? {
+        guard let mods = lists[0][i].single?.modifiers else { return nil }
+        for (list, member) in zip(lists, run.members) {
+            guard let s = list[i].single, s.modifiers == mods, s.key == member.key else { return nil }
+        }
+        return mods.symbols
+    }
+
+    /// "⌃W then h l k j" when the members' keys at `i` are sequences alike but for their last presses
+    private func sameStart(_ lists: [[KeyTrigger]], _ i: Int) -> String? {
+        let keys = lists.map { $0[i] }
+        let start = keys[0].steps.dropLast()
+        guard !start.isEmpty, keys.allSatisfy({ $0.steps.count == start.count + 1 && $0.steps.dropLast() == start }) else { return nil }
+        return start.map(\.symbol).joined(separator: " ") + " then " + keys.compactMap { $0.steps.last?.symbol }.joined(separator: " ")
+    }
 
     /// An action's keys, short: "⌃⌘= ⌥⌘=", "" for none.
     func symbols(_ id: String) -> String { keys(id).map(\.symbol).joined(separator: " ") }
@@ -424,23 +562,33 @@ extension AppModel {
     }
 }
 
-/// What a key pressed while Settings › Keys records one for an action does.
+/// What a press while Settings › Keys records a key for an action does.
 enum KeyRecord: Equatable {
     /// Esc on its own: recording stops and nothing changes (so Esc alone can't be recorded)
     case stop
-    /// not a key this action can have: why, and recording goes on
+    /// not one this action can have: why, and recording goes on
     case keep(String)
-    /// the action's keys now
+    /// the presses so far: a next one within a second makes a sequence
+    case more([KeyStroke])
+    /// the key recorded (three presses: no more can follow)
+    case done(KeyTrigger)
+    /// the action's keys with it
     case save([KeyTrigger])
 
-    /// `trigger`: the key pressed (nil: one the format hasn't); `adding`: one more key, else in place of its keys.
-    static func pressed(_ trigger: KeyTrigger?, for action: KeyAction, keys: [KeyTrigger], adding: Bool) -> KeyRecord {
-        guard let trigger else { return .keep("That key can't be one: try a letter, a digit, an arrow or another named key") }
-        if trigger.key == "escape", trigger.modifiers.isEmpty { return .stop }
-        guard action.takes(trigger) else { return .keep("Hold ⌘, ⌥ or ⌃ with it: on its own it types") }
-        guard adding else { return .save([trigger]) }
-        if keys.contains(trigger) { return .save(keys) }
+    /// `stroke`: the press (nil: one the format hasn't), after `steps` already recorded.
+    static func pressed(_ stroke: KeyStroke?, after steps: [KeyStroke], for action: KeyAction) -> KeyRecord {
+        guard let stroke else { return .keep("That key can't be one: try a letter, a digit, an arrow or another named key") }
+        if stroke.key == "escape", stroke.modifiers.isEmpty { return .stop }
+        guard let key = KeyTrigger(steps + [stroke]) else { return .keep("A key is three presses at most") }
+        if steps.isEmpty, !action.takes(key) { return .keep("Start it with ⌘, ⌥ or ⌃, or an F key: on its own it types") }
+        return key.steps.count == KeyTrigger.longest ? .done(key) : .more(key.steps)
+    }
+
+    /// The action's keys with `key`: in place of them, or one more (`adding`, four at most).
+    static func keys(_ key: KeyTrigger, adding: Bool, to keys: [KeyTrigger]) -> KeyRecord {
+        guard adding else { return .save([key]) }
+        if keys.contains(key) { return .save(keys) }
         if keys.count >= Keys.most { return .keep("An action takes \(Keys.most) keys at most") }
-        return .save(keys + [trigger])
+        return .save(keys + [key])
     }
 }
