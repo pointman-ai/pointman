@@ -357,7 +357,9 @@ def test_a_session_opens_read_only_until_the_keys_are_taken(core):
                         "sealed_key": key}).status_code in (404, 409)
 
 
-def test_a_terminal_closes_with_its_node(core):
+def test_a_terminal_closes_with_its_node(core, monkeypatch):
+    """Its node gone: the terminal waits for it (Resume), and closes when the node is back without claiming it."""
+    monkeypatch.setattr(terminals, "CLAIM_SECONDS", 0.2)
     c, james = core["c"], core["james"]
     key, _ = sealed_key()
     with stream(c, james, APP) as app:
@@ -365,12 +367,76 @@ def test_a_terminal_closes_with_its_node(core):
             tid = c.post("/v1/workspaces/ws_1/terminals", headers=james,
                          json={"machine": "studio", "kind": "shell", "cols": 80, "rows": 24, "sealed_key": key}).json()["id"]
             assert next_of(node, "command")["params"]["terminal"] == tid
-        assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "closed", "reason": "node gone"}
-    # and isn't sent again when the node is back
-    with stream(c, core["mac"], NODE) as node:
-        node.send_json({"t": "call", "id": 1, "method": "GET", "path": "/v1/node/me"})
-        assert next_of(node, "reply", "command")["t"] == "reply"
+        assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "away"}
+        # back, but from before Resume: it says nothing, so the terminal closes; its job isn't sent again
+        with stream(c, core["mac"], NODE) as node:
+            node.send_json({"t": "call", "id": 1, "method": "GET", "path": "/v1/node/me"})
+            assert next_of(node, "reply", "command")["t"] == "reply"
+            assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "closed", "reason": "node gone"}
     eventually(lambda: rows(core, "SELECT close_reason FROM terminals") == [{"close_reason": "node gone"}])
+
+
+def test_a_node_back_claims_its_terminals_under_a_new_epoch(core):
+    """Resume (James, thread 1018 [6661]): a node that dropped, or restarted, claims its terminals straight after
+    its hello, each under a new epoch, and the same shell carries on; a claim for anything else gets close."""
+    c, james = core["c"], core["james"]
+    key, _ = sealed_key()
+    body = {"machine": "studio", "kind": "shell", "cols": 80, "rows": 24, "sealed_key": key}
+    with stream(c, james, APP) as app:
+        with stream(c, core["mac"], NODE) as node:
+            tid = c.post("/v1/workspaces/ws_1/terminals", headers=james, json=body).json()["id"]
+            next_of(node, "command")
+            other = c.post("/v1/workspaces/ws_1/terminals", headers=james, json=body).json()["id"]
+            next_of(node, "command")
+        assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "away"}
+        assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": other, "op": "away"}
+        app.send_json({"t": "term", "id": tid, "seq": 9, "data": "AAAA"})      # away: held back, not passed on
+        with stream(c, core["mac"], NODE) as node:
+            node.send_json({"t": "term_ctl", "op": "resume", "terminals": [
+                {"id": tid, "epoch": 1}, {"id": "term_999", "epoch": 1}, {"id": other, "epoch": 0}, "junk"]})
+            assert next_of(node, "term_ctl") == {"t": "term_ctl", "id": "term_999", "op": "close", "reason": "not held"}
+            assert next_of(node, "term_ctl") == {"t": "term_ctl", "id": other, "op": "close", "reason": "not held"}
+            assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "resumed", "epoch": 1}
+            assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": other, "op": "closed", "reason": "node gone"}
+            # the same shell, its frames under the new epoch, both ways again
+            node.send_json({"t": "term", "id": tid, "seq": 0, "data": "AAAA"})
+            assert next_of(app, "term") == {"t": "term", "id": tid, "seq": 0, "data": "AAAA"}
+            app.send_json({"t": "term", "id": tid, "seq": 0, "data": "BBBB"})
+            assert next_of(node, "term") == {"t": "term", "id": tid, "seq": 0, "data": "BBBB"}
+    eventually(lambda: rows(core, "SELECT id, close_reason FROM terminals ORDER BY id")[1]["close_reason"] == "node gone")
+
+
+def test_terminals_left_open_by_the_last_core_wait_for_their_node(tmp_path, monkeypatch):
+    """Core restarting (a deploy) keeps a node's terminals: it claims them when it's back. One nobody claims
+    closes as `core restarted`."""
+    monkeypatch.setenv("MB_STORAGE", "local")
+    monkeypatch.setenv("MB_STREAM", "1")
+    monkeypatch.setattr(terminals, "SWEEP_SECONDS", 0.05)
+    with TestClient(create_app(tmp_path)) as c:
+        mac, james = make_token(tmp_path, "mac", "agent"), make_token(tmp_path, "james", "admin")
+        device(tmp_path, "james")
+        key, _ = sealed_key()
+        body = {"machine": "studio", "kind": "shell", "cols": 80, "rows": 24, "sealed_key": key}
+        with stream(c, mac, NODE) as node:
+            tid = c.post("/v1/workspaces/ws_1/terminals", headers=james, json=body).json()["id"]
+            next_of(node, "command")
+            other = c.post("/v1/workspaces/ws_1/terminals", headers=james, json=body).json()["id"]
+            next_of(node, "command")
+    cx = db.connect(tmp_path / "board.db")
+    try:
+        cx.execute("UPDATE terminals SET closed_at = NULL, close_reason = NULL")    # as a core that died would leave it
+    finally:
+        cx.close()
+    with TestClient(create_app(tmp_path)) as c:
+        with stream(c, james, APP) as app, stream(c, mac, NODE) as node:
+            node.send_json({"t": "term_ctl", "op": "resume", "terminals": [{"id": tid, "epoch": 1}]})
+            assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "resumed", "epoch": 1}
+            assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": other, "op": "closed",
+                                                "reason": "core restarted"}
+            node.send_json({"t": "term", "id": tid, "seq": 0, "data": "AAAA"})
+            assert next_of(app, "term")["seq"] == 0
+    eventually(lambda: rows({"data": tmp_path}, "SELECT close_reason FROM terminals WHERE id = ?", (int(other[5:]),))
+               == [{"close_reason": "core restarted"}])
 
 
 def test_idle_terminals_and_ones_whose_apps_left_close(fast, core):
@@ -448,8 +514,11 @@ def test_machines_give_the_approved_key_to_seal_to(core):
 
 
 def test_terminals_left_open_by_the_last_core_close_at_start(tmp_path, monkeypatch):
+    """Nobody claims it within the hold: closed as `core restarted`."""
     monkeypatch.setenv("MB_STORAGE", "local")
     monkeypatch.setenv("MB_STREAM", "1")
+    monkeypatch.setattr(terminals, "SWEEP_SECONDS", 0.05)
+    monkeypatch.setattr(terminals, "RESUME_SECONDS", 0.5)
     with TestClient(create_app(tmp_path)):
         make_token(tmp_path, "james", "admin")
         cx = db.connect(tmp_path / "board.db")
@@ -510,10 +579,11 @@ def test_option_keys_panes_and_words_carry_no_control_characters(core):
     assert q["text"] == "Run [31mthis[0m?\n\tok" and q["options"] == [{"key": "y", "label": "Yes"}]
 
 
-def test_legacy_routes_neither_show_nor_touch_a_terminals_jobs(core):
+def test_legacy_routes_neither_show_nor_touch_a_terminals_jobs(core, monkeypatch):
     """B4: /api/requests (any member's) doesn't list them; only the node that took one may change it; a
     claim never takes one."""
     c, james = core["c"], core["james"]
+    monkeypatch.setattr(terminals, "RESUME_SECONDS", 0)     # its node gone: closed at the next sweep
     key, _ = sealed_key()
     other = make_token(core["data"], "nixos", "agent")
     with stream(c, core["mac"], NODE) as node:

@@ -163,8 +163,8 @@ same shape:
   - **idle:** 15 minutes with no `term` or `term_ctl` either way. Both sides get `close {reason: "idle"}`. The node
     counts the same way. Not while the terminal is direct ([below](#direct-paths-james-thread-6216-6616-6650)):
     then only the node counts.
-  - **node gone:** the node's stream drops. The apps get `closed {reason: "node gone"}`, and the
-    terminal is never opened again on a reconnect.
+  - **node gone:** the node's stream drops and the node doesn't claim the terminal back within 60 s
+    ([Resume](#resume-james-thread-1018-6661-loupe-6653-6673)). The apps get `closed {reason: "node gone"}`.
   - **app gone:** 30 s after the opening app's last stream closed (a phone's blip isn't). The node gets
     `close {reason: "app gone"}`.
   - **too long:** 8 hours after it opened, whatever happens. Both sides get `close {reason: "too long"}`.
@@ -172,8 +172,8 @@ same shape:
   - **no node took it:** 60 s without a node taking `terminal.open`.
   - **the node finished its job** without saying so (it refused, say): the apps get `closed` with its
     message.
-  - **core restarted:** terminals left open by the last core are closed at start (their relay was its
-    memory).
+  - **core restarted:** a terminal the last core had open waits for its node to claim it, as above, and
+    closes as `core restarted` if it doesn't.
 - On close, core records `closed_at`, the reason and the bytes each way, finishes the job, and drops
   the sealed key from it. It audits `terminal.closed` with who, machine, kind, target, seconds,
   `bytes_up` (app→node), `bytes_down` and the reason.
@@ -263,6 +263,60 @@ direct terminal adds two rules (ttyapp, thread 6653 [6662]):
 
 **The apps** need the local network allowed: `NSAllowsLocalNetworking` for cleartext to the node's own
 addresses, and on iOS `NSLocalNetworkUsageDescription`, since the first try asks the person once.
+
+## Resume (James, thread 1018 [6661]; loupe, 6653 [6673])
+
+Upgrading a node, or core, used to close every terminal on it: James had to open them again, with Face ID,
+in a new shell. Now a terminal waits for its node, and the same shell carries on. This is the terminal
+version of pane resume ([panes.md](panes.md)).
+
+**While its node is away.** When a node's stream drops, its terminals wait `RESUME_SECONDS` (60) instead of
+closing.
+
+- **The apps** get `term_ctl {op: "away", id}`. They keep the view and the terminal's key, and show one
+  line in the terminal while it waits.
+- **Frames:** core drops an app's frames for a terminal that's away; the app sends none meanwhile.
+- **Core's own restart:** a terminal it had open waits the same way. Core reloads the records still
+  open and holds them for their nodes to claim.
+- **Nobody claims it in 60 s:** it closes as today, `closed {reason: "node gone"}` (or `"core
+  restarted"`). It also closes then if its node is back and doesn't claim it within 5 s of its hello.
+
+**Only for a core that takes them back:** core's `welcome` says `term_resume: 60`. A node keeps its shells
+through a drop only when it says so, and closes them at once otherwise.
+
+**The node keeps its shells.** A shell's PTY is held by a keeper of its own, which outlives the node, as
+a run's keeper does (run-keep). The keeper also holds the terminal's key, its epoch (below), and up to
+1 MiB of the shell's output since the node went. An agent's session already lives in herdr or tmux, so it
+needs no keeper. The node started next adopts the keepers it finds.
+
+**Claiming.** Straight after its hello, with the panes' `resume`, the node sends:
+
+```json
+{"t": "term_ctl", "op": "resume", "terminals": [{"id": "term_7", "epoch": 1}]}
+```
+
+- Core takes each terminal that's open and waiting for that node's machine, under a token bound to that
+  machine. It binds the terminal to the new connection and tells the apps `term_ctl {op: "resumed", id,
+  epoch}`.
+- Any other terminal gets `close` back, reason `not held`. The node closes it and its keeper.
+- Waiting terminals of that machine that the node didn't name close then, as `node gone`.
+
+**A fresh key each time.** A node that resumes must never send again under the key it sent with before
+from `seq` 0: with ChaCha20-Poly1305, a reused nonce gives the contents away.
+
+- So each resume starts a new **epoch**, one more than the last, and both sides seal with that epoch's
+  key from then on, counting `seq` from 0 each way.
+- Epoch 0 is the terminal's key itself. Epoch *n* is HKDF-SHA256 of it, with no salt and info
+  `"pointman-term-epoch-v1"` followed by *n* as a big-endian u32, 32 bytes.
+- The keeper keeps the epoch, so a node restarted twice goes on from where it was.
+- A direct path's attach key comes from the epoch's key in the same way ([Direct
+  paths](#direct-paths-james-thread-6216-6616-6650)).
+- **The node, after `resumed`:** it sends what the keeper buffered while it was away, then carries on.
+- **The app, after `resumed`:** it switches to the epoch's key, starts its counts again and re-attaches
+  any direct path. A frame sealed under the old epoch is dropped.
+
+**Who may claim:** only a node on a token bound to the terminal's machine, as for opening. The key never
+passes through core, and core still sees no content.
 
 ## Devices
 

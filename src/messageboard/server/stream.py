@@ -355,11 +355,13 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     send=send, bound=bound, workspace_id=workspace_id)
         streams.nodes[conn_id] = node
         streams.panes.node_back(node)       # its machine's waiting panes: claimed soon, or closed (panes.py)
+        streams.terminals.node_back(node)   # and its terminals (terminals.py, Resume)
         otel.connected("node", 1)
         # pane_resume: how long its panes wait for it to claim them back after a drop (panes.py), so a node
         # holds them only for a core that takes them back
         await send({"t": "welcome", "protocol": PROTOCOL, "core": __version__, "node": node.name,
-                    "ping": PING_SECONDS, "pane_resume": panes.RESUME_SECONDS})
+                    "ping": PING_SECONDS, "pane_resume": panes.RESUME_SECONDS,
+                    "term_resume": terminals.RESUME_SECONDS})
         log.info("stream: %s (%s, %s) connected as %s; takes %s", node.name, node.machine, node.version, p.name,
                  node.kinds or "nothing")
 
