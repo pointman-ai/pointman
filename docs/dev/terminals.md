@@ -224,6 +224,8 @@ can't read a frame, write one or attach.
   `opened` says what's up then, and once iroh is up the node sends the lot again, in the same shape:
   `{"t": "term_ctl", "id": "term_7", "op": "direct", "direct": {"port": 7744, "addrs": […], "iroh": "<node
   id>", "relay": "https://…"}}`. The app takes it in place of `opened`'s and tries any path it hasn't got.
+  Each open terminal's app hears it again when iroh's relay changes: one found after iroh counted as up
+  (it waits 3 s at most for one), or another one later (ttyapp, 7347 [7581]).
 - Core checks the shape (a port in 1–65535, at most 8 addresses of at most 64 characters each, an ID and
   a URL of at most 200) and passes it on to the app that opened the terminal. It drops anything else.
 
