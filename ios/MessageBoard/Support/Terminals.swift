@@ -5,7 +5,8 @@ import SwiftUI
 
 // Terminals from the apps (MB-259, MB-265; James, thread 2800 [3738]): an agent's session to watch,
 // read-only until "Take the keys", or a shell on a machine. Nothing here is ssh: the bytes go over
-// core's stream, sealed with a key only this app and the machine's node hold. The app makes a fresh
+// core's stream, or a path of their own once one attaches (Support/TerminalDirect.swift), sealed with a
+// key only this app and the machine's node hold. The app makes a fresh
 // key, seals it to the machine's vault key with the vault's construction in a domain of its own
 // (Support/Secrets.swift; thread 2800 [3956]), and core relays the frames by id without ever being
 // able to read them (docs/dev/terminals.md). Owners only, behind Face ID or Touch ID, and each machine
@@ -470,8 +471,6 @@ final class TerminalSession: Identifiable {
     @ObservationIgnored private var connect: (() async throws -> TermSocket)?
     /// it dropped and came back: what the node sent in between is lost
     private(set) var reconnected = 0
-    /// it came back and nothing has opened since: a gap now is the drop's, not the node's
-    @ObservationIgnored private var sinceDrop = false
     @ObservationIgnored private var awaySince: Date?
     /// its view is on screen: the node's idle clock counts only frames from the app that open, so a
     /// terminal being watched sends an empty one every 5 minutes (thread 2800 [3954])
@@ -479,7 +478,11 @@ final class TerminalSession: Identifiable {
     @ObservationIgnored private var heartbeat: Task<Void, Never>?
     static var beat: Duration = .seconds(300)
     @ObservationIgnored private var sendSeq: UInt64 = 0
-    @ObservationIgnored private var lastSeq: UInt64?
+    /// the node's frames in seq order, from core and the direct path both
+    @ObservationIgnored private var order = SeqOrder<[String: Any]>()
+    @ObservationIgnored private var gapTimer: Task<Void, Never>?
+    /// how long a frame above the next waits for the gap to fill before it's taken anyway
+    static var gapHold: Duration = .seconds(2)
     /// the view's size in cells: the shell is opened at it, and follows it
     @ObservationIgnored private var viewSize: Size?
     /// frames for a terminal id we don't know yet: the node can answer before core's reply arrives
@@ -503,10 +506,32 @@ final class TerminalSession: Identifiable {
     /// the highest seq attach sent: the app's own close for it goes after
     @ObservationIgnored private var outsideSeq: UInt64?
 
-    init(_ target: TerminalTarget, cipher: TermCipher = TermCipher(), signed: Bool = false) {
+    // MARK: direct paths (docs/dev/terminals.md, "Direct paths")
+
+    /// the way its frames go now, for its header: this Mac, home, or via core
+    private(set) var path: TermPath = .core
+    /// where the node said it can be reached, with `opened`
+    @ObservationIgnored private(set) var direct: DirectInfo?
+    /// the attached path, while there is one: frames go on it, and come on it and through core
+    @ObservationIgnored private var link: TermSocket?
+    @ObservationIgnored private var linkReader: Task<Void, Never>?
+    @ObservationIgnored private var linkWatch: Task<Void, Never>?
+    @ObservationIgnored private var attaching: Task<Void, Never>?
+    /// tries since a path last attached: the next waits 1, 2, 4 … 30 s
+    @ObservationIgnored private var attachTries = 0
+    /// what was sent on the path and not acked yet
+    @ObservationIgnored private var unacked = Unacked()
+    @ObservationIgnored private var ackTimer: Task<Void, Never>?
+    @ObservationIgnored private let dial: (URL) -> TermSocket
+    /// an unacked frame this old means the path stalled
+    static var stall: TimeInterval = 3
+
+    init(_ target: TerminalTarget, cipher: TermCipher = TermCipher(), signed: Bool = false,
+         dial: @escaping (URL) -> TermSocket = { DirectSocket(url: $0) }) {
         self.target = target
         self.cipher = cipher
         self.signed = signed
+        self.dial = dial
         keysOn = target.kind == .shell
     }
 
@@ -578,10 +603,10 @@ final class TerminalSession: Identifiable {
     /// One frame to the node, next in seq: typed bytes, a signed terminal's control, or the
     /// heartbeat's nothing (no tag: empty is the keepalive either way).
     private func seal(_ bytes: Data, counting typed: Int = 0) {
-        guard isLive, let id = terminalID, let socket else { return }
+        guard isLive, let id = terminalID, socket != nil || link != nil else { return }
         do {
             let data = try cipher.seal(bytes, seq: sendSeq)
-            socket.send(TermFrame.term(id, seq: sendSeq, data: data))
+            put(TermFrame.term(id, seq: sendSeq, data: data))
             sendSeq += 1
             bytesOut += typed
         } catch {
@@ -607,7 +632,9 @@ final class TerminalSession: Identifiable {
         if let id = terminalID, let socket {
             if signed, isLive { control("close", ["reason": "app"]) }          // the node's, sealed
             socket.send(TermFrame.control(id, "close", ["reason": "app"]))    // and core's, so it records it
-            Task { try? await Task.sleep(for: .milliseconds(300)); socket.close() }   // after the close has gone
+            let link = link
+            self.link = nil                                                     // finish leaves it to go after
+            Task { try? await Task.sleep(for: .milliseconds(300)); socket.close(); link?.close() }   // after the close has gone
         } else if phase != .opening {
             socket?.close()
         }                                                // opening: start() sends the close once core answers
@@ -674,7 +701,6 @@ final class TerminalSession: Identifiable {
                 guard phase.isOpen else { socket.close(); return nil }
                 self.socket = socket
                 reconnected += 1
-                sinceDrop = true
                 return socket
             }
         }
@@ -683,32 +709,27 @@ final class TerminalSession: Identifiable {
 
     private func take(_ frame: [String: Any]) async {
         guard phase.isOpen else { return }
+        if frame["t"] as? String == "term" {
+            guard let seq = TermFrame.seq(frame) else { return }
+            order.offer(seq, frame).forEach(takeInOrder)
+            holdForGap()
+            return
+        }
+        let op = frame["op"] as? String
+        if op == "opened", direct == nil, let info = DirectInfo(opened: frame) {
+            direct = info
+            attachSoon()
+        }
+        if op == "direct" {                               // the node's word on its paths: the app's, not attach's
+            let on: Bool? = TermFrame.field(frame, "on")
+            if on == false { dropLink() }                 // it has none left, so this one's dead
+            return
+        }
         if outsideApp != nil {
             relay(frame)
             return
         }
-        if frame["t"] as? String == "term" {
-            guard let seq = TermFrame.seq(frame), let data = frame["data"] as? String else { return }
-            guard seq == lastSeq.map({ $0 + 1 }) ?? 0 else {         // exactly the next, from 0 (thread 2800 [3951])
-                socket?.close()
-                finish(sinceDrop && seq > (lastSeq ?? 0)
-                       ? "The connection dropped, and what the node sent meanwhile was lost, so it was closed."
-                       : "Some of what the node sent went missing or came twice, so it was closed.")
-                return
-            }
-            do {
-                let plain = try cipher.open(data, seq: seq)
-                lastSeq = seq
-                sinceDrop = false
-                bytesIn += plain.count
-                if phase != .live { opened(nil) }              // output means it's attached
-                deliver(plain)
-            } catch {
-                finish("A frame didn't open with this terminal's key, so it was closed.")
-            }
-            return
-        }
-        switch frame["op"] as? String {
+        switch op {
         case "opened":
             let cols: Int? = TermFrame.field(frame, "cols"), rows: Int? = TermFrame.field(frame, "rows")
             opened(cols.flatMap { c in rows.map { Size(cols: c, rows: $0) } })
@@ -718,6 +739,38 @@ final class TerminalSession: Identifiable {
             finish(TermFrame.reason(reason), ended: TermFrame.ended(reason))
         default:
             break
+        }
+    }
+
+    /// The node's next frame, in seq order whichever path it came by: opened here, or passed to attach.
+    private func takeInOrder(_ frame: [String: Any]) {
+        guard phase.isOpen else { return }
+        if outsideApp != nil {
+            relay(frame)
+        } else if let seq = TermFrame.seq(frame), let data = frame["data"] as? String {
+            do {
+                let plain = try cipher.open(data, seq: seq)
+                bytesIn += plain.count
+                if phase != .live { opened(nil) }              // output means it's attached
+                deliver(plain)
+            } catch {
+                finish("A frame didn't open with this terminal's key, so it was closed.")
+                return
+            }
+        }
+        ackSoon()
+    }
+
+    /// A frame above the next waits for the gap to fill from the other path, then is taken anyway: what
+    /// was in flight through core when a path attached comes after the path's first frames.
+    private func holdForGap() {
+        guard order.holding, gapTimer == nil else { return }
+        gapTimer = Task { [weak self] in
+            try? await Task.sleep(for: Self.gapHold)
+            guard let self, !Task.isCancelled else { return }
+            self.gapTimer = nil
+            self.order.skipGap().forEach(self.takeInOrder)
+            self.holdForGap()
         }
     }
 
@@ -752,7 +805,114 @@ final class TerminalSession: Identifiable {
             guard let body = try? JSONSerialization.data(withJSONObject: json, options: [.sortedKeys]) else { return }
             seal(Data([Self.controlTag]) + body)
         } else {
-            socket?.send(TermFrame.control(id, op, fields))
+            put(TermFrame.control(id, op, fields))
+        }
+    }
+
+    // MARK: - direct paths
+
+    /// A frame to the node: on the attached path, else through core. A `term` sent on the path is kept
+    /// until the node acks it; past the cap, the path counts as dead.
+    private func put(_ frame: [String: Any]) {
+        guard let link else {
+            socket?.send(frame)
+            return
+        }
+        link.send(frame)
+        if frame["t"] as? String == "term", let seq = TermFrame.seq(frame) {
+            unacked.add(seq, frame)
+            if unacked.full { dropLink() }
+        }
+    }
+
+    /// Looks for a path of its own: this Mac's listener first (it fails at once when no node listens
+    /// there), then the machine's addresses together. The first to attach takes the frames.
+    private func attachSoon(after wait: Duration = .zero) {
+        guard attaching == nil, link == nil, phase.isOpen, let direct, let id = terminalID else { return }
+        let key = TermAttach.key(cipher.key), dial = dial
+        attaching = Task { [weak self] in
+            if wait > .zero { try? await Task.sleep(for: wait) }
+            guard !Task.isCancelled else { return }
+            var won: (socket: TermSocket, path: TermPath)?
+            if let here = direct.loopback {
+                won = await TermAttach.first([(here, .thisMac)], id: id, key: key, timeout: .seconds(1), dial: dial)
+            }
+            if won == nil, !direct.lan.isEmpty, !Task.isCancelled {
+                won = await TermAttach.first(direct.lan.map { ($0, .home) }, id: id, key: key, timeout: .seconds(3), dial: dial)
+            }
+            guard let self, !Task.isCancelled else { won?.socket.close(); return }
+            self.attaching = nil
+            if let won { self.attached(won.socket, won.path) } else { self.tryAgain() }
+        }
+    }
+
+    private func attached(_ socket: TermSocket, _ kind: TermPath) {
+        guard phase.isOpen, link == nil else { socket.close(); return }
+        link = socket
+        path = kind
+        attachTries = 0
+        linkReader = Task { [weak self] in await self?.readLink(socket) }
+        linkWatch = Task { [weak self] in                 // an ack that doesn't come: the path stalled
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !Task.isCancelled, self.link === socket else { return }
+                if let oldest = self.unacked.oldest, Date().timeIntervalSince(oldest) > Self.stall { self.dropLink() }
+            }
+        }
+    }
+
+    /// Again after 1, 2, 4, 8, 16, then every 30 s, while it's open.
+    private func tryAgain() {
+        attachTries += 1
+        attachSoon(after: .seconds(min(30, 1 << min(attachTries - 1, 5))))
+    }
+
+    private func readLink(_ socket: TermSocket) async {
+        while !Task.isCancelled {
+            let frame: [String: Any]
+            do { frame = try await socket.receive() } catch {
+                if link === socket { dropLink() }
+                return
+            }
+            guard link === socket, phase.isOpen else { return }
+            guard let id = terminalID, frame["id"] as? String == id else { continue }
+            switch frame["t"] as? String {
+            case "term", "term_ctl":
+                await take(frame)
+            case "term_ack":
+                if let seq = TermFrame.seq(frame) { unacked.acked(through: seq) }
+            default:
+                continue
+            }
+        }
+    }
+
+    /// The path went (closed, stalled, too much unacked, or the node says it has none): its unacked
+    /// frames go again through core before anything new, and it looks for a path again.
+    private func dropLink() {
+        guard let gone = link else { return }
+        link = nil
+        linkReader?.cancel()
+        linkWatch?.cancel()
+        ackTimer?.cancel()
+        ackTimer = nil
+        gone.close()
+        path = .core
+        for frame in unacked.takeAll() { socket?.send(frame) }
+        tryAgain()
+    }
+
+    /// The highest seq taken in order, to the node on the path, within 100 ms of taking frames (the
+    /// protocol asks for at least every 200 ms while they come). Never through core.
+    private func ackSoon() {
+        guard link != nil, ackTimer == nil else { return }
+        ackTimer = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(100))
+            guard let self, !Task.isCancelled else { return }
+            self.ackTimer = nil
+            if let link = self.link, let id = self.terminalID, let seq = self.order.last {
+                link.send(["t": "term_ack", "id": id, "seq": seq])
+            }
         }
     }
 
@@ -802,10 +962,16 @@ final class TerminalSession: Identifiable {
         switch frame["t"] as? String {
         case "term":
             if let seq = TermFrame.seq(frame) { outsideSeq = max(outsideSeq ?? seq, seq) }
-            socket?.send(frame)
+            put(frame)
         case "term_ctl":
-            socket?.send(frame)
-            if frame["op"] as? String == "close" { outside?.close(); finish("Closed in \(outsideApp ?? "your terminal").") }
+            if frame["op"] as? String == "close" {
+                link?.send(frame)
+                socket?.send(frame)                      // core's too, so it records it
+                outside?.close()
+                finish("Closed in \(outsideApp ?? "your terminal").")
+            } else {
+                put(frame)
+            }
         default:
             break
         }
@@ -823,7 +989,9 @@ final class TerminalSession: Identifiable {
                 control("close", ["reason": "app"])
             }
             socket.send(TermFrame.control(id, "close", ["reason": "app"]))
-            Task { try? await Task.sleep(for: .milliseconds(300)); socket.close() }
+            let link = link
+            self.link = nil
+            Task { try? await Task.sleep(for: .milliseconds(300)); socket.close(); link?.close() }
         }
         finish("Closed in \(outsideApp ?? "your terminal").")
     }
@@ -836,6 +1004,15 @@ final class TerminalSession: Identifiable {
         socket = nil
         connect = nil
         queued = []
+        attaching?.cancel()
+        attaching = nil
+        linkReader?.cancel()
+        linkWatch?.cancel()
+        ackTimer?.cancel()
+        gapTimer?.cancel()
+        link?.close()
+        link = nil
+        path = .core
         if phase.isOpen {
             self.ended = ended
             phase = .closed(why)
@@ -983,8 +1160,9 @@ struct TerminalLiveBanner: View {
 
     }
 
-    /// "Live · 3:12 · read-only", "Opening…", "The shell exited." `why`: closed, say why (over the
-    /// terminal itself the overlay already does, so there it's just "Closed").
+    /// "Live · 3:12 · this Mac · read-only", "Opening…", "The shell exited." The path its frames take:
+    /// this Mac, home or via core. `why`: closed, say why (over the terminal itself the overlay already
+    /// does, so there it's just "Closed").
     static func line(_ session: TerminalSession, now: Date, why: Bool = true) -> String {
         switch session.phase {
         case .connecting: return "Connecting…"
@@ -993,7 +1171,7 @@ struct TerminalLiveBanner: View {
             let secs = Int(now.timeIntervalSince(session.openedAt ?? now))
             let clock = secs >= 3600 ? String(format: "%d:%02d:%02d", secs / 3600, secs / 60 % 60, secs % 60)
                                      : String(format: "%d:%02d", secs / 60, secs % 60)
-            return ["Live", clock, session.keysOn ? "you have the keys" : "read-only",
+            return ["Live", clock, session.path.label, session.keysOn ? "you have the keys" : "read-only",
                     session.reconnected > 0 ? "reconnected" : nil].compactMap { $0 }.joined(separator: " · ")
         case .closed(let reason): return why ? reason : "Closed"
         }

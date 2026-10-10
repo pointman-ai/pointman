@@ -71,7 +71,7 @@ targets:
           # the local phase talks plain HTTP to the Mac; the Hetzner server uses HTTPS
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
-        NSLocalNetworkUsageDescription: Pointman connects to the review server running on your Mac while you're on the same Wi-Fi.
+        NSLocalNetworkUsageDescription: Pointman connects to a board on your Mac, and straight to your machines on the same Wi-Fi so their terminals answer faster.
         NSCameraUsageDescription: Scan the pairing QR code that `pointman pair` shows on your Mac.
         NSFaceIDUsageDescription: Pointman asks for Face ID before it opens a terminal on one of your machines.
         CFBundleURLTypes:

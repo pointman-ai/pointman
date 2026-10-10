@@ -49,7 +49,7 @@
 	<key>NSHumanReadableCopyright</key>
 	<string>Aurelio AI</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Pointman connects to a board running on this Mac or your local network.</string>
+	<string>Pointman connects to a board on this Mac or your network, and straight to your machines there so their terminals answer faster.</string>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>

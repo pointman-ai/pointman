@@ -160,6 +160,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Terminals.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/TerminalDirect.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/QuestionCard.swift
         group: Shared
       # a permission rule asked for in a machine's settings.json, and its lists (MB-336, MB-337)
@@ -220,7 +222,7 @@ targets:
           # a local board talks plain HTTP to the Mac; the Hetzner server uses HTTPS
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
-        NSLocalNetworkUsageDescription: Pointman connects to a board running on this Mac or your local network.
+        NSLocalNetworkUsageDescription: Pointman connects to a board on this Mac or your network, and straight to your machines there so their terminals answer faster.
         CFBundleURLTypes:
           - CFBundleURLName: ai.aurelio.messageboard.mac
             CFBundleURLSchemes: [pointman, messageboard, dailies]
@@ -246,6 +248,7 @@ targets:
       - path: MessageBoardMacTests
       # terminals' frames, seal and session (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/TerminalTests.swift
+      - path: ../ios/MessageBoardTests/TerminalDirectTests.swift
       - path: ../ios/MessageBoardTests/DeviceKeyTests.swift
       - path: ../ios/MessageBoardTests/TrustedDevicesTests.swift
       # GitHub's links, diffs and markdown, as the github pane draws them (shared with the iOS tests)

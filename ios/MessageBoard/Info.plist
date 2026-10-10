@@ -53,7 +53,7 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>Pointman asks for Face ID before it opens a terminal on one of your machines.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Pointman connects to the review server running on your Mac while you're on the same Wi-Fi.</string>
+	<string>Pointman connects to a board on your Mac, and straight to your machines on the same Wi-Fi so their terminals answer faster.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UIBackgroundModes</key>
