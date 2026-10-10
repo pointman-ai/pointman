@@ -921,6 +921,30 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "live-reply")
     }
 
+    /// Away and back: replies posted while the app was in the background (its events stopped) are in the
+    /// open thread soon after it's back, and a reply after that arrives live as before (iobugs, thread 7376).
+    func testRepliesWhileAwayShowOnReturn() throws {
+        guard let other = env["DAILIES_OTHER_TOKEN"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_OTHER_TOKEN") }
+        let title = "Away \(stamp())"
+        let thread = try api(try v1("channels/ch_1/threads"), ["title": title, "text": "before you went"], token: other)
+        let id = try XCTUnwrap(thread["id"] as? String)
+        let app = try launch(["-DailiesThread", String(id.split(separator: "_").last ?? "")])
+        XCTAssertTrue(app.staticTexts["before you went"].waitForExistence(timeout: 15))
+        sleep(2)
+        XCUIDevice.shared.press(.home)
+        sleep(4)                                                   // gone long enough to stop following
+        let away = "while you were away \(stamp())"
+        try api(try v1("threads/\(id)/posts"), ["text": away], token: other)
+        sleep(2)
+        app.activate()
+        XCTAssertTrue(app.staticTexts[away].waitForExistence(timeout: 10), "the reply posted while away")
+        shot(app, "away-1-back")
+        let after = "after you came back \(stamp())"
+        try api(try v1("threads/\(id)/posts"), ["text": after], token: other)
+        XCTAssertTrue(app.staticTexts[after].waitForExistence(timeout: 5), "live again once back")
+        shot(app, "away-2-live")
+    }
+
     /// Machines › the Mac › Files on the Mac: auto-sync a folder into a new thread, see it marked, stop it.
     func testAutoSyncAFolder() throws {
         let app = try launch(["-DailiesTab", "mac"])
