@@ -673,6 +673,11 @@ struct Composer: View {
                         return .handled
                     }
                     .onKeyPress(.escape) {             // the draft stays; the keys go back to the list
+                        // SwiftUI asks the outer handler first, so the @ list's own Esc never came: it closes first
+                        // (vimreply, thread 649 [7078])
+                        if picker.cancel(text: &text, shown: picker.suggestions(for: text, members: model.members, me: model.me?.id)) {
+                            return .handled
+                        }
                         guard let nav else { return .ignored }
                         focused = false
                         nav.listFocus = true
