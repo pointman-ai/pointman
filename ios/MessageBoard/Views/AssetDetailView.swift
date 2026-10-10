@@ -536,6 +536,7 @@ extension URL: @retroactive Identifiable {
 }
 
 struct NoteRow: View {
+    @Environment(AppModel.self) private var model
     let note: Note
     var otherVersion: Int?
     var pinIndex: Int?
@@ -574,7 +575,9 @@ struct NoteRow: View {
                 HStack(spacing: 8) {
                     Text("\(note.author ?? "") · \(Fmt.ago(note.createdAt))").font(.caption2).foregroundStyle(.secondary)
                     if let mid = note.messageId {
-                        NavigationLink(value: Route.thread(mid)) {
+                        // the note's post, in its thread: the post's id isn't its thread's (it opened "no such
+                        // thread", or another thread with that number; iobugs, thread 7376)
+                        Button { model.openLink(.thread(mid, focus: mid)) } label: {
                             Label("Discussion", systemImage: "bubble.left.and.bubble.right").font(.caption2.weight(.medium))
                         }
                         .buttonStyle(.plain).foregroundStyle(.tint)
