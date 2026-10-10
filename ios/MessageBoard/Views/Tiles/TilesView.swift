@@ -23,7 +23,7 @@ struct TilesView: View {
     var body: some View {
         let multi = tiles.count > 1
         GeometryReader { geo in
-            let room = CGRect(origin: .zero, size: geo.size).insetBy(dx: multi ? Self.gap : 0, dy: multi ? Self.gap : 0)
+            let room = Self.room(geo.size, multi: multi)
             let frames = tiles.tree.frames(in: room, gap: Self.gap)
             ZStack(alignment: .topLeading) {
                 ForEach(Array(tiles.tree.leaves.enumerated()), id: \.element.id) { i, p in
@@ -57,6 +57,15 @@ struct TilesView: View {
         .animation(.snappy(duration: 0.2), value: moving?.panel)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tiles")
+    }
+
+    /// Where the tiles go in a column `size`: inside a gap round them when there are several. Never
+    /// CGRect.null: insetBy gives that for a column smaller than the gaps (as on a first layout pass), its
+    /// origin is infinite, and the tiles' offsets and clips took it, so CALayer threw "position contains
+    /// NaN" and the iPad app crashed at launch (iobugs, thread 7376).
+    static func room(_ size: CGSize, multi: Bool) -> CGRect {
+        let inset = multi ? gap : 0
+        return CGRect(x: inset, y: inset, width: max(0, size.width - 2 * inset), height: max(0, size.height - 2 * inset))
     }
 
     /// The panel and zone under a panel being moved, if it's over another.
