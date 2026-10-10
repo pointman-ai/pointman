@@ -140,6 +140,7 @@ struct BoardSplitView: View {
         .onReceive(NotificationCenter.default.publisher(for: .jump)) { _ in jumping = true }
         .onReceive(NotificationCenter.default.publisher(for: .keyMap)) { _ in keyMap = true }
         .sheet(isPresented: $jumping) { JumpSheet() }
+        .modifier(LetAgentHost())
         .sheet(isPresented: $keyMap) { KeyMapSheet() }
     }
 

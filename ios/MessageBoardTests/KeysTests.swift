@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 98)
+        XCTAssertEqual(keys.actions.count, 100)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -39,7 +39,7 @@ final class KeysTests: XCTestCase {
             XCTAssertTrue(a.defaults.allSatisfy(a.takes), a.id)
         }
         XCTAssertEqual(keys.groups(on: "mac").map(\.name),
-                       ["New", "Thread", "View", "Go", "Focus", "In the Sidebar", "In the Thread List", "On a Selected Post",
+                       ["New", "Thread", "View", "Terminal", "Go", "Focus", "In the Sidebar", "In the Thread List", "On a Selected Post",
                         "A File Open Full Size", "Panels"])
         XCTAssertEqual(keys.groups(on: "ipad").map(\.name), ["Panels"])
     }
@@ -63,6 +63,8 @@ final class KeysTests: XCTestCase {
             "panels.split_right": ["cmd+d"], "panels.split_down": ["shift+cmd+d"], "panels.close": ["cmd+w"],
             "panels.reopen": ["shift+cmd+t"], "panels.zoom": ["shift+cmd+enter"], "panels.even": ["ctrl+cmd+=", "opt+cmd+="],
             "panels.focus_previous": ["cmd+["], "panels.focus_next": ["cmd+]"], "panels.save_layout": ["shift+cmd+s"],
+            // since: an agent let into the focused terminal, or taken back (Panel Control, thread 7347)
+            "terminal.let_agent": ["ctrl+cmd+a"], "terminal.take_back": ["ctrl+cmd+t"],
         ]
         for n in 1...9 {
             had["go.channel_\(n)"] = ["cmd+\(n)"]

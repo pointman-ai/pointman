@@ -159,6 +159,20 @@ on = ["mac"]
 # Go
 
 [[action]]
+id = "terminal.let_agent"
+name = "Let an Agent into the Terminal…"
+keys = ["ctrl+cmd+a"]
+doc = "Pick an agent to read, or to type, in the focused terminal for an hour; the thread's agents come first (thread 7347)"
+on = ["mac"]
+
+[[action]]
+id = "terminal.take_back"
+name = "Take Back the Terminal"
+keys = ["ctrl+cmd+t"]
+doc = "Stop the agent you let into the focused terminal reading or typing in it, at once"
+on = ["mac"]
+
+[[action]]
 id = "go.jump"
 name = "Jump To"
 keys = ["cmd+k", "cmd+p"]

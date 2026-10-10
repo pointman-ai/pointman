@@ -12,6 +12,14 @@ struct MacActions {
 
     private var channels: [Channel] { model.channels.filter { !$0.isDM } }
 
+    /// the terminal the keys act on: the focused panel's, else the one opened last
+    var focusedTerminal: TerminalSession? {
+        if let id = nav.panels.focusedPanel?.content?.session, let s = model.terminals.first(where: { $0.id.uuidString == id }) {
+            return s
+        }
+        return model.terminal
+    }
+
     /// Whether it can be done now: its menu item is on, and its other keys act.
     func can(_ id: String) -> Bool {
         let panels = nav.panels
@@ -24,6 +32,8 @@ struct MacActions {
             if case .channel = nav.sidebar { return true }
             return false
         case "view.terminal": return model.terminal != nil
+        case "terminal.take_back": return focusedTerminal?.driver != nil
+        case "terminal.let_agent": return focusedTerminal?.canHandOver == true
         case "panels.reopen": return panels.canReopen
         default: return id.hasPrefix("thread.") ? nav.thread != nil : true
         }
@@ -75,6 +85,8 @@ struct MacActions {
         case "thread.mark_channel_read": post(.threadCommand, ThreadCommand.markRead)
         case "view.refresh": Task { await model.refreshBoard(); post(.refresh) }
         case "view.terminal": model.terminalShown.toggle()
+        case "terminal.take_back": focusedTerminal?.takeBack()
+        case "terminal.let_agent": if let s = focusedTerminal { post(.letAgent, s.id.uuidString) }
         case "view.shortcuts": post(.keyMap)
         case "go.jump": post(.jump)
         case "go.inbox": nav.sidebar = .inbox
@@ -131,4 +143,6 @@ extension Notification.Name {
     /// go.next_thread, go.previous_thread, go.next_channel, go.previous_channel, panels.focus_left and
     /// panels.focus_right)
     static let keyAction = Notification.Name("mb.keyAction")
+    /// object: the terminal's session id, for Let an Agent into the Terminal's picker
+    static let letAgent = Notification.Name("mb.letAgent")
 }

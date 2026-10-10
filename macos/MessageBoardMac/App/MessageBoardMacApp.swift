@@ -113,10 +113,9 @@ struct BoardCommands: Commands {
         CommandGroup(before: .toolbar) {
             item("Refresh", "view.refresh", act)
             item(model.terminalShown ? "Hide Terminal" : "Show Terminal", "view.terminal", act)
-            // the focused terminal handed to an agent, or taken back, from the menu bar too (thread 7347)
-            if let s = model.terminal, s.driver != nil || s.canHandOver {
-                TerminalHandOverItems(session: s, agents: model.handOverAgents(thread: nav.thread))
-            }
+            // the focused terminal handed to an agent, or taken back, by its keys (thread 7347)
+            item("Let an Agent into the Terminal…", "terminal.let_agent", act)
+            item("Take Back the Terminal", "terminal.take_back", act)
             item("Show or Hide Sidebar", "view.sidebar", act)
             Divider()
         }

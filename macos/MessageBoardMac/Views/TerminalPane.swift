@@ -400,3 +400,49 @@ extension ThemeColor {
         return SwiftTerm.Color(red: UInt16(r) * 257, green: UInt16(g) * 257, blue: UInt16(b) * 257)
     }
 }
+
+/// Let an Agent into the Terminal (⌃⌘A; thread 7347): each agent, the thread's first, to read or to type in
+/// the terminal for an hour, by keyboard (KeyPicker). Esc puts it away.
+struct LetAgentSheet: View {
+    struct Ask: Identifiable { let id: String }
+
+    @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
+    @Environment(\.dismiss) private var dismiss
+    let session: TerminalSession
+
+    private var rows: [KeyPick] {
+        model.handOverAgents(thread: nav.thread).flatMap { a in [
+            KeyPick(id: "type:\(a.handle)", title: "Let @\(a.handle) type", mark: .symbol("keyboard")),
+            KeyPick(id: "read:\(a.handle)", title: "Let @\(a.handle) read", mark: .symbol("eye")),
+        ] }
+    }
+
+    var body: some View {
+        KeyPicker(title: "Let an agent into \(session.target.title)", prompt: "Find an agent", rows: rows,
+                  pick: { r, _ in
+                      let parts = r.id.split(separator: ":", maxSplits: 1).map(String.init)
+                      if parts.count == 2 { session.hand(to: parts[1], parts[0] == "read" ? .read : .type) }
+                      dismiss()
+                  },
+                  back: { dismiss() })
+            .padding(Space.l)
+            .frame(width: 440, height: 420)
+    }
+}
+
+/// Where Let an Agent into the Terminal's picker comes up (MainWindow): on `.letAgent`, for that session.
+struct LetAgentHost: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @State private var ask: LetAgentSheet.Ask?
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(NotificationCenter.default.publisher(for: .letAgent)) { note in
+                ask = (note.object as? String).map(LetAgentSheet.Ask.init)
+            }
+            .sheet(item: $ask) { ask in
+                if let s = model.terminals.first(where: { $0.id.uuidString == ask.id }) { LetAgentSheet(session: s) }
+            }
+    }
+}
