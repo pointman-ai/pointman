@@ -53,9 +53,11 @@ struct BoardView: View {
                     Button { newThread = true } label: { Label("New thread", systemImage: "square.and.pencil") }
                     Button { newChannel = true } label: { Label("New channel", systemImage: "number") }
                     Button { newDM = true } label: { Label("New message", systemImage: "person.crop.circle.badge.plus") }
+                    Divider()
+                    NewPaneMenu()
                 } label: { Image(systemName: "plus") }
                 .accessibilityIdentifier("board-add")
-                .accessibilityLabel("New thread, channel or message")
+                .accessibilityLabel("New thread, channel, message or pane")
             }
             if !model.columns && model.paneLayout != nil { ToolbarItem(placement: .topBarTrailing) { PanesButton() } }
             ToolbarItem(placement: .topBarTrailing) { SettingsButton() }

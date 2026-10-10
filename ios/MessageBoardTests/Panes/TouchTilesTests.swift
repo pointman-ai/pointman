@@ -57,6 +57,25 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertEqual(t.focusedPanel?.content?.kind, .inbox, "the reopened panel has the focus")
     }
 
+    /// "+" › New pane (James, thread 7235 [7239]): into the empty focused pane, else beside it, in front; on
+    /// the iPhone the stack comes up on it.
+    func testNewPaneFillsAnEmptyOneOrGoesBeside() {
+        let t = tiles()
+        t.stacked = true
+        t.newPane(PanelContent(kind: .terminal))
+        XCTAssertEqual(t.tree.shape, "terminal", "the empty pane takes it")
+        XCTAssertTrue(t.stackShown)
+        t.stackShown = false
+        t.newPane(PanelContent(kind: .inbox))
+        XCTAssertEqual(t.tree.shape, "h50(terminal,inbox)")
+        XCTAssertEqual(t.focusedPanel?.content?.kind, .inbox, "the new pane is in front")
+        XCTAssertTrue(t.stackShown)
+        t.stacked = false
+        t.stackShown = false
+        t.newPane(PanelContent(kind: .project))
+        XCTAssertFalse(t.stackShown, "the iPad's tiles show it where it is")
+    }
+
     func testTheLastPanelStays() {
         let t = tiles()
         t.close()

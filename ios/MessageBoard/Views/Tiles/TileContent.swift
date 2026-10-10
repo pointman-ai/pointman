@@ -153,6 +153,30 @@ struct TileChooser: View {
     }
 }
 
+/// "New pane" in the "+" menu, beside New thread (James, thread 7235 [7239]): what the chooser has, a thread
+/// only where the list beside it can fill one (the iPad's tiles).
+struct NewPaneMenu: View {
+    @Environment(TouchTiles.self) private var tiles
+
+    var body: some View {
+        Menu {
+            ForEach(TileChooser.kinds.filter { $0 != .thread || !tiles.stacked }, id: \.self) { kind in
+                Button { open(PanelContent(kind: kind)) } label: { Label(kind.title, systemImage: kind.symbol) }
+            }
+            ForEach(ExtensionPanes.menu) { pick in
+                Button { open(PanelContent(kind: .pane, pane: pick.spec)) } label: { Label(pick.title, systemImage: PanelKind.pane.symbol) }
+            }
+        } label: {
+            Label("New pane", systemImage: "rectangle.stack.badge.plus")
+        }
+        .accessibilityIdentifier("new-pane")
+    }
+
+    private func open(_ content: PanelContent) {
+        withAnimation(.snappy(duration: 0.2)) { tiles.newPane(content) }
+    }
+}
+
 /// An extension's pane: opened through core into this panel's slot (its id), so a layout read back
 /// keeps it open. Closing the panel closes the pane.
 struct PaneTile: View {

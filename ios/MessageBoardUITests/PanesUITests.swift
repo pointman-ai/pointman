@@ -129,4 +129,32 @@ final class PanesUITests: XCTestCase {
         sleep(2)
         shot(app, "iphone-6-agent-pane")
     }
+
+    /// "+" › New pane (James, thread 7235 [7239]): the Board's "+" lists what a pane can be, and picking one
+    /// brings the stack up on it, beside the panes there were.
+    @MainActor
+    func testIPhoneNewPaneFromPlus() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's") }
+        try setLayout(Self.thread1)
+        let app = try launch()
+        let board = app.tabBars.buttons["Board"]
+        XCTAssertTrue(board.waitForExistence(timeout: 15))
+        board.tap()
+        let plus = app.buttons["board-add"]
+        XCTAssertTrue(plus.waitForExistence(timeout: 10))
+        plus.tap()
+        let newPane = app.buttons["New pane"]
+        XCTAssertTrue(newPane.waitForExistence(timeout: 5), "New pane is in the + menu")
+        shot(app, "new-pane-1-plus")
+        newPane.tap()
+        let project = app.buttons["Project"]
+        XCTAssertTrue(project.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Thread"].exists, "no empty thread pane on the iPhone")
+        shot(app, "new-pane-2-kinds")
+        project.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["pane-stack"].waitForExistence(timeout: 5), "the stack comes up on it")
+        XCTAssertTrue(app.buttons["pane-chip-2"].waitForExistence(timeout: 5), "beside the thread pane")
+        sleep(2)
+        shot(app, "new-pane-3-stack")
+    }
 }

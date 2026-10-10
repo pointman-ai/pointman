@@ -107,6 +107,13 @@ final class TouchTiles: TileTree {
         persist()
     }
 
+    /// A new pane from the "+" menu (James, thread 7235 [7239]): in the focused pane while it's empty, else
+    /// beside it, and in front (on the iPhone the stack comes up on it).
+    func newPane(_ content: PanelContent) {
+        if focusedPanel?.content == nil { set(focused, content: content) } else { split(.h, content: content) }
+        if stacked { stackShown = true }
+    }
+
     /// A web page from a link (James, thread 5404 [7152]), as on the Mac: in the page tile the focused thread
     /// opened before, else in a new one beside it, which takes the focus.
     func openPage(_ url: URL) {
