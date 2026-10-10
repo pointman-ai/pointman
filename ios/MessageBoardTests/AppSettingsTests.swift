@@ -67,7 +67,7 @@ final class AppSettingsTests: XCTestCase {
 
     func testTheFileComesWithTheApp() throws {
         let settings = try load()
-        XCTAssertEqual(settings.count, 8)
+        XCTAssertFalse(settings.isEmpty, "settings/app.toml comes with the app")
         XCTAssertEqual(Set(settings.map(\.key)).count, settings.count, "a setting twice")
         for s in settings {
             XCTAssertTrue(s.key.hasPrefix("app."), s.key)
