@@ -228,6 +228,53 @@ async fn an_extension_runs_and_its_jobs_are_done_and_reported() {
     assert!(!node.log_text().contains(TOKEN));
 }
 
+/// `pointman-node update --kinds` changes the node's own kinds: its extensions' stay, and their next offer
+/// keeps the new list rather than going back to `--kinds` (ttydirect, thread 6653 [7869]).
+#[tokio::test]
+async fn an_update_keeps_the_extensions_kinds() {
+    let dir = Scratch::new("ext-update");
+    setup(&dir);
+    let mut core = Mock::start(Opts::default()).await;
+    let node = start(&dir, &core);
+    core.hello(5.0).await.expect("hello");
+    let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    running.unwrap_or_else(|| panic!("no update with demo running:\n{}", node.log_text()));
+    node.socket_ready().await;
+    let kinds_of = |f: &Value| -> Vec<String> {
+        f["kinds"].as_array().unwrap().iter().filter_map(Value::as_str).map(String::from).collect()
+    };
+
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
+        .args(["update", "--kinds", "rescan", "--socket"])
+        .arg(&node.socket)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let said = String::from_utf8(out.stdout).unwrap();
+    assert!(said.contains("rescan") && said.contains("demo.echo"), "{said}");
+    let update = frame(&mut core, 5.0, |f| f["t"] == "update").await.expect("an update frame");
+    let kinds = kinds_of(&update);
+    for k in ["rescan", "demo.echo", "demo.publish", "publish", "credential.sign_in"] {
+        assert!(kinds.contains(&k.to_string()), "{k} missing from {kinds:?}");
+    }
+    assert!(!kinds.contains(&"node_ping".to_string()), "{kinds:?}");
+    assert_eq!(update["extensions"], json!([{"id": "demo", "version": "0.2.0", "state": "running"}]));
+
+    // the extensions' next offer (demo turned off) starts from the updated list, not `--kinds`
+    std::fs::write(
+        dir.path("agent.toml"),
+        format!("extensions = []\nextensions_dir = \"{}\"\n", dir.path("ext").display()),
+    )
+    .unwrap();
+    let off = frame(&mut core, 30.0, |f| {
+        f["t"] == "update" && f["extensions"] != json!([{"id": "demo", "version": "0.2.0", "state": "running"}])
+    })
+    .await;
+    let kinds = kinds_of(&off.unwrap_or_else(|| panic!("demo didn't stop:\n{}", node.log_text())));
+    assert!(kinds.contains(&"rescan".to_string()), "{kinds:?}");
+    assert!(!kinds.contains(&"node_ping".to_string()) && !kinds.contains(&"demo.echo".to_string()), "{kinds:?}");
+}
+
 #[tokio::test]
 async fn a_dying_extension_is_started_again() {
     let dir = Scratch::new("extdie");

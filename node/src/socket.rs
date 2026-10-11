@@ -14,10 +14,10 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc;
 use tracing::{debug, warn};
 
-use crate::proto::{allowed_headers, LocalReply, LocalRequest};
+use crate::proto::{allowed_headers, LocalReply, LocalRequest, Offer, OfferChange};
 use crate::secrets::{is_secret_kind, Vault};
 use crate::sessions::{self, Sessions};
-use crate::stream::Stream;
+use crate::stream::{clean_kinds, Stream};
 
 /// What the socket's lines reach: the stream to core, the vault, and the resident sessions.
 pub struct Ctx {
@@ -28,6 +28,9 @@ pub struct Ctx {
     pub machine: String,
     /// The extensions it runs (MB-191): their parts go in node health too.
     pub extensions: Option<Arc<crate::extensions::Extensions>>,
+    /// What its flags add to `--kinds` (`--reports`' health checks): an `update` keeps them, as it
+    /// keeps the extensions'.
+    pub added_kinds: Vec<String>,
 }
 
 /// Binds the socket: its directory made if needed (0700), a stale file from an earlier run removed,
@@ -174,7 +177,7 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
     };
     if let Some(change) = req.update {
         // not a call: what the node takes changed (`pointman-node update`)
-        let (offer, sent) = stream.change_offer(change);
+        let (offer, sent) = change_kinds(change, ctx);
         if offer.kinds.iter().any(|k| is_secret_kind(k)) {
             vault.announce(stream.clone()); // once: core needs this machine's key before any secret
         }
@@ -192,6 +195,17 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
     match stream.call("POST", "/mcp", &serde_json::Map::new(), &headers, req.body.as_deref()).await {
         Ok(reply) => encode(req.id.as_deref(), reply.status, reply.body.as_deref(), None),
         Err(e) => encode(req.id.as_deref(), e.status(), None, Some(e.message().to_string())),
+    }
+}
+
+/// An `update`'s kinds are the node's own, in place of `--kinds`: what its flags and its extensions add
+/// stays (ttydirect, thread 6653 [7869]: an update on mac-m4 dropped rota's, github's and `pane.open`).
+fn change_kinds(change: OfferChange, ctx: &Ctx) -> (Offer, bool) {
+    let Some(kinds) = change.kinds else { return ctx.stream.change_offer(change) };
+    let own = clean_kinds(kinds.into_iter().chain(ctx.added_kinds.iter().cloned()));
+    match &ctx.extensions {
+        Some(x) => x.set_base_kinds(own),
+        None => ctx.stream.change_offer(OfferChange { kinds: Some(own), extensions: change.extensions }),
     }
 }
 
@@ -236,7 +250,14 @@ mod tests {
             settle: Duration::from_secs(1),
         })
         .unwrap();
-        let ctx = Ctx { stream: s.clone(), vault, sessions, machine: "studio".into(), extensions: None };
+        let ctx = Ctx {
+            stream: s.clone(),
+            vault,
+            sessions,
+            machine: "studio".into(),
+            extensions: None,
+            added_kinds: vec!["health.check".into()],
+        };
         let v: Value = serde_json::from_str(&answer("nope", &ctx).await).unwrap();
         assert_eq!((v["status"].as_u64(), v["id"].is_null()), (Some(400), true));
         let five = r#"{"id": 5, "headers": {"Authorization": "Bearer s"}, "body": {"jsonrpc": "2.0"}}"#;
@@ -250,7 +271,7 @@ mod tests {
         assert_eq!(
             v,
             serde_json::json!({"id": 6, "status": 200,
-                                         "body": {"kinds": ["node_ping", "rescan"], "extensions": [], "sent": false}})
+                                         "body": {"kinds": ["node_ping", "rescan", "health.check"], "extensions": [], "sent": false}})
         );
         // no authorization: refused here, never sent as the node
         let bare = r#"{"id": 11, "headers": {}, "body": {"jsonrpc": "2.0", "id": 4, "method": "tools/list"}}"#;

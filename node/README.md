@@ -161,8 +161,9 @@ What it does:
   blocking thread can't be interrupted: it finishes, but only the cancel is reported. These jobs take
   milliseconds.
 - **Update.** `pointman-node update --kinds a,b` (below) changes what the node takes without reconnecting:
-  core gets `{"t": "update", "kinds": [...], "extensions": []}` at once, and later `hello`s say the
-  new kinds. If the stream is down, core hears in the next `hello`. Taking a secret kind this way
+  core gets `{"t": "update", "kinds": [...], "extensions": [...]}` at once, and later `hello`s say the
+  new kinds. The list stands in for `run --kinds`: what `--reports` and the node's extensions add stays,
+  and the extensions' later offers start from it. If the stream is down, core hears in the next `hello`. Taking a secret kind this way
   sends the machine's key too, if it hasn't been sent yet.
 - **Liveness.** Pings every `welcome.ping` seconds (20), kept within 5–120 s whatever core asks:
   core can't make the node flood it, or stop noticing a dead stream. Anything at all from core (a frame, a ping,
@@ -464,8 +465,9 @@ answer to stdout. Headers: `authorization: Bearer $MB_TOKEN`, `x-mb-session: $MB
 
 ### `pointman-node update --kinds a,b [--socket PATH]`
 
-Tells the running node, through its socket, what it takes from now on (`--kinds ""` for nothing, `all` for
-every kind this build takes).
+Tells the running node, through its socket, what it takes from now on, in place of `run --kinds` (`--kinds ""`
+for none of its own, `all` for every kind this build takes). Its extensions' kinds and `--reports`' health
+checks stay: an update on mac-m4 had dropped rota's, github's and `pane.open` (thread 6653 [7869]).
 
 ### `pointman devices [list | add <fp> | remove <fp>]`
 

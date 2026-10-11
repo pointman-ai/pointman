@@ -424,7 +424,8 @@ struct AllowArgs {
 
 #[derive(Args)]
 struct UpdateArgs {
-    /// The job kinds the node takes from now on (comma-separated; "" for none; `all` for every kind)
+    /// The node's own job kinds from now on, in place of `run --kinds` (comma-separated; "" for none; `all` for
+    /// every kind). Its extensions' kinds and `--reports`' stay
     #[arg(long, value_delimiter = ',', required = true)]
     kinds: Vec<String>,
     /// The node's socket [default: ~/.local/state/message-board/node.sock]
@@ -819,12 +820,9 @@ async fn run(a: RunArgs) -> Result<()> {
         name: a.name,
         machine: a.machine,
     })?;
-    let mut kinds = cli::setup::expand_kinds(a.kinds);
-    if a.reports {
-        // the machine's node health is this node's to report, so its checks and fixes are too (MB-350)
-        kinds.extend(health::report::KINDS.map(String::from));
-    }
-    let base_kinds = stream::clean_kinds(kinds);
+    // the machine's node health is this node's to report, so its checks and fixes are too (MB-350)
+    let added_kinds: Vec<String> = if a.reports { health::report::KINDS.map(String::from).to_vec() } else { vec![] };
+    let base_kinds = stream::clean_kinds(cli::setup::expand_kinds(a.kinds).into_iter().chain(added_kinds.clone()));
     let offer = proto::Offer { kinds: base_kinds.clone(), extensions: vec![] };
     let url = config::stream_url(&cfg.server)?;
     let tls = if url.starts_with("wss://") { Some(stream::tls_config()?) } else { None };
@@ -1083,7 +1081,14 @@ async fn run(a: RunArgs) -> Result<()> {
         let sessions = sessions.clone();
         tokio::spawn(async move { sessions.rebuild().await });
     }
-    let ctx = std::sync::Arc::new(socket::Ctx { stream, vault, sessions, machine: machine_name, extensions: extensions.clone() });
+    let ctx = std::sync::Arc::new(socket::Ctx {
+        stream,
+        vault,
+        sessions,
+        machine: machine_name,
+        extensions: extensions.clone(),
+        added_kinds,
+    });
     tokio::spawn(socket::serve(listener, socket_path.clone(), ctx));
 
     stopped(stop).await;

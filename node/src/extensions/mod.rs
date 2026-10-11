@@ -54,7 +54,7 @@ use tokio::sync::{mpsc, watch};
 use tracing::{info, warn};
 
 use crate::jobs::Outcome;
-use crate::proto::{Command, Extension, OfferChange};
+use crate::proto::{Command, Extension, Offer, OfferChange};
 use crate::secrets::Vault;
 use crate::stream::Stream;
 use host::{Host, Launch, NodeMethods};
@@ -181,6 +181,8 @@ pub struct Extensions {
     panes: Arc<panes::Panes>,
     /// one offer at a time, each from one look at the extensions' states (offer)
     offering: Mutex<()>,
+    /// what the node takes besides its extensions' kinds: `--kinds` at the start, then each `update`'s
+    base_kinds: Mutex<Vec<String>>,
     /// core's URL and the node's token, for packages (install.rs)
     core: Mutex<Option<(String, String)>>,
     /// whether the last offer had the apps' adds and removes ([`Extensions::manages`])
@@ -376,6 +378,7 @@ impl Extensions {
     pub fn new(opts: Options, stream: Arc<Stream>, vault: Arc<Vault>) -> Arc<Extensions> {
         let panes = panes::Panes::new(stream.clone(), opts.machine.clone());
         let mcp = mcp::Mcp::new(&opts.state_dir);
+        let base_kinds = Mutex::new(opts.base_kinds.clone());
         Arc::new(Extensions {
             opts,
             stream,
@@ -388,6 +391,7 @@ impl Extensions {
             events: Mutex::new(None),
             panes,
             offering: Mutex::new(()),
+            base_kinds,
             core: Mutex::new(None),
             managing: AtomicBool::new(false),
             mcp,
@@ -956,8 +960,8 @@ impl Extensions {
     /// Tells core what the node takes now: its own kinds and its extensions'. The kinds and the states come
     /// from one look at the extensions, and offers go one at a time, in order: an extension turning
     /// `running` between two looks (the node has four threads) made an update say it was running before
-    /// its kinds were taken, and a job for it then was refused.
-    pub fn offer(&self) {
+    /// its kinds were taken, and a job for it then was refused. Returns the offer, and whether core has it.
+    pub fn offer(&self) -> (Offer, bool) {
         let _one = self.offering.lock().unwrap();
         let states: Vec<(Arc<Host>, String)> =
             self.hosts.lock().unwrap().values().map(|h| (h.clone(), h.state().to_string())).collect();
@@ -966,7 +970,7 @@ impl Extensions {
             .iter()
             .map(|(h, s)| Extension { id: h.id.clone(), version: h.manifest.version().into(), state: s.clone() })
             .collect();
-        let mut kinds = self.opts.base_kinds.clone();
+        let mut kinds = self.base_kinds.lock().unwrap().clone();
         let manages = self.manages();
         if manages {
             kinds.extend(install::KINDS.iter().map(|k| k.to_string()));
@@ -974,7 +978,14 @@ impl Extensions {
         self.managing.store(manages, Ordering::Relaxed);
         kinds.extend(Self::kinds_of(&running));
         kinds.extend(self.mcp_kinds(&running));
-        self.stream.change_offer(OfferChange { kinds: Some(kinds), extensions: Some(extensions) });
+        self.stream.change_offer(OfferChange { kinds: Some(kinds), extensions: Some(extensions) })
+    }
+
+    /// `pointman-node update`: the node's own kinds are these from now on. Its extensions' stay, and this
+    /// and later offers start from these, not `--kinds` (ttydirect, thread 6653 [7869]).
+    pub fn set_base_kinds(&self, kinds: Vec<String>) -> (Offer, bool) {
+        *self.base_kinds.lock().unwrap() = kinds;
+        self.offer()
     }
 
     fn host_for(&self, kind: &str) -> Option<(Arc<Host>, String)> {
