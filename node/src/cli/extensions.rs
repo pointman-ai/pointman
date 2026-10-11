@@ -1805,16 +1805,34 @@ fn upgrade_node(here: &Here) -> bool {
     }
     let service = node_service(&config::home());
     let mut restart = !same;
+    let mut another_build = false;
     // before MB-286 the Rust node's job ran ~/.local/bin/mb-node: what's installed beside it isn't what runs
     if let Some(runs) = service.as_ref().and_then(|s| s.runs.as_ref()) {
         if *runs != binary && sha256_of(runs) != sha256_of(&binary) {
             restart = false;
+            another_build = true;
             println!(
                 "  the node's service runs {}, another build than {}: node/packaging/install-macos.sh (or -linux.sh) \
                  moves it over (MB-286)",
                 runs.display(),
                 binary.display()
             );
+        }
+    }
+    // a service file install would write differently now (an older --kinds list, thread 6653 [7761]) is
+    // written again and loaded, which restarts the node with it
+    if service.is_some() && !another_build {
+        let p = super::setup::Places::here();
+        match super::setup::refresh_service(&p, &mut super::setup::Real, &mut std::io::stdout()) {
+            Ok(true) => {
+                println!("  The node is restarting: it's back in about 10 s, and woken runs carry on.");
+                return false;
+            }
+            Ok(false) => {}
+            Err(e) => {
+                println!("  the node's service file couldn't be written again and loaded: {e:#}");
+                return true;
+            }
         }
     }
     if let Some(s) = service.filter(|_| restart) {

@@ -104,7 +104,7 @@ pointman-node run --server http://127.0.0.1:8765 --token-file /tmp/node.token --
 | `--token-file PATH` | the config's `token` |
 | `--name NAME` | the config's `name`, else this computer's name |
 | `--machine NAME` | the config's `name`, else this computer's name (see "Decisions" below) |
-| `--kinds a,b` | `node_ping` |
+| `--kinds a,b` | `node_ping`; `all` is every kind this build takes, which the service runs with, so a new kind reaches the node with its build |
 | `--socket PATH` | `~/.local/state/message-board/node.sock` |
 | `--herdr-session NAME` | `board`: the herdr session resident agents live in. Never herdr's default session; `default` is refused |
 | `--herdr-bin PATH` | `$MB_HERDR_BIN`, else `~/.local/bin/herdr`, else `herdr` |
@@ -464,7 +464,8 @@ answer to stdout. Headers: `authorization: Bearer $MB_TOKEN`, `x-mb-session: $MB
 
 ### `pointman-node update --kinds a,b [--socket PATH]`
 
-Tells the running node, through its socket, what it takes from now on (`--kinds ""` for nothing).
+Tells the running node, through its socket, what it takes from now on (`--kinds ""` for nothing, `all` for
+every kind this build takes).
 
 ### `pointman devices [list | add <fp> | remove <fp>]`
 

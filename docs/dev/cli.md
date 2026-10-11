@@ -592,7 +592,9 @@ for this machine and prints `node 0b87249: up to date`, or installs core's build
 `~/.local/bin` as `pointman-node`, with `pointman` linked to it. A service that runs another build (one
 from a checkout) isn't restarted, and `upgrade` says which it runs. With
 `--node studio`, studio gets an update job, as Machines' Update button does, when its health says it's
-behind.
+behind. The node's service runs it with `--kinds all`, the build's own list, so a new kind comes with the build;
+a service file that isn't what `pointman node service install` writes now (an older `--kinds` list, say) is
+written again, keeping its node's name, and loaded. One that's a link (home-manager, Nix) is left as it is.
 
 ### Files
 

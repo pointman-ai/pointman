@@ -423,7 +423,7 @@ struct AllowArgs {
 
 #[derive(Args)]
 struct UpdateArgs {
-    /// The job kinds the node takes from now on (comma-separated; "" for none)
+    /// The job kinds the node takes from now on (comma-separated; "" for none; `all` for every kind)
     #[arg(long, value_delimiter = ',', required = true)]
     kinds: Vec<String>,
     /// The node's socket [default: ~/.local/state/message-board/node.sock]
@@ -448,7 +448,7 @@ struct RunArgs {
     /// The machine it runs on, as requests name it [default: the config's `name`, else this computer's name]
     #[arg(long)]
     machine: Option<String>,
-    /// The job kinds this node takes from core
+    /// The job kinds this node takes from core (`all`: every kind this build takes)
     #[arg(long, value_delimiter = ',', default_value = "node_ping")]
     kinds: Vec<String>,
     /// Run this machine's extensions (rota, opendesign, …) and take their jobs: the Python node's
@@ -724,7 +724,7 @@ fn main() -> Result<()> {
         Cmd::Update(a) => {
             logging(LevelFilter::WARN);
             let socket = a.socket.map(|p| config::expand(&p)).unwrap_or_else(config::default_socket);
-            runtime()?.block_on(update(socket, a.kinds))
+            runtime()?.block_on(update(socket, cli::setup::expand_kinds(a.kinds)))
         }
         Cmd::SessionExec { file } => std::process::exit(sessions::exec_launch(&file)),
         Cmd::RunKeep { logs, run, argv } => std::process::exit(runs::keep(&logs, run, &argv)),
@@ -818,7 +818,7 @@ async fn run(a: RunArgs) -> Result<()> {
         name: a.name,
         machine: a.machine,
     })?;
-    let mut kinds = a.kinds;
+    let mut kinds = cli::setup::expand_kinds(a.kinds);
     if a.reports {
         // the machine's node health is this node's to report, so its checks and fixes are too (MB-350)
         kinds.extend(health::report::KINDS.map(String::from));

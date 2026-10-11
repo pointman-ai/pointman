@@ -449,8 +449,9 @@ pub(crate) const RUST_UNIT: &str = "pointman-rust-node";
 
 /// The jobs the Rust node takes when it runs the machine alone (install-macos.sh --alone's kinds, MB-283):
 /// the vault's, wakes, terminals and agents' questions, devices and permissions, then spawning agents,
-/// health checks and extension installs from the apps.
-const NODE_KINDS: [&str; 23] = [
+/// health checks and extension installs from the apps. `--kinds all` is these, so a build with a new kind
+/// takes it once it runs, with no service file to change (thread 6653 [7761]).
+pub(crate) const NODE_KINDS: [&str; 23] = [
     "node_ping",
     "secret_read",
     "secret_save",
@@ -476,6 +477,14 @@ const NODE_KINDS: [&str; 23] = [
     "extension.remove",
 ];
 
+/// `--kinds` as given, with `all` as every kind this build takes ([`NODE_KINDS`]).
+pub fn expand_kinds(kinds: Vec<String>) -> Vec<String> {
+    kinds
+        .into_iter()
+        .flat_map(|k| if k.trim() == "all" { NODE_KINDS.map(String::from).to_vec() } else { vec![k] })
+        .collect()
+}
+
 fn launch_agents(p: &Places) -> PathBuf {
     p.home.join("Library/LaunchAgents")
 }
@@ -493,10 +502,10 @@ fn node_log(p: &Places) -> PathBuf {
     p.home.join("Library/Logs/message-board-node.log")
 }
 
-/// What the service runs after the node's program: every kind, the machine's reports (heartbeat, sessions,
-/// metrics) and every extension.
+/// What the service runs after the node's program: every kind this build takes (`all`), the machine's
+/// reports (heartbeat, sessions, metrics) and every extension.
 fn node_args(name: &str) -> Vec<String> {
-    let args = ["run", "--name", name, "--kinds", &NODE_KINDS.join(","), "--reports", "--extensions"];
+    let args = ["run", "--name", name, "--kinds", "all", "--reports", "--extensions"];
     args.map(String::from).to_vec()
 }
 
@@ -662,20 +671,19 @@ pub fn service_install(p: &Places, m: &mut dyn Machine, out: &mut dyn Write) -> 
     std::fs::create_dir_all(node_log(p).parent().unwrap_or(&p.home))?;
     let plist = launch_agents(p).join(format!("{RUST_LABEL}.plist"));
     std::fs::write(&plist, node_plist(p, &name))?;
+    load_job(p, m, &plist)?;
+    writeln!(out, "running {RUST_LABEL}: {}, taking {kinds}; log: {}", bin.display(), node_log(p).display())?;
+    Ok(())
+}
+
+/// launchd's job from `plist`, in place of the one running (which stops first).
+fn load_job(p: &Places, m: &mut dyn Machine, plist: &Path) -> Result<()> {
     bootout(p, m, RUST_LABEL);
     let bootstrap = strings(&[&"launchctl", &"bootstrap", &format!("gui/{}", p.uid), &plist]);
     let mut failed = String::new();
     for _ in 0..3 {
         match m.run(&bootstrap) {
-            Ok(r) if r.ok => {
-                writeln!(
-                    out,
-                    "running {RUST_LABEL}: {}, taking {kinds}; log: {}",
-                    bin.display(),
-                    node_log(p).display()
-                )?;
-                return Ok(());
-            }
+            Ok(r) if r.ok => return Ok(()),
             Ok(r) => failed = r.stderr.trim().to_string(),
             Err(e) => failed = e.to_string(),
         }
@@ -683,6 +691,58 @@ pub fn service_install(p: &Places, m: &mut dyn Machine, out: &mut dyn Write) -> 
         m.sleep(Duration::from_secs(2));
     }
     bail!("{RUST_LABEL} didn't start: launchctl bootstrap failed: {failed}")
+}
+
+/// The `--name` a service file gives the node: a launchd job's ProgramArguments, or a unit's ExecStart.
+fn service_name_in(text: &str) -> Option<String> {
+    let words: Vec<String> = if text.contains("<plist") {
+        text.split("<string>")
+            .skip(1)
+            .filter_map(|s| s.split_once("</string>").map(|(v, _)| v))
+            .map(|v| v.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"))
+            .collect()
+    } else {
+        let exec = text.lines().find_map(|l| l.strip_prefix("ExecStart="))?;
+        exec.split_whitespace().map(str::to_string).collect()
+    };
+    let at = words.iter().position(|w| w == "--name")?;
+    words.get(at + 1).filter(|n| !n.is_empty()).cloned()
+}
+
+/// `pointman upgrade`'s look at the node's service file (thread 6653 [7761]): one that isn't what
+/// `node service install` writes now (an older `--kinds` list, say) is written again, keeping the node's
+/// `--name`, and loaded, which restarts the node. True when it did. A file that's a link (home-manager,
+/// Nix) is someone else's, and is said and left as it is; one with no `--name` was made by hand, and is left.
+pub fn refresh_service(p: &Places, m: &mut dyn Machine, out: &mut dyn Write) -> Result<bool> {
+    let file = if p.mac {
+        launch_agents(p).join(format!("{RUST_LABEL}.plist"))
+    } else {
+        systemd_units(p).join(format!("{RUST_UNIT}.service"))
+    };
+    let Ok(now) = std::fs::read_to_string(&file) else { return Ok(false) };
+    let Some(name) = service_name_in(&now) else { return Ok(false) };
+    let want = if p.mac { node_plist(p, &name) } else { systemd_unit(&name) };
+    if now == want {
+        return Ok(false);
+    }
+    if std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_symlink()) {
+        writeln!(
+            out,
+            "  {} isn't what `pointman node service install` writes now (`--kinds all`), and it's a link to a file \
+             managed elsewhere, so it's left as it is",
+            file.display()
+        )?;
+        return Ok(false);
+    }
+    std::fs::write(&file, &want)?;
+    if p.mac {
+        load_job(p, m, &file)?;
+    } else {
+        checked(m, &strings(&[&"systemctl", &"--user", &"daemon-reload"]))?;
+        checked(m, &strings(&[&"systemctl", &"--user", &"restart", &RUST_UNIT]))?;
+    }
+    writeln!(out, "  {} is written as install writes it now (`--kinds all`), and the node took it", file.display())?;
+    Ok(true)
 }
 
 /// `pointman node service remove` (the installers' --uninstall): the Rust node's service stopped and
@@ -1731,11 +1791,86 @@ mod tests {
     }
 
     // install-macos.sh --alone's job as plistlib writes it, and install-linux.sh --alone's unit
-    const NODE_PLIST: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>MB_NODE_LOG</key>\n\t\t<string>info</string>\n\t\t<key>PATH</key>\n\t\t<string>/h/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>\n\t</dict>\n\t<key>KeepAlive</key>\n\t<true/>\n\t<key>Label</key>\n\t<string>ai.aurelio.messageboard.node</string>\n\t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>/h/.local/bin/pointman-node</string>\n\t\t<string>run</string>\n\t\t<string>--name</string>\n\t\t<string>studio-rust</string>\n\t\t<string>--kinds</string>\n\t\t<string>node_ping,secret_read,secret_save,secret_reseal,agent.wake,agent.prompt,agent.stop,agent.run,terminal.open,terminal.drive,session.answer,device.allow,device.remove,permission.add,permission.list,folder.allow,spawn,despawn,rename_agent,health.check,health.fix,extension.install,extension.remove</string>\n\t\t<string>--reports</string>\n\t\t<string>--extensions</string>\n\t</array>\n\t<key>RunAtLoad</key>\n\t<true/>\n\t<key>StandardErrorPath</key>\n\t<string>/h/Library/Logs/message-board-node.log</string>\n\t<key>StandardOutPath</key>\n\t<string>/h/Library/Logs/message-board-node.log</string>\n\t<key>ThrottleInterval</key>\n\t<integer>5</integer>\n</dict>\n</plist>\n";
-    const NODE_UNIT: &str = "[Unit]\nDescription=Pointman node (Rust): one stream to core, terminals from the apps, resident sessions\nAfter=network-online.target\n\n[Service]\nExecStart=%h/.local/bin/pointman-node run --name nixos-rust --kinds node_ping,secret_read,secret_save,secret_reseal,agent.wake,agent.prompt,agent.stop,agent.run,terminal.open,terminal.drive,session.answer,device.allow,device.remove,permission.add,permission.list,folder.allow,spawn,despawn,rename_agent,health.check,health.fix,extension.install,extension.remove --reports --extensions\nEnvironment=MB_NODE_LOG=info\nEnvironment=PATH=%h/.local/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin:/usr/local/bin:/usr/bin:/bin\nRestart=always\nRestartSec=5\n# only the node: a herdr it started (resident sessions) outlives a restart, as it does on a Mac\nKillMode=process\n\n[Install]\nWantedBy=default.target\n";
+    const NODE_PLIST: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>MB_NODE_LOG</key>\n\t\t<string>info</string>\n\t\t<key>PATH</key>\n\t\t<string>/h/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>\n\t</dict>\n\t<key>KeepAlive</key>\n\t<true/>\n\t<key>Label</key>\n\t<string>ai.aurelio.messageboard.node</string>\n\t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>/h/.local/bin/pointman-node</string>\n\t\t<string>run</string>\n\t\t<string>--name</string>\n\t\t<string>studio-rust</string>\n\t\t<string>--kinds</string>\n\t\t<string>all</string>\n\t\t<string>--reports</string>\n\t\t<string>--extensions</string>\n\t</array>\n\t<key>RunAtLoad</key>\n\t<true/>\n\t<key>StandardErrorPath</key>\n\t<string>/h/Library/Logs/message-board-node.log</string>\n\t<key>StandardOutPath</key>\n\t<string>/h/Library/Logs/message-board-node.log</string>\n\t<key>ThrottleInterval</key>\n\t<integer>5</integer>\n</dict>\n</plist>\n";
+    const NODE_UNIT: &str = "[Unit]\nDescription=Pointman node (Rust): one stream to core, terminals from the apps, resident sessions\nAfter=network-online.target\n\n[Service]\nExecStart=%h/.local/bin/pointman-node run --name nixos-rust --kinds all --reports --extensions\nEnvironment=MB_NODE_LOG=info\nEnvironment=PATH=%h/.local/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin:/usr/local/bin:/usr/bin:/bin\nRestart=always\nRestartSec=5\n# only the node: a herdr it started (resident sessions) outlives a restart, as it does on a Mac\nKillMode=process\n\n[Install]\nWantedBy=default.target\n";
     // config.py's write_template
     const AGENT_TOML_HEAD: &str = "# This machine's node: core's address, its token, and the folder `pointman push` publishes from.\nserver = \"https://core.example\"\ntoken = \"mbn_t\"\nroot = \"/h/work\"\n\n# Folder or file names to skip anywhere in the tree (shell-style patterns).\nextra_ignore = []\n";
     const AGENT_TOML_TAIL: &str = "# Raw camera footage is long and heavy: smaller proxies.\n[[rules]]\nmatch = \"*/raw/*\"\nvideo = { height = 720, bitrate = \"2500k\" }\n";
+
+    /// `--kinds all` (thread 6653 [7761]): a build's own list, so a new kind reaches the node on its next
+    /// start; and `upgrade` writes again a service file from before, keeping its name, and loads it.
+    #[test]
+    fn an_older_service_file_is_written_again_with_its_name_and_loaded() {
+        let given = expand_kinds(vec!["all".into(), "extra".into()]);
+        assert_eq!(given.len(), NODE_KINDS.len() + 1);
+        assert!(given.contains(&"terminal.drive".to_string()) && given.last().unwrap() == "extra");
+        assert_eq!(expand_kinds(vec!["node_ping".into()]), ["node_ping"]);
+        assert_eq!(service_name_in(NODE_PLIST).as_deref(), Some("studio-rust"));
+        assert_eq!(service_name_in(NODE_UNIT).as_deref(), Some("nixos-rust"));
+        let old = NODE_KINDS[..NODE_KINDS.len() - 1].join(",");
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+
+        // a Mac: install's job from before, with a name of its own
+        let home = scratch("refresh-mac");
+        let p = places(&home, true);
+        let agents = home.join("Library/LaunchAgents");
+        std::fs::create_dir_all(&agents).unwrap();
+        let plist = agents.join("ai.aurelio.messageboard.node.plist");
+        let before = node_plist(&p, "my-mac").replace("<string>all</string>", &format!("<string>{old}</string>"));
+        std::fs::write(&plist, &before).unwrap();
+        let (mut m, mut out) = (Fake::default(), Vec::new());
+        assert!(refresh_service(&p, &mut m, &mut out).unwrap());
+        assert_eq!(std::fs::read_to_string(&plist).unwrap(), node_plist(&p, "my-mac"));
+        let target = "gui/501/ai.aurelio.messageboard.node";
+        assert_eq!(
+            m.ran,
+            [
+                s(&["launchctl", "bootout", target]),
+                s(&["launchctl", "print", target]),
+                s(&["launchctl", "bootstrap", "gui/501", plist.to_str().unwrap()])
+            ]
+        );
+        assert!(text(out).contains("is written as install writes it now (`--kinds all`)"));
+        // as install writes it: nothing to do
+        let mut m = Fake::default();
+        assert!(!refresh_service(&p, &mut m, &mut Vec::new()).unwrap() && m.ran.is_empty());
+        // a link (home-manager, Nix) is someone else's: said, and left
+        let elsewhere = home.join("managed.plist");
+        std::fs::write(&elsewhere, &before).unwrap();
+        std::fs::remove_file(&plist).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &plist).unwrap();
+        let (mut m, mut out) = (Fake::default(), Vec::new());
+        assert!(!refresh_service(&p, &mut m, &mut out).unwrap() && m.ran.is_empty());
+        assert!(text(out).contains("it's a link to a file managed elsewhere"));
+        assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), before);
+        // made by hand, with no --name: left, quietly
+        std::fs::remove_file(&plist).unwrap();
+        std::fs::write(&plist, "<plist><array><string>/x/pointman-node</string><string>run</string></array></plist>")
+            .unwrap();
+        let (mut m, mut out) = (Fake::default(), Vec::new());
+        assert!(!refresh_service(&p, &mut m, &mut out).unwrap() && m.ran.is_empty() && out.is_empty());
+
+        // Linux: the unit, reloaded and restarted
+        let home = scratch("refresh-linux");
+        let p = places(&home, false);
+        let units = home.join(".config/systemd/user");
+        std::fs::create_dir_all(&units).unwrap();
+        let unit = units.join("pointman-rust-node.service");
+        std::fs::write(&unit, systemd_unit("box").replace("--kinds all", &format!("--kinds {old}"))).unwrap();
+        let mut m = Fake::default();
+        assert!(refresh_service(&p, &mut m, &mut Vec::new()).unwrap());
+        assert_eq!(std::fs::read_to_string(&unit).unwrap(), systemd_unit("box"));
+        assert_eq!(
+            m.ran,
+            [
+                s(&["systemctl", "--user", "daemon-reload"]),
+                s(&["systemctl", "--user", "restart", "pointman-rust-node"])
+            ]
+        );
+        // no service file at all: nothing
+        let empty = scratch("refresh-none");
+        assert!(!refresh_service(&places(&empty, true), &mut Fake::default(), &mut Vec::new()).unwrap());
+    }
 
     #[test]
     fn service_files_as_the_installers_write_them() {
