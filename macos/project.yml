@@ -28,7 +28,7 @@ packages:
     from: 1.3.2
   # terminals from the apps (MB-265): Ghostty draws them (thread 4841 [6993]). libghostty-spm is libghostty
   # prebuilt with host-managed IO (the node's bytes in, no process here) and its views; a release exactly,
-  # as it follows upstream's main. +7 MB to the app
+  # as it follows upstream's main. Release, 11 Oct: +7.7 MB to the iOS app, +9.4 MB to the Mac's
   GhosttyTerminal:
     url: https://github.com/Lakr233/libghostty-spm
     exactVersion: 2.2.2026101003
