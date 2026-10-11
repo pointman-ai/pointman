@@ -297,7 +297,15 @@ def update_card(conn, message_id: int | None, **changes) -> None:
         return
     meta = db.loads(row["meta"], {}) or {}
     meta["spawn"] = {**(meta.get("spawn") or {}), **changes}
-    conn.execute("UPDATE messages SET meta = ?, updated_at = ? WHERE id = ?", (db.dumps(meta), db.now(), message_id))
+    card = meta["spawn"]
+    # Plain-text clients and previews see the same outcome as the rendered card.
+    body = None
+    if card.get("status") == "failed":
+        body = f"⚠️ Couldn't start **{card['handle']}**: {card.get('note') or 'its setup failed'}"
+    elif card.get("status") == "ready":
+        body = f"✅ **{card['handle']}** is ready: {card.get('label') or card.get('type')} on {card.get('machine')}."
+    conn.execute("UPDATE messages SET meta = ?, body = COALESCE(?, body), updated_at = ? WHERE id = ?",
+                 (db.dumps(meta), body, db.now(), message_id))
 
 
 def moved(conn, p: dict, machine: str, folder: str) -> None:

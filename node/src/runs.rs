@@ -134,6 +134,27 @@ impl Seen {
                 }
                 changed
             }
+            Some("item.started") => {
+                let item = &v["item"];
+                let activity = match item["type"].as_str() {
+                    Some("command_execution") => item["command"].as_str().unwrap_or("Running a command").to_string(),
+                    Some("mcp_tool_call") => {
+                        let server = item["server"].as_str().unwrap_or_default();
+                        let tool = item["tool"].as_str().unwrap_or_default();
+                        step_text(&json!({"name": format!("mcp__{server}__{tool}"), "input": {}}))
+                    }
+                    Some("web_search") => "Looking something up online".into(),
+                    _ => return false,
+                };
+                self.steps += 1;
+                self.activity = Some(activity.chars().take(300).collect());
+                true
+            }
+            Some("item.completed") if v["item"]["type"] == "file_change" => {
+                self.steps += 1;
+                self.activity = Some("Editing files".into());
+                true
+            }
             Some("result") => {
                 self.result = Some(v);
                 false
@@ -220,7 +241,7 @@ const ENDED_KEPT: std::time::Duration = std::time::Duration::from_secs(120);
 /// 5179 [5299]) and held their agents' wakes for 15 minutes. `POINTMAN_RUN_START_GRACE` (seconds) for tests.
 const START_GRACE_SECS: u64 = 120;
 
-fn start_grace() -> std::time::Duration {
+pub(crate) fn start_grace() -> std::time::Duration {
     let secs = std::env::var("POINTMAN_RUN_START_GRACE").ok().and_then(|v| v.parse().ok()).unwrap_or(START_GRACE_SECS);
     std::time::Duration::from_secs(secs)
 }
@@ -292,6 +313,9 @@ struct Launch {
 /// `run-<id>.json` and its errors to `run-<id>.log`, and writes its exit code to `run-<id>.exit`.
 pub fn keep(logs: &Path, run_id: i64, argv: &[String]) -> i32 {
     use std::io::{BufRead, Write};
+    if std::env::var_os("POINTMAN_CODEX_SESSION").is_some() {
+        return crate::codex::keep(logs, run_id, argv);
+    }
     let p = |ext: &str| file(logs, run_id, ext);
     let fail = |why: String| {
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p("log")) {
@@ -397,6 +421,7 @@ impl Keeper {
 }
 
 struct Live {
+    client: String,
     handle: String,
     /// The thread of the post that woke it (for the run's record): posts from any thread go into it.
     thread: u64,
@@ -479,6 +504,8 @@ fn say_whole(fifo: &Path, line: &str, wait: std::time::Duration, still: impl Fn(
 /// What a run's `run-<id>.meta.json` keeps, so a node started later picks it up.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Meta {
+    #[serde(default = "claude_client")]
+    client: String,
     run_id: i64,
     handle: String,
     thread: u64,
@@ -490,7 +517,11 @@ struct Meta {
     cost_before: Option<f64>,
 }
 
-/// The node's `claude -p` runs, by run id.
+fn claude_client() -> String {
+    "claude".into()
+}
+
+/// The node's headless CLI runs, by run id.
 pub struct Runs {
     stream: Arc<Stream>,
     logs: PathBuf,
@@ -507,6 +538,7 @@ pub struct Runs {
 }
 
 pub struct Start<'a> {
+    pub client: &'a str,
     pub run_id: i64,
     pub handle: &'a str,
     pub thread: u64,
@@ -592,13 +624,16 @@ impl Runs {
         let hooks = self.hooks.lock().unwrap().clone();
         let prepared = match &hooks {
             Some(h) => {
-                h.prepare(json!({"run": s.run_id, "handle": s.handle, "client": "claude",
+                h.prepare(json!({"run": s.run_id, "handle": s.handle, "client": s.client,
                                  "folder": s.folder.to_string_lossy(), "model": s.model, "connectors": s.connectors}))
                     .await
             }
             None => Prepared::default(),
         };
         let p = |ext: &str| file(&self.logs, s.run_id, ext);
+        if s.client == "codex" {
+            crate::codex::initialize(&self.logs, s.run_id)?;
+        }
         std::fs::write(p("prompt"), user_line(s.prompt)).map_err(|e| format!("the run's prompt: {e}"))?;
         let _ = std::fs::remove_file(p("in"));
         let fifo = std::ffi::CString::new(p("in").as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
@@ -613,11 +648,11 @@ impl Runs {
             connectors: s.connectors.clone(),
         };
         // started off the runtime's threads: the child's chdir into the folder can wait on macOS (wakes.rs)
-        let child = off_runtime(|| {
-            self.spawn_keeper(s.run_id, &launch.argv, &launch.env, &prepared.env, &launch.folder)
-        })?;
+        let child =
+            off_runtime(|| self.spawn_keeper(s.run_id, &launch.argv, &launch.env, &prepared.env, &launch.folder))?;
         let pid = child.id();
         let meta = Meta {
+            client: s.client.into(),
             run_id: s.run_id,
             handle: s.handle.into(),
             thread: s.thread,
@@ -664,6 +699,7 @@ impl Runs {
         for k in API_KEY_VARS {
             cmd.env_remove(k);
         }
+        cmd.env_remove("POINTMAN_CODEX_SESSION");
         cmd.envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         cmd.envs(prepared.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         cmd.spawn().map_err(|e| format!("starting {}: {e}", argv.first().map(String::as_str).unwrap_or("?")))
@@ -680,6 +716,7 @@ impl Runs {
         self.live.lock().unwrap().insert(
             run_id,
             Live {
+                client: meta.client.clone(),
                 handle: meta.handle.clone(),
                 thread: meta.thread,
                 pid: meta.keeper,
@@ -713,9 +750,9 @@ impl Runs {
                     session = r["session_id"].as_str().map(str::to_string).or(session);
                 }
                 let limits = last_limits(&p("json"));
-                let unsaved = !fresh
-                    && (no_conversation(&tail.join(" | ")) || error.as_deref().is_some_and(no_conversation));
-                if status == "failed" && !stopped && unsaved {
+                let unsaved =
+                    !fresh && (no_conversation(&tail.join(" | ")) || error.as_deref().is_some_and(no_conversation));
+                if meta.client == "claude" && status == "failed" && !stopped && unsaved {
                     // a resume of a session that was never saved: a new one, under the same id, once
                     fresh = true;
                     if let Some(next) = me.start_again(&mut meta, launch.as_ref(), true, false).await {
@@ -724,7 +761,7 @@ impl Runs {
                         continue;
                     }
                 }
-                if status == "failed" && !stopped && !retried && p("stuck").exists() {
+                if meta.client == "claude" && status == "failed" && !stopped && !retried && p("stuck").exists() {
                     // it never started (its keeper stopped it): once more, from the top
                     retried = true;
                     if let Some(next) = me.start_again(&mut meta, launch.as_ref(), fresh, moves > 0).await {
@@ -733,7 +770,12 @@ impl Runs {
                         continue;
                     }
                 }
-                if status == "failed" && !stopped && moves < MAX_MOVES && hit_limit(limits.as_ref(), error.as_deref()) {
+                if meta.client == "claude"
+                    && status == "failed"
+                    && !stopped
+                    && moves < MAX_MOVES
+                    && hit_limit(limits.as_ref(), error.as_deref())
+                {
                     if let Some(next) =
                         me.move_on(&mut meta, launch.as_ref(), moves + 1, error.as_deref(), limits).await
                     {
@@ -752,7 +794,7 @@ impl Runs {
             let cost = me.run_cost(session.as_deref(), total, meta.cost_before);
             let hooks = me.hooks.lock().unwrap().clone();
             if let Some(h) = hooks {
-                h.ended(json!({"run": run_id, "handle": meta.handle, "client": "claude", "account": meta.account,
+                h.ended(json!({"run": run_id, "handle": meta.handle, "client": meta.client, "account": meta.account,
                                "status": status, "error": error, "limits": last_limits(&p("json"))}))
                     .await;
             }
@@ -767,7 +809,7 @@ impl Runs {
                 jobs::patch(&me.stream, &format!("/v1/node/runs/{run_id}"), &body, &format!("run {run_id}")).await;
             if reported {
                 // kept otherwise: the node started next reports it again
-                for ext in ["meta.json", "in", "prompt", "exit", "stopped", "stuck"] {
+                for ext in ["meta.json", "in", "prompt", "exit", "stopped", "stuck", "queue", "closed", "queue-lock"] {
                     let _ = std::fs::remove_file(p(ext));
                 }
             }
@@ -867,7 +909,7 @@ impl Runs {
         let hooks = self.hooks.lock().unwrap().clone();
         let got = match hooks {
             Some(h) => {
-                h.prepare(json!({"run": run_id, "handle": meta.handle, "client": "claude",
+                h.prepare(json!({"run": run_id, "handle": meta.handle, "client": meta.client,
                                  "folder": launch.folder.to_string_lossy(), "model": launch.model,
                                  "connectors": launch.connectors}))
                     .await
@@ -913,11 +955,11 @@ impl Runs {
         let hooks = self.hooks.lock().unwrap().clone()?;
         let run_id = meta.run_id;
         hooks
-            .ended(json!({"run": run_id, "handle": meta.handle, "client": "claude", "account": meta.account,
+            .ended(json!({"run": run_id, "handle": meta.handle, "client": meta.client, "account": meta.account,
                           "status": "limited", "error": error, "limits": limits}))
             .await;
         let got = hooks
-            .prepare(json!({"run": run_id, "handle": meta.handle, "client": "claude",
+            .prepare(json!({"run": run_id, "handle": meta.handle, "client": meta.client,
                             "folder": launch.folder.to_string_lossy(), "model": launch.model,
                             "connectors": launch.connectors}))
             .await;
@@ -929,9 +971,7 @@ impl Runs {
         let _ = std::fs::rename(p("json"), self.logs.join(format!("run-{run_id}-{n}.json")));
         let _ = std::fs::remove_file(p("exit"));
         std::fs::write(p("prompt"), user_line(CARRY_ON)).ok()?;
-        let child = match off_runtime(|| {
-            self.spawn_keeper(run_id, &argv, &launch.env, &got.env, &launch.folder)
-        }) {
+        let child = match off_runtime(|| self.spawn_keeper(run_id, &argv, &launch.env, &got.env, &launch.folder)) {
             Ok(c) => c,
             Err(e) => {
                 warn!("run {run_id}: couldn't carry on on {}: {e}", got.account.as_deref().unwrap_or("?"));
@@ -1049,13 +1089,23 @@ impl Runs {
     /// New posts for the agent's run going on, from any thread: they reach the session at its next step. Once
     /// its turn is over they're refused, and core gives them back to the agent's inbox.
     pub async fn prompt(&self, handle: &str, text: &str) -> Result<i64, String> {
-        let (run_id, open, input) = {
+        let (run_id, open, input, client) = {
             let live = self.live.lock().unwrap();
             let Some((id, l)) = live.iter().find(|(_, l)| l.handle == handle) else {
                 return Err(format!("@{handle} has no run going"));
             };
-            (*id, l.open.clone(), l.input.clone())
+            (*id, l.open.clone(), l.input.clone(), l.client.clone())
         };
+        if !open.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(format!("@{handle}'s run {run_id} has finished its turn"));
+        }
+        if client == "codex" {
+            let logs = self.logs.clone();
+            let text = text.to_string();
+            tokio::task::spawn_blocking(move || crate::codex::enqueue(&logs, run_id, &text))
+                .await.map_err(|e| e.to_string())??;
+            return Ok(run_id);
+        }
         self.say_to(run_id, text, open, input).await
     }
 

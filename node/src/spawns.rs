@@ -104,7 +104,7 @@ impl Spawns {
         }
         let kind = kind.unwrap_or("claude");
         if !CLIENTS.contains(&kind) {
-            return failed(format!("{} agents don't run on this node: it runs Claude Code only", label(kind)));
+            return failed(format!("{} agents don't run on this node: it runs {}", label(kind), CLIENTS.join(", ")));
         }
         let folder = match off_runtime(|| self.make_folder(kind, dir)) {
             Ok(f) => f,
@@ -144,7 +144,8 @@ impl Spawns {
     fn make_folder(&self, kind: &str, dir: &str) -> Result<PathBuf, String> {
         let allow = Allow::load(&self.opts.allow_file)?;
         allow.check_client(kind)?;
-        if !self.opts.claude.clone().or_else(find_claude).is_some_and(|c| c.is_file()) {
+        let cli = if kind == "codex" { crate::codex::find() } else { self.opts.claude.clone().or_else(find_claude) };
+        if !cli.is_some_and(|c| c.is_file()) {
             return Err(format!("{} isn't installed on this machine", label(kind)));
         }
         if dir.trim().is_empty() {
@@ -172,6 +173,19 @@ impl Spawns {
         if moved {
             if let Err(e) = std::fs::remove_file(&from) {
                 return failed(format!("removing {}: {e}", from.display()));
+            }
+        }
+        if moved {
+            let root = self.opts.mcp_dir.parent().unwrap_or(&self.opts.mcp_dir).join("codex");
+            let from = root.join(old);
+            let to = root.join(new);
+            if from.is_dir() && !to.exists() {
+                match std::fs::rename(&from, &to) {
+                    Ok(()) => {
+                        let _ = std::fs::remove_file(to.join("config.toml"));
+                    }
+                    Err(e) => tracing::warn!("rename: couldn't keep @{old}'s Codex history as @{new}: {e}"),
+                }
             }
         }
         self.drop_mcp_configs(old);
@@ -230,6 +244,9 @@ impl Spawns {
     /// the same (`<handle>-x.json`) stays.
     fn drop_mcp_configs(&self, handle: &str) {
         let _ = std::fs::remove_file(self.opts.mcp_dir.join(format!("{handle}.json")));
+        // Codex sessions stay for a respawn; its config, which holds the board token, goes.
+        let home = self.opts.mcp_dir.parent().unwrap_or(&self.opts.mcp_dir).join("codex").join(handle);
+        let _ = std::fs::remove_file(home.join("config.toml"));
     }
 
     /// A POST to core with no body: its status and answer.

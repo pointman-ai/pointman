@@ -195,6 +195,9 @@ def test_a_failed_spawn_says_why_on_its_card(world):
     world["node"].take("spawn", fail="Codex CLI agents don't run on this node: it runs Claude Code only")
     card = _post(c, james, tid, mid)["meta"]["spawn"]
     assert card["status"] == "failed" and "runs Claude Code only" in card["note"]
+    post = next(p for p in c.get(f"/api/threads/{tid}", headers=james).json()["posts"] if p["id"] == mid)
+    assert post["body"].startswith("⚠️ Couldn't start **thumbs**:")
+    assert "runs Claude Code only" in post["body"]
 
 
 def test_typing_slash_lists_the_commands_with_their_choices_now(world):

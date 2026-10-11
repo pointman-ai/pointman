@@ -70,6 +70,9 @@ struct SpawnCard: View {
             .buttonStyle(.plain)
             .allowsHitTesting(folds)
             .accessibilityHint(folds ? (open ? "Folds the task away" : "Shows what it was spawned to do") : "")
+            if info.status == "failed", let note {
+                Text(note).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            }
             if open { details.transition(.opacity) }
         }
         .padding(.horizontal, Space.s).padding(.vertical, 5)
@@ -110,7 +113,7 @@ struct SpawnCard: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: Space.xs) {
-            if let note {
+            if let note, info.status != "failed" {
                 Text(note).font(.caption).foregroundStyle(info.status == "failed" ? Tone.warm : .secondary)
             }
             if let task {

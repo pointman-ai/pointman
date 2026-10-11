@@ -56,7 +56,7 @@ pub fn is_wake_kind(kind: &str) -> bool {
 pub const PERMISSION_MODES: [&str; 4] = ["auto", "default", "acceptEdits", "plan"];
 
 /// The clients the node can run.
-pub const CLIENTS: [&str; 1] = ["claude"];
+pub const CLIENTS: [&str; 2] = ["claude", "codex"];
 
 /// A session idle this long after starting without being seen working is done (the waker's
 /// RESIDENT_GRACE).
@@ -230,7 +230,7 @@ impl Allow {
             return Err(format!("the client {client:?} isn't allowed on this node ({})", self.file.display()));
         }
         if !CLIENTS.contains(&client) {
-            return Err(format!("this node runs claude only, not {client:?}"));
+            return Err(format!("this node runs {}, not {client:?}", CLIENTS.join(", ")));
         }
         Ok(())
     }
@@ -1335,8 +1335,12 @@ impl Waker {
         // 8 Oct macOS's sandboxd hung, a `canonicalize` here waited 5 hours on it, and the node (then one
         // thread) stopped whole (thread 5179 [5323]); now only this wake waits
         let configuring = std::time::Instant::now();
-        let (wake, folder, argv) = crate::runs::off_runtime(|| -> Result<_, String> {
+        let (wake, folder, argv, run_env) = crate::runs::off_runtime(|| -> Result<_, String> {
             let mut wake = wake;
+            // Codex exec runs a turn at a time; core may still mark its registry entry resident.
+            if wake.client == "codex" {
+                wake.resident = false;
+            }
             let allow = Allow::load(&self.opts.allow_file)?;
             let folder = allow.check_folder(&wake.folder)?;
             allow.check_client(&wake.client)?;
@@ -1366,8 +1370,11 @@ impl Waker {
             }
             wake.prompt = added.prompt;
             wake.add_dirs = added.folders;
-            let claude =
-                self.opts.claude.clone().or_else(find_claude).ok_or("claude isn't installed on this machine")?;
+            let cli = if wake.client == "codex" {
+                crate::codex::find().ok_or("Codex CLI isn't installed on this machine")?
+            } else {
+                self.opts.claude.clone().or_else(find_claude).ok_or("claude isn't installed on this machine")?
+            };
             let given = expand(&wake.folder);
             let (token, local) = self.opts.board.find(&wake.handle, &[given.as_path(), folder.as_path()]);
             let token = token.ok_or_else(|| {
@@ -1393,33 +1400,39 @@ impl Waker {
                     m.insert(CHANNEL.into(), channel_server(&self.opts.relay.exe, &self.opts.board_url, &token));
                 }
             }
+            if wake.client == "codex" {
+                let (argv, env) = crate::codex::setup(&self.opts.state_dir, &wake, &config["mcpServers"])?;
+                return Ok((wake, folder, argv, env));
+            }
             let file = write_mcp_config(&mcp_dir(&self.opts.state_dir), &wake.handle, &config)?;
             let settings = strict.then(|| {
                 let own: Vec<String> =
                     config["mcpServers"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
                 let wants = wake.mcp_servers.iter().any(|g| crate::connectors::is_connector(g));
-                let account = if wants { crate::connectors::listed(&claude) } else { Some(Vec::new()) };
+                let account = if wants { crate::connectors::listed(&cli) } else { Some(Vec::new()) };
                 let urls: Vec<String> = config["mcpServers"]
                     .as_object()
                     .map(|m| m.values().filter_map(|v| v["url"].as_str().map(str::to_string)).collect())
                     .unwrap_or_default();
                 crate::connectors::settings(&own, &wake.mcp_servers, account.as_deref(), &machine, &urls)
             });
-            let argv = argv(&claude, &wake, &file, settings.as_ref(), wake.resident);
-            Ok((wake, folder, argv))
+            let argv = argv(&cli, &wake, &file, settings.as_ref(), wake.resident);
+            Ok((wake, folder, argv, Vec::new()))
         })?;
         let configured = configuring.elapsed();
         if !wake.resident {
             // not resident: `claude -p`, which ends with its turn (runs.rs)
-            let env = vec![
+            let mut env = vec![
                 ("MB_RUN_ID".to_string(), wake.run_id.to_string()),
                 ("PATH".to_string(), session_path()),
                 ("CLAUDE_CODE_DISABLE_CRON".to_string(), "1".to_string()),
             ];
+            env.extend(run_env);
             let pid = self
                 .runs
                 .start(crate::runs::Start {
                     run_id: wake.run_id,
+                    client: &wake.client,
                     handle: &wake.handle,
                     thread: wake.thread,
                     connectors: wake
@@ -1429,7 +1442,7 @@ impl Waker {
                         .cloned()
                         .collect(),
                     model: wake.model.clone(),
-                    argv: crate::runs::print_argv(&argv),
+                    argv: if wake.client == "codex" { argv } else { crate::runs::print_argv(&argv) },
                     env,
                     folder: &folder,
                     prompt: &wake.prompt,
@@ -1439,8 +1452,8 @@ impl Waker {
             self.keep();
             let how = if wake.resume { "resumed" } else { "new" };
             info!(
-                "agent.wake: @{} ({how}) as claude -p, pid {pid} (run {}, for thread {})",
-                wake.handle, wake.run_id, wake.thread
+                "agent.wake: @{} ({how}) as {}, pid {pid} (run {}, for thread {})",
+                wake.handle, wake.client, wake.run_id, wake.thread
             );
             if begun.elapsed() >= SLOW_WAKE {
                 info!(

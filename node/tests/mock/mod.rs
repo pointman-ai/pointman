@@ -464,7 +464,11 @@ fn answer(
                                    "serverInfo": {"name": "mock-core", "version": "0"},
                                    "instructions": "Mock instructions."})
             }
-            "tools/list" => json!({"tools": [{"name": "echo"}], "headers": headers}),
+            "tools/list" => json!({"tools": [{"name": "echo", "description": "Echo a test message",
+                "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}}], "headers": headers}),
+            "tools/call" => {
+                json!({"content": [{"type": "text", "text": body["params"]["arguments"]["text"]}], "isError": false})
+            }
             "sleep" => {
                 let ms = body["params"]["ms"].as_u64().unwrap_or(0);
                 return Some((

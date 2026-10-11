@@ -600,7 +600,7 @@ from launch to its answer to `initialize`.
     - With no allowlist, a wake is refused and its run failed with the reason. `pointman allow` then
       adds the root.
     - Refused, each with its reason and its run failed: a folder outside the root, a link out of
-      it, client codex, `bypassPermissions`, `Bash(rm -rf /)`, a session id that isn't a UUID, a
+      it, a client outside the allowlist, `bypassPermissions`, `Bash(rm -rf /)`, a session id that isn't a UUID, a
       model `--dangerously-skip-permissions`, and a command for another machine. Nothing starts.
     - An allowed wake: argv exactly as built, with the prompt first, the run id and PATH in the
       env, and the owner-only MCP config. That config holds the board through the relay with the
@@ -741,7 +741,13 @@ client. That's what it costs in return for one connection that's always open.
 - `pointman-node mcp`: no session lookup from Claude Code's process (see above).
 - Resident sessions: `resume_argv` for herdr 0.9.3's own resume after a herdr restart (installed:
   0.9.0); answering questions the node doesn't know yet.
-- Core's wakes: only `claude` (Codex and Gemini as `wake.py` runs them aren't ported). There's no
+- Core's wakes support Claude Code and Codex CLI. Codex uses `codex exec --json` through the run
+  keeper, even when core marks it resident. Posts received while it runs are queued for another
+  turn in the same Codex conversation; its thread ID is kept against core's session ID. Each agent
+  has a private Codex home under the node's state folder, with its Pointman MCP identity and the
+  machine's subscription login. The board tools are approved automatically; shell commands keep
+  the workspace sandbox and cannot ask for approval. `plan` uses a read-only sandbox. Add `codex`
+  to `clients` in node-allow.toml before spawning it. Gemini is not yet supported. There's no
   per-agent idle limit here: core decides, with `agent.stop`. A cancel for an `agent.wake` already
   starting doesn't undo the start. The development-channels confirmation, if channels come back, needs its text
   found and a rule added.

@@ -131,10 +131,9 @@ async fn a_spawn_outside_the_allowed_folders_or_of_another_type_is_refused() {
     assert!(!dir.path("outside/y").exists() && !dir.path("agents/new").exists());
 
     send(&ctl, 45, "spawn", json!({"handle": "scout", "type": "codex", "dir": "~/agents/scout"}));
-    assert_eq!(
-        ended(&core, 45, &node).await,
-        ("failed".to_string(), "Codex CLI agents don't run on this node: it runs Claude Code only".to_string())
-    );
+    let (status, message) = ended(&core, 45, &node).await;
+    assert_eq!(status, "failed");
+    assert!(message.contains("isn't allowed"), "{message}");
 
     send(&ctl, 46, "spawn", json!({"handle": "../evil", "type": "claude", "dir": "~/agents/evil"}));
     let (status, message) = ended(&core, 46, &node).await;

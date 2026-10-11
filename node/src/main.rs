@@ -9,6 +9,7 @@ mod behaviors;
 mod bench;
 mod cli;
 mod config;
+mod codex;
 mod connectors;
 mod direct;
 mod docs_publish;

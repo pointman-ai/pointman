@@ -24,6 +24,7 @@ MB_BOARD_TOKEN = "the older name of POINTMAN_BOARD_TOKEN, for `pointman mcp`"
 DAILIES_CACHE = "the older name of MB_CACHE"
 POINTMAN_ATTACH_TICKET = "set by the Mac app for the `pointman attach` it starts"
 POINTMAN_RUN_START_GRACE = "tests: seconds a run may print nothing at start before it counts as stuck (120)"
+POINTMAN_CODEX_SESSION = "set by the node for a Codex keeper: Pointman's session UUID, mapped to the Codex conversation"
 
 # ------------------------------------------------------------------------------------------- agent.toml
 
