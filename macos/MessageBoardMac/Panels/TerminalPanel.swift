@@ -52,7 +52,7 @@ struct TerminalPanel: View {
     private func take(_ s: TerminalSession?) {
         // what it opens is kept, so a closed one can open again in one click
         nav.panels.set(panel.id, content: PanelContent(kind: .terminal, session: s?.id.uuidString,
-                                                       pane: s.map { PanelLayoutBridge.terminalSpec($0.target) } ?? panel.content?.pane))
+                                                       pane: s.map { PanelLayoutBridge.terminalSpec($0.target, keeping: panel.content?.pane) } ?? panel.content?.pane))
     }
 
     /// what the layout says this panel opened, when it isn't open now

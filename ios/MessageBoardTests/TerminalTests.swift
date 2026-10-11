@@ -309,7 +309,7 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual(PanelLayoutBridge.terminalTarget(PaneLayout.Spec([
             "kind": .string("terminal"),
             "terminal": .object(["kind": .string("shell"), "machine": .string("nixos"), "folder": .string("~/x"),
-                                 "driver": .string("panels"), "ref": .string("ref_9")])]))?.driver, "panels")
+                                 "driver": .string("panels")]), "ref": .string("ref_9")]))?.driver, "panels")
 
         let wire = FakeStream()
         let session = TerminalSession(target, cipher: TermCipher(key: Self.key), signed: true)
@@ -324,6 +324,26 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual(session.driver?.mode, .type)
         XCTAssertLessThanOrEqual(TerminalDriver.until(100 * 3600, from: Date(timeIntervalSince1970: 0)), 8 * 3600, "8 hours at most")
         session.close()
+    }
+
+    /// The pane's ref sits beside `terminal`, where core's tools look for it (docs/dev/agent-terminals.md): an
+    /// agent's pane as core's open_pane writes it opens with core's own ref, and goes back with it, and with who
+    /// opened it; written inside `terminal`, core never found the shell (panels, 7347 [7852]).
+    func testAPanesRefSitsBesideItsTerminal() {
+        let core = PaneLayout.Spec(["kind": .string("terminal"),
+                                    "terminal": .object(["kind": .string("shell"), "machine": .string("mac-m4"),
+                                                         "folder": .string("~/Documents/message-board"), "driver": .string("panels")]),
+                                    "ref": .string("Q2xr9fKz0aBc"), "opened_by": .string("panels")])
+        let target = PanelLayoutBridge.terminalTarget(core)
+        XCTAssertEqual(target?.paneRef, "Q2xr9fKz0aBc", "core's ref, not one of the app's")
+        XCTAssertEqual(target?.refForOpen().paneRef, "Q2xr9fKz0aBc", "an agent's pane opens with it")
+        let back = PanelLayoutBridge.terminalSpec(target!, keeping: core)
+        XCTAssertEqual(back, core, "back to core as it came")
+        guard case .object(let t)? = PanelLayoutBridge.terminalSpec(target!).raw["terminal"] else { return XCTFail() }
+        XCTAssertNil(t["ref"], "never inside `terminal`")
+        let other = PanelLayoutBridge.terminalSpec(.shell(on: "nixos", in: nil, paneRef: "ref_0123456789abcdef"), keeping: core)
+        XCTAssertNil(other.raw["opened_by"], "another terminal in that panel isn't the agent's")
+        XCTAssertEqual(other.raw["ref"], .string("ref_0123456789abcdef"))
     }
 
     /// Let @x read or type, and Take back: sealed controls, so core can't grant one; the node's word on who's
@@ -400,6 +420,30 @@ final class TerminalTests: XCTestCase {
         XCTAssertNotNil(TerminalTarget.shell(on: "mac-m4", in: nil, driver: "panels").refForOpen().paneRef)
         XCTAssertNil(TerminalTarget.session("panels", on: "mac-m4").refForOpen().paneRef)
     }
+
+    #if os(iOS)
+    /// Several terminals on one iPhone or iPad keep a Ghostty view each, since the screen lives in the surface:
+    /// switching to another in the sheet and back gives the same view (the same bytes), and a terminal done
+    /// with lets its view go (loupe, 6653 [7842]).
+    @MainActor
+    func testEachTerminalKeepsItsOwnView() {
+        let model = AppModel()
+        let a = TerminalSession(.shell(on: "nixos", in: nil)), b = TerminalSession(.shell(on: "mac-m4", in: nil))
+        model.terminals = [a, b]
+        let first = TerminalViewCache.view(for: a)
+        XCTAssertTrue(first.new)
+        XCTAssertTrue(TerminalViewCache.view(for: b).new, "the other terminal gets its own")
+        let back = TerminalViewCache.view(for: a)
+        XCTAssertFalse(back.new)
+        XCTAssertTrue(back.view === first.view)
+        XCTAssertTrue(back.view.bytes === first.view.bytes, "what the node sent meanwhile is still on it")
+        model.dismissTerminal(a)
+        XCTAssertTrue(TerminalViewCache.view(for: a).new, "a terminal done with lets its view go")
+        XCTAssertFalse(TerminalViewCache.view(for: b).new)
+        TerminalViewCache.forget(a.id)
+        TerminalViewCache.forget(b.id)
+    }
+    #endif
 
     /// Back in the foreground, a terminal asks at once whether its stream is still there (a suspended socket
     /// can look open and be dead); away less than core's 30 s, it stays open.

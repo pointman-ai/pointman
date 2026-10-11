@@ -36,7 +36,6 @@ struct TerminalTarget: Hashable, Identifiable {
     /// [7374]): sent with the open, never signed
     var paneRef: String? = nil
 
-    /// a fresh `ref` for a shell's pane
     /// What an open sends as its pane's ref: agents find a shell by it. One you open yourself gets a new one
     /// each time, so a terminal of this device's that froze and still holds the old ref in core can't turn
     /// the next open down (409; James, 6653 [7829]); an agent's pane keeps its own, which two devices sharing
@@ -47,6 +46,7 @@ struct TerminalTarget: Hashable, Identifiable {
         return t
     }
 
+    /// a fresh `ref` for a shell's pane
     static func newRef() -> String { "ref_" + (0..<8).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined() }
 
     var id: String { [kind.rawValue, machine, handle ?? "", folder ?? ""].joined(separator: "|") }
@@ -1432,6 +1432,8 @@ extension AppModel {
         if terminal === session { terminal = terminals.last }
         #if os(macOS)
         MacTerminalViewCache.forget(session.id)
+        #else
+        TerminalViewCache.forget(session.id)
         #endif
     }
 }
@@ -1558,7 +1560,10 @@ extension AppModel {
     /// card (James, 1018 [7321]; thread 7347 [7365]). The banner over it is the person's control.
     func openForAgent(_ target: TerminalTarget?, opened: ((TerminalSession) -> Void)? = nil) async {
         guard let target, canOpenTerminals, TerminalTyping.allowed, AgentShells.claim(target) else { return }
-        await openTerminal(target, opened: opened)
+        // the model's open, not the view's: a layout saved again mid-open (the agent's version, then this
+        // device's) remakes the view, which cancelled its task's request (-999), and once per ref nothing
+        // tried again (panels, 7347 [7849]). The remade view finds the session once `opened` has put it there.
+        Task { await self.openTerminal(target, opened: opened) }
     }
 
     /// Agents a shell can be handed to: the thread's first (latest to post first), then the rest by handle.

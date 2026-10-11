@@ -331,18 +331,24 @@ final class PaneScrollView: UIScrollView {
     }
 }
 
-/// The open terminal's Ghostty view, kept while its sheet is put away: it goes on drawing what the node
-/// sends, so the screen is all there when the sheet comes back.
+/// Each open terminal's Ghostty view, kept while its sheet is put away or another terminal shows: it goes on
+/// drawing what the node sends, so the screen is all there when it comes back. With Ghostty the screen lives
+/// in the surface, not in our bytes, so a device with several terminals keeps one view each, as the Mac does
+/// (loupe, 6653 [7842]): switching in the sheet, or two tiles on the iPad, never start one blank.
 @MainActor
 enum TerminalViewCache {
-    private static var kept: (session: UUID, view: KeyedTerminalView)?
+    private static var kept: [UUID: KeyedTerminalView] = [:]
 
+    /// The session's view, made the first time (`new`), then the same one wherever it's shown.
     static func view(for session: TerminalSession) -> (view: KeyedTerminalView, new: Bool) {
-        if let kept, kept.session == session.id { return (kept.view, false) }
+        if let view = kept[session.id] { return (view, false) }
         let view = KeyedTerminalView(session)
-        kept = (session.id, view)
+        kept[session.id] = view
         return (view, true)
     }
+
+    /// Its terminal is done with (AppModel.dismissTerminal).
+    static func forget(_ session: UUID) { kept[session] = nil }
 }
 
 /// Ghostty's view for one terminal and its bytes, taking keys only while the session lets it. The key bar

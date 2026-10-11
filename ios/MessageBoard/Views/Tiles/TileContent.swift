@@ -305,7 +305,7 @@ struct TerminalTile: View {
     private func take(_ s: TerminalSession) {
         model.terminalShown = false                         // here, not in the sheet
         tiles.set(panel.id, content: PanelContent(kind: .terminal, session: s.id.uuidString,
-                                                  pane: PanelLayoutBridge.terminalSpec(s.target)))
+                                                  pane: PanelLayoutBridge.terminalSpec(s.target, keeping: panel.content?.pane)))
     }
 
     /// what the layout says this panel opened, when it isn't open now
