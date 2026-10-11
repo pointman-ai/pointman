@@ -310,6 +310,12 @@ private struct PanelFrame: View {
                         }
                         Divider()
                     }
+                    if panel.content?.kind == .terminal,
+                       let s = panel.content?.session.flatMap({ id in model.terminals.first { $0.id.uuidString == id } }),
+                       s.driver != nil || s.canHandOver {
+                        TerminalHandOverItems(session: s, agents: model.handOverAgents(thread: nav.thread))   // thread 7347
+                        Divider()
+                    }
                     Menu("Show Here") {
                         ForEach(PanelKind.allCases.filter { ![.file, .artifact, .page, .github, .pane].contains($0) }) { kind in
                             Button { panels.set(panel.id, content: PanelChooser.content(kind, nav: nav)) } label: {

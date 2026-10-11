@@ -249,11 +249,14 @@ struct TerminalTile: View {
             if let session { live(session) } else { opener }
         }
         .onChange(of: session?.ended ?? false, initial: true) { _, ended in if ended { exited() } }
+        // an agent's pane with a shell for it to type in opens by itself, once (thread 7347 [7365])
+        .task(id: saved?.paneRef) { if session == nil { await model.openForAgent(saved) { take($0) } } }
     }
 
     private func live(_ session: TerminalSession) -> some View {
         VStack(spacing: 0) {
             TerminalCanvas(session: session, box: screen)            // no live box over it (James, 4841 [5719])
+                .overlay(alignment: .topTrailing) { TerminalDriverLine(session: session) }
                 .clipShape(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
                 .padding(.horizontal, Space.s)
             if session.isLive && session.target.kind == .session && TerminalTyping.allowed {
@@ -270,6 +273,12 @@ struct TerminalTile: View {
         }
         .background { SkyBackground() }
         .toolbar {
+            if session.driver != nil || session.canHandOver {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu { TerminalHandOverItems(session: session, agents: model.handOverAgents()) } label: { Image(systemName: "person.badge.key") }
+                        .accessibilityLabel("Let an agent in")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button(role: .destructive) { session.close() } label: { Image(systemName: "xmark.circle") }
                     .accessibilityLabel("End the terminal")
@@ -300,11 +309,7 @@ struct TerminalTile: View {
     }
 
     /// what the layout says this panel opened, when it isn't open now
-    private var saved: TerminalTarget? {
-        guard case .object(let t)? = panel.content?.pane?.raw["terminal"], let machine = t["machine"]?.string else { return nil }
-        if t["kind"]?.string == "session", let handle = t["handle"]?.string { return .session(handle, on: machine) }
-        return .shell(on: machine, in: t["folder"]?.string)
-    }
+    private var saved: TerminalTarget? { PanelLayoutBridge.terminalTarget(panel.content?.pane) }
 
     private var opener: some View {
         ScrollView {

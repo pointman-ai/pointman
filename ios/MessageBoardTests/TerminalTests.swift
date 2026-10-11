@@ -294,6 +294,105 @@ final class TerminalTests: XCTestCase {
         XCTAssertNotNil(id.wholeMatch(of: /[A-Za-z0-9_-]{16,64}/), id)
     }
 
+    // MARK: - agents in your shells (Panel Control, thread 7347 [7363], [7374])
+
+    /// An agent's pane asks for a shell to type in: the open signs who and until when, in typing mode, and
+    /// the request carries the grant and the pane's ref (routing, never signed). A layout's pane says it
+    /// back as the app writes it.
+    @MainActor
+    func testAnAgentsShellOpensWithItsGrant() async throws {
+        let sealed = "3/d4l4tZuq5Hv7Em9Dfkr6/Lq50ST3Fmw2VazxFi/EEEYjNkfNEWpAI+bJRpp2D5mHpyk7XYCtBY3WqECJv63KJUoQ/50kd90e3XlMPlts7ACDPy5VV7kFgaTxw="
+        let target = TerminalTarget.shell(on: "nixos", in: "~/x", driver: "panels", paneRef: "ref_1")
+        let payload = try TerminalSigning.openPayload(target, ws: "ws_1", sealedKey: sealed, openID: "o", driverUntil: 1791344400,
+                                                      now: Date(timeIntervalSince1970: 1791340800), nonce: "n")
+        XCTAssertTrue(payload.contains(#""driver":"panels","driver_mode":"type","driver_until":1791344400"#), payload)
+        XCTAssertFalse(payload.contains("ref"), "the ref routes; it isn't signed")
+        let plain = try TerminalSigning.openPayload(.shell(on: "nixos", in: "~/x"), ws: "ws_1", sealedKey: sealed, openID: "o", nonce: "n")
+        XCTAssertFalse(plain.contains("driver"), "a shell nobody asked for signs as before")
+
+        let spec = PanelLayoutBridge.terminalSpec(target)
+        XCTAssertEqual(PanelLayoutBridge.terminalTarget(spec), target, "the layout says it back")
+        XCTAssertEqual(PanelLayoutBridge.terminalTarget(PaneLayout.Spec([
+            "kind": .string("terminal"),
+            "terminal": .object(["kind": .string("shell"), "machine": .string("nixos"), "folder": .string("~/x"),
+                                 "driver": .string("panels"), "ref": .string("ref_9")])]))?.driver, "panels")
+
+        let wire = FakeStream()
+        let session = TerminalSession(target, cipher: TermCipher(key: Self.key), signed: true)
+        session.resized(cols: 80, rows: 24)
+        var asked: TerminalRequest?
+        let until = TerminalDriver.until(from: Date())
+        await session.start(socket: { wire }, open: { asked = $0; return "term_12" }, sealedKey: sealed, openID: "o",
+                            signature: SignedRequest(device: "d", payload: payload, signature: "s"), driverUntil: until)
+        XCTAssertEqual(asked?.driverUntil, until)
+        XCTAssertEqual(asked?.target.paneRef, "ref_1")
+        XCTAssertEqual(session.driver?.handle, "panels", "shown at once, until the node says otherwise")
+        XCTAssertEqual(session.driver?.mode, .type)
+        XCTAssertLessThanOrEqual(TerminalDriver.until(100 * 3600, from: Date(timeIntervalSince1970: 0)), 8 * 3600, "8 hours at most")
+        session.close()
+    }
+
+    /// Let @x read or type, and Take back: sealed controls, so core can't grant one; the node's word on who's
+    /// in (set, renewed, gone) is what the banner shows. Only a signed shell can be handed over.
+    @MainActor
+    func testHandingAShellToAnAgentAndBack() async throws {
+        let wire = FakeStream()
+        let node = TermCipher(key: Self.key)
+        let session = TerminalSession(.shell(on: "nixos", in: nil), cipher: TermCipher(key: Self.key), signed: true)
+        session.resized(cols: 80, rows: 24)
+        await session.start(socket: { wire }, open: { _ in "term_13" }, sealedKey: try session.sealedKey(to: Self.pub))
+        wire.push(["t": "term_ctl", "id": "term_13", "op": "opened", "cols": 80, "rows": 24])
+        try await waitFor { session.isLive }
+        XCTAssertTrue(session.canHandOver)
+        XCTAssertNil(session.driver)
+
+        session.hand(to: "panels", .read)
+        XCTAssertEqual(session.driver?.words, "@panels is reading")
+        session.takeBack()
+        XCTAssertNil(session.driver)
+        let sealed = wire.sent.filter { $0["t"] as? String == "term" }
+        let controls = try sealed.map { try node.open($0["data"] as! String, seq: TermFrame.seq($0)!, direction: 0) }
+        XCTAssertTrue(controls.allSatisfy { $0.first == TerminalSession.controlTag })
+        let grant = try XCTUnwrap(try JSONSerialization.jsonObject(with: controls[0].dropFirst()) as? [String: Any])
+        XCTAssertEqual(grant["op"] as? String, "driver")
+        XCTAssertEqual(grant["handle"] as? String, "panels")
+        XCTAssertEqual(grant["mode"] as? String, "read")
+        XCTAssertEqual((grant["until"] as? Int).map { abs($0 - Int(Date().timeIntervalSince1970) - 3600) <= 5 }, true, "an hour")
+        let back = try XCTUnwrap(try JSONSerialization.jsonObject(with: controls[1].dropFirst()) as? [String: Any])
+        XCTAssertTrue(back["handle"] is NSNull, "null takes it back")
+        XCTAssertFalse(wire.sent.contains { $0["t"] as? String == "term_ctl" && $0["op"] as? String == "driver" }, "never in the clear")
+
+        wire.push(["t": "term_ctl", "id": "term_13", "op": "driver", "handle": "panels", "until": 1791344400, "mode": "type"])
+        try await waitFor { session.driver != nil }
+        XCTAssertEqual(session.driver, TerminalDriver(handle: "panels", until: Date(timeIntervalSince1970: 1791344400), mode: .type))
+        XCTAssertEqual(session.driver?.words, "@panels is typing")
+        wire.push(["t": "term_ctl", "id": "term_13", "op": "driver", "handle": NSNull(), "until": NSNull()])
+        try await waitFor { session.driver == nil }
+        XCTAssertNil(session.driver, "it ran out, or was taken back elsewhere")
+        session.close()
+
+        let wire2 = FakeStream()
+        let unsigned = TerminalSession(.shell(on: "nixos", in: nil), cipher: TermCipher(key: Self.key))
+        unsigned.resized(cols: 80, rows: 24)
+        await unsigned.start(socket: { wire2 }, open: { _ in "term_14" }, sealedKey: try unsigned.sealedKey(to: Self.pub))
+        wire2.push(["t": "term_ctl", "id": "term_14", "op": "opened", "cols": 80, "rows": 24])
+        try await waitFor { unsigned.isLive }
+        XCTAssertTrue(unsigned.isLive)
+        XCTAssertFalse(unsigned.canHandOver, "a grant needs a sealed control")
+        unsigned.close()
+    }
+
+    /// An agent's pane opens by itself once (by its ref), and a pane nobody asked to type in never does.
+    @MainActor
+    func testAnAgentsPaneOpensOnce() {
+        let asked = TerminalTarget.shell(on: "nixos", in: nil, driver: "panels", paneRef: "ref_once_\(UUID().uuidString)")
+        XCTAssertTrue(AgentShells.claim(asked))
+        XCTAssertFalse(AgentShells.claim(asked), "closed or failed: not again by itself")
+        XCTAssertFalse(AgentShells.claim(.shell(on: "nixos", in: nil)))
+        XCTAssertFalse(AgentShells.claim(.session("panels", on: "nixos")))
+        XCTAssertNotNil(TerminalTarget.newRef().wholeMatch(of: /ref_[0-9a-f]{16}/))
+    }
+
     /// A closed terminal offers the commands its reason names, to copy (4841 [5169]): the node's words for
     /// a device it doesn't trust yet (node/src/signed.rs `untrusted`).
     func testTheFixToCopy() {

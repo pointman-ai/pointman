@@ -39,6 +39,7 @@ struct TerminalSheet: View {
                             if session.target.kind == .session && session.keysOn {
                                 Button { giveBack() } label: { Label("Give back the keys", systemImage: "eye") }
                             }
+                            TerminalHandOverItems(session: session, agents: model.handOverAgents())
                             Button(role: .destructive) { session.close() } label: { Label("End", systemImage: "xmark.circle") }
                         } label: {
                             Image(systemName: "ellipsis.circle").accessibilityLabel("More")
@@ -65,6 +66,7 @@ struct TerminalSheet: View {
                 TerminalCanvas(session: session, box: screen)
                 phaseOverlay
             }
+            .overlay(alignment: .topTrailing) { TerminalDriverLine(session: session) }   // an agent let in (thread 7347)
             .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
             .padding(.horizontal, Space.s)
             bottomBar

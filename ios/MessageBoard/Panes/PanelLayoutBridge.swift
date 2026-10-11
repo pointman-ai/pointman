@@ -59,7 +59,17 @@ enum PanelLayoutBridge {
         var t: [String: JSONValue] = ["kind": .string(target.kind.rawValue), "machine": .string(target.machine)]
         if let h = target.handle { t["handle"] = .string(h) }
         if let f = target.folder { t["folder"] = .string(f) }
+        if let d = target.driver { t["driver"] = .string(d) }               // an agent's pane (thread 7347)
+        if let r = target.paneRef { t["ref"] = .string(r) }                 // how agents find a shell
         return PaneLayout.Spec(["kind": .string("terminal"), "terminal": .object(t)])
+    }
+
+    /// What a layout's terminal pane opens: an agent's session, or a shell (with the agent let type in it
+    /// and the pane's ref, when it has them). nil for anything else.
+    static func terminalTarget(_ spec: PaneLayout.Spec?) -> TerminalTarget? {
+        guard case .object(let t)? = spec?.raw["terminal"], let machine = t["machine"]?.string else { return nil }
+        if t["kind"]?.string == "session", let handle = t["handle"]?.string { return .session(handle, on: machine) }
+        return .shell(on: machine, in: t["folder"]?.string, driver: t["driver"]?.string, paneRef: t["ref"]?.string)
     }
 
     /// A layout pane as a panel's content. A thread with none named is a panel asking what goes in it.

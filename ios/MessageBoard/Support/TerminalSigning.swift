@@ -35,16 +35,24 @@ enum TerminalSigning {
     }
 
     /// The open's payload: what it opens, where, and the key it carries.
-    static func openPayload(_ target: TerminalTarget, ws: String, sealedKey: String, openID: String,
+    static func openPayload(_ target: TerminalTarget, ws: String, sealedKey: String, openID: String, driverUntil: Int? = nil,
                             now: Date = Date(), nonce: String = SignedPayload.nonce()) throws -> String {
-        try SignedPayload.make(ws: ws, machine: target.machine, [
+        var fields: [String: Any?] = [
             "op": "terminal.open",
             "kind": target.kind.rawValue,
             "handle": target.handle,
             "folder": target.kind == .session ? nil : target.folder,
             "open_id": openID,
             "sealed_key_sha256": sealedKeySHA256(sealedKey),
-        ], now: now, nonce: nonce)
+        ]
+        // an agent asked to type in it (Panel Control, thread 7347 [7363]): who, and until when, signed, so
+        // core can't grant it; left out otherwise, so today's signatures are unchanged
+        if let driver = target.driver, let until = driverUntil {
+            fields["driver"] = driver
+            fields["driver_until"] = until
+            fields["driver_mode"] = TerminalDriver.Mode.type.rawValue        // an agent's pane: always typing
+        }
+        return try SignedPayload.make(ws: ws, machine: target.machine, fields, now: now, nonce: nonce)
     }
 
     /// An answer's payload: which question, in which pane, and the key it types.

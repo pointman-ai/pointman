@@ -25,6 +25,8 @@ struct TerminalPanel: View {
             }
         }
         .onChange(of: session?.ended ?? false, initial: true) { _, ended in if ended { exited() } }
+        // an agent's pane with a shell for it to type in opens by itself, once (thread 7347 [7365])
+        .task(id: saved?.paneRef) { if session == nil { await model.openForAgent(saved) { take($0) } } }
         .onDisappear {                              // the panel closed (⌘W): its terminal ends with it
             let id = panel.id, held = session
             DispatchQueue.main.async { if nav.panels.tree.panel(id) == nil, let held { model.dismissTerminal(held) } }
@@ -54,11 +56,7 @@ struct TerminalPanel: View {
     }
 
     /// what the layout says this panel opened, when it isn't open now
-    private var saved: TerminalTarget? {
-        guard case .object(let t)? = panel.content?.pane?.raw["terminal"], let machine = t["machine"]?.string else { return nil }
-        if t["kind"]?.string == "session", let handle = t["handle"]?.string { return .session(handle, on: machine) }
-        return .shell(on: machine, in: t["folder"]?.string)
-    }
+    private var saved: TerminalTarget? { PanelLayoutBridge.terminalTarget(panel.content?.pane) }
 
     /// Open a terminal, by keyboard (KeyPicker; James, 5179 [5994]): each machine's shell in the folder it
     /// last opened in, its number opening it (⌘D, 3, 1 as before); type a folder (~/… or /…) to open the

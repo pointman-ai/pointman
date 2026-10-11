@@ -113,6 +113,9 @@ struct BoardCommands: Commands {
         CommandGroup(before: .toolbar) {
             item("Refresh", "view.refresh", act)
             item(model.terminalShown ? "Hide Terminal" : "Show Terminal", "view.terminal", act)
+            // the focused terminal handed to an agent, or taken back, by its keys (thread 7347)
+            item("Let an Agent into the Terminal…", "terminal.let_agent", act)
+            item("Take Back the Terminal", "terminal.take_back", act)
             item("Show or Hide Sidebar", "view.sidebar", act)
             Divider()
         }
