@@ -617,6 +617,9 @@ async fn mcp_relay_keeps_tools_for_when_core_is_away() {
     }
     let init = rpc(json!(1), "initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}}));
     let list = rpc(json!(2), "tools/list", json!({}));
+    // the mock core's one tool, as its tools/list has it
+    let tools = json!([{"name": "echo", "description": "Echo a test message",
+                        "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}}]);
 
     // 1. with core there: answers are core's, and kept
     let mut core = Mock::start(Opts::default()).await;
@@ -629,7 +632,7 @@ async fn mcp_relay_keeps_tools_for_when_core_is_away() {
     drop(relay);
     let cached: Value =
         serde_json::from_str(&std::fs::read_to_string(dir.path("cache/mcp-tools.json")).unwrap()).unwrap();
-    assert_eq!(cached, json!([{"name": "echo"}]));
+    assert_eq!(cached, tools);
     assert_eq!(std::fs::read_to_string(dir.path("cache/mcp-instructions.json")).unwrap(), r#""Mock instructions.""#);
 
     // 2. no node at all: initialize, tools/list and ping at once, from the cache; a tool call says why it can't
@@ -640,7 +643,7 @@ async fn mcp_relay_keeps_tools_for_when_core_is_away() {
     assert!(took < Duration::from_millis(500), "{took:?}");
     assert_eq!(got[0]["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(got[0]["result"]["instructions"], "Mock instructions.");
-    assert_eq!(got[1]["result"]["tools"], json!([{"name": "echo"}]));
+    assert_eq!(got[1]["result"]["tools"], tools);
     assert_eq!(got[2], json!({"jsonrpc": "2.0", "id": 3, "result": {}}));
     let (got, _) = ask(&mut relay, &[rpc(json!(4), "tools/call", json!({"name": "whoami"}))], 1).await;
     assert!(got[0]["error"]["message"].as_str().unwrap().contains("isn't running"));
@@ -654,7 +657,7 @@ async fn mcp_relay_keeps_tools_for_when_core_is_away() {
     let (got, took) = ask(&mut relay, &[init, list], 2).await;
     assert!(took >= Duration::from_millis(450) && took < Duration::from_secs(3), "{took:?}");
     assert!(got.iter().any(|v| v["result"]["instructions"] == "Mock instructions."));
-    assert!(got.iter().any(|v| v["result"]["tools"] == json!([{"name": "echo"}])));
+    assert!(got.iter().any(|v| v["result"]["tools"] == tools));
 }
 
 #[tokio::test]
