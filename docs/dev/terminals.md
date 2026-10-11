@@ -359,8 +359,12 @@ way. The node started next adopts the keepers it finds.
   - on Linux, the keeper looks at the node's path as it is now, so the new node passes; the new node
     adopting a keeper asks only that it's the same user, since a keeper someone else put there learns
     nothing (the key comes from it, so the app's frames don't open under its key and none reach it);
-  - on macOS, the next version signed by the same team meets the same requirement. A node signed ad hoc
-    (sign-macos.sh's fallback, no team) can't be known by its next version, so it doesn't keep terminals:
+  - on macOS, the next version signed by the same team meets the keeper's requirement. The new node
+    adopting a keeper also asks only that it's the same user, as on Linux: the keeper runs on from the file
+    it started from, which the update replaced, so its code no longer checks against its file ("the code on
+    disk does not match what is running", term_36 at the 05:24 update on 11 Oct; ttyapp, 6653 [7832]). A
+    node signed ad hoc (sign-macos.sh's fallback, no team) can't be known by its next version, so it doesn't
+    keep terminals:
     they close when it stops or loses core, their keepers hung up, as before resume, and it logs why. Debug
     builds keep them, for the tests.
 - **A terminal the node doesn't carry on is hung up,** its keeper with it, rather than left for 120 s.

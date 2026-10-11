@@ -19,7 +19,9 @@
 //!   moved in at that path) still passes (shipwright's review, 6653 [7007]). Anyone else is closed at once,
 //!   logged with their pid and path, and never takes the node's place. (`--any-peer`, hidden, is for tests
 //!   only, and in debug builds only.) [`connect`] checks the keeper the same way, so a socket put in a
-//!   keeper's place gets no keystrokes; [`connect_to_adopt`] asks less of one a node before this left.
+//!   keeper's place gets no keystrokes; [`connect_to_adopt`] asks only for the same user of one a node before
+//!   this left, which runs on from a file an update may have replaced (on macOS too: its code then no longer
+//!   checks against its file).
 //! - **Whether terminals outlive an update** at all is [`outlives_updates`]: not on a Mac whose node is
 //!   signed ad hoc, whose requirement no other build can meet.
 //! - **One node at a time** talks to it, on a Unix socket `<dir>/<id>.sock` (owner-only, in an owner-only
@@ -341,9 +343,12 @@ mod peer {
         SecCode::for_self(Flags::NONE).ok().and_then(|me| team_of(me.as_concrete_TypeRef().cast())).is_some()
     }
 
-    /// Its designated requirement, taken when the process starts (its file may be replaced later, by an
-    /// update): what the peer's code must meet.
-    pub struct Program(SecRequirement);
+    /// What the peer must be: code meeting this program's designated requirement, taken when the process
+    /// starts (its file may be replaced later, by an update), or (adopting) only the same user.
+    pub enum Program {
+        Requirement(SecRequirement),
+        SameUser(libc::uid_t),
+    }
 
     impl Program {
         /// For a keeper: the node, as this program's requirement says (`node_exe` is Linux's).
@@ -351,26 +356,58 @@ mod peer {
             Program::here()
         }
 
-        /// For a node adopting a keeper a node before it left: as for one it started.
+        /// For a node adopting a keeper a node before it left: the same user is enough, as on Linux. That
+        /// keeper runs on from the file it started from, which an update has replaced since, so its code no
+        /// longer checks against its file ("the code on disk does not match what is running": term_36, at the
+        /// 05:24 update on 11 Oct; ttyapp, 6653 [7832]). A keeper someone else put there learns nothing: the key
+        /// comes from it, so what the app sends under the terminal's own key doesn't open under its key, and
+        /// none of it goes to the keeper. The keeper checks the node in full.
         pub fn to_adopt() -> Result<Program, String> {
-            Program::here()
+            // SAFETY: getuid can't fail
+            Ok(Program::SameUser(unsafe { libc::getuid() }))
         }
 
         pub fn here() -> Result<Program, String> {
             let me = SecCode::for_self(Flags::NONE).map_err(|e| format!("its own code: {e}"))?;
+            Program::designated(me.as_concrete_TypeRef().cast()).map_err(|e| format!("its own {e}: is it signed?"))
+        }
+
+        /// The program in a file, as it's signed there (the tests').
+        #[cfg(test)]
+        pub fn of_file(path: &std::path::Path) -> Result<Program, String> {
+            use security_framework::os::macos::code_signing::SecStaticCode;
+            let url = core_foundation::url::CFURL::from_path(path, false).ok_or("not a path")?;
+            let code = SecStaticCode::from_path(&url, Flags::NONE).map_err(|e| format!("its code: {e}"))?;
+            Program::designated(code.as_concrete_TypeRef().cast())
+        }
+
+        /// A code object's designated requirement (static or running).
+        fn designated(code: *const std::ffi::c_void) -> Result<Program, String> {
             let mut req = std::ptr::null();
-            // SAFETY: a code object of this process's in, a requirement it then owns out (create rule)
-            let status = unsafe { SecCodeCopyDesignatedRequirement(me.as_concrete_TypeRef().cast(), 0, &mut req) };
+            // SAFETY: a code object in, a requirement it then owns out (create rule)
+            let status = unsafe { SecCodeCopyDesignatedRequirement(code, 0, &mut req) };
             if status != 0 || req.is_null() {
-                return Err(format!("its own designated requirement (OSStatus {status}): is it signed?"));
+                return Err(format!("designated requirement (OSStatus {status})"));
             }
             // SAFETY: just copied, owned here
-            Ok(Program(unsafe { SecRequirement::wrap_under_create_rule(req as _) }))
+            Ok(Program::Requirement(unsafe { SecRequirement::wrap_under_create_rule(req as _) }))
         }
 
         /// The peer of a connected Unix socket is this program: its audit token (not just its pid, which a
-        /// process could hand on by exec), its code validly signed and meeting the requirement.
+        /// process could hand on by exec), its code validly signed and meeting the requirement. Or, adopting,
+        /// its user.
         pub fn check(&self, fd: RawFd) -> Result<(), String> {
+            let req = match self {
+                Program::Requirement(req) => req,
+                Program::SameUser(uid) => {
+                    let (mut theirs, mut gid) = (0, 0);
+                    // SAFETY: getpeereid fills the two ids
+                    if unsafe { libc::getpeereid(fd, &mut theirs, &mut gid) } != 0 {
+                        return Err(format!("its user: {}", std::io::Error::last_os_error()));
+                    }
+                    return if theirs == *uid { Ok(()) } else { Err(format!("user {theirs}, not {uid}")) };
+                }
+            };
             let mut token = [0u8; 32];
             let mut len = token.len() as libc::socklen_t;
             // SAFETY: getsockopt fills at most `len` bytes of `token`
@@ -385,7 +422,7 @@ mod peer {
             guest.set_audit_token(token.as_concrete_TypeRef());
             let code =
                 SecCode::copy_guest_with_attribues(None, &guest, Flags::NONE).map_err(|e| format!("its code: {e}"))?;
-            code.check_validity(Flags::NONE, &self.0).map_err(|e| format!("not this program: {e}"))
+            code.check_validity(Flags::NONE, req).map_err(|e| format!("not this program: {e}"))
         }
     }
 
@@ -1500,6 +1537,66 @@ mod tests {
         let url = core_foundation::url::CFURL::from_path(&path, false).unwrap();
         let code = SecStaticCode::from_path(&url, Flags::NONE).unwrap();
         println!("{path}: team {:?}", peer::team_of(code.as_concrete_TypeRef().cast()));
+    }
+
+    /// ttyapp (6653 [7832]): the 05:24 update on 11 Oct dropped term_36, its keeper refused with "the code
+    /// on disk does not match what is running". A program (a copy of this test binary, signed ad hoc as cargo
+    /// signs it) connects and runs on while an update moves another file in where it runs from: its code no
+    /// longer checks against its file, but a node adopting it asks only for its user. (Copies of Apple's own
+    /// programs are killed when they start.)
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_keeper_whose_file_an_update_replaced_is_still_adopted() {
+        use std::os::fd::AsRawFd;
+        let dir = Scratch::new("replaced");
+        let prog = dir.0.join("prog");
+        std::fs::copy(std::env::current_exe().unwrap(), &prog).unwrap();
+        let program = peer::Program::of_file(&prog).unwrap();
+        let other = peer::Program::of_file(std::path::Path::new("/bin/cat")).unwrap();
+        let adopting = peer::Program::to_adopt().unwrap();
+        let sock = dir.0.join("s");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let mut child = std::process::Command::new(&prog)
+            .args(["--exact", "termkeep::tests::connects_and_waits", "--ignored", "--test-threads=1"])
+            .env("TERMKEEP_CONNECT", &sock)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let since = std::time::Instant::now();
+        let conn = loop {
+            match listener.accept() {
+                Ok((conn, _)) => break conn,
+                Err(_) if since.elapsed() < Duration::from_secs(20) => std::thread::sleep(Duration::from_millis(20)),
+                Err(e) => panic!("the copy didn't connect: {e}"),
+            }
+        };
+        let fd = conn.as_raw_fd();
+        assert_eq!(program.check(fd), Ok(()));
+        assert!(other.check(fd).is_err(), "another program isn't it");
+        assert_eq!(adopting.check(fd), Ok(()));
+
+        // the update: another program's file moved in where it runs from
+        let next = dir.0.join("prog.next");
+        std::fs::copy("/bin/cat", &next).unwrap();
+        std::fs::rename(&next, &prog).unwrap();
+        let replaced = program.check(fd).unwrap_err();
+        assert!(replaced.contains("does not match what is running"), "as at 05:24: {replaced}");
+        assert_eq!(adopting.check(fd), Ok(()), "a node adopting it still takes it");
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    /// The other end in `a_keeper_whose_file_an_update_replaced_is_still_adopted`, in a copy of this binary:
+    /// connects to the socket it's given and waits there.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn connects_and_waits() {
+        let Ok(sock) = std::env::var("TERMKEEP_CONNECT") else { return };
+        let _conn = std::os::unix::net::UnixStream::connect(sock).unwrap();
+        std::thread::sleep(Duration::from_secs(60));
     }
 
     /// The keeper's next message, within 10 s.
