@@ -435,8 +435,9 @@ struct TerminalScreen: UIViewRepresentable {
         TerminalEngine.apply(look)
         tv.matchOpacity()
         if tv.acceptsKeys != session.keysOn { tv.acceptsKeys = session.keysOn }
-        // a shell is for typing: the keyboard comes up once it's live (a session waits for Take the keys)
-        if session.isLive, session.target.kind == .shell, !context.coordinator.focused, tv.window != nil {
+        // a shell is for typing: the keyboard comes up once it's live (a session waits for Take the keys, and
+        // an agent's shell for a tap)
+        if session.isLive, session.target.takesKeysOnOpen, !context.coordinator.focused, tv.window != nil {
             context.coordinator.focused = true
             DispatchQueue.main.async { _ = tv.becomeFirstResponder() }
         }

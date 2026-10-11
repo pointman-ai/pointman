@@ -259,7 +259,7 @@ struct MacTerminalScreen: NSViewRepresentable {
         tv.delegate = context.coordinator
         context.coordinator.view = tv
         tv.setFont(fontSize)
-        DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) }
+        if session.target.takesKeysOnOpen { DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) } }
         return host
     }
 

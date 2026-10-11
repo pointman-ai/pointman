@@ -46,6 +46,11 @@ struct TerminalTarget: Hashable, Identifiable {
         return t
     }
 
+    /// A shell you opened takes the keys as it opens, so you can type at once; one an agent's pane opened by
+    /// itself doesn't, so what you were typing (a reply) never goes into the agent's shell, and a ⌘W meant for
+    /// what you were in doesn't close it (panels, 7347 [7867]). A click or tap gives it the keys.
+    var takesKeysOnOpen: Bool { kind == .shell && driver == nil }
+
     /// a fresh `ref` for a shell's pane
     static func newRef() -> String { "ref_" + (0..<8).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined() }
 

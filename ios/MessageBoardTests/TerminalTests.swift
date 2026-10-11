@@ -445,6 +445,14 @@ final class TerminalTests: XCTestCase {
     }
     #endif
 
+    /// A shell you opened takes the keys as it opens; one an agent's pane opened by itself waits for a click
+    /// or tap, so a reply being typed doesn't go into it; a session waits for Take the keys.
+    func testOnlyYourOwnShellTakesTheKeysAsItOpens() {
+        XCTAssertTrue(TerminalTarget.shell(on: "mac-m4", in: nil).takesKeysOnOpen)
+        XCTAssertFalse(TerminalTarget.shell(on: "mac-m4", in: nil, driver: "panels", paneRef: "Q2xr9fKz0aBc").takesKeysOnOpen)
+        XCTAssertFalse(TerminalTarget.session("panels", on: "mac-m4").takesKeysOnOpen)
+    }
+
     /// Back in the foreground, a terminal asks at once whether its stream is still there (a suspended socket
     /// can look open and be dead); away less than core's 30 s, it stays open.
     @MainActor
