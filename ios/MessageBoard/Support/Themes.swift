@@ -349,16 +349,8 @@ struct TerminalPalette: Equatable {
     var foreground: ThemeColor
     var cursor: ThemeColor
     var selection: ThemeColor
-    /// the 16 ANSI colours, 0 to 15; nil: the terminal's own
+    /// the 16 ANSI colours, 0 to 15; nil: Ghostty's own
     var palette: [ThemeColor]?
-}
-
-extension TerminalPalette {
-    /// Terminal.app's 16 colours, SwiftTerm's own: what a terminal has when its theme gives none.
-    static let terminalApp: [ThemeColor] = [
-        (0, 0, 0), (194, 54, 33), (37, 188, 36), (173, 173, 39), (73, 46, 225), (211, 56, 211), (51, 187, 200), (203, 204, 205),
-        (129, 131, 131), (252, 57, 31), (49, 231, 34), (234, 236, 35), (88, 51, 255), (249, 53, 248), (20, 240, 240), (233, 235, 235),
-    ].map { ThemeColor(r: $0.0, g: $0.1, b: $0.2) }
 }
 
 /// One theme, from its file.

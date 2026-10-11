@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 import XCTest
 @testable import MessageBoard
@@ -557,6 +558,82 @@ final class RenderTests: XCTestCase {
         let url = dir.appendingPathComponent("settings-panes.png")
         try XCTUnwrap(settings.pngData()).write(to: url)
         print("render:", url.path)
+    }
+
+    /// A terminal on the iPad as Ghostty draws it (thread 4841): a shell's sheet, live over a fake stream and fed
+    /// TERMINAL_PROOF_BYTES (a recording, at TERMINAL_PROOF_COLS × TERMINAL_PROOF_ROWS, 120 × 34 if not said;
+    /// a shell's screen without one) as the node sends it, sealed, at the grid it was made at, as a PNG in
+    /// TERMINAL_PROOF_DIR (TEST_RUNNER_TERMINAL_PROOF_DIR). Skipped without it.
+    func testRenderTerminal() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let dir = env["TERMINAL_PROOF_DIR"].map({ URL(fileURLWithPath: $0) }) else { throw XCTSkip("TERMINAL_PROOF_DIR not set") }
+        let e = "\u{1b}["
+        let bytes = try env["TERMINAL_PROOF_BYTES"].map { try Data(contentsOf: URL(fileURLWithPath: $0)) } ?? Data((
+            "\(e)1;32mjames@mac-m4\(e)0m \(e)34m~/Documents/message-board\(e)0m \(e)35m\u{e0a0} main\(e)0m\r\n$ ls\r\n"
+            + "\(e)34m\u{f07b} ios\(e)0m  \(e)34m\u{f07b} macos\(e)0m  \(e)34m\u{f07b} node\(e)0m  \(e)36m\u{f48a} README.md\(e)0m\r\n$ ").utf8)
+        let cols = Int(env["TERMINAL_PROOF_COLS"] ?? "") ?? 120, rows = Int(env["TERMINAL_PROOF_ROWS"] ?? "") ?? 34
+
+        let model = try model()
+        if let opacity = env["TERMINAL_PROOF_OPACITY"].flatMap(Double.init) {
+            model.config = AppConfig(version: 1, values: [AppConfig.terminalOpacityKey: .number(opacity)])
+        }
+        let key = SymmetricKey(size: .bits256)
+        let session = TerminalSession(.shell(on: "mac-m4", in: "~/Documents/message-board"), cipher: TermCipher(key: key))
+        model.terminal = session
+        model.terminals = [session]
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        let root = UIViewController()
+        root.view.backgroundColor = .black
+        let host = UIHostingController(rootView: TerminalSheet(session: session).environment(model).lookScheme())
+        root.addChild(host)
+        root.view.addSubview(host.view)
+        host.view.frame = CGRect(x: 0, y: 40, width: window.bounds.width, height: 800)
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .seconds(1.5))
+
+        // a shell's grid is its sheet's: made the recording's
+        let terminal = TerminalViewCache.view(for: session).view
+        for _ in 0..<4 {
+            let cell = terminal.bytes.cell
+            guard cell.width > 0 else { try await Task.sleep(for: .seconds(0.5)); continue }
+            host.view.frame.size.width += (CGFloat(cols) + 0.5) * cell.width - terminal.bounds.width
+            host.view.frame.size.height += (CGFloat(rows) + 0.5) * cell.height - terminal.bounds.height
+            host.view.frame.origin.x = (window.bounds.width - host.view.frame.width) / 2
+            try await Task.sleep(for: .seconds(0.5))
+        }
+        print("render: grid", terminal.bounds.size, "cell", terminal.bytes.cell)
+
+        let wire = FakeStream(), node = TermCipher(key: key)
+        await session.start(socket: { wire }, open: { _ in
+            wire.push(["t": "term_ctl", "id": "term_1", "op": "opened", "cols": cols, "rows": rows])
+            return "term_1"
+        }, sealedKey: try session.sealedKey(to: TerminalTests.pub))
+        for _ in 0..<40 where !session.isLive { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(session.isLive)
+        var seq: UInt64 = 0, at = 0
+        while at < bytes.count {
+            let end = min(bytes.count, at + 4096)
+            wire.push(["t": "term", "id": "term_1", "seq": seq, "data": try node.seal(bytes.subdata(in: at..<end), seq: seq, direction: 1)])
+            seq += 1
+            at = end
+        }
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertTrue(wire.sent.contains { $0["t"] as? String == "term" } || env["TERMINAL_PROOF_BYTES"] == nil,
+                      "Ghostty's answers to the program's queries went to the node")
+        XCTAssertEqual(terminal.layer.sublayers?.contains { $0.isOpaque }, !TerminalEngine.seeThrough,
+                       "Ghostty's layer is opaque only while the terminal is solid")
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let opacity = env["TERMINAL_PROOF_OPACITY"].map { "-\($0)" } ?? ""
+        let url = dir.appendingPathComponent("terminal-\(UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone")\(opacity).png")
+        try XCTUnwrap(image.pngData()).write(to: url)
+        print("render:", url.path)
+        session.close()
     }
 
     /// The vignette in Miami (`app.vignette`; James, thread 649 [6942]): the iPad's three columns, the background

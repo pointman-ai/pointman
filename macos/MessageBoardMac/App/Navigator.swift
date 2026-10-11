@@ -1,5 +1,5 @@
 import AppKit
-import SwiftTerm
+import GhosttyTerminal
 import Foundation
 import Observation
 import SwiftUI
@@ -189,7 +189,7 @@ extension Navigator {
     /// Whether the keys are in something you type into: a reply box, a terminal.
     @MainActor static var typing: Bool {
         let responder = PanelKeys.window?.firstResponder
-        return (responder as? NSTextView)?.isEditable == true || responder is TerminalView
+        return (responder as? NSTextView)?.isEditable == true || responder is AppTerminalView
     }
 
     /// The keys into the focused panel, after a key moved the focus there, so what you type goes where the

@@ -1,9 +1,9 @@
 import AppKit
-import SwiftTerm
+import GhosttyTerminal
 import SwiftUI
 
 // The terminal on the Mac (MB-265): a pane on the right of the thread column (an inspector, as a
-// project card is), with the live banner on top and SwiftTerm under it. A session opens read-only:
+// project card is), with the live banner on top and Ghostty's terminal under it. A session opens read-only:
 // the agent's pane at its own size, the font made small enough to fit, until "Take the keys". Hide
 // (⌥⌘T) puts it away and leaves it open under a banner. The logic is Support/Terminals.swift (shared).
 
@@ -138,7 +138,7 @@ struct MacTerminalCanvas: View {
     static let card = UnevenRoundedRectangle(cornerRadii: .init(topLeading: Radius.card, bottomLeading: Radius.card,
                                                                 bottomTrailing: Radius.card, topTrailing: Radius.card),
                                              style: .continuous)
-    static let font: CGFloat = 13
+    static let font = CGFloat(TerminalEngine.fontSize)
     static let inset: CGFloat = Space.s
 
     var body: some View {
@@ -147,14 +147,13 @@ struct MacTerminalCanvas: View {
         let dark = Color(nsColor: MacTerminalScreen.background(look))
         GeometryReader { geo in
             if session.target.kind == .session, let pane = session.paneSize {
-                let scroller = MacTerminalScreen.scroller
-                let size = fontSize(CGSize(width: geo.size.width - 2 * Self.inset - scroller, height: geo.size.height - 2 * Self.inset))
-                let cell = MacTerminalScreen.cell(at: size)
+                let bytes = MacTerminalViewCache.view(for: session).bytes
+                let size = fontSize(CGSize(width: geo.size.width - 2 * Self.inset, height: geo.size.height - 2 * Self.inset), bytes)
+                let cell = bytes.cell(at: Float(size))
                 ScrollView([.horizontal, .vertical]) {
-                    // SwiftTerm takes its scroller's width off the frame before counting columns, and rounds its
-                    // cells to the pixel: the scroller added, and half a cell more each way, so none goes short
+                    // Ghostty counts the whole cells in its frame: half a cell more each way, so none goes short
                     MacTerminalScreen(session: session, fontSize: size, look: look)
-                        .frame(width: (CGFloat(pane.cols) + 0.5) * cell.width + scroller, height: (CGFloat(pane.rows) + 0.5) * cell.height)
+                        .frame(width: (CGFloat(pane.cols) + 0.5) * cell.width, height: (CGFloat(pane.rows) + 0.5) * cell.height)
                         .padding(Self.inset)
                         .terminalBackground(dark, look, in: shape, inset: Self.inset)
                         .frame(minWidth: geo.size.width, minHeight: geo.size.height, alignment: .top)   // at the top, not mid-pane
@@ -171,26 +170,27 @@ struct MacTerminalCanvas: View {
         .onDisappear { session.onScreen = false }
     }
 
-    private func fontSize(_ space: CGSize) -> CGFloat {
+    private func fontSize(_ space: CGSize, _ bytes: TerminalBytes) -> CGFloat {
         guard session.target.kind == .session, let pane = session.paneSize else { return Self.font }
-        let cell = MacTerminalScreen.cell(at: Self.font)
+        let cell = bytes.cell(at: Float(Self.font))
         let fit = min(space.width / (CGFloat(pane.cols) * cell.width), space.height / (CGFloat(pane.rows) * cell.height))
         return max(7, min(Self.font, (Self.font * fit * 2).rounded(.down) / 2))     // half points, so it settles
     }
 }
 
-/// The open terminal's SwiftTerm view, kept while its pane is hidden: it goes on drawing what the
-/// node sends, so the screen is all there when the pane comes back.
+/// The open terminal's Ghostty view, kept while its pane is hidden: it goes on drawing what the node
+/// sends, so the screen is all there when the pane comes back.
 @MainActor
 enum MacTerminalViewCache {
     /// one per open terminal: each panel has its own (James, 4841 [4843])
-    private static var kept: [UUID: TerminalView] = [:]
+    private static var kept: [UUID: MacTerminalView] = [:]
 
-    static func view(for session: UUID, make: () -> TerminalView) -> (view: TerminalView, new: Bool) {
-        if let view = kept[session] { return (view, false) }
-        let view = make()
-        kept[session] = view
-        return (view, true)
+    /// The session's view, made the first time; its Ghostty surface comes once it's in a window.
+    static func view(for session: TerminalSession) -> MacTerminalView {
+        if let view = kept[session.id] { return view }
+        let view = MacTerminalView(session)
+        kept[session.id] = view
+        return view
     }
 
     /// Its terminal is done with (AppModel.dismissTerminal).
@@ -202,79 +202,63 @@ enum MacTerminalViewCache {
     }
 }
 
-/// SwiftTerm's view, with the theme's colours it has.
-final class ThemedTerminalView: TerminalView {
-    /// the look it was painted in, and whether a theme's 16 colours are installed
-    var painted: TerminalLook?
-    var themePalette = false
+/// Ghostty's view for one terminal, and its bytes: the node's in, what's typed out to the session.
+final class MacTerminalView: AppTerminalView {
+    let bytes: TerminalBytes
+
+    init(_ session: TerminalSession) {
+        bytes = TerminalBytes(session)
+        super.init(frame: .zero)
+        controller = TerminalEngine.controller
+        configuration = TerminalSurfaceOptions(backend: .inMemory(bytes.memory), fontSize: TerminalEngine.fontSize)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+    /// A session's pane at the font that fits it; a shell's stays at the terminal's own.
+    func setFont(_ size: CGFloat) {
+        guard let now = fontSize, abs(CGFloat(now) - size) > 0.01 else { return }
+        performBindingAction("set_font_size:\(size)")
+    }
+
+    /// Ghostty's layer (this view's, once its surface is made) opaque only while the terminal is solid.
+    func matchOpacity() {
+        let opaque = !TerminalEngine.seeThrough
+        if let layer, layer.isOpaque != opaque { layer.isOpaque = opaque }
+    }
+
+    override func layout() {
+        super.layout()
+        matchOpacity()
+    }
 }
 
 struct MacTerminalScreen: NSViewRepresentable {
     /// today's dark terminal, for a theme with no [terminal] of its own (MB-380)
     static let standardBackground = NSColor(red: 0.055, green: 0.063, blue: 0.082, alpha: 1)
-    static let standardForeground = NSColor(white: 0.9, alpha: 1)
 
     /// A terminal's background, solid: its colours' (the theme's, or the one your settings name), or today's.
     static func background(_ look: TerminalLook) -> NSColor {
         look.palette.map { NSColor($0.background.color) } ?? standardBackground
     }
 
-    /// The terminal's colours on SwiftTerm's view, as it's made and when they change (the theme, the colour
-    /// scheme, your settings). Its 16 only once a theme has given some (Terminal.app's put back after), so a
-    /// view no theme coloured draws as it always has. See-through, SwiftTerm fills each line at the
-    /// opacity (AppKit's fill replaces what's under it, so once) over a clear layer.
-    static func paint(_ tv: ThemedTerminalView, _ look: TerminalLook) {
-        guard tv.painted != look else { return }
-        tv.painted = look
-        let t = look.palette
-        tv.nativeBackgroundColor = background(look).withAlphaComponent(look.opacity)
-        tv.layer?.backgroundColor = NSColor.clear.cgColor     // SwiftTerm made it its first background's
-        tv.nativeForegroundColor = t.map { NSColor($0.foreground.color) } ?? standardForeground
-        tv.caretColor = t.map { NSColor($0.cursor.color) } ?? NSColor(Tone.working)
-        tv.selectedTextBackgroundColor = t.map { NSColor($0.selection.color) } ?? .selectedTextBackgroundColor
-        if let palette = t?.palette {
-            tv.installColors(palette.map(\.terminalColor))
-            tv.themePalette = true
-        } else if tv.themePalette {
-            tv.installColors(TerminalPalette.terminalApp.map(\.terminalColor))
-            tv.themePalette = false
-        }
-    }
-
     let session: TerminalSession
     let fontSize: CGFloat
     let look: TerminalLook
 
-    /// the width SwiftTerm's view keeps for its scroller (MacTerminalView: a legacy-style one)
-    static var scroller: CGFloat { NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) }
-
-    /// one cell at a size of the terminal's font, as SwiftTerm measures it: "W"'s advance and the
-    /// line's height, each snapped to the screen's pixels (AppleTerminalView.computeFontDimensions)
-    static func cell(at size: CGFloat) -> CGSize {
-        let font = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
-        let scale = NSScreen.main?.backingScaleFactor ?? 2
-        let width = (font.advancement(forGlyph: font.glyph(withName: "W")).width * scale).rounded() / scale
-        let height = ceil(ceil(font.ascender - font.descender + font.leading) * scale) / scale
-        return CGSize(width: max(1, width), height: max(1, height))
-    }
-
     func makeCoordinator() -> Coordinator { Coordinator(session: session) }
 
-    /// The kept SwiftTerm view in a host of its own: SwiftUI made a second one as a panel appeared and
+    /// The kept Ghostty view in a host of its own: SwiftUI made a second one as a panel appeared and
     /// dropped it, taking the view with it, and the panel's terminal was blank (MB-334; KeptViewHost).
     func makeNSView(context: Context) -> KeptViewHost {
-        let (tv, _) = MacTerminalViewCache.view(for: session.id) {
-            let tv = ThemedTerminalView(frame: .zero, font: .monospacedSystemFont(ofSize: fontSize, weight: .regular))
-            Self.paint(tv, look)
-            tv.optionAsMetaKey = true
-            return tv
-        }
+        TerminalEngine.apply(look)
+        let tv = MacTerminalViewCache.view(for: session)
         let host = KeptViewHost()
         host.keep(tv)
-        tv.terminalDelegate = context.coordinator
-        context.coordinator.fontSize = tv.font.pointSize
+        tv.delegate = context.coordinator
         context.coordinator.view = tv
-        session.output = { [weak tv] data in tv?.feed(byteArray: ArraySlice(data)) }
+        tv.setFont(fontSize)
         DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) }
         return host
     }
@@ -282,49 +266,35 @@ struct MacTerminalScreen: NSViewRepresentable {
     func updateNSView(_ host: KeptViewHost, context: Context) {
         guard let tv = context.coordinator.view else { return }
         host.keep(tv, force: false)
-        if let themed = tv as? ThemedTerminalView { Self.paint(themed, look) }
-        if context.coordinator.fontSize != fontSize {
-            context.coordinator.fontSize = fontSize
-            tv.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
-        }
-        // a session's pane, at the agent's own columns and rows whatever the frame
-        if session.target.kind == .session, let pane = session.paneSize,
-           tv.getTerminal().cols != pane.cols || tv.getTerminal().rows != pane.rows {
-            tv.resize(cols: pane.cols, rows: pane.rows)
-        }
+        TerminalEngine.apply(look)
+        tv.matchOpacity()
+        tv.setFont(fontSize)
     }
 
-    final class Coordinator: NSObject, TerminalViewDelegate {
+    final class Coordinator: NSObject, TerminalSurfaceGridResizeDelegate, TerminalSurfaceFontSizeDelegate,
+                             TerminalSurfaceBellDelegate, TerminalSurfaceOpenURLDelegate {
         let session: TerminalSession
-        var fontSize: CGFloat = 0
-        /// the kept SwiftTerm view this host shows
-        weak var view: TerminalView?
+        /// the kept Ghostty view this host shows
+        weak var view: MacTerminalView?
 
         init(session: TerminalSession) { self.session = session }
 
-        /// typed keys: the session drops them while it's read-only
-        func send(source: TerminalView, data: ArraySlice<UInt8>) {
-            MainActor.assumeIsolated { session.send(Data(data)) }
+        /// its cell, for a session's pane (the size the node hears comes from Ghostty's IO thread: TerminalBytes)
+        func terminalDidResize(_ size: TerminalGridMetrics) {
+            guard let view else { return }
+            view.bytes.measured(size, scale: view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2,
+                                font: view.fontSize ?? TerminalEngine.fontSize)
+            view.matchOpacity()
         }
 
-        func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
-            MainActor.assumeIsolated { session.resized(cols: newCols, rows: newRows) }
-        }
+        /// a new font measures its cell again (a session's pane fitting its font)
+        func terminalDidChangeFontSize(_ fontSize: Float) { view?.fitToSize() }
 
-        func setTerminalTitle(source: TerminalView, title: String) {}
-        func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
-        func scrolled(source: TerminalView, position: Double) {}
-        func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
-            if let url = URL(string: link), ["http", "https"].contains(url.scheme) { NSWorkspace.shared.open(url) }
+        func terminalDidRingBell() { NSSound.beep() }
+
+        func terminalDidRequestOpenURL(_ url: String, kind: TerminalOpenURLKind) {
+            if let url = URL(string: url), ["http", "https"].contains(url.scheme) { NSWorkspace.shared.open(url) }
         }
-        func bell(source: TerminalView) { NSSound.beep() }
-        func clipboardCopy(source: TerminalView, content: Data) {
-            guard let text = String(data: content, encoding: .utf8) else { return }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-        }
-        func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
-        func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
     }
 }
 
@@ -386,18 +356,6 @@ private struct OutsideTerminalPlaceholder: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black.opacity(0.9))
         .animation(.smooth(duration: 0.25), value: session.outsideLinked)
-    }
-}
-
-extension ThemeColor {
-    /// As SwiftTerm takes a colour: 16 bits a channel.
-    var terminalColor: SwiftTerm.Color {
-        guard case .rgba(let r, let g, let b, _) = spec else {
-            let c = NSColor(color).usingColorSpace(.sRGB) ?? .black
-            func v(_ x: CGFloat) -> UInt16 { UInt16(max(0, min(1, x)) * 65535) }
-            return SwiftTerm.Color(red: v(c.redComponent), green: v(c.greenComponent), blue: v(c.blueComponent))
-        }
-        return SwiftTerm.Color(red: UInt16(r) * 257, green: UInt16(g) * 257, blue: UInt16(b) * 257)
     }
 }
 

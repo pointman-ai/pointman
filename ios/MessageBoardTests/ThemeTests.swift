@@ -209,7 +209,6 @@ final class ThemeTests: XCTestCase {
         XCTAssertEqual(theme.terminal?.palette?.count, 16)
         XCTAssertEqual(theme.terminal?.palette?[1], ThemeColor("#1008EF"))
         XCTAssertEqual(problems(terminal(Array(colours.prefix(15)))), ["line 25: terminal.palette has 15 colours; it takes at least 16"])
-        XCTAssertEqual(TerminalPalette.terminalApp.count, 16, "Terminal.app's, put back after a theme's")
     }
 
     func testEveryProblemNamesItsKeyAndLine() {

@@ -275,11 +275,13 @@ Requests queue while the Mac is offline ("runs when the Mac is back").
 ### Terminals: questions as cards, sessions, shells (MB-265)
 
 The apps' part of MB-259 (core: [terminals.md](terminals.md); the Rust node: MB-263). The shared logic
-is `Support/Terminals.swift`, and the card is `Support/QuestionCard.swift`. The SwiftTerm views are
-each app's own: `Views/TerminalSheet.swift` on the iPhone and iPad, and `Views/TerminalPane.swift` on
-the Mac. SwiftTerm is pinned at exactly 1.11.2. 1.12 adds Metal shaders, which need Xcode's Metal
-toolchain, a separate download. 1.19 adds a build plugin that xcodebuild won't run until someone
-trusts it in Xcode.
+is `Support/Terminals.swift`, and the card is `Support/QuestionCard.swift`. Ghostty draws the terminal
+(thread 4841): `Support/TerminalGhostty.swift` (shared) has its config, the look every terminal shares
+(the theme's colours, the opacity) and each terminal's bytes, and the views are each app's own, on
+libghostty-spm's: `Views/TerminalSheet.swift` on the iPhone and iPad (our key bar, not Ghostty's), and
+`Views/TerminalPane.swift` on the Mac. libghostty-spm is pinned to a release exactly, since it follows
+upstream's main. It's a prebuilt framework, so the build needs no Zig and no Metal toolchain. Ghostty
+takes font points at 96 dpi on iOS and 72 on the Mac, so the phone's 10 pt is the Mac's 13.
 
 - **Question card.** A post with `question` (its `kind` is `question`) draws `QuestionCard` instead of
   its text, which repeats the question in a code block for clients without cards.

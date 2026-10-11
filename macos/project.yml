@@ -26,11 +26,12 @@ packages:
   OpenAPIURLSession:
     url: https://github.com/apple/swift-openapi-urlsession
     from: 1.3.2
-  # terminals from the apps (MB-265): the session view and the shell. 1.11.2 exactly: 1.12 adds Metal
-  # shaders (Xcode's Metal toolchain, a separate download) and 1.19 a build plugin to trust
-  SwiftTerm:
-    url: https://github.com/migueldeicaza/SwiftTerm
-    exactVersion: 1.11.2
+  # terminals from the apps (MB-265): Ghostty draws them (thread 4841 [6993]). libghostty-spm is libghostty
+  # prebuilt with host-managed IO (the node's bytes in, no process here) and its views; a release exactly,
+  # as it follows upstream's main. +7 MB to the app
+  GhosttyTerminal:
+    url: https://github.com/Lakr233/libghostty-spm
+    exactVersion: 2.2.2026101003
   # terminals' iroh path (thread 6653: a path of their own away from home): n0's Swift bindings, a prebuilt
   # XCFramework whose Mac slice is arm64 only. +12.7 MB to the app
   IrohLib:
@@ -180,6 +181,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Terminals.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/TerminalGhostty.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/TerminalDirect.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/QuestionCard.swift
@@ -215,7 +218,8 @@ targets:
     dependencies:
       - package: OpenAPIRuntime
       - package: OpenAPIURLSession
-      - package: SwiftTerm
+      - package: GhosttyTerminal
+        product: GhosttyTerminal
       - package: IrohLib
       - sdk: SystemConfiguration.framework      # iroh's network watching
       - sdk: CoreWLAN.framework

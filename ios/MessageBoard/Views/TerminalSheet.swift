@@ -1,8 +1,8 @@
-import SwiftTerm
+import GhosttyTerminal
 import SwiftUI
 import UIKit
 
-// The terminal on the iPhone and iPad (MB-265): a sheet with SwiftTerm filling it (no live box: James,
+// The terminal on the iPhone and iPad (MB-265): a sheet with Ghostty's terminal filling it (no live box: James,
 // 4841 [5719]) and, while you have the keys, a key bar for what the on-screen keyboard lacks (Esc, Ctrl,
 // Tab, the arrows; Blink's and Termius's pattern). A session opens read-only: you watch the agent's
 // pane at its own size, scaled to fit, until "Take the keys". Hide puts the sheet away and leaves it
@@ -156,13 +156,13 @@ struct TerminalSheet: View {
     }
 }
 
-/// The SwiftTerm view and what the key bar and layout need from it.
+/// The terminal's view and what the key bar and layout need from it.
 @Observable
 final class TerminalScreenBox {
     @ObservationIgnored weak var view: KeyedTerminalView?
     /// one cell's size at the terminal's font, for drawing a session's pane at its own size
     var cell: CGSize = .zero
-    /// Ctrl is held for the next key
+    /// Ctrl is held for the next key (Ghostty's sticky Ctrl, which the next key takes)
     var ctrl = false
 }
 
@@ -195,8 +195,8 @@ struct TerminalCanvas: View {
     }
 }
 
-/// A session's pane in a zooming scroll view: the SwiftTerm view at the pane's own cells, inset in its
-/// dark card, fitted at first.
+/// A session's pane in a zooming scroll view: the terminal at the pane's own cells, inset in its dark card,
+/// fitted at first. The scroll view has the touches (zoom and pan); the terminal still takes the keys.
 struct ZoomingPane: UIViewRepresentable {
     let session: TerminalSession
     let box: TerminalScreenBox
@@ -213,7 +213,7 @@ struct ZoomingPane: UIViewRepresentable {
         scroll.bouncesZoom = true
         scroll.contentInsetAdjustmentBehavior = .never
         let tv = TerminalScreen.attach(session: session, box: box, coordinator: context.coordinator, look: look)
-        tv.isScrollEnabled = false                       // a pane's screen, repainted: no scrollback to move through
+        tv.passesTouches = true                          // the zoom has the touches: a pane, repainted, has no scrollback
         scroll.card.addSubview(tv)
         scroll.terminal = tv
         let tap = UITapGestureRecognizer(target: scroll, action: #selector(PaneScrollView.toggleZoom(_:)))
@@ -224,13 +224,13 @@ struct ZoomingPane: UIViewRepresentable {
 
     func updateUIView(_ scroll: PaneScrollView, context: Context) {
         guard let tv = scroll.terminal else { return }
-        TerminalScreen.paint(tv, look)
+        TerminalEngine.apply(look)
+        tv.matchOpacity()
         scroll.dark(TerminalScreen.background(look), look)
         if tv.acceptsKeys != session.keysOn { tv.acceptsKeys = session.keysOn }
-        let cell = box.cell.width > 0 ? box.cell : CGSize(width: 8, height: 16)
-        let natural = CGSize(width: CGFloat(pane.cols) * cell.width + 1, height: CGFloat(pane.rows) * cell.height + 1)
-        scroll.setPane(natural)
-        if tv.getTerminal().cols != pane.cols || tv.getTerminal().rows != pane.rows { tv.resize(cols: pane.cols, rows: pane.rows) }
+        // Ghostty counts the whole cells in its frame: half a cell more each way, so none goes short
+        let cell = box.cell.width > 0 ? box.cell : tv.bytes.cell(at: TerminalEngine.fontSize)
+        scroll.setPane(CGSize(width: (CGFloat(pane.cols) + 0.5) * cell.width, height: (CGFloat(pane.rows) + 0.5) * cell.height))
     }
 
     final class Coordinator: TerminalScreen.Coordinator, UIScrollViewDelegate {
@@ -318,70 +318,68 @@ final class PaneScrollView: UIScrollView {
     }
 }
 
-/// The open terminal's SwiftTerm view, kept while its sheet is put away: it goes on drawing what
-/// the node sends, so the screen is all there when the sheet comes back.
+/// The open terminal's Ghostty view, kept while its sheet is put away: it goes on drawing what the node
+/// sends, so the screen is all there when the sheet comes back.
 @MainActor
 enum TerminalViewCache {
     private static var kept: (session: UUID, view: KeyedTerminalView)?
 
-    static func view(for session: UUID, make: () -> KeyedTerminalView) -> (view: KeyedTerminalView, new: Bool) {
-        if let kept, kept.session == session { return (kept.view, false) }
-        let view = make()
-        kept = (session, view)
+    static func view(for session: TerminalSession) -> (view: KeyedTerminalView, new: Bool) {
+        if let kept, kept.session == session.id { return (kept.view, false) }
+        let view = KeyedTerminalView(session)
+        kept = (session.id, view)
         return (view, true)
     }
 }
 
-/// SwiftTerm's view, taking keys only while the session lets it.
-final class KeyedTerminalView: TerminalView {
+/// Ghostty's view for one terminal and its bytes, taking keys only while the session lets it. The key bar
+/// under the sheet is ours, not Ghostty's over the keyboard.
+final class KeyedTerminalView: UITerminalView {
+    let bytes: TerminalBytes
     var acceptsKeys = false {
         didSet { if !acceptsKeys && isFirstResponder { _ = resignFirstResponder() } }
     }
+    /// touches go to what's around it (a session's zooming pane)
+    var passesTouches = false
+
+    init(_ session: TerminalSession) {
+        bytes = TerminalBytes(session)
+        super.init(frame: .zero)
+        inputAccessoryItems = []
+        controller = TerminalEngine.controller
+        configuration = TerminalSurfaceOptions(backend: .inMemory(bytes.memory), fontSize: TerminalEngine.fontSize)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not from a storyboard") }
+
     override var canBecomeFirstResponder: Bool { acceptsKeys }
-    /// the look it was painted in, and whether a theme's 16 colours are installed
-    var painted: TerminalLook?
-    var themePalette = false
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        passesTouches ? nil : super.hitTest(point, with: event)
+    }
+
+    /// Ghostty's layer (under this view's, once its surface is made) opaque only while the terminal is solid.
+    func matchOpacity() {
+        let opaque = !TerminalEngine.seeThrough
+        for sub in layer.sublayers ?? [] where sub.isOpaque != opaque { sub.isOpaque = opaque }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        matchOpacity()
+    }
 }
 
 struct TerminalScreen: UIViewRepresentable {
     /// today's dark terminal, for a theme with no [terminal] of its own (MB-380)
     static let standardBackground = UIColor(red: 0.055, green: 0.063, blue: 0.082, alpha: 1)
-    static let standardForeground = UIColor(white: 0.9, alpha: 1)
-    /// SwiftTerm's own selection
-    static let standardSelection = UIColor(red: 204 / 255, green: 221 / 255, blue: 237 / 255, alpha: 1)
 
     /// A terminal's background, solid: its colours' (the theme's, or the one your settings name), or today's.
     static func background(_ look: TerminalLook) -> UIColor {
         look.palette.map { UIColor($0.background.color) } ?? standardBackground
     }
 
-    /// How opaque SwiftTerm's own background is for the terminal to come out at `opacity`: on iOS it fills
-    /// what it redraws, then each line again over that, so two coats of this make `opacity`.
-    static func coat(_ opacity: Double) -> Double { 1 - (1 - opacity).squareRoot() }
-
-    /// The terminal's colours on SwiftTerm's view, as it's made and when they change (the theme, the colour
-    /// scheme, your settings). Its 16 only once a theme has given some (Terminal.app's put back after), so a
-    /// view no theme coloured draws as it always has. See-through, the view is clear under SwiftTerm's fills.
-    static func paint(_ tv: KeyedTerminalView, _ look: TerminalLook) {
-        guard tv.painted != look else { return }
-        tv.painted = look
-        let t = look.palette
-        tv.nativeBackgroundColor = background(look).withAlphaComponent(coat(look.opacity))
-        // never opaque, even solid: UIKit keeps the backing it made opaque, and a terminal made see-through
-        // later came out over black
-        tv.isOpaque = false
-        tv.layer.backgroundColor = nil            // SwiftTerm set its layer's (black), not the view's
-        tv.nativeForegroundColor = t.map { UIColor($0.foreground.color) } ?? standardForeground
-        tv.caretColor = t.map { UIColor($0.cursor.color) } ?? UIColor(Tone.working)
-        tv.selectedTextBackgroundColor = t.map { UIColor($0.selection.color) } ?? standardSelection
-        if let palette = t?.palette {
-            tv.installColors(palette.map(\.terminalColor))
-            tv.themePalette = true
-        } else if tv.themePalette {
-            tv.installColors(TerminalPalette.terminalApp.map(\.terminalColor))
-            tv.themePalette = false
-        }
-    }
     /// the text's distance from the dark's edge (loupe, [4096]: it touched it, and the corner clipped it)
     static let inset: CGFloat = Space.s
 
@@ -392,36 +390,31 @@ struct TerminalScreen: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(session: session, box: box) }
 
     func makeUIView(context: Context) -> KeyedTerminalView {
-        let tv = Self.attach(session: session, box: box, coordinator: context.coordinator, look: look)
-        tv.isScrollEnabled = true
-        return tv
+        Self.attach(session: session, box: box, coordinator: context.coordinator, look: look)
     }
 
-    /// The session's SwiftTerm view (made once, then taken back from wherever it was), wired to this
-    /// host: its delegate, its keys, the cell size and the node's bytes.
+    /// The session's Ghostty view (made once, then taken back from wherever it was), wired to this host:
+    /// its delegate, its keys, the cell size and the key bar's Ctrl.
     static func attach(session: TerminalSession, box: TerminalScreenBox, coordinator: Coordinator,
                        look: TerminalLook) -> KeyedTerminalView {
-        let (tv, new) = TerminalViewCache.view(for: session.id) {
-            let tv = KeyedTerminalView(frame: .zero, font: .monospacedSystemFont(ofSize: 13, weight: .regular))
-            Self.paint(tv, look)
-            tv.inputAccessoryView = nil              // the sheet's own key bar, under the terminal
-            tv.optionAsMetaKey = true
-            return tv
-        }
+        TerminalEngine.apply(look)
+        let (tv, new) = TerminalViewCache.view(for: session)
         if !new { tv.removeFromSuperview() }
-        tv.terminalDelegate = coordinator
+        tv.delegate = coordinator
+        coordinator.view = tv
         tv.acceptsKeys = session.keysOn
+        tv.passesTouches = false
         box.view = tv
-        let optimal = tv.getOptimalFrameSize().size, terminal = tv.getTerminal()
-        if terminal.cols > 0, terminal.rows > 0 {
-            box.cell = CGSize(width: optimal.width / CGFloat(terminal.cols), height: optimal.height / CGFloat(terminal.rows))
+        if tv.bytes.cell.width > 0 { box.cell = tv.bytes.cell }
+        tv.setStickyModifierChangeHandler { [weak box, weak tv] in
+            box?.ctrl = tv.map { $0.stickyActivation(for: .ctrl) != .inactive } ?? false
         }
-        session.output = { [weak tv] data in tv?.feed(byteArray: ArraySlice(data)) }
         return tv
     }
 
     func updateUIView(_ tv: KeyedTerminalView, context: Context) {
-        Self.paint(tv, look)
+        TerminalEngine.apply(look)
+        tv.matchOpacity()
         if tv.acceptsKeys != session.keysOn { tv.acceptsKeys = session.keysOn }
         // a shell is for typing: the keyboard comes up once it's live (a session waits for Take the keys)
         if session.isLive, session.target.kind == .shell, !context.coordinator.focused, tv.window != nil {
@@ -430,39 +423,31 @@ struct TerminalScreen: UIViewRepresentable {
         }
     }
 
-    class Coordinator: NSObject, TerminalViewDelegate {
+    class Coordinator: NSObject, TerminalSurfaceGridResizeDelegate, TerminalSurfaceBellDelegate, TerminalSurfaceOpenURLDelegate {
         let session: TerminalSession
         let box: TerminalScreenBox
         var focused = false
+        /// the kept Ghostty view this host shows
+        weak var view: KeyedTerminalView?
 
         init(session: TerminalSession, box: TerminalScreenBox) {
             self.session = session
             self.box = box
         }
 
-        func send(source: TerminalView, data: ArraySlice<UInt8>) {
-            MainActor.assumeIsolated {
-                session.send(Data(data))
-                if box.ctrl { box.ctrl = false }
-            }
+        /// its cell, for a session's pane (the size the node hears comes from Ghostty's IO thread: TerminalBytes)
+        func terminalDidResize(_ size: TerminalGridMetrics) {
+            guard let view else { return }
+            view.bytes.measured(size, scale: view.traitCollection.displayScale, font: TerminalEngine.fontSize)
+            if box.cell != view.bytes.cell { box.cell = view.bytes.cell }
+            view.matchOpacity()
         }
 
-        func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
-            MainActor.assumeIsolated { session.resized(cols: newCols, rows: newRows) }
-        }
+        func terminalDidRingBell() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
 
-        func setTerminalTitle(source: TerminalView, title: String) {}
-        func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
-        func scrolled(source: TerminalView, position: Double) {}
-        func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
-            if let url = URL(string: link), ["http", "https"].contains(url.scheme) { UIApplication.shared.open(url) }
+        func terminalDidRequestOpenURL(_ url: String, kind: TerminalOpenURLKind) {
+            if let url = URL(string: url), ["http", "https"].contains(url.scheme) { UIApplication.shared.open(url) }
         }
-        func bell(source: TerminalView) { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-        func clipboardCopy(source: TerminalView, content: Data) {
-            if let text = String(data: content, encoding: .utf8) { UIPasteboard.general.string = text }
-        }
-        func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
-        func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
     }
 }
 
@@ -490,7 +475,6 @@ struct KeyBar: View {
         .buttonStyle(.plain)
         .padding(.horizontal, Space.s).padding(.vertical, Space.xs)
         .background(.bar)
-        .onReceive(NotificationCenter.default.publisher(for: .terminalViewControlModifierReset)) { _ in box.ctrl = false }
     }
 
     private func key(_ k: TermKey) -> some View {
@@ -516,13 +500,13 @@ struct KeyBar: View {
     private func press(_ k: TermKey) {
         guard let tv = box.view else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        tv.send(k.bytes(applicationCursor: tv.getTerminal().applicationCursor))
+        tv.sendKey(k.ghostty)
     }
 
     private func toggleCtrl() {
-        box.ctrl.toggle()
-        box.view?.controlModifier = box.ctrl
-        if box.ctrl, let tv = box.view, !tv.isFirstResponder { tv.becomeFirstResponder() }
+        guard let tv = box.view else { return }
+        tv.toggleStickyModifier(.ctrl)
+        if tv.stickyActivation(for: .ctrl) != .inactive, !tv.isFirstResponder { tv.becomeFirstResponder() }
     }
 }
 
@@ -597,18 +581,6 @@ struct TerminalBannerInset: View {
                 .padding(.horizontal, Space.m).padding(.vertical, Space.xs)
                 .transition(.move(edge: .top).combined(with: .opacity))
         }
-    }
-}
-
-extension ThemeColor {
-    /// As SwiftTerm takes a colour: 16 bits a channel.
-    var terminalColor: SwiftTerm.Color {
-        guard case .rgba(let r, let g, let b, _) = spec else {
-            let c = UIColor(color).cgColor.components ?? [0, 0, 0]
-            func v(_ i: Int) -> UInt16 { UInt16(max(0, min(1, c[min(i, c.count - 1)])) * 65535) }
-            return SwiftTerm.Color(red: v(0), green: v(1), blue: v(2))
-        }
-        return SwiftTerm.Color(red: UInt16(r) * 257, green: UInt16(g) * 257, blue: UInt16(b) * 257)
     }
 }
 

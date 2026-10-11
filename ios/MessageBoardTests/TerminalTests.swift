@@ -83,16 +83,10 @@ final class TerminalTests: XCTestCase {
 
     // MARK: - the key bar
 
+    /// Each key bar key is Ghostty's own key, which it encodes as the program asked (ESC O A in vim and less).
     func testKeys() {
-        XCTAssertEqual(TermKey.esc.bytes(applicationCursor: false), [0x1b])
-        XCTAssertEqual(TermKey.tab.bytes(applicationCursor: true), [0x09])
-        XCTAssertEqual(TermKey.up.bytes(applicationCursor: false), Array("\u{1b}[A".utf8))
-        XCTAssertEqual(TermKey.up.bytes(applicationCursor: true), Array("\u{1b}OA".utf8), "vim and less ask for these")
-        XCTAssertEqual(TermKey.left.bytes(applicationCursor: false), Array("\u{1b}[D".utf8))
-        XCTAssertEqual(TermKey.control(UInt8(ascii: "c")), 3)
-        XCTAssertEqual(TermKey.control(UInt8(ascii: "C")), 3)
-        XCTAssertEqual(TermKey.control(UInt8(ascii: "[")), 0x1b)
-        XCTAssertEqual(TermKey.control(UInt8(ascii: "1")), UInt8(ascii: "1"), "not a control key: as it is")
+        XCTAssertEqual(TermKey.allCases.map { String(describing: $0.ghostty) },
+                       ["escape", "tab", "arrowUp", "arrowDown", "arrowLeft", "arrowRight"])
     }
 
     func testReasons() {
@@ -572,24 +566,29 @@ final class PaneLookTests: XCTestCase {
         XCTAssertEqual(try alpha(PaneSky(opacity: 1)), 255)
     }
 
-    #if os(iOS)
-    /// SwiftTerm fills what it redraws and then each line over that: two coats come out at the terminal's
-    /// opacity, so the sky shows through it as much as the setting says.
-    func testASeeThroughTerminalComesOutAtItsOpacity() throws {
-        XCTAssertEqual(TerminalScreen.coat(1), 1)
-        for opacity in [0.3, 0.6, 0.9] {
-            let tv = KeyedTerminalView(frame: CGRect(x: 0, y: 0, width: 320, height: 200),
-                                       font: .monospacedSystemFont(ofSize: 13, weight: .regular))
-            TerminalScreen.paint(tv, TerminalLook(palette: nil, opacity: opacity))
-            tv.layoutIfNeeded()
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = 1
-            format.opaque = false
-            let image = try XCTUnwrap(UIGraphicsImageRenderer(size: tv.bounds.size, format: format).image { _ in tv.draw(tv.bounds) }.cgImage)
-            XCTAssertEqual(Double(alpha(image, x: 160, y: 60)), opacity * 255, accuracy: 4, "a blank line at \(opacity)")
-        }
+    /// A terminal's look as Ghostty's config has it: today's dark terminal and Ghostty's own 16 with no theme,
+    /// a theme's colours and 16, its see-through selection as it comes out over the background (the config
+    /// takes no alpha), and the opacity, the sky showing through.
+    func testATerminalsLookIsGhosttysConfig() throws {
+        let plain = TerminalLook(palette: nil, opacity: 1).ghostty.rendered.split(separator: "\n").map(String.init)
+        XCTAssertTrue(plain.contains("background = #0e1015"), "\(plain)")
+        XCTAssertTrue(plain.contains("foreground = #e6e6e6"))
+        XCTAssertTrue(plain.contains("background-opacity = 1"))
+        XCTAssertFalse(plain.contains { $0.hasPrefix("palette =") || $0.hasPrefix("selection-background") }, "Ghostty's own")
+
+        let colours = (0..<16).map { try? XCTUnwrap(ThemeColor(String(format: "#%02X0000", $0 * 16))) }.compactMap { $0 }
+        let palette = TerminalPalette(background: try XCTUnwrap(ThemeColor("#000000")), foreground: try XCTUnwrap(ThemeColor("#E8E9EC")),
+                                      cursor: try XCTUnwrap(ThemeColor("#FF2E97")), selection: try XCTUnwrap(ThemeColor("#FF2E9740")),
+                                      palette: colours)
+        let themed = TerminalLook(palette: palette, opacity: 0.6).ghostty.rendered.split(separator: "\n").map(String.init)
+        XCTAssertTrue(themed.contains("background = #000000"), "\(themed)")
+        XCTAssertTrue(themed.contains("foreground = #e8e9ec"))
+        XCTAssertTrue(themed.contains("cursor-color = #ff2e97"))
+        XCTAssertTrue(themed.contains("selection-background = #400c26"), "a quarter of #FF2E97 over black")
+        XCTAssertTrue(themed.contains("palette = 1=#100000"))
+        XCTAssertEqual(themed.filter { $0.hasPrefix("palette =") }.count, 16)
+        XCTAssertTrue(themed.contains("background-opacity = 0.6"))
     }
-    #endif
 
     /// The middle pixel's alpha of a view drawn on nothing.
     private func alpha(_ view: some View) throws -> UInt8 {

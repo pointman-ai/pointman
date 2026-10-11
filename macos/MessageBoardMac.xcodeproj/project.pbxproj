@@ -36,7 +36,7 @@
 		2C10A4E31FF12099AF4EC692 /* Machines.swift in Sources */ = {isa = PBXBuildFile; fileRef = C39513EFB0CEFAED3EF5240A /* Machines.swift */; };
 		2CE9FB5175BFAA1AC95B1897 /* GanttChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF948FBFD52C56058E1381FE /* GanttChart.swift */; };
 		2DE39C75328F54A89463A5F8 /* Commands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23BCC7812A8DBF43DB8FFBCB /* Commands.swift */; };
-		2E618D5F26EDDB6DCB5081FA /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = 5E810E3873C146C0B385567A /* SwiftTerm */; };
+		2E618D5F26EDDB6DCB5081FA /* GhosttyTerminal in Frameworks */ = {isa = PBXBuildFile; productRef = 182B5F433A4B5CAC6CB4D668 /* GhosttyTerminal */; };
 		2F2CB61BFF7DB8494B518F6C /* SpeedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AEC99B85FF7570941A4A293 /* SpeedTests.swift */; };
 		30682334D4E9B130F4D905EA /* PostBody.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96C4C12F9620AD648D5DB9C5 /* PostBody.swift */; };
 		3105E0E31188A2F18E2A5E26 /* Types.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A8AF82F3CE3D89141E73266 /* Types.swift */; };
@@ -69,6 +69,7 @@
 		4F46F6A0138C5D0DAA09A5E9 /* Types+Components+Responses.swift in Sources */ = {isa = PBXBuildFile; fileRef = D006AD0F239A67F0300AC18B /* Types+Components+Responses.swift */; };
 		513952E986D69C4C2A3322A8 /* BoardV1+Projects.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48DCA8CE5905BD9EBBEFCEF7 /* BoardV1+Projects.swift */; };
 		516B114232B02CB5958FBDA3 /* ProjectPaneTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E213E406427BFCA2A1169C9F /* ProjectPaneTests.swift */; };
+		5316AA041C310438A84096BF /* TerminalGhostty.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96718522F4205E7428AC51E7 /* TerminalGhostty.swift */; };
 		5349D0693E453F1B4C2B7A06 /* PaneInputTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33220C92E24DE02FD8FF012E /* PaneInputTests.swift */; };
 		551130DA02899146F2C2494B /* Types+Components+Headers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C485214ADD1E90180706614 /* Types+Components+Headers.swift */; };
 		5B96FC03DE87DC0929DDE87B /* Types+Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 460EF87E8309B8E84B96FA6A /* Types+Components.swift */; };
@@ -355,6 +356,7 @@
 		9184FCE4CC97B998CC18785E /* PaneSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneSessionTests.swift; sourceTree = "<group>"; };
 		948C67E2D8E32B7B255A211F /* TodayDoneTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayDoneTests.swift; sourceTree = "<group>"; };
 		9592CF8330EF3F0D634EB5F5 /* PanePatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanePatch.swift; sourceTree = "<group>"; };
+		96718522F4205E7428AC51E7 /* TerminalGhostty.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TerminalGhostty.swift; path = ../ios/MessageBoard/Support/TerminalGhostty.swift; sourceTree = "<group>"; };
 		96C4C12F9620AD648D5DB9C5 /* PostBody.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PostBody.swift; path = ../ios/MessageBoard/Support/PostBody.swift; sourceTree = "<group>"; };
 		97B00D25099BC349FDC9BF77 /* ThreadStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ThreadStatus.swift; path = ../ios/MessageBoard/Support/ThreadStatus.swift; sourceTree = "<group>"; };
 		9992AE92996B1CF8CC174A41 /* TerminalPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalPane.swift; sourceTree = "<group>"; };
@@ -447,7 +449,7 @@
 			files = (
 				5DDF11937573F9889AFBF6D1 /* OpenAPIRuntime in Frameworks */,
 				48677CE5C0B89C1A902E03F8 /* OpenAPIURLSession in Frameworks */,
-				2E618D5F26EDDB6DCB5081FA /* SwiftTerm in Frameworks */,
+				2E618D5F26EDDB6DCB5081FA /* GhosttyTerminal in Frameworks */,
 				B736236AFD2223CFCC2FD0C8 /* IrohLib in Frameworks */,
 				E47C3D3592327AF93212688A /* SystemConfiguration.framework in Frameworks */,
 				C7541EE9B9924794161ABA9B /* CoreWLAN.framework in Frameworks */,
@@ -594,6 +596,7 @@
 				5D19E7DE5138008E2C59B24C /* SignedInApps.swift */,
 				F9A5BB5EA4451E04AB0D42B9 /* Syntax.swift */,
 				CC9DCA68AEA039490169EF07 /* TerminalDirect.swift */,
+				96718522F4205E7428AC51E7 /* TerminalGhostty.swift */,
 				8E61F39E194C0CDFE9D284CA /* Terminals.swift */,
 				BF806B8D804E8F4B02348414 /* TerminalSigning.swift */,
 				5BF51FE1EC985E6F89716579 /* Themes.swift */,
@@ -851,7 +854,7 @@
 			packageProductDependencies = (
 				10AC0920749B0BFBEA3B53E9 /* OpenAPIRuntime */,
 				00C86D8B2183E90468FFA773 /* OpenAPIURLSession */,
-				5E810E3873C146C0B385567A /* SwiftTerm */,
+				182B5F433A4B5CAC6CB4D668 /* GhosttyTerminal */,
 				58C42B5D8BA14589A1CD1169 /* IrohLib */,
 			);
 			productName = MessageBoardMac;
@@ -906,10 +909,10 @@
 			mainGroup = BA81DB150585669AB6949FB9;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				46F424AEA39BF8302B6115DA /* XCRemoteSwiftPackageReference "libghostty-spm" */,
 				B8BFE3C6D0ABD58C44E06D08 /* XCRemoteSwiftPackageReference "iroh-ffi" */,
 				2C895B6C12E1DB57A4C160EB /* XCRemoteSwiftPackageReference "swift-openapi-runtime" */,
 				D71492670AB85E368FDB799C /* XCRemoteSwiftPackageReference "swift-openapi-urlsession" */,
-				86CFC2FB386324DEC38FF5CE /* XCRemoteSwiftPackageReference "SwiftTerm" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 331A1AB11C7E5630AD549E7A /* Products */;
@@ -1126,6 +1129,7 @@
 				2891575A74F05E4FDB24BC75 /* TelemetryView.swift in Sources */,
 				F9CCFEABB8186978B759EB09 /* TerminalApps.swift in Sources */,
 				736EB9F78AA792D8C36011DA /* TerminalDirect.swift in Sources */,
+				5316AA041C310438A84096BF /* TerminalGhostty.swift in Sources */,
 				E80803C84A718A1E16BD2AA4 /* TerminalPane.swift in Sources */,
 				74F87322FD2232027DC55900 /* TerminalPanel.swift in Sources */,
 				4482106E8F79A20EA8C618C4 /* TerminalSigning.swift in Sources */,
@@ -1416,12 +1420,12 @@
 				minimumVersion = 1.12.2;
 			};
 		};
-		86CFC2FB386324DEC38FF5CE /* XCRemoteSwiftPackageReference "SwiftTerm" */ = {
+		46F424AEA39BF8302B6115DA /* XCRemoteSwiftPackageReference "libghostty-spm" */ = {
 			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/migueldeicaza/SwiftTerm";
+			repositoryURL = "https://github.com/Lakr233/libghostty-spm";
 			requirement = {
 				kind = exactVersion;
-				version = 1.11.2;
+				version = 2.2.2026101003;
 			};
 		};
 		B8BFE3C6D0ABD58C44E06D08 /* XCRemoteSwiftPackageReference "iroh-ffi" */ = {
@@ -1453,15 +1457,15 @@
 			package = 2C895B6C12E1DB57A4C160EB /* XCRemoteSwiftPackageReference "swift-openapi-runtime" */;
 			productName = OpenAPIRuntime;
 		};
+		182B5F433A4B5CAC6CB4D668 /* GhosttyTerminal */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 46F424AEA39BF8302B6115DA /* XCRemoteSwiftPackageReference "libghostty-spm" */;
+			productName = GhosttyTerminal;
+		};
 		58C42B5D8BA14589A1CD1169 /* IrohLib */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = B8BFE3C6D0ABD58C44E06D08 /* XCRemoteSwiftPackageReference "iroh-ffi" */;
 			productName = IrohLib;
-		};
-		5E810E3873C146C0B385567A /* SwiftTerm */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 86CFC2FB386324DEC38FF5CE /* XCRemoteSwiftPackageReference "SwiftTerm" */;
-			productName = SwiftTerm;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

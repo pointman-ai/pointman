@@ -10,7 +10,8 @@ import SwiftUI
 // key, seals it to the machine's vault key with the vault's construction in a domain of its own
 // (Support/Secrets.swift; thread 2800 [3956]), and core relays the frames by id without ever being
 // able to read them (docs/dev/terminals.md). Owners only, behind Face ID or Touch ID, and each machine
-// opts in through its node-allow.toml. Shared with the Mac; the SwiftTerm views are each app's.
+// opts in through its node-allow.toml. Shared with the Mac; Ghostty draws it (Support/TerminalGhostty.swift)
+// in each app's views.
 
 /// Typing into a terminal (a shell, or a session's keys) is on (James, thread 2800 [3955]: "implement
 /// all now"; signed opens, MB-269, follow). This is its off switch, without an app update:
@@ -176,22 +177,10 @@ struct TerminalDriver: Equatable {
 }
 
 /// The keys an on-screen key bar sends (Esc, Tab and the arrows); Ctrl is a modifier on the next key.
+/// Ghostty encodes them as the program asked (TermKey.ghostty).
 enum TermKey: String, CaseIterable, Identifiable {
     case esc, tab, up, down, left, right
     var id: String { rawValue }
-
-    /// the bytes, with the arrows as the program asked for them (application cursor keys: ESC O A)
-    func bytes(applicationCursor: Bool) -> [UInt8] {
-        let csi: [UInt8] = applicationCursor ? [0x1b, 0x4f] : [0x1b, 0x5b]
-        switch self {
-        case .esc: return [0x1b]
-        case .tab: return [0x09]
-        case .up: return csi + [0x41]
-        case .down: return csi + [0x42]
-        case .right: return csi + [0x43]
-        case .left: return csi + [0x44]
-        }
-    }
 
     var label: String {
         switch self {
@@ -212,17 +201,6 @@ enum TermKey: String, CaseIterable, Identifiable {
         case .left: return "arrow.left"
         case .right: return "arrow.right"
         case .esc, .tab: return nil
-        }
-    }
-
-    /// Ctrl held for the next key: a letter (or @ [ \ ] ^ _) becomes its control code.
-    static func control(_ byte: UInt8) -> UInt8 {
-        switch byte {
-        case 0x61...0x7a: return byte - 0x60          // a…z
-        case 0x40...0x5f: return byte - 0x40          // @ A…Z [ \ ] ^ _
-        case 0x20: return 0                           // Ctrl-Space
-        case 0x3f: return 0x7f                        // Ctrl-?
-        default: return byte
         }
     }
 }
@@ -475,8 +453,8 @@ final class StreamSocket: TermSocket {
 }
 
 /// One terminal while it's open: the stream, the key, the frames each way, and what the screen shows
-/// (connecting, live, read-only or with the keys, closed and why). The view feeds `output` to SwiftTerm
-/// and hands typed bytes to `send`.
+/// (connecting, live, read-only or with the keys, closed and why). `output` feeds Ghostty (TerminalBytes),
+/// which hands what's typed to `send`.
 @MainActor @Observable
 final class TerminalSession: Identifiable {
     enum Phase: Equatable {
@@ -511,7 +489,7 @@ final class TerminalSession: Identifiable {
     private(set) var bytesIn = 0
     private(set) var bytesOut = 0
 
-    /// where the node's bytes go: the SwiftTerm view, once it's on screen (bytes before that wait)
+    /// where the node's bytes go: the terminal's Ghostty session, once its view is made (bytes before that wait)
     @ObservationIgnored var output: ((Data) -> Void)? {
         didSet {
             guard let output, !early.isEmpty else { return }
@@ -666,7 +644,8 @@ final class TerminalSession: Identifiable {
         }
     }
 
-    /// The SwiftTerm view's size in cells. The first one lets the open go; a shell follows the rest.
+    /// The terminal's size in cells, as its Ghostty surface measures it. The first one lets the open go; a shell
+    /// follows the rest.
     func resized(cols: Int, rows: Int) {
         guard cols > 0, rows > 0 else { return }
         let size = Size(cols: cols, rows: rows)

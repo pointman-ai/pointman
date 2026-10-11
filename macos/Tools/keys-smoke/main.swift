@@ -1,5 +1,5 @@
 import AppKit
-import SwiftTerm
+import GhosttyTerminal
 import SwiftUI
 
 // A real-key smoke test of your keys on the Mac (configurate, thread 5827 [6887]; run.sh builds and runs it): the main window off screen
@@ -13,19 +13,15 @@ final class SmokeWindow: NSWindow {
     override var canBecomeMain: Bool { true }
 }
 
-/// What reached the terminal: the bytes it would send its shell.
-final class TerminalBytes: NSObject, TerminalViewDelegate {
-    var sent: [[UInt8]] = []
-    func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {}
-    func setTerminalTitle(source: TerminalView, title: String) {}
-    func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
-    func send(source: TerminalView, data: ArraySlice<UInt8>) { sent.append(Array(data)) }
-    func scrolled(source: TerminalView, position: Double) {}
-    func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {}
-    func bell(source: TerminalView) {}
-    func clipboardCopy(source: TerminalView, content: Data) {}
-    func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
-    func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+/// What reached the terminal: the bytes it would send its shell (Ghostty writes them on its own thread).
+final class SentBytes: @unchecked Sendable {
+    private let lock = NSLock()
+    private var chunks: [[UInt8]] = []
+    var sent: [[UInt8]] {
+        get { lock.withLock { chunks } }
+        set { lock.withLock { chunks = newValue } }
+    }
+    func add(_ data: Data) { lock.withLock { chunks.append(Array(data)) } }
 }
 
 /// Ends the run as a failure, never a crash: a trap in an app shows macOS's "quit unexpectedly" dialog on the
@@ -157,9 +153,10 @@ Task { @MainActor in
     let box = NSView(frame: NSRect(origin: .zero, size: size))
     host.frame = box.bounds
     box.addSubview(host)
-    let terminal = TerminalView(frame: NSRect(x: 0, y: 0, width: 300, height: 120))   // under the window's own content
-    let bytes = TerminalBytes()
-    terminal.terminalDelegate = bytes
+    let terminal = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 300, height: 120))   // under the window's own content
+    let bytes = SentBytes()
+    terminal.controller = TerminalEngine.controller
+    terminal.configuration = TerminalSurfaceOptions(backend: .inMemory(InMemoryTerminalSession(write: { bytes.add($0) }, resize: { _ in })))
     box.addSubview(terminal, positioned: .below, relativeTo: host)
     window.contentView = box
     window.setFrame(rect, display: true)

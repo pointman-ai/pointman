@@ -1,5 +1,5 @@
 import AppKit
-import SwiftTerm
+import GhosttyTerminal
 import SwiftUI
 
 // The window's keys, every one yours to change (keys.toml, Settings › Keys; James, thread 5827 [6735],
@@ -80,7 +80,7 @@ enum PanelKeys {
         // what you type goes on unasked, unless it's a sequence's next press or an F key
         if flags.isDisjoint(with: [.command, .option, .control]), !waiting, !isFunctionKey(event.keyCode) { return false }
         guard let stroke = KeyStroke(event: event) else { return false }
-        let terminal = event.window?.firstResponder is TerminalView
+        let terminal = event.window?.firstResponder is AppTerminalView
         switch keys.feed(stroke, scope: "window", several: !panels.isSingle, terminal: terminal) {
         case .pass:
             guard terminal, !stroke.modifiers.contains(.cmd) else { return false }

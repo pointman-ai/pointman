@@ -412,7 +412,7 @@ struct TerminalLook: Equatable {
 }
 
 /// A terminal's background around its text, where it's see-through: its card less the terminal's own
-/// frame (`inset` in), which SwiftTerm fills at the same opacity; filled under it as well, the two would
+/// frame (`inset` in), which Ghostty fills at the same opacity; filled under it as well, the two would
 /// add up to a darker one.
 struct TerminalMargin<S: Shape>: Shape {
     let shape: S

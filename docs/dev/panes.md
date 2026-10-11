@@ -389,12 +389,14 @@ terminal app they already use, beside Pointman and linked to it.
   that window forward. `pointman attach` reports `opened`, `closed` and `resize` as the pane would, so
   the app knows it's open, and closing either side closes both. The app never switches an outside
   terminal to another session by itself.
-- **The engine inside Pointman.** The built-in pane draws with SwiftTerm today. libghostty, Ghostty's
-  terminal core, is the better long-term engine. libghostty-vt (parsing and terminal state, a C API on
-  macOS, Linux, Windows and WebAssembly) is usable now, and a Swift package with a Metal renderer for
-  it has been announced for macOS and iOS. It brings Ghostty's correctness and speed, and the same core
-  in any other client, since a Rust desktop app links the C API. Plan: keep SwiftTerm until that Swift
-  package ships, then swap the engine behind the terminal pane. The frames and the sealing don't change.
+- **The engine inside Pointman.** Ghostty draws the built-in pane in both apps (thread 4841): its
+  renderer, its fonts (JetBrains Mono, with the Nerd symbols built in), selection, scrollback and key
+  encoding. Upstream's embedding API only runs a local process through a PTY, and its full library no
+  longer builds for iOS, so the apps use [libghostty-spm](https://github.com/Lakr233/libghostty-spm),
+  libghostty prebuilt with a host-managed IO backend and its UIKit and AppKit views, pinned to a release.
+  The node's bytes go in through an `InMemoryTerminalSession`, and what the terminal writes back (keys,
+  pastes, its answers to the program's queries) goes out to the session; the frames and the sealing
+  don't change (`Support/TerminalGhostty.swift`).
 
 ## In the CLI
 
@@ -497,7 +499,7 @@ JSON-RPC over the extension's stdio (`extensions/host`), as its commands are:
 | P7 | Agents drive panes: the MCP tools, `layout.updated`, whom an agent works for, the off switch, audit | shipwright | 1 day |
 | P8 | Apps: follow `layout.updated` (open, move, close, "opened by", Undo, the iPhone badge) and the off switch | loupe | 1 day |
 | P9 | Your own terminal: `pointman attach` (the key handoff, attaching locally) and the app's setting and launchers for Ghostty, iTerm2, Terminal, WezTerm and kitty | pm-cli (CLI), loupe (app) | 1½ days |
-| P10 | libghostty: swap SwiftTerm for libghostty-vt and its Swift renderer once that package ships | loupe | 1 day, later |
+| P10 | libghostty: Ghostty draws both apps' terminals, through libghostty-spm (done 11 Oct, thread 4841) | ghostty | done |
 | P11 | The CLI's panes: `pointman open`, `pointman panes`, `pointman layout`, each format drawn in the terminal (MB-348) | pm-cli | 1 day |
 
 ## Decided in review (James's comments on the space, 8 Oct)
