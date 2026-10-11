@@ -107,9 +107,11 @@ struct BoardSplitView: View {
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in
             model.paneHubFor?.hub.wentAway()
             model.wentAway()                        // its events stop until it wakes
+            model.terminals.forEach { $0.wentAway() }
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
             model.cameBack()                        // a new connection to core after a sleep it outlasted, and events again
+            model.terminals.forEach { $0.cameBack() }   // each asked at once if its link outlasted the sleep
             Task { await model.paneHubFor?.hub.cameBack() }
         }
         // what you're looking at goes to every pane, and with each open

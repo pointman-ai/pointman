@@ -471,6 +471,32 @@ final class TerminalDirectTests: XCTestCase {
         }
     }
 
+    /// The stream to core that stops answering (a phone's network gone, a wake) is ended within its pong time,
+    /// so the terminal reconnects rather than looking live with typing going nowhere; one that answers stays
+    /// (James, 6653 [7829]). Its `welcome` says whether core keeps shells.
+    func testADeadStreamToCoreIsFound() async throws {
+        StreamSocket.pingEvery = .milliseconds(100)
+        StreamSocket.pongWithin = .milliseconds(300)
+        defer { StreamSocket.pingEvery = .seconds(5); StreamSocket.pongWithin = .seconds(5) }
+        for pongs in [false, true] {
+            let core = try LoopbackCore(pongs: pongs)
+            defer { core.stop() }
+            let port: UInt16
+            do { port = try await core.ready() } catch let error as NWError where error == .posix(.EPERM) {
+                throw XCTSkip("This test host can't listen on 127.0.0.1.")
+            }
+            let socket = try await StreamSocket.connect(API(baseURL: URL(string: "http://127.0.0.1:\(port)")!, token: "t"), app: "Mac")
+            XCTAssertTrue(socket.keepsShells)
+            let start = Date()
+            let ended = Task { do { _ = try await socket.receive() } catch {}; return Date().timeIntervalSince(start) }
+            let quiet = Task { try await Task.sleep(for: .seconds(1.5)); socket.close() }  // our own end of the wait
+            let after = await ended.value
+            quiet.cancel()
+            XCTAssertEqual(after < 1.2, !pongs, pongs ? "pongs keep it" : "no pong within 0.3 s: ended")
+            socket.close()
+        }
+    }
+
     // MARK: - iroh (phase 2)
 
     /// iroh goes beside the home addresses, with longer to attach: away from home, the addresses don't answer
@@ -1044,6 +1070,63 @@ final class LoopbackNode: @unchecked Sendable {
                 }
                 self.read(connection, challenge: challenge, attached: true)
             }
+        }
+    }
+
+    private func send(_ frame: [String: Any], on connection: NWConnection) {
+        guard let data = try? JSONSerialization.data(withJSONObject: frame) else { return }
+        let message = NWProtocolWebSocket.Metadata(opcode: .text)
+        let context = NWConnection.ContentContext(identifier: "frame", metadata: [message])
+        connection.send(content: data, contentContext: context, isComplete: true, completion: .idempotent)
+    }
+}
+
+/// A WebSocket listener on 127.0.0.1 playing core's stream: `welcome` (keeping shells) to the app's hello,
+/// then nothing; `pongs: false` for a link that has died without a word.
+final class LoopbackCore: @unchecked Sendable {
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "loopback-core")
+
+    init(pongs: Bool) throws {
+        let parameters = NWParameters.tcp
+        let websocket = NWProtocolWebSocket.Options()
+        websocket.autoReplyPing = pongs
+        parameters.defaultProtocolStack.applicationProtocols.insert(websocket, at: 0)
+        parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: parameters)
+        listener.newConnectionHandler = { [weak self] connection in self?.take(connection) }
+    }
+
+    func ready() async throws -> UInt16 {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<UInt16, Error>) in
+            listener.stateUpdateHandler = { [listener] state in
+                switch state {
+                case .ready: listener.stateUpdateHandler = nil; cont.resume(returning: listener.port?.rawValue ?? 0)
+                case .failed(let error): listener.stateUpdateHandler = nil; cont.resume(throwing: error)
+                default: break
+                }
+            }
+            listener.start(queue: queue)
+        }
+    }
+
+    func stop() { listener.cancel() }
+
+    private func take(_ connection: NWConnection) {
+        connection.start(queue: queue)
+        read(connection)
+    }
+
+    private func read(_ connection: NWConnection) {
+        connection.receiveMessage { [weak self] data, context, _, error in
+            guard let self, error == nil else { return }
+            let meta = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
+            if meta?.opcode == .close { return }
+            if meta?.opcode == .text, let data, let frame = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+               frame["t"] as? String == "hello" {
+                self.send(["t": "welcome", "protocol": 1, "keeps_shells": true], on: connection)
+            }
+            self.read(connection)
         }
     }
 

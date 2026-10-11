@@ -17,33 +17,46 @@ struct TerminalSheet: View {
     @State private var screen = TerminalScreenBox()
     /// its shell ended with `on_exit` = retry: the sheet is Open a terminal
     @State private var choosing = false
+    /// New Terminal from the menu: Open a terminal, with this one left open (James, 6653 [7829])
+    @State private var picking = false
 
     var body: some View {
         NavigationStack {
             Group {
-                if choosing { opener } else { terminal }
+                if choosing || picking { opener } else { terminal }
             }
             .lookSky()
-            .navigationTitle(choosing ? "Open a terminal" : session.target.title)
-            .terminalPath(choosing || !session.isLive ? nil : session.path)
+            .navigationTitle(choosing || picking ? "Open a terminal" : session.target.title)
+            .terminalPath(choosing || picking || !session.isLive ? nil : session.path)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Hide") { dismiss() }
-                        .accessibilityHint("Keeps it open under a banner")
-                        .accessibilityIdentifier("terminal-hide")
+                    if picking {
+                        Button("Back") { withAnimation(.snappy(duration: 0.2)) { picking = false } }
+                            .accessibilityIdentifier("terminal-back")
+                    } else {
+                        Button("Hide") { dismiss() }
+                            .accessibilityHint("Keeps it open under a banner")
+                            .accessibilityIdentifier("terminal-hide")
+                    }
                 }
-                if session.isOpen && !choosing {
+                if !choosing && !picking {
                     ToolbarItem(placement: .primaryAction) {
                         Menu {
-                            if session.target.kind == .session && session.keysOn {
-                                Button { giveBack() } label: { Label("Give back the keys", systemImage: "eye") }
+                            if session.isOpen {
+                                if session.target.kind == .session && session.keysOn {
+                                    Button { giveBack() } label: { Label("Give back the keys", systemImage: "eye") }
+                                }
+                                TerminalHandOverItems(session: session, agents: model.handOverAgents())
                             }
-                            TerminalHandOverItems(session: session, agents: model.handOverAgents())
-                            Button(role: .destructive) { session.close() } label: { Label("End", systemImage: "xmark.circle") }
+                            TerminalSwitchItems(session: session) { withAnimation(.snappy(duration: 0.2)) { picking = true } }
+                            if session.isOpen {
+                                Button(role: .destructive) { session.close() } label: { Label("End", systemImage: "xmark.circle") }
+                            }
                         } label: {
                             Image(systemName: "ellipsis.circle").accessibilityLabel("More")
                         }
+                        .accessibilityIdentifier("terminal-more")
                     }
                 }
             }
@@ -104,7 +117,7 @@ struct TerminalSheet: View {
                         .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)   // on the terminal's dark, in any theme
                         .accessibilityIdentifier("terminal-reopen")
                     Button("Done") {
-                        model.terminal = nil
+                        model.dismissTerminal(session)          // the others stay open
                         dismiss()
                     }
                     .buttonStyle(.bordered).tint(.white)
@@ -545,7 +558,8 @@ struct TerminalAccessoryBar: View {
                     HStack(spacing: Space.s) {
                         LiveDot(live: session.isLive)
                         VStack(alignment: .leading, spacing: 0) {
-                            Text(session.target.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                            Text(TerminalSwitchItems.title(session, among: model.terminals))
+                                .font(.subheadline.weight(.semibold)).lineLimit(1)
                             TimelineView(.periodic(from: .now, by: 1)) { context in
                                 Text(TerminalLiveBanner.line(session, now: context.date))
                                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
@@ -563,7 +577,7 @@ struct TerminalAccessoryBar: View {
                         .accessibilityHint("Closes the terminal")
                         .accessibilityIdentifier("terminal-end")
                 } else {
-                    Button("Dismiss") { model.terminal = nil }.buttonStyle(.bordered)
+                    Button("Dismiss") { model.dismissTerminal(session) }.buttonStyle(.bordered)
                 }
             }
             .padding(.horizontal, Space.m)
@@ -594,5 +608,32 @@ extension View {
         } else {
             self
         }
+    }
+}
+
+/// The sheet's other terminals, one tap to show each, and New Terminal, which leaves this one open: a device
+/// keeps several (James, 6653 [7829]); the sheet shows one at a time, and the iPad's tiles their own.
+struct TerminalSwitchItems: View {
+    @Environment(AppModel.self) private var model
+    let session: TerminalSession
+    let newTerminal: () -> Void
+
+    var body: some View {
+        let others = model.terminals.filter { $0 !== session && $0.isOpen }
+        Section("Terminals") {
+            ForEach(others) { s in
+                Button { model.terminal = s } label: { Label(s.target.title, systemImage: "apple.terminal") }
+            }
+            if model.canOpenTerminals {
+                Button(action: newTerminal) { Label("New Terminal", systemImage: "plus") }
+                    .accessibilityIdentifier("terminal-new")
+            }
+        }
+    }
+
+    /// "Shell on mac-m4", and "+2" while two more are open
+    static func title(_ session: TerminalSession, among all: [TerminalSession]) -> String {
+        let more = all.filter { $0 !== session && $0.isOpen }.count
+        return more == 0 ? session.target.title : "\(session.target.title)  +\(more)"
     }
 }

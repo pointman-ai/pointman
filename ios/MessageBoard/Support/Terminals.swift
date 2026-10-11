@@ -37,6 +37,16 @@ struct TerminalTarget: Hashable, Identifiable {
     var paneRef: String? = nil
 
     /// a fresh `ref` for a shell's pane
+    /// What an open sends as its pane's ref: agents find a shell by it. One you open yourself gets a new one
+    /// each time, so a terminal of this device's that froze and still holds the old ref in core can't turn
+    /// the next open down (409; James, 6653 [7829]); an agent's pane keeps its own, which two devices sharing
+    /// a layout open once. A session has none.
+    func refForOpen() -> TerminalTarget {
+        var t = self
+        if kind == .shell, driver == nil || paneRef == nil { t.paneRef = Self.newRef() }
+        return t
+    }
+
     static func newRef() -> String { "ref_" + (0..<8).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined() }
 
     var id: String { [kind.rawValue, machine, handle ?? "", folder ?? ""].joined(separator: "|") }
@@ -338,6 +348,7 @@ enum TermFrame {
         case "app", "closed": return "You closed it."
         case "node gone", "node_gone", "node offline", "offline": return "The machine's node went offline."
         case "app gone", "app_gone": return "This device was away for over 30 seconds, so it was closed."
+        case "gone": return "It closed while this device was away."
         case "core restarted", "restart": return "The board restarted, so it was closed."
         default: return code.prefix(1).uppercased() + code.dropFirst() + (code.hasSuffix(".") ? "" : ".")
         }
@@ -365,11 +376,34 @@ protocol TermSocket: AnyObject {
     func send(_ frame: [String: Any])
     func receive() async throws -> [String: Any]
     func close()
+    /// Is it still there? A link that doesn't answer within `within` is ended, so its reader finds out.
+    @discardableResult func check(within: Duration) async -> Bool
+    /// core keeps a shell open while no app looks at it, for its opener to reattach (its `welcome`)
+    var keepsShells: Bool { get }
+}
+
+extension TermSocket {
+    @discardableResult func check(within: Duration) async -> Bool { true }
+    var keepsShells: Bool { false }
+}
+
+/// true for the first caller only: a pong and its deadline race, and one answers
+final class FirstOnly: @unchecked Sendable {
+    private let lock = NSLock()
+    private var taken = false
+
+    func take() -> Bool {
+        lock.withLock {
+            defer { taken = true }
+            return !taken
+        }
+    }
 }
 
 final class StreamSocket: TermSocket {
     private let task: URLSessionWebSocketTask
     private var ping: Task<Void, Never>?
+    private(set) var keepsShells = false
 
     /// Connects and says hello; returns once core welcomes it.
     static func connect(_ api: API, app: String) async throws -> StreamSocket {
@@ -394,6 +428,7 @@ final class StreamSocket: TermSocket {
             }
             switch frame["t"] as? String {
             case "welcome":
+                socket.keepsShells = frame["keeps_shells"] as? Bool ?? false
                 socket.keepAlive()
                 return socket
             case "error":
@@ -407,15 +442,31 @@ final class StreamSocket: TermSocket {
 
     private init(task: URLSessionWebSocketTask) { self.task = task }
 
-    /// a ping every 20 s, as the stream's other ends do; a missed pong ends it
+    /// a ping this often, and the time its pong has: a link that died without a word (a phone's network
+    /// change, a wake) is found within about 10 s and the reader reconnects, rather than typing going nowhere
+    /// for minutes while it looks live (James, 6653 [7829])
+    static var pingEvery: Duration = .seconds(5)
+    static var pongWithin: Duration = .seconds(5)
+
     private func keepAlive() {
         ping = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(20))
+                try? await Task.sleep(for: Self.pingEvery)
                 guard let self, !Task.isCancelled else { return }
-                self.task.sendPing { error in if error != nil { self.task.cancel(with: .goingAway, reason: nil) } }
+                await self.check(within: Self.pongWithin)
             }
         }
+    }
+
+    /// One ping: no pong within `within`, or an error, ends the stream (its reader then says it dropped).
+    @discardableResult func check(within: Duration) async -> Bool {
+        let first = FirstOnly()
+        let ponged = await withCheckedContinuation { (answer: CheckedContinuation<Bool, Never>) in
+            task.sendPing { error in if first.take() { answer.resume(returning: error == nil) } }
+            Task { try? await Task.sleep(for: within); if first.take() { answer.resume(returning: false) } }
+        }
+        if !ponged { task.cancel(with: .goingAway, reason: nil) }
+        return ponged
     }
 
     func send(_ frame: [String: Any]) {
@@ -517,6 +568,15 @@ final class TerminalSession: Identifiable {
     @ObservationIgnored private var coreDown = false
     @ObservationIgnored private var forCore: [[String: Any]] = []
     @ObservationIgnored private var awaySince: Date?
+    /// asked core for the same shell again after the stream came back (core keeps it): typing waits for the
+    /// node's `resumed`, or carries on in this epoch if none comes in time (an older node)
+    @ObservationIgnored private var reattaching: Date?
+    @ObservationIgnored private var reattachTimer: Task<Void, Never>?
+    static var reattachWait: Duration = .seconds(15)
+    /// away longer than this, a shell core doesn't keep is closed when the app comes back (core's 30 s)
+    static var awayLimit: TimeInterval = 25
+    /// core keeps this shell open while no app looks at it (James, 6653 [7829]; its stream's `welcome`)
+    private var kept: Bool { target.kind == .shell && socket?.keepsShells == true }
     /// its view is on screen: the node's idle clock counts only frames from the app that open, so a
     /// terminal being watched sends an empty one every 5 minutes (thread 2800 [3954])
     @ObservationIgnored var onScreen = false
@@ -661,7 +721,7 @@ final class TerminalSession: Identifiable {
     /// Typed bytes, sealed and sent: only with the keys, and only once the node is attached.
     func send(_ bytes: Data) {
         guard keysOn, phase.isOpen, !bytes.isEmpty else { return }
-        guard isLive, terminalID != nil, socket != nil else {
+        guard isLive, terminalID != nil, socket != nil, reattaching == nil else {
             queued.append(bytes)
             return
         }
@@ -671,7 +731,7 @@ final class TerminalSession: Identifiable {
     /// One frame to the node, next in seq: typed bytes, a signed terminal's control, or the
     /// heartbeat's nothing (no tag: empty is the keepalive either way).
     private func seal(_ bytes: Data, counting typed: Int = 0) {
-        guard isLive, let id = terminalID, socket != nil || link != nil else { return }
+        guard isLive, reattaching == nil, let id = terminalID, socket != nil || link != nil else { return }
         do {
             let data = try cipher.seal(bytes, seq: sendSeq)
             put(TermFrame.term(id, seq: sendSeq, data: data))
@@ -748,6 +808,7 @@ final class TerminalSession: Identifiable {
                     forCore = []
                     waiting.forEach(again.send)
                     reader = Task { [weak self] in await self?.read(again) }
+                    if kept { reattach() }                       // frames went past while it was down
                 } else {
                     finish(openedAt == nil ? StreamSocket.words(error) : "The connection dropped.")
                 }
@@ -773,20 +834,26 @@ final class TerminalSession: Identifiable {
     /// The app went to the background (the iPhone suspends its sockets).
     func wentAway() { awaySince = Date() }
 
-    /// Back: within 25 s the stream comes back by itself (`reconnect`); after that core has closed it
-    /// ("app gone", 30 s), and no one is left to say so, so it's closed here too.
+    /// Back: within 25 s the stream comes back by itself (`reconnect`), and it's asked at once whether it's
+    /// still there, since a phone's suspended socket can look open and be dead (James, 6653 [7829]); after
+    /// 25 s core has closed it ("app gone", 30 s), and no one is left to say so, so it's closed here too.
+    /// A shell core keeps is never closed here for being away: a dead stream comes back and reattaches.
     func cameBack() {
         defer { awaySince = nil }
-        guard let since = awaySince, phase.isOpen, Date().timeIntervalSince(since) > 25 else { return }
+        guard let since = awaySince, phase.isOpen else { return }
+        guard !kept, Date().timeIntervalSince(since) > Self.awayLimit else {
+            Task { [socket] in await socket?.check(within: .seconds(2)) }
+            return
+        }
         socket?.close()
         finish(TermFrame.reason("app gone"))
     }
 
     /// The stream again after a drop (a phone's blip, a network change), within the 30 s core holds
-    /// the terminal for: three tries, 1, 3 and 8 s apart.
+    /// the terminal for: three tries, 1, 3 and 8 s apart; for about 2 min when core keeps the shell.
     private func reconnect() async -> TermSocket? {
         guard let connect else { return nil }
-        for wait in [1.0, 3.0, 8.0] {
+        for wait in kept ? [1.0, 3.0, 8.0, 15, 30, 30, 30] : [1.0, 3.0, 8.0] {
             try? await Task.sleep(for: .seconds(wait))
             guard phase.isOpen else { return nil }
             if let socket = try? await connect() {
@@ -827,7 +894,7 @@ final class TerminalSession: Identifiable {
         if op == "away" { nodeAway() }
         if op == "resumed" {
             let n: Int? = TermFrame.field(frame, "epoch")
-            if let n, n >= 0, n <= Int(UInt32.max) { resumed(UInt32(n)) }
+            if let n, n >= 0, n <= Int(UInt32.max) { resumed(UInt32(n), screen: TermFrame.field(frame, "screen") == true) }
         }
         if op == "driver" {                               // the node's word on who types: set, renewed, gone
             let handle: String? = TermFrame.field(frame, "handle")
@@ -1103,6 +1170,24 @@ final class TerminalSession: Identifiable {
         }
     }
 
+    /// The same shell again after the stream came back: core asks the node, which moves to its next epoch
+    /// and answers `resumed` with the screen (ttydirect, 6653 [7833]); core says `closed` "gone" if it no
+    /// longer has it. Typing waits meanwhile, and carries on in this epoch if no word comes (an older node).
+    private func reattach() {
+        guard let id = terminalID, phase.isOpen, let socket else { return }
+        reattaching = Date()
+        socket.send(TermFrame.control(id, "reattach"))
+        reattachTimer?.cancel()
+        reattachTimer = Task { [weak self] in
+            try? await Task.sleep(for: Self.reattachWait)
+            guard let self, !Task.isCancelled, self.reattaching != nil else { return }
+            self.reattaching = nil
+            let waiting = self.queued
+            self.queued = []
+            waiting.forEach(self.send)
+        }
+    }
+
     // MARK: - resume (docs/dev/terminals.md, "Resume")
 
     /// Its node went, and core keeps the terminal 60 s for it: the view and the key stay, nothing is sent
@@ -1118,8 +1203,13 @@ final class TerminalSession: Identifiable {
     /// Its node is back and claimed it under epoch `n`: that epoch's key from now on and counts from 0 each
     /// way, what was typed meanwhile sent, and a path of its own looked for again with the epoch's attach
     /// key. A frame still in flight under the last epoch is dropped for a moment rather than closing it.
-    private func resumed(_ n: UInt32) {
+    private func resumed(_ n: UInt32, screen: Bool = false) {
         guard phase.isOpen, n != epoch else { return }
+        reattaching = nil
+        reattachTimer?.cancel()
+        // the node's snapshot of the screen comes next, as the new epoch's first frames: drawn on a reset
+        // emulator, not over what was there (ttydirect, 6653 [7833])
+        if screen { deliver(Data("\u{1b}c".utf8)) }
         let wasLive = phase == .away ? liveBeforeAway : phase == .live
         lastEpoch = (cipher, Date().addingTimeInterval(10))
         cipher = base.epoch(n)
@@ -1242,6 +1332,8 @@ final class TerminalSession: Identifiable {
 
     private func finish(_ why: String, ended: Bool = false) {
         driver = nil
+        reattaching = nil
+        reattachTimer?.cancel()
         reader?.cancel()
         reader = nil
         heartbeat?.cancel()
@@ -1282,7 +1374,7 @@ extension AppModel {
         }
         let v1 = BoardV1(api)
         var target = target
-        if target.kind == .shell, target.paneRef == nil { target.paneRef = TerminalTarget.newRef() }   // agents find it by this
+        target = target.refForOpen()
         do {
             // 1. the machine's key, as one the person confirmed on this device (S4: core can't swap it)
             guard let ws = try await workspaceID(v1) else { throw TerminalProblem("Couldn't find the workspace.") }
@@ -1310,13 +1402,8 @@ extension AppModel {
                 try TerminalSigning.sign(try TerminalSigning.openPayload(target, ws: ws, sealedKey: sealed, openID: $0,
                                                                           driverUntil: grant), context: context)
             }
-            // 3. open it: on the Mac beside the others, each in its panel; a phone's sheet holds one
-            #if os(macOS)
-            terminals.append(session)
-            #else
-            terminal?.close()
-            terminals = [session]
-            #endif
+            // 3. open it: beside the others, in its panel or tile, or the sheet, which shows one at a time
+            terminals.append(session)                          // beside the others, on every device (James, 6653 [7829])
             terminal = session
             terminalShown = true
             opened?(session)

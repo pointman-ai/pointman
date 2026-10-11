@@ -387,6 +387,95 @@ final class TerminalTests: XCTestCase {
         XCTAssertNotNil(TerminalTarget.newRef().wholeMatch(of: /ref_[0-9a-f]{16}/))
     }
 
+    // MARK: - several terminals, and the same shell again (James, 6653 [7829])
+
+    /// A shell you open yourself sends a new ref each time, so a frozen one still holding the old ref in core
+    /// can't turn the next down; an agent's pane keeps its own; a session has none.
+    func testEachOpenOfYourOwnShellHasANewRef() {
+        let mine = TerminalTarget.shell(on: "mac-m4", in: nil, paneRef: "ref_old")
+        XCTAssertNotEqual(mine.refForOpen().paneRef, "ref_old")
+        XCTAssertNotNil(mine.refForOpen().paneRef?.wholeMatch(of: /ref_[0-9a-f]{16}/))
+        XCTAssertEqual(TerminalTarget.shell(on: "mac-m4", in: nil, driver: "panels", paneRef: "ref_agent").refForOpen().paneRef,
+                       "ref_agent", "two devices sharing a layout open an agent's pane once")
+        XCTAssertNotNil(TerminalTarget.shell(on: "mac-m4", in: nil, driver: "panels").refForOpen().paneRef)
+        XCTAssertNil(TerminalTarget.session("panels", on: "mac-m4").refForOpen().paneRef)
+    }
+
+    /// Back in the foreground, a terminal asks at once whether its stream is still there (a suspended socket
+    /// can look open and be dead); away less than core's 30 s, it stays open.
+    @MainActor
+    func testComingBackChecksTheStream() async throws {
+        let wire = FakeStream()
+        let session = TerminalSession(.shell(on: "nixos", in: nil), cipher: TermCipher(key: Self.key))
+        session.resized(cols: 80, rows: 24)
+        await session.start(socket: { wire }, open: { _ in "term_20" }, sealedKey: try session.sealedKey(to: Self.pub))
+        wire.push(["t": "term_ctl", "id": "term_20", "op": "opened", "cols": 80, "rows": 24])
+        try await waitFor { session.isLive }
+        session.wentAway()
+        session.cameBack()
+        try await waitFor { wire.checks == 1 }
+        XCTAssertEqual(wire.checks, 1)
+        XCTAssertTrue(session.isLive)
+        session.close()
+    }
+
+    /// Core keeps a shell (its `welcome` says so): a long time away doesn't close it, and when the stream comes
+    /// back after a drop the app asks for the same shell again, holds what's typed until the node's `resumed`,
+    /// resets the screen for the snapshot that follows, and sends what waited from 0 under the new epoch.
+    @MainActor
+    func testAKeptShellReattachesWhenTheStreamIsBack() async throws {
+        TerminalSession.awayLimit = 0
+        defer { TerminalSession.awayLimit = 25 }
+        let first = FakeStream(), second = FakeStream()
+        first.keepsShells = true
+        second.keepsShells = true
+        var streams = [first, second]
+        let session = TerminalSession(.shell(on: "nixos", in: nil), cipher: TermCipher(key: Self.key))
+        var shown = Data()
+        session.output = { shown += $0 }
+        session.resized(cols: 80, rows: 24)
+        await session.start(socket: { streams.removeFirst() }, open: { _ in "term_21" }, sealedKey: try session.sealedKey(to: Self.pub))
+        first.push(["t": "term_ctl", "id": "term_21", "op": "opened", "cols": 80, "rows": 24])
+        try await waitFor { session.isLive }
+        session.wentAway()
+        session.cameBack()
+        try await waitFor { first.checks == 1 }
+        XCTAssertTrue(session.isLive, "kept: not closed for being away")
+
+        first.close()                                                   // the stream drops; back after 1 s
+        try await waitFor({ second.sent.contains { $0["op"] as? String == "reattach" } }, seconds: 4)
+        let ask = try XCTUnwrap(second.sent.first { $0["op"] as? String == "reattach" })
+        XCTAssertEqual(ask["t"] as? String, "term_ctl")
+        XCTAssertEqual(ask["id"] as? String, "term_21")
+        session.send(Data("ls\r".utf8))
+        XCTAssertFalse(second.sent.contains { $0["t"] as? String == "term" }, "typing waits for the node's word")
+
+        second.push(["t": "term_ctl", "id": "term_21", "op": "resumed", "epoch": 1, "screen": true])
+        try await waitFor { second.sent.contains { $0["t"] as? String == "term" } }
+        XCTAssertEqual(shown, Data("\u{1b}c".utf8), "the emulator reset, for the snapshot")
+        let typed = try XCTUnwrap(second.sent.first { $0["t"] as? String == "term" })
+        XCTAssertEqual(TermFrame.seq(typed), 0, "counts from 0 in the new epoch")
+        XCTAssertEqual(try TermCipher(key: Self.key).epoch(1).open(typed["data"] as! String, seq: 0, direction: TermCipher.fromApp),
+                       Data("ls\r".utf8))
+        session.close()
+    }
+
+    /// Core no longer has it (it closed while this device was away): the terminal says so, rather than
+    /// looking live with typing going nowhere.
+    @MainActor
+    func testATerminalCoreNoLongerHasSaysSo() async throws {
+        let wire = FakeStream()
+        let session = TerminalSession(.shell(on: "nixos", in: nil), cipher: TermCipher(key: Self.key))
+        session.resized(cols: 80, rows: 24)
+        await session.start(socket: { wire }, open: { _ in "term_22" }, sealedKey: try session.sealedKey(to: Self.pub))
+        wire.push(["t": "term_ctl", "id": "term_22", "op": "opened", "cols": 80, "rows": 24])
+        try await waitFor { session.isLive }
+        wire.push(["t": "term_ctl", "id": "term_22", "op": "closed", "reason": "gone"])
+        try await waitFor { !session.isOpen }
+        guard case .closed(let why) = session.phase else { return XCTFail("still open") }
+        XCTAssertEqual(why, "It closed while this device was away.")
+    }
+
     /// A closed terminal offers the commands its reason names, to copy (4841 [5169]): the node's words for
     /// a device it doesn't trust yet (node/src/signed.rs `untrusted`).
     func testTheFixToCopy() {
@@ -448,6 +537,15 @@ final class TerminalTests: XCTestCase {
 /// The stream as a test plays it: what the app sent, and frames pushed to it as core and the node.
 final class FakeStream: TermSocket {
     private(set) var sent: [[String: Any]] = []
+    /// what its `welcome` said, as StreamSocket keeps it
+    var keepsShells = false
+    /// times asked whether it's still there
+    private(set) var checks = 0
+
+    func check(within: Duration) async -> Bool {
+        checks += 1
+        return !closed
+    }
     private var inbox: [[String: Any]] = []
     private var waiting: CheckedContinuation<[String: Any], Error>?
     private var closed = false

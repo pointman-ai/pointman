@@ -139,7 +139,7 @@ struct MainTabs: View {
             // first: the events stop in the background, and back, a new connection and the events again,
             // which bring what happened meanwhile (or say there's a gap, and what shows loads again)
             if new == .background { model.wentAway() } else if new == .active, model.away { model.cameBack() }
-            if new == .background { model.terminal?.wentAway() } else if new == .active { model.terminal?.cameBack() }
+            if new == .background { model.terminals.forEach { $0.wentAway() } } else if new == .active { model.terminals.forEach { $0.cameBack() } }
             // panes too: after a while away core has closed them, so they open again (shipwright, 5179 [5451])
             if new == .background { model.paneHubFor?.hub.wentAway() } else if new == .active {
                 Task { await model.paneHubFor?.hub.cameBack() }
