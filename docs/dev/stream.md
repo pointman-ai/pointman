@@ -35,7 +35,7 @@ it, rides on it.
 | `event` | core → app | Something happened in its person's workspaces (apps only). |
 | `gap` | core → app | Too far behind to replay: reload, then follow from its cursor (apps only). |
 | `term` | app ↔ node, through core | A terminal's encrypted bytes, relayed by id ([below](#terminals-on-the-stream)). |
-| `term_ctl` | app ↔ node, through core | A terminal's control: resize, keys, opened, closed, close. |
+| `term_ctl` | app ↔ node, through core | A terminal's control: resize, keys, reattach, opened, resumed, closed, close. |
 
 ### hello and welcome
 
@@ -163,7 +163,7 @@ has one connection for everything: its calls, and what happens, pushed.
 
 ```json
 {"t": "hello", "protocol": 1, "kind": "app", "app": "iPhone", "version": "2.0", "after": "evt_90210"}
-{"t": "welcome", "protocol": 1, "core": "0.1.0", "app": "iPhone", "cursor": "evt_90233", "ping": 20}
+{"t": "welcome", "protocol": 1, "core": "0.1.0", "app": "iPhone", "cursor": "evt_90233", "ping": 20, "keeps_shells": true}
 {"t": "event", "cursor": "evt_90211", "type": "post.created", "data": {"at": "…", "workspace": "ws_1", "channel": "ch_5", "thread": "thr_868", "post_id": "post_1850", "post": {}}}
 {"t": "gap", "cursor": "evt_90233"}
 ```
@@ -174,6 +174,9 @@ has one connection for everything: its calls, and what happens, pushed.
   is the way to follow without the stream (a long poll), and documented in `docs/dev/core.md`.
   Without `after`, events start from now: `welcome.cursor` is where it starts, so an app loads what
   it shows, then applies what comes.
+- **keeps_shells:** this core keeps a shell open while no app looks, for its app to reattach
+  ([terminals.md](terminals.md#coming-back-to-a-shell-james-thread-6653-7831)). Without it, an app takes a
+  terminal it left for over 25 s as closed.
 - **gap:** its cursor is older than the log keeps (a week) or more than 5,000 events behind. It
   reloads what it shows, then follows from the gap's cursor. Nothing is replayed in bulk.
 - **Calls** run with the app's own token, so the same checks apply as over HTTPS. At most 64 in
@@ -195,16 +198,19 @@ its bytes go on the stream, both ways, as frames core relays without opening:
 
 - **Relayed by id:** from the app that opened the terminal (its token's streams) to the node that was
   sent its `terminal.open`, and from that node back to that app. A frame for an id its sender doesn't
-  hold is dropped, as is one that isn't well formed or an op from the wrong side (`resize` and `keys`
-  are an app's, `opened` and `closed` a node's, `close` either's).
+  hold is dropped, as is one that isn't well formed or an op from the wrong side (`resize`, `keys` and
+  `reattach` are an app's, `opened`, `resumed` and `closed` a node's, `close` either's). An app that
+  sends one for a terminal core doesn't hold for it (closed, unknown, or another app's) hears
+  `closed {reason: "gone"}`, so it never types into nothing.
 - **Only a node bound to the machine:** a terminal's jobs go to a node whose token is bound to the
   request's machine (strictly, whatever `MB_NODE_BINDING` says) and is in the request's workspace.
 - **Never opened, kept or logged:** core passes on only the fields above. The key was sealed to the
   machine in the app, so core couldn't open them if it tried. A frame is still at most 1 MiB.
-- **Closed by core** after 15 idle minutes (`close {reason: "idle"}` to both), when the node's stream
-  drops (`closed {reason: "node gone"}` to the apps), 30 s after the opening app has left
-  (`close {reason: "app gone"}` to the node), and 8 hours after it opened (`close {reason: "too long"}`).
-  On a reconnect, core never sends a node `terminal.open` again.
+- **Closed by core** when the node's stream drops and the node doesn't claim it back
+  (`closed {reason: "node gone"}` to the apps). An agent's session also closes after 15 idle minutes
+  (`close {reason: "idle"}` to both), 30 s after the opening app has left (`close {reason: "app gone"}`
+  to the node), and 8 hours after it opened (`close {reason: "too long"}`). A shell stays until it's
+  closed. On a reconnect, core never sends a node `terminal.open` again.
 
 ## Which nodes are on it
 

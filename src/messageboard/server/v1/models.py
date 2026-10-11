@@ -1954,6 +1954,14 @@ class NewTerminal(BaseModel):
                                              "not signed")
 
 
+class TerminalDevice(BaseModel):
+    """The device whose app opened a terminal: the only one holding its key."""
+    id: str | None = Field(None, examples=["dev_3"], description="its device key's id; null for an app that "
+                                                                  "registered none")
+    name: str = Field(examples=["James's iPhone"])
+    current: bool = Field(False, description="the app making this request: the one that can reattach it")
+
+
 class TerminalOut(BaseModel):
     """A terminal: its frames go on the stream as `term` and `term_ctl` with this id (docs/dev/terminals.md)."""
     id: str = Field(examples=["term_7"])
@@ -1962,6 +1970,7 @@ class TerminalOut(BaseModel):
     handle: str | None = None
     folder: str | None = None
     opened_at: str
+    device: TerminalDevice | None = Field(None, description="the device that opened it; null once its app is gone")
 
 
 class NewDevice(BaseModel):

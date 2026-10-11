@@ -149,7 +149,10 @@ same shape:
 |---|---|---|---|
 | `resize` | app | `cols`, `rows` | The view changed size |
 | `keys` | app | `on` (bool) | Take (or give back) the keys of a session |
+| `reattach` | app | | Its app is back: a new epoch, and the screen again ([below](#coming-back-to-a-shell-james-thread-6653-7831)) |
 | `opened` | node | `cols`, `rows` (the pane's, or a shell's) | It's open: frames follow (a session's first is a snapshot) |
+| `resumed` | node, or core on a claim | `epoch`, `screen` (bool, optional) | It goes on under this epoch ([Resume](#resume-james-thread-1018-6661-loupe-6653-6673)) |
+| `away` | core to apps | | Its node is away ([Resume](#resume-james-thread-1018-6661-loupe-6653-6673)) |
 | `closed` | node, or core to apps | `reason` | It's closed |
 | `close` | either side, or core | `reason` | Close it |
 
@@ -160,9 +163,14 @@ same shape:
   to that app's streams, and only if that node holds the terminal. **Anything else is dropped:** an id
   the sender doesn't hold, an op that isn't its side's, or a frame that isn't well formed (ids are
   ASCII digits).
+- **An app hears when it's gone.** A `term` or `term_ctl` from an app for a terminal core doesn't hold for
+  it (closed, unknown, or another app's) is answered on that stream with `term_ctl {op: "closed", id,
+  reason: "gone"}`. Before, the app typed into nothing and froze (ttyapp, thread 6653 [7831]). Only the
+  app that sent it hears, and only that core holds no terminal by that id for it.
 - Core passes on only the fields above. It never decodes `data`, keeps it, logs it or counts more than
   its length.
-- **Core closes a terminal** when:
+- **Core closes a terminal** when (idle, app gone and too long are for an agent's session only: a shell
+  stays until it's closed, for its app to come back to, [below](#coming-back-to-a-shell-james-thread-6653-7831)):
   - **idle:** 15 minutes with no `term` or `term_ctl` either way. Both sides get `close {reason: "idle"}`. The node
     counts the same way. Not while the terminal is direct ([below](#direct-paths-james-thread-6216-6616-6650)):
     then only the node counts.
@@ -171,7 +179,7 @@ same shape:
   - **app gone:** 30 s after the opening app's last stream closed (a phone's blip isn't). The node gets
     `close {reason: "app gone"}`.
   - **too long:** 8 hours after it opened, whatever happens. Both sides get `close {reason: "too long"}`.
-    The node has the same limit.
+    The node has the same limit. A shell has none (`SHELL_MAX_SECONDS`, James's pick in thread 6653 [7831]).
   - **no node took it:** 60 s without a node taking `terminal.open`.
   - **the node finished its job** without saying so (it refused, say): the apps get `closed` with its
     message.
@@ -402,6 +410,64 @@ from `seq` 0: with ChaCha20-Poly1305, a reused nonce gives the contents away.
 **Who may claim:** only a node on a token bound to the terminal's machine, as for opening. The key never
 passes through core, and core still sees no content.
 
+## Coming back to a shell (James, thread 6653 [7831])
+
+A shell used to close 30 s after its app left, so coming back to it always meant a new one. Now it stays
+open while no app looks, until it's closed, and its app comes back to the same shell with its screen.
+
+**It stays.** Core doesn't close a shell when its app goes, when it's idle, or after 8 hours
+(`SHELL_MAX_SECONDS` is `None`: James picked "until I close it"; a cap would go there). The node keeps it
+the same way, with no idle close. An agent's session still closes as before: it lives in herdr anyway, and
+a new one opens on the same pane. A shell closes when:
+
+- the shell exits, or a side says `close`;
+- its node is gone and doesn't claim it back ([Resume](#resume-james-thread-1018-6661-loupe-6653-6673));
+- **another of the person's devices closes it:** `DELETE /v1/workspaces/{ws}/terminals/{id}` (owners, from a
+  device's app, their own terminals only; 404 otherwise). The node gets `close` and its app gets `closed`,
+  reason `closed from another device` (or `closed in the app` from its own app);
+- **its app is signed out** (`DELETE /v1/apps/{app}`): only that app held its key, so nothing could come
+  back to it. Reason `app signed out`.
+
+Apps know a core does this from `welcome`: `"keeps_shells": true`. Without it, an app keeps today's rule,
+and takes a terminal it left for over 25 s as closed.
+
+**Which are open.** `GET /v1/workspaces/{ws}/terminals?open=1` lists the caller's terminals open now in the
+workspace, oldest first, from all of their devices: `[TerminalOut]`, each with `device: {id, name, current}`
+(the device whose app opened it; `id` null for an app that registered no device key, and `device` null once
+that app is gone). `current` is true for the app asking, the only one holding the key. Owners only, through
+a device's app; `open=1` is required.
+
+```json
+GET /v1/workspaces/ws_1/terminals?open=1
+→ 200 [{"id": "term_7", "machine": "studio", "kind": "shell", "handle": null, "folder": "~/Documents",
+        "opened_at": "2026-10-11T07:00:00.000Z", "device": {"id": "dev_3", "name": "James's iPhone", "current": true}}]
+```
+
+**Reattaching.** An app that comes back (a relaunch, a wake, a new view of a terminal it left) reattaches
+each of its open terminals whose key it kept (in its Keychain):
+
+1. App: `{"t": "term_ctl", "id": "term_7", "op": "reattach"}` on its stream.
+2. Core passes it to the node when the terminal is open and this app's token opened it. Otherwise the app
+   hears `closed {reason: "gone"}`, and forgets the terminal and its key.
+3. Node: moves the terminal to its next epoch, as a resume does (new counts both ways, direct paths dropped),
+   and says `{"t": "term_ctl", "id": "term_7", "op": "resumed", "epoch": 4, "screen": true}`. Core checks the
+   epoch (1 to 2³²−1, above the terminal's last) and passes it to the app, with `screen`.
+4. Node, straight after: **the redraw**, as the first frames of the new epoch. A shell's is its vt100 screen
+   (text, colours, cursor, the alternate screen and modes); a session's is a fresh snapshot, as at `opened`.
+5. App: on `resumed` it resets its emulator, switches to the epoch's key, starts its counts again, and
+   re-attaches any direct path. The redraw then fills the screen. A frame under an older epoch is dropped.
+
+- **While its node is away** core holds a reattach: the app hears `away`, and once the node claims the
+  terminal (and the app hears that claim's `resumed`), core passes the reattach on, so a second `resumed`
+  and the redraw follow.
+- **Only the opener's app may reattach,** since only it holds the key. A reattach from any other app is
+  answered `gone`, and the terminal carries on untouched.
+- **A forged one gives nothing away:** core never has the key, and the node only rotates the epoch, so the
+  most a reattach could do is make the real app reattach too.
+- **The same pane opened again.** A layout pane's shell (`pane_ref`, [agent-terminals.md](agent-terminals.md))
+  that's open on another of the person's devices is still 409. Opened again from the same app, its view had
+  frozen: core closes the old one first (its node gets `close`, reason `opened again`) and opens the new.
+
 ## Devices
 
 Only a **device's own app** answers questions and opens terminals: its token is marked as a device's
@@ -518,8 +584,8 @@ checked once, when it joins; after that every machine trusts it:
 
 | | |
 |---|---|
-| `server/terminals.py` | Questions (ask, gone, answer, a failed answer), opening and closing a terminal's record, the Relay and its sweep |
-| `server/v1/terminals.py` | The routes: `/v1/node/questions`, `…/questions/{id}`, `…/questions/{id}/answer`, `…/terminals` |
+| `server/terminals.py` | Questions (ask, gone, answer, a failed answer), opening and closing a terminal's record, the Relay (reattach, `gone` answers) and its sweep (shells stay) |
+| `server/v1/terminals.py` | The routes: `/v1/node/questions`, `…/questions/{id}`, `…/questions/{id}/answer`, `…/terminals` (open, list `?open=1`), `…/terminals/{id}` (close) |
 | `server/stream.py` | `term` and `term_ctl` from apps and nodes go to the Relay; a node's stream dropping, an app's coming and going |
 | `server/pg.py` | The `questions` table with its `question.updated` trigger, and `terminals` |
 | `server/pairing.py` | Device tokens: pairing passes it on, `mark_device` where core runs |
