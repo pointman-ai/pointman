@@ -191,6 +191,7 @@ enum PanelTitles {
             guard let s = content.session.flatMap({ id in model.terminals.first { $0.id.uuidString == id } }) else { return nil }
             switch s.phase {
             case .connecting, .opening: return "connecting…"
+            case .away: return "\(s.target.machine) is away · waiting for it"
             case .closed: return "closed"
             case .live:
                 return [s.path.label, s.target.kind == .session ? (s.keysOn ? "you have the keys" : "read-only") : nil,

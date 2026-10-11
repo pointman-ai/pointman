@@ -8,11 +8,11 @@ import XCTest
 @testable import MessageBoard
 #endif
 
-/// Direct paths (Support/TerminalDirect.swift; docs/dev/terminals.md, "Direct paths"; thread 6653): the
-/// attach as the node checks it (vectors from Python's hmac and hashlib), the race, a bad proof, frames in
-/// seq order across paths, acks, falling back to core and attaching again, all against fake listeners;
-/// and one attach over a real WebSocket on 127.0.0.1. Nothing here reaches the board, the Keychain or
-/// ~/.config. Compiled into the Mac's tests too.
+/// Direct paths and resume (Support/TerminalDirect.swift; docs/dev/terminals.md, "Direct paths" and
+/// "Resume"; thread 6653): the attach as the node checks it (vectors from Python's hmac and hashlib), the
+/// race, a bad proof, frames in seq order across paths, acks, falling back to core and attaching again, a
+/// resume's epochs, all against fake listeners; and attaches over a real WebSocket on 127.0.0.1. Nothing
+/// here reaches the board, the Keychain or ~/.config. Compiled into the Mac's tests too.
 @MainActor
 final class TerminalDirectTests: XCTestCase {
     static let key = SymmetricKey(data: Data(0..<32))
@@ -624,6 +624,110 @@ final class TerminalDirectTests: XCTestCase {
         try? await app.close()
     }
 
+    // MARK: - resume (docs/dev/terminals.md, "Resume")
+
+    /// Epoch n's key is HKDF-SHA256(terminal key, no salt, "pointman-term-epoch-v1" ‖ n as BE u32), and a
+    /// path's attach key comes from the epoch's: the node's vectors (ttydirect, thread 6653 [6739]).
+    func testEpochKeys() {
+        let base = TermCipher(key: SymmetricKey(data: Data(repeating: 9, count: 32)))
+        func hex(_ c: TermCipher) -> String { c.raw.map { String(format: "%02x", $0) }.joined() }
+        XCTAssertEqual(hex(base.epoch(0)), hex(base), "epoch 0 is the terminal's key")
+        XCTAssertEqual(hex(base.epoch(1)), "09f407ba72fbe37969293c0c5b86af4a6fe4bd12dd75c2245343ddd95c213ec2")
+        XCTAssertEqual(hex(base.epoch(2)), "cfb53a099f9afd3cf9c205b41af1310c6638e657f9c435bcaabe1710dc347ff3")
+        XCTAssertEqual(TermAttach.key(base.epoch(1).key).withUnsafeBytes { Data($0) }.hex,
+                       "edc3022b2bcf5186007ebf991d908a25d3af674bd6daac12104c43e877304005")
+    }
+
+    /// Its node goes: the terminal waits, says so, and sends nothing (typing waits). It's claimed under epoch
+    /// 1: that epoch's key and counts from 0 both ways, what was typed goes, a frame still in flight under
+    /// the last epoch is dropped rather than closing it, and the clock keeps its start.
+    func testAwayThenResumed() async throws {
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        let (session, wire) = try await open(net, addrs: [])
+        var shown = Data()
+        session.output = { shown.append($0) }
+        let node = TermCipher(key: Self.key)
+        wire.push(["t": "term", "id": "term_7", "seq": 0, "data": try node.seal(Data("a".utf8), seq: 0, direction: 1)])
+        try await waitFor { shown == Data("a".utf8) }
+        let started = session.openedAt
+        session.send(Data("1".utf8))                                       // seq 0 under epoch 0
+
+        wire.push(["t": "term_ctl", "id": "term_7", "op": "away"])
+        try await waitFor { session.phase == .away }
+        XCTAssertEqual(session.phase, .away)
+        XCTAssertTrue(session.isOpen)
+        XCTAssertTrue(TerminalLiveBanner.line(session, now: Date()).contains("mac-m4 is away"))
+        let before = wire.sent.count
+        session.send(Data("x".utf8))
+        session.resized(cols: 90, rows: 30)
+        XCTAssertEqual(wire.sent.count, before, "nothing sent while it's away")
+
+        wire.push(["t": "term_ctl", "id": "term_7", "op": "resumed", "epoch": 1])
+        try await waitFor { session.isLive }
+        XCTAssertEqual(session.epoch, 1)
+        XCTAssertEqual(session.openedAt, started, "the same terminal, the same clock")
+        let after = Array(wire.sent.dropFirst(before))
+        XCTAssertEqual(after.first?["op"] as? String, "resize", "the size it has now, which may have changed")
+        XCTAssertEqual(after.first?["cols"] as? Int, 90)
+        let typed = try XCTUnwrap(after.first { $0["t"] as? String == "term" })
+        XCTAssertEqual(TermFrame.seq(typed), 0, "counts from 0 again")
+        XCTAssertEqual(try node.epoch(1).open(typed["data"] as! String, seq: 0, direction: TermCipher.fromApp), Data("x".utf8),
+                       "sealed under the epoch's key")
+
+        wire.push(["t": "term", "id": "term_7", "seq": 1, "data": try node.seal(Data("old".utf8), seq: 1, direction: 1)])
+        wire.push(["t": "term", "id": "term_7", "seq": 0, "data": try node.epoch(1).seal(Data("b".utf8), seq: 0, direction: 1)])
+        try await waitFor { shown == Data("ab".utf8) }
+        XCTAssertEqual(shown, Data("ab".utf8), "the last epoch's frame dropped, the new one's taken")
+        XCTAssertTrue(session.isOpen)
+        XCTAssertEqual(session.handoff()?["epoch"] as? UInt32, 1, "your own terminal app hears which epoch")
+        XCTAssertEqual(session.handoff()?["key"] as? String, Self.key.withUnsafeBytes { Data($0) }.base64EncodedString(),
+                       "and gets the terminal's key, which each epoch's comes from")
+        session.close()
+    }
+
+    /// Away before it was open, it's still opening once resumed; the node's output then makes it live.
+    func testAwayWhileOpening() async throws {
+        let wire = FakeStream()
+        let session = TerminalSession(.shell(on: "mac-m4", in: nil), cipher: TermCipher(key: Self.key))
+        session.resized(cols: 80, rows: 24)
+        await session.start(socket: { wire }, open: { _ in "term_7" }, sealedKey: try session.sealedKey(to: TerminalTests.pub))
+        XCTAssertEqual(session.phase, .opening)
+        wire.push(["t": "term_ctl", "id": "term_7", "op": "away"])
+        try await waitFor { session.phase == .away }
+        wire.push(["t": "term_ctl", "id": "term_7", "op": "resumed", "epoch": 2])
+        try await waitFor { session.phase == .opening }
+        XCTAssertEqual(session.phase, .opening)
+        wire.push(["t": "term", "id": "term_7", "seq": 0, "data": try TermCipher(key: Self.key).epoch(2).seal(Data("$ ".utf8), seq: 0, direction: 1)])
+        try await waitFor { session.isLive }
+        XCTAssertTrue(session.isLive)
+        session.close()
+    }
+
+    /// A path from before goes with its epoch: away drops it without sending its unacked again (the node
+    /// counts from 0 when it's back), and once resumed the app attaches again with the epoch's attach key.
+    func testResumeAttachesAgainUnderTheEpoch() async throws {
+        let net = FakeNetwork(key: TermAttach.key(Self.key), terminal: "term_7")
+        net.set("192.168.1.20", .attaches())
+        let (session, wire) = try await open(net, addrs: ["192.168.1.20"])
+        try await waitFor { session.path != .core }
+        let first = try XCTUnwrap(net.attached.first)
+        session.send(Data("a".utf8))                                       // unacked on the path
+        wire.push(["t": "term_ctl", "id": "term_7", "op": "away"])
+        try await waitFor { session.path == .core }
+        XCTAssertTrue(first.closed)
+        XCTAssertTrue(wire.sent.filter { $0["t"] as? String == "term" }.isEmpty, "the last epoch's frames aren't sent again")
+        net.key = TermAttach.key(TermCipher(key: Self.key).epoch(1).key)
+        wire.push(["t": "term_ctl", "id": "term_7", "op": "resumed", "epoch": 1])
+        try await waitFor { net.attached.count == 2 }
+        let second = try XCTUnwrap(net.attached.last)
+        try await waitFor { session.path != .core }
+        session.send(Data("y".utf8))
+        let typed = try XCTUnwrap(second.sent.last { $0["t"] as? String == "term" })
+        XCTAssertEqual(TermFrame.seq(typed), 0)
+        XCTAssertEqual(try TermCipher(key: Self.key).epoch(1).open(typed["data"] as! String, seq: 0, direction: TermCipher.fromApp), Data("y".utf8))
+        session.close()
+    }
+
     // MARK: - helpers
 
     private func open(_ net: FakeNetwork, addrs: [String]) async throws -> (TerminalSession, FakeStream) {
@@ -654,12 +758,18 @@ final class FakeNetwork: @unchecked Sendable {
     private let lock = NSLock()
     private var nodes: [String: FakePath.Node] = [:]
     private var paths: [FakePath] = []
-    let key: SymmetricKey
+    private var _key: SymmetricKey
     let terminal: String
 
     init(key: SymmetricKey, terminal: String) {
-        self.key = key
+        _key = key
         self.terminal = terminal
+    }
+
+    /// the attach key its listeners check (a resume's epoch changes it)
+    var key: SymmetricKey {
+        get { lock.withLock { _key } }
+        set { lock.withLock { _key = newValue } }
     }
 
     func set(_ host: String, _ node: FakePath.Node) { lock.withLock { nodes[host] = node } }
