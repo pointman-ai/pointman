@@ -323,20 +323,18 @@ extension AppModel {
         await DeviceRegistration.replaceAskingKey(api: api, ws: ws)
         await DeviceRegistration.ensure(api)
         await refreshDevices()
+        await letInPinnedByHand(ws: ws)
     }
 }
 
 /// Settings › This device: its fingerprint, whether it's in, and how it gets in: let in from another of
-/// your devices that is, or pinned on a machine at its own terminal (`pointman devices add`), never by
-/// the board alone (N3).
+/// your devices that is, or, while none is, pinned as the network's first device by `pointman init` at a
+/// machine's own terminal, never by the board alone (N3).
 struct ThisDeviceSection: View {
     @Environment(AppModel.self) private var model
     @State private var fingerprint: String?
     @State private var problem: String?
     @State private var registered = DeviceRegistration.registered
-    @State private var copied = false
-
-    var command: String { "pointman devices add \(fingerprint ?? "…")" }
 
     var body: some View {
         if model.canOpenTerminals && DeviceKey.available {
@@ -348,13 +346,6 @@ struct ThisDeviceSection: View {
                     }
                     .accessibilityIdentifier("device-fingerprint")
                     LabeledContent("On the board", value: !registered ? "Not yet" : net.this.map { net.stateLine($0) }.flatMap { $0.isEmpty ? nil : $0 } ?? "Registered")
-                    if !net.thisIsIn {
-                        HStack(spacing: Space.s) {
-                            Text(command).font(.caption.monospaced()).textSelection(.enabled).lineLimit(2)
-                            Spacer(minLength: Space.s)
-                            Button(copied ? "Copied" : "Copy") { copy() }.buttonStyle(.bordered).clickable()
-                        }
-                    }
                 } else if let problem {
                     Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Tone.needsYou)
                 } else {
@@ -371,9 +362,9 @@ struct ThisDeviceSection: View {
 
     static func footer(_ net: DeviceNetwork) -> String {
         let signs = "Shells, the keys to a session, answers and rules are signed here, with no prompt while this device is unlocked."
-        if net.thisIsIn { return signs + " It's in, so every machine that trusts your devices takes what it signs." }
-        if let from = net.letInFrom { return signs + " Machines take them once it's in: let it in from \(from.name) (Settings › Devices)." }
-        return signs + " Machines take them once it's in: run the command at a machine's own terminal to pin it there, then let your other devices in from here."
+        if net.thisIsIn { return signs + " It's in, so all your machines take what it signs." }
+        if let from = net.letInFrom { return signs + " Your machines take them once it's in: let it in from \(from.name) (Settings › Devices)." }
+        return signs + " Your machines take them once it's in. None of your devices is yet: make this the first with `pointman init` at a machine's own terminal, checking this fingerprint there, then let your others in from here."
     }
 
     private func load() async {
@@ -388,15 +379,5 @@ struct ThisDeviceSection: View {
             registered = DeviceRegistration.registered
         }
         await model.refreshDevices()
-    }
-
-    private func copy() {
-        #if os(iOS)
-        UIPasteboard.general.string = command
-        #else
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(command, forType: .string)
-        #endif
-        copied = true
     }
 }

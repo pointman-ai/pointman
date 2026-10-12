@@ -105,8 +105,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             return
         }
         let thread = int("thread_id"), channel = int("channel_id"), asset = int("asset_id")
+        let device = info["device"] as? String          // "Let James's iPad in?" (8284 [8608])
         await MainActor.run {
-            if let thread { model?.open(.thread(thread, focus: int("message_id")), in: .board) }
+            if let device { model?.letInAsked = LetInAsked(id: device) }
+            else if let thread { model?.open(.thread(thread, focus: int("message_id")), in: .board) }
             else if let channel { model?.open(.channel(channel, focus: int("message_id")), in: .board) }
             else if let asset { model?.open(.asset(asset), in: .board) }
             else { model?.go(to: .needsYou) }             // the Inbox: its tab, or its row in the iPad's columns

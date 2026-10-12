@@ -45,7 +45,7 @@ final class TrustedDevicesTests: XCTestCase {
         var otherRoot = Self.ipad
         otherRoot.state = .root
         otherRoot.approvedBy = nil
-        XCTAssertTrue(net.canLetIn(otherRoot), "a root elsewhere with no join yet: let in, so either can be pinned (8284 [8315])")
+        XCTAssertFalse(net.canLetIn(otherRoot), "Let in is for a waiting device only (8284 [8585])")
         XCTAssertFalse(net.canLetIn(Self.mac), "not itself")
 
         var me = Self.phone
@@ -61,15 +61,12 @@ final class TrustedDevicesTests: XCTestCase {
         XCTAssertFalse(waiting.canForget(me), "not itself")
     }
 
+    /// In or Waiting, and never a machine (James, 1018 [8579], [8580]).
     func testWhatEachSays() {
         let net = DeviceNetwork(devices: [Self.mac, Self.ipad, Self.phone])
-        XCTAssertEqual(net.stateLine(Self.mac), "In on mac-m4 and nixos only, until it's let in", "never read as everywhere (1018 [8557])")
-        XCTAssertTrue(net.inOnlyWherePinned(Self.mac))
-        XCTAssertTrue(net.canLetIn(MyDevice(id: "dev_7", name: "James's iPhone", key: "k", fingerprint: "D8B2-3032-8BB5-B46F",
-                                            state: .root, rootsOn: ["mac-m4"])), "Let in right beside it")
+        XCTAssertEqual(net.stateLine(Self.mac), "In")
         XCTAssertEqual(net.stateLine(MyDevice(id: "dev_7", name: "James's iPhone", key: "k", fingerprint: "D8B2-3032-8BB5-B46F",
-                                              state: .root, rootsOn: ["mac-m4"])), "In on mac-m4 only, until it's let in")
-        XCTAssertEqual(DeviceNetwork.list(["mac-m4", "nixos", "studio"]), "mac-m4, nixos and studio")
+                                              state: .root, rootsOn: ["mac-m4"])), "In")
         XCTAssertEqual(net.stateLine(Self.ipad), "In · let in by James's MacBook Pro", "the approver by name, however its fingerprint is written")
         XCTAssertEqual(net.stateLine(Self.phone), "Waiting to be let in")
         var stranger = Self.ipad
@@ -77,13 +74,62 @@ final class TrustedDevicesTests: XCTestCase {
         XCTAssertEqual(net.stateLine(stranger), "In · let in by 9999-0000-1111-2222")
         var both = Self.mac
         both.approvedBy = "1A2B3C4D5E6F7A8B"
-        XCTAssertEqual(net.stateLine(both), "In · root on mac-m4 and nixos · let in by James's iPad")
-        XCTAssertFalse(net.inOnlyWherePinned(both))
-        XCTAssertTrue(DevicesSection.footer(net).hasPrefix("A device you let in is trusted on every machine"))
+        XCTAssertEqual(net.stateLine(both), "In · let in by James's iPad")
+        XCTAssertTrue(DevicesSection.footer(net).hasPrefix("A device you let in can open terminals on all your machines"))
         XCTAssertEqual(DevicesSection.footer(DeviceNetwork(devices: [MyDevice(id: "dev_1", name: "Mac", key: "k", fingerprint: "AAAA-BBBB-CCCC-DDDD", current: true)])),
                        "This board doesn't say yet which of your devices are in.")
-        XCTAssertTrue(DevicesSection.removing(Self.mac, net: net).contains("run `pointman devices remove CA7B-1CD5-F5D4-94AD` there too"))
+        XCTAssertTrue(DevicesSection.removing(Self.mac, net: net).contains("run `pointman devices remove CA7B-1CD5-F5D4-94AD` at each too"))
+        var lone = Self.phone
+        lone.current = true
+        let none = DeviceNetwork(devices: [lone])
+        for words in [DevicesSection.footer(none), ThisDeviceSection.footer(none)] {
+            XCTAssertTrue(words.contains("`pointman init`"), words)
+            XCTAssertFalse(words.contains("devices add"), "add is gone (8284 [8611])")
+        }
+        for words in [DevicesSection.footer(net), ThisDeviceSection.footer(net), DevicesSection.removing(Self.mac, net: net)]
+            + net.devices.map(net.stateLine) {
+            XCTAssertFalse(words.contains("mac-m4") || words.contains("nixos"), words)
+        }
         XCTAssertTrue(DevicesSection.removing(Self.phone, net: net).contains("comes off your list"))
+    }
+
+    /// The first device (pinned on every machine, no join) lets in, once, the roots pinned by hand on only
+    /// some machines (shipwright, 8284 [8585], [8587]). The iPhone, pinned on mac-m4 alone, never lets the
+    /// Mac in; two devices pinned everywhere never let each other in; nothing's left once it's done.
+    func testTheFirstDeviceLetsInThePinnedOnes() {
+        let pinnedPhone = MyDevice(id: "dev_3", name: "James's iPhone", key: "BPhone", fingerprint: "D8B2-3032-8BB5-B46F",
+                                   state: .root, rootsOn: ["mac-m4"])
+        let net = DeviceNetwork(devices: [Self.mac, Self.ipad, pinnedPhone])
+        XCTAssertEqual(net.pinning, ["mac-m4", "nixos"])
+        XCTAssertTrue(net.isFirst(Self.mac))
+        XCTAssertFalse(net.isFirst(pinnedPhone))
+        XCTAssertEqual(net.pinnedByHand, [pinnedPhone])
+        XCTAssertEqual(net.waitingForMe, [], "no card")
+        XCTAssertFalse(net.canLetIn(pinnedPhone), "no Let in either")
+
+        var phoneApp = pinnedPhone
+        phoneApp.current = true
+        var macThere = Self.mac
+        macThere.current = false
+        XCTAssertEqual(DeviceNetwork(devices: [macThere, Self.ipad, phoneApp]).pinnedByHand, [], "the iPhone never lets the Mac in")
+
+        var otherFirst = pinnedPhone
+        otherFirst.rootsOn = ["nixos", "mac-m4"]
+        XCTAssertTrue(DeviceNetwork(devices: [Self.mac, otherFirst]).isFirst(otherFirst))
+        XCTAssertEqual(DeviceNetwork(devices: [Self.mac, otherFirst]).pinnedByHand, [], "two pinned everywhere: neither lets the other in")
+
+        var letIn = pinnedPhone
+        letIn.approvedBy = Self.mac.fingerprint
+        XCTAssertEqual(DeviceNetwork(devices: [Self.mac, Self.ipad, letIn]).pinnedByHand, [], "once only")
+
+        var joinedMac = Self.mac
+        joinedMac.approvedBy = "1A2B3C4D5E6F7A8B"
+        XCTAssertEqual(DeviceNetwork(devices: [joinedMac, Self.ipad, pinnedPhone]).pinnedByHand, [], "a device that was let in isn't the first")
+        var macOnOne = Self.mac
+        macOnOne.rootsOn = ["mac-m4"]
+        var phoneOnNixos = pinnedPhone
+        phoneOnNixos.rootsOn = ["nixos"]
+        XCTAssertEqual(DeviceNetwork(devices: [macOnOne, phoneOnNixos]).pinnedByHand, [], "pinned on some machines only: not the first")
     }
 
     /// This device first, then those that are in, then the waiting ones, each by name.
@@ -106,6 +152,34 @@ final class TrustedDevicesTests: XCTestCase {
         XCTAssertEqual(got[1], Self.phone)
         XCTAssertNil(got[2].state)
         XCTAssertFalse(DeviceNetwork(devices: [got[2]]).told)
+
+        let machine = try JSONDecoder().decode(MyDevice.self, from: Data(#"{"id": "dev_9", "name": "studio", "key": "k", "fingerprint": "5757-0000-1111-2222", "state": "waiting", "kind": "machine"}"#.utf8))
+        XCTAssertTrue(machine.isMachine)
+        XCTAssertEqual(machine.symbol, "server.rack")
+        XCTAssertFalse(Self.mac.isMachine)
+    }
+
+    /// A machine (kind `machine`; 8284 [8608]) is a device like any: In or Waiting, Let in and Remove, its own
+    /// words on the card. The push's sheet says what's what when there's no card to show.
+    func testMachinesAndThePush() {
+        let studio = MyDevice(id: "dev_9", name: "studio", key: "k", fingerprint: "5757-0000-1111-2222", state: .waiting, kind: "machine")
+        let net = DeviceNetwork(devices: [Self.mac, Self.ipad, studio])
+        XCTAssertEqual(net.stateLine(studio), "Waiting to be let in")
+        XCTAssertTrue(net.canLetIn(studio))
+        XCTAssertEqual(net.waitingForMe, [studio])
+        XCTAssertTrue(DeviceWaitingCard.words(studio).hasPrefix("A new machine of yours is waiting."))
+        XCTAssertTrue(DeviceWaitingCard.words(Self.phone).hasPrefix("A new device of yours is waiting."))
+
+        XCTAssertNil(LetInSheet.words("dev_9", net: net, loaded: true), "the card")
+        XCTAssertEqual(LetInSheet.words("dev_2", net: net, loaded: true), "James's iPad is in.")
+        XCTAssertEqual(LetInSheet.words("dev_404", net: net, loaded: false), "…")
+        XCTAssertEqual(LetInSheet.words("dev_404", net: net, loaded: true), "That device isn't on your list any more.")
+        var mac = Self.mac
+        mac.current = false
+        var me = Self.phone
+        me.current = true
+        XCTAssertEqual(LetInSheet.words("dev_9", net: DeviceNetwork(devices: [mac, me, studio]), loaded: true),
+                       "This device isn't in itself, so it can't let studio in. Let it in from another of yours that is.")
     }
 
     /// Let in and Remove go to the device's own routes, with the signed envelope as core's `Signed` takes it.
@@ -188,10 +262,13 @@ final class TrustedDevicesTests: XCTestCase {
     }
 
     #if os(iOS)
-    /// The rows and the card as they show (ImageRenderer draws no Form, so a grouped look by hand): this Mac
-    /// a root on two machines, the iPad it let in, and the iPhone waiting. Writes PNGs to the simulator's tmp folder.
+    /// The rows and the card as they show (ImageRenderer draws no Form, so a grouped look by hand): this Mac,
+    /// the iPad it let in, the iPhone and a machine waiting. Writes PNGs to the simulator's tmp folder.
     @MainActor func testRenderRows() throws {
-        let net = DeviceNetwork(devices: [Self.mac, Self.ipad, Self.phone])
+        let studio = MyDevice(id: "dev_9", name: "studio", key: "k", fingerprint: "5757-0000-1111-2222", state: .waiting, kind: "machine")
+        var mac = Self.mac, ipad = Self.ipad, phone = Self.phone
+        (mac.kind, ipad.kind, phone.kind) = ("desktop", "mobile", "mobile")
+        let net = DeviceNetwork(devices: [mac, ipad, phone, studio])
         let model = AppModel()
         model.myDevices = net.devices
         for scheme in [ColorScheme.light, .dark] {

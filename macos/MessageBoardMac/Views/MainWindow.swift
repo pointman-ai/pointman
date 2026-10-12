@@ -23,6 +23,9 @@ struct MainWindow: View {
             }
         }
         .sheet(item: $pairing) { request in ConfirmPairingView(request: request) }
+        .sheet(item: Binding(get: { model.letInAsked }, set: { model.letInAsked = $0 })) {
+            LetInSheet(id: $0.id).frame(minWidth: 420, minHeight: 260)
+        }
         .overlay(alignment: .top) {
             if let notice = model.notice {
                 Text(notice).font(.callout.weight(.medium))

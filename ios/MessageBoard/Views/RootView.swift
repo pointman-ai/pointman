@@ -70,6 +70,7 @@ struct RootView: View {
             withAnimation(.snappy(duration: 0.2)) { tiles.closePages(showing: link) }
         }
         .sheet(item: $linkPane) { LinkPaneSheet(request: $0.request, url: $0.url) }
+        .sheet(item: Binding(get: { model.letInAsked }, set: { model.letInAsked = $0 })) { LetInSheet(id: $0.id) }
     }
 
     /// A web page in the app: in a page tile beside the thread on the iPad, over everything on the iPhone.

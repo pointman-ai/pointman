@@ -150,6 +150,8 @@ final class AppModel {
     @ObservationIgnored var configAskedAt: Date?
     /// a machine key the person is checking before anything is sealed to it (Support/TerminalSigning.swift)
     var keyCheck: MachineKeyCheck?
+    /// a device a push asked to let in ("Let James's iPad in?"; Support/TrustedDevices.swift, LetInSheet)
+    var letInAsked: LetInAsked?
     private var following: URL?
 
     var status: ServerStatus?
