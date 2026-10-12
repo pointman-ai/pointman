@@ -649,8 +649,10 @@ struct SearchResultsView: View {
         List {
             if let results {
                 if !hits.isEmpty {
+                    // threads and files by values of their own: by their ids, thread 1 and file 1 were one row to the
+                    // list, so the Files section drew the thread again
                     Section(hits.count == 1 ? "1 thread" : "\(hits.count) threads") {
-                        ForEach(hits) { hit in
+                        ForEach(hits, id: \.self) { hit in
                             Button { open(hit) } label: {
                                 SearchHitRow(hit: hit, words: words, channel: channel(hit.channelId), me: model.me)
                                     .contentShape(Rectangle())
@@ -661,7 +663,7 @@ struct SearchResultsView: View {
                 }
                 if !results.assets.isEmpty {
                     Section("Files") {
-                        ForEach(results.assets) { a in
+                        ForEach(results.assets, id: \.self) { a in
                             Button { nav.detailPath.append(.asset(a.id)) } label: {
                                 HStack(spacing: 10) {
                                     RemoteImage(file: a.latest?.thumb, maxPixel: 160)
