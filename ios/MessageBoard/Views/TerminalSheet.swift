@@ -158,7 +158,7 @@ struct TerminalSheet: View {
             Label("Take the keys", systemImage: "keyboard")
                 .frame(minHeight: 30)
         }
-        .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink)
+        .inkButton()
         .accessibilityHint("Lets you type into the agent's session")
         .accessibilityIdentifier("terminal-take-keys")
     }

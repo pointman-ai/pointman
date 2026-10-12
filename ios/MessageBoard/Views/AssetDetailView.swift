@@ -284,7 +284,7 @@ struct AssetDetailView: View {
                 } label: {
                     if sending { MarkLoader() } else { Label("Add", systemImage: "arrow.up.circle.fill") }
                 }
-                .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink).controlSize(.small)
+                .inkButton().controlSize(.small)
                 .accessibilityIdentifier("note-add")
                 .disabled(noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
             }

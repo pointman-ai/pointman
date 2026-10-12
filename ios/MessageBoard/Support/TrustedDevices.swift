@@ -458,7 +458,7 @@ struct DeviceRow: View {
                 HStack(spacing: Space.s) {
                     if net.canLetIn(device) {
                         Button("Let in", action: letIn)
-                            .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink)
+                            .inkButton()
                             .accessibilityHint("Signs it in with this device's key")
                             .accessibilityIdentifier("device-let-in-\(device.id)")
                     }
@@ -517,7 +517,7 @@ struct DeviceWaitingCard: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: Space.s) {
                 Button("Let in") { Task { await act { try await model.letIn(device) } } }
-                    .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink)
+                    .inkButton()
                     .accessibilityIdentifier("device-card-let-in")
                 Button("Not mine…", role: .destructive) { notMine = true }
                     .buttonStyle(.bordered)

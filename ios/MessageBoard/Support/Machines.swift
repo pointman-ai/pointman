@@ -33,7 +33,7 @@ struct MachinesSection: View {
                     }
                     if m.status != "approved" {
                         HStack {
-                            Button("Approve…") { asking = m }.buttonStyle(.borderedProminent).foregroundStyle(Tone.ink)
+                            Button("Approve…") { asking = m }.inkButton()
                             Button("Turn Down", role: .destructive) { Task { await reject(m) } }.buttonStyle(.bordered)
                         }
                         .font(.callout)

@@ -142,7 +142,7 @@ struct OutgoingRow: View {
                 if let failed = post.failed {
                     Text(failed).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     HStack(spacing: 8) {
-                        Button("Retry", action: onRetry).buttonStyle(.borderedProminent).foregroundStyle(Tone.ink)
+                        Button("Retry", action: onRetry).inkButton()
                             .accessibilityIdentifier("retry-post")
                         Button("Edit", action: onEdit).buttonStyle(.bordered)
                             .help("Put it back in the reply box")
