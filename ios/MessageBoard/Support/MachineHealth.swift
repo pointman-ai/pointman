@@ -59,6 +59,13 @@ enum MachineHealth {
                                           detail: "Publishing stops when the disk fills up."))
             }
         }
+        // a machine with no Python node (every Rust one) is offline when none of its nodes is: its row's dot was red
+        // and Today counted it offline while this list said every machine was online
+        for m in Nodes.machines(status: status, nodes: status?.nodes) where m.agent == nil && !m.online {
+            let seen = m.nodes.compactMap(\.lastSeen).max()
+            out.append(MachineProblem(kind: .offline, id: "offline-\(m.machine)", title: "\(m.machine) is offline",
+                                      detail: "\(seen.map { "Last seen \(Fmt.ago($0))." } ?? "It hasn't checked in yet.") Its agents won't wake until it's back."))
+        }
         let failedRuns = runs.filter { $0.status == "failed" && ($0.finishedAt ?? $0.startedAt) > now - runWindow }
         if let last = failedRuns.max(by: { ($0.finishedAt ?? $0.startedAt) < ($1.finishedAt ?? $1.startedAt) }) {
             let n = failedRuns.count

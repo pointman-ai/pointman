@@ -12,6 +12,20 @@ final class MachinesTests: XCTestCase {
         XCTAssertEqual(AllGoodRow.words(5), "All 5 machines are online, and nothing failed today.")
     }
 
+    /// A machine whose nodes are all offline is a problem whether or not it runs the Python node: with only Rust
+    /// nodes it wasn't, so Machines said every machine was online beside its red dot (macaudit, thread 9175).
+    func testAMachineWithEveryNodeOfflineIsAProblem() {
+        let nodes = [NodeInfo(node: "mac-m4", machine: "mac-m4", via: "stream", online: true),
+                     NodeInfo(node: "nixos", machine: "nixos", via: "stream", online: false, lastSeen: Date().timeIntervalSince1970 - 7200),
+                     NodeInfo(node: "studio", machine: "studio", via: "stream", online: false)]
+        let status = ServerStatus(server: .init(version: "1", storage: "local", time: 0), agents: [],
+                                  counts: .init(assets: 0, versions: 0, openNotes: 0, openRequests: 0, storedBytes: 0), nodes: nodes)
+        let problems = MachineHealth.problems(status: status, runs: [], keys: [])
+        XCTAssertEqual(problems.map(\.title), ["nixos is offline", "studio is offline"])
+        XCTAssertTrue(problems[0].detail.hasPrefix("Last seen 2"), problems[0].detail)
+        XCTAssertTrue(problems[1].detail.hasPrefix("It hasn't checked in yet."), problems[1].detail)
+    }
+
     /// Each machine's sessions and what they use, from its nodes' `usage` as core sends it (resources.md §1;
     /// thread 6216 [8553]): every online node's on the machine (an offline one's are stale), the most memory
     /// first, `top` read from its pairs.
