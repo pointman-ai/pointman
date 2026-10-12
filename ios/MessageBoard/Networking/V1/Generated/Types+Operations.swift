@@ -2069,7 +2069,8 @@ internal enum Operations {
     }
     /// List Devices
     ///
-    /// Your devices' keys, oldest first.
+    /// Your devices' keys, oldest first, each with whether it's in: a root (pinned on a machine), joined
+    /// (let in by one that's in) or waiting. A change is a `device.updated` event.
     ///
     /// - Remark: HTTP `GET /me/devices`.
     /// - Remark: Generated from `#/paths//me/devices/get(listDevices)`.
@@ -2181,9 +2182,9 @@ internal enum Operations {
     }
     /// Add Device
     ///
-    /// This app's own key, made in its Secure Enclave (only its public half comes here): a node trusts it
-    /// once it's pinned on that machine by its fingerprint. The same key again is the same device. A device's
-    /// app only; audited.
+    /// This app's own key, made in its Secure Enclave (only its public half comes here): it waits until a
+    /// device that's in lets it in (POST …/join), or a machine pins it. The same key again is the same device.
+    /// A device's app only; audited.
     ///
     /// - Remark: HTTP `POST /me/devices`.
     /// - Remark: Generated from `#/paths//me/devices/post(addDevice)`.
@@ -2550,8 +2551,8 @@ internal enum Operations {
     }
     /// Remove Device
     ///
-    /// Forget one of your devices' keys here. Nodes that pinned it keep it until it's unpinned there
-    /// (`pointman devices remove`). A device's app only; audited.
+    /// Forget one of your devices' keys here. Whatever it let in leaves with it. Nodes that pinned it keep
+    /// it until it's unpinned there (`pointman devices remove`). A device's app only; audited.
     ///
     /// - Remark: HTTP `DELETE /me/devices/{device}`.
     /// - Remark: Generated from `#/paths//me/devices/{device}/delete(removeDevice)`.
@@ -2671,6 +2672,398 @@ internal enum Operations {
             /// - Throws: An error if `self` is not `.unprocessableContent`.
             /// - SeeAlso: `.unprocessableContent`.
             internal var unprocessableContent: Operations.RemoveDevice.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Join Device
+    ///
+    /// Let one of your devices with no join yet in (waiting, or a root on some machines that was never let
+    /// in), from another that's in: `signed` is `device.join` with its `ws`,
+    /// `device` (the fingerprint), `key` and `name`, and no `machine`: it holds on every machine. Core checks
+    /// the signature and that the signer is one of your devices that's in (a root on one of the workspace's
+    /// machines, or joined), then keeps the join; each node checks the chain of joins back to one of its own
+    /// roots (GET /v1/node/devices/{fingerprint}/chain). 409 once it has a join. A join signed by the same
+    /// sign-in's old key is a key replaced: the new device takes the old one's layouts, `share_panes`, kind and
+    /// name in pane addresses and settings, and the old one stays, unused. Owners only, through a device's app;
+    /// audited.
+    ///
+    /// - Remark: HTTP `POST /me/devices/{device}/join`.
+    /// - Remark: Generated from `#/paths//me/devices/{device}/join/post(joinDevice)`.
+    internal enum JoinDevice {
+        internal static let id: Swift.String = "joinDevice"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/me/devices/{device}/join/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/me/devices/{device}/join/POST/path/device`.
+                internal var device: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - device:
+                internal init(device: Swift.String) {
+                    self.device = device
+                }
+            }
+            internal var path: Operations.JoinDevice.Input.Path
+            /// - Remark: Generated from `#/paths/me/devices/{device}/join/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.JoinDevice.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.JoinDevice.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.JoinDevice.Input.Headers
+            /// - Remark: Generated from `#/paths/me/devices/{device}/join/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/me/devices/{device}/join/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.DeviceSigned)
+            }
+            internal var body: Operations.JoinDevice.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.JoinDevice.Input.Path,
+                headers: Operations.JoinDevice.Input.Headers = .init(),
+                body: Operations.JoinDevice.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/me/devices/{device}/join/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/me/devices/{device}/join/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.DeviceOut)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.DeviceOut {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.JoinDevice.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.JoinDevice.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//me/devices/{device}/join/post(joinDevice)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.JoinDevice.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.JoinDevice.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            internal struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/me/devices/{device}/join/POST/responses/422/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/me/devices/{device}/join/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.JoinDevice.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.JoinDevice.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//me/devices/{device}/join/post(joinDevice)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.JoinDevice.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Operations.JoinDevice.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Leave Device
+    ///
+    /// Take one of your devices out everywhere (a lost phone, say): `signed` is `device.leave` with its `ws`
+    /// and `device`, from any of your devices that's in, this one too. Its join goes, and every join that hangs
+    /// from it, so nothing it let in stays in; each one is a `device.updated`. A device pinned on a machine stays
+    /// a root there until it's unpinned (`pointman devices remove`). 409 when there's nothing to take out. Owners
+    /// only, through a device's app; audited.
+    ///
+    /// - Remark: HTTP `POST /me/devices/{device}/leave`.
+    /// - Remark: Generated from `#/paths//me/devices/{device}/leave/post(leaveDevice)`.
+    internal enum LeaveDevice {
+        internal static let id: Swift.String = "leaveDevice"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/me/devices/{device}/leave/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/me/devices/{device}/leave/POST/path/device`.
+                internal var device: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - device:
+                internal init(device: Swift.String) {
+                    self.device = device
+                }
+            }
+            internal var path: Operations.LeaveDevice.Input.Path
+            /// - Remark: Generated from `#/paths/me/devices/{device}/leave/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.LeaveDevice.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.LeaveDevice.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.LeaveDevice.Input.Headers
+            /// - Remark: Generated from `#/paths/me/devices/{device}/leave/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/me/devices/{device}/leave/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.DeviceSigned)
+            }
+            internal var body: Operations.LeaveDevice.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.LeaveDevice.Input.Path,
+                headers: Operations.LeaveDevice.Input.Headers = .init(),
+                body: Operations.LeaveDevice.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/me/devices/{device}/leave/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/me/devices/{device}/leave/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.DeviceOut)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.DeviceOut {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.LeaveDevice.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.LeaveDevice.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//me/devices/{device}/leave/post(leaveDevice)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.LeaveDevice.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.LeaveDevice.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            internal struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/me/devices/{device}/leave/POST/responses/422/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/me/devices/{device}/leave/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.LeaveDevice.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.LeaveDevice.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//me/devices/{device}/leave/post(leaveDevice)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.LeaveDevice.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Operations.LeaveDevice.Output.UnprocessableContent {
                 get throws {
                     switch self {
                     case let .unprocessableContent(response):
@@ -20331,412 +20724,6 @@ internal enum Operations {
             /// - Throws: An error if `self` is not `.unprocessableContent`.
             /// - SeeAlso: `.unprocessableContent`.
             internal var unprocessableContent: Operations.ApproveMachine.Output.UnprocessableContent {
-                get throws {
-                    switch self {
-                    case let .unprocessableContent(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "unprocessableContent",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        internal enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            internal init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            internal var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            internal static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Trust Device
-    ///
-    /// Trust one of your devices on a machine, from a device that machine trusts already: `signed` is
-    /// `device.allow` with the new device's fingerprint, signed behind Face ID or Touch ID. The machine's
-    /// node checks the signature, fetches the key by that fingerprint and pins it. The answer is the job:
-    /// follow it as any job (GET …/jobs/{job}, `job.updated` events); its result says what the node did.
-    /// Owners only, through a device's app; audited. 409 while the machine's node isn't on the stream taking
-    /// device approvals (a signature is good for a minute, so it can't wait).
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/machines/{machine}/devices`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/devices/post(trustDevice)`.
-    internal enum TrustDevice {
-        internal static let id: Swift.String = "trustDevice"
-        internal struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/workspaces/{ws}/machines/{machine}/devices/POST/path`.
-            internal struct Path: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/workspaces/{ws}/machines/{machine}/devices/POST/path/machine`.
-                internal var machine: Swift.String
-                /// - Remark: Generated from `#/paths/workspaces/{ws}/machines/{machine}/devices/POST/path/ws`.
-                internal var ws: Swift.String
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - machine:
-                ///   - ws:
-                internal init(
-                    machine: Swift.String,
-                    ws: Swift.String
-                ) {
-                    self.machine = machine
-                    self.ws = ws
-                }
-            }
-            internal var path: Operations.TrustDevice.Input.Path
-            /// - Remark: Generated from `#/paths/workspaces/{ws}/machines/{machine}/devices/POST/header`.
-            internal struct Headers: Sendable, Hashable {
-                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.TrustDevice.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.TrustDevice.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            internal var headers: Operations.TrustDevice.Input.Headers
-            /// - Remark: Generated from `#/paths/workspaces/{ws}/machines/{machine}/devices/POST/requestBody`.
-            internal enum Body: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/workspaces/{ws}/machines/{machine}/devices/POST/requestBody/content/application\/json`.
-                case json(Components.Schemas.DeviceApproval)
-            }
-            internal var body: Operations.TrustDevice.Input.Body
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - headers:
-            ///   - body:
-            internal init(
-                path: Operations.TrustDevice.Input.Path,
-                headers: Operations.TrustDevice.Input.Headers = .init(),
-                body: Operations.TrustDevice.Input.Body
-            ) {
-                self.path = path
-                self.headers = headers
-                self.body = body
-            }
-        }
-        internal enum Output: Sendable, Hashable {
-            internal struct Accepted: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/workspaces/{ws}/machines/{machine}/devices/POST/responses/202/content`.
-                internal enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/workspaces/{ws}/machines/{machine}/devices/POST/responses/202/content/application\/json`.
-                    case json(Components.Schemas.JobOut)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    internal var json: Components.Schemas.JobOut {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                internal var body: Operations.TrustDevice.Output.Accepted.Body
-                /// Creates a new `Accepted`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                internal init(body: Operations.TrustDevice.Output.Accepted.Body) {
-                    self.body = body
-                }
-            }
-            /// Successful Response
-            ///
-            /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/devices/post(trustDevice)/responses/202`.
-            ///
-            /// HTTP response code: `202 accepted`.
-            case accepted(Operations.TrustDevice.Output.Accepted)
-            /// The associated value of the enum case if `self` is `.accepted`.
-            ///
-            /// - Throws: An error if `self` is not `.accepted`.
-            /// - SeeAlso: `.accepted`.
-            internal var accepted: Operations.TrustDevice.Output.Accepted {
-                get throws {
-                    switch self {
-                    case let .accepted(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "accepted",
-                            response: self
-                        )
-                    }
-                }
-            }
-            internal struct UnprocessableContent: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/workspaces/{ws}/machines/{machine}/devices/POST/responses/422/content`.
-                internal enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/workspaces/{ws}/machines/{machine}/devices/POST/responses/422/content/application\/json`.
-                    case json(Components.Schemas.HTTPValidationError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    internal var json: Components.Schemas.HTTPValidationError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                internal var body: Operations.TrustDevice.Output.UnprocessableContent.Body
-                /// Creates a new `UnprocessableContent`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                internal init(body: Operations.TrustDevice.Output.UnprocessableContent.Body) {
-                    self.body = body
-                }
-            }
-            /// Validation Error
-            ///
-            /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/devices/post(trustDevice)/responses/422`.
-            ///
-            /// HTTP response code: `422 unprocessableContent`.
-            case unprocessableContent(Operations.TrustDevice.Output.UnprocessableContent)
-            /// The associated value of the enum case if `self` is `.unprocessableContent`.
-            ///
-            /// - Throws: An error if `self` is not `.unprocessableContent`.
-            /// - SeeAlso: `.unprocessableContent`.
-            internal var unprocessableContent: Operations.TrustDevice.Output.UnprocessableContent {
-                get throws {
-                    switch self {
-                    case let .unprocessableContent(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "unprocessableContent",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        internal enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            internal init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            internal var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            internal static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Untrust Device
-    ///
-    /// Stop trusting a device on a machine (a lost phone, say), from one it trusts: `signed` is
-    /// `device.remove` with that fingerprint. The node unpins it, unless it's the last one there. Answered,
-    /// and refused, as trusting one is.
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/machines/{machine}/devices/{fingerprint}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/devices/{fingerprint}/delete(untrustDevice)`.
-    internal enum UntrustDevice {
-        internal static let id: Swift.String = "untrustDevice"
-        internal struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/workspaces/{ws}/machines/{machine}/devices/{fingerprint}/DELETE/path`.
-            internal struct Path: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/workspaces/{ws}/machines/{machine}/devices/{fingerprint}/DELETE/path/machine`.
-                internal var machine: Swift.String
-                /// - Remark: Generated from `#/paths/workspaces/{ws}/machines/{machine}/devices/{fingerprint}/DELETE/path/fingerprint`.
-                internal var fingerprint: Swift.String
-                /// - Remark: Generated from `#/paths/workspaces/{ws}/machines/{machine}/devices/{fingerprint}/DELETE/path/ws`.
-                internal var ws: Swift.String
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - machine:
-                ///   - fingerprint:
-                ///   - ws:
-                internal init(
-                    machine: Swift.String,
-                    fingerprint: Swift.String,
-                    ws: Swift.String
-                ) {
-                    self.machine = machine
-                    self.fingerprint = fingerprint
-                    self.ws = ws
-                }
-            }
-            internal var path: Operations.UntrustDevice.Input.Path
-            /// - Remark: Generated from `#/paths/workspaces/{ws}/machines/{machine}/devices/{fingerprint}/DELETE/header`.
-            internal struct Headers: Sendable, Hashable {
-                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.UntrustDevice.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.UntrustDevice.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            internal var headers: Operations.UntrustDevice.Input.Headers
-            /// - Remark: Generated from `#/paths/workspaces/{ws}/machines/{machine}/devices/{fingerprint}/DELETE/requestBody`.
-            internal enum Body: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/workspaces/{ws}/machines/{machine}/devices/{fingerprint}/DELETE/requestBody/content/application\/json`.
-                case json(Components.Schemas.DeviceApproval)
-            }
-            internal var body: Operations.UntrustDevice.Input.Body
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - headers:
-            ///   - body:
-            internal init(
-                path: Operations.UntrustDevice.Input.Path,
-                headers: Operations.UntrustDevice.Input.Headers = .init(),
-                body: Operations.UntrustDevice.Input.Body
-            ) {
-                self.path = path
-                self.headers = headers
-                self.body = body
-            }
-        }
-        internal enum Output: Sendable, Hashable {
-            internal struct Accepted: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/workspaces/{ws}/machines/{machine}/devices/{fingerprint}/DELETE/responses/202/content`.
-                internal enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/workspaces/{ws}/machines/{machine}/devices/{fingerprint}/DELETE/responses/202/content/application\/json`.
-                    case json(Components.Schemas.JobOut)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    internal var json: Components.Schemas.JobOut {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                internal var body: Operations.UntrustDevice.Output.Accepted.Body
-                /// Creates a new `Accepted`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                internal init(body: Operations.UntrustDevice.Output.Accepted.Body) {
-                    self.body = body
-                }
-            }
-            /// Successful Response
-            ///
-            /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/devices/{fingerprint}/delete(untrustDevice)/responses/202`.
-            ///
-            /// HTTP response code: `202 accepted`.
-            case accepted(Operations.UntrustDevice.Output.Accepted)
-            /// The associated value of the enum case if `self` is `.accepted`.
-            ///
-            /// - Throws: An error if `self` is not `.accepted`.
-            /// - SeeAlso: `.accepted`.
-            internal var accepted: Operations.UntrustDevice.Output.Accepted {
-                get throws {
-                    switch self {
-                    case let .accepted(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "accepted",
-                            response: self
-                        )
-                    }
-                }
-            }
-            internal struct UnprocessableContent: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/workspaces/{ws}/machines/{machine}/devices/{fingerprint}/DELETE/responses/422/content`.
-                internal enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/workspaces/{ws}/machines/{machine}/devices/{fingerprint}/DELETE/responses/422/content/application\/json`.
-                    case json(Components.Schemas.HTTPValidationError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    internal var json: Components.Schemas.HTTPValidationError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                internal var body: Operations.UntrustDevice.Output.UnprocessableContent.Body
-                /// Creates a new `UnprocessableContent`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                internal init(body: Operations.UntrustDevice.Output.UnprocessableContent.Body) {
-                    self.body = body
-                }
-            }
-            /// Validation Error
-            ///
-            /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/devices/{fingerprint}/delete(untrustDevice)/responses/422`.
-            ///
-            /// HTTP response code: `422 unprocessableContent`.
-            case unprocessableContent(Operations.UntrustDevice.Output.UnprocessableContent)
-            /// The associated value of the enum case if `self` is `.unprocessableContent`.
-            ///
-            /// - Throws: An error if `self` is not `.unprocessableContent`.
-            /// - SeeAlso: `.unprocessableContent`.
-            internal var unprocessableContent: Operations.UntrustDevice.Output.UnprocessableContent {
                 get throws {
                     switch self {
                     case let .unprocessableContent(response):

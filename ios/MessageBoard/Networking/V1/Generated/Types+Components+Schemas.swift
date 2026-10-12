@@ -1774,28 +1774,15 @@ extension Components {
                 case status
             }
         }
-        /// - Remark: Generated from `#/components/schemas/DeviceApproval`.
-        internal struct DeviceApproval: Codable, Hashable, Sendable {
-            /// op "device.allow" (or "device.remove"), with ws, machine and device: the fingerprint of the device to trust (or stop trusting) there, signed by one of your devices that machine trusts
-            ///
-            /// - Remark: Generated from `#/components/schemas/DeviceApproval/signed`.
-            internal var signed: Components.Schemas.Signed
-            /// Creates a new `DeviceApproval`.
-            ///
-            /// - Parameters:
-            ///   - signed: op "device.allow" (or "device.remove"), with ws, machine and device: the fingerprint of the device to trust (or stop trusting) there, signed by one of your devices that machine trusts
-            internal init(signed: Components.Schemas.Signed) {
-                self.signed = signed
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case signed
-            }
-        }
-        /// An app's own key, made in its Secure Enclave: a node trusts it once it's pinned there by fingerprint
-        /// (`pointman devices add`).
+        /// An app's own key, made in its Secure Enclave: every machine trusts it once it's in, pinned on a machine
+        /// (`pointman init`) or let in by one of your devices that's in (docs/dev/terminals-signing.md).
         ///
         /// - Remark: Generated from `#/components/schemas/DeviceOut`.
         internal struct DeviceOut: Codable, Hashable, Sendable {
+            /// joined: the fingerprint of the device that let it in
+            ///
+            /// - Remark: Generated from `#/components/schemas/DeviceOut/approved_by`.
+            internal var approvedBy: Swift.String?
             /// - Remark: Generated from `#/components/schemas/DeviceOut/created_at`.
             internal var createdAt: Swift.String
             /// registered by the app making this request
@@ -1812,45 +1799,73 @@ extension Components {
             internal var key: Swift.String
             /// - Remark: Generated from `#/components/schemas/DeviceOut/name`.
             internal var name: Swift.String
+            /// the machines that pinned it, as their heartbeats say
+            ///
+            /// - Remark: Generated from `#/components/schemas/DeviceOut/roots_on`.
+            internal var rootsOn: [Swift.String]?
             /// shares its panes with the person's other devices that share (PUT /v1/me/devices/{id})
             ///
             /// - Remark: Generated from `#/components/schemas/DeviceOut/shares`.
             internal var shares: Swift.Bool?
+            /// root: pinned on a machine; joined: let in by one of your devices that's in; waiting: neither yet (Let in signs device.join for it)
+            ///
+            /// - Remark: Generated from `#/components/schemas/DeviceOut/state`.
+            internal enum StatePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case root = "root"
+                case joined = "joined"
+                case waiting = "waiting"
+            }
+            /// root: pinned on a machine; joined: let in by one of your devices that's in; waiting: neither yet (Let in signs device.join for it)
+            ///
+            /// - Remark: Generated from `#/components/schemas/DeviceOut/state`.
+            internal var state: Components.Schemas.DeviceOut.StatePayload?
             /// Creates a new `DeviceOut`.
             ///
             /// - Parameters:
+            ///   - approvedBy: joined: the fingerprint of the device that let it in
             ///   - createdAt:
             ///   - current: registered by the app making this request
             ///   - fingerprint: the first 16 hex of SHA-256 over its 65 bytes
             ///   - id:
             ///   - key:
             ///   - name:
+            ///   - rootsOn: the machines that pinned it, as their heartbeats say
             ///   - shares: shares its panes with the person's other devices that share (PUT /v1/me/devices/{id})
+            ///   - state: root: pinned on a machine; joined: let in by one of your devices that's in; waiting: neither yet (Let in signs device.join for it)
             internal init(
+                approvedBy: Swift.String? = nil,
                 createdAt: Swift.String,
                 current: Swift.Bool? = nil,
                 fingerprint: Swift.String,
                 id: Swift.String,
                 key: Swift.String,
                 name: Swift.String,
-                shares: Swift.Bool? = nil
+                rootsOn: [Swift.String]? = nil,
+                shares: Swift.Bool? = nil,
+                state: Components.Schemas.DeviceOut.StatePayload? = nil
             ) {
+                self.approvedBy = approvedBy
                 self.createdAt = createdAt
                 self.current = current
                 self.fingerprint = fingerprint
                 self.id = id
                 self.key = key
                 self.name = name
+                self.rootsOn = rootsOn
                 self.shares = shares
+                self.state = state
             }
             internal enum CodingKeys: String, CodingKey {
+                case approvedBy = "approved_by"
                 case createdAt = "created_at"
                 case current
                 case fingerprint
                 case id
                 case key
                 case name
+                case rootsOn = "roots_on"
                 case shares
+                case state
             }
         }
         /// - Remark: Generated from `#/components/schemas/DeviceSettings`.
@@ -1868,6 +1883,23 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case sharePanes = "share_panes"
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/DeviceSigned`.
+        internal struct DeviceSigned: Codable, Hashable, Sendable {
+            /// op "device.join", with ws, device (the fingerprint of the device to let in), key (its key) and name; or "device.leave", with ws and device. No machine: it holds on every machine. Signed by one of your devices that's in
+            ///
+            /// - Remark: Generated from `#/components/schemas/DeviceSigned/signed`.
+            internal var signed: Components.Schemas.Signed
+            /// Creates a new `DeviceSigned`.
+            ///
+            /// - Parameters:
+            ///   - signed: op "device.join", with ws, device (the fingerprint of the device to let in), key (its key) and name; or "device.leave", with ws and device. No machine: it holds on every machine. Signed by one of your devices that's in
+            internal init(signed: Components.Schemas.Signed) {
+                self.signed = signed
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case signed
             }
         }
         /// - Remark: Generated from `#/components/schemas/DocOut`.
@@ -2095,7 +2127,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/today`.
             internal var today: Components.Schemas.TodayUpdated?
-            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | today.updated (Today's sections changed: `today` names them)
+            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/type`.
             internal var _type: Swift.String
@@ -2135,7 +2167,7 @@ extension Components {
             ///   - themes: themes.updated (yours): your themes' version now; GET /v1/me/themes has them
             ///   - thread:
             ///   - today: today.updated: which of Today's sections changed, and its version now
-            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | today.updated (Today's sections changed: `today` names them)
+            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them)
             ///   - work: work.updated: that agent at work now, as GET …/at-work shows it (empty: it's stopped)
             ///   - workspace:
             internal init(
@@ -5110,7 +5142,7 @@ extension Components {
             internal var approvedBy: Swift.String?
             /// - Remark: Generated from `#/components/schemas/MachineKeyOut/approved_fingerprint`.
             internal var approvedFingerprint: Swift.String?
-            /// the devices its node has pinned, by fingerprint, as it last said: where each of your devices is trusted (empty when it pins none, or doesn't say)
+            /// the devices its node has pinned, its roots, by fingerprint, as it last said (empty when it pins none, or doesn't say)
             ///
             /// - Remark: Generated from `#/components/schemas/MachineKeyOut/devices`.
             internal var devices: [Swift.String]?
@@ -5136,7 +5168,7 @@ extension Components {
             ///   - approvedAt:
             ///   - approvedBy:
             ///   - approvedFingerprint:
-            ///   - devices: the devices its node has pinned, by fingerprint, as it last said: where each of your devices is trusted (empty when it pins none, or doesn't say)
+            ///   - devices: the devices its node has pinned, its roots, by fingerprint, as it last said (empty when it pins none, or doesn't say)
             ///   - fingerprint: the key it sent: compare it with what the machine shows
             ///   - key: the approved public key (base64), to seal to; null until approved
             ///   - machine:
@@ -9966,7 +9998,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Signed/device`.
             internal var device: Swift.String
-            /// JSON, sorted keys and no spaces: what's asked, with ws, machine, ts (unix seconds) and nonce (32 hex)
+            /// JSON, sorted keys and no spaces: what's asked, with ws, ts (unix seconds) and nonce (32 hex), and machine for what one machine does
             ///
             /// - Remark: Generated from `#/components/schemas/Signed/payload`.
             internal var payload: Swift.String
@@ -9978,7 +10010,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - device: the device's fingerprint
-            ///   - payload: JSON, sorted keys and no spaces: what's asked, with ws, machine, ts (unix seconds) and nonce (32 hex)
+            ///   - payload: JSON, sorted keys and no spaces: what's asked, with ws, ts (unix seconds) and nonce (32 hex), and machine for what one machine does
             ///   - signature: ECDSA P-256 over SHA-256 of "pointman-sig-v1\n" + payload, base64 of the raw r‖s (64 bytes)
             internal init(
                 device: Swift.String,

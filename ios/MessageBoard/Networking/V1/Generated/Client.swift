@@ -1098,7 +1098,8 @@ internal struct Client: APIProtocol {
     }
     /// List Devices
     ///
-    /// Your devices' keys, oldest first.
+    /// Your devices' keys, oldest first, each with whether it's in: a root (pinned on a machine), joined
+    /// (let in by one that's in) or waiting. A change is a `device.updated` event.
     ///
     /// - Remark: HTTP `GET /me/devices`.
     /// - Remark: Generated from `#/paths//me/devices/get(listDevices)`.
@@ -1160,9 +1161,9 @@ internal struct Client: APIProtocol {
     }
     /// Add Device
     ///
-    /// This app's own key, made in its Secure Enclave (only its public half comes here): a node trusts it
-    /// once it's pinned on that machine by its fingerprint. The same key again is the same device. A device's
-    /// app only; audited.
+    /// This app's own key, made in its Secure Enclave (only its public half comes here): it waits until a
+    /// device that's in lets it in (POST …/join), or a machine pins it. The same key again is the same device.
+    /// A device's app only; audited.
     ///
     /// - Remark: HTTP `POST /me/devices`.
     /// - Remark: Generated from `#/paths//me/devices/post(addDevice)`.
@@ -1353,8 +1354,8 @@ internal struct Client: APIProtocol {
     }
     /// Remove Device
     ///
-    /// Forget one of your devices' keys here. Nodes that pinned it keep it until it's unpinned there
-    /// (`pointman devices remove`). A device's app only; audited.
+    /// Forget one of your devices' keys here. Whatever it let in leaves with it. Nodes that pinned it keep
+    /// it until it's unpinned there (`pointman devices remove`). A device's app only; audited.
     ///
     /// - Remark: HTTP `DELETE /me/devices/{device}`.
     /// - Remark: Generated from `#/paths//me/devices/{device}/delete(removeDevice)`.
@@ -1387,6 +1388,208 @@ internal struct Client: APIProtocol {
                 case 422:
                     let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
                     let body: Operations.RemoveDevice.Output.UnprocessableContent.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.HTTPValidationError.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .unprocessableContent(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Join Device
+    ///
+    /// Let one of your devices with no join yet in (waiting, or a root on some machines that was never let
+    /// in), from another that's in: `signed` is `device.join` with its `ws`,
+    /// `device` (the fingerprint), `key` and `name`, and no `machine`: it holds on every machine. Core checks
+    /// the signature and that the signer is one of your devices that's in (a root on one of the workspace's
+    /// machines, or joined), then keeps the join; each node checks the chain of joins back to one of its own
+    /// roots (GET /v1/node/devices/{fingerprint}/chain). 409 once it has a join. A join signed by the same
+    /// sign-in's old key is a key replaced: the new device takes the old one's layouts, `share_panes`, kind and
+    /// name in pane addresses and settings, and the old one stays, unused. Owners only, through a device's app;
+    /// audited.
+    ///
+    /// - Remark: HTTP `POST /me/devices/{device}/join`.
+    /// - Remark: Generated from `#/paths//me/devices/{device}/join/post(joinDevice)`.
+    internal func joinDevice(_ input: Operations.JoinDevice.Input) async throws -> Operations.JoinDevice.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.JoinDevice.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/me/devices/{}/join",
+                    parameters: [
+                        input.path.device
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.JoinDevice.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.DeviceOut.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                case 422:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.JoinDevice.Output.UnprocessableContent.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.HTTPValidationError.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .unprocessableContent(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Leave Device
+    ///
+    /// Take one of your devices out everywhere (a lost phone, say): `signed` is `device.leave` with its `ws`
+    /// and `device`, from any of your devices that's in, this one too. Its join goes, and every join that hangs
+    /// from it, so nothing it let in stays in; each one is a `device.updated`. A device pinned on a machine stays
+    /// a root there until it's unpinned (`pointman devices remove`). 409 when there's nothing to take out. Owners
+    /// only, through a device's app; audited.
+    ///
+    /// - Remark: HTTP `POST /me/devices/{device}/leave`.
+    /// - Remark: Generated from `#/paths//me/devices/{device}/leave/post(leaveDevice)`.
+    internal func leaveDevice(_ input: Operations.LeaveDevice.Input) async throws -> Operations.LeaveDevice.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.LeaveDevice.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/me/devices/{}/leave",
+                    parameters: [
+                        input.path.device
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.LeaveDevice.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.DeviceOut.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                case 422:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.LeaveDevice.Output.UnprocessableContent.Body
                     let chosenContentType = try converter.bestContentType(
                         received: contentType,
                         options: [
@@ -10005,206 +10208,6 @@ internal struct Client: APIProtocol {
                 case 422:
                     let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
                     let body: Operations.ApproveMachine.Output.UnprocessableContent.Body
-                    let chosenContentType = try converter.bestContentType(
-                        received: contentType,
-                        options: [
-                            "application/json"
-                        ]
-                    )
-                    switch chosenContentType {
-                    case "application/json":
-                        body = try await converter.getResponseBodyAsJSON(
-                            Components.Schemas.HTTPValidationError.self,
-                            from: responseBody,
-                            transforming: { value in
-                                .json(value)
-                            }
-                        )
-                    default:
-                        preconditionFailure("bestContentType chose an invalid content type.")
-                    }
-                    return .unprocessableContent(.init(body: body))
-                default:
-                    return .undocumented(
-                        statusCode: response.status.code,
-                        .init(
-                            headerFields: response.headerFields,
-                            body: responseBody
-                        )
-                    )
-                }
-            }
-        )
-    }
-    /// Trust Device
-    ///
-    /// Trust one of your devices on a machine, from a device that machine trusts already: `signed` is
-    /// `device.allow` with the new device's fingerprint, signed behind Face ID or Touch ID. The machine's
-    /// node checks the signature, fetches the key by that fingerprint and pins it. The answer is the job:
-    /// follow it as any job (GET …/jobs/{job}, `job.updated` events); its result says what the node did.
-    /// Owners only, through a device's app; audited. 409 while the machine's node isn't on the stream taking
-    /// device approvals (a signature is good for a minute, so it can't wait).
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/machines/{machine}/devices`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/devices/post(trustDevice)`.
-    internal func trustDevice(_ input: Operations.TrustDevice.Input) async throws -> Operations.TrustDevice.Output {
-        try await client.send(
-            input: input,
-            forOperation: Operations.TrustDevice.id,
-            serializer: { input in
-                let path = try converter.renderedPath(
-                    template: "/workspaces/{}/machines/{}/devices",
-                    parameters: [
-                        input.path.ws,
-                        input.path.machine
-                    ]
-                )
-                var request: HTTPTypes.HTTPRequest = .init(
-                    soar_path: path,
-                    method: .post
-                )
-                suppressMutabilityWarning(&request)
-                converter.setAcceptHeader(
-                    in: &request.headerFields,
-                    contentTypes: input.headers.accept
-                )
-                let body: OpenAPIRuntime.HTTPBody?
-                switch input.body {
-                case let .json(value):
-                    body = try converter.setRequiredRequestBodyAsJSON(
-                        value,
-                        headerFields: &request.headerFields,
-                        contentType: "application/json; charset=utf-8"
-                    )
-                }
-                return (request, body)
-            },
-            deserializer: { response, responseBody in
-                switch response.status.code {
-                case 202:
-                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
-                    let body: Operations.TrustDevice.Output.Accepted.Body
-                    let chosenContentType = try converter.bestContentType(
-                        received: contentType,
-                        options: [
-                            "application/json"
-                        ]
-                    )
-                    switch chosenContentType {
-                    case "application/json":
-                        body = try await converter.getResponseBodyAsJSON(
-                            Components.Schemas.JobOut.self,
-                            from: responseBody,
-                            transforming: { value in
-                                .json(value)
-                            }
-                        )
-                    default:
-                        preconditionFailure("bestContentType chose an invalid content type.")
-                    }
-                    return .accepted(.init(body: body))
-                case 422:
-                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
-                    let body: Operations.TrustDevice.Output.UnprocessableContent.Body
-                    let chosenContentType = try converter.bestContentType(
-                        received: contentType,
-                        options: [
-                            "application/json"
-                        ]
-                    )
-                    switch chosenContentType {
-                    case "application/json":
-                        body = try await converter.getResponseBodyAsJSON(
-                            Components.Schemas.HTTPValidationError.self,
-                            from: responseBody,
-                            transforming: { value in
-                                .json(value)
-                            }
-                        )
-                    default:
-                        preconditionFailure("bestContentType chose an invalid content type.")
-                    }
-                    return .unprocessableContent(.init(body: body))
-                default:
-                    return .undocumented(
-                        statusCode: response.status.code,
-                        .init(
-                            headerFields: response.headerFields,
-                            body: responseBody
-                        )
-                    )
-                }
-            }
-        )
-    }
-    /// Untrust Device
-    ///
-    /// Stop trusting a device on a machine (a lost phone, say), from one it trusts: `signed` is
-    /// `device.remove` with that fingerprint. The node unpins it, unless it's the last one there. Answered,
-    /// and refused, as trusting one is.
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/machines/{machine}/devices/{fingerprint}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/devices/{fingerprint}/delete(untrustDevice)`.
-    internal func untrustDevice(_ input: Operations.UntrustDevice.Input) async throws -> Operations.UntrustDevice.Output {
-        try await client.send(
-            input: input,
-            forOperation: Operations.UntrustDevice.id,
-            serializer: { input in
-                let path = try converter.renderedPath(
-                    template: "/workspaces/{}/machines/{}/devices/{}",
-                    parameters: [
-                        input.path.ws,
-                        input.path.machine,
-                        input.path.fingerprint
-                    ]
-                )
-                var request: HTTPTypes.HTTPRequest = .init(
-                    soar_path: path,
-                    method: .delete
-                )
-                suppressMutabilityWarning(&request)
-                converter.setAcceptHeader(
-                    in: &request.headerFields,
-                    contentTypes: input.headers.accept
-                )
-                let body: OpenAPIRuntime.HTTPBody?
-                switch input.body {
-                case let .json(value):
-                    body = try converter.setRequiredRequestBodyAsJSON(
-                        value,
-                        headerFields: &request.headerFields,
-                        contentType: "application/json; charset=utf-8"
-                    )
-                }
-                return (request, body)
-            },
-            deserializer: { response, responseBody in
-                switch response.status.code {
-                case 202:
-                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
-                    let body: Operations.UntrustDevice.Output.Accepted.Body
-                    let chosenContentType = try converter.bestContentType(
-                        received: contentType,
-                        options: [
-                            "application/json"
-                        ]
-                    )
-                    switch chosenContentType {
-                    case "application/json":
-                        body = try await converter.getResponseBodyAsJSON(
-                            Components.Schemas.JobOut.self,
-                            from: responseBody,
-                            transforming: { value in
-                                .json(value)
-                            }
-                        )
-                    default:
-                        preconditionFailure("bestContentType chose an invalid content type.")
-                    }
-                    return .accepted(.init(body: body))
-                case 422:
-                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
-                    let body: Operations.UntrustDevice.Output.UnprocessableContent.Body
                     let chosenContentType = try converter.bestContentType(
                         received: contentType,
                         options: [

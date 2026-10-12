@@ -1271,22 +1271,17 @@
     "title": "DecisionOut",
     "type": "object"
    },
-   "DeviceApproval": {
-    "properties": {
-     "signed": {
-      "$ref": "#/components/schemas/Signed",
-      "description": "op \"device.allow\" (or \"device.remove\"), with ws, machine and device: the fingerprint of the device to trust (or stop trusting) there, signed by one of your devices that machine trusts"
-     }
-    },
-    "required": [
-     "signed"
-    ],
-    "title": "DeviceApproval",
-    "type": "object"
-   },
    "DeviceOut": {
-    "description": "An app's own key, made in its Secure Enclave: a node trusts it once it's pinned there by fingerprint\n(`pointman devices add`).",
+    "description": "An app's own key, made in its Secure Enclave: every machine trusts it once it's in, pinned on a machine\n(`pointman init`) or let in by one of your devices that's in (docs/dev/terminals-signing.md).",
     "properties": {
+     "approved_by": {
+      "description": "joined: the fingerprint of the device that let it in",
+      "examples": [
+       "1A2B-3C4D-5E6F-7A8B"
+      ],
+      "title": "Approved By",
+      "type": "string"
+     },
      "created_at": {
       "title": "Created At",
       "type": "string"
@@ -1320,11 +1315,35 @@
       "title": "Name",
       "type": "string"
      },
+     "roots_on": {
+      "description": "the machines that pinned it, as their heartbeats say",
+      "examples": [
+       [
+        "studio"
+       ]
+      ],
+      "items": {
+       "type": "string"
+      },
+      "title": "Roots On",
+      "type": "array"
+     },
      "shares": {
       "default": false,
       "description": "shares its panes with the person's other devices that share (PUT /v1/me/devices/{id})",
       "title": "Shares",
       "type": "boolean"
+     },
+     "state": {
+      "default": "waiting",
+      "description": "root: pinned on a machine; joined: let in by one of your devices that's in; waiting: neither yet (Let in signs device.join for it)",
+      "enum": [
+       "root",
+       "joined",
+       "waiting"
+      ],
+      "title": "State",
+      "type": "string"
      }
     },
     "required": [
@@ -1349,6 +1368,19 @@
      "share_panes"
     ],
     "title": "DeviceSettings",
+    "type": "object"
+   },
+   "DeviceSigned": {
+    "properties": {
+     "signed": {
+      "$ref": "#/components/schemas/Signed",
+      "description": "op \"device.join\", with ws, device (the fingerprint of the device to let in), key (its key) and name; or \"device.leave\", with ws and device. No machine: it holds on every machine. Signed by one of your devices that's in"
+     }
+    },
+    "required": [
+     "signed"
+    ],
+    "title": "DeviceSigned",
     "type": "object"
    },
    "DocOut": {
@@ -1585,7 +1617,7 @@
       "description": "today.updated: which of Today's sections changed, and its version now"
      },
      "type": {
-      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | today.updated (Today's sections changed: `today` names them)",
+      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them)",
       "examples": [
        "post.created"
       ],
@@ -3741,7 +3773,7 @@
       "type": "string"
      },
      "devices": {
-      "description": "the devices its node has pinned, by fingerprint, as it last said: where each of your devices is trusted (empty when it pins none, or doesn't say)",
+      "description": "the devices its node has pinned, its roots, by fingerprint, as it last said (empty when it pins none, or doesn't say)",
       "examples": [
        [
         "1A2B-3C4D-5E6F-7A8B"
@@ -4531,7 +4563,7 @@
      },
      "extension": {
       "examples": [
-       "github"
+       "linear"
       ],
       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
       "title": "Extension",
@@ -4546,7 +4578,7 @@
      "open": {
       "description": "which of the extension's [[panes]]",
       "examples": [
-       "view"
+       "board"
       ],
       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
       "title": "Open",
@@ -4557,7 +4589,7 @@
       "description": "what to show, as the extension takes it (at most 4 KiB)",
       "examples": [
        {
-        "url": "https://github.com/pointman-ai/pointman/pull/42"
+        "project": "ALA"
        }
       ],
       "title": "Target",
@@ -7374,7 +7406,7 @@
       "type": "string"
      },
      "payload": {
-      "description": "JSON, sorted keys and no spaces: what's asked, with ws, machine, ts (unix seconds) and nonce (32 hex)",
+      "description": "JSON, sorted keys and no spaces: what's asked, with ws, ts (unix seconds) and nonce (32 hex), and machine for what one machine does",
       "maxLength": 4096,
       "title": "Payload",
       "type": "string"
@@ -9645,7 +9677,7 @@
   },
   "/me/devices": {
    "get": {
-    "description": "Your devices' keys, oldest first.",
+    "description": "Your devices' keys, oldest first, each with whether it's in: a root (pinned on a machine), joined\n(let in by one that's in) or waiting. A change is a `device.updated` event.",
     "operationId": "listDevices",
     "responses": {
      "200": {
@@ -9674,7 +9706,7 @@
     ]
    },
    "post": {
-    "description": "This app's own key, made in its Secure Enclave (only its public half comes here): a node trusts it\nonce it's pinned on that machine by its fingerprint. The same key again is the same device. A device's\napp only; audited.",
+    "description": "This app's own key, made in its Secure Enclave (only its public half comes here): it waits until a\ndevice that's in lets it in (POST \u2026/join), or a machine pins it. The same key again is the same device.\nA device's app only; audited.",
     "operationId": "addDevice",
     "requestBody": {
      "content": {
@@ -9721,7 +9753,7 @@
   },
   "/me/devices/{device}": {
    "delete": {
-    "description": "Forget one of your devices' keys here. Nodes that pinned it keep it until it's unpinned there\n(`pointman devices remove`). A device's app only; audited.",
+    "description": "Forget one of your devices' keys here. Whatever it let in leaves with it. Nodes that pinned it keep\nit until it's unpinned there (`pointman devices remove`). A device's app only; audited.",
     "operationId": "removeDevice",
     "parameters": [
      {
@@ -9811,6 +9843,122 @@
      }
     ],
     "summary": "Set Device",
+    "tags": [
+     "you"
+    ]
+   }
+  },
+  "/me/devices/{device}/join": {
+   "post": {
+    "description": "Let one of your devices with no join yet in (waiting, or a root on some machines that was never let\nin), from another that's in: `signed` is `device.join` with its `ws`,\n`device` (the fingerprint), `key` and `name`, and no `machine`: it holds on every machine. Core checks\nthe signature and that the signer is one of your devices that's in (a root on one of the workspace's\nmachines, or joined), then keeps the join; each node checks the chain of joins back to one of its own\nroots (GET /v1/node/devices/{fingerprint}/chain). 409 once it has a join. A join signed by the same\nsign-in's old key is a key replaced: the new device takes the old one's layouts, `share_panes`, kind and\nname in pane addresses and settings, and the old one stays, unused. Owners only, through a device's app;\naudited.",
+    "operationId": "joinDevice",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "device",
+      "required": true,
+      "schema": {
+       "title": "Device",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DeviceSigned"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DeviceOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Join Device",
+    "tags": [
+     "you"
+    ]
+   }
+  },
+  "/me/devices/{device}/leave": {
+   "post": {
+    "description": "Take one of your devices out everywhere (a lost phone, say): `signed` is `device.leave` with its `ws`\nand `device`, from any of your devices that's in, this one too. Its join goes, and every join that hangs\nfrom it, so nothing it let in stays in; each one is a `device.updated`. A device pinned on a machine stays\na root there until it's unpinned (`pointman devices remove`). 409 when there's nothing to take out. Owners\nonly, through a device's app; audited.",
+    "operationId": "leaveDevice",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "device",
+      "required": true,
+      "schema": {
+       "title": "Device",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DeviceSigned"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DeviceOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Leave Device",
     "tags": [
      "you"
     ]
@@ -15492,149 +15640,6 @@
     "summary": "Approve Machine",
     "tags": [
      "nodes"
-    ]
-   }
-  },
-  "/workspaces/{ws}/machines/{machine}/devices": {
-   "post": {
-    "description": "Trust one of your devices on a machine, from a device that machine trusts already: `signed` is\n`device.allow` with the new device's fingerprint, signed behind Face ID or Touch ID. The machine's\nnode checks the signature, fetches the key by that fingerprint and pins it. The answer is the job:\nfollow it as any job (GET \u2026/jobs/{job}, `job.updated` events); its result says what the node did.\nOwners only, through a device's app; audited. 409 while the machine's node isn't on the stream taking\ndevice approvals (a signature is good for a minute, so it can't wait).",
-    "operationId": "trustDevice",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "machine",
-      "required": true,
-      "schema": {
-       "title": "Machine",
-       "type": "string"
-      }
-     },
-     {
-      "in": "path",
-      "name": "ws",
-      "required": true,
-      "schema": {
-       "title": "Ws",
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/DeviceApproval"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "202": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/JobOut"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "security": [
-     {
-      "HTTPBearer": []
-     }
-    ],
-    "summary": "Trust Device",
-    "tags": [
-     "terminals"
-    ]
-   }
-  },
-  "/workspaces/{ws}/machines/{machine}/devices/{fingerprint}": {
-   "delete": {
-    "description": "Stop trusting a device on a machine (a lost phone, say), from one it trusts: `signed` is\n`device.remove` with that fingerprint. The node unpins it, unless it's the last one there. Answered,\nand refused, as trusting one is.",
-    "operationId": "untrustDevice",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "machine",
-      "required": true,
-      "schema": {
-       "title": "Machine",
-       "type": "string"
-      }
-     },
-     {
-      "in": "path",
-      "name": "fingerprint",
-      "required": true,
-      "schema": {
-       "title": "Fingerprint",
-       "type": "string"
-      }
-     },
-     {
-      "in": "path",
-      "name": "ws",
-      "required": true,
-      "schema": {
-       "title": "Ws",
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/DeviceApproval"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "202": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/JobOut"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "security": [
-     {
-      "HTTPBearer": []
-     }
-    ],
-    "summary": "Untrust Device",
-    "tags": [
-     "terminals"
     ]
    }
   },
