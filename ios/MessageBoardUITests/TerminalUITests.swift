@@ -13,7 +13,7 @@ final class TerminalUITests: XCTestCase {
         }
         let app = XCUIApplication()
         app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesTab", "mac",
-                               "-MBSkipUnlock", "YES", "-MBTerminal", "shell \(machine)"]
+                               "-MBTerminal", "shell \(machine)"]
         app.launch()
 
         XCTAssertTrue(app.buttons["terminal-end"].waitForExistence(timeout: 30), "the terminal opens, with End")

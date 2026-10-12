@@ -213,14 +213,6 @@ source = "ios/MessageBoard/App/MessageBoardApp.swift"
 debug = true
 
 [[group.setting]]
-key = "MBSkipUnlock"
-type = "bool"
-default = false
-doc = "Skips Face ID and Touch ID for terminals."
-source = "ios/MessageBoard/Support/Terminals.swift"
-debug = true
-
-[[group.setting]]
 key = "MBTerminal"
 type = "string"
 doc = "Opens a terminal at launch: `shell <machine> [folder]` or `session <handle> <machine>`."

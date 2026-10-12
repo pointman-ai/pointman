@@ -1346,7 +1346,7 @@ extension AppModel {
 
 extension AppModel {
     /// Debug builds: `-MBTerminal "shell studio ~/x"` or `-MBTerminal "session scene studio"` opens
-    /// one at launch, for renders and UI tests (with `-MBSkipUnlock YES`).
+    /// one at launch, for renders and UI tests.
     func openTerminalFromLaunch() async {
         #if DEBUG
         guard let spec = UserDefaults.standard.string(forKey: "MBTerminal") else { return }
