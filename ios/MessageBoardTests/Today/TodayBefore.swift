@@ -105,10 +105,7 @@ struct TodayRingBefore: View {
         VStack(spacing: Space.xs) {
             RingSquareBefore(most: ringSize) {
                 ZStack {
-                    Circle().strokeBorder(LookTrack(), lineWidth: Self.line)
-                    Circle().inset(by: Self.line / 2).trim(from: 0, to: max(0.001, min(1, fill)))
-                        .stroke(tone, style: StrokeStyle(lineWidth: Self.line, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
+                    DotRing(fill: fill, tone: tone)           // its 24 dots since brand v1 (thread 7991 [8906])
                     (Text("\(value)") + Text(of.map { "/\($0)" } ?? "").font(.system(.title3, design: .rounded)).foregroundStyle(.secondary))
                         .font(.system(size: 40, weight: .light, design: .rounded).monospacedDigit())
                         .minimumScaleFactor(0.5).lineLimit(1).padding(Space.m + Self.line / 2)

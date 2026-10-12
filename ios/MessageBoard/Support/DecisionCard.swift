@@ -153,7 +153,7 @@ struct DecisionCard: View {
                 Text(label).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                 if warm && sending != n { recommendedTag }
             }
-            if sending == n { ProgressView().controlSize(.small) }
+            if sending == n { MarkLoader().controlSize(.small) }
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
         #if os(iOS)
@@ -183,7 +183,7 @@ struct DecisionCard: View {
                     .focused($wordsFocused)
                     .onSubmit { send() }
                 if sending == 0 {
-                    ProgressView().controlSize(.small)
+                    MarkLoader().controlSize(.small)
                 } else {
                     Button(writing == .settle ? "Save" : "Send") { send() }
                         .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink).clickable()

@@ -85,7 +85,7 @@ struct TelemetryView: View {
                 }
             }
         }
-        .overlay { if loading && panels.isEmpty { ProgressView() } }
+        .overlay { if loading && panels.isEmpty { MarkLoader() } }
         .refreshable { await load() }
         .task(id: days) { await load() }
         .sheet(item: $picked) { pick in

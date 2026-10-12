@@ -12,6 +12,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section { AboutHeader() }.listRowBackground(Color.clear)   // the brand's lockup and the version (thread 7991)
                 Section { ThemeLink() }
                 Section("Server") {
                     if let me = model.me {
@@ -59,8 +60,6 @@ struct SettingsView: View {
                 }
                 Section {
                     Button("Disconnect this phone", role: .destructive) { confirmUnpair = true }
-                } footer: {
-                    Text("Pointman \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
                 }
             }
             .navigationTitle("Settings")

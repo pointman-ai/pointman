@@ -30,11 +30,17 @@ final class ThemeKeysTests: XCTestCase {
         let down = { try await press(125, "\u{F701}") }
         let enter = { try await press(36, "\r") }
 
-        // the keys start on the theme in use (Automatic: nothing picked yet), then go by day, by night, Dawn
+        // the keys start on the theme in use (Automatic: nothing picked yet), then go by day, by night, Pointman
         for _ in 0..<3 { try await down() }
         try await enter()
+        XCTAssertEqual(defaults.string(forKey: Look.key), "night", "Pointman's first")
+        try await down()                                   // Automatic's pickers have gone: Pointman's own, Day
+        try await enter()
+        XCTAssertEqual(defaults.string(forKey: Look.key), "day")
+        try await down()                                   // Dawn
+        try await enter()
         XCTAssertEqual(defaults.string(forKey: Look.key), "dawn")
-        try await down()                                   // Automatic's pickers have gone: Pulse
+        try await down()                                   // Pointman's picker has gone: Pulse
         try await enter()
         XCTAssertEqual(defaults.string(forKey: Look.key), "pulse")
         try await down()                                   // past Dusk, Aurora and Loft (locked): Hackerman

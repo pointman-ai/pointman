@@ -244,7 +244,7 @@ struct RemoteImage: View {
                 Rectangle().fill(.quaternary)
                     .overlay {
                         if failed { Image(systemName: "photo").foregroundStyle(.secondary) }
-                        else if file != nil { ProgressView().controlSize(.small) }
+                        else if file != nil { MarkLoader().controlSize(.small) }
                     }
             }
         }

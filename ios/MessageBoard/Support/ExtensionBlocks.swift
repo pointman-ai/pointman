@@ -130,7 +130,7 @@ struct ExtensionPostBody: View {
             }
             if let answer, answer.isRunning {
                 HStack(spacing: Space.s) {
-                    ProgressView().controlSize(.small)
+                    MarkLoader().controlSize(.small)
                     Text("\(answer.title) is answering…").font(.caption).foregroundStyle(.secondary)
                 }
                 .accessibilityIdentifier("extension-running")
@@ -166,7 +166,7 @@ struct ExtensionPostBody: View {
                     if button.confirm != nil { asking = (n, button) } else { tap(n) }
                 } label: {
                     HStack(spacing: Space.xs) {
-                        if tapping == n { ProgressView().controlSize(.small) }
+                        if tapping == n { MarkLoader().controlSize(.small) }
                         Text(button.title)
                     }
                 }

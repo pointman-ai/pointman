@@ -263,7 +263,7 @@ struct CategoryView: View {
                     .onAppear { if t.id == threads.first?.id { Perf.end("channel", "\(threads.count) threads") } }
             }
             if hasMore {
-                ProgressView().frame(maxWidth: .infinity).task { await loadMore() }
+                MarkLoader().frame(maxWidth: .infinity).task { await loadMore() }
             }
         }
         .listStyle(.plain)
@@ -1216,7 +1216,7 @@ struct NewThreadSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     if posting {
-                        ProgressView().accessibilityLabel("Posting")
+                        MarkLoader().accessibilityLabel("Posting")
                     } else {
                         Button("Post") { Task { await post() } }.disabled(!canPost)
                             .accessibilityIdentifier("thread-post")
@@ -1475,7 +1475,7 @@ struct MessageAttachmentsView: View {
                 }
                 .padding()
             } else {
-                ProgressView().padding(.top, 80)
+                MarkLoader().padding(.top, 80)
             }
         }
         .navigationTitle("\(message?.attachmentCount ?? 0) files")

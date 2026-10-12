@@ -52,18 +52,13 @@ struct RunPace: Equatable {
     }
 }
 
-/// The bar under a working row: the accent while on time, orange once it's running long.
+/// The dots under a working row (brand v1's dot progress): the accent while on time, orange once it's
+/// running long.
 struct PaceBar: View {
     let pace: RunPace
 
     var body: some View {
-        GeometryReader { g in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.secondary.opacity(0.2))
-                Capsule().fill(pace.late ? Tone.warm : Tone.working).frame(width: g.size.width * pace.fraction)
-            }
-        }
-        .frame(height: 3)
-        .accessibilityHidden(true)
+        DotProgress(value: pace.fraction, tone: pace.late ? Tone.warm : Tone.working, dot: 3)
+            .accessibilityHidden(true)
     }
 }

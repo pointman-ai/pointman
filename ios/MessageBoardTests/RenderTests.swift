@@ -221,7 +221,8 @@ final class RenderTests: XCTestCase {
         try render("github-pills", Pills(attributed: attributed, states: states).padding(16))
     }
 
-    /// Today in both looks (James, 649 [1987]): Dawn by day, Pulse by night, and Pulse at the largest size.
+    /// Today in both looks (James, 649 [1987]): Automatic's own, Day by day and Night by night (brand v1,
+    /// thread 7991), and Night at the largest size.
     func testRenderToday() throws {
         func run(_ id: Int, _ handle: String, _ name: String, _ status: String, ago: Double) throws -> AgentRun {
             try decode(AgentRun.self, ["id": id, "handle": handle, "name": name, "status": status, "started_at": now - ago])
@@ -302,7 +303,7 @@ final class RenderTests: XCTestCase {
 
     /// Every theme's whole palette (649 [2231], [2233], [2246]): Today's rings, count badges and dots,
     /// an open row, the status cards, a failure, controls and charts, on its sky, in the colour scheme it
-    /// shows in. Automatic: Dawn by day, Pulse by night, then Latte by day and Hackerman by night.
+    /// shows in. Automatic: Day by day, Night by night, then Latte by day and Hackerman by night.
     func testRenderPalettes() throws {
         let url = try XCTUnwrap(Bundle(for: RenderTests.self).url(forResource: "chart-specs", withExtension: "json"))
         let specs = try JSONDecoder().decode([ChartSpec].self, from: Data(contentsOf: url))
@@ -317,7 +318,7 @@ final class RenderTests: XCTestCase {
         let state = TodayStateBefore(needs: needs, working: working, today: working + [try run(3, "loupe", "done")],
                                machinesOnline: 1, machines: 2)
         var picks = ThemeRegistry.shared.builtIns.map { ($0, false) }
-        picks += try ["dawn", "pulse", "catppuccin-latte", "hackerman"].map { (try builtIn($0), true) }
+        picks += try ["day", "night", "catppuccin-latte", "hackerman"].map { (try builtIn($0), true) }
         for (theme, automatic) in picks {
             try showing(theme, automatic: automatic) {
                 let page = PaletteSheet(title: automatic ? "Automatic: \(theme.name)" : theme.name, state: state,

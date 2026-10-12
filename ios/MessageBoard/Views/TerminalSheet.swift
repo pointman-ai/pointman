@@ -104,7 +104,7 @@ struct TerminalSheet: View {
         switch session.phase {
         case .connecting, .opening:
             VStack(spacing: Space.s) {
-                ProgressView().tint(.white)
+                MarkLoader(scheme: .dark)
                 Text(session.phase == .connecting ? "Connecting to the board…" : "Opening on \(session.target.machine)…")
                     .font(.subheadline).foregroundStyle(.white.opacity(0.8))
             }

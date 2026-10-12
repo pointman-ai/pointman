@@ -76,7 +76,7 @@ struct AssetDetailView: View {
                 } else if let error {
                     ContentUnavailableView("Couldn't load", systemImage: "exclamationmark.triangle", description: Text(error))
                 } else {
-                    ProgressView().frame(maxWidth: .infinity, minHeight: 300)
+                    MarkLoader().frame(maxWidth: .infinity, minHeight: 300)
                 }
             }
             .padding()
@@ -282,7 +282,7 @@ struct AssetDetailView: View {
                 Button {
                     Task { await sendNote() }
                 } label: {
-                    if sending { ProgressView() } else { Label("Add", systemImage: "arrow.up.circle.fill") }
+                    if sending { MarkLoader() } else { Label("Add", systemImage: "arrow.up.circle.fill") }
                 }
                 .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink).controlSize(.small)
                 .accessibilityIdentifier("note-add")

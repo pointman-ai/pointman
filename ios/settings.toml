@@ -49,15 +49,15 @@ source = "ios/MessageBoard/Support/Looks.swift"
 [[group.setting]]
 key = "lookDay"
 type = "string"
-default = "dawn"
-doc = "The theme by day (light mode) while `look` is `automatic`: a light theme's id."
+default = "day"
+doc = "The theme by day (light mode) while `look` is `automatic`: a light theme's id. Pointman's own Day on a new device; one set up before it came (brand v1) keeps Dawn, written here once."
 source = "ios/MessageBoard/Support/Looks.swift"
 
 [[group.setting]]
 key = "lookNight"
 type = "string"
-default = "pulse"
-doc = "The theme by night (dark mode) while `look` is `automatic`: a dark theme's id."
+default = "night"
+doc = "The theme by night (dark mode) while `look` is `automatic`: a dark theme's id. Pointman's own Night on a new device; one set up before it came (brand v1) keeps Pulse, written here once."
 source = "ios/MessageBoard/Support/Looks.swift"
 
 [[group.setting]]

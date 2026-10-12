@@ -123,7 +123,12 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Tokens.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/Dots.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/Looks.swift
+        group: Shared
+      # the name as the brand draws it (thread 7991): logo images in both catalogs, Settings' header
+      - path: ../ios/MessageBoard/Support/BrandLogo.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Today.swift
         group: Shared

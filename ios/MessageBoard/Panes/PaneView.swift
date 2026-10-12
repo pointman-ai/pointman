@@ -62,7 +62,7 @@ struct PaneView: View {
 
     private var opening: some View {
         VStack(spacing: 8) {
-            ProgressView()
+            MarkLoader()
             Text(pane.title ?? "Opening \(pane.ext)…").font(.callout).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

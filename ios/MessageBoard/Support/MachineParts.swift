@@ -314,7 +314,7 @@ struct UpkeepSection: View {
         Button {
             Task { if let (api, ws) = await session() { await upkeep.check(api: api, ws: ws) } }
         } label: {
-            if upkeep.checking { ProgressView().controlSize(.small) } else { Text("Check now") }
+            if upkeep.checking { MarkLoader().controlSize(.small) } else { Text("Check now") }
         }
         .buttonStyle(.borderless)
         .disabled(upkeep.checking)
@@ -358,7 +358,7 @@ struct UpkeepRow: View {
             }
             Spacer(minLength: Space.s)
             if progress?.running == true {
-                ProgressView().controlSize(.small).accessibilityLabel(progress?.words ?? "Working")
+                MarkLoader().controlSize(.small).accessibilityLabel(progress?.words ?? "Working")
             } else if mayFix {
                 Button(need.verb) { fix() }
                     .buttonStyle(.bordered).controlSize(.small)

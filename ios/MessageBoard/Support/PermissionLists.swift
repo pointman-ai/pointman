@@ -60,7 +60,7 @@ struct MachinePermissionsList: View {
             } else if let problem {
                 Text(problem).font(.callout).foregroundStyle(.secondary)
             } else {
-                ProgressView()
+                MarkLoader()
             }
         }
         .task(id: machine) { await load() }

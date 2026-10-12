@@ -96,7 +96,7 @@ struct PagePane: View {
                 Text(page.title.isEmpty ? (open.url.host ?? "Page") : page.title)
                     .font(.callout.weight(.semibold)).lineLimit(1).truncationMode(.middle)
                     .help("Right-click anything on the page › Add to Chat puts it in your reply")
-                if page.loading { ProgressView().controlSize(.small).padding(.leading, 4) }
+                if page.loading { MarkLoader().controlSize(.small).padding(.leading, 4) }
                 Spacer(minLength: 8)
                 if page.canGoBack {
                     Button { page.web?.goBack() } label: { Image(systemName: "chevron.backward").hoverTarget() }
@@ -207,7 +207,7 @@ struct DocPageView: View {
                 }
             }
             .overlay(alignment: .top) {
-                if page.loading { ProgressView().controlSize(.small).padding(Space.s) }
+                if page.loading { MarkLoader().controlSize(.small).padding(Space.s) }
             }
     }
 

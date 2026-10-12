@@ -359,7 +359,7 @@ struct ExtensionRow: View {
             }
             if ExtensionList.offersSignIn(ext) {
                 if signingIn {
-                    ProgressView().controlSize(.small)
+                    MarkLoader().controlSize(.small)
                 } else {
                     Button("Sign In") { Task { await signIn() } }
                         .buttonStyle(.borderless)

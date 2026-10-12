@@ -141,7 +141,7 @@ struct TodoHistoryView: View {
                         .onAppear { if day == history.days.last { Task { await history.readMore() } } }
                 }
                 if history.problem == nil, !history.started || history.more {
-                    ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
+                    MarkLoader().frame(maxWidth: .infinity).listRowBackground(Color.clear)
                 }
                 if history.started, history.days.isEmpty {
                     Text("No todos yet. Those you add in Today show here, by day.").foregroundStyle(.secondary)
@@ -235,7 +235,7 @@ struct TodoHistoryView: View {
                             .id(day.day)
                     }
                     if history.problem == nil, !history.started || history.more {
-                        ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(Space.s)
+                        MarkLoader().controlSize(.small).frame(maxWidth: .infinity).padding(Space.s)
                     }
                 }
                 .padding(Space.m)
@@ -280,7 +280,7 @@ struct TodoDayPage: View {
                     Text("No todos that day.").font(.subheadline).foregroundStyle(.secondary)
                 }
             } else {
-                ProgressView().frame(maxWidth: .infinity)
+                MarkLoader().frame(maxWidth: .infinity)
             }
         }
         .padding(.horizontal, Space.l).padding(.vertical, Space.m)

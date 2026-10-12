@@ -216,7 +216,7 @@ struct PrivateCommandSheet: View {
                     } else if let problem {
                         Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Tone.needsYou)
                     } else {
-                        ProgressView().frame(maxWidth: .infinity)
+                        MarkLoader().frame(maxWidth: .infinity)
                     }
                     Text("Only you see this. It isn't posted.").font(.footnote).foregroundStyle(.secondary)
                 }

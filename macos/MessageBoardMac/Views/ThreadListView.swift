@@ -39,7 +39,7 @@ struct ThreadListView: View {
                     }
             }
             if hasMore {
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity).task { await loadMore() }
+                MarkLoader().controlSize(.small).frame(maxWidth: .infinity).task { await loadMore() }
             }
         }
         .listStyle(.inset)
@@ -682,7 +682,7 @@ struct SearchResultsView: View {
             } else if let results, results.messages.isEmpty && results.assets.isEmpty {
                 ContentUnavailableView.search(text: BoardSearch.text(query).isEmpty ? query : BoardSearch.text(query))
             } else if results == nil {
-                ProgressView()
+                MarkLoader()
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {     // results for an earlier query, and why

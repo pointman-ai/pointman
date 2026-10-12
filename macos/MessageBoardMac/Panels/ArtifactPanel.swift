@@ -27,7 +27,7 @@ struct ArtifactPanel: View {
                 // not a page: the file as its own pane draws it
                 AssetDetailView(assetId: asset)
             } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                MarkLoader().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .task {

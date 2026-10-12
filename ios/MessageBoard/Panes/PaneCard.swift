@@ -230,7 +230,7 @@ struct PaneCardView: View {
                 Text((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text))
                     .textSelection(.enabled)
             } else if detail?.body == nil && detail?.comments == nil && !waited {
-                HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Asking \(PaneBoardSource.toolName(board?.project.leadingTool))…") }
+                HStack(spacing: 6) { MarkLoader().controlSize(.small); Text("Asking \(PaneBoardSource.toolName(board?.project.leadingTool))…") }
                     .font(.callout).foregroundStyle(.secondary)
             } else if detail?.body == nil && detail?.comments == nil {
                 Text("\(PaneBoardSource.toolName(board?.project.leadingTool)) didn't send this card's description.")

@@ -83,7 +83,7 @@ struct TerminalPane: View {
 
     private var connecting: some View {
         VStack(spacing: Space.s) {
-            ProgressView().controlSize(.small)
+            MarkLoader().controlSize(.small)
             Text(session.phase == .connecting ? "Connecting to the board…" : "Opening on \(session.target.machine)…")
                 .font(.callout).foregroundStyle(.white.opacity(0.8))
         }
