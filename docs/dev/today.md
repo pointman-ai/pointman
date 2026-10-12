@@ -162,6 +162,14 @@ target = {}              # what that pane is opened on
 The node reports each extension's `[[today]]` with its catalogue (as it reports `[[panes]]`), and core lists them
 in `available`. Drawn in Today, the pane is short: at most its first screen, then "Open" opens it as a pane.
 
+- **Checked the same way** by core's manifest.py and the node (todaycore and todayext, [7965], [7967], [7968]):
+  `id` as a pane's id (`^[a-z0-9][a-z0-9_-]{0,63}$`), once each; `title` 1–60 characters; `pane` one of its own
+  `[[panes]]` with `format = "blocks"`, since Today opens it as a blocks pane; `target` a table (`{}` when left
+  out), at most 4096 bytes as JSON as `POST …/panes` takes; at most 8 per extension. Core's catalogue refuses a
+  manifest that breaks them; the node leaves out a section that does (its log says why) and runs the extension.
+- **The report:** each `extensions[]` entry of the stream's `hello` and `update` has `today: [{id, title, pane,
+  target}]`, left out when there are none. `id` is the manifest's own; core makes it `ext:<extension>/<id>`.
+
 ## The look stays Today's
 
 James ([7955]): Today keeps the look it has now; building it from blocks mustn't change it.

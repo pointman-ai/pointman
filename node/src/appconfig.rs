@@ -243,6 +243,18 @@ fn typed_value(key: &Key, typed: &str) -> Result<Value, String> {
             }
             Ok(json!(n))
         }
+        // Today's sections in order: "rings,todos,ext:rota/accounts", a JSON list, or "" / "none" for none
+        "sections" => {
+            if t.starts_with('[') {
+                return serde_json::from_str::<Vec<String>>(t)
+                    .map(|v| json!(v))
+                    .map_err(|_| format!("{}: sections, like rings,needs_you,todos", key.key));
+            }
+            if t.is_empty() || t == "none" {
+                return Ok(json!([]));
+            }
+            Ok(json!(t.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty()).collect::<Vec<_>>()))
+        }
         // an action's keys (keys/keys.toml): "cmd+d", "cmd+d,opt+cmd+d", a JSON list, or "" / "none" for none
         "keys" => {
             let typed: Vec<String> = if t.starts_with('[') {
@@ -312,6 +324,25 @@ pub fn check(k: &Key, v: &Value) -> Result<Value, String> {
             Some(id) => return Err(format!("{key}: there's no theme called {id} (`pointman themes list` has them)")),
             None => return Err(format!("{key} is auto or a theme's id, like \"miami\", not {v}")),
         },
+        // in the order given (never sorted), each once
+        "sections" => {
+            let Some(list) = strings(v) else {
+                return Err(format!("{key}: a list of Today's sections, like [\"rings\", \"todos\"] ([] for none)"));
+            };
+            let mut out: Vec<&str> = vec![];
+            for s in list {
+                if !today_section(s) {
+                    return Err(format!(
+                        "{key}: {s:?} isn't one of Today's sections: {}, or ext:<extension>/<id>",
+                        TODAY_SECTIONS.join(", ")
+                    ));
+                }
+                if !out.contains(&s) {
+                    out.push(s);
+                }
+            }
+            json!(out)
+        }
         "keys" => {
             let Some(list) = strings(v) else {
                 return Err(format!("{key}: a list of keys, like [\"cmd+d\"] ([] for none)"));
@@ -332,6 +363,25 @@ pub fn check(k: &Key, v: &Value) -> Result<Value, String> {
     };
     storable(key, &out)?;
     Ok(out)
+}
+
+/// Core's own sections of Today (docs/dev/today.md); an extension's is `ext:<extension>/<id>`.
+const TODAY_SECTIONS: [&str; 4] = ["rings", "needs_you", "todos", "done"];
+
+/// One of core's sections of Today, or an extension's: `ext:` then its id and the `[[today]]` id, as
+/// manifest.py has them.
+fn today_section(s: &str) -> bool {
+    if TODAY_SECTIONS.contains(&s) {
+        return true;
+    }
+    let Some((ext, id)) = s.strip_prefix("ext:").and_then(|r| r.split_once('/')) else { return false };
+    let ext_ok = (2..=32).contains(&ext.len())
+        && ext.starts_with(|c: char| c.is_ascii_lowercase())
+        && ext.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    let id_ok = (1..=64).contains(&id.len())
+        && id.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
+    ext_ok && id_ok
 }
 
 /// A JSON list of strings.
@@ -600,6 +650,8 @@ pub fn render(keys: &[Key], config: &Value) -> String {
                 about = format!("auto, or a theme's id · {about}");
             } else if k.kind == "keys" {
                 about = format!("keys, like cmd+d or ctrl+w>h; [] for none · {about}");
+            } else if k.kind == "sections" {
+                about = format!("in order: {}, or ext:<extension>/<id> · {about}", TODAY_SECTIONS.join(", "));
             }
             let value = is_set(config, &k.key).then(|| &config["values"][&k.key]);
             render_key(&mut out, &k.doc, &about, place(&k.key).1, value, &k.default);
@@ -1470,7 +1522,11 @@ pub mod tests {
             assert!(seen.insert(&k.key), "{} twice", k.key);
             // core takes any key of this shape (James, thread 649 [7053])
             assert!(shape.is_match(&k.key) && k.key.len() <= 128, "{} isn't a key core takes", k.key);
-            assert!(["enum", "bool", "number", "handles", "theme", "keys"].contains(&k.kind.as_str()), "{}", k.key);
+            assert!(
+                ["enum", "bool", "number", "handles", "theme", "keys", "sections"].contains(&k.kind.as_str()),
+                "{}",
+                k.key
+            );
             assert!(!k.doc.trim().is_empty(), "{} has no doc", k.key);
             // each default is a value of its own, as core keeps it
             assert_eq!(check(k, &k.default).as_ref(), Ok(&k.default), "{}'s default", k.key);
@@ -1549,6 +1605,37 @@ pub mod tests {
         let text = render(all(), &json!({"version": 1, "values": {}, "set": []}));
         assert!(text.contains("(0.1 to 1 · default 1.0)"), "{text}");
         assert!(text.contains("(auto, or a theme's id · default \"auto\")"), "{text}");
+    }
+
+    #[test]
+    fn todays_sections_keep_their_order_once_each() {
+        // todaycore, thread 7945 [7969]: app.today.sections, core's sections and extensions'
+        let k = Key {
+            key: "app.today.sections".into(),
+            kind: "sections".into(),
+            values: vec![],
+            default: json!(["rings", "needs_you", "todos", "done"]),
+            doc: "Today's sections, in order.".into(),
+            min: None,
+            max: None,
+        };
+        assert_eq!(check(&k, &k.default).unwrap(), k.default);
+        assert_eq!(
+            coerce(&k, "todos, ext:rota/accounts rings,todos").unwrap(),
+            json!(["todos", "ext:rota/accounts", "rings"]),
+            "never sorted"
+        );
+        assert_eq!(
+            coerce(&k, r#"["done", "ext:github/pr-reviews"]"#).unwrap(),
+            json!(["done", "ext:github/pr-reviews"])
+        );
+        assert_eq!(coerce(&k, "none").unwrap(), json!([]));
+        for bad in ["working", "ext:rota", "ext:Rota/accounts", "ext:rota/", "ext:r/accounts", "ext:rota/Accounts"] {
+            assert!(coerce(&k, bad).unwrap_err().contains("isn't one of Today's sections"), "{bad}");
+        }
+        assert!(check(&k, &json!("rings")).unwrap_err().contains("a list of Today's sections"));
+        let text = render(std::slice::from_ref(&k), &json!({"version": 1, "values": {}, "set": []}));
+        assert!(text.contains("(in order: rings, needs_you, todos, done, or ext:<extension>/<id> · default"), "{text}");
     }
 
     #[test]

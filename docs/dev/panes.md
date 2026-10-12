@@ -461,6 +461,9 @@ JSON-RPC over the extension's stdio (`extensions/host`), as its commands are:
   so a file goes back only to the app that asked; nothing is stored or served over HTTP. The page can
   reach nothing outside that scheme, and `postMessage({kind, block, value})` from it becomes `input`.
 - SDKs (Python and Rust) get `Pane` helpers: `open`, `set`, `patch`, `on_input`.
+- **In Today:** a `blocks` pane can also be a section of Today, with `[[today]]` naming it
+  ([today.md](today.md#extensions-sections)). It opens as any pane does, on the section's `target`, and
+  Today shows its first screen.
 
 ## Safety
 
