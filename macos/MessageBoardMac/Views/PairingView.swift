@@ -30,10 +30,10 @@ struct PairingView: View {
                 }
                 .padding(10)
                 .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
-                Text("then paste the link it prints (it starts with dailies://pair), or the one Settings › Pair a device copies on your iPhone:")
+                Text("then paste the link it prints (it starts with pointman://pair), or the one Settings › Pair a device copies on your iPhone:")
                     .font(.callout.weight(.medium)).fixedSize(horizontal: false, vertical: true)
                 HStack {
-                    TextField("dailies://pair?url=…&token=…", text: $link)
+                    TextField("pointman://pair?url=…&token=…", text: $link)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit { Task { await useLink() } }
                     Button("Connect") { Task { await useLink() } }
