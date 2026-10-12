@@ -144,7 +144,7 @@ enum Jump {
         let other = c.members?.first { $0.id != me } ?? c.members?.first
         let news = c.mentions > 0 ? "@\(c.mentions) · " : c.unread > 0 ? "\(c.unread) new · " : ""
         return JumpItem(id: "channel-\(c.id)", title: c.isDM ? c.title : (c.name ?? c.title),
-                        detail: news + (c.isDM ? "Direct message" : c.threadCount.map { "\($0) threads" } ?? "Channel"),
+                        detail: news + (c.isDM ? "Direct message" : c.threadCount.map { TodayText.count($0, "thread") } ?? "Channel"),
                         icon: "number", member: c.isDM ? other : nil, target: .channel(c.id))
     }
 }

@@ -61,7 +61,7 @@ struct ThreadListView: View {
             if note.object as? ThreadCommand == .markRead { Task { await markAllRead() } }
         }
         .navigationTitle(channel?.title ?? "")
-        .navigationSubtitle(channel.map { "\($0.threadCount ?? threads.count) threads" } ?? "")
+        .navigationSubtitle(subtitle)
         .toolbar {
             ToolbarItem {
                 Button { NotificationCenter.default.post(name: .newThread, object: nil) } label: {
@@ -105,6 +105,12 @@ struct ThreadListView: View {
                 await load()
             }
         }
+    }
+
+    /// "9 threads", "1 thread"
+    private var subtitle: String {
+        guard let channel else { return "" }
+        return TodayText.count(channel.threadCount ?? threads.count, "thread")
     }
 
     /// The first page again, keeping any older pages already loaded.
