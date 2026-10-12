@@ -703,7 +703,7 @@ struct KindBadge: View {
 struct StatusDot: View {
     let online: Bool
     var body: some View {
-        Circle().fill(online ? Color.green : Color.secondary.opacity(0.6)).frame(width: 8, height: 8)
+        Circle().fill(online ? Tone.done : Color.secondary.opacity(0.6)).frame(width: 8, height: 8)   // the theme's green, as Machines' dots
     }
 }
 
