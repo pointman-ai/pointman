@@ -91,7 +91,7 @@ struct ProfilePictureSection: View {
             model.me = try await api.setAvatar(jpeg)
             problem = nil
         } catch {
-            problem = error.localizedDescription
+            problem = LoadFailure(error).message
         }
     }
 
@@ -103,7 +103,7 @@ struct ProfilePictureSection: View {
             model.me = try await api.removeAvatar()
             problem = nil
         } catch {
-            problem = error.localizedDescription
+            problem = LoadFailure(error).message
         }
     }
 }

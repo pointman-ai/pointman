@@ -71,7 +71,7 @@ struct MachinesSection: View {
             machines = try await api.machineKeys()
             problem = nil
         } catch {
-            problem = error.localizedDescription
+            problem = LoadFailure(error).message
         }
     }
 
@@ -89,7 +89,7 @@ struct MachinesSection: View {
                 }
             }
         } catch {
-            problem = error.localizedDescription
+            problem = LoadFailure(error).message
         }
         await load()
     }
@@ -99,7 +99,7 @@ struct MachinesSection: View {
         do {
             try await api.rejectMachine(m.machine)
         } catch {
-            problem = error.localizedDescription
+            problem = LoadFailure(error).message
         }
         await load()
     }

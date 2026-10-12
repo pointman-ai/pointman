@@ -56,7 +56,7 @@ struct VaultSection: View {
             items = try await api.vault()
             problem = nil
         } catch {
-            problem = error.localizedDescription
+            problem = LoadFailure(error).message
         }
     }
 }
@@ -169,7 +169,7 @@ struct VaultItemSheet: View {
             item = try await api.vaultItem(name)
             problem = nil
         } catch {
-            problem = error.localizedDescription
+            problem = LoadFailure(error).message
         }
     }
 
@@ -178,7 +178,7 @@ struct VaultItemSheet: View {
         do {
             try await api.removeVaultAccess(name, handle: handle)
         } catch {
-            problem = error.localizedDescription
+            problem = LoadFailure(error).message
         }
         await load()
     }
@@ -188,7 +188,7 @@ struct VaultItemSheet: View {
         do {
             revokedPaths = try await api.revokeVault(name).savedAt
         } catch {
-            problem = error.localizedDescription
+            problem = LoadFailure(error).message
         }
     }
 }

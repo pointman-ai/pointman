@@ -376,7 +376,7 @@ struct ThisDeviceSection: View {
             fingerprint = try DeviceKey.fingerprint()
             problem = nil
         } catch {
-            problem = error.localizedDescription
+            problem = LoadFailure(error).message
         }
         if let api = model.api, !registered {
             await DeviceRegistration.ensure(api)
