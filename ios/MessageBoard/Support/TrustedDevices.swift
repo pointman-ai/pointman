@@ -199,7 +199,18 @@ struct DeviceNetwork: Equatable {
 extension DeviceRegistration {
     /// Your devices as core has them, in the order Settings shows them.
     static func mine(api: API) async throws -> [MyDevice] {
-        DeviceNetwork.sorted(try await send("GET", "v1/me/devices", nil, api: api))
+        DeviceNetwork.sorted(thisByKey(try await send("GET", "v1/me/devices", nil, api: api), key: try? DeviceKey.fingerprint()))
+    }
+
+    /// This device is the one with this app's key. Core's `current` is the sign-in a call came from, which
+    /// two records can share (James's Mac and iPhone did: 8284 [8683]); without the key, core's word stands.
+    static func thisByKey(_ all: [MyDevice], key: String?) -> [MyDevice] {
+        guard let key else { return all }
+        return all.map { d in
+            var d = d
+            d.current = DeviceJoin.same(d.fingerprint, key)
+            return d
+        }
     }
 
     /// Let in signs `device.join` for a waiting device with this one's key, asking for nothing, and core

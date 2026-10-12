@@ -133,6 +133,20 @@ final class TrustedDevicesTests: XCTestCase {
         XCTAssertEqual(DeviceNetwork(devices: [macOnOne, phoneOnNixos]).pinnedByHand, [], "pinned on some machines only: not the first")
     }
 
+    /// This device is the one with this app's key, whatever core says is current: the Mac and the iPhone
+    /// shared a sign-in, so core marked both (8284 [8683]), and the iPhone was never let in.
+    func testThisDeviceIsTheOneWithThisKey() {
+        var phone = MyDevice(id: "dev_3", name: "Pointman on this iPhone", key: "BPhone", fingerprint: "D8B2-3032-8BB5-B46F",
+                             current: true, state: .root, rootsOn: ["mac-m4"])
+        let both = [Self.mac, phone]
+        XCTAssertEqual(DeviceNetwork(devices: both).pinnedByHand, [], "as core had it: both this device")
+        let mine = DeviceRegistration.thisByKey(both, key: "ca7b1cd5f5d494ad")
+        XCTAssertEqual(mine.filter(\.current).map(\.id), ["dev_1"])
+        phone.current = false
+        XCTAssertEqual(DeviceNetwork(devices: mine).pinnedByHand, [phone])
+        XCTAssertEqual(DeviceRegistration.thisByKey(both, key: nil), both, "no key: core's word")
+    }
+
     /// This device first, then those that are in, then the waiting ones, each by name.
     func testTheOrder() {
         XCTAssertEqual(DeviceNetwork.sorted([Self.phone, Self.ipad, Self.mac]).map(\.name),
