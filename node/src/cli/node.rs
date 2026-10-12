@@ -1,11 +1,6 @@
-//! What `pointman status` and `pointman devices` read from core about this machine's node (MB-191).
+//! What `pointman status` reads from core about this machine's node (MB-191).
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use anyhow::{bail, Result};
 use serde_json::Value;
-
-use super::api::Core;
 
 /// Core, and each node it knows, as `mb status` printed them (`pointman status`'s lines).
 pub(crate) fn lines(s: &Value, server: &str, now: f64) -> Vec<String> {
@@ -59,35 +54,6 @@ fn text(v: &Value) -> String {
         Value::Null => "None".into(),
         other => other.to_string(),
     }
-}
-
-/// `devices add`: the device with this fingerprint among the workspace owners' devices core lists
-/// (`GET /v1/node/devices`, with this machine's token), and the workspace they sign for. Its
-/// fingerprint is worked out here from its key, never taken from core.
-pub fn device_from_core(core: &Core, fingerprint: &str) -> Result<(String, crate::signed::Device)> {
-    let want = crate::signed::normalize(fingerprint);
-    if want.len() != 19 {
-        bail!("a fingerprint is 16 hex characters, like 3F2A-91C0-77DE-1B44");
-    }
-    let got = core.get("/v1/node/devices")?;
-    let Some(ws) = got["ws"].as_str().filter(|w| !w.is_empty()) else {
-        bail!("core didn't say this machine's workspace")
-    };
-    for d in got["devices"].as_array().map(Vec::as_slice).unwrap_or_default() {
-        let key = d["key"].as_str().unwrap_or_default();
-        let Ok(fp) = crate::signed::fingerprint(key) else { continue };
-        if fp == want {
-            let device = crate::signed::Device {
-                name: d["name"].as_str().unwrap_or("a device").to_string(),
-                key: key.to_string(),
-                fingerprint: fp,
-                handle: d["handle"].as_str().unwrap_or_default().to_string(),
-                added: SystemTime::now().duration_since(UNIX_EPOCH).map(|t| t.as_secs() as i64).unwrap_or(0),
-            };
-            return Ok((ws.to_string(), device));
-        }
-    }
-    bail!("no device {want} among the workspace owners' devices: check the fingerprint on the device (Settings › This device)")
 }
 
 #[cfg(test)]

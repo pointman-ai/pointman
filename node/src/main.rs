@@ -96,7 +96,7 @@ enum Cmd {
     Config(cli::settings::ConfigArgs),
     /// Themes: list the built-in ones and yours, make one of yours from another, check a file
     Themes(cli::themes::ThemesArgs),
-    /// Your phones and Macs that are in, and the roots this machine pinned: list, add, remove
+    /// Your devices and machines, in or waiting: list them, let one in from here (sudo), unpin one
     Devices(cli::devices::DevicesArgs),
     /// A terminal the Pointman app opened, here in your own terminal app (the app runs this: Settings › Terminals)
     #[command(hide = true)]
@@ -230,8 +230,8 @@ struct InitArgs {
     /// Only write agent.toml
     #[arg(long)]
     no_service: bool,
-    /// Pin this device of yours as a root here, without asking (repeatable; its fingerprint is under
-    /// Settings › This device). Your other devices join from one that's in
+    /// Pin your network's first device here without asking (its fingerprint is under Settings › This device
+    /// on it). Your other devices are trusted through it
     #[arg(long, value_name = "FINGERPRINT")]
     trust_device: Vec<String>,
 }
@@ -421,6 +421,8 @@ enum MachineCmd {
         #[arg(long, hide = true)]
         key_file: Option<PathBuf>,
     },
+    /// Make this machine's signing key (sudo; root's alone) and register it, to be let in like a device
+    Key,
 }
 
 #[derive(Args)]
@@ -473,7 +475,7 @@ struct AllowArgs {
     #[arg(long, value_parser = ["on", "off"])]
     questions: Option<String>,
     /// What needs a trusted device's signature: shell, session, keys, answer, or default (shell, keys and
-    /// answer once a device is trusted here: pointman devices add)
+    /// answer once a device is trusted here: pointman init)
     #[arg(long, value_delimiter = ',')]
     require_signed: Option<Vec<String>>,
     /// The allowlist [default: ~/.config/pointman/node-allow.toml]
@@ -688,6 +690,7 @@ fn main() -> Result<()> {
             MachineCmd::Fingerprint { key_file } => cli::machine::fingerprint(
                 &key_file.map(|p| config::expand(&p)).unwrap_or_else(secrets::default_key_file),
             ),
+            MachineCmd::Key => cli::machine::key(&cli::machine::sign_key_path()),
             MachineCmd::List => cli::machine::list(&cli::board()?.as_person()?),
             MachineCmd::Rename { old, new } => cli::machine::rename(&cli::board()?.as_person()?, &old, &new),
             MachineCmd::Approve { machine, fingerprint } => {
@@ -726,9 +729,9 @@ fn main() -> Result<()> {
                 no_service: a.no_service,
                 trust_device: &a.trust_device,
             };
-            // each device trusted is `pointman devices add`
+            // each device trusted is pinned as `pointman devices` lists them
             cli::setup::init_here(&init, &mut |fp| {
-                cli::devices::add(&wakes::default_allow_file(), fp)
+                cli::devices::pin(&wakes::default_allow_file(), fp)
                     .map(|said| println!("{said}"))
                     .map_err(|e| eprintln!("Error: {e:#}"))
                     .is_ok()

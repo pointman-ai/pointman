@@ -4,7 +4,7 @@
 //! says only when:
 //!
 //! 1. the device is one pinned on this machine (node-allow.toml's `devices`, added at the machine with
-//!    `pointman init` or `pointman devices add <fingerprint>`, never by core), or one that joined, with a
+//!    `pointman init`, never by core), or one that joined, with a
 //!    chain of signed joins back to a pinned one (joined.rs; "One check per device");
 //! 2. the signature verifies: ECDSA P-256 with SHA-256, over `"pointman-sig-v1\n" + payload`, raw r‖s;
 //! 3. the payload is for this machine and its workspace, `ts` is within 60 s of this clock, and its

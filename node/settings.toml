@@ -536,6 +536,12 @@ default = "vi"
 doc = "The editor `pointman config edit` opens when VISUAL isn't set."
 source = "node/src/cli/settings.rs"
 
+[[group.setting]]
+key = "SUDO_USER"
+type = "string"
+doc = "Set by sudo: whose agent.toml and token `sudo pointman machine key` and `sudo pointman devices add` use, from their home folder."
+source = "node/src/cli/machine.rs"
+
 # ------------------------------------------------------------------------------------------- pointman run
 
 [[group]]

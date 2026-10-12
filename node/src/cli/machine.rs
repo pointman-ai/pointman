@@ -1,14 +1,22 @@
-//! `pointman machine list | rename | approve | reject | fingerprint` (MB-191): the computers agent
-//! sessions run on, and their keys for secrets, as `mb machine` does. All but `fingerprint` ask core as
-//! this machine's person (agent.toml's `admin_token`); `fingerprint` reads this machine's own key.
+//! `pointman machine list | rename | approve | reject | fingerprint | key` (MB-191): the computers agent
+//! sessions run on, and their keys for secrets, as `mb machine` does. `list`, `rename`, `approve` and
+//! `reject` ask core as this machine's person (agent.toml's `admin_token`); `fingerprint` reads this
+//! machine's key for secrets. `key` is its signing key, root's alone (thread 8284 [8608]).
 
-use std::path::Path;
+use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
+use p256::ecdsa::SigningKey;
 use serde_json::{json, Value};
 
 use super::api::{self, Core};
 use super::health::encode;
+use crate::{config, signed};
 
 pub fn list(core: &Core) -> Result<()> {
     let ws = api::workspace(core)?;
@@ -92,6 +100,106 @@ pub fn fingerprint(key_file: &Path) -> Result<()> {
     Ok(())
 }
 
+// ------------------------------------------------------------------------- the machine's signing key
+
+/// Where the machine's signing key is kept, where only root reads it (terminals-signing.md, "Machines in the
+/// network"). Agents run as the person, so they can neither read it nor sign with it.
+pub fn sign_key_path() -> PathBuf {
+    if cfg!(target_os = "macos") {
+        PathBuf::from("/Library/Application Support/Pointman/machine-sign.key")
+    } else {
+        PathBuf::from("/etc/pointman/machine-sign.key")
+    }
+}
+
+/// Run as root, by sudo: the machine's key is root's. The node's config and token are still the person's, so
+/// HOME is theirs again (sudo may give root's).
+pub fn as_root(what: &str) -> Result<()> {
+    // SAFETY: geteuid has no preconditions
+    if unsafe { libc::geteuid() } != 0 {
+        bail!("{what} signs with this machine's own key, which only root reads: run it with sudo");
+    }
+    if let Some(user) = std::env::var("SUDO_USER").ok().filter(|u| !u.is_empty() && u != "root") {
+        let home = home_of(&user).ok_or_else(|| anyhow!("no home folder for {user}"))?;
+        std::env::set_var("HOME", home);
+    }
+    Ok(())
+}
+
+/// A user's home folder, from the password database.
+fn home_of(user: &str) -> Option<PathBuf> {
+    let name = std::ffi::CString::new(user).ok()?;
+    // SAFETY: getpwnam_r writes only into `pw` and `buf`, which outlive the call; pw_dir points into `buf`
+    let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut buf = vec![0 as libc::c_char; 16 * 1024];
+    let mut out: *mut libc::passwd = std::ptr::null_mut();
+    let rc = unsafe { libc::getpwnam_r(name.as_ptr(), &mut pw, buf.as_mut_ptr(), buf.len(), &mut out) };
+    if rc != 0 || out.is_null() || pw.pw_dir.is_null() {
+        return None;
+    }
+    let dir = unsafe { std::ffi::CStr::from_ptr(pw.pw_dir) };
+    Some(PathBuf::from(std::ffi::OsStr::from_bytes(dir.to_bytes())))
+}
+
+/// The machine's signing key, a P-256 key kept as base64 of its 32 secret bytes: the one at `path`, or with
+/// `make`, a new one written there (0600; its folder made if need be). Never replaced: the joins it signed
+/// would go with it. True when it was made now.
+pub fn sign_key(path: &Path, make: bool) -> Result<(SigningKey, bool)> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => {
+            let sk =
+                B64.decode(text.trim()).ok().and_then(|b| SigningKey::from_slice(&b).ok()).ok_or_else(|| {
+                    anyhow!("{} isn't a machine key (base64 of a P-256 key's 32 bytes)", path.display())
+                })?;
+            Ok((sk, false))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && make => {
+            let sk = SigningKey::random(&mut rand_core::OsRng);
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
+            }
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(path)
+                .with_context(|| format!("writing {}", path.display()))?;
+            f.write_all(format!("{}\n", B64.encode(sk.to_bytes())).as_bytes())?;
+            Ok((sk, true))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            bail!("no machine key at {}: sudo pointman machine key makes it", path.display())
+        }
+        Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+    }
+}
+
+/// A signing key's public half, as devices' keys are written: base64 of the uncompressed point.
+pub fn public_key(sk: &SigningKey) -> String {
+    B64.encode(sk.verifying_key().to_encoded_point(false).as_bytes())
+}
+
+/// `sudo pointman machine key`: this machine's signing key, made once, and registered as one of its owner's
+/// devices (`POST /v1/node/devices`, as the node), to be let in like any device. Once it's in, `sudo pointman
+/// devices add` lets your devices in from here.
+pub fn key(path: &Path) -> Result<()> {
+    as_root("pointman machine key")?;
+    let (sk, made) = sign_key(path, true)?;
+    let key = public_key(&sk);
+    let fp = signed::fingerprint(&key).map_err(anyhow::Error::msg)?;
+    let machine = config::load(&config::Overrides::default())?.machine;
+    let d = super::board()?.core(None)?.post("/v1/node/devices", &json!({"name": machine, "key": key}))?;
+    println!("{} {machine}'s key, {}: {fp}", if made { "Made" } else { "Kept" }, path.display());
+    if super::devices::is_in(&d) {
+        println!("{machine} is in: it lets your devices in with sudo pointman devices add <device>");
+    } else {
+        println!(
+            "{machine} waits to be let in: Let it in from one of your devices (Settings › Devices) once it shows {fp}"
+        );
+    }
+    Ok(())
+}
+
 fn as_list(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or(&[])
 }
@@ -141,5 +249,44 @@ mod tests {
         let missing = std::env::temp_dir().join(format!("pointman-nokey-{}", std::process::id()));
         assert!(fingerprint(&missing).is_err());
         assert!(!missing.exists());
+    }
+
+    #[test]
+    fn the_signing_key_is_made_once_root_only_and_never_replaced() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("pointman-signkey-{}", std::process::id()));
+        let path = dir.join("Pointman/machine-sign.key");
+        let _ = std::fs::remove_dir_all(&dir);
+        // not made unless asked
+        let err = sign_key(&path, false).unwrap_err().to_string();
+        assert!(err.starts_with("no machine key at") && err.ends_with("sudo pointman machine key makes it"), "{err}");
+        assert!(!path.exists());
+        let (sk, made) = sign_key(&path, true).unwrap();
+        assert!(made);
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        // the same key every time after
+        let (again, made) = sign_key(&path, true).unwrap();
+        assert!(!made);
+        assert_eq!(public_key(&again), public_key(&sk));
+        assert_eq!(B64.decode(public_key(&sk)).unwrap().len(), 65);
+        assert!(signed::fingerprint(&public_key(&sk)).is_ok());
+        // a file that isn't a key is said so, never written over
+        std::fs::write(&path, "nope\n").unwrap();
+        assert!(sign_key(&path, true).unwrap_err().to_string().contains("isn't a machine key"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "nope\n");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn signing_needs_root() {
+        // SAFETY: geteuid has no preconditions
+        if unsafe { libc::geteuid() } == 0 {
+            return; // a suite run as root has nothing to refuse
+        }
+        let err = as_root("pointman devices add").unwrap_err().to_string();
+        assert_eq!(
+            err,
+            "pointman devices add signs with this machine's own key, which only root reads: run it with sudo"
+        );
     }
 }
