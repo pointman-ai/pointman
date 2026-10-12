@@ -259,34 +259,51 @@ def build(ctx) -> MCPServer:
         """Which session made this call: Claude Code puts a unique tool-use id in each call's
         _meta, the same id lands in that session's transcript, and the Mac agent (asked through
         /api/agent/lookups) says whose transcript it is. Then the call speaks as that session's
-        member (made the first time), so a mention of it reaches that session alone."""
+        member (made the first time), so a mention of it reaches that session alone.
+        With MB_NODE_SESSIONS_ONLY (MB-418), a Claude Code session no node started is refused before any
+        of that, saying how to move it in: no lookup, no member made."""
         if p.kind != "agent" or p.role == "daemon":
             return p
         started = (context.headers or {}).get("x-mb-session")
+        params = context.request_context.params or {}
+        tool_use_id = (params.get("_meta") or {}).get("claudecode/toolUseId")
+        if tool_use_id and sessions.node_only() \
+                and not await sessions.started_by_node(conn, ctx.changes, started, REPORT_WAIT):
+            raise ToolError(sessions.not_from_node(conn, started))
         if started:                               # a session the Mac started (its MCP config says which)
             mid = sessions.run_member(conn, started)
             owner = board.member(conn, mid) if mid else None
             if owner and p.member_id in (owner["id"], owner["parent_id"]):
                 return as_member(conn, p, mid)
+            # an agent's resident session, on its token or its parent's: the agent (a session `pointman agents
+            # move` resumed has no run, MB-418)
+            if (rid := sessions.resident_member(conn, started, p.member_id)) is not None:
+                return as_member(conn, p, rid)
             # the local MCP server (mb mcp, PRD step 1) says which session it serves, with its machine's
             # own credential: taken when a machine reported that session under this token's member
             node = ctx.principal_for_token(conn, (context.headers or {}).get("x-mb-node") or "")
             if node is not None and node.role == "daemon" and mid:
                 return as_member(conn, p, mid)    # a run its machine started: the run's agent, whatever token it has
             if node is not None and node.role == "daemon":
-                deadline = time.monotonic() + REPORT_WAIT
-                while True:
+
+                def reported() -> int | None:
+                    """the agent its node runs it as, else the session's member its machine reported"""
+                    if (rid := sessions.resident_member(conn, started, p.member_id)) is not None:
+                        return rid
                     row = conn.execute("""SELECT m.id FROM members m JOIN machine_sessions s ON s.session_id = m.session_id
                                           WHERE m.session_id = ? AND m.parent_id = ?""",
                                        (started, p.member_id)).fetchone()
-                    if row or time.monotonic() >= deadline or ctx.changes.closing:
+                    return row["id"] if row else None
+
+                deadline = time.monotonic() + REPORT_WAIT
+                while True:
+                    found = reported()
+                    if found or time.monotonic() >= deadline or ctx.changes.closing:
                         break
                     seen = ctx.changes.version       # a brand-new session: wait for the machine's next report
                     await ctx.changes.wait(seen, min(deadline - time.monotonic(), 0.5))
-                if row:
-                    return as_member(conn, p, row["id"])
-        params = context.request_context.params or {}
-        tool_use_id = (params.get("_meta") or {}).get("claudecode/toolUseId")
+                if found:
+                    return as_member(conn, p, found)
         if not tool_use_id:
             return p                              # not Claude Code: the token's member
         # must this call be placed? (a shared token, and a call that speaks for someone)

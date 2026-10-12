@@ -702,6 +702,8 @@ CREATE TABLE IF NOT EXISTS agent_runs (
     activity_at double precision
 );
 CREATE INDEX IF NOT EXISTS agent_runs_status ON agent_runs(status);
+-- a session's run (sessions.is_run on every report, and MB_NODE_SESSIONS_ONLY's check on every call)
+CREATE INDEX IF NOT EXISTS agent_runs_session ON agent_runs(session_id);
 CREATE TABLE IF NOT EXISTS usage (
     machine text NOT NULL,
     session_id text NOT NULL,

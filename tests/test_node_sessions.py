@@ -1,0 +1,339 @@
+"""Agents live in the node (MB-418, #pm-agents thread 8162): with MB_NODE_SESSIONS_ONLY, core takes the Claude Code
+sessions a node started (its agents' resident sessions and runs) and no others, and names none automatically. A
+session elsewhere is moved in with `pointman agents move`: registered with its session id, resumed by the node in
+its own herdr session and reported as resident, it's its agent over the stream and on its channel. Off, core is
+as it was."""
+
+import threading
+import time
+from contextlib import contextmanager
+
+import pytest
+from fastapi.testclient import TestClient
+
+from messageboard.server import board, db, mcp_tools, sessions
+from messageboard.server.admin import hash_token
+from messageboard.server.app import create_app
+from tests.fake_waker import open_run
+from tests.test_board import call, channel_id, mcp
+from tests.test_server import make_token
+
+LINE = ("This session wasn't started by a Pointman node, so the board doesn't take it: run "
+        "`pointman agents move {}` in it to bring it in.")
+HELLO = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0", "kinds": []}
+
+
+@pytest.fixture
+def core(tmp_path, monkeypatch):
+    monkeypatch.setenv("MB_STORAGE", "local")
+    monkeypatch.setenv("MB_STREAM", "1")
+    monkeypatch.delenv("MB_NODE_SESSIONS_ONLY", raising=False)
+    monkeypatch.setattr(mcp_tools, "REPORT_WAIT", 0.3)
+    with TestClient(create_app(tmp_path)) as c:
+        mac = make_token(tmp_path, "mac", "agent")
+        james = make_token(tmp_path, "james", "member", "human")
+        claude = make_token(tmp_path, "claude", "member", "agent")      # a shared token, as the user-scope one is
+        scene = make_token(tmp_path, "scene", "member", "agent")        # an agent with a token of its own
+        conn = db.connect(tmp_path / "board.db")
+        yield {"c": c, "data": tmp_path, "conn": conn, "mac": mac, "james": james, "claude": claude, "scene": scene,
+               "claude_id": member_id(conn, "claude")}
+        conn.close()
+
+
+def member_id(conn, handle):
+    return conn.execute("SELECT id FROM members WHERE handle = ?", (handle,)).fetchone()[0]
+
+
+def members(conn):
+    return conn.execute("SELECT COUNT(*) FROM members").fetchone()[0]
+
+
+def token(headers):
+    return headers["Authorization"].split()[1]
+
+
+def claude_code(c, headers, tool="whoami", tool_use_id="toolu_1", **args):
+    """A Claude Code call: its tool-use id in _meta."""
+    out = mcp(c, headers, "tools/call", {"name": tool, "arguments": args,
+                                         "_meta": {"claudecode/toolUseId": tool_use_id}})["result"]
+    return "\n".join(x.get("text", "") for x in out["content"]), out.get("isError", False)
+
+
+def named_session(conn, parent_id, session_id="S-spark", name="nvim-5", handle="spark-triage") -> int:
+    """A session outside the node on a shared token that chose its name (as spark-triage did in James's own
+    herdr session), from before the switch."""
+    mid = sessions.create(conn, session_id, parent_id, name, "/Users/j/spark", "studio", "idle")
+    if handle:
+        board.rename(conn, mid, handle)
+    return mid
+
+
+@contextmanager
+def node(c, headers):
+    with c.websocket_connect("/v1/stream", headers=headers) as ws:
+        ws.send_json(HELLO)
+        assert ws.receive_json()["t"] == "welcome"
+        yield ws
+
+
+def over(ws, cid, method, path, body, headers=None) -> dict:
+    """A call over the node's stream, and its reply."""
+    ws.send_json({"t": "call", "id": cid, "method": method, "path": path, "body": body, **({"headers": headers}
+                                                                                         if headers else {})})
+    while True:
+        m = ws.receive_json()
+        if m["t"] == "reply" and m["id"] == cid:
+            return m
+
+
+def test_a_claude_code_session_no_node_started_is_refused(core, monkeypatch):
+    c, conn, claude, mac = core["c"], core["conn"], core["claude"], core["mac"]
+    c.post("/api/agent/heartbeat", json={"info": {}}, headers=mac)       # a machine there to ask, were it asked
+    out = named_session(conn, core["claude_id"], "S-out", "acta-23", handle=None)   # named automatically, before
+    monkeypatch.setenv("MB_NODE_SESSIONS_ONLY", "1")
+    before = members(conn)
+
+    # a session that doesn't say which it is (outside the node, nothing sets X-MB-Session): not looked up
+    text, err = claude_code(c, claude)
+    assert err and LINE.format("<name>") in text
+    # one that does, with a member: under its handle; reading too, and vouched for by a node or not
+    text, err = claude_code(c, {**claude, "X-MB-Session": "S-out"}, "list_channels")
+    assert err and LINE.format("acta-23") in text
+    text, err = claude_code(c, {**claude, "X-MB-Session": "S-out", "X-MB-Node": token(mac)}, "post_message",
+                            channel="#general", title="Hi", text="hello")
+    assert err and LINE.format("acta-23") in text
+    assert not conn.execute("SELECT COUNT(*) FROM messages WHERE author_id = ?", (out,)).fetchone()[0]
+    assert conn.execute("SELECT COUNT(*) FROM session_lookups").fetchone()[0] == 0     # no lookup
+    assert members(conn) == before                                                    # no member made
+
+    # what isn't Claude Code (Codex, scripts) is its token's member, as before
+    text, err = call(c, claude, "whoami")
+    assert not err and "@claude" in text
+    # a person's own token speaks as them, wherever
+    text, err = claude_code(c, core["james"])
+    assert not err and "@james" in text
+    # a run core started (its node runs it): its agent, as before
+    general = channel_id(c, core["james"], "general")
+    post = c.post(f"/api/channels/{general}/messages", headers=core["james"], json={"body": "@scene hi"}).json()
+    open_run(core["data"], "scene", post["id"], "R1")
+    text, err = claude_code(c, {**core["scene"], "X-MB-Session": "R1"})
+    assert not err and "@scene" in text, text
+
+    # off: as before, it's looked up (no machine online now, so a call that speaks for someone waits for one)
+    monkeypatch.setenv("MB_NODE_SESSIONS_ONLY", "0")
+    conn.execute("UPDATE agents SET last_seen = 0")
+    text, err = claude_code(c, claude)
+    assert err and "no machine's agent is online" in text and "pointman agents move" not in text
+    text, err = claude_code(c, claude, "list_channels")
+    assert not err and "#general" in text
+
+
+def test_a_session_just_moved_in_is_taken_once_its_node_reports_it(core, monkeypatch):
+    """`pointman agents move` resumes the session, which can call the board before its node's next resident
+    report: the call waits briefly (REPORT_WAIT) for it."""
+    c, conn, claude, mac = core["c"], core["conn"], core["claude"], core["mac"]
+    monkeypatch.setattr(mcp_tools, "REPORT_WAIT", 8)
+    monkeypatch.setenv("MB_NODE_SESSIONS_ONLY", "1")
+    named_session(conn, core["claude_id"])
+    c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
+        {"session_id": "S-spark", "name": "nvim-5", "cwd": "/Users/j/spark", "status": "idle",
+         "token_hash": hash_token(token(claude))}]})
+    report = {"machine": "studio", "sessions": [{"handle": "spark-triage", "state": "idle", "session_id": "S-spark"}]}
+    later = threading.Timer(0.5, lambda: c.post("/api/agent/resident", headers=mac, json=report))
+    later.start()
+    started = time.monotonic()
+    text, err = claude_code(c, {**claude, "X-MB-Session": "S-spark", "X-MB-Node": token(mac)})
+    later.join()
+    assert not err and "@spark-triage" in text, text
+    assert 0.4 < time.monotonic() - started < 8
+
+
+def test_no_session_is_named_automatically(core, monkeypatch):
+    c, conn, claude, mac, cid = core["c"], core["conn"], core["claude"], core["mac"], core["claude_id"]
+    old = named_session(conn, cid, "S-old", "notes-4f", handle=None)
+    monkeypatch.setenv("MB_NODE_SESSIONS_ONLY", "1")
+    before = members(conn)
+    # the machine reports a session on the board's token: no member for it (it was made one, before)
+    c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
+        {"session_id": "S-new", "name": "acta-23", "cwd": "/Users/j/x", "status": "idle",
+         "token_hash": hash_token(token(claude))}]})
+    assert members(conn) == before
+    assert conn.execute("SELECT status FROM machine_sessions WHERE session_id = 'S-new'").fetchone()[0] == "idle"
+    # a lookup's answer, or a channel: none made either; a session's member from before is still itself
+    assert sessions.member_for(conn, "S-new", cid, "studio") is None
+    assert sessions.attach(conn, "S-new", cid, "acta-23", "/Users/j/x", time.time() + 60) is None
+    assert members(conn) == before
+    assert sessions.member_for(conn, "S-old", cid, "studio") == old
+    assert sessions.attach(conn, "S-old", cid, "notes-4f", "/Users/j/notes", time.time() + 60) == old
+
+    # off: the report makes it a member, as before
+    monkeypatch.setenv("MB_NODE_SESSIONS_ONLY", "")
+    c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
+        {"session_id": "S-new", "name": "acta-23", "cwd": "/Users/j/x", "status": "idle",
+         "token_hash": hash_token(token(claude))}]})
+    assert conn.execute("SELECT handle FROM members WHERE session_id = 'S-new'").fetchone()[0] == "acta-23"
+
+
+def test_the_channel_refuses_a_session_no_node_started(core, monkeypatch):
+    c, conn, claude, scene = core["c"], core["conn"], core["claude"], core["scene"]
+    named_session(conn, core["claude_id"], "S-out", "acta-23", handle=None)
+    monkeypatch.setenv("MB_NODE_SESSIONS_ONLY", "1")
+    before = members(conn)
+    r = c.get("/api/channel/next", headers=claude, params={"session_id": "S-out", "name": "acta-23", "wait": 0})
+    assert r.status_code == 403 and r.json()["detail"] == LINE.format("acta-23")
+    # the node's alias (the channel's), with /v1's errors
+    r = c.get("/v1/node/channel/next", headers=claude, params={"session_id": "S-none", "name": "x", "wait": 0})
+    assert r.status_code == 403 and r.json()["error"]["message"] == LINE.format("<name>")
+    assert members(conn) == before
+    assert conn.execute("SELECT COUNT(*) FROM members WHERE channel_until IS NOT NULL").fetchone()[0] == 0
+
+    # an agent's run's session (core started it): its channel is taken, as the agent
+    general = channel_id(c, core["james"], "general")
+    post = c.post(f"/api/channels/{general}/messages", headers=core["james"], json={"body": "@scene hi"}).json()
+    open_run(core["data"], "scene", post["id"], "R1")
+    r = c.get("/v1/node/channel/next", headers=scene, params={"session_id": "R1", "name": "board @scene", "wait": 0})
+    assert r.status_code == 200 and r.json()["handle"] == "scene"
+
+    # off: as before, a session of its own
+    monkeypatch.setenv("MB_NODE_SESSIONS_ONLY", "off")
+    r = c.get("/v1/node/channel/next", headers=claude, params={"session_id": "S-none", "name": "scratch", "wait": 0})
+    assert r.status_code == 200 and r.json()["handle"] == "scratch"
+
+
+def test_a_registration_with_a_session_checks_it_and_keeps_it(core):
+    """`move` registers the agent as the person with the session it's moving in: refused when the name is another
+    session's (the wrong pane), else kept as the agent's one session, which core's wakes resume."""
+    c, conn, james = core["c"], core["conn"], core["james"]
+    mid = named_session(conn, core["claude_id"])
+    url = "/v1/workspaces/ws_1/agents/spark-triage/registration"
+    body = {"machine": "studio", "folder": "/Users/j/spark", "client": "claude", "resident": True}
+    r = c.put(url, headers=james, json={**body, "session_id": "S-other"})
+    assert r.status_code == 409 and r.json()["error"]["message"] == "@spark-triage is session S-spark, not S-other"
+    assert conn.execute("SELECT COUNT(*) FROM agent_settings WHERE member_id = ?", (mid,)).fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM agent_sessions").fetchone()[0] == 0
+
+    r = c.put(url, headers=james, json={**body, "session_id": "S-spark"})
+    assert r.status_code == 200, r.text
+    a = r.json()
+    assert (a["handle"], a["machine"], a["folder"], a["client"], a["resident"]) == \
+        ("spark-triage", "studio", "/Users/j/spark", "claude", True)
+    assert {"model", "mcp", "mcp_servers", "permissions"} <= set(a)        # what move starts the session with
+    assert conn.execute("SELECT session_id FROM agent_sessions WHERE handle = 'spark-triage'").fetchone()[0] == "S-spark"
+    detail = conn.execute("SELECT detail FROM audit WHERE action = 'agent.settings' ORDER BY id DESC LIMIT 1"
+                          ).fetchone()[0]
+    assert "S-spark" in detail
+
+    # an agent with a token of its own is no session's member: its session is kept
+    r = c.put("/v1/workspaces/ws_1/agents/scene/registration", headers=james,
+              json={**body, "folder": "/Users/j/scene", "session_id": "S-scene"})
+    assert r.status_code == 200, r.text
+    assert conn.execute("SELECT session_id FROM agent_sessions WHERE handle = 'scene'").fetchone()[0] == "S-scene"
+    # with none, as before
+    assert c.put(url, headers=james, json=body).status_code == 200
+
+
+@pytest.mark.parametrize("only", ["0", "1"])
+def test_a_resident_session_is_its_agents_with_no_run(core, monkeypatch, only):
+    """A session its node reports as an agent's resident session is that agent's, on the agent's token or its
+    parent's, with no run and nothing kept for it: `move` resumes one with no run, and a session's id changes on
+    /clear. Its calls, its lookups and its channel are the agent's, never a member of its own; another token's
+    calls aren't."""
+    monkeypatch.setenv("MB_NODE_SESSIONS_ONLY", only)
+    c, conn, claude, mac, cid = core["c"], core["conn"], core["claude"], core["mac"], core["claude_id"]
+    movetest = make_token(core["data"], "movetest", "member", "agent")
+    move_id = member_id(conn, "movetest")
+    spark = named_session(conn, cid)                                       # its member is session S-spark
+    c.post("/api/agent/heartbeat", json={"info": {}}, headers=mac)
+    # the node's reports: the user-scope token's hash for both, as its machine's Claude config has it
+    c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
+        {"session_id": sid, "name": "board", "cwd": "/Users/j/x", "status": "idle",
+         "token_hash": hash_token(token(claude))} for sid in ("S-move", "S-spark2")]})
+    c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": [
+        {"handle": "movetest", "state": "idle", "session_id": "S-move"},
+        {"handle": "spark-triage", "state": "idle", "session_id": "S-spark2"}]})       # (after a /clear)
+    before = members(conn)
+
+    for headers, sid, want in ((movetest, "S-move", "movetest"), (claude, "S-spark2", "spark-triage")):
+        text, err = claude_code(c, {**headers, "X-MB-Session": sid, "X-MB-Node": token(mac)}, "post_message",
+                                channel="#general", title=f"From {want}", text="hi")
+        assert not err, text
+        assert conn.execute("SELECT m.handle FROM messages p JOIN members m ON m.id = p.author_id "
+                            "ORDER BY p.id DESC LIMIT 1").fetchone()[0] == want
+        assert sessions.member_for(conn, sid, member_id(conn, "claude" if want == "spark-triage" else want),
+                                   "studio") == member_id(conn, want)
+        got = c.get("/v1/node/channel/next", headers=headers, params={"session_id": sid, "name": "board", "wait": 0})
+        assert got.status_code == 200 and got.json()["handle"] == want, got.text
+        assert conn.execute("SELECT channel_until FROM members WHERE handle = ?", (want,)).fetchone()[0] > time.time()
+        assert c.delete(f"/v1/node/channel/{sid}", headers=headers).status_code == 200
+        assert conn.execute("SELECT channel_until FROM members WHERE handle = ?", (want,)).fetchone()[0] is None
+    assert members(conn) == before                                  # nobody new, @movetest's token isn't shared
+    assert conn.execute("SELECT COUNT(*) FROM members WHERE parent_id = ?", (move_id,)).fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM session_lookups").fetchone()[0] == 0
+    assert spark == member_id(conn, "spark-triage")
+
+    # another token's call with that session isn't the agent's
+    text, err = claude_code(c, {**core["scene"], "X-MB-Session": "S-move", "X-MB-Node": token(mac)}, "list_channels")
+    assert "@movetest" not in text
+    assert sessions.member_for(conn, "S-move", member_id(conn, "scene"), "studio") != move_id
+    assert sessions.resident_member(conn, "S-move", member_id(conn, "scene")) is None
+
+
+MOVED = {"spark-triage": "S-spark",     # a session's member on the shared token
+         "movetest": "S-move"}           # an agent with a token of its own
+
+
+@pytest.mark.parametrize("only", ["0", "1"])
+@pytest.mark.parametrize("who", list(MOVED))
+def test_a_moved_session_is_its_agent_over_the_stream_and_on_its_channel(core, monkeypatch, only, who):
+    """The path `move` takes, end to end: the agent is registered with its session as the person; the node resumes
+    that session in its own herdr session (MB_TOKEN the agent's token, else the shared user-scope one; MB_SESSION
+    its id) and reports it; then its channel attaches to the agent, not a member of its own, and its calls through
+    the node's relay are the agent's. For spark-triage (a session's member on the shared token) and an agent with
+    a token of its own, with the switch on and off."""
+    monkeypatch.setenv("MB_NODE_SESSIONS_ONLY", only)
+    c, conn, claude, mac, james = core["c"], core["conn"], core["claude"], core["mac"], core["james"]
+    sid = MOVED[who]
+    if who == "spark-triage":
+        mid = named_session(conn, core["claude_id"])
+        headers = claude
+    else:
+        headers = make_token(core["data"], who, "member", "agent")
+        mid = member_id(conn, who)
+    general = channel_id(c, james, "general")
+    board.post(conn, int(general), mid, "triaged")
+
+    r = c.put(f"/v1/workspaces/ws_1/agents/{who}/registration", headers=james, json={
+        "machine": "studio", "folder": "/Users/j/spark", "client": "claude", "resident": True, "session_id": sid})
+    assert r.status_code == 200, r.text
+    before = members(conn)
+    relay = {"Authorization": headers["Authorization"], "X-MB-Session": sid,
+             "Accept": "application/json, text/event-stream", "Content-Type": "application/json",
+             "MCP-Protocol-Version": "2025-06-18"}
+
+    def tool(ws, cid, name, **args):
+        r = over(ws, cid, "POST", "/mcp", {"jsonrpc": "2.0", "id": cid, "method": "tools/call", "params": {
+            "name": name, "arguments": args, "_meta": {"claudecode/toolUseId": f"toolu_{cid}"}}}, relay)
+        assert r["status"] == 200, r
+        out = r["body"]["result"]
+        return "\n".join(x.get("text", "") for x in out["content"]), out.get("isError", False)
+
+    with node(c, mac) as ws:
+        # the node's reports: its machine's sessions (with the user-scope token's hash, as its Claude config has
+        # it), and the session it resumed as the agent's resident one
+        assert over(ws, 1, "POST", "/v1/node/agent/sessions", {"machine": "studio", "sessions": [
+            {"session_id": sid, "name": "nvim-5", "cwd": "/Users/j/spark", "status": "idle",
+             "token_hash": hash_token(token(claude))}]})["status"] == 200
+        assert over(ws, 2, "POST", "/v1/node/agent/resident", {"machine": "studio", "sessions": [
+            {"handle": who, "state": "idle", "session_id": sid}]})["status"] == 200
+        # its channel (pointman-agent-channel, on the same token) starts with it
+        got = c.get("/v1/node/channel/next", headers=headers, params={"session_id": sid, "name": "nvim-5", "wait": 0})
+        assert got.status_code == 200 and got.json()["handle"] == who, got.text
+        text, err = tool(ws, 3, "whoami")
+        assert not err and f"@{who}" in text, text
+        text, err = tool(ws, 4, "post_message", channel="#general", title="Moved", text="in the node now")
+        assert not err, text
+    tid = int(text.split("[")[1].split("]")[0])
+    assert c.get(f"/api/threads/{tid}", headers=james).json()["posts"][0]["author"]["handle"] == who
+    assert conn.execute("SELECT channel_until FROM members WHERE id = ?", (mid,)).fetchone()[0] > time.time()
+    assert members(conn) == before                               # no member of its own, nor any other
+    assert conn.execute("SELECT COUNT(*) FROM session_lookups").fetchone()[0] == 0     # never looked up

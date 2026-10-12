@@ -3153,7 +3153,11 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         its new mentions, DMs and people's replies in its threads, taken from its inbox as
         they're handed over. While it polls, the Mac doesn't start a copy of the session for
         them. The first call (no `after`) only returns where to start: what was already waiting
-        stays for check_inbox."""
+        stays for check_inbox. With MB_NODE_SESSIONS_ONLY, a session no node started gets 403 saying how
+        to move it in (MB-418)."""
+        if sessions.node_only() and not await sessions.started_by_node(conn, changes, session_id,
+                                                                       mcp_tools.REPORT_WAIT):
+            raise HTTPException(403, sessions.not_from_node(conn, session_id))
         until = db.now() + wait + 30        # attached until then, unless it polls again
         mid = await asyncio.to_thread(sessions.attach, conn, session_id, p.member_id, name, cwd, until)
         if mid is None:
