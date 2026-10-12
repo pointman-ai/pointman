@@ -2,7 +2,7 @@ import SwiftUI
 
 // What a panel shows on the iPad and iPhone (MB-290, MB-342), each kind its native view: a thread is
 // the thread view, a terminal the terminal (or its opener), an extension's pane PaneView through the
-// hub (a GitHub link and the Claude accounts too: github's and rota's panes), and Inbox, a file or
+// hub (the Claude accounts too: rota's pane), and Inbox, a file or
 // artifact and a page their own. Shared by the iPad's tiles and the iPhone's stack.
 
 struct TileContent: View {
@@ -51,11 +51,6 @@ struct TileContent: View {
             if let url = panel.content?.url.flatMap(URL.init(string:)) {
                 SafariView(url: url).id(url).ignoresSafeArea(edges: .bottom)
             }
-        case .github?:
-            if let url = panel.content?.url.flatMap(URL.init(string:)) {
-                ExtensionPane(slot: panel.id, request: .gitHub(url),                                  // github's pane only (P5)
-                              isGone: { [tiles, id = panel.id] in tiles.tree.panel(id) == nil })
-            }
         case .pane?:
             PaneTile(panel: panel)
         case .project?:
@@ -87,7 +82,6 @@ enum TileTitles {
             guard case .object(let t)? = content.pane?.raw["terminal"] else { return content.kind.title }
             if let h = t["handle"]?.string { return "@\(h)'s session" }
             return t["machine"]?.string.map { "Shell on \($0)" } ?? content.kind.title
-        case .github: return content.url.flatMap(URL.init(string:)).map(GitHubViewer.label) ?? content.kind.title
         case .project: return content.project.map { model.connectedProjects.project($0)?.name ?? $0 } ?? content.kind.title
         case .pane:
             let open = model.paneHub?.panes.values.first { $0.request == content.pane?.request() }

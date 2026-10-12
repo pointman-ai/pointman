@@ -34,14 +34,17 @@ final class PanelFocusTests: XCTestCase {
         XCTAssertEqual(panels.focusedPanel?.content?.kind, .thread, "back on the thread")
     }
 
-    func testADiffAndAPaneTakeTheFocus() throws {
+    func testAPaneTakesTheFocus() {
         let panels = Panels()
         panels.show(thread: 1)
-        panels.openGitHub(try XCTUnwrap(URL(string: "https://github.com/pointman-ai/pointman/pull/1")), from: 1)
-        XCTAssertEqual(panels.focusedPanel?.content?.kind, .github)
+        let issue = { (n: Int) in
+            PaneRequest(ext: "linear", open: "board", target: .object(["url": .string("https://linear.app/a/issue/ALA-\(n)")]))
+        }
+        panels.openPane(issue(1), from: 1)
+        XCTAssertEqual(panels.focusedPanel?.content?.kind, .pane)
         panels.show(thread: 1)
-        panels.openGitHub(try XCTUnwrap(URL(string: "https://github.com/pointman-ai/pointman/pull/2")), from: 1)
-        XCTAssertEqual(panels.focusedPanel?.content?.kind, .github, "reused, and focused again")
+        panels.openPane(issue(2), from: 1)
+        XCTAssertEqual(panels.focusedPanel?.content?.kind, .pane, "reused, and focused again")
         XCTAssertEqual(panels.count, 2)
     }
 

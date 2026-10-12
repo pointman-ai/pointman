@@ -241,9 +241,8 @@ final class AppModel {
         learn(extensions: list)
     }
 
-    /// What the workspace's extensions offer: GitHub's viewer, the panes their links open, their link rules.
+    /// What the workspace's extensions offer: the panes their links open, their link rules.
     private func learn(extensions list: [BoardV1.Extension]) {
-        GitHubViewer.offered = GitHubViewer.offered(in: list)
         ExtensionPanes.learn(from: list)                 // which pane opens on each extension's links
         let rules = ExtensionLinks.rules(from: list)
         if rules != linkRules {

@@ -2822,22 +2822,19 @@ final class PageAboveThreadTests: XCTestCase {
     }
 }
 
-/// A GitHub link in a panel beside its thread (649 [4424]), as a page is: the github extension's view pane.
+/// GitHub's links are web links (James, Github thread 8446: GitHub's own pages, its pane gone): a page
+/// beside the thread, or the browser where links open there; a GitHub panel saved before comes back as a page.
 @MainActor
-final class GitHubPanelTests: XCTestCase {
+final class GitHubPageTests: XCTestCase {
     private let pr = URL(string: "https://github.com/pointman-ai/pointman/pull/42")!
 
     override func setUp() {
         UserDefaults.standard.removeObject(forKey: Panels.key)     // one panel, as on a first launch
-        GitHubViewer.offered = true                                // a machine runs `github`
     }
 
-    override func tearDown() { GitHubViewer.offered = false }
+    override func tearDown() { UserDefaults.standard.removeObject(forKey: Panels.key) }
 
-    /// Until a machine runs GitHub's pane, its links are web links: the browser where links open there,
-    /// else a page beside the thread (app.links.open; James, thread 5404 [7152]).
-    func testUntilAMachineRunsGitHubItsLinksAreWebLinks() {
-        GitHubViewer.offered = false
+    func testAGitHubLinkOpensItsPageBesideTheThread() {
         let nav = Navigator()
         nav.sidebar = .channel(1)
         nav.show(thread: 40)
@@ -2845,75 +2842,46 @@ final class GitHubPanelTests: XCTestCase {
         XCTAssertFalse(nav.handle(pr, links: .browser))            // the browser, at once
         XCTAssertEqual(nav.panels.count, 1)
         XCTAssertTrue(nav.handle(pr))
-        XCTAssertEqual(nav.panels.focusedPanel?.content?.kind, .page)
-    }
-
-    /// github 0.5.0's pane opens only when asked for (James, Github thread 8446): its links open as pages.
-    func testGitHubsLinksGoToItsPaneOnlyWhileItsPaneOpensOnLinks() throws {
-        func list(_ opens: String) throws -> [BoardV1.Extension] {
-            let json = #"[{"id": "github", "name": "GitHub", "version": "0.5.0", "settings": {}, "summary": "", "state": "ready", "nodes": [{"node": "mac", "machine": "studio", "via": "stream", "state": "running"}], "panes": [{"id": "view", "title": "GitHub", "format": "blocks", "opens": "# + opens + #"}]}]"#
-            return try JSONDecoder().decode([BoardV1.Extension].self, from: Data(json.utf8))
-        }
-        XCTAssertTrue(GitHubViewer.offered(in: try list(#"["link", "command"]"#)))
-        XCTAssertFalse(GitHubViewer.offered(in: try list(#"["command"]"#)))
-        GitHubViewer.offered = false
-        let nav = Navigator()
-        nav.sidebar = .channel(1)
-        nav.show(thread: 40)
-        nav.panels.show(thread: 40)
-        XCTAssertTrue(nav.handle(pr))
+        XCTAssertEqual(nav.panels.count, 2)
         XCTAssertEqual(nav.panels.focusedPanel?.content?.kind, .page, "in the web panel beside the thread")
         XCTAssertEqual(nav.panels.focusedPanel?.content?.url, pr.absoluteString)
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.thread, 40)
     }
 
-    func testAGitHubLinkOpensItsDiffBesideTheThread() {
-        let nav = Navigator()
-        nav.sidebar = .channel(1)
-        nav.show(thread: 40)
-        nav.panels.show(thread: 40)
-        XCTAssertTrue(nav.handle(pr))
-        var github: Panel? { nav.panels.tree.leaves.first { $0.content?.kind == .github } }
-        XCTAssertEqual(github?.content?.url, pr.absoluteString)
-        XCTAssertEqual(github?.content?.thread, 40)
-        XCTAssertEqual(nav.panels.count, 2)
-        XCTAssertEqual(nav.panels.focusedPanel?.id, github?.id)          // the diff takes the focus (649 [6610])
-        XCTAssertEqual(PanelTitles.title(github?.content, model: AppModel()), "PR #42 · pointman")
-        let id = github?.id
-
-        let file = URL(string: "https://github.com/pointman-ai/pointman/blob/69d21dd/macos/Panels.swift#L10-L20")!
-        XCTAssertTrue(nav.handle(file))                           // the next link: the same panel, its pane asked again
-        XCTAssertEqual(nav.panels.count, 2)
-        XCTAssertEqual(github?.id, id)
-        XCTAssertEqual(github?.content?.url, file.absoluteString)
-        let issue = URL(string: "https://github.com/pointman-ai/pointman/issues/7")!
-        XCTAssertTrue(nav.handle(issue))                          // an issue's conversation, in the same panel
-        XCTAssertEqual(nav.panels.count, 2)
-        XCTAssertEqual(github?.content?.url, issue.absoluteString)
-        XCTAssertEqual(PanelTitles.title(github?.content, model: AppModel()), "issue #7 · pointman")
-        nav.panels.close(github!.id)
-        XCTAssertTrue(nav.panels.isSingle)
-    }
-
-    /// With no thread to put the pane beside, or a link the pane doesn't show, it's a web link: the browser
-    /// where links open there, else a page (on its own with no thread).
-    func testWithNoThreadOrAnotherLinkItsAWebLink() {
+    /// With no thread to put it beside, the page opens on its own.
+    func testWithNoThreadItsPageOpensOnItsOwn() {
         let nav = Navigator()
         nav.sidebar = .today
         XCTAssertFalse(nav.handle(pr, links: .browser))
-        XCTAssertTrue(nav.handle(pr))                             // nothing to put it beside: the page on its own
+        XCTAssertTrue(nav.handle(pr))
         XCTAssertEqual(nav.detailPath.last, .doc(pr))
-        nav.sidebar = .channel(1)
-        nav.show(thread: 40)
-        nav.panels.show(thread: 40)
-        for link in ["https://github.com/pointman-ai/pointman/tree/main/ios",
-                     "https://github.com/pointman-ai/pointman/blob/main/README.md#L5"] {
-            let url = URL(string: link)!
-            XCTAssertFalse(nav.handle(url, links: .browser), link)
-            XCTAssertTrue(nav.handle(url), link)
-            XCTAssertEqual(nav.panels.focusedPanel?.content?.kind, .page, link)
-            XCTAssertEqual(nav.panels.focusedPanel?.content?.url, url.absoluteString, link)
+    }
+
+    /// The window and a saved layout kept from before, each with a GitHub panel: both load, the panel a
+    /// page of its link beside the same thread.
+    func testASavedGitHubPanelComesBackAsItsPage() throws {
+        struct Saved: Encodable {
+            let tree: PanelNode
+            let focused: UUID
+            let layouts: [SavedLayout]
+            let current: Int?
         }
-        XCTAssertFalse(nav.panels.tree.leaves.contains { $0.content?.kind == .github }, "never the GitHub pane")
+        let thread = Panel(content: .thread(40))
+        let page = Panel(content: PanelContent(kind: .page, thread: 40, url: pr.absoluteString))
+        let tree = PanelNode.split(axis: .h, ratio: 0.5, first: .leaf(thread), second: .leaf(page))
+        let saved = Saved(tree: tree, focused: page.id, layouts: [SavedLayout(name: "Review", tree: tree)], current: 0)
+        let json = String(decoding: try JSONEncoder().encode(saved), as: UTF8.self)
+        XCTAssertEqual(json.components(separatedBy: #""kind":"page""#).count, 3)
+        UserDefaults.standard.set(Data(json.replacingOccurrences(of: #""kind":"page""#, with: #""kind":"github""#).utf8),
+                                  forKey: Panels.key)
+
+        let panels = Panels()
+        XCTAssertEqual(panels.tree, tree, "loaded, not a fresh window")
+        XCTAssertEqual(panels.focused, page.id)
+        XCTAssertEqual(panels.focusedPanel?.content?.kind, .page)
+        XCTAssertEqual(panels.focusedPanel?.content?.url, pr.absoluteString)
+        XCTAssertEqual(panels.layouts.map(\.name), ["Review"])
+        XCTAssertEqual(panels.layouts.first?.tree, tree)
     }
 }
 

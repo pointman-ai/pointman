@@ -167,7 +167,6 @@ enum PanelTitles {
             return content.session.flatMap { id in model.terminals.first { $0.id.uuidString == id } }
                 .map { "Terminal · \($0.target.machine)" } ?? content.kind.title
         case .page: return content.url.flatMap { URL(string: $0)?.host() } ?? content.kind.title
-        case .github: return content.url.flatMap(URL.init(string:)).map(GitHubViewer.label) ?? content.kind.title
         case .pane: return paneTitle(content, model: model)
         case .project: return content.project.map { model.connectedProjects.project($0)?.name ?? $0 } ?? content.kind.title
         default: return content.kind.title
@@ -299,11 +298,6 @@ private struct PanelFrame: View {
             }
             Spacer(minLength: Space.s)
             Group {
-                if panel.content?.kind == .github, let url = panel.content?.url.flatMap(URL.init(string:)) {
-                    Button { GitHubViewer.openOutside(url) } label: { Image(systemName: "safari") }
-                        .help("Open on GitHub")
-                        .accessibilityLabel("Open on GitHub")
-                }
                 Button { panels.focus(panel.id); panels.split(.h) } label: { Image(systemName: "rectangle.split.2x1") }
                     .help(Keys.shared.hint("Split right", "panels.split_right"))
                 Button { panels.focus(panel.id); panels.split(.v) } label: { Image(systemName: "rectangle.split.1x2") }
@@ -323,7 +317,7 @@ private struct PanelFrame: View {
                         Divider()
                     }
                     Menu("Show Here") {
-                        ForEach(PanelKind.allCases.filter { ![.file, .artifact, .page, .github, .pane].contains($0) }) { kind in
+                        ForEach(PanelKind.allCases.filter { ![.file, .artifact, .page, .pane].contains($0) }) { kind in
                             Button { panels.set(panel.id, content: PanelChooser.content(kind, nav: nav)) } label: {
                                 Label(kind.title, systemImage: kind.symbol)
                             }
@@ -425,8 +419,10 @@ private struct PanelBody: View {
         case .terminal?:
             TerminalPanel(panel: panel)
         case .page?:
-            if let open = nav.panels.webPage(panel), let thread = panel.content?.thread {
-                PagePane(thread: thread, open: open, inPanel: true)
+            // Add to Chat puts what's picked in the thread the page was opened from; a page with none (a
+            // layout's, or a GitHub pane saved before github 0.6.0: James, Github thread 8446) in the open one
+            if let open = nav.panels.webPage(panel) {
+                PagePane(thread: panel.content?.thread ?? nav.thread ?? 0, open: open, inPanel: true)
                     .id(ObjectIdentifier(open))             // its own web view and delegate, per page
             }
         case .pane?:
@@ -443,12 +439,6 @@ private struct PanelBody: View {
                         },
                         focusWhen: focused)
                 .id(panel.content?.project)
-        case .github?:
-            if let url = panel.content?.url.flatMap(URL.init(string:)) {
-                // the github extension's view pane (P5), and only that (James, 5179 [5635])
-                ExtensionPane(slot: panel.id, request: .gitHub(url),
-                              isGone: { [panels = nav.panels, id = panel.id] in panels.tree.panel(id) == nil })
-            }
         }
     }
 }

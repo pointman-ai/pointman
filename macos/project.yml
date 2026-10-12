@@ -167,10 +167,6 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/GitHub.swift
         group: Shared
-      - path: ../ios/MessageBoard/Support/GitHubViewer.swift
-        group: Shared
-      - path: ../ios/MessageBoard/Support/GitHubConversation.swift
-        group: Shared
       - path: ../ios/MessageBoard/Support/LivePosts.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/ThreadPages.swift
@@ -288,9 +284,7 @@ targets:
       - path: ../ios/MessageBoardTests/TerminalDirectTests.swift
       - path: ../ios/MessageBoardTests/DeviceKeyTests.swift
       - path: ../ios/MessageBoardTests/TrustedDevicesTests.swift
-      # GitHub's links, diffs and markdown, as the github pane draws them (shared with the iOS tests)
-      - path: ../ios/MessageBoardTests/GitHubViewerTests.swift
-      # panes' frames, patches and blocks (shared with the iOS tests)
+      # panes' frames, patches and blocks, and the boxes code and diffs are drawn in (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/Panes
       # Today's sections, store and look (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/Today

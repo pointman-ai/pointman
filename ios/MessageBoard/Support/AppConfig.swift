@@ -114,7 +114,7 @@ struct AppConfig: Codable, Equatable {
 
     /// Where a web link you tap opens (James, thread 5404 [7152]).
     enum LinksOpen: String {
-        /// in the app: a page panel beside the thread (GitHub's in its own pane), on the iPhone over it
+        /// in the app: a page panel beside the thread, on the iPhone over it
         case pane
         /// in your default browser
         case browser

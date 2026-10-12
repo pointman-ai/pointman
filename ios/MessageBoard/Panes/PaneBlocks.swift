@@ -394,7 +394,7 @@ private struct Reading {
                                                 status: try file.may("status", \.string, "a string") ?? "modified",
                                                 additions: try file.may("additions", \.wholeInt, "a number") ?? 0,
                                                 deletions: try file.may("deletions", \.wholeInt, "a number") ?? 0,
-                                                patch: patch, lines: patch.map(GitHubDiff.lines) ?? []))
+                                                patch: patch, lines: patch.map(UnifiedDiff.lines) ?? []))
             }
             return .diff(files: files, lines: try f.may("lines", \.numbers, "[from, to]"))
         case "image":
