@@ -526,6 +526,62 @@ final class ThemeTests: XCTestCase {
         XCTAssertEqual(cycled("gone", in: ["a", "b"], by: 1), "a")
     }
 
+    /// settingsux's Appearance (649 [9171]): the Mac's grid has the list's entries, Automatic first, then the
+    /// families, then the themes, 8 to a row. The arrows go across it and a row at a time, never onto a locked
+    /// one, and off its top to Automatic's or a family's pickers and off its bottom to Background and Motion.
+    func testTheGridAndItsKeys() throws {
+        let registry = ThemeRegistry(cache: nil)
+        let grid = ThemeEntry.grid(registry)
+        XCTAssertEqual(Set(grid.map(\.id)), Set(ThemeEntry.list(registry).map(\.id)), "the list's entries")
+        XCTAssertEqual(grid.prefix(9).map(\.id), ["automatic", "family:pointman", "family:catppuccin", "dawn", "pulse", "dusk", "aurora",
+                                                  "loft", "hackerman"])
+        let open = { (e: ThemeEntry) in e.open(nil, earned: []) }
+        let row = { (i: Int) in ThemeKeyStop.row(grid[i].id) }
+
+        let automatic = ThemeKeyMap.grid(grid, look: .automatic, open: open, background: true, columns: 8)
+        XCTAssertEqual(Array(automatic.order.prefix(3)), [.day, .night, .row("automatic")], "Automatic's pickers above the grid")
+        XCTAssertEqual(Array(automatic.order.suffix(2)), [.background, .motion])
+        XCTAssertFalse(automatic.order.contains(.row("dusk")), "locked: not a stop")
+        XCTAssertEqual(automatic.step(from: .row("automatic"), .right), .row("family:pointman"))
+        XCTAssertEqual(automatic.step(from: .row("pulse"), .right), row(8), "past Dusk, Aurora and Loft, onto the next row")
+        XCTAssertEqual(automatic.step(from: row(9), .left), row(8))
+        XCTAssertEqual(automatic.step(from: row(8), .left), nil, "the first column: back to the sidebar (settingsux, 9175 [9253])")
+        XCTAssertEqual(automatic.step(from: .row("automatic"), .left), nil, "the grid's start: the sidebar's")
+        XCTAssertEqual(automatic.step(from: .row("family:pointman"), .down), row(9), "a row down, same column")
+        XCTAssertEqual(automatic.step(from: row(9), .up), .row("family:pointman"))
+        XCTAssertEqual(automatic.step(from: row(14), .up), .row("pulse"), "above it locked: the nearest open in that row")
+        XCTAssertEqual(automatic.step(from: .row("dawn"), .up), .night, "off the top: the pickers")
+        XCTAssertEqual(automatic.step(from: .day, .down), .night)
+        XCTAssertEqual(automatic.step(from: .night, .down), .row("automatic"), "back down to the theme picked")
+        let bottom = (grid.count - 1) / 8 * 8
+        XCTAssertEqual(automatic.step(from: row(bottom), .down), .background, "off the bottom: Background")
+        XCTAssertEqual(automatic.step(from: .background, .up), row(grid.count - 1))
+        XCTAssertEqual(automatic.step(from: .background, .down), .motion)
+        XCTAssertEqual(automatic.step(from: .motion, .down), nil, "then the page's next row: Vignette")
+        XCTAssertEqual(automatic.step(from: row(bottom - 1), .down), row(grid.count - 1), "a short last row: its nearest")
+
+        let mocha = ThemeKeyMap.grid(grid, look: Look("catppuccin-mocha"), open: open, background: false, columns: 8)
+        XCTAssertEqual(mocha.order.first, .family, "a family's flavour above the grid")
+        XCTAssertEqual(mocha.step(from: .family, .down), .row("family:catppuccin"), "down to the family picked, not the first tile")
+        XCTAssertEqual(mocha.step(from: row(bottom), .down), .motion, "no scene: Motion")
+        let hackerman = ThemeKeyMap.grid(grid, look: Look("hackerman"), open: open, background: true, columns: 8)
+        XCTAssertEqual(hackerman.step(from: .row("dawn"), .up), nil, "nothing above: the page's row before")
+        let all = ThemeKeyMap.grid(grid, look: .automatic, open: { $0.open(ThemeProgress(unlockAll: true), earned: []) },
+                                   background: true, columns: 8)
+        XCTAssertEqual(all.step(from: .row("pulse"), .right), .row("dusk"), "open, a stop")
+
+        let stops: [ThemeKeyStop] = [.row("day"), .row("automatic"), .day, .night, .family, .background, .motion]
+        XCTAssertEqual(Set(stops.map(\.id)).count, stops.count, "every stop its own focus, a theme called day too")
+        XCTAssertEqual(ThemeKeyStop.background.id, SettingsItem.background.id, "search lands on the switches")
+        XCTAssertEqual(ThemeEntry.footer(grid, open: open, families: true),
+                       "Dusk, Aurora and Loft open as you use the board: days in a row, days on it, and decisions you answer. "
+                       + "A family (Pointman, Catppuccin) shows its flavours once picked.")
+        XCTAssertEqual(ThemeEntry.footer(grid, open: { _ in true }, families: false), nil)
+        XCTAssertEqual(grid[5].line(open: false, progress: ThemeProgress(daysInARow: 5), look: .automatic, day: "day", night: "night"),
+                       "5 of 7 days in a row unlocks it")
+        XCTAssertEqual(grid[5].unlockShare(ThemeProgress(daysInARow: 5)) ?? 0, 5.0 / 7, accuracy: 1e-9)
+    }
+
     /// 7: the reader takes what tomllib does that's in the format, says so for dates, and stops at 32 deep.
     func testTOMLTakesTheRest() throws {
         let t = try TOML.parse("""

@@ -526,6 +526,93 @@ enum ThemeEntry: Identifiable {
         case .trouble: return nil
         }
     }
+
+    /// The grid's order (settingsux's Appearance, thread 649 [9171]): Automatic, each family, then the themes,
+    /// each as the list has them, then yours that don't load.
+    static func grid(_ registry: ThemeRegistry) -> [ThemeEntry] {
+        list(registry).enumerated().sorted { ($0.element.rank, $0.offset) < ($1.element.rank, $1.offset) }.map(\.element)
+    }
+
+    private var rank: Int {
+        switch self {
+        case .automatic: 0
+        case .family: 1
+        case .theme: 2
+        case .trouble: 3
+        }
+    }
+
+    /// Its name: a theme's, a family's, or the id of one of yours that doesn't load.
+    var title: String {
+        switch self {
+        case .automatic: "Automatic"
+        case .theme(let t): t.name
+        case .family(let f): f.name
+        case .trouble(let t): t.id
+        }
+    }
+
+    /// The theme whose unlock shows: itself, or a family's first that has one.
+    var locked: Theme? {
+        switch self {
+        case .theme(let t): t
+        case .family(let f): f.members.first { $0.unlock != nil }
+        default: nil
+        }
+    }
+
+    /// How far you are toward opening it, 0 to 1 (nil: nothing opens it).
+    func unlockShare(_ progress: ThemeProgress?) -> Double? {
+        guard let unlock = locked?.unlock else { return nil }
+        return min(1, Double(progress?[keyPath: unlock.count] ?? 0) / Double(unlock.of))
+    }
+
+    /// What it is, or for one you unlock, how far you are: "5 of 7 days in a row unlocks it"; for one of yours
+    /// that doesn't load, what's wrong. Automatic's names its day and night themes.
+    func line(open: Bool, progress: ThemeProgress?, look: Look, day: String, night: String) -> String {
+        let themes = ThemeRegistry.shared
+        switch self {
+        case .automatic:
+            return "\(themes.theme(day)?.name ?? day) by day, \(themes.theme(night)?.name ?? night) by night"
+        case .trouble(let t):
+            return t.problems.description
+        case .family(let f) where open:
+            return (f.members.first { $0.id == look.rawValue } ?? f.members[0]).summary
+        default:
+            guard !open, let theme = locked, let unlock = theme.unlock else {
+                if case .theme(let t) = self { return t.summary }
+                return ""
+            }
+            let have = progress.map { "\(min($0[keyPath: unlock.count], unlock.of)) of \(unlock.of)" } ?? "\(unlock.of)"
+            return "\(have) \(unlock.words) unlocks it"
+        }
+    }
+
+    /// The words under the themes: the ones still locked and what opens them, and with `families`, that a
+    /// family shows its flavours once picked (the grid's, where a family is one tile). Nil: nothing to say.
+    static func footer(_ entries: [ThemeEntry], open: (ThemeEntry) -> Bool, families: Bool) -> String? {
+        let locked = entries.filter { !open($0) && $0.locked?.unlock != nil }.map(\.title)
+        let named: [String] = families ? entries.compactMap { entry -> String? in
+            if case .family(let f) = entry { return f.name }
+            return nil
+        } : []
+        var words: [String] = []
+        if let last = locked.last {
+            let names = locked.count == 1 ? last : locked.dropLast().joined(separator: ", ") + " and " + last
+            words.append("\(names) \(locked.count == 1 ? "opens" : "open") as you use the board: days in a row, days on it, and decisions you answer.")
+        }
+        if !named.isEmpty { words.append("A family (\(named.joined(separator: ", "))) shows its flavours once picked.") }
+        return words.isEmpty ? nil : words.joined(separator: " ")
+    }
+
+    /// The device Automatic follows the light and dark of, in its line.
+    static var device: String {
+        #if os(macOS)
+        "the Mac"
+        #else
+        UIDevice.current.userInterfaceIdiom == .pad ? "the iPad" : "the iPhone"
+        #endif
+    }
 }
 
 /// Themes with the same `family`, shown as one.
@@ -555,12 +642,25 @@ struct ThemeFamily: Equatable {
     }
 }
 
-/// A stop of Settings › Theme's keys: a theme's row, a picker under one, or a switch.
+/// A stop of Settings › Theme's keys: a theme (a tile of the grid, a row of the list), a picker, or a switch.
 enum ThemeKeyStop: Hashable {
     case row(String)
     case day, night, family, background, motion
 
-    /// The order ↑ and ↓ go through: each theme you can pick (a locked or broken one is never a stop), the
+    /// Its focus among its page's rows (SettingStops). Background and Motion are their Settings items, which
+    /// search lands on.
+    var id: String {
+        switch self {
+        case .row(let entry): "\(SettingsItem.theme.id):\(entry)"
+        case .day: "\(SettingsItem.theme.id).by-day"
+        case .night: "\(SettingsItem.theme.id).by-night"
+        case .family: "\(SettingsItem.theme.id).flavour"
+        case .background: SettingsItem.background.id
+        case .motion: SettingsItem.motion.id
+        }
+    }
+
+    /// The list's order for ↑ and ↓: each theme you can pick (a locked or broken one is never a stop), the
     /// pickers under the one picked (Automatic's day and night, a family's flavour), then Background (when
     /// the theme has a scene) and Motion.
     static func order(_ entries: [ThemeEntry], look: Look, open: (ThemeEntry) -> Bool, background: Bool) -> [ThemeKeyStop] {
@@ -582,16 +682,114 @@ enum ThemeKeyStop: Hashable {
     }
 }
 
-/// Where the keys are in Settings › Theme, and the order they move in.
-struct ThemeKeys {
-    var focus: FocusState<ThemeKeyStop?>.Binding
+/// How the arrows go through Settings › Theme (settingsux's Appearance, thread 649 [9171], [9253]). In the grid,
+/// → goes to the next tile, on to the next row; ← to the one before in its row, and from its first back to the
+/// sidebar; ↑ and ↓ a row up or down, to the tile nearest above or below that you can pick, and off the grid's
+/// top or bottom to the pickers above it or the switches below it. Elsewhere ↑ and ↓ go along `order`. A
+/// locked or broken theme is never a stop.
+struct ThemeKeyMap: Equatable {
+    enum Arrow { case up, down, left, right }
+
+    /// every stop, in reading order
     let order: [ThemeKeyStop]
+    /// the grid's tiles in reading order, `columns` to a row, nil for one you can't pick (none: the list)
+    var tiles: [ThemeKeyStop?] = []
+    var columns = 1
+    /// the theme picked: ↓ from the pickers above the grid lands on it
+    var picked: ThemeKeyStop? = nil
+
+    /// The grid's: Automatic's day and night pickers or a family's flavour above it, its tiles, then Background
+    /// (when the theme has a scene) and Motion.
+    static func grid(_ entries: [ThemeEntry], look: Look, open: (ThemeEntry) -> Bool, background: Bool,
+                     columns: Int) -> ThemeKeyMap {
+        let held = entries.first { $0.holds(look) }
+        var above: [ThemeKeyStop] = []
+        if case .automatic = held { above = [.day, .night] }
+        if case .family = held { above = [.family] }
+        let tiles = entries.map { open($0) ? ThemeKeyStop.row($0.id) : nil }
+        let below: [ThemeKeyStop] = background ? [.background, .motion] : [.motion]
+        return ThemeKeyMap(order: above + tiles.compactMap { $0 } + below, tiles: tiles, columns: max(1, columns),
+                           picked: held.flatMap { open($0) ? .row($0.id) : nil })
+    }
+
+    /// Where `arrow` goes from `stop`; nil past the first stop or the last, where the page's rows go on.
+    func step(from stop: ThemeKeyStop, _ arrow: Arrow) -> ThemeKeyStop? {
+        if let at = tiles.firstIndex(of: stop) {
+            switch arrow {
+            case .right:                                   // on along the rows
+                var i = at + 1
+                while tiles.indices.contains(i), tiles[i] == nil { i += 1 }
+                return tiles.indices.contains(i) ? tiles[i] : nil
+            case .left:                                    // back along its row; from its first, the sidebar's
+                var i = at - 1
+                while i >= at - at % columns, tiles[i] == nil { i -= 1 }
+                return i >= at - at % columns ? tiles[i] : nil
+            case .up, .down:
+                let by = arrow == .down ? 1 : -1, column = at % columns
+                var row = at / columns + by
+                while row >= 0, row * columns < tiles.count {
+                    let near = (row * columns..<min(tiles.count, (row + 1) * columns)).filter { tiles[$0] != nil }
+                        .min { abs($0 % columns - column) < abs($1 % columns - column) }
+                    if let near { return tiles[near] }
+                    row += by
+                }
+                let edge = (by > 0 ? tiles.last { $0 != nil } : tiles.first { $0 != nil }) ?? nil
+                return edge?.step(by, in: order)
+            }
+        }
+        guard arrow == .up || arrow == .down else { return nil }
+        let next = stop.step(arrow == .down ? 1 : -1, in: order)
+        if arrow == .down, let next, tiles.contains(next), let picked, tiles.contains(picked) { return picked }
+        return next
+    }
+}
+
+/// Settings › Theme's keys and how the arrows go. On a Settings page, the page's stops: the page takes the keys
+/// as one and asks the stop they're on first (SwiftUI's focus doesn't land on a row of the Mac's grouped form;
+/// settingsux, 9175 [9259]). Off a page, a focus of its own, a stop each.
+struct ThemeKeys {
+    let page: SettingStops?
+    let focus: FocusState<String?>.Binding
+    let map: ThemeKeyMap
+
+    /// puts the keys on the stop `id`
+    @MainActor func go(_ id: String) {
+        if let page { page.current.wrappedValue = id } else { focus.wrappedValue = id }
+    }
+
+    /// Where an arrow goes from `stop`: the map's next stop, else past its ends the page's row before its first
+    /// stop or after its last (Vignette, under Motion); ← from a tile with none before it in its row, the sidebar.
+    /// Ignored: a picker's ← and → (its `change`), and a switch's.
+    @MainActor func press(_ arrow: ThemeKeyMap.Arrow, from stop: ThemeKeyStop) -> KeyPress.Result {
+        let tile = map.tiles.contains(stop)
+        if let next = map.step(from: stop, arrow) {
+            go(next.id)
+            return .handled
+        }
+        switch arrow {
+        case .up, .down:
+            let down = arrow == .down
+            if let page, let edge = down ? map.order.last : map.order.first,
+               let next = page.order.next(after: edge.id, by: down ? 1 : -1) {
+                go(next)
+            }
+            return .handled                                // the page's ends: stay
+        case .left where tile:
+            page?.back()
+            return .handled
+        case .right where tile:
+            return .handled
+        default:
+            return .ignored
+        }
+    }
 }
 
 extension View {
-    /// A stop of Settings › Theme's keys on the Mac (James, 5179 [5994]: everything by keyboard): ↑ and ↓
-    /// move to the next stop, Return and Space `activate` it (pick a theme, flip a switch, the next choice of
-    /// a picker), ← and → `change` a picker's choice. Nothing on iOS.
+    /// A stop of Settings › Theme's keys on the Mac (James, 5179 [5994]: everything by keyboard): the arrows
+    /// move as `ThemeKeyMap` says, and past its ends to the page's next row; Return and Space `activate` it
+    /// (pick a theme, flip a switch, the next choice of a picker); ← and → `change` a picker's choice. The stop
+    /// the keys are on is drawn in the keys' highlight, as a page's rows are. Nothing on iOS.
     func themeStop(_ stop: ThemeKeyStop, _ keys: ThemeKeys, activate: @escaping () -> Void,
                    change: ((Int) -> Void)? = nil) -> some View {
         modifier(ThemeStopKeys(stop: stop, keys: keys, activate: activate, change: change))
@@ -606,28 +804,48 @@ private struct ThemeStopKeys: ViewModifier {
 
     func body(content: Content) -> some View {
         #if os(macOS)
-        content
-            .focusable(keys.order.contains(stop))
-            .focused(keys.focus, equals: stop)
-            .onKeyPress(.downArrow) { move(1) }
-            .onKeyPress(.upArrow) { move(-1) }
-            .onKeyPress(.return) { activate(); return .handled }
-            .onKeyPress(.space) { activate(); return .handled }
-            .onKeyPress(.leftArrow) { turn(-1) }
-            .onKeyPress(.rightArrow) { turn(1) }
+        if !keys.map.order.contains(stop) {
+            content                                        // locked or broken: never a stop
+        } else if keys.page != nil {
+            content.settingStop(stop.id, activate: activate, change: change, key: { press in
+                guard press.modifiers.subtracting([.shift, .numericPad, .function]).isEmpty else { return .ignored }
+                switch press.key {
+                case .downArrow: return keys.press(.down, from: stop)
+                case .upArrow: return keys.press(.up, from: stop)
+                case .leftArrow: return keys.press(.left, from: stop)
+                case .rightArrow: return keys.press(.right, from: stop)
+                default: return .ignored
+                }
+            })
+        } else {
+            let on = keys.focus.wrappedValue == stop.id
+            content
+                .background {
+                    RoundedRectangle(cornerRadius: Radius.control)
+                        .fill(on ? Tone.working.opacity(Fill.chip) : .clear)
+                        .padding(.horizontal, -Space.s).padding(.vertical, -Space.xs)
+                }
+                .contentShape(Rectangle())
+                .focusable()
+                .focused(keys.focus, equals: stop.id)
+                .focusEffectDisabled()
+                .onKeyPress(.downArrow) { keys.press(.down, from: stop) }
+                .onKeyPress(.upArrow) { keys.press(.up, from: stop) }
+                .onKeyPress(.leftArrow) { side(-1) ?? keys.press(.left, from: stop) }
+                .onKeyPress(.rightArrow) { side(1) ?? keys.press(.right, from: stop) }
+                .onKeyPress(keys: [.return, .space]) { _ in
+                    activate()
+                    return .handled
+                }
+        }
         #else
         content
         #endif
     }
 
-    private func move(_ by: Int) -> KeyPress.Result {
-        guard let next = stop.step(by, in: keys.order) else { return .ignored }
-        keys.focus.wrappedValue = next
-        return .handled
-    }
-
-    private func turn(_ by: Int) -> KeyPress.Result {
-        guard let change else { return .ignored }
+    /// ← and → on a picker: its next choice
+    private func side(_ by: Int) -> KeyPress.Result? {
+        guard let change else { return nil }
         change(by)
         return .handled
     }
@@ -640,18 +858,22 @@ func cycled<T: Equatable>(_ current: T, in choices: [T], by: Int) -> T? {
     return choices[((i + by) % choices.count + choices.count) % choices.count]
 }
 
-/// Settings › Theme, under a family when it's picked: which of it (Catppuccin's flavour, Pointman's Night or
-/// Day), under the family's name.
+/// Settings › Theme, while a family is picked: which of it (Catppuccin's flavour, Pointman's Night or Day),
+/// under the family's name, or beside the grid as "Flavour".
 struct FamilyPicker: View {
     let family: ThemeFamily
     let open: (Theme) -> Bool
     let keys: ThemeKeys
+    /// beside the grid: a short name and the menu, not a row of the form
+    var inline = false
     @AppStorage(Look.key) private var look = Look.automatic
 
     var body: some View {
         let choices = family.members.filter { open($0) || Look($0.id) == look }.map { Look($0.id) }
-        Picker(family.name, selection: $look) {
-            ForEach(family.members.filter { choices.contains(Look($0.id)) }) { Text(family.short($0)).tag(Look($0.id)) }
+        ThemeMenu(title: inline ? "Flavour" : family.name, inline: inline) {
+            Picker(family.name, selection: $look) {
+                ForEach(family.members.filter { choices.contains(Look($0.id)) }) { Text(family.short($0)).tag(Look($0.id)) }
+            }
         }
         .accessibilityIdentifier("family-picker")
         .themeStop(.family, keys, activate: { turn(choices, 1) }, change: { turn(choices, $0) })
@@ -662,11 +884,13 @@ struct FamilyPicker: View {
     }
 }
 
-/// Settings › Theme, under Automatic when it's picked: the theme by day (a light one) and the theme by
-/// night (a dark one), of the ones you've opened.
+/// Settings › Theme, while Automatic is picked: the theme by day (a light one) and the theme by night (a dark
+/// one), of the ones you've opened.
 struct DayNightPicker: View {
     let open: (Theme) -> Bool
     let keys: ThemeKeys
+    /// beside the grid: each a short name and its menu, not rows of the form
+    var inline = false
     @AppStorage(LookDefaults.dayKey) private var day = LookDefaults.day
     @AppStorage(LookDefaults.nightKey) private var night = LookDefaults.night
 
@@ -674,14 +898,18 @@ struct DayNightPicker: View {
         let all = ThemeRegistry.shared.all
         let days = all.filter { $0.scheme == .light && (open($0) || $0.id == day) }.map(\.id)
         let nights = all.filter { $0.scheme == .dark && (open($0) || $0.id == night) }.map(\.id)
-        Picker("By day", selection: $day) {
-            ForEach(all.filter { days.contains($0.id) }) { Text($0.name).tag($0.id) }
+        ThemeMenu(title: "By day", inline: inline) {
+            Picker("By day", selection: $day) {
+                ForEach(all.filter { days.contains($0.id) }) { Text($0.name).tag($0.id) }
+            }
         }
         .accessibilityIdentifier("day-picker")
         .themeStop(.day, keys, activate: { day = cycled(day, in: days, by: 1) ?? day },
                    change: { day = cycled(day, in: days, by: $0) ?? day })
-        Picker("By night", selection: $night) {
-            ForEach(all.filter { nights.contains($0.id) }) { Text($0.name).tag($0.id) }
+        ThemeMenu(title: "By night", inline: inline) {
+            Picker("By night", selection: $night) {
+                ForEach(all.filter { nights.contains($0.id) }) { Text($0.name).tag($0.id) }
+            }
         }
         .accessibilityIdentifier("night-picker")
         .themeStop(.night, keys, activate: { night = cycled(night, in: nights, by: 1) ?? night },
@@ -689,47 +917,92 @@ struct DayNightPicker: View {
     }
 }
 
-/// Settings › Theme: the themes, each with a swatch of its sky (the ones you unlock show what earns them
-/// and how far you are, and open once you're there; yours that don't load say why), then Background and
-/// Motion. On the Mac it's all one run for the keys, starting on the theme in use.
+/// A theme's picker: a row of the form, or beside the grid, its name small and its menu at its own width (a
+/// form's picker takes the row's whole width, which pushed the grid past the page's edges).
+private struct ThemeMenu<P: View>: View {
+    let title: String
+    let inline: Bool
+    @ViewBuilder let picker: () -> P
+
+    var body: some View {
+        if inline {
+            HStack(spacing: Space.s) {
+                Text(title).foregroundStyle(.secondary)
+                picker().labelsHidden().fixedSize()
+            }
+        } else {
+            picker()
+        }
+    }
+}
+
+/// Settings › Appearance's two sections (settingsux's proposal, thread 649 [9171]–[9173]). Theme: the themes,
+/// each a still swatch of its sky (the ones you unlock show how far you are, and open once you're there;
+/// yours that don't load say why), as a grid on the Mac or a strip on the iPhone and iPad. Scene: Background,
+/// Motion and Vignette. On the Mac it's all one run of keys with the page's other rows.
 struct ThemeSettings: View {
-    /// the Mac's section title
-    var title: String? = nil
-    /// the iPhone's line under the themes about the ones you unlock
-    var unlockFooter = false
+    enum Style {
+        /// every theme a tile, 8 to a row, Automatic's or a family's pickers above them: the Mac's
+        case grid
+        /// a row of swatches, Automatic and the theme in use first, then all of them as a list a tap away: the
+        /// iPhone's and iPad's
+        case strip
+    }
+
+    #if os(macOS)
+    var style: Style = .grid
+    #else
+    var style: Style = .strip
+    #endif
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
+    /// the page's stops, when it's on one (its keys start in its sidebar); else a focus of its own
+    @Environment(\.settingStops) private var page
     @AppStorage(Look.key) private var look = Look.automatic
     @AppStorage(ThemeProgress.earnedKey) private var earnedList = ""
     @State private var progress: ThemeProgress?
-    @FocusState private var focus: ThemeKeyStop?
-    /// on a Settings page, whose keys start in its sidebar: the themes don't take them as they show
-    @Environment(\.settingStops) private var stops
+    @FocusState private var focus: String?
 
     var body: some View {
         let earned = ThemeProgress.earned(earnedList)
-        let entries = ThemeEntry.list(ThemeRegistry.shared)
+        let registry = ThemeRegistry.shared
+        let entries = ThemeEntry.grid(registry)
         let picked = look.known
         let open = { (entry: ThemeEntry) in entry.open(self.progress, earned: earned) }
-        let keys = ThemeKeys(focus: $focus, order: ThemeKeyStop.order(entries, look: picked, open: open,
-                                                                     background: picked.resolved(scheme).scene != nil))
+        let background = picked.resolved(scheme).scene != nil
+        let map = switch style {
+        case .grid: ThemeKeyMap.grid(entries, look: picked, open: open, background: background, columns: ThemeGrid.columns)
+        case .strip: ThemeKeyMap(order: ThemeKeyStop.order(ThemeEntry.list(registry), look: picked, open: open, background: background))
+        }
+        let keys = ThemeKeys(page: page, focus: $focus, map: map)
         Section {
-            LookPicker(entries: entries, progress: progress, earned: earned, keys: keys)
+            switch style {
+            case .grid: ThemeGrid(entries: entries, progress: progress, earned: earned, keys: keys)
+            case .strip: ThemeStrip(entries: entries, progress: progress, earned: earned, keys: keys)
+            }
         } header: {
-            if let title { Text(title) }
+            HStack {
+                Text("Theme")
+                Spacer()
+                #if os(macOS)
+                if style == .grid { Text("\(entries.count) to pick from · ←→↑↓ move · Return picks").textCase(nil) }
+                #endif
+            }
         } footer: {
-            if unlockFooter { Text("Dusk, Aurora and Loft open as you use the board: days in a row, days on it, and decisions you answer.") }
+            if style == .grid, let words = ThemeEntry.footer(entries, open: open, families: true) { Text(words) }
         }
         .task { await loadProgress() }
         .onAppear {
             #if os(macOS)
-            if stops == nil, let current = entries.first(where: { $0.holds(picked) }) { focus = .row(current.id) }   // the keys start on the theme in use
+            // on its own the keys start on the theme in use; on a page, the page says where they start
+            if page == nil, let current = entries.first(where: { $0.holds(picked) }) { focus = ThemeKeyStop.row(current.id).id }
             #endif
         }
         Section {
             BackdropPicker(keys: keys)
-        } footer: {
-            Text("Each theme has a scene of its own, behind Today's rings.")
+            VignetteRow()
+        } header: {
+            Text("Scene")
         }
     }
 
@@ -743,7 +1016,131 @@ struct ThemeSettings: View {
     }
 }
 
-/// Settings › Theme's rows: each theme (a family as one, with its picker under it while it's picked), and
+/// The Mac's themes: the one picked, with Automatic's day and night pickers or a family's flavour, then every
+/// theme a tile, `columns` to a row (a plain grid of rows: a lazy grid in a list froze the iPhone's threads,
+/// thread 7376).
+struct ThemeGrid: View {
+    static let columns = 8
+    let entries: [ThemeEntry]
+    let progress: ThemeProgress?
+    let earned: Set<String>
+    let keys: ThemeKeys
+    @AppStorage(Look.key) private var look = Look.automatic
+
+    var body: some View {
+        let picked = look.known
+        let held = entries.first { $0.holds(picked) } ?? .automatic
+        VStack(alignment: .leading, spacing: Space.m) {
+            HStack(alignment: .center, spacing: Space.l) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(held.title).font(.headline)
+                    Text(heldLine(held)).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Spacer(minLength: Space.m)
+                if case .automatic = held {
+                    DayNightPicker(open: { $0.open(progress, earned: earned) }, keys: keys, inline: true)
+                } else if case .family(let family) = held {
+                    FamilyPicker(family: family, open: { $0.open(progress, earned: earned) }, keys: keys, inline: true)
+                }
+            }
+            VStack(alignment: .leading, spacing: Space.m) {
+                ForEach(Array(stride(from: 0, to: entries.count, by: Self.columns)), id: \.self) { first in
+                    HStack(alignment: .top, spacing: Space.s + 2) {
+                        ForEach(first..<first + Self.columns, id: \.self) { i in
+                            if entries.indices.contains(i) {
+                                ThemePick(entry: entries[i], progress: progress, earned: earned, keys: keys, aspect: 1.6, centred: false)
+                            } else {
+                                Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
+                            }
+                        }
+                    }
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("theme-grid")
+        }
+        .padding(.vertical, Space.xs)
+    }
+
+    /// what the one picked is: Automatic's says it follows the device, as its pickers name its themes
+    private func heldLine(_ held: ThemeEntry) -> String {
+        if case .automatic = held { return "Follows \(ThemeEntry.device): light by day, dark by night" }
+        return held.line(open: true, progress: progress, look: look, day: "", night: "")
+    }
+}
+
+/// The iPhone's and iPad's themes: a row of swatches (Automatic and the theme in use when it opened first, so
+/// a tap doesn't move them under your finger), every theme as a list a tap away, and Automatic's day and
+/// night or a family's flavour.
+struct ThemeStrip: View {
+    let entries: [ThemeEntry]
+    let progress: ThemeProgress?
+    let earned: Set<String>
+    let keys: ThemeKeys
+    @AppStorage(Look.key) private var look = Look.automatic
+    @State private var first: String?
+
+    var body: some View {
+        let picked = look.known
+        let lead = first ?? entries.first { $0.holds(picked) }?.id
+        let shown = entries.filter { if case .automatic = $0 { true } else { $0.id == lead } }
+            + entries.filter { entry in entry.id != lead && entry.id != ThemeEntry.automatic.id }
+        let themes = ThemeRegistry.shared.all
+        let toEarn = themes.filter { !$0.open(progress, earned: earned) }.count
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: Space.m) {
+                ForEach(shown) { entry in
+                    ThemePick(entry: entry, progress: progress, earned: earned, keys: keys, aspect: 64.0 / 92, centred: true)
+                        .frame(width: 64)
+                }
+            }
+            .padding(.horizontal, Space.l)
+            .padding(.vertical, Space.m)
+        }
+        .listRowInsets(EdgeInsets())
+        .accessibilityIdentifier("theme-strip")
+        .onAppear { if first == nil { first = lead } }
+        NavigationLink {
+            ThemeList(progress: progress, earned: earned, keys: keys)
+        } label: {
+            LabeledContent("All \(themes.count) themes", value: toEarn > 0 ? "\(toEarn) to earn" : "")
+        }
+        .accessibilityIdentifier("all-themes")
+        Group {
+            if picked == .automatic {
+                DayNightPicker(open: { $0.open(progress, earned: earned) }, keys: keys)
+            } else if case .family(let family) = entries.first(where: { $0.holds(picked) }) {
+                FamilyPicker(family: family, open: { $0.open(progress, earned: earned) }, keys: keys)
+            }
+        }
+        #if os(iOS)
+        .pickerStyle(.navigationLink)
+        #endif
+    }
+}
+
+/// Every theme as a list, each row a still swatch, its name and its line (the iPhone's and iPad's "All N
+/// themes"; Settings › Theme's list before the grid).
+struct ThemeList: View {
+    let progress: ThemeProgress?
+    let earned: Set<String>
+    let keys: ThemeKeys
+
+    var body: some View {
+        let entries = ThemeEntry.list(ThemeRegistry.shared)
+        Form {
+            Section {
+                LookPicker(entries: entries, progress: progress, earned: earned, keys: keys)
+            } footer: {
+                if let words = ThemeEntry.footer(entries, open: { $0.open(progress, earned: earned) }, families: false) { Text(words) }
+            }
+        }
+        .navigationTitle("Themes")
+        .accessibilityIdentifier("theme-list")
+    }
+}
+
+/// The list's rows: each theme (a family as one, with its picker under it while it's picked), and
 /// Automatic's day and night pickers under it.
 struct LookPicker: View {
     let entries: [ThemeEntry]
@@ -774,13 +1171,13 @@ struct LookPicker: View {
     }
 }
 
-/// The iPhone's Settings row for the theme: its name, opening the list (so Settings stays short).
+/// The iPhone's Settings row for the theme: its name, opening the themes (so Settings stays short).
 struct ThemeLink: View {
     @AppStorage(Look.key) private var look = Look.automatic
 
     var body: some View {
         NavigationLink {
-            Form { ThemeSettings(unlockFooter: true) }
+            Form { ThemeSettings() }
                 .navigationTitle("Theme")
         } label: {
             LabeledContent("Theme", value: look.name)
@@ -788,7 +1185,75 @@ struct ThemeLink: View {
     }
 }
 
-/// One row in Settings › Theme: its swatch, name and line, then a tick, or the ring of what earns it.
+/// A theme as a tile you pick (the grid's and the strip's): its swatch, still, ringed in the accent while it's
+/// the one picked (with a tick in the grid), or dimmed with the ring of how far you are and a lock while it's
+/// locked; its name under it.
+struct ThemePick: View {
+    let entry: ThemeEntry
+    let progress: ThemeProgress?
+    let earned: Set<String>
+    let keys: ThemeKeys
+    /// the swatch's width over its height: the grid's are wide, the strip's tall
+    let aspect: CGFloat
+    /// names centred under the swatch (the strip), else from its left (the grid)
+    let centred: Bool
+    @AppStorage(Look.key) private var look = Look.automatic
+    @AppStorage(LookDefaults.dayKey) private var day = LookDefaults.day
+    @AppStorage(LookDefaults.nightKey) private var night = LookDefaults.night
+
+    var body: some View {
+        let picked = look.known, open = entry.open(progress, earned: earned), held = entry.holds(picked)
+        let pick = { if open, let next = entry.pick(picked, progress, earned: earned) { look = next } }
+        let shape = RoundedRectangle(cornerRadius: Radius.control)
+        Button(action: pick) {
+            VStack(alignment: centred ? .center : .leading, spacing: Space.xs + 1) {
+                ThemeSwatch(entry: entry, lead: open)
+                    .aspectRatio(aspect, contentMode: .fit)
+                    .overlay {
+                        if !open, let share = entry.unlockShare(progress) {
+                            ZStack {
+                                shape.fill(.black.opacity(0.4))
+                                DotRing(fill: share, tone: Tone.new).frame(width: 26, height: 26)
+                                Image(systemName: "lock.fill").font(.system(size: 9)).foregroundStyle(.secondary)
+                            }
+                        } else if case .trouble = entry {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Tone.warm)
+                        }
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if held && !centred {             // the strip's are small: the ring says it
+                            Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Tone.ink)
+                                .frame(width: 16, height: 16).background(Tone.new, in: Circle()).padding(Space.xs)
+                        }
+                    }
+                    .overlay {
+                        if held { RoundedRectangle(cornerRadius: Radius.control + 2).strokeBorder(Tone.new, lineWidth: 2).padding(-2) }
+                    }
+                HStack(spacing: 0) {
+                    Text(entry.title).fontWeight(held ? .semibold : .regular)
+                    if case .family(let family) = entry, !centred { Text(" · \(family.members.count)").foregroundStyle(.tertiary) }
+                }
+                .font(centred ? .caption : .callout)
+                .foregroundStyle(open ? .primary : .tertiary)
+                .lineLimit(1)
+                .minimumScaleFactor(centred ? 0.8 : 1)
+                .truncationMode(.tail)
+            }
+            .frame(maxWidth: .infinity, alignment: centred ? .center : .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!open)
+        .themeStop(.row(entry.id), keys, activate: pick)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(entry.title)
+        .accessibilityValue(entry.line(open: open, progress: progress, look: look, day: day, night: night))
+        .accessibilityAddTraits(held ? [.isButton, .isSelected] : .isButton)
+        .accessibilityIdentifier("theme-\(entry.id)")
+    }
+}
+
+/// One row of the list: its swatch, name and line, then a tick, or the ring of what earns it.
 struct ThemeRow: View {
     let entry: ThemeEntry
     let picked: Bool
@@ -800,22 +1265,20 @@ struct ThemeRow: View {
 
     var body: some View {
         HStack(spacing: Space.m) {
-            swatch
+            ThemeSwatch(entry: entry, lead: open).frame(width: 40, height: 40)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.body.weight(picked ? .semibold : .regular))
-                Text(line).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(entry.title).font(.body.weight(picked ? .semibold : .regular))
+                Text(entry.line(open: open, progress: progress, look: look, day: day, night: night))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: Space.s)
             if picked {
                 Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Tone.new)
             } else if case .trouble = entry {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Tone.warm).accessibilityHidden(true)
-            } else if !open, let unlock = locked?.unlock {
-                let have = progress?[keyPath: unlock.count] ?? 0
+            } else if !open, let share = entry.unlockShare(progress) {
                 ZStack {
-                    Circle().stroke(.secondary.opacity(0.25), lineWidth: 3)
-                    Circle().trim(from: 0, to: min(1, Double(have) / Double(unlock.of)))
-                        .stroke(Tone.new, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90))
+                    DotRing(fill: share, tone: Tone.new)
                     Image(systemName: "lock.fill").font(.system(size: 10)).foregroundStyle(.secondary)
                 }
                 .frame(width: 28, height: 28)
@@ -826,74 +1289,84 @@ struct ThemeRow: View {
         .contentShape(Rectangle())
         .opacity(open ? 1 : 0.75)
     }
+}
 
-    private var title: String {
-        switch entry {
-        case .automatic: "Automatic"
-        case .theme(let t): t.name
-        case .family(let f): f.name
-        case .trouble(let t): t.id
-        }
-    }
+/// A theme's swatch, still: its sky top to bottom, the brand's lattice of dots, and its lead dot in its accent.
+/// Never its scene: scenes move, and Settings drew one live under Background, which froze the iPhone's list
+/// (James, thread 7777 [7779]). Automatic: its day theme's sky and its night theme's, split corner to corner,
+/// with the brand's lead dot by day and by night; a family: the one of it picked, else its first.
+struct ThemeSwatch: View {
+    let entry: ThemeEntry
+    /// its lead dot (a locked one shows the ring of how far you are instead)
+    var lead = true
+    @AppStorage(LookDefaults.dayKey) private var day = LookDefaults.day
+    @AppStorage(LookDefaults.nightKey) private var night = LookDefaults.night
+    @AppStorage(Look.key) private var look = Look.automatic
 
-    /// the theme whose unlock shows (a family's first that has one)
-    private var locked: Theme? {
-        switch entry {
-        case .theme(let t): t
-        case .family(let f): f.members.first { $0.unlock != nil }
-        default: nil
-        }
-    }
-
-    /// What it is, or for one you unlock, how far you are: "5 of 7 days in a row"; for one of yours that
-    /// doesn't load, what's wrong.
-    private var line: String {
-        let themes = ThemeRegistry.shared
-        switch entry {
-        case .automatic:
-            return "\(themes.theme(day)?.name ?? day) by day, \(themes.theme(night)?.name ?? night) by night"
-        case .trouble(let t):
-            return t.problems.description
-        case .family(let f) where open:
-            return (f.members.first { $0.id == look.rawValue } ?? f.members[0]).summary
-        default:
-            guard !open, let theme = locked, let unlock = theme.unlock else {
-                if case .theme(let t) = entry { return t.summary }
-                return ""
-            }
-            let have = progress.map { "\(min($0[keyPath: unlock.count], unlock.of)) of \(unlock.of)" } ?? "\(unlock.of)"
-            return "\(have) \(unlock.words) unlocks it"
-        }
-    }
-
-    /// A rounded swatch of the theme's sky with its accent along the bottom (Automatic: its day and night
-    /// themes side by side; a family: each of it).
-    @ViewBuilder private var swatch: some View {
+    var body: some View {
         let shape = RoundedRectangle(cornerRadius: Radius.control)
-        let themes = ThemeRegistry.shared
+        let themes = ThemeRegistry.shared, lead = lead
         Group {
             switch entry {
             case .automatic:
-                HStack(spacing: 0) {
-                    if let d = themes.theme(day) { LinearGradient(stops: d.sky.stops, startPoint: .top, endPoint: .bottom) }
-                    if let n = themes.theme(night) { LinearGradient(stops: n.sky.stops, startPoint: .top, endPoint: .bottom) }
+                let d = themes.theme(day), n = themes.theme(night)
+                Canvas { ctx, size in
+                    if let d { Self.sky(d, in: ctx, size) }
+                    var dark = ctx
+                    var half = Path()
+                    half.move(to: CGPoint(x: size.width, y: 0))
+                    half.addLine(to: CGPoint(x: size.width, y: size.height))
+                    half.addLine(to: CGPoint(x: 0, y: size.height))
+                    half.closeSubpath()
+                    dark.clip(to: half)
+                    if let n { Self.sky(n, in: dark, size) }
+                    Self.dot(Brand.lead(.light), at: CGPoint(x: size.width * 0.26, y: size.height * 0.3), in: ctx, glow: false)
+                    Self.dot(Brand.lead(.dark), at: CGPoint(x: size.width * 0.7, y: size.height * 0.66), in: ctx, glow: true)
                 }
-            case .theme(let t):
-                LinearGradient(stops: t.sky.stops, startPoint: .top, endPoint: .bottom)
-                    .overlay(alignment: .bottom) { t.hues.accent.frame(height: 6) }
-            case .family(let f):
-                HStack(spacing: 0) {
-                    ForEach(f.members) { t in
-                        (t.sky.stops.last?.color ?? .clear).overlay(alignment: .bottom) { t.hues.accent.frame(height: 6) }
-                    }
-                }
+            case .theme(let theme):
+                Canvas { ctx, size in Self.draw(theme, lead: lead, in: ctx, size) }
+            case .family(let family):
+                let shown = family.members.first { $0.id == look.rawValue } ?? family.members[0]
+                Canvas { ctx, size in Self.draw(shown, lead: lead, in: ctx, size) }
             case .trouble:
                 Color.secondary.opacity(0.15)
             }
         }
-        .frame(width: 40, height: 40)
         .clipShape(shape)
-        .overlay(shape.stroke(.secondary.opacity(0.3), lineWidth: 0.5))
+        .overlay(shape.strokeBorder(.secondary.opacity(0.3), lineWidth: 0.5))
+        .accessibilityHidden(true)
+    }
+
+    static func draw(_ theme: Theme, lead: Bool, in ctx: GraphicsContext, _ size: CGSize) {
+        sky(theme, in: ctx, size)
+        if lead { dot(theme.hues.accent, at: CGPoint(x: size.width * 0.72, y: size.height * 0.26), in: ctx, glow: true) }
+    }
+
+    /// the theme's sky, and the lattice over it: a faint dot every 9 points, the follower's colour
+    static func sky(_ theme: Theme, in ctx: GraphicsContext, _ size: CGSize) {
+        ctx.fill(Path(CGRect(origin: .zero, size: size)),
+                 with: .linearGradient(Gradient(stops: theme.sky.stops), startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+        let step = 9.0, r = 0.75
+        var dots = Path()
+        var y = step / 2
+        while y < size.height {
+            var x = step / 2
+            while x < size.width {
+                dots.addEllipse(in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
+                x += step
+            }
+            y += step
+        }
+        ctx.fill(dots, with: .color(Brand.follower(theme.scheme).opacity(theme.scheme == .dark ? 0.12 : 0.09)))
+    }
+
+    /// the lead dot: 5 points, with a soft glow by night
+    static func dot(_ color: Color, at c: CGPoint, in ctx: GraphicsContext, glow: Bool) {
+        if glow {
+            ctx.fill(Path(ellipseIn: CGRect(x: c.x - 8, y: c.y - 8, width: 16, height: 16)),
+                     with: .radialGradient(Gradient(colors: [color.opacity(0.55), color.opacity(0)]), center: c, startRadius: 0, endRadius: 8))
+        }
+        ctx.fill(Path(ellipseIn: CGRect(x: c.x - 2.5, y: c.y - 2.5, width: 5, height: 5)), with: .color(color))
     }
 }
 

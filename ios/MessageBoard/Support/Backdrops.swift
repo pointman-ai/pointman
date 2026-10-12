@@ -499,9 +499,9 @@ struct Seeded {
     }
 }
 
-/// Settings › Theme › Background, for the theme in use: its scene, on or off. With Automatic, the
-/// day theme's and the night theme's switch together, so it doesn't change with the time of day. Then
-/// Motion, for every theme on this device.
+/// Settings › Theme › Background, for the theme in use: its scene, on or off (named, not drawn: Settings draws
+/// nothing that moves, thread 7777 [7779]). With Automatic, the day theme's and the night theme's switch
+/// together, so it doesn't change with the time of day. Then Motion, for every theme on this device.
 struct BackdropPicker: View {
     let keys: ThemeKeys
     @AppStorage(Look.key) private var look = Look.automatic
@@ -543,12 +543,6 @@ private struct BackdropSwitch: View {
             }
             .accessibilityIdentifier("background-switch")
             .themeStop(.background, keys, activate: { set(!on) })
-            if on {
-                BackdropScene(theme: theme)
-                    .frame(height: 120)
-                    .clipShape(RoundedRectangle(cornerRadius: Radius.card))
-                    .accessibilityHidden(true)
-            }
         }
     }
 }

@@ -21,9 +21,9 @@ struct SettingsPageContent: View {
             SharePanesSection()
         case .appearance:
             #if os(macOS)
-            ThemeSettings(title: "Theme")
+            ThemeSettings(style: .grid)
             #else
-            ThemeSettings(unlockFooter: true)
+            ThemeSettings()
             #endif
             PaneLookSection()
         case .keys:

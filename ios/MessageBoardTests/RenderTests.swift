@@ -406,6 +406,51 @@ final class RenderTests: XCTestCase {
         }
     }
 
+    /// Settings › Appearance's themes on the iPhone (settingsux, thread 649 [9171]): the strip, with Automatic's
+    /// rows and then a family's flavour, and all of them as a list, light and dark, as the simulator draws them
+    /// (a Form's controls too). PNGs in THEME_RENDER_DIR (TEST_RUNNER_THEME_RENDER_DIR), else tmp.
+    func testRenderAppearanceThemes() async throws {
+        let model = try model()
+        let defaults = UserDefaults.standard
+        defer { defaults.removeObject(forKey: Look.key) }
+        let dir = ProcessInfo.processInfo.environment["THEME_RENDER_DIR"].map { URL(fileURLWithPath: $0) }
+            ?? FileManager.default.temporaryDirectory
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        func shoot<V: View>(_ name: String, _ view: V) async throws {
+            for scheme in [ColorScheme.light, .dark] {
+                let window = UIWindow(windowScene: scene)
+                window.windowLevel = .alert + 1
+                window.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+                window.rootViewController = UIHostingController(rootView: view.environment(model))
+                window.makeKeyAndVisible()
+                try await Task.sleep(for: .seconds(1))
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                window.isHidden = true
+                let url = dir.appendingPathComponent("\(name)-\(scheme == .dark ? "dark" : "light").png")
+                try XCTUnwrap(image.pngData()).write(to: url)
+                print("render:", url.path)
+            }
+        }
+        defaults.set(Look.automatic.rawValue, forKey: Look.key)
+        try await shoot("appearance-strip", NavigationStack { Form { ThemeSettings() }.navigationTitle("Appearance") })
+        defaults.set("catppuccin-mocha", forKey: Look.key)
+        try await shoot("appearance-strip-family", NavigationStack { Form { ThemeSettings() }.navigationTitle("Appearance") })
+        defaults.set(Look.automatic.rawValue, forKey: Look.key)
+        try await shoot("appearance-all-themes", NavigationStack { AllThemesShot() })
+    }
+
+    /// The strip's "All N themes" page, with keys of its own (they do nothing on iOS).
+    private struct AllThemesShot: View {
+        @FocusState private var focus: String?
+
+        var body: some View {
+            ThemeList(progress: ThemeProgress(daysOnBoard: 18, daysInARow: 5, decisionsAnswered: 41), earned: [],
+                      keys: ThemeKeys(page: nil, focus: $focus, map: ThemeKeyMap(order: [])))
+        }
+    }
+
     func testRenderThemes() throws {
         let progress = ThemeProgress(daysOnBoard: 18, daysInARow: 5, decisionsAnswered: 41)
         try render("themes", VStack(alignment: .leading, spacing: Space.s) {
