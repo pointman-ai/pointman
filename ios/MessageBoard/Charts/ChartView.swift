@@ -10,6 +10,9 @@ struct ChartView: View {
     var body: some View {
         switch spec.type {
         case "stat": StatView(spec: spec)
+        // nothing to draw (Telemetry's tokens by day on a quiet week): Swift Charts drew a blank card
+        case _ where spec.data.rows.isEmpty && ["pie", "heatmap", "line", "area", "bar", "scatter"].contains(spec.type):
+            Text("No data").foregroundStyle(.secondary).frame(maxWidth: .infinity).frame(height: height)
         case "pie": PieChart(spec: spec).frame(height: height)
         case "heatmap": HeatmapChart(spec: spec).frame(height: height)
         case "line", "area", "bar", "scatter": xy.frame(height: height)
