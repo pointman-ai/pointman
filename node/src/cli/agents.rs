@@ -298,7 +298,13 @@ pub fn move_agent(
     let expected = if inside { here.session_id.clone() } else { None };
     let mut ask = json!({"op": "agent.move.check", "handle": h, "herdr_session": session, "pane": pane,
                          "session_id": expected});
-    let found = node.ask(&ask).map_err(|e| anyhow!("@{h} not moved: {e:#}"))?;
+    let found = node.ask(&ask).map_err(|e| match e.to_string() {
+        // a node from before `agents move` takes the line as a session op it doesn't know
+        s if s.contains("no op \"agent.move") => {
+            anyhow!("@{h} not moved: this machine's node is older than this command (`pointman upgrade`, then try again)")
+        }
+        _ => anyhow!("@{h} not moved: {e:#}"),
+    })?;
     let text = |k: &str| found[k].as_str().unwrap_or_default().to_string();
     let (machine, folder, session_id) = (text("machine"), text("folder"), text("session_id"));
     let servers: Vec<&str> = found["servers"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
@@ -655,6 +661,10 @@ mod tests {
         assert!(said.contains("It can start in the node's herdr session board on studio, with pointman, pointman-agent-channel."));
         assert!(said.contains("Not google-workspace, from your Claude Code config: core hasn't granted it those"));
         assert!(said.contains("Dry run: nothing changed."));
+        // a node from before `agents move`
+        let n = node(Some("no op \"agent.move.check\""), "done");
+        let (r, _, _) = run_move(&moving("spark-triage"), &inside(), &n, false);
+        assert!(r.unwrap_err().to_string().contains("this machine's node is older than this command"));
         // nowhere to look
         let n = node(None, "done");
         let (r, _, _) = run_move(&moving("spark-triage"), &Here::default(), &n, false);
