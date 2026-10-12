@@ -13,6 +13,16 @@ final class LinkTests: XCTestCase {
                        "The zoom box: struct ZoomBox {} and more")
     }
 
+    /// A post's headings and quotes, which inline-only Markdown left as typed: a heading's line in bold, a quote's behind
+    /// a bar; a # or > inside a line stays as it is (macaudit, thread 9175).
+    func testHeadingsAndQuotesAreDrawnNotTyped() {
+        XCTAssertEqual(PostBlocks.inline("## Heading two\n> A quote\n>tight\nplain #1 and > not\n   ### Third ###\n#hashtag"),
+                       "**Heading two**\n\u{2502} A quote\n\u{2502} tight\nplain #1 and > not\n**Third**\n#hashtag")
+        var text = AttributedString("\u{2502} quoted\nnot \u{2502} here")
+        PostBlocks.quiet(&text)
+        XCTAssertEqual(text.runs.filter { $0.foregroundColor != nil }.count, 1, "only the bar at a line's start")
+    }
+
     /// A file link's moment past what an Int holds trapped as the post was drawn, for everyone who opened its
     /// thread (iobugs, thread 7376); one that isn't a number at all is only a link.
     func testAFileLinksMomentNeverCrashes() {

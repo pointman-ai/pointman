@@ -99,7 +99,8 @@ struct MessageText: View {
         let bolded = linked.replacingOccurrences(of: #"(?<![\w@/.`*\[])@([A-Za-z0-9][A-Za-z0-9_-]*)"#,
                                                  with: "**@$1**", options: .regularExpression)
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        var out = (try? AttributedString(markdown: bolded, options: opts)) ?? AttributedString(text)
+        var out = (try? AttributedString(markdown: PostBlocks.inline(bolded), options: opts)) ?? AttributedString(text)
+        PostBlocks.quiet(&out)                  // a heading bold and a quote behind a bar, not "## …" and "> …"
         if let me { MentionsOfYou.highlight(&out, me: me) }
         return out
     }
