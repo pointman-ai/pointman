@@ -238,6 +238,8 @@ final class TrustedDevicesTests: XCTestCase {
         XCTAssertEqual(signed.device, oldFP, "signed by the old key")
         XCTAssertTrue(signed.payload.contains(#""device":"\#(device.fingerprint)""#))
         XCTAssertTrue(signed.payload.contains(#""op":"device.join""#))
+        XCTAssertTrue(signed.payload.contains(#""replaces":"\#(oldFP)""#), "says it replaces its signer (8284 [8692])")
+        XCTAssertFalse(try DeviceJoin.joinPayload(device, ws: "ws_1").contains("replaces"), "Let in replaces nothing")
         let sig = try P256.Signing.ECDSASignature(rawRepresentation: XCTUnwrap(Data(base64Encoded: signed.signature)))
         XCTAssertTrue(old.publicKey.isValidSignature(sig, for: Data((DeviceKey.domain + signed.payload).utf8)))
 

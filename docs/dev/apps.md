@@ -351,10 +351,13 @@ takes font points at 96 dpi on iOS and 72 on the Mac, so the phone's 10 pt is th
     "presence", or nothing written down) goes on signing, with its prompt, until it's replaced at launch
     (`DeviceRegistration.replaceAskingKey`; shipwright, 8284 [8334]): a new key is made and registered,
     the old key signs its `device.join` if the old one is in (the one last prompt), and only then does
-    the new key take its place. The old one stays on the board, unused (a leave would take the new one
+    the new key take its place. That join says `replaces` (the old key's fingerprint), so core moves the
+    panes and settings over (8284 [8692]); no other join does. The old one stays on the board, unused (a leave would take the new one
     with it); one that wasn't in comes off. Any failure takes the new one off and keeps the old.
   - At launch an owner's app sends its public half (X9.63, base64) to `POST /v1/me/devices`, once per
     key.
+  - This device is the one with this app's key, whatever core marks `current`: that's the sign-in, which two
+    records can share (8284 [8683]).
   - Settings › This device shows its fingerprint, the first 16 hex of SHA-256 over the 65 bytes, and
     whether it's in. While it isn't, it says which of your devices can let it in, or, while none of
     yours is in, to make it the first with `pointman init` at a machine's own terminal, checking its

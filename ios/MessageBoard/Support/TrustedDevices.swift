@@ -84,10 +84,13 @@ enum DeviceJoin {
     static let leave = "device.leave"
 
     /// Let `device` in: its fingerprint, the key it registered and its name.
-    static func joinPayload(_ device: MyDevice, ws: String, now: Date = Date(),
+    /// `replaces`: the signer's own fingerprint, only when `device` is its new key (core then moves its panes
+    /// and settings over; shipwright, 8284 [8692]).
+    static func joinPayload(_ device: MyDevice, ws: String, replaces: String? = nil, now: Date = Date(),
                             nonce: String = SignedPayload.nonce()) throws -> String {
-        try SignedPayload.make(ws: ws, machine: nil, ["op": join, "device": plain(device.fingerprint), "key": device.key,
-                                                      "name": device.name], now: now, nonce: nonce)
+        var fields = ["op": join, "device": plain(device.fingerprint), "key": device.key, "name": device.name]
+        if let replaces { fields["replaces"] = plain(replaces) }
+        return try SignedPayload.make(ws: ws, machine: nil, fields, now: now, nonce: nonce)
     }
 
     /// Take `device` out, and whatever it let in.
@@ -261,11 +264,12 @@ extension DeviceRegistration {
         }
     }
 
-    /// `device`'s join, signed by `signer` (the key it replaces, or any key that's in).
+    /// A new key's join, signed by the old key it replaces, and saying so (`replaces`).
     static func joinSigned(_ device: MyDevice, by signer: DeviceSigner, ws: String, now: Date = Date(),
                            nonce: String = SignedPayload.nonce()) throws -> SignedRequest {
-        let payload = try DeviceJoin.joinPayload(device, ws: ws, now: now, nonce: nonce)
-        return SignedRequest(device: DeviceKey.fingerprint(of: signer.publicKeyX963), payload: payload,
+        let fingerprint = DeviceKey.fingerprint(of: signer.publicKeyX963)
+        let payload = try DeviceJoin.joinPayload(device, ws: ws, replaces: fingerprint, now: now, nonce: nonce)
+        return SignedRequest(device: fingerprint, payload: payload,
                              signature: try signer.sign(Data((DeviceKey.domain + payload).utf8)).base64EncodedString())
     }
 
