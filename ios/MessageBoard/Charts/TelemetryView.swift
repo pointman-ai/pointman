@@ -272,7 +272,9 @@ struct AgentEventRow: View {
     static func detail(_ e: TelemetryEvent) -> String {
         let own = e.what == "joined" && e.how == "session"     // no one brought it in (by is the session's stand-in)
         let by = own ? nil : e.by.flatMap { $0 == e.agent ? nil : "by @\($0)" }
-        return [by, own ? nil : e.how, e.machine, e.folder].compactMap { $0 }.joined(separator: " · ")
+        // the command as it's typed: core says "member add" for /member add (and "/spawn" for /spawn)
+        let how = own ? nil : e.how.map { $0.hasPrefix("/") ? $0 : "/" + $0 }
+        return [by, how, e.machine, e.folder].compactMap { $0 }.joined(separator: " · ")
     }
 
     static func icon(_ what: String) -> String {
