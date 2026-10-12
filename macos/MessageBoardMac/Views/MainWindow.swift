@@ -230,6 +230,7 @@ struct BoardSplitView: View {
         } detail: {
             NavigationStack(path: $nav.detailPath) {
                 PanelsView()                          // the thread, or several panels (Tiles, 649 [4106])
+                .modifier(DetailToolbarSection())
                 .navigationDestination(for: Route.self) { route in RouteView(route: route) }
                 .terminalPane(model, inPanel: nav.panels.hasTerminal)   // MB-265: a terminal on the thread's right, unless a panel has it
             }
@@ -430,6 +431,19 @@ struct RouteView: View {
         case .roadmap: ProjectBoardView(roadmap: { nav.detailPath.append(.item($0)) })
         case .item(let id): ProjectItemView(id: id)
         case .channel, .folder, .requests, .myWork: Color.clear      // not pushed here: the sky alone
+        }
+    }
+}
+
+/// The right column's own part of the toolbar, with nothing in it. With no item of its own there (no thread open,
+/// or panels), macOS 26 ran the middle column's part to the window's edge, so the list's New Thread and Mark All Read
+/// (and Telemetry's Add Panel) jumped from over the list to the far right each time a thread closed.
+struct DetailToolbarSection: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.toolbar { ToolbarSpacer(.flexible) }
+        } else {
+            content
         }
     }
 }
