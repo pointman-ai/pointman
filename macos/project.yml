@@ -137,6 +137,9 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Pairing.swift
         group: Shared
+      # Settings' pages, their items and search, and the keys' stops (thread 649 [9176])
+      - path: ../ios/MessageBoard/Settings
+        group: Shared
       - path: ../ios/MessageBoard/Support/MachineHealth.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/LoadStates.swift
