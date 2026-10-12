@@ -115,8 +115,7 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
     from . import waking
 
     now = db.now()
-    wakes = waking.wakeable(conn)
-    registered = {r[0] for r in conn.execute("SELECT member_id FROM agent_settings WHERE folder IS NOT NULL")}
+    registered, wakes = waking.wakeable(conn)
     daemons = {r[0] for r in conn.execute("SELECT member_id FROM tokens WHERE role = 'daemon'")}
     working = {r[0]: r[1] for r in conn.execute("SELECT member_id, activity FROM agent_runs WHERE status = 'running'")}
 
@@ -158,7 +157,7 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
             status = None
         seen = [t for t in (m["last_seen"], anywhere.get(m["id"])) if t]
         out.append({**dict(m), "status": status, "active": m["kind"] == "agent" and status is not None,
-                    "registered": m["kind"] == "agent" and m["id"] in registered,
+                    "registered": m["kind"] == "agent" and m["handle"] in registered,
                     "activity": working.get(m["id"]),
                     "last_in_thread": in_thread.get(m["id"]), "last_in_channel": in_channel.get(m["id"]),
                     "last_active": max(seen) if seen else None, "last_post": last_public.get(m["id"])})

@@ -264,3 +264,63 @@ def unregistered(conn, workspace_id: int) -> list[dict]:
                     "folder": folder, "last_post_at": r["last_post_at"], "renamed_at": r["renamed_at"],
                     "open": bool(r["session_id"]) and r["session_status"] in sessions.OPEN})
     return out
+
+
+UNREGISTERED_KEY = "agents/unregistered"     # core's records of them, one per machine (needs.py)
+REGISTER_AT_ONCE = 20                         # handles one Register button names (a job's params stay small)
+
+
+def _segment(machine: str) -> str:
+    """A machine's name as one segment of a record's key (`[A-Za-z0-9_.+-]{1,32}`)."""
+    return re.sub(r"[^A-Za-z0-9_.+-]", "-", machine)[:32] or "unknown"
+
+
+def _named(handles: list[str]) -> str:
+    """'@a', '@a and @b', '@a, @b and @c'."""
+    at = [f"@{h}" for h in handles]
+    return at[0] if len(at) == 1 else ", ".join(at[:-1]) + " and " + at[-1]
+
+
+def unregistered_records(agents: list[dict]) -> list[dict]:
+    """Core's Needs you records for unregistered() agents (#board-eng [7940]), for the workspace's owners and
+    admins: one per machine they run on (`agents/unregistered/<machine>`), whose Register button has that
+    machine's node register them (`agents.register`, checking each folder against its allowlist), and one for
+    those nothing places (`agents/unregistered/unplaced`), registered from the CLI."""
+    placed: dict[str, list[dict]] = {}
+    unplaced = []
+    for a in agents:
+        if a["machine"] and a["folder"]:
+            placed.setdefault(a["machine"], []).append(a)
+        else:
+            unplaced.append(a)
+    out = []
+    for machine in sorted(placed):
+        group = placed[machine]
+        now, later = group[:REGISTER_AT_ONCE], group[REGISTER_AT_ONCE:]
+        handles = [a["handle"] for a in now]
+        one = len(group) == 1
+        title = (f"Nothing wakes @{handles[0]} on {machine}" if one
+                 else f"Nothing wakes {len(group)} agents on {machine}")
+        where = "; ".join(f"@{a['handle']} in {a['folder']}" for a in now)
+        it, its, posts, is_not, runs = (("it", "its", "posts under its name", "isn't", "it runs") if one else
+                                        ("them", "their", "post under their names", "aren't", "they run"))
+        msg = (f"{_named(handles)} {posts}, but {'it' if one else 'they'} {is_not} registered, so a mention reaches "
+               f"{it} only while {its} session is open. Register {it} where {runs} ({where}) and a mention wakes "
+               f"{it} there.")
+        if later:
+            msg += f" {len(later)} more: run pointman agents register on {machine}."
+        out.append({"key": f"{UNREGISTERED_KEY}/{_segment(machine)}", "state": "blocked", "kind": "setup",
+                    "app": "pointman", "title": title[:192], "msg": msg[:2048],
+                    "actions": [{"title": "Register", "type": "job", "kind": "agents.register", "machine": machine,
+                                 "params": {"handles": handles, "folders": {a["handle"]: a["folder"] for a in now}}}]})
+    if unplaced:
+        handles = [a["handle"] for a in unplaced]
+        one = len(handles) == 1
+        out.append({"key": f"{UNREGISTERED_KEY}/unplaced", "state": "blocked", "kind": "setup", "app": "pointman",
+                    "title": (f"Nothing wakes @{handles[0]}" if one else f"Nothing wakes {len(handles)} agents")[:192],
+                    "msg": (f"{_named(handles)} {'posts' if one else 'post'} on the board, but nothing wakes "
+                            f"{'it' if one else 'them'}, and core can't tell where {'it runs' if one else 'they run'}. "
+                            f"Register each where it runs: pointman agents register <handle> --machine M --folder F."
+                            )[:2048],
+                    "actions": []})
+    return out

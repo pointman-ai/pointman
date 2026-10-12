@@ -109,14 +109,14 @@ def core_woken(agents: list[dict], kinds_on) -> dict[str, dict]:
 stream_kinds = lambda machine: set()  # noqa: E731
 
 
-def wakeable(conn) -> set[str]:
-    """The handles a mention wakes now (who_is_available's "wakes when mentioned"): core wakes agents
-    (MB_CORE_WAKES) and core_woken() has them, so they're in the registry with a folder and their machine's
-    node is on the stream taking their wakes. Nothing else wakes an agent (#board-eng [7940]: unregistered
-    agents were shown as waking, and their posts waited unread)."""
-    if not settings.on("CORE_WAKES"):
-        return set()
-    return set(core_woken(resident_agents(conn, every=True), stream_kinds))
+def wakeable(conn) -> tuple[set[str], set[str]]:
+    """(registered, woken now), as handles, for who_is_available: the agents in the registry with a folder, and
+    those a mention wakes now ("wakes when mentioned"), which core wakes (MB_CORE_WAKES) and core_woken() has, so
+    their machine's node is on the stream taking their wakes. Nothing else wakes an agent (#board-eng [7940]:
+    unregistered agents were shown as waking, and their posts waited unread). One query."""
+    agents = resident_agents(conn, every=True)
+    woken = set(core_woken(agents, stream_kinds)) if settings.on("CORE_WAKES") else set()
+    return {a["handle"] for a in agents}, woken
 
 
 def create_run(conn, member_id: int, trigger: dict, session_id: str, taken_through: int | None) -> int:

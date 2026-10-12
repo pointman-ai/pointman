@@ -171,3 +171,28 @@ def test_who_is_available_says_who_nothing_wakes(env, monkeypatch):
     monkeypatch.setattr(waking, "stream_kinds", lambda m: set())
     rows = {m["member"]["handle"]: m for m in c.get("/v1/workspaces/ws_1/available", headers=james).json()}
     assert rows["shipwright"]["status"] is None and rows["shipwright"]["registered"] is True
+
+
+def test_needs_you_records_one_per_machine_with_its_register_button():
+    a = lambda h, m, f: {"handle": h, "machine": m, "folder": f}   # noqa: E731
+    got = agent_registry.unregistered_records([
+        a("shipwright", "mac-m4", "/Users/j/message-board"), a("spark-triage", "mac-m4", "/Users/j/spark"),
+        a("irohnix", "nixos", "/home/j/iroh"), a("nightly", None, None), a("drifter", "mac-m4", None)])
+    assert [r["key"] for r in got] == ["agents/unregistered/mac-m4", "agents/unregistered/nixos",
+                                       "agents/unregistered/unplaced"]
+    mac = got[0]
+    assert (mac["state"], mac["kind"], mac["title"]) == ("blocked", "setup", "Nothing wakes 2 agents on mac-m4")
+    assert mac["msg"].startswith("@shipwright and @spark-triage post under their names, but they aren't registered")
+    assert mac["actions"] == [{"title": "Register", "type": "job", "kind": "agents.register", "machine": "mac-m4",
+                               "params": {"handles": ["shipwright", "spark-triage"],
+                                          "folders": {"shipwright": "/Users/j/message-board",
+                                                      "spark-triage": "/Users/j/spark"}}}]
+    assert got[1]["title"] == "Nothing wakes @irohnix on nixos" and "@irohnix posts under its name" in got[1]["msg"]
+    # nothing places them: no button, the CLI's words
+    assert got[2]["actions"] == [] and got[2]["title"] == "Nothing wakes 2 agents"
+    assert "@nightly and @drifter post on the board" in got[2]["msg"]
+    # a machine named before names had rules, as a key's segment; at most 20 to a button
+    many = agent_registry.unregistered_records([a(f"a{i}", "M4 Max MacBook", f"/x/{i}") for i in range(23)])
+    assert many[0]["key"] == "agents/unregistered/M4-Max-MacBook"
+    assert len(many[0]["actions"][0]["params"]["handles"]) == 20 and "3 more" in many[0]["msg"]
+    assert agent_registry.unregistered_records([]) == []
