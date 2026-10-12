@@ -265,14 +265,12 @@ struct ThemeScene: View {
         if let scene = theme.scene {
             let moving = scene.motion && onScreen && phase != .background
                 && Backdrop.moves(motion, reduceMotion: reduceMotion, lowPower: lowPower)
-            Group {
-                if moving {
-                    TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
-                        Self.canvas(scene, time: context.date.timeIntervalSince(start))
-                    }
-                } else {
-                    Self.canvas(scene, time: 0)
-                }
+            // one view, still or moving: a timeline, paused while it's still. A still canvas swapped for a moving
+            // one was a new view each time, and in a list its onAppear and the old one's onDisappear flipped
+            // `onScreen` back and forth for ever (Settings › Theme froze as Background's preview came on
+            // screen, with Motion on: thread 9175)
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !moving)) { context in
+                Self.canvas(scene, time: moving ? context.date.timeIntervalSince(start) : 0)
             }
             .onAppear {
                 onScreen = true
