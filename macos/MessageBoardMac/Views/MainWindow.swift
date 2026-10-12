@@ -412,6 +412,14 @@ struct RouteView: View {
         page
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .paneBackdrop(.sky)
+            // Back at the page's own column, first: SwiftUI's sat over the middle column's list, beside its title
+            .navigationBarBackButtonHidden(true)
+            .toolbar {
+                ToolbarItem {
+                    Button { if !nav.detailPath.isEmpty { nav.detailPath.removeLast() } } label: { Label("Back", systemImage: "chevron.left") }
+                        .help("Back")          // no ⌘[ of its own: that's Previous Panel (keys.toml)
+                }
+            }
     }
 
     @ViewBuilder private var page: some View {
