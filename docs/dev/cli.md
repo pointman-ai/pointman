@@ -277,7 +277,7 @@ to let `security` read your token). The node finds it in any herdr session on th
 idle (never mid-turn, nobody typing in it), ends it there with `/exit` and resumes it in its own herdr session,
 its name and conversation kept. One that isn't running is resumed at once (`isn't running`); an agent with no
 conversation starts afresh in its registered folder (`has never run`). It's registered with core where it now
-runs before anything changes. "Already lives in the node" means its session is open in the node, or it's
+runs; meanwhile the node holds core's wakes for it, so its conversation never runs twice. "Already lives in the node" means its session is open in the node, or it's
 registered there as resident and asleep (core wakes it there). Run in the session itself, the move happens once
 its turn is over (`moves into the node when this turn ends`). `--status` lists a move's steps, `--cancel` stops
 one still waiting, and `--pane P --herdr-session S` moves the session in that pane instead.

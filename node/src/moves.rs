@@ -130,6 +130,11 @@ pub fn resume_folder(transcript: &Path, pane_cwd: Option<&str>) -> Result<String
     ))
 }
 
+/// Claude Code's own folder: `$CLAUDE_CONFIG_DIR`, else `~/.claude`.
+pub fn claude_dir() -> PathBuf {
+    std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| crate::config::home().join(".claude"))
+}
+
 /// The process that has a conversation open, if one does: Claude Code's session registry
 /// (`<claude dir>/sessions/<pid>.json`, `sessionId`), for a process that's still there.
 pub fn running(claude_dir: &Path, session_id: &str) -> Option<i64> {
@@ -499,12 +504,15 @@ impl Moves {
         );
         let me = self.clone();
         let first = self.status(&handle);
+        // core's wakes and prompts for it wait until it's moved (its session elsewhere is open until then)
+        self.waker.hold(&handle);
         tokio::spawn(async move {
             let wait = ask.wait_secs.map(Duration::from_secs).unwrap_or(IDLE_WAIT);
             let out = match found.herdr.is_some() {
                 true => me.clone().run(&ask, found, spec, cancel, wait).await,
                 false => me.clone().run_closed(&ask, spec).await,
             };
+            me.waker.release(&ask.handle, out.is_ok()).await;
             match out {
                 Ok(()) => me.end(&ask.handle, "done", None),
                 Err((state, why)) => {

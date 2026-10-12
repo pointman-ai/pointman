@@ -226,22 +226,17 @@ pub struct Move<'a> {
     pub cancel: bool,
 }
 
-/// Where the command runs: herdr's pane and session, and Claude Code's conversation, when it's inside one.
+/// Where the command runs: herdr's pane and session, when it's inside one.
 #[derive(Default)]
 pub struct Here {
     pub herdr_session: Option<String>,
     pub pane: Option<String>,
-    pub session_id: Option<String>,
 }
 
 impl Here {
     pub fn from_env() -> Here {
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-        Here {
-            herdr_session: var("HERDR_SESSION"),
-            pane: var("HERDR_PANE_ID"),
-            session_id: var("CLAUDE_CODE_SESSION_ID"),
-        }
+        Here { herdr_session: var("HERDR_SESSION"), pane: var("HERDR_PANE_ID") }
     }
 }
 
@@ -356,9 +351,21 @@ pub fn move_agent(
         }
         Ok(())
     };
+    if state != "in_node" && a.pane.is_some() {
+        // a pane named: it must be the conversation core knows as the agent's, if it knows one
+        let known =
+            core.session(&h).map_err(|e| anyhow!("@{h} not moved: asking core which conversation it is: {e:#}"))?;
+        if let Some(id) = known["session_id"].as_str().filter(|id| *id != field(&found, "session_id")) {
+            bail!("@{h} not moved: it's conversation {id}, and pane {from_pane} runs another");
+        }
+    }
+    // its settings in core's registry, if it's registered (registering changes only where it runs)
+    let registered = if state == "in_node" { None } else { core.agent(&h)? };
     // in the node already: its session open there, or registered there and asleep (core wakes it there)
     let asleep_here = matches!(state.as_str(), "closed" | "new")
-        && core.agent(&h)?.is_some_and(|ag| ag["machine"].as_str() == Some(machine.as_str()) && ag["resident"] == true);
+        && registered
+            .as_ref()
+            .is_some_and(|ag| ag["machine"].as_str() == Some(machine.as_str()) && ag["resident"] == true);
     if state == "in_node" || asleep_here {
         writeln!(out, "@{h} already lives in the node.")?;
         return dry(out);
@@ -371,14 +378,23 @@ pub fn move_agent(
     if a.dry_run {
         return dry(out);
     }
-    let body = json!({"machine": machine, "folder": folder, "client": "claude", "resident": true,
-                      "session_id": field(&found, "session_id")});
-    let agent = core.register(&h, &body).map_err(|e| anyhow!("@{h} not moved: registering it with core: {e:#}"))?;
+    // the move first: from now the node holds core's wakes for the agent until it's moved, so registering it
+    // can't start its conversation a second time while it's open where it is (thread 8162 [8297])
+    let settings = registered.unwrap_or_default();
     ask["op"] = json!("agent.move");
     for k in ["model", "mcp", "mcp_servers", "permissions"] {
-        ask[k] = agent[k].clone();
+        ask[k] = settings[k].clone();
     }
     node.ask(&ask).map_err(|e| anyhow!("@{h} not moved: {e:#}"))?;
+    let body = json!({"machine": machine, "folder": folder, "client": "claude", "resident": true,
+                      "session_id": field(&found, "session_id")});
+    if let Err(e) = core.register(&h, &body) {
+        let stopped = node.ask(&op("agent.move.cancel")).is_ok_and(|c| c["cancelled"] == true);
+        if stopped {
+            bail!("@{h} not moved: registering it with core: {e:#}");
+        }
+        bail!("@{h} is moving into the node, but registering it with core failed: {e:#}");
+    }
     // run in the session itself, it ends once this turn is over: the node goes on alone
     let inside = !from_pane.is_empty()
         && here.pane.as_deref() == Some(from_pane.as_str())
@@ -704,13 +720,17 @@ mod tests {
     }
 
     fn inside() -> Here {
-        Here { herdr_session: Some("nvim".into()), pane: Some("w9:p5".into()), session_id: Some(SID.into()) }
+        Here { herdr_session: Some("nvim".into()), pane: Some("w9:p5".into()) }
     }
 
     #[test]
-    fn moved_by_name_from_inside_it_registers_then_hands_the_move_to_the_node() {
+    fn moved_by_name_from_inside_the_node_holds_its_wakes_then_it_is_registered() {
         let n = node(None, Some(("nvim", "w9:p5")), "done");
-        let mut p = person(json!({"session_id": SID, "folder": "/w/spark", "machine": "studio", "open": true}));
+        let mut p = FakePerson {
+            registered: Some(json!({"machine": "studio", "resident": false, "model": "opus", "mcp": "board",
+                                    "mcp_servers": ["linear"], "permissions": []})),
+            ..person(json!({"session_id": SID, "folder": "/w/spark", "machine": "studio", "open": true}))
+        };
         let (r, said) = run_move(&moving("@Spark-Triage"), &inside(), &n, &mut p);
         assert!(r.is_ok(), "{said}");
         let asked = n.asked.borrow();
@@ -718,7 +738,11 @@ mod tests {
         assert_eq!(p.asked, 1);
         assert_eq!(asked[0], json!({"op": "agent.move.check", "handle": "spark-triage", "session_id": SID}));
         assert_eq!(said, "@spark-triage is in herdr session nvim, pane w9:p5.\n@spark-triage moves into the node when this turn ends.\n");
-        // registered as you, with its conversation, before anything changes
+        // the move first, with the registry's settings, so it starts as core's wakes start it: from then the node
+        // holds core's wakes for it, so registering it can't start it twice
+        assert_eq!(asked[1]["op"], "agent.move");
+        assert_eq!((asked[1]["model"].clone(), asked[1]["mcp_servers"].clone()), (json!("opus"), json!(["linear"])));
+        // then registered as you, with its conversation
         assert_eq!(
             p.put,
             [(
@@ -726,9 +750,6 @@ mod tests {
                 json!({"machine": "studio", "folder": "/w/spark", "client": "claude", "resident": true, "session_id": SID})
             )]
         );
-        // then moved, with the registry's settings, so it starts as core's wakes start it
-        assert_eq!(asked[1]["op"], "agent.move");
-        assert_eq!((asked[1]["model"].clone(), asked[1]["mcp_servers"].clone()), (json!("opus"), json!(["linear"])));
         // inside it, it can't watch: the session ends once this turn is over
         assert_eq!(asked.len(), 2);
     }
@@ -803,13 +824,13 @@ mod tests {
     }
 
     #[test]
-    fn a_pane_or_a_conversation_named_skips_asking_core() {
+    fn a_pane_named_must_run_the_conversation_core_knows() {
         let n = node(None, None, "done");
         let mut p = person(json!({}));
         let a = Move { pane: Some("w9:p5"), herdr_session: Some("nvim"), ..moving("spark-triage") };
         let (r, said) = run_move(&a, &Here::default(), &n, &mut p);
         assert!(r.is_ok(), "{said}");
-        assert_eq!(p.asked, 0);
+        assert_eq!(p.asked, 1, "core's conversation, to compare");
         assert_eq!(
             n.asked.borrow()[0],
             json!({"op": "agent.move.check", "handle": "spark-triage",
@@ -833,6 +854,15 @@ mod tests {
         assert!(r.unwrap_err().to_string().starts_with("--session names a conversation"));
         let (r, _) = run_move(&Move { pane: Some("w9:p5"), ..moving("x") }, &Here::default(), &n, &mut p);
         assert!(r.unwrap_err().to_string().starts_with("--herdr-session"));
+        // another conversation than core knows as the agent's: nothing changes
+        let n = node(None, None, "done");
+        let mut p = person(json!({"session_id": "another"}));
+        let (r, _) = run_move(&a, &Here::default(), &n, &mut p);
+        assert_eq!(
+            r.unwrap_err().to_string(),
+            "@spark-triage not moved: it's conversation another, and pane w9:p5 runs another"
+        );
+        assert!(p.put.is_empty() && n.asked.borrow().len() == 1);
     }
 
     #[test]
@@ -843,13 +873,16 @@ mod tests {
         let (r, _) = run_move(&moving("spark-triage"), &inside(), &n, &mut p);
         assert_eq!(r.unwrap_err().to_string(), "@spark-triage not moved: pane w9:p5 runs session 1, not 2");
         assert!(p.put.is_empty() && n.asked.borrow().len() == 1);
-        // core won't register it: the node isn't asked to move it
+        // core won't register it: the move, still waiting, is cancelled
         let n = node(None, Some(("nvim", "w9:p5")), "done");
         let mut p = FakePerson { refuse: true, ..person(json!({"session_id": SID})) };
         let (r, _) = run_move(&moving("spark-triage"), &inside(), &n, &mut p);
         assert!(r.unwrap_err().to_string().starts_with("@spark-triage not moved: registering it with core: 403"));
         assert_eq!(p.put.len(), 1);
-        assert!(n.asked.borrow().iter().all(|l| l["op"] == "agent.move.check"));
+        assert_eq!(
+            n.asked.borrow().iter().map(|l| l["op"].clone()).collect::<Vec<_>>(),
+            [json!("agent.move.check"), json!("agent.move"), json!("agent.move.cancel")]
+        );
         // a dry run only checks
         let n = node(None, Some(("nvim", "w9:p5")), "done");
         let mut p = person(json!({"session_id": SID}));

@@ -1237,6 +1237,15 @@ pub struct Waker {
     starting: Arc<Mutex<HashMap<i64, usize>>>,
     /// Held by a wake through to its run's start, by handle.
     waking: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// By handle, agents being moved into the node (moves.rs): what core sent for one meanwhile, which goes
+    /// into its session once it's here.
+    held: Mutex<HashMap<String, Vec<Held>>>,
+}
+
+/// A wake or prompt for an agent being moved into the node, kept until it's here.
+enum Held {
+    Wake(Wake),
+    Prompt { run: Option<i64>, text: String },
 }
 
 /// The MCP servers running in this node's extensions (extensions/mcp.rs: Spacesheep), by name, and the
@@ -1287,6 +1296,7 @@ impl Waker {
             missing_behaviors: Arc::default(),
             starting: Arc::default(),
             waking: Mutex::default(),
+            held: Mutex::default(),
             launched: Mutex::default(),
             moving: Mutex::default(),
             following: std::sync::atomic::AtomicBool::new(false),
@@ -1393,6 +1403,14 @@ impl Waker {
     async fn wake(&self, params: &Value) -> Result<(String, Value), String> {
         let begun = std::time::Instant::now();
         let wake = parse_wake(params)?;
+        // an agent being moved into the node: this waits for it, and goes into its session once it's here (its
+        // session elsewhere is still open: a wake now would run its conversation twice; thread 8162 [8297])
+        if let Some(held) = self.held.lock().unwrap().get_mut(&wake.handle) {
+            info!("agent.wake: @{} is being moved into the node: run {} waits for it", wake.handle, wake.run_id);
+            let said = format!("@{} is being moved into the node: its posts go in once it's there", wake.handle);
+            held.push(Held::Wake(wake));
+            return Ok((said, json!({"state": "working"})));
+        }
         // while it starts, a prompt core sends for it (its posts came meanwhile) is refused without failing it
         let _starting = Starting::new(&self.starting, wake.run_id);
         // one wake at a time per agent, through to its run's start: two waiting on one run's end would both
@@ -1456,6 +1474,18 @@ impl Waker {
             Ok((c.wake, c.folder, c.argv, c.env))
         })?;
         let configured = configuring.elapsed();
+        // never one conversation in two processes: one another Claude Code process here has open (a session
+        // outside the node, or one whose move didn't end it) is woken once that's ended
+        if wake.resume && wake.client == "claude" && !self.open_here(&wake.handle).await {
+            let (dir, id) = (crate::moves::claude_dir(), wake.session_id.clone());
+            if let Some(pid) = crate::runs::off_runtime(|| crate::moves::running(&dir, &id)) {
+                return Err(format!(
+                    "@{}'s conversation is open in another Claude Code process here (pid {pid}): it's woken here \
+                     once that's ended",
+                    wake.handle
+                ));
+            }
+        }
         if !wake.resident {
             // not resident: `claude -p`, which ends with its turn (runs.rs)
             let mut env = vec![
@@ -1679,6 +1709,16 @@ impl Waker {
 
     async fn prompt(&self, params: &Value) -> Result<(String, Value), String> {
         let handle = Self::handle_of(params)?;
+        if let Some(held) = self.held.lock().unwrap().get_mut(&handle) {
+            let run = params.get("run_id").and_then(Value::as_i64);
+            let text = str_field(params, "text").unwrap_or_default().to_string();
+            held.push(Held::Prompt { run, text });
+            info!("agent.prompt: @{handle} is being moved into the node: this waits for it");
+            return Ok((
+                format!("@{handle} is being moved into the node: this goes in once it's there"),
+                json!({"state": "working"}),
+            ));
+        }
         let run_id = params.get("run_id").and_then(Value::as_i64);
         let text = str_field(params, "text").unwrap_or_default();
         if text.chars().count() > 20_000 {
@@ -1745,6 +1785,56 @@ impl Waker {
 
     // ------------------------------------------------------------ sessions moved in (MB-418)
 
+    /// Whether the agent has a session open in the node's herdr session.
+    async fn open_here(&self, handle: &str) -> bool {
+        let req = sessions::Request { op: "session.status".into(), handle: Some(handle.into()), ..Default::default() };
+        let state = self.sessions.handle(req).await.ok().and_then(|s| s["state"].as_str().map(str::to_string));
+        state.is_some_and(|s| !matches!(s.as_str(), "missing" | "exited"))
+    }
+
+    /// A move of the agent into the node starts: core's wakes and prompts for it wait ([`Waker::release`]).
+    pub fn hold(&self, handle: &str) {
+        self.held.lock().unwrap().entry(handle.to_string()).or_default();
+    }
+
+    /// Its move is over. Moved, what waited goes into its session, each run tracked from then on; not, those
+    /// runs fail, their posts given back for its next wake.
+    pub async fn release(&self, handle: &str, moved: bool) {
+        let waited = self.held.lock().unwrap().remove(handle).unwrap_or_default();
+        for h in waited {
+            let (run, text) = match h {
+                Held::Wake(w) => (Some(w.run_id), w.prompt),
+                Held::Prompt { run, text } => (run, text),
+            };
+            if !moved {
+                if let Some(r) = run {
+                    let why = format!("@{handle} was being moved into the node and stayed where it was");
+                    self.finish_run(r, "failed", Some(why));
+                }
+                continue;
+            }
+            let req = sessions::Request {
+                op: "session.prompt".into(),
+                handle: Some(handle.to_string()),
+                text: Some(text),
+                ..Default::default()
+            };
+            match self.sessions.handle(req).await {
+                Ok(a) => {
+                    info!("agent.prompt: @{handle}: what waited for its move went in");
+                    if let Some(r) = run {
+                        self.track(r, handle, a["state"] == "working" || a["state"] == "blocked");
+                    }
+                }
+                Err(e) => {
+                    if let Some(r) = run {
+                        self.finish_run(r, "failed", Some(e));
+                    }
+                }
+            }
+        }
+    }
+
     /// Whether a moved session could start here now, changing nothing: the allowlist, `claude`, its board
     /// token and MCP config, as a wake's; and the agent has no run or open session of the node's already.
     pub async fn plan_move(&self, spec: &MoveSpec) -> Result<MovePlan, String> {
@@ -1783,16 +1873,53 @@ impl Waker {
     pub async fn start_moved(&self, spec: &MoveSpec) -> Result<(String, String), String> {
         let lock = self.wake_lock(&spec.handle);
         let _one = lock.lock().await;
-        let wake = spec.wake()?;
+        // a wake core sent while it was moving is its first message, as a wake's prompt starts a resident
+        // session: typed in later, a whole wake prompt reads as pasted text, which Claude Code asks about
+        let first = self.take_held_wake(&spec.handle);
+        let started = self.start_moved_with(spec, first.as_ref()).await;
+        if let Some(w) = &first {
+            match &started {
+                Ok((_, state)) => self.track(w.run_id, &w.handle, state == "working" || state == "blocked"),
+                Err(e) => {
+                    self.finish_run(w.run_id, "failed", Some(format!("@{} didn't start in the node: {e}", w.handle)))
+                }
+            }
+        }
+        started
+    }
+
+    /// The first wake that waited for an agent's move, if one did.
+    fn take_held_wake(&self, handle: &str) -> Option<Wake> {
+        let mut held = self.held.lock().unwrap();
+        let list = held.get_mut(handle)?;
+        let at = list.iter().position(|h| matches!(h, Held::Wake(_)))?;
+        match list.remove(at) {
+            Held::Wake(w) => Some(w),
+            Held::Prompt { .. } => None,
+        }
+    }
+
+    async fn start_moved_with(&self, spec: &MoveSpec, first: Option<&Wake>) -> Result<(String, String), String> {
+        let mut wake = spec.wake()?;
+        if let Some(w) = first {
+            (wake.prompt, wake.run_id, wake.thread, wake.behaviors) =
+                (w.prompt.clone(), w.run_id, w.thread, w.behaviors.clone());
+        }
         let c = crate::runs::off_runtime(|| self.configure(wake, true))?;
-        // with no prompt; a new one starts under its id, and resumes as any other from then on
+        // with no prompt, unless a wake waited for it; a new one starts under its id, and resumes as any other
+        // from then on
         let resume = resume_argv(&c.argv);
-        let argv: Vec<String> = if spec.fresh {
+        let argv: Vec<String> = if first.is_some() {
+            c.argv.clone()
+        } else if spec.fresh {
             c.argv.iter().enumerate().filter(|(i, _)| *i != 1).map(|(_, a)| a.clone()).collect()
         } else {
             resume.clone()
         };
-        let base = BTreeMap::from([("PATH".to_string(), session_path())]);
+        let mut base = BTreeMap::from([("PATH".to_string(), session_path())]);
+        if let Some(w) = first {
+            base.insert("MB_RUN_ID".to_string(), w.run_id.to_string());
+        }
         let mut launched = Launched {
             handle: spec.handle.clone(),
             argv: resume,
@@ -1807,7 +1934,11 @@ impl Waker {
         };
         // the account it runs on (rota), as a wake's
         let mut env = base;
-        if let Some(prepared) = self.runs.prepare(launched.info()).await {
+        let mut info = launched.info();
+        if let Some(w) = first {
+            info["run"] = json!(w.run_id);
+        }
+        if let Some(prepared) = self.runs.prepare(info).await {
             env.extend(prepared.env);
             launched.account = prepared.account;
         }

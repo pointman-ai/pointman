@@ -1176,8 +1176,7 @@ async fn run(a: RunArgs) -> Result<()> {
         tokio::spawn(async move { sessions.rebuild().await });
     }
     // sessions moved in from elsewhere (`pointman agents move`, MB-418), through the waker
-    let claude_dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| config::home().join(".claude"));
-    let moves = moves::Moves::new(waker.clone(), sessions.clone(), machine_name.clone(), claude_dir);
+    let moves = moves::Moves::new(waker.clone(), sessions.clone(), machine_name.clone(), moves::claude_dir());
     let ctx = std::sync::Arc::new(socket::Ctx {
         stream,
         vault,
