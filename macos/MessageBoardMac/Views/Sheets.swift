@@ -166,31 +166,55 @@ struct NewDMSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
     @Environment(\.dismiss) private var dismiss
+    /// typed to narrow the list (a name or a handle); ↑↓ pick, Return opens: by keys alone, as ⇧⌘N is reached.
+    /// It was a list of buttons the keys couldn't get into (James, 5179 [5994]: never the mouse in Pointman)
+    @State private var query = ""
+    @State private var picked: Int?
+    @FocusState private var typing: Bool
+
+    private var people: [Member] {
+        let all = model.members.filter { $0.id != model.me?.id }
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "@"))
+        return q.isEmpty ? all : all.filter { $0.name.lowercased().contains(q) || $0.handle.contains(q) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Message someone").font(.title3.bold())
-            List(model.members.filter { $0.id != model.me?.id }) { m in
-                Button { Task { await open(m) } } label: {
-                    HStack(spacing: 10) {
-                        Avatar(member: m, size: 30)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(m.name).fontWeight(.medium)
-                            Text(m.description ?? "@\(m.handle)").font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                            if m.wakes {
-                                Label("Starts working when you message it", systemImage: "bolt.fill")
-                                    .font(.caption2).foregroundStyle(.tint)
+            TextField("Name or @handle", text: $query)
+                .textFieldStyle(.roundedBorder)
+                .focused($typing)
+                .onSubmit { if let m = people.first(where: { $0.id == picked }) ?? people.first { Task { await open(m) } } }
+                .onKeyPress(.downArrow) { move(1); return .handled }
+                .onKeyPress(.upArrow) { move(-1); return .handled }
+                .onChange(of: query) { _, _ in picked = people.first?.id }
+            ScrollViewReader { scroll in
+                List(people) { m in
+                    Button { Task { await open(m) } } label: {
+                        HStack(spacing: 10) {
+                            Avatar(member: m, size: 30)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(m.name).fontWeight(.medium)
+                                Text(m.description ?? "@\(m.handle)").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                if m.wakes {
+                                    Label("Starts working when you message it", systemImage: "bolt.fill")
+                                        .font(.caption2).foregroundStyle(.tint)
+                                }
                             }
+                            Spacer()
                         }
-                        Spacer()
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain).clickable()
+                    .padding(.vertical, 2)
+                    .id(m.id)
+                    .listRowBackground(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                        .fill(m.id == picked ? Tone.highlight.opacity(Fill.chip) : .clear).padding(.horizontal, 4))
                 }
-                .buttonStyle(.plain).clickable()
-                .padding(.vertical, 2)
+                .listStyle(.bordered)
+                .frame(minHeight: 280)
+                .onChange(of: picked) { _, id in if let id { scroll.scrollTo(id) } }
             }
-            .listStyle(.bordered)
-            .frame(minHeight: 280)
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
@@ -198,7 +222,19 @@ struct NewDMSheet: View {
         }
         .padding(20)
         .frame(width: 460)
-        .task { model.members = (try? await model.api?.members()) ?? model.members }
+        .onAppear { typing = true }
+        .task {
+            model.members = (try? await model.api?.members()) ?? model.members
+            if picked == nil { picked = people.first?.id }
+        }
+    }
+
+    /// The next (1) or previous (-1) person in the list, from the one picked.
+    private func move(_ by: Int) {
+        let ids = people.map(\.id)
+        guard !ids.isEmpty else { return }
+        let here = picked.flatMap { ids.firstIndex(of: $0) }
+        picked = ids[min(max((here ?? (by > 0 ? -1 : ids.count)) + by, 0), ids.count - 1)]
     }
 
     private func open(_ m: Member) async {
