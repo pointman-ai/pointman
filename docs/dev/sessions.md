@@ -115,31 +115,46 @@ session `nvim`, where spark-triage ran as `w9:p5`) can't be reached, woken or op
    in its registered folder. Then the node checks it could start here as a wake's would (`Waker::plan_move`):
    the allowlist, `claude`, the agent's board token and MCP config, and no session or `claude -p` run of the
    agent's in the node already.
-3. **The CLI registers it with core, as you** (boardsmith's `PUT /v1/workspaces/{ws}/agents/{handle}/registration`,
-   MB-414): `{machine, folder, client: "claude", resident: true, session_id}`. Core checks `session_id` is that
-   member's session. Registering first means a refusal (not an owner or admin, the wrong session under that
-   name) changes nothing; and core's answer is the agent's settings (model, `mcp`, granted MCP servers and
-   permissions), which the node starts it with, as core's later wakes will.
-4. **The node moves it** (`agent.move`), in the background (one that isn't running, or a new one, is started at
-   once):
+3. **The node starts the move** (`agent.move`, with the agent's settings from core's registry: model, `mcp`,
+   granted MCP servers and permissions, so it starts as core's later wakes start it). From now until the move is
+   over, the node **holds core's wakes and prompts for the agent** (`Waker::hold`): its session elsewhere is
+   still open, and a wake would run the same conversation a second time (it did, for spark-voice: registering
+   it let core wake it in the node at once while its old session was open; thread 8162 [8297]).
+4. **The CLI registers it with core, as you** (boardsmith's `PUT /v1/workspaces/{ws}/agents/{handle}/registration`,
+   MB-414): `{machine, folder, client: "claude", resident: true, session_id}`. A refusal (not an owner or admin)
+   cancels the move while it still waits. With `--pane`, the CLI first checks the pane runs the conversation core
+   knows as the agent's.
+5. **The node moves it**, in the background (one that isn't running, or a new one, is started at once):
    - **waits until it's idle**: herdr says idle or done, and its prompt box is empty (nobody's typing), twice
      in a row a second apart; never mid-turn. Up to 4 hours; `--cancel` stops it here, nothing moved.
-   - checks again that it can start (step 1's checks), then **ends it there with `/exit`**, through herdr's
+   - checks again that it can start (step 2's checks), then **ends it there with `/exit`**, through herdr's
      `agent.prompt` (a paste, so Claude Code's vim mode doesn't matter), and waits for the pane's shell;
-   - **resumes it in `board`** (`Waker::start_moved`): `claude --resume <id>` with no prompt, in a tab
-     `@handle`, built as a wake's resident session is (the board through the node as the agent, its channel
-     `pointman-agent-channel`, rota's account through the hooks) and kept as one the node started: it follows
-     the account, and core hears of it in the next resident report, under its handle, with its session id.
+   - **resumes it in `board`** (`Waker::start_moved`): `claude --resume <id>`, in a tab `@handle`, built as a
+     wake's resident session is (the board through the node as the agent, its channel `pointman-agent-channel`,
+     rota's account through the hooks) and kept as one the node started: it follows the account, and core
+     hears of it in the next resident report, under its handle, with its session id. A wake that waited is its
+     first message, as a wake's prompt starts any resident session (typed in later, a whole wake prompt reads
+     as pasted text, which Claude Code asks about); prompts that waited are typed in after (`Waker::release`).
    - If it doesn't start there, `claude --resume <id>` is typed back into its old pane, where its shell is,
-     so nobody's cut off; the move fails saying so (or, when the pane is gone, what to run).
+     so nobody's cut off; the move fails saying so (or, when the pane is gone, what to run). What waited fails,
+     its posts given back to core for the agent's next wake.
 
-From another pane the CLI follows the steps to the end (Ctrl-C stops watching, not the move). Run inside the
-session it can't: the session ends once this turn is over, so the CLI hands the move over and returns, and
-`pointman agents move <name> --status` says how it went (also in the node's log, `move @name: …`).
+**One conversation, one process.** Whatever woke it, the node never resumes a conversation another Claude Code
+process here has open (Claude Code's session registry): that wake fails ("open in another Claude Code process
+here"), its posts given back, and the agent is woken in the node once the other process has ended.
+
+**What it says** (James, thread 8162 [8279]): only whether the agent lives in the node already and, if not,
+where it is now (`is in herdr session nvim, pane wH:p1`, `isn't running`, `has never run`), then `Dry run:
+nothing changed` or `@x lives in the node now`. The node's check answers `state: in_node` when the agent's
+session is open in `board`; the CLI also counts an agent registered on this machine as resident, asleep, as in
+the node. The steps are kept for `pointman agents move <name> --status` and the node's log (`move @name: …`).
+From another pane the CLI waits for the move to end (Ctrl-C stops waiting, not the move). Run inside the session
+it can't: the session ends once this turn is over, so it says `moves into the node when this turn ends` and
+returns.
 
 | op | Params | Answer |
 |---|---|---|
-| `agent.move.check` | `handle`, and `herdr_session` and `pane`, or `session_id` (found wherever it is), or `session_id`, `fresh` and `folder` | `{ok, machine, herdr_session, session_id, folder, state, from_herdr_session, from_pane, servers, left_out}`, changing nothing (`state`: herdr's, `closed` or `new`): `left_out` is the servers of this machine's Claude Code config for its folder it wouldn't have (core hasn't granted it those) |
+| `agent.move.check` | `handle`, and `herdr_session` and `pane`, or `session_id` (found wherever it is), or `session_id`, `fresh` and `folder` | `{ok, machine, herdr_session, session_id, folder, state, from_herdr_session, from_pane, servers, left_out}`, changing nothing (`state`: herdr's, `closed`, `new`, or `in_node` with only `pane` when the agent's session is open in the node already): `left_out` is the servers of this machine's Claude Code config for its folder it wouldn't have (core hasn't granted it those) |
 | `agent.move` | as above, and `model`, `mcp`, `mcp_servers`, `permissions` (core's answer), `wait_secs` | `{ok, state: "waiting", steps}`, then it goes on alone |
 | `agent.move.status` | `handle` | `{ok, state, steps: [{at, text}], pane, new_pane, why}`: `waiting`, `moving`, `done`, `failed`, `cancelled` or `none` |
 | `agent.move.cancel` | `handle` | `{ok, cancelled, state}`: only while `waiting` |

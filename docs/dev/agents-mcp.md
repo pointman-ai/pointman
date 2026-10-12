@@ -355,9 +355,10 @@ Off, core is as it was. `tests/test_node_sessions.py` covers both.
 `pointman agents move <name>` brings an agent in from outside the node: it asks core which conversation the agent
 is (`GET /v1/workspaces/{ws}/agents/{handle}/session`, owners and admins), and the node finds it in any herdr
 session on the machine, or resumes it if it isn't running, or starts the agent afresh in its folder when core
-knows no conversation of it. Once its node has checked it could start there, it registers the agent as you
-with `PUT /v1/workspaces/{ws}/agents/{handle}/registration` (`{machine, folder, client: "claude", resident:
-true, session_id}`); then the node waits until the session is idle, ends it there with `/exit`, resumes the
+knows no conversation of it. Once its node has checked it could start there and begun the move (from then it holds core's wakes for the
+agent, as its old session is still open), it registers the agent as you with `PUT
+/v1/workspaces/{ws}/agents/{handle}/registration` (`{machine, folder, client: "claude", resident: true,
+session_id}`); then the node waits until the session is idle, ends it there with `/exit`, resumes the
 same Claude session in its own herdr session (`board`) with the agent's token (else the user-scope `pointman`
 token), `MB_SESSION` and the board's channel, and reports it as resident under the handle. It has no run, so core
 knows it's the agent's from that report (`sessions.resident_member`, in `identify`, `member_for`, `attach`
