@@ -166,6 +166,7 @@ final class Navigator {
     func handle(_ url: URL, links: AppConfig.LinksOpen = .pane) -> Bool {
         let scheme = url.scheme?.lowercased()
         if scheme == "http" || scheme == "https", links == .browser { return false }
+        if SettingsNav.shared.open(url) { return true }  // pointman://settings/<page>[#<item>]
         if let page = Docs.page(for: url) {              // our docs and Spacesheep's pages, in the app
             openPage(page)
             return true

@@ -13,6 +13,7 @@ struct VaultSection: View {
         Section {
             if items.isEmpty {
                 Text("Nothing stored yet").foregroundStyle(.secondary)
+                    .settingStop(SettingsItem.vault.id)
             }
             ForEach(items) { item in
                 Button { open = item } label: {
@@ -31,6 +32,8 @@ struct VaultSection: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).clickable()
+                .settingStop(item.id == items.first?.id ? SettingsItem.vault.id : "security.vault.\(item.name)",
+                             activate: { open = item })
                 .accessibilityIdentifier("vault-\(item.name)")
             }
             if let problem {

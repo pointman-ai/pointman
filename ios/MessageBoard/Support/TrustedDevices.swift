@@ -355,9 +355,11 @@ struct DevicesSection: View {
                     Text("None yet").foregroundStyle(.secondary)
                 }
                 ForEach(net.devices) { d in
-                    DeviceRow(device: d, net: net, progress: progress[d.id],
-                              letIn: { Task { await act(d) { try await model.letIn(d) } } },
-                              remove: { removing = d })
+                    let letIn = { Task { await act(d) { try await model.letIn(d) } } }
+                    DeviceRow(device: d, net: net, progress: progress[d.id], letIn: { _ = letIn() }, remove: { removing = d })
+                        .settingStop(d.id == net.devices.first?.id ? SettingsItem.devices.id : "account.device.\(d.id)",
+                                     activate: net.canLetIn(d) ? { _ = letIn() } : nil,
+                                     delete: net.canLeave(d) || net.canForget(d) ? { removing = d } : nil)
                 }
                 if let problem {
                     Text(problem).font(.caption).foregroundStyle(Tone.needsYou)
@@ -384,7 +386,7 @@ struct DevicesSection: View {
         if net.thisIsIn {
             return "A device you let in can open terminals on all your machines, with no prompt for each one. Remove takes a device, and any it let in, out everywhere within a minute."
         }
-        if let from = net.letInFrom { return "This device is waiting: let it in from \(from.name) (Settings › Devices)." }
+        if let from = net.letInFrom { return "This device is waiting: let it in from \(from.name) (Settings › Account & devices)." }
         return "None of your devices is in yet. Make this one the first: run `pointman init` at a machine's own terminal and check its fingerprint, \(net.this.map { DeviceJoin.plain($0.fingerprint) } ?? "…"), there. Then let your others in from here."
     }
 

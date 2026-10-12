@@ -1,73 +1,95 @@
 import SwiftUI
 
-// Settings › Panes (docs/dev/panes.md, "Agents drive panes"; MB-345): agents arrange the panes of the
-// person they work for unless that person turns it off, for all of them or for some. Two of your
-// settings (`app.panes.agents`, `app.panes.blocked`; docs/dev/config.md, MB-367), kept in core, so it's
-// the same on each of your devices and in app.toml; an agent's tools then say so. Then how see-through
-// panes and terminals are, and whose colours a terminal has (James, thread 5827 [6494]). A value set in a
-// group's or device's file says which, small, and a change goes to that file. Shared with the Mac.
+// Panes' settings, on the pages they belong to (thread 649 [9176]: Settings › Panes held five topics). Agents
+// arrange the panes of the person they work for unless that person turns it off, for all of them or for some
+// (docs/dev/panes.md, "Agents drive panes"; MB-345): Agents & Extensions. How see-through panes are and their
+// bar: Appearance. A terminal's end, colours and see-through: Terminals (James, thread 5827 [6494]). Whether this
+// device shares its panes: General. Your settings (`app.panes.*`; docs/dev/config.md, MB-367) are kept in core,
+// so each is the same on your devices and in app.toml; a value set in a group's or device's file says which,
+// small, and a change goes to that file. Shared with the Mac.
 
-struct PanesSection: View {
+/// Settings › General › Panes: whether this device shows the same panes as your others (James, thread 7235
+/// [7331]: off, its panes are its own).
+struct SharePanesSection: View {
     @Environment(AppModel.self) private var model
-    @FocusState private var stop: PaneLookStop?
+
+    var body: some View {
+        if let device = model.paneLayout?.device {
+            let share = { (on: Bool) in
+                Task { if let said = await model.sharePanes(on) { model.notice = "Couldn't change that: \(said)" } }
+            }
+            Section {
+                Toggle("Share panes with my other devices", isOn: Binding(get: { device.shares }, set: { share($0) }))
+                    .settingStop(SettingsItem.sharePanes.id, activate: { _ = share(!device.shares) })
+                    .accessibilityIdentifier("panes-share")
+            } header: {
+                Text("Panes")
+            } footer: {
+                Text("Each device has panes of its own, unless you share them: devices that share show the same ones.")
+            }
+        }
+    }
+}
+
+/// Settings › Appearance › Panes: a pane's bar and how see-through panes are.
+struct PaneLookSection: View {
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         Section {
-            // this device's own (James, thread 7235 [7331]): off, its panes are its own
-            if let device = model.paneLayout?.device {
-                Toggle("Share panes with my other devices", isOn: Binding(get: { device.shares }, set: { on in
-                    Task { if let said = await model.sharePanes(on) { model.notice = "Couldn't change that: \(said)" } }
-                }))
-                .accessibilityIdentifier("panes-share")
-            }
             if let settings = model.config {
-                Toggle(isOn: Binding(get: { settings.panesAgents }, set: { on in
-                    save { _ in [AppConfig.agentsKey: .bool(on)] }
-                })) { SettingName("Let agents arrange my panes", settings.file(AppConfig.agentsKey)) }
-                .accessibilityIdentifier("panes-agents")
-                if settings.panesAgents {
-                    ForEach(settings.panesBlocked, id: \.self) { handle in
-                        LabeledContent {
-                            Button("Allow") { save { blocked($0.panesBlocked.filter { $0 != handle }) } }
-                        } label: { SettingName("@\(handle)", settings.file(AppConfig.blockedKey)) }
-                    }
-                    if !agents.isEmpty {
-                        Menu("Not this agent…") {
-                            ForEach(agents, id: \.self) { handle in
-                                Button("@\(handle)") { save { blocked($0.panesBlocked + [handle]) } }
-                            }
-                        }
-                    }
-                }
-                Picker(selection: Binding(get: { settings.terminalOnExit }, set: { pick in
-                    save { _ in [AppConfig.onExitKey: .string(pick.rawValue)] }
-                })) {
-                    Text("Close its pane").tag(AppConfig.OnExit.close)
-                    Text("Back to Open a terminal").tag(AppConfig.OnExit.retry)
-                } label: { SettingName("When a terminal ends", settings.file(AppConfig.onExitKey)) }
-                .accessibilityIdentifier("panes-terminal-on-exit")
-                Picker(selection: Binding(get: { settings.panesBar }, set: { pick in
-                    save { _ in [AppConfig.barKey: .string(pick.rawValue)] }
-                })) {
+                let pick = { (bar: AppConfig.Bar) in model.saveConfig { _ in [AppConfig.barKey: .string(bar.rawValue)] } }
+                Picker(selection: Binding(get: { settings.panesBar }, set: pick)) {
                     Text("Always").tag(AppConfig.Bar.always)
                     Text("On hover").tag(AppConfig.Bar.hover)
                     Text("Hidden").tag(AppConfig.Bar.hidden)
                 } label: { SettingName("Pane bar", settings.file(AppConfig.barKey)) }
+                .settingStop(SettingsItem.paneBar.id, change: { by in
+                    if let next = cycled(settings.panesBar, in: [.always, .hover, .hidden], by: by) { pick(next) }
+                })
                 .accessibilityIdentifier("panes-bar")
                 OpacityRow(title: "Pane opacity", key: AppConfig.opacityKey, saved: settings.panesOpacity,
-                           file: settings.file(AppConfig.opacityKey), stop: .panes, focus: $stop)
+                           file: settings.file(AppConfig.opacityKey), item: .paneOpacity)
                     .accessibilityIdentifier("panes-opacity")
-                OpacityRow(title: "Terminal opacity", key: AppConfig.terminalOpacityKey, saved: settings.terminalOpacity,
-                           file: settings.file(AppConfig.terminalOpacityKey), stop: .terminal, focus: $stop)
-                    .accessibilityIdentifier("panes-terminal-opacity")
-                terminalTheme(settings)
             } else {
                 MarkLoader()
             }
         } header: {
             Text("Panes")
         } footer: {
-            Text("Each device has panes of its own, unless you share them: devices that share show the same ones. Agents you work with open, move and close panes beside their work, on the device they name, each change with Undo. They never see what's in a pane, and a shell still needs this device to sign. Below 100%, the theme's backdrop shows through panes and terminals. These follow you to each of your devices and to ~/.config/pointman/app.toml, \(SettingFrom.unless(model.config?.device)).")
+            Text("Below 100%, the theme's backdrop shows through panes. These follow you to each of your devices and to ~/.config/pointman/app.toml, \(SettingFrom.unless(model.config?.device)).")
+        }
+        .task { await model.refreshConfig() }
+    }
+}
+
+/// Settings › Terminals: what a terminal pane does when it ends, whose colours it has, and how see-through it is.
+struct TerminalSettingsSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Section {
+            if let settings = model.config {
+                let pick = { (onExit: AppConfig.OnExit) in model.saveConfig { _ in [AppConfig.onExitKey: .string(onExit.rawValue)] } }
+                Picker(selection: Binding(get: { settings.terminalOnExit }, set: pick)) {
+                    Text("Close its pane").tag(AppConfig.OnExit.close)
+                    Text("Back to Open a terminal").tag(AppConfig.OnExit.retry)
+                } label: { SettingName("When a terminal ends", settings.file(AppConfig.onExitKey)) }
+                .settingStop(SettingsItem.onExit.id, change: { by in
+                    if let next = cycled(settings.terminalOnExit, in: [.close, .retry], by: by) { pick(next) }
+                })
+                .accessibilityIdentifier("panes-terminal-on-exit")
+                terminalTheme(settings)
+                OpacityRow(title: "Terminal opacity", key: AppConfig.terminalOpacityKey, saved: settings.terminalOpacity,
+                           file: settings.file(AppConfig.terminalOpacityKey), item: .terminalOpacity)
+                    .accessibilityIdentifier("panes-terminal-opacity")
+            } else {
+                MarkLoader()
+            }
+        } header: {
+            Text("Terminal panes")
+        } footer: {
+            Text("Below 100%, the theme's backdrop shows behind a terminal's text. These follow you to each of your devices and to ~/.config/pointman/app.toml, \(SettingFrom.unless(model.config?.device)).")
         }
         .task { await model.refreshConfig() }
     }
@@ -77,14 +99,57 @@ struct PanesSection: View {
         let choices = PaneLooks.terminalThemes(ThemeRegistry.shared)
         // one the app doesn't know (yet) is drawn as Automatic, so it's shown as that
         let picked = choices.contains { $0.id == settings.terminalTheme } ? settings.terminalTheme : AppConfig.automaticTerminal
-        let pick = { (id: String) in save { _ in [AppConfig.terminalThemeKey: .string(id)] } }
+        let pick = { (id: String) in model.saveConfig { _ in [AppConfig.terminalThemeKey: .string(id)] } }
         return Picker(selection: Binding(get: { picked }, set: pick)) {
             ForEach(choices) { Text($0.name).tag($0.id) }
         } label: { SettingName("Terminal theme", settings.file(AppConfig.terminalThemeKey)) }
-        .paneLookStop(.theme, $stop) { by in
+        .settingStop(SettingsItem.terminalTheme.id, change: { by in
             if let next = cycled(picked, in: choices.map(\.id), by: by) { pick(next) }
-        }
+        })
         .accessibilityIdentifier("panes-terminal-theme")
+    }
+}
+
+/// Settings › Agents & Extensions › Agents: whether agents may open, move and close your panes, and which may not.
+struct AgentPanesSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Section {
+            if let settings = model.config {
+                let allow = { (on: Bool) in model.saveConfig { _ in [AppConfig.agentsKey: .bool(on)] } }
+                Toggle(isOn: Binding(get: { settings.panesAgents }, set: allow)) {
+                    SettingName("Let agents arrange my panes", settings.file(AppConfig.agentsKey))
+                }
+                .settingStop(SettingsItem.agentPanes.id, activate: { allow(!settings.panesAgents) })
+                .accessibilityIdentifier("panes-agents")
+                if settings.panesAgents {
+                    ForEach(settings.panesBlocked, id: \.self) { handle in
+                        let unblock = { model.saveConfig { blocked($0.panesBlocked.filter { $0 != handle }) } }
+                        LabeledContent {
+                            Button("Allow", action: unblock)
+                        } label: { SettingName("Not @\(handle)", settings.file(AppConfig.blockedKey)) }
+                        .settingStop("agents.blocked.\(handle)", activate: unblock, delete: unblock)
+                    }
+                    if !agents.isEmpty {
+                        Menu("Not this agent…") {
+                            ForEach(agents, id: \.self) { handle in
+                                Button("@\(handle)") { model.saveConfig { blocked($0.panesBlocked + [handle]) } }
+                            }
+                        }
+                        .settingStop("agents.block")
+                        .accessibilityIdentifier("panes-block")
+                    }
+                }
+            } else {
+                MarkLoader()
+            }
+        } header: {
+            Text("Agents")
+        } footer: {
+            Text("Agents you work with open, move and close panes beside their work, on the device they name, each change with Undo. They never see what's in a pane, and a shell still needs this device to sign.")
+        }
+        .task { await model.refreshConfig() }
     }
 
     /// agents in the workspace that aren't blocked yet
@@ -96,11 +161,13 @@ struct PanesSection: View {
     private func blocked(_ handles: [String]) -> [String: JSONValue] {
         [AppConfig.blockedKey: .array(handles.map(JSONValue.string))]
     }
+}
 
-    /// shown at once, then saved with the version it was read at, to the file the value comes from; put back
-    /// if core says no
-    private func save(_ change: @escaping (AppConfig) -> [String: JSONValue]) {
-        Task { await model.setConfig(change) }
+extension AppModel {
+    /// A change to your settings from Settings: shown at once, then saved with the version it was read at, to
+    /// the file the value comes from; put back if core says no.
+    func saveConfig(_ change: @escaping (AppConfig) -> [String: JSONValue]) {
+        Task { await setConfig(change) }
     }
 }
 
@@ -136,8 +203,8 @@ private struct OpacityRow: View {
     let saved: Double
     /// the group's or device's file it comes from (AppConfig.file)
     let file: String?
-    let stop: PaneLookStop
-    var focus: FocusState<PaneLookStop?>.Binding
+    /// its stop on the Mac and its search item
+    let item: SettingsItem
     /// while it moves, and until it's saved
     @State private var moving: Double?
     @State private var saving: Task<Void, Never>?
@@ -167,7 +234,7 @@ private struct OpacityRow: View {
             }
             #endif
         }
-        .paneLookStop(stop, focus) { by in set(PaneLooks.stepped(value, by: by)) }
+        .settingStop(item.id, change: { by in set(PaneLooks.stepped(value, by: by)) })
     }
 
     private func set(_ value: Double) {
@@ -222,46 +289,5 @@ struct SettingFrom: View {
 
     var body: some View {
         Text(Self.text(file)).font(.caption).foregroundStyle(.secondary)
-    }
-}
-
-/// A stop of Settings › Panes' looks on the Mac (James, 5179 [5994]: everything by keyboard): ↑ and ↓ move
-/// between the two opacities and the terminal's theme, ← and → change the one you're on.
-enum PaneLookStop: CaseIterable {
-    case panes, terminal, theme
-}
-
-extension View {
-    /// The stop `stop` of Settings › Panes' keys on the Mac, `change` being what ← and → do. Nothing on iOS.
-    fileprivate func paneLookStop(_ stop: PaneLookStop, _ focus: FocusState<PaneLookStop?>.Binding,
-                                  change: @escaping (Int) -> Void) -> some View {
-        modifier(PaneLookKeys(stop: stop, focus: focus, change: change))
-    }
-}
-
-private struct PaneLookKeys: ViewModifier {
-    let stop: PaneLookStop
-    var focus: FocusState<PaneLookStop?>.Binding
-    let change: (Int) -> Void
-
-    func body(content: Content) -> some View {
-        #if os(macOS)
-        content
-            .focusable()
-            .focused(focus, equals: stop)
-            .onKeyPress(.downArrow) { move(1) }
-            .onKeyPress(.upArrow) { move(-1) }
-            .onKeyPress(.leftArrow) { change(-1); return .handled }
-            .onKeyPress(.rightArrow) { change(1); return .handled }
-        #else
-        content
-        #endif
-    }
-
-    private func move(_ by: Int) -> KeyPress.Result {
-        let all = PaneLookStop.allCases
-        guard let i = all.firstIndex(of: stop), all.indices.contains(i + by) else { return .ignored }
-        focus.wrappedValue = all[i + by]
-        return .handled
     }
 }

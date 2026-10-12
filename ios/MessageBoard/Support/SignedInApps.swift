@@ -16,7 +16,8 @@ struct SignedInAppsSection: View {
         if !missing {
             Section {
                 ForEach(SignedInApps.ordered(apps), id: \.id) { app in
-                    SignedInAppRow(app: app, busy: signingOut == app.id) { Task { await signOut(app) } }
+                    SignedInAppRow(app: app, busy: signingOut == app.id,
+                                   stop: app.current ? SettingsItem.signIns.id : "account.sign-in.\(app.id)") { Task { await signOut(app) } }
                 }
                 if let failure {
                     Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.needsYou)
@@ -88,6 +89,8 @@ enum SignedInApps {
 struct SignedInAppRow: View {
     let app: BoardV1.App
     var busy = false
+    /// its stop on the Mac's page: ⌫ signs it out (asking first)
+    var stop: String? = nil
     let signOut: () -> Void
     @State private var confirming = false
 
@@ -112,6 +115,7 @@ struct SignedInAppRow: View {
                     }
             }
         }
+        .settingStop(stop ?? "account.sign-in.\(app.id)", delete: app.current || busy ? nil : { confirming = true })
         .accessibilityElement(children: .contain)
     }
 }

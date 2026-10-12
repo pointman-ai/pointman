@@ -1,83 +1,356 @@
+import AppKit
 import SwiftUI
 
-/// ⌘, : the look, who you are, which board, notifications and the cache.
+// ⌘, : Settings as a sidebar of pages beside the page (James, thread 649 [9157]: "very very messy"; the proposal,
+// [9171]–[9173], and loupe's picks, [9176]), as System Settings is: the account card, then General, Appearance,
+// Keys; Terminals, Agents & Extensions, Privacy & Security; Advanced. It opens on the page it was last on.
+//
+// All of it by keys (James, 5179 [5994]): ↑↓ (or j/k) go through the pages, showing each at once; → Tab or
+// Return go into the page, whose rows are stops (SettingStop.swift: ↑↓, Return/Space, ←→, ⌫), and ← or Esc come
+// back. ⌃Tab and ⌃⇧Tab are the next and previous page from anywhere. / or ⌘F search every setting: ↑↓ through
+// what's found, Return lands on it. Esc clears the search, then closes the window. Not ⌘1–9: the main window's
+// Channel 1–6 have those, and a menu's keys go to whichever window is in front.
+
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
-    @State private var notify = Notifier.enabled
-    @State private var sizes: (images: Int64, offline: Int64)?
-    @State private var confirmSignOut = false
-    @State private var pairDevice = false
+    @Environment(\.colorScheme) private var scheme
+    @Bindable private var nav = SettingsNav.shared
+    @State private var query = ""
+    /// the search result the keys are on
+    @State private var found = 0
+    @FocusState private var side: SideStop?
+    @FocusState private var stop: String?
+    @State private var order = SettingStopOrder()
+    /// the window it's in, for Esc to close (the key window may be another's while keys are posted to it)
+    @State private var window: NSWindow?
+
+    enum SideStop: Hashable {
+        case search
+        case page(SettingsPage)
+    }
 
     var body: some View {
-        Form {
-            Section { AboutHeader() }            // the brand's lockup and the version (thread 7991)
-            ThemeSettings(title: "Theme")      // the themes, then Background and Motion: one run of keys (MB-380)
-            Section("Board") {
-                if let api = model.api {
-                    LabeledContent("Server", value: api.baseURL.absoluteString)
-                    if let me = model.me {
-                        LabeledContent("Signed in as") {
-                            HStack(spacing: 6) {
-                                Avatar(member: me, size: 18)
-                                Text("\(me.name) (@\(me.handle))")
-                            }
+        HStack(spacing: 0) {
+            sidebar
+                .frame(width: 236)
+            Rectangle().fill(.separator).frame(width: 1)
+            VStack(spacing: 0) {
+                header
+                ScrollViewReader { proxy in
+                    Form { SettingsPageContent(page: nav.page) }
+                        .formStyle(.grouped)
+                        .environment(\.settingStops, SettingStops(focus: $stop, order: order, back: { side = .page(nav.page) }))
+                        .task(id: LandingKey(page: nav.page, target: nav.target)) { await land(proxy) }
+                }
+                Rectangle().fill(.separator).frame(height: 1)
+                hints
+            }
+        }
+        .frame(width: 880)
+        // a height of its own, so the page scrolls (James, 649 [2235]); the window still grows if you drag it
+        .frame(minHeight: 520, idealHeight: 720, maxHeight: .infinity)
+        .navigationTitle(nav.page.title)
+        .background(WindowReader { window = $0 })
+        .onKeyPress(phases: .down) { windowKey($0) }
+        .onAppear { if nav.target == nil { side = .page(nav.page) } }
+        .onChange(of: nav.page) { stop = nil }
+        .accessibilityIdentifier("settings-window")
+    }
+
+    // MARK: the sidebar
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            searchField
+                .padding(.bottom, Space.s)
+            if query.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        accountRow
+                            .padding(.bottom, Space.xs)
+                        ForEach(Array(SettingsPage.groups.enumerated()), id: \.offset) { i, group in
+                            if i > 0 { Rectangle().fill(.separator).frame(height: 1).padding(.vertical, Space.xs).padding(.horizontal, Space.s) }
+                            ForEach(group.filter(\.shown)) { pageRow($0) }
                         }
                     }
-                    LabeledContent("Live updates", value: model.liveUpdates ? "On" : "Polling")
-                    if let status = model.status {
-                        LabeledContent("Server version", value: status.server.version)
-                        LabeledContent("The Mac agent", value: model.macOnline ? "Online" : "Offline")
-                    }
-                    Button("Pair a Device…") { pairDevice = true }
-                    Button("Sign Out…", role: .destructive) { confirmSignOut = true }
-                } else {
-                    Text("Not connected.").foregroundStyle(.secondary)
+                    .padding(.leading, Space.xs)
                 }
+                .scrollIndicators(.never)
+            } else {
+                results
             }
-            ProfilePictureSection()
-            MachinesSection()
-            SignedInAppsSection()
-            ThisDeviceSection()                // MB-271: what signs shells, keys and answers
-            DevicesSection()                   // N3: Let in / Remove, signed here
-            ExtensionsSection()
-            TerminalAppSection()               // P9: terminals in Pointman or your own app
-            PanesSection()                     // MB-345: may agents arrange your panes
-            if model.api != nil { KeySettings() }   // every key, yours to change (thread 5827 [6735])
-            VaultSection()
-            Section("Notifications") {
-                Toggle("Banners for mentions, DMs and replies in your threads", isOn: $notify)
-                    .onChange(of: notify) { _, on in Notifier.enabled = on }
-            }
-            Section("Cache") {
-                if let sizes {
-                    LabeledContent("Images", value: Fmt.bytes(Int(sizes.images)))
-                    LabeledContent("Downloaded files", value: Fmt.bytes(Int(sizes.offline)))
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Space.s)
+        .padding(.top, Space.m)
+        .padding(.bottom, Space.s)
+        .background(.background.secondary)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Search settings", text: $query)
+                .textFieldStyle(.plain)
+                .focused($side, equals: .search)
+                .onChange(of: query) { found = 0 }
+                .onKeyPress(.downArrow) { found = min(found + 1, max(hits.count - 1, 0)); return .handled }
+                .onKeyPress(.upArrow) { found = max(found - 1, 0); return .handled }
+                .onKeyPress(.return) {
+                    if hits.indices.contains(found) { go(to: hits[found]) }
+                    return .handled
                 }
-                Button("Clear Cache") {
-                    Task {
-                        await MediaCache.shared.clear()
-                        sizes = await MediaCache.shared.sizes()
-                    }
+                .onKeyPress(.escape) {
+                    if query.isEmpty { side = .page(nav.page) } else { query = "" }
+                    return .handled
                 }
+                .accessibilityIdentifier("settings-search")
+            if query.isEmpty {
+                Text("/").font(.caption.monospaced().weight(.semibold)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(RoundedRectangle(cornerRadius: Radius.chip).fill(.secondary.opacity(0.14)))
             }
         }
-        .formStyle(.grouped)
-        // a height of its own, so the form scrolls (James, 649 [2235]): sized to its content, it ran off
-        // the screen with nothing to scroll; the window still grows taller if you drag it
-        .frame(width: 480)
-        .frame(minHeight: 360, idealHeight: 720, maxHeight: .infinity)
-        .task { sizes = await MediaCache.shared.sizes() }
-        .confirmationDialog("Sign out of this board?", isPresented: $confirmSignOut) {
-            Button("Sign Out", role: .destructive) { model.unpair() }
-        } message: {
-            Text("To connect again, pair from another of your devices (Settings › Pair a device) or with `pointman pair`.")
-        }
-        .sheet(isPresented: $pairDevice) {
-            NavigationStack {
-                PairDeviceView()
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { pairDevice = false } } }
+        .padding(.horizontal, Space.s).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: Radius.control).fill(.quaternary.opacity(0.6)))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control)
+            .strokeBorder(side == .search ? Tone.working : .clear, lineWidth: 1.5))
+    }
+
+    private var hits: [SettingsItem] { SettingsItem.search(query) }
+
+    private var results: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
+                if hits.isEmpty {
+                    Text("Nothing called that").foregroundStyle(.secondary).padding(Space.s)
+                }
+                ForEach(Array(hits.enumerated()), id: \.element.id) { i, item in
+                    Button { go(to: item) } label: {
+                        HStack(spacing: Space.s) {
+                            Image(systemName: item.page.symbol).frame(width: 18).foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(item.title).lineLimit(1)
+                                Text(item.page.title).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, Space.s).padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: Radius.control)
+                            .fill(i == found ? Tone.working.opacity(Fill.chip) : .clear))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("settings-result-\(item.id)")
+                }
             }
-            .frame(width: 520)                      // the code at 380, for a phone to scan
         }
     }
+
+    private var accountRow: some View {
+        sideRow(.account) {
+            Avatar(member: model.me, size: 34)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(model.me?.name ?? "Your account").fontWeight(.semibold).lineLimit(1)
+                Text("Account & devices").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func pageRow(_ page: SettingsPage) -> some View {
+        sideRow(page) {
+            Image(systemName: page.symbol)
+                .font(.system(size: 12, weight: .medium))
+                .frame(width: 22, height: 22)
+                .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary))
+                .foregroundStyle(nav.page == page ? Brand.lead(scheme) : .primary)
+            Text(page.title).lineLimit(1)
+        }
+    }
+
+    /// A page in the sidebar: picked when you click it or the keys land on it; the page showing is marked by the
+    /// lead dot, First Light, and the keys' place by their highlight.
+    private func sideRow<Label: View>(_ page: SettingsPage, @ViewBuilder label: () -> Label) -> some View {
+        let picked = nav.page == page
+        let keyed = side == .page(page)
+        return HStack(spacing: Space.s) {
+            label()
+            Spacer(minLength: 0)
+            if let count = waiting(page), count > 0 {
+                Text("\(count)").font(.caption2.weight(.bold)).foregroundStyle(.white)
+                    .padding(.horizontal, 5).frame(minWidth: 17, minHeight: 17)
+                    .background(Capsule().fill(Tone.needsYou))
+                    .accessibilityLabel("\(count) waiting")
+            }
+        }
+        .padding(.horizontal, Space.s).padding(.vertical, page == .account ? 6 : 4)
+        .background {
+            RoundedRectangle(cornerRadius: Radius.control)
+                .fill(keyed ? Tone.working.opacity(Fill.chip) : picked ? Color.secondary.opacity(0.14) : .clear)
+        }
+        .overlay(alignment: .leading) {
+            if picked {
+                Circle().fill(Brand.lead(scheme)).frame(width: 6, height: 6)
+                    .shadow(color: Brand.lead(scheme).opacity(0.8), radius: 3)
+                    .offset(x: -6)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { show(page) }
+        .focusable()
+        .focused($side, equals: .page(page))
+        .focusEffectDisabled()
+        .onKeyPress(keys: [.downArrow, .upArrow, "j", "k"]) { press in
+            let by = press.key == .downArrow || press.key == "j" ? 1 : -1
+            let pages = SettingsPage.all
+            if let i = pages.firstIndex(of: page), pages.indices.contains(i + by) { show(pages[i + by]) }
+            return .handled
+        }
+        .onKeyPress(keys: [.rightArrow, .return, .tab, "l"]) { press in
+            guard press.key != .tab || press.modifiers.isEmpty else { return .ignored }
+            enterPage()
+            return .handled
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(picked ? [.isButton, .isSelected] : .isButton)
+        .accessibilityIdentifier("settings-page-\(page.rawValue)")
+    }
+
+    /// what's waiting on you on a page: devices to let in, machines to approve
+    private func waiting(_ page: SettingsPage) -> Int? {
+        switch page {
+        case .account:
+            let net = DeviceNetwork(devices: model.myDevices ?? [])
+            return net.devices.filter { net.canLetIn($0) }.count
+        case .security:
+            return model.machineProblems.contains { $0.kind == .keys } ? 1 : 0
+        default:
+            return nil
+        }
+    }
+
+    // MARK: the page
+
+    private var header: some View {
+        HStack(spacing: Space.m) {
+            Text(nav.page.title).font(.title2.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("settings-title")
+            Spacer()
+        }
+        .padding(.horizontal, Space.xl).padding(.top, Space.l).padding(.bottom, Space.xs)
+    }
+
+    private var hints: some View {
+        let keys: [(String, String)] = switch (side, stop) {
+        case (.search, _): [("↑↓", "results"), ("Return", "go"), ("Esc", "clear")]
+        case (_, .some): [("↑↓", "rows"), ("Return", "do it"), ("←→", "change"), ("⌫", "remove"), ("Esc", "back"), ("⌃Tab", "next page")]
+        default: [("↑↓", "pages"), ("→", "into the page"), ("/", "search"), ("⌃Tab", "next page"), ("Esc", "close")]
+        }
+        return HStack(spacing: Space.l) {
+            ForEach(keys, id: \.0) { key, what in
+                (Text(key).fontWeight(.semibold).foregroundStyle(.primary) + Text(" " + what).foregroundStyle(.secondary))
+                    .font(.caption.monospaced())
+            }
+            Spacer()
+        }
+        .padding(.horizontal, Space.l)
+        .frame(height: 28)
+        .accessibilityIdentifier("settings-hints")
+    }
+
+    // MARK: keys
+
+    private func show(_ page: SettingsPage) {
+        nav.page = page
+        side = .page(page)
+    }
+
+    /// Into the page: its first stop, once it's drawn.
+    private func enterPage() {
+        Task {
+            for _ in 0..<10 {
+                if let first = order.next(after: nil, by: 1) { side = nil; stop = first; return }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+    }
+
+    /// A search's pick: its page, then its row.
+    private func go(to item: SettingsItem) {
+        query = ""
+        nav.page = item.page
+        nav.target = item.id
+    }
+
+    /// Once the page shows: the row asked for (a search's, a link's), or the sidebar.
+    private func land(_ proxy: ScrollViewProxy) async {
+        guard let target = nav.target else { return }
+        for _ in 0..<20 {
+            if order.ids.contains(target) { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        withAnimation(.snappy) { proxy.scrollTo(target, anchor: .center) }
+        nav.target = nil
+        if order.ids.contains(target) {
+            side = nil
+            stop = target
+        } else if let first = order.next(after: nil, by: 1) {
+            side = nil
+            stop = first
+        } else {
+            side = .page(nav.page)
+        }
+    }
+
+    private func windowKey(_ press: KeyPress) -> KeyPress.Result {
+        let mods = press.modifiers.subtracting([.numericPad, .function, .capsLock])
+        // ⌃Tab, ⌃⇧Tab: the next page, the one before
+        if press.key == .tab, mods.contains(.control) {
+            let pages = SettingsPage.all
+            let by = mods.contains(.shift) ? -1 : 1
+            let i = pages.firstIndex(of: nav.page) ?? 0
+            show(pages[(i + by + pages.count) % pages.count])
+            return .handled
+        }
+        // / or ⌘F: search (a / typed into a field on the page is the field's)
+        let typing = (window ?? NSApp.keyWindow)?.firstResponder is NSTextView
+        if (press.key == "/" && mods.isEmpty && !typing) || (press.key == "f" && mods == .command) {
+            side = .search
+            return .handled
+        }
+        if press.key == .escape {
+            if stop != nil { stop = nil; side = .page(nav.page) } else { (window ?? NSApp.keyWindow)?.performClose(nil) }
+            return .handled
+        }
+        return .ignored
+    }
+}
+
+/// The window a view is in, once it's in one.
+private struct WindowReader: NSViewRepresentable {
+    let found: (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> NSView { Reader(found: found) }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    final class Reader: NSView {
+        let found: (NSWindow?) -> Void
+        init(found: @escaping (NSWindow?) -> Void) {
+            self.found = found
+            super.init(frame: .zero)
+        }
+        required init?(coder: NSCoder) { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let window = self.window
+            DispatchQueue.main.async { self.found(window) }
+        }
+    }
+}
+
+/// What a page's landing waits on: the page and the row asked for.
+private struct LandingKey: Hashable {
+    let page: SettingsPage
+    let target: String?
 }

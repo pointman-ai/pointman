@@ -708,6 +708,74 @@ Task { @MainActor in
     UserDefaults.standard.removeObject(forKey: AppZoom.key)
     await settle(0.8)
 
+    // 12. Settings by keys (thread 649 [9176]): ↓ j k ↑ through the sidebar's pages, ⌃Tab to the next, → into a page and
+    // ↓ through its rows, → changing one and Space flipping another, Esc back to the sidebar; / searches every setting
+    // and Return lands on the page of the one found; Esc then closes the window
+    UserDefaults.standard.removeObject(forKey: AppZoom.key)
+    let notify = Notifier.enabled
+    let settingsNav = SettingsNav.shared
+    settingsNav.page = .general
+    let settingsWindow = SmokeWindow(contentRect: NSRect(x: -9000, y: 100, width: 880, height: 720),
+                                     styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+    settingsWindow.identifier = NSUserInterfaceItemIdentifier("settings-smoke")   // not "main": PanelKeys leaves it alone
+    settingsWindow.isReleasedWhenClosed = false
+    settingsWindow.contentView = NSHostingView(rootView: SettingsView().environment(model).lookScheme())
+    settingsWindow.orderFrontRegardless()
+    settingsWindow.makeKey()
+    await settle(1.5)
+    var visited: [SettingsPage] = []
+    for key in ["down", "j", "k", "up", "up"] {
+        await press(key, window: settingsWindow)
+        await settle(0.2)
+        visited.append(settingsNav.page)
+    }
+    check("Settings: ↓ j k ↑ ↑ go Appearance, Keys, Appearance, General, Account & devices, showing each",
+          visited == [.appearance, .keys, .appearance, .general, .account], "\(visited.map(\.rawValue))")
+    await press("ctrl+tab", window: settingsWindow)
+    await settle(0.2)
+    let afterTab = settingsNav.page
+    await press("ctrl+shift+tab", window: settingsWindow)
+    await settle(0.2)
+    check("⌃Tab is the next page and ⌃⇧Tab the one before", afterTab == .general && settingsNav.page == .account,
+          "\(afterTab.rawValue), then \(settingsNav.page.rawValue)")
+    settingsNav.page = .general
+    await settle(0.4)
+    // General's rows: Open web links in, Today's sections, Zoom; then Notifications
+    await press("right", window: settingsWindow)
+    await settle(0.4)
+    await press("down", "down", "right", window: settingsWindow)
+    await settle(0.4)
+    let zoomedTo = AppZoom.current
+    await press("left", window: settingsWindow)
+    await settle(0.3)
+    let zoomedBack = AppZoom.current
+    await press("down", "space", window: settingsWindow)
+    await settle(0.4)
+    check("→ into General, ↓ ↓ to Zoom, → 110% and ← 100%, ↓ to Notifications and Space turns the banners off",
+          zoomedTo == 1.1 && zoomedBack == 1 && Notifier.enabled == !notify,
+          "zoom \(zoomedTo) then \(zoomedBack), banners \(notify) → \(Notifier.enabled)")
+    Notifier.enabled = notify
+    await press("escape", "down", window: settingsWindow)
+    await settle(0.4)
+    check("Esc goes back to the sidebar: ↓ is the next page again", settingsNav.page == .appearance, settingsNav.page.rawValue)
+    await press("/", window: settingsWindow)
+    await settle(0.3)
+    await press("v", "i", "g", window: settingsWindow)
+    await settle(0.3)
+    let typedIn = textView(settingsWindow)?.string ?? "nothing"
+    settingsNav.page = .advanced
+    await settle(0.3)
+    await press("enter", window: settingsWindow)
+    await settle(1)
+    check("/ searches: \"vig\" and Return land on Appearance, where Vignette is", typedIn == "vig" && settingsNav.page == .appearance,
+          "typed \(typedIn.debugDescription), page \(settingsNav.page.rawValue)")
+    await press("escape", "escape", window: settingsWindow)
+    await settle(0.5)
+    check("Esc from the row found, then Esc again, closes Settings", !settingsWindow.isVisible, "visible \(settingsWindow.isVisible)")
+    settingsWindow.orderOut(nil)
+    UserDefaults.standard.removeObject(forKey: AppZoom.key)
+    UserDefaults.standard.removeObject(forKey: SettingsNav.pageKey)
+
     let failed = results.filter { !$0.1 }
     print("\(results.count - failed.count) of \(results.count) passed")
     window.orderOut(nil)

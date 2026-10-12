@@ -110,15 +110,19 @@ struct TerminalAppSection: View {
     @AppStorage(TerminalApp.key) private var picked = TerminalApp.pointman.rawValue
 
     var body: some View {
+        let apps = TerminalApp.allCases.filter { $0 == .pointman || $0.installed != nil }
         Section {
             Picker("Open terminals in", selection: $picked) {
-                ForEach(TerminalApp.allCases.filter { $0 == .pointman || $0.installed != nil }) { app in
+                ForEach(apps) { app in
                     Text(app == .pointman ? "Pointman" : app.name).tag(app.rawValue)
                 }
             }
+            .settingStop(SettingsItem.terminalApp.id, change: { by in
+                if let next = cycled(picked, in: apps.map(\.rawValue), by: by) { picked = next }
+            })
             .accessibilityIdentifier("terminal-app")
         } header: {
-            Text("Terminals")
+            Text("On this Mac")
         } footer: {
             Text("In your own app, the terminal opens beside Pointman and stays linked: its pane shows where it is, and closing either closes both. It needs `pointman attach` on this Mac.")
         }

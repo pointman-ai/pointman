@@ -416,6 +416,11 @@ struct MachinesListView: View {
                     if case .thread(let id, _) = p.route {
                         Button { nav.show(thread: id) } label: { MachineProblemRow(problem: p).contentShape(Rectangle()) }
                             .buttonStyle(.plain).clickable().help("Open the thread it was working in")
+                    } else if p.kind == .keys {          // approved in Settings › Privacy & Security
+                        Button { SettingsNav.shared.open(.security, item: SettingsItem.machineKeys.id) } label: {
+                            MachineProblemRow(problem: p).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).clickable().help("Open Settings › Privacy & Security")
                     } else {
                         MachineProblemRow(problem: p)
                     }

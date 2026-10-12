@@ -347,6 +347,7 @@ struct ThisDeviceSection: View {
                     LabeledContent("Fingerprint") {
                         Text(fingerprint).font(.body.monospaced()).textSelection(.enabled)
                     }
+                    .settingStop(SettingsItem.thisDevice.id)
                     .accessibilityIdentifier("device-fingerprint")
                     LabeledContent("On the board", value: !registered ? "Not yet" : net.this.map { net.stateLine($0) }.flatMap { $0.isEmpty ? nil : $0 } ?? "Registered")
                 } else if let problem {
@@ -366,7 +367,7 @@ struct ThisDeviceSection: View {
     static func footer(_ net: DeviceNetwork) -> String {
         let signs = "Shells, the keys to a session, answers and rules are signed here, with no prompt while this device is unlocked."
         if net.thisIsIn { return signs + " It's in, so all your machines take what it signs." }
-        if let from = net.letInFrom { return signs + " Your machines take them once it's in: let it in from \(from.name) (Settings › Devices)." }
+        if let from = net.letInFrom { return signs + " Your machines take them once it's in: let it in from \(from.name) (Settings › Account & devices)." }
         return signs + " Your machines take them once it's in. None of your devices is yet: make this the first with `pointman init` at a machine's own terminal, checking this fingerprint there, then let your others in from here."
     }
 
