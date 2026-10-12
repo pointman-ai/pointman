@@ -27,7 +27,7 @@ struct MacActions {
         if let n = Self.number(id, after: "panels.layout_") { return n <= panels.layouts.count }
         if Keys.shared.action(id)?.several == true, panels.isSingle { return false }
         switch id {
-        case "new.thread", "new.channel", "new.dm", "go.jump": return model.isPaired
+        case "new.thread", "new.channel", "new.dm", "go.jump", "today.add_todo", "today.edit", "today.history": return model.isPaired
         case "thread.mark_channel_read":
             if case .channel = nav.sidebar { return true }
             return false
@@ -93,6 +93,10 @@ struct MacActions {
         case "go.next_unread": nextUnread(1)
         case "go.previous_unread": nextUnread(-1)
         case "go.search": post(.focusSearch)
+        // Today's own: it comes to the front and does it (TodayView)
+        case "today.add_todo", "today.edit", "today.history":
+            nav.sidebar = .today
+            model.todayStore.asked = id == "today.edit" ? .edit : id == "today.history" ? .history : .addTodo
         // the window's own parts do these (MainWindow, ThreadListView): the sidebar, where the focus is, and
         // the thread or channel next to the open one
         case "view.sidebar", "focus.sidebar", "focus.threads",

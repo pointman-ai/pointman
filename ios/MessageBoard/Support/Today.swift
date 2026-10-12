@@ -162,6 +162,11 @@ struct TodayView: View {
     @State private var working: [AgentRun] = []
     /// an extension's section opened whole
     @State private var opened: TodaySection?
+    /// Edit Today, and your todos' history (Today/EditToday.swift, Today/TodoHistory.swift)
+    @State private var editing = false
+    @State private var history = false
+    /// moves to put the typing in the todos' add field (New Todo)
+    @State private var addTodo = 0
     /// the day shown (its midnight): a new day reads it whole
     @State private var day = Calendar.current.startOfDay(for: .now).timeIntervalSince1970
 
@@ -180,12 +185,23 @@ struct TodayView: View {
             TodayContent(page: store.shown ?? .waiting, order: order, loaded: store.loaded, refusal: store.refusal,
                          send: { section, input in store.send(section, input, model) },
                          openPane: { opened = $0 })
+                .environment(\.checklistAdd, addTodo)
         }
         .background { TodayBackdrop() }             // a background image, if the theme has one (Backdrops.swift)
         .lookSky()
         .navigationTitle("Today")
         #if os(iOS)
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button { editing = true } label: { Label("Edit Today", systemImage: "slider.horizontal.3") }
+                    Button { history = true } label: { Label("Todo History", systemImage: "clock.arrow.circlepath") }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("Today's options")
+                .accessibilityIdentifier("today-menu")
+            }
             if !model.columns { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }   // the iPad's sidebar has it
         }
         #endif
@@ -210,6 +226,18 @@ struct TodayView: View {
         }
         .onChange(of: model.gaps) { _, _ in Task { await store.load(model) } }
         .onChange(of: order) { _, now in store.follow(order: now, model) }
+        // the Mac's Today menu and its keys (MacActions): New Todo, Edit Today, Todo History
+        .onChange(of: store.asked, initial: true) { _, ask in
+            guard let ask else { return }
+            store.asked = nil
+            switch ask {
+            case .addTodo: addTodo += 1
+            case .edit: editing = true
+            case .history: history = true
+            }
+        }
+        .sheet(isPresented: $editing) { EditTodayView() }
+        .sheet(isPresented: $history) { TodoHistoryView() }
         .sheet(isPresented: $showWorking) {
             WorkingNowSheet(runs: working) { route in
                 showWorking = false

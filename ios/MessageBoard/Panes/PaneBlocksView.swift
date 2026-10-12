@@ -95,6 +95,8 @@ extension EnvironmentValues {
     @Entry var paneAnswered: PaneRefusal? = nil
     /// a pane's blocks scroll by themselves; in Today they're part of its page
     @Entry var paneScrolls = true
+    /// moves to put the typing in a checklist's add field (Today's New Todo)
+    @Entry var checklistAdd = 0
 }
 
 /// One block, and the node's reason when it refused this block's last input.

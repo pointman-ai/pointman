@@ -216,6 +216,7 @@ struct PaneChecklist: View {
     @Environment(\.paneRefused) private var refused
     @Environment(\.openURL) private var openURL
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.checklistAdd) private var addAsked
     /// what's been done here, shown until the content moves or an input is refused
     @State private var pending: (basis: [PaneBlock.Check], items: [PaneBlock.Check])?
     @State private var editing: String?
@@ -237,6 +238,7 @@ struct PaneChecklist: View {
             if let placeholder = checklist.add { addRow(placeholder) }
         }
         .onChange(of: refused) { _, r in if r?.block == id { pending = nil } }
+        .onChange(of: addAsked) { _, _ in if checklist.add != nil { focus = .add } }
     }
 
     private func row(_ item: PaneBlock.Check) -> some View {

@@ -141,6 +141,11 @@ struct BoardCommands: Commands {
             Divider()
             item("Search", "go.search", act)
         }
+        CommandMenu("Today") {
+            item("New Todo", "today.add_todo", act)
+            item("Edit Today…", "today.edit", act)
+            item("Todo History", "today.history", act)
+        }
     }
 
     private func item(_ title: String, _ id: String, _ act: MacActions) -> some View {

@@ -318,7 +318,7 @@ struct TodoHistoryRow: View {
                 .frame(width: 28, height: 28)
             Text(todo.text).font(.subheadline).foregroundStyle(todo.done ? .secondary : .primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if let at = todo.doneAt.flatMap(ProjectItemView.date) {
+            if let at = TodayText.date(todo.doneAt) {
                 Text(at.formatted(date: .omitted, time: .shortened)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
         }

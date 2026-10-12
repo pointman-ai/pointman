@@ -26,6 +26,11 @@ struct TodayInput: Codable, Equatable, Identifiable {
     var input: JSONValue
 }
 
+/// What Today can be asked to do from elsewhere: a key, a menu.
+enum TodayAsk: Equatable {
+    case addTodo, edit, history
+}
+
 /// Core's reason for refusing the last input that it refused, and where; `n` moves with each.
 struct TodayRefusal: Equatable {
     let section: String
@@ -49,6 +54,8 @@ final class TodayStore {
     /// read from core since launch (not only the kept page)
     private(set) var loaded = false
     private(set) var refusal: TodayRefusal?
+    /// what a key or menu asked of Today (the Mac's Today menu): TodayView does it, and clears it
+    var asked: TodayAsk?
 
     @ObservationIgnored private var refusals = 0
     @ObservationIgnored private var sending = false
@@ -60,7 +67,7 @@ final class TodayStore {
     @ObservationIgnored private var soon: Task<Void, Never>?
     /// a new todo's id here (`new:…`) and core's for it, once its add was answered
     @ObservationIgnored private var named: [String: String] = [:]
-    @ObservationIgnored private var asked: Set<String> = []
+    @ObservationIgnored private var followed: Set<String> = []
     @ObservationIgnored private var slots: [String: UUID] = [:]
     /// where Today is read and inputs go: the board signed in to
     @ObservationIgnored var core: (AppModel) -> TodayCore? = { $0.api }
@@ -120,7 +127,7 @@ final class TodayStore {
         if !loaded { Perf.end("today", "\(page.sections.count) sections") }
         loaded = true
         let order = (model.config ?? AppConfig()).todaySections
-        asked = asked.intersection(order)
+        followed = followed.intersection(order)
     }
 
     /// Core says these sections moved (`today.updated`): read just those again, soon (one read for a burst),
@@ -159,9 +166,9 @@ final class TodayStore {
     /// once for each.
     func follow(order: [String], _ model: AppModel) {
         guard loaded, let base else { return }
-        let missing = order.filter { id in !base.sections.contains { $0.id == id } && !asked.contains(id) }
+        let missing = order.filter { id in !base.sections.contains { $0.id == id } && !followed.contains(id) }
         guard !missing.isEmpty else { return }
-        asked.formUnion(missing)
+        followed.formUnion(missing)
         Task { await load(model) }
     }
 
@@ -242,7 +249,8 @@ final class TodayStore {
         kept = false
         refusal = nil
         named = [:]
-        asked = []
+        followed = []
+        asked = nil
     }
 }
 
