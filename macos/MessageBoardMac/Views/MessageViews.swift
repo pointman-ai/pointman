@@ -669,9 +669,18 @@ struct Composer: View {
                 .buttonStyle(.plain).foregroundStyle(.secondary)
                 .help(Keys.shared.hint("Attach files", "thread.attach") + ", or drop them on the thread")
                 .accessibilityLabel("Attach files")
-                TextField(placeholder, text: $text, axis: .vertical)
+                // its placeholder drawn on one line, cut short: a vertical field wraps its own, so a long thread
+                // title made the empty box two lines tall
+                TextField("", text: $text, axis: .vertical)
                     .textFieldStyle(.plain)
                     .lineLimit(1...10)
+                    .overlay(alignment: .topLeading) {
+                        if text.isEmpty {
+                            Text(placeholder).foregroundStyle(Color(nsColor: .placeholderTextColor)).lineLimit(1)
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
+                    .accessibilityLabel(placeholder)
                     .focused($focused)
                     .background(WindowProbe { home.window = $0 })
                     .onSubmit(submit)
