@@ -905,11 +905,77 @@
     "title": "CommandRun",
     "type": "object"
    },
+   "ConfigDeviceOut": {
+    "properties": {
+     "kind": {
+      "description": "mobile or desktop: the built-in group it reads",
+      "examples": [
+       "mobile"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "name": {
+      "description": "as in pane addresses",
+      "examples": [
+       "iphone"
+      ],
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "kind"
+    ],
+    "title": "ConfigDeviceOut",
+    "type": "object"
+   },
+   "ConfigGroupOut": {
+    "description": "One of the person's own groups of devices, app.toml's [groups]: its file is app.<name>.toml.",
+    "properties": {
+     "devices": {
+      "description": "device names, as in pane addresses",
+      "examples": [
+       [
+        "macbook-pro-3",
+        "nixos"
+       ]
+      ],
+      "items": {
+       "type": "string"
+      },
+      "title": "Devices",
+      "type": "array"
+     },
+     "name": {
+      "examples": [
+       "work"
+      ],
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "devices"
+    ],
+    "title": "ConfigGroupOut",
+    "type": "object"
+   },
    "ConfigIn": {
     "properties": {
+     "on": {
+      "description": "the layer: null (every device, app.toml), mobile, desktop, one of your groups, or one of your devices",
+      "examples": [
+       "mobile"
+      ],
+      "title": "On",
+      "type": "string"
+     },
      "values": {
       "additionalProperties": true,
-      "description": "only these keys change; null puts one back to its default",
+      "description": "only these keys change, on the layer `on`; null takes one off it. `groups` (app.toml's [groups], a list of {name, devices}) with no `on`",
       "title": "Values",
       "type": "object"
      },
@@ -926,11 +992,71 @@
     "title": "ConfigIn",
     "type": "object"
    },
-   "ConfigOut": {
-    "description": "A person's settings (MB-364): the same on every device of theirs, and in ~/.config/pointman/app.toml.",
+   "ConfigLayerOut": {
+    "description": "One layer as core keeps it, one file: app.toml (`on` null), app.<group>.toml or app.<device>.toml.",
     "properties": {
+     "on": {
+      "description": "null: every device (app.toml); else a group or device",
+      "examples": [
+       "mobile"
+      ],
+      "title": "On",
+      "type": "string"
+     },
+     "values": {
+      "additionalProperties": true,
+      "title": "Values",
+      "type": "object"
+     }
+    },
+    "required": [
+     "values"
+    ],
+    "title": "ConfigLayerOut",
+    "type": "object"
+   },
+   "ConfigOut": {
+    "description": "A person's settings (MB-364) as one device ends up with them (docs/dev/config.md, \"Per device and per\ngroup\"): app.toml, then the device's built-in group, the groups that hold it, then its own file; a later\none wins, key by key.",
+    "properties": {
+     "device": {
+      "description": "the asking app's device; null for a token with none (the CLI's, a node's): app.toml's view",
+      "title": "Device",
+      "type": "string"
+     },
+     "devices": {
+      "description": "with ?layers=1: the person's devices and their kinds",
+      "items": {
+       "$ref": "#/components/schemas/ConfigDeviceOut"
+      },
+      "title": "Devices",
+      "type": "array"
+     },
+     "from": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "description": "each key's file: app.toml, app.mobile.toml, app.work.toml, app.iphone.toml",
+      "title": "From",
+      "type": "object"
+     },
+     "groups": {
+      "description": "app.toml's [groups], in order: a later one wins",
+      "items": {
+       "$ref": "#/components/schemas/ConfigGroupOut"
+      },
+      "title": "Groups",
+      "type": "array"
+     },
+     "layers": {
+      "description": "with ?layers=1: every layer as kept, for the node's files",
+      "items": {
+       "$ref": "#/components/schemas/ConfigLayerOut"
+      },
+      "title": "Layers",
+      "type": "array"
+     },
      "set": {
-      "description": "the keys they set themselves",
+      "description": "the keys in `values`",
       "items": {
        "type": "string"
       },
@@ -948,7 +1074,7 @@
      },
      "values": {
       "additionalProperties": true,
-      "description": "the keys they set; a key not here is at its default, which the clients know",
+      "description": "the keys set in this device's layers; a key not here is at its default, which the clients know",
       "title": "Values",
       "type": "object"
      },
@@ -3913,6 +4039,15 @@
       "description": "the P-256 public key, base64 of its 65-byte X9.63 form (04\u2016X\u2016Y)",
       "maxLength": 200,
       "title": "Key",
+      "type": "string"
+     },
+     "kind": {
+      "description": "mobile (iOS, iPadOS) or desktop (the Mac): the built-in group its settings read. A new device says it; one registering again without it keeps its own",
+      "enum": [
+       "mobile",
+       "desktop"
+      ],
+      "title": "Kind",
       "type": "string"
      },
      "name": {
@@ -8786,8 +8921,33 @@
   },
   "/me/config": {
    "get": {
-    "description": "Your settings: the ones you set (the apps and the CLI know every setting's default).",
+    "description": "Your settings as this device ends up with them: app.toml, its kind's group, the groups that hold it and\nits own file, a later one winning, each key with the file it came from (the apps and the CLI know every\nsetting's default).",
     "operationId": "getConfig",
+    "parameters": [
+     {
+      "description": "a device's or group's view (the CLI's `--on`)",
+      "in": "query",
+      "name": "on",
+      "required": false,
+      "schema": {
+       "description": "a device's or group's view (the CLI's `--on`)",
+       "title": "On",
+       "type": "string"
+      }
+     },
+     {
+      "description": "every layer as kept too, and your devices",
+      "in": "query",
+      "name": "layers",
+      "required": false,
+      "schema": {
+       "default": false,
+       "description": "every layer as kept too, and your devices",
+       "title": "Layers",
+       "type": "boolean"
+      }
+     }
+    ],
     "responses": {
      "200": {
       "content": {
@@ -8798,6 +8958,16 @@
        }
       },
       "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
      }
     },
     "security": [
@@ -8811,7 +8981,7 @@
     ]
    },
    "put": {
-    "description": "Change some of your settings, with the version you read: 409 with `current` if another device of\nyours changed them since; 400 for a key that isn't an `app.*` name, or a value too big or of no kind\ncore keeps. Core doesn't know the settings: the clients check a value before they send it. Your apps\nget `config.updated`.",
+    "description": "Change some of your settings, with the version you read: 409 with `current` if another device of\nyours changed them since; 400 for a key that isn't an `app.*` name, or a value too big or of no kind\ncore keeps. Core doesn't know the settings: the clients check a value before they send it. Your apps\nget `config.updated`, each with its own view.",
     "operationId": "putConfig",
     "requestBody": {
      "content": {

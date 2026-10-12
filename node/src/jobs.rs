@@ -90,6 +90,8 @@ pub struct Ctx {
     pub spawns: Option<Arc<Spawns>>,
     /// Node health's `health.check` and `health.fix`, once this node reports for its machine (`--reports`).
     pub health: Option<Arc<crate::health::report::Health>>,
+    /// Agents registered where they run, for a person's tap (`agents.register`).
+    pub register: Option<Arc<crate::register::Register>>,
 }
 
 /// What a job ended as: PATCHed to core as is.
@@ -148,6 +150,12 @@ pub async fn perform(ctx: &Ctx, cmd: &Command) -> Outcome {
     if crate::health::report::is_health_kind(&cmd.kind) {
         return match &ctx.health {
             Some(h) => h.perform(cmd).await,
+            None => missing(),
+        };
+    }
+    if crate::register::is_register_kind(&cmd.kind) {
+        return match &ctx.register {
+            Some(r) => r.perform(cmd).await,
             None => missing(),
         };
     }
@@ -340,6 +348,7 @@ mod tests {
             permissions: None,
             spawns: None,
             health: None,
+            register: None,
         }
     }
 

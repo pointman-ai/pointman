@@ -1,20 +1,33 @@
 import Foundation
 
-// Your settings (MB-364, MB-367; docs/dev/config.md): dotted `app.*` keys kept in core, so they're the
-// same on each of your devices and in ~/.config/pointman/app.toml. Read with GET /v1/me/config, changed
-// with PUT and the version read (409: another device saved first, and here's theirs), and followed by
-// `config.updated`. Shared with the Mac.
+// Your settings (MB-364, MB-367; docs/dev/config.md): dotted `app.*` keys kept in core, and in
+// ~/.config/pointman/app.toml, with app.<group>.toml and app.<device>.toml over it for some devices ("Per
+// device and per group"). Read with GET /v1/me/config as this device ends up with them, changed with PUT
+// and the version read (409: another device saved first, and here's theirs) on the layer each value comes
+// from, and followed by `config.updated`. Shared with the Mac.
 
 struct AppConfig: Codable, Equatable {
     /// 0: nothing set yet
     var version = 0
-    /// only the keys you've set: core stores them as they come and fills in nothing, so each setting's default
-    /// is its accessor's below, as settings/app.toml has it (AppSettingsTests checks they're the same)
+    /// only the keys set for this device, in any of its files: core stores them as they come and fills in
+    /// nothing, so each setting's default is its accessor's below, as settings/app.toml has it
+    /// (AppSettingsTests checks they're the same)
     var values: [String: JSONValue] = [:]
     var updatedBy: String?
+    /// this device's name, as in pane addresses and app.<device>.toml (nil: core didn't say)
+    var device: String?
+    /// the file each key in `values` comes from: app.toml, app.mobile.toml, app.work.toml, app.iphone.toml
+    var from: [String: String] = [:]
+    /// your own groups of devices, app.toml's [groups], in its order: a later one wins
+    var groups: [Group] = []
+
+    struct Group: Codable, Equatable {
+        let name: String
+        let devices: [String]
+    }
 
     enum CodingKeys: String, CodingKey {
-        case version, values
+        case version, values, device, from, groups
         case updatedBy = "updated_by"
     }
 
@@ -24,9 +37,42 @@ struct AppConfig: Codable, Equatable {
         self = c
     }
 
-    init(version: Int = 0, values: [String: JSONValue] = [:]) {
+    init(version: Int = 0, values: [String: JSONValue] = [:], device: String? = nil, from: [String: String] = [:],
+         groups: [Group] = []) {
         self.version = version
         self.values = values
+        self.device = device
+        self.from = from
+        self.groups = groups
+    }
+
+    /// as core sends it, and as this device kept it before core said where values come from
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decode(Int.self, forKey: .version)
+        values = try c.decode([String: JSONValue].self, forKey: .values)
+        updatedBy = try c.decodeIfPresent(String.self, forKey: .updatedBy)
+        device = try c.decodeIfPresent(String.self, forKey: .device)
+        from = try c.decodeIfPresent([String: String].self, forKey: .from) ?? [:]
+        groups = try c.decodeIfPresent([Group].self, forKey: .groups) ?? []
+    }
+
+    /// The group's or device's file `key` comes from, as Settings shows it ("app.mobile.toml"); nil when
+    /// it's app.toml's, or at its default.
+    func file(_ key: String) -> String? {
+        guard let f = from[key], Self.layer(of: f) != nil else { return nil }
+        return f
+    }
+
+    /// The layer a change to `key` goes on, so it changes what this device sees: the one its value comes
+    /// from ("mobile" for app.mobile.toml), or nil (every device) for app.toml's and one at its default.
+    func layer(_ key: String) -> String? { from[key].flatMap(Self.layer(of:)) }
+
+    /// "work" for app.work.toml; nil for app.toml or a name that isn't a file's
+    static func layer(of file: String) -> String? {
+        guard file.hasPrefix("app."), file.hasSuffix(".toml") else { return nil }
+        let on = file.dropFirst("app.".count).dropLast(".toml".count)
+        return on.isEmpty || on.contains(".") ? nil : String(on)
     }
 
     static let agentsKey = "app.panes.agents"
@@ -162,18 +208,19 @@ extension AppModel {
         if c.version >= (config?.version ?? -1), c != config { config = c }
     }
 
-    /// Changes some settings: shown at once, then saved with the version they were read at. `change`
-    /// says what to send given the settings as they are, so a 409 (another device saved first) sends it
-    /// again on top of theirs. `.null` puts a key back to its default. Put back if core says no, and what it
-    /// said comes back: core's own message as it is (`quiet`: not in the notice too, the caller shows it).
-    /// `change` throwing ConfigRefused (given the settings it would go on) sends nothing, and its message
-    /// comes back the same way.
+    /// Changes some settings: shown at once, then saved with the version they were read at, each key on the
+    /// layer its value comes from (AppConfig.layer), so it changes what this device sees. `change` says what
+    /// to send given the settings as they are, so a 409 (another device saved first) sends it again on top of
+    /// theirs. `.null` takes a key off its layer: back to its default, or to what a file under it says. Put
+    /// back if core says no, and what it said comes back: core's own message as it is (`quiet`: not in the
+    /// notice too, the caller shows it). `change` throwing ConfigRefused (given the settings it would go on)
+    /// sends nothing, and its message comes back the same way.
     @discardableResult
     func setConfig(quiet: Bool = false, _ change: @escaping (AppConfig) throws -> [String: JSONValue]) async -> String? {
         guard let api else { return nil }
         let before = config
         var base = config ?? AppConfig()
-        for _ in 0..<3 {
+        tries: for _ in 0..<3 {
             let values: [String: JSONValue]
             do { values = try change(base) } catch {
                 // nothing shown or sent: the settings stay as they are (theirs, after a 409)
@@ -182,19 +229,31 @@ extension AppModel {
                 return said
             }
             var shown = base
-            for (k, v) in values { shown.values[k] = v }
+            for (k, v) in values {
+                shown.values[k] = v
+                if v == .null { shown.from[k] = nil }
+            }
             config = shown
+            // one PUT per layer (core takes one `on` each), every device's first; each with the version the last left
+            let layers = Dictionary(grouping: values.keys, by: base.layer)
+                .sorted { ($0.key == nil ? 0 : 1, $0.key ?? "") < ($1.key == nil ? 0 : 1, $1.key ?? "") }
+            var saved: AppConfig?
             do {
-                switch try await api.saveConfig(values, version: base.version) {
-                case .saved(let saved):
-                    adoptConfig(saved)
-                    return nil
-                case .newer(let current):
-                    adoptConfig(current)
-                    base = current
+                for (on, keys) in layers {
+                    switch try await api.saveConfig(values.filter { keys.contains($0.key) }, version: saved?.version ?? base.version, on: on) {
+                    case .saved(let now):
+                        saved = now
+                    case .newer(let current):
+                        adoptConfig(current)
+                        base = current
+                        continue tries
+                    }
                 }
+                if let saved { adoptConfig(saved) }
+                return nil
             } catch {
-                config = before
+                // a layer core took before this one stays taken
+                if let saved { adoptConfig(saved) } else { config = before }
                 let said = if case APIError.http(_, let message) = error, !message.isEmpty { message } else { LoadFailure(error).message }
                 if !quiet { notice = "Couldn't save that: \(said)" }
                 return said

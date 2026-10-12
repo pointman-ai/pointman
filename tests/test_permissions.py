@@ -41,7 +41,7 @@ def ask(core, who=None, **over):
 def a_device(core):
     """James's phone's key, registered: (its private key, its fingerprint)."""
     k, public = device_key()
-    fp = core["c"].post("/v1/me/devices", headers=core["james"], json={"name": "iPhone", "key": public}).json()
+    fp = core["c"].post("/v1/me/devices", headers=core["james"], json={"name": "iPhone", "key": public, "kind": "mobile"}).json()
     return k, fp["fingerprint"]
 
 

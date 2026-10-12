@@ -941,6 +941,32 @@ final class AppModel {
         channels.reduce(0) { $0 + ($1.isDM ? $1.unread : $1.mentions) }
     }
 
+    /// Goes up with each Force Reload (the Mac's View menu): the board's screens are made again on it.
+    var reloads = 0
+
+    /// Force Reload (the Mac's View menu; James, thread 649 [8140]): what this device keeps of the board, on disk
+    /// and in memory, goes (threads, lists, Today, Needs you, who's on the board), so everything loads again as at a
+    /// launch, still signed in. Your settings stay until core's come.
+    func dropKept() {
+        disk?.clear()
+        restoring = true                                 // nothing kept again as it empties
+        defer { restoring = false }
+        threadCache = [:]
+        threadCacheOrder = []
+        prefetchedThreads = []
+        threadMedia = [:]
+        channelCache = [:]
+        inboxCache = nil
+        needsYouCache = nil
+        commandMenu = nil
+        keptBoard = nil
+        meLoaded = false
+        membersLoaded = .distantPast
+        launching = nil
+        configAskedAt = nil
+        reloads += 1
+    }
+
     func unpair() {
         disk?.clear()                                    // what this device kept of the board goes too
         todayStore.reset()

@@ -169,10 +169,12 @@ Task { @MainActor in
     let window = SmokeWindow(contentRect: rect, styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
     window.identifier = NSUserInterfaceItemIdentifier("main-smoke")        // PanelKeys takes the main window's keys
     window.isReleasedWhenClosed = false
-    let host = NSHostingView(rootView: MainWindow().environment(model).environment(nav).lookScheme()
-        .frame(width: size.width, height: size.height))
+    let host = NSHostingView(rootView: Zoomed(minSize: CGSize(width: 900, height: 560)) {               // as the app's window
+        MainWindow().environment(model).environment(nav).lookScheme()
+    }.frame(maxWidth: .infinity, maxHeight: .infinity))
     let box = NSView(frame: NSRect(origin: .zero, size: size))
     host.frame = box.bounds
+    host.autoresizingMask = [.width, .height]                                // it follows the window, for the resize checks
     box.addSubview(host)
     let terminal = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 300, height: 120))   // under the window's own content
     let bytes = SentBytes()
@@ -481,6 +483,166 @@ Task { @MainActor in
     await settle(0.8)
     check("⇧⌘Y opens the todos' history, Esc closes it", history && window.attachedSheet == nil,
           "open \(history), after Esc \(window.attachedSheet != nil)")
+
+    // 11. the View menu as a browser's (James, thread 649 [8140]): its items in order, each with its key, and the keys
+    // that made room for them
+    let items = BoardCommands.viewMenu.flatMap { $0 }
+    check("the View menu: Reload, Force Reload | Full Screen | Actual Size, Zoom In, Zoom Out | the terminal's, the sidebar",
+          BoardCommands.viewMenu == [["view.refresh", "view.force_reload"], ["view.full_screen"],
+                                     ["view.actual_size", "view.zoom_in", "view.zoom_out"],
+                                     ["view.terminal", "terminal.let_agent", "terminal.take_back", "view.sidebar"]],
+          "\(BoardCommands.viewMenu)")
+    let titles = items.prefix(6).map { BoardCommands.title($0, model) }
+    check("its titles", titles == ["Reload", "Force Reload", "Toggle Full Screen", "Actual Size", "Zoom In", "Zoom Out"], "\(titles)")
+    let menuKeys = items.prefix(6).map { $0 == "view.zoom_in" ? "⌘+" : Keys.shared.menuKey($0)?.symbol ?? "none" }
+    check("its keys: ⌘R ⇧⌘R ⌃⌘F ⌘0 ⌘+ ⌘-", menuKeys == ["⌘R", "⇧⌘R", "⌃⌘F", "⌘0", "⌘+", "⌘-"]
+          && BoardCommands.zoomInShortcut == KeyboardShortcut("+", modifiers: .command), "\(menuKeys)")
+    @MainActor func does(_ key: String) -> String {
+        guard let t = KeyTrigger(key), case .act(let id) = Keys.shared.feed(t.steps[0], scope: "window") else { return "nothing" }
+        return id
+    }
+    let moved = ["shift+cmd+r", "ctrl+cmd+f", "cmd+=", "shift+cmd+=", "cmd+-", "cmd+0", "opt+cmd+r", "shift+cmd+i"].map(does)
+    check("⇧⌘R force reloads, ⌥⌘R replies, ⇧⌘I is the inbox (⌘0 is Actual Size)",
+          moved == ["view.force_reload", "view.full_screen", "view.zoom_in", "view.zoom_in", "view.zoom_out", "view.actual_size",
+                    "thread.reply", "go.inbox"], "\(moved)")
+
+    // the whole app zooms by its steps, and its content with it (AppZoom); the menu's ⇧⌘= is ⌘+
+    @MainActor func zoomBox(_ view: NSView) -> ZoomBox? { (view as? ZoomBox) ?? view.subviews.lazy.compactMap(zoomBox).first }
+    UserDefaults.standard.removeObject(forKey: AppZoom.key)
+    window.makeFirstResponder(nil)
+    await settle(0.3)
+    var zooms: [Double] = []
+    for key in ["cmd+=", "shift+cmd+=", "cmd+-", "cmd+-", "cmd+0"] {
+        await press(key, window: window)
+        await settle(0.3)
+        zooms.append(AppZoom.current)
+    }
+    check("⌘= ⇧⌘= ⌘- ⌘- ⌘0: 110% 125% 110% 100% 100%", zooms == [1.1, 1.25, 1.1, 1, 1], "\(zooms)")
+    UserDefaults.standard.set(1.5, forKey: AppZoom.key)
+    await settle(0.5)
+    let zoomed = zoomBox(window.contentView!)
+    check("at 150% the content is laid out at its width over 1.5 and drawn 1.5 times bigger",
+          zoomed.map { abs($0.bounds.width * 1.5 - $0.frame.width) < 0.5 } == true,
+          "frame \(zoomed?.frame.width ?? -1), bounds \(zoomed?.bounds.width ?? -1)")
+    // SwiftUI's text drawn at the screen's pixels, not stretched (ZoomScale): every one of its layers at the zoom's scale
+    var scales: [CGFloat: Int] = [:]
+    @MainActor func drawn(_ layer: CALayer) {
+        if "\(type(of: layer))".contains("CGDrawingLayer") { scales[layer.contentsScale, default: 0] += 1 }
+        layer.sublayers?.forEach(drawn)
+    }
+    if let layer = zoomed?.layer { drawn(layer) }
+    let sharp = window.backingScaleFactor * 1.5
+    check("at 150% SwiftUI draws its text at the screen's scale times 1.5", scales.count == 1 && scales[sharp] ?? 0 > 0,
+          "\(scales.sorted { $0.key < $1.key }.map { "\($0.key)x: \($0.value)" }), caller \(ZoomScale.callerDepth) frames up")
+    for _ in 0..<4 { await press("cmd+=", window: window) }
+    await settle(0.3)
+    check("200% at the most", AppZoom.current == 2, "\(AppZoom.current)")
+    await press("cmd+0", window: window)
+    await settle(0.3)
+
+    // with a terminal focused, its own font: a point a press, back with ⌘0, and the app's zoom as it was
+    let shell = TerminalSession(.shell(on: "mac-m4", in: nil))
+    let own = MacTerminalViewCache.view(for: shell)
+    own.frame = NSRect(x: 0, y: 0, width: 300, height: 120)
+    zoomed?.addSubview(own, positioned: .below, relativeTo: nil)
+    window.makeFirstResponder(own)
+    await settle(0.3)
+    await press("cmd+=", window: window)
+    await press("cmd+=", window: window)
+    await settle(0.3)
+    let bigger = TerminalFonts.shared.size(shell.id)
+    await press("cmd+0", window: window)
+    await settle(0.3)
+    check("⌘= ⌘= in a terminal: its font 2 points bigger, the app still 100%; ⌘0 its own again",
+          bigger == CGFloat(TerminalEngine.fontSize) + 2 && AppZoom.current == 1 && TerminalFonts.shared.size(shell.id) == nil,
+          "font \(bigger.map { "\($0)" } ?? "its own"), app \(AppZoom.current)")
+    window.makeFirstResponder(nil)
+    own.removeFromSuperview()
+    MacTerminalViewCache.forget(shell.id)
+
+    // zoomed, the window still resizes (James, thread 649 [8228]): dragging its right edge makes it wider and its
+    // content is laid out wider, and so does a smaller window, at 150% and at 75%
+    @MainActor func drag(by dx: CGFloat) async {
+        func mouse(_ type: NSEvent.EventType, _ x: CGFloat) {
+            let at = NSPoint(x: x, y: window.frame.height / 2)
+            if let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                          pressure: type == .leftMouseUp ? 0 : 1) { NSApp.postEvent(e, atStart: false) }
+        }
+        let edge = window.frame.width + 2                                    // just outside the right edge, where it resizes
+        mouse(.leftMouseDown, edge)
+        for step in 1...10 { mouse(.leftMouseDragged, edge + dx * CGFloat(step) / 10) }
+        mouse(.leftMouseUp, edge + dx)
+        await settle(0.8)
+    }
+    @MainActor func splitWidth() -> CGFloat {
+        guard let zoomed = zoomBox(window.contentView!) else { return -1 }
+        return splitItems(zoomed).first.map { $0.frame.width } ?? -1
+    }
+    for zoom in [1.5, 0.75] {
+        UserDefaults.standard.set(zoom, forKey: AppZoom.key)
+        window.setContentSize(size)
+        await settle(0.8)
+        let start = window.frame.width, wide = splitWidth()
+        await drag(by: 120)
+        let dragged = window.frame.width, wider = splitWidth()
+        window.setContentSize(NSSize(width: size.width - 200, height: size.height - 100))
+        await settle(0.8)
+        let smaller = window.frame.size, narrower = splitWidth()
+        let box = zoomBox(window.contentView!)
+        check("at \(Int(zoom * 100))%: dragging the edge 120 wider and setting it smaller resize the window, and the content follows",
+              dragged == start + 120 && abs(wider - (wide + 120 / zoom)) < 2 && smaller == NSSize(width: size.width - 200, height: size.height - 100 + window.frame.height - window.contentRect(forFrameRect: window.frame).height)
+              && abs(narrower - (size.width - 200) / zoom) < 2 && box.map { abs($0.bounds.width * zoom - $0.frame.width) < 0.5 } == true,
+              "window \(Int(start)) → \(Int(dragged)) → \(Int(smaller.width))×\(Int(smaller.height)), content \(Int(wide)) → \(Int(wider)) → \(Int(narrower))")
+    }
+    UserDefaults.standard.removeObject(forKey: AppZoom.key)
+    window.setContentSize(size)
+    await settle(0.8)
+
+    // ⌥⌘R to the reply box (a thread's panel focused: the link above left a page's), ⇧⌘I to the inbox
+    if let thread = nav.panels.tree.leaves.first(where: { $0.content?.kind == .thread }) { nav.panels.focus(thread.id) }
+    await settle(0.3)
+    nav.listFocus = true
+    await settle(0.5)
+    await press("opt+cmd+r", window: window)
+    await settle(0.5)
+    check("⌥⌘R puts the cursor in the reply box", textView(window) != nil,
+          "first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
+    window.makeFirstResponder(nil)
+    await settle(0.2)
+    await press("shift+cmd+i", window: window)
+    await settle(0.3)
+    check("⇧⌘I opens the inbox", nav.sidebar == .inbox, "\(String(describing: nav.sidebar))")
+    UserDefaults.standard.removeObject(forKey: AppZoom.key)
+
+    // zoomed in, a window narrower than its content needs grows to it and keeps it as its least, so nothing is cut
+    // off and resizing moves the content (thread 649 [8228]: it held the content at its least, still and cut off).
+    // A window of its own, its content the window's as in the app, with the terminal's pane open: 150% needs ~1600.
+    let roomy = SmokeWindow(contentRect: NSRect(x: -9000, y: 200, width: 1200, height: 800),
+                            styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+    roomy.identifier = NSUserInterfaceItemIdentifier("resize-smoke")       // not "main": PanelKeys leaves it alone
+    roomy.isReleasedWhenClosed = false
+    roomy.contentView = NSHostingView(rootView: Zoomed(minSize: CGSize(width: 900, height: 560)) {
+        MainWindow().environment(model).environment(nav).lookScheme()
+    })
+    roomy.orderFrontRegardless()
+    let pane = TerminalSession(.shell(on: "mac-m4", in: nil))
+    model.terminals.append(pane)
+    model.terminal = pane
+    model.terminalShown = true
+    UserDefaults.standard.set(1.5, forKey: AppZoom.key)
+    await settle(2)
+    let roomyBox = zoomBox(roomy.contentView!), held = roomy.contentMinSize.width
+    let content = roomyBox.flatMap { splitItems($0).first }?.frame.width ?? .infinity
+    check("at 150% with the terminal's pane open, the window grows to its content's least size and holds it there, nothing cut off",
+          held > 1200 && roomy.contentRect(forFrameRect: roomy.frame).width >= held - 1 && content <= (roomyBox?.bounds.width ?? 0) + 1,
+          "least \(Int(held)), window \(Int(roomy.frame.width)), content \(Int(content)) in \(Int(roomyBox?.bounds.width ?? -1))")
+    model.terminalShown = false
+    model.terminal = nil
+    model.terminals.removeAll { $0 === pane }
+    roomy.orderOut(nil)
+    UserDefaults.standard.removeObject(forKey: AppZoom.key)
+    await settle(0.8)
 
     let failed = results.filter { !$0.1 }
     print("\(results.count - failed.count) of \(results.count) passed")

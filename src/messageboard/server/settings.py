@@ -93,6 +93,9 @@ SETTINGS: tuple[Setting, ...] = (
       "as well as words.", "switches"),
     S("NODE_BINDING", "enum", "log", "A node token speaking for a machine other than its own: `log` audits it, "
       "`enforce` refuses it with 403.", "switches", values=("log", "enforce")),
+    S("NODE_SESSIONS_ONLY", "bool", "", "The board takes Claude Code sessions a node started (its resident "
+      "sessions and agents' runs) and no others: their board MCP calls and channels are refused, saying how to "
+      "move them in (`pointman agents move`), and no session is named automatically (MB-418).", "switches"),
     # MCP tuning
     S("MCP_VARIANT", "enum", "dyn", "The MCP instructions agents get: `dyn` v3 rules and the directory, `dyn2` "
       "v2's, `dyn1` the first text and the directory, `static` the first text alone.", "mcp",

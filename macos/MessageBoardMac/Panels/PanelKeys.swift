@@ -51,8 +51,9 @@ enum PanelKeys {
             }
         }
         NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
+            // the frames are the zoomed content's (AppZoom), in its own points
             guard let panels = nav()?.panels, !panels.isSingle, isMain(event.window),
-                  let content = event.window?.contentView else { return event }
+                  let content = AppZoom.content(in: event.window) ?? event.window?.contentView else { return event }
             var p = content.convert(event.locationInWindow, from: nil)
             if !content.isFlipped { p.y = content.bounds.height - p.y }
             if let hit = frames.first(where: { $0.value.contains(p) })?.key { panels.focus(hit) }

@@ -1248,9 +1248,67 @@ extension Components {
                 case text
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ConfigDeviceOut`.
+        internal struct ConfigDeviceOut: Codable, Hashable, Sendable {
+            /// mobile or desktop: the built-in group it reads
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfigDeviceOut/kind`.
+            internal var kind: Swift.String
+            /// as in pane addresses
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfigDeviceOut/name`.
+            internal var name: Swift.String
+            /// Creates a new `ConfigDeviceOut`.
+            ///
+            /// - Parameters:
+            ///   - kind: mobile or desktop: the built-in group it reads
+            ///   - name: as in pane addresses
+            internal init(
+                kind: Swift.String,
+                name: Swift.String
+            ) {
+                self.kind = kind
+                self.name = name
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case kind
+                case name
+            }
+        }
+        /// One of the person's own groups of devices, app.toml's [groups]: its file is app.<name>.toml.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ConfigGroupOut`.
+        internal struct ConfigGroupOut: Codable, Hashable, Sendable {
+            /// device names, as in pane addresses
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfigGroupOut/devices`.
+            internal var devices: [Swift.String]
+            /// - Remark: Generated from `#/components/schemas/ConfigGroupOut/name`.
+            internal var name: Swift.String
+            /// Creates a new `ConfigGroupOut`.
+            ///
+            /// - Parameters:
+            ///   - devices: device names, as in pane addresses
+            ///   - name:
+            internal init(
+                devices: [Swift.String],
+                name: Swift.String
+            ) {
+                self.devices = devices
+                self.name = name
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case devices
+                case name
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/ConfigIn`.
         internal struct ConfigIn: Codable, Hashable, Sendable {
-            /// only these keys change; null puts one back to its default
+            /// the layer: null (every device, app.toml), mobile, desktop, one of your groups, or one of your devices
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfigIn/on`.
+            internal var on: Swift.String?
+            /// only these keys change, on the layer `on`; null takes one off it. `groups` (app.toml's [groups], a list of {name, devices}) with no `on`
             ///
             /// - Remark: Generated from `#/components/schemas/ConfigIn/values`.
             internal struct ValuesPayload: Codable, Hashable, Sendable {
@@ -1270,7 +1328,7 @@ extension Components {
                     try encoder.encodeAdditionalProperties(additionalProperties)
                 }
             }
-            /// only these keys change; null puts one back to its default
+            /// only these keys change, on the layer `on`; null takes one off it. `groups` (app.toml's [groups], a list of {name, devices}) with no `on`
             ///
             /// - Remark: Generated from `#/components/schemas/ConfigIn/values`.
             internal var values: Components.Schemas.ConfigIn.ValuesPayload
@@ -1281,25 +1339,116 @@ extension Components {
             /// Creates a new `ConfigIn`.
             ///
             /// - Parameters:
-            ///   - values: only these keys change; null puts one back to its default
+            ///   - on: the layer: null (every device, app.toml), mobile, desktop, one of your groups, or one of your devices
+            ///   - values: only these keys change, on the layer `on`; null takes one off it. `groups` (app.toml's [groups], a list of {name, devices}) with no `on`
             ///   - version: the version you read (0 for none yet): 409 with `current` if it moved on
             internal init(
+                on: Swift.String? = nil,
                 values: Components.Schemas.ConfigIn.ValuesPayload,
                 version: Swift.Int
             ) {
+                self.on = on
                 self.values = values
                 self.version = version
             }
             internal enum CodingKeys: String, CodingKey {
+                case on
                 case values
                 case version
             }
         }
-        /// A person's settings (MB-364): the same on every device of theirs, and in ~/.config/pointman/app.toml.
+        /// One layer as core keeps it, one file: app.toml (`on` null), app.<group>.toml or app.<device>.toml.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ConfigLayerOut`.
+        internal struct ConfigLayerOut: Codable, Hashable, Sendable {
+            /// null: every device (app.toml); else a group or device
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfigLayerOut/on`.
+            internal var on: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ConfigLayerOut/values`.
+            internal struct ValuesPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `ValuesPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/ConfigLayerOut/values`.
+            internal var values: Components.Schemas.ConfigLayerOut.ValuesPayload
+            /// Creates a new `ConfigLayerOut`.
+            ///
+            /// - Parameters:
+            ///   - on: null: every device (app.toml); else a group or device
+            ///   - values:
+            internal init(
+                on: Swift.String? = nil,
+                values: Components.Schemas.ConfigLayerOut.ValuesPayload
+            ) {
+                self.on = on
+                self.values = values
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case on
+                case values
+            }
+        }
+        /// A person's settings (MB-364) as one device ends up with them (docs/dev/config.md, "Per device and per
+        /// group"): app.toml, then the device's built-in group, the groups that hold it, then its own file; a later
+        /// one wins, key by key.
         ///
         /// - Remark: Generated from `#/components/schemas/ConfigOut`.
         internal struct ConfigOut: Codable, Hashable, Sendable {
-            /// the keys they set themselves
+            /// the asking app's device; null for a token with none (the CLI's, a node's): app.toml's view
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfigOut/device`.
+            internal var device: Swift.String?
+            /// with ?layers=1: the person's devices and their kinds
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfigOut/devices`.
+            internal var devices: [Components.Schemas.ConfigDeviceOut]?
+            /// each key's file: app.toml, app.mobile.toml, app.work.toml, app.iphone.toml
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfigOut/from`.
+            internal struct FromPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: [String: Swift.String]
+                /// Creates a new `FromPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: [String: Swift.String] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// each key's file: app.toml, app.mobile.toml, app.work.toml, app.iphone.toml
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfigOut/from`.
+            internal var from: Components.Schemas.ConfigOut.FromPayload?
+            /// app.toml's [groups], in order: a later one wins
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfigOut/groups`.
+            internal var groups: [Components.Schemas.ConfigGroupOut]?
+            /// with ?layers=1: every layer as kept, for the node's files
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfigOut/layers`.
+            internal var layers: [Components.Schemas.ConfigLayerOut]?
+            /// the keys in `values`
             ///
             /// - Remark: Generated from `#/components/schemas/ConfigOut/set`.
             internal var set: [Swift.String]?
@@ -1309,7 +1458,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ConfigOut/updated_by`.
             internal var updatedBy: Swift.String?
-            /// the keys they set; a key not here is at its default, which the clients know
+            /// the keys set in this device's layers; a key not here is at its default, which the clients know
             ///
             /// - Remark: Generated from `#/components/schemas/ConfigOut/values`.
             internal struct ValuesPayload: Codable, Hashable, Sendable {
@@ -1329,7 +1478,7 @@ extension Components {
                     try encoder.encodeAdditionalProperties(additionalProperties)
                 }
             }
-            /// the keys they set; a key not here is at its default, which the clients know
+            /// the keys set in this device's layers; a key not here is at its default, which the clients know
             ///
             /// - Remark: Generated from `#/components/schemas/ConfigOut/values`.
             internal var values: Components.Schemas.ConfigOut.ValuesPayload
@@ -1340,18 +1489,33 @@ extension Components {
             /// Creates a new `ConfigOut`.
             ///
             /// - Parameters:
-            ///   - set: the keys they set themselves
+            ///   - device: the asking app's device; null for a token with none (the CLI's, a node's): app.toml's view
+            ///   - devices: with ?layers=1: the person's devices and their kinds
+            ///   - from: each key's file: app.toml, app.mobile.toml, app.work.toml, app.iphone.toml
+            ///   - groups: app.toml's [groups], in order: a later one wins
+            ///   - layers: with ?layers=1: every layer as kept, for the node's files
+            ///   - set: the keys in `values`
             ///   - updatedAt:
             ///   - updatedBy: who changed them last (a handle)
-            ///   - values: the keys they set; a key not here is at its default, which the clients know
+            ///   - values: the keys set in this device's layers; a key not here is at its default, which the clients know
             ///   - version: 0: none set yet
             internal init(
+                device: Swift.String? = nil,
+                devices: [Components.Schemas.ConfigDeviceOut]? = nil,
+                from: Components.Schemas.ConfigOut.FromPayload? = nil,
+                groups: [Components.Schemas.ConfigGroupOut]? = nil,
+                layers: [Components.Schemas.ConfigLayerOut]? = nil,
                 set: [Swift.String]? = nil,
                 updatedAt: Swift.String? = nil,
                 updatedBy: Swift.String? = nil,
                 values: Components.Schemas.ConfigOut.ValuesPayload,
                 version: Swift.Int
             ) {
+                self.device = device
+                self.devices = devices
+                self.from = from
+                self.groups = groups
+                self.layers = layers
                 self.set = set
                 self.updatedAt = updatedAt
                 self.updatedBy = updatedBy
@@ -1359,6 +1523,11 @@ extension Components {
                 self.version = version
             }
             internal enum CodingKeys: String, CodingKey {
+                case device
+                case devices
+                case from
+                case groups
+                case layers
                 case set
                 case updatedAt = "updated_at"
                 case updatedBy = "updated_by"
@@ -3488,6 +3657,8 @@ extension Components {
             internal var doneWhen: [Swift.String]?
             /// - Remark: Generated from `#/components/schemas/ItemChanges/duplicates`.
             internal var duplicates: [Swift.String]?
+            /// 0 to 1000 (points or hours)
+            ///
             /// - Remark: Generated from `#/components/schemas/ItemChanges/estimate`.
             internal var estimate: Swift.Double?
             /// - Remark: Generated from `#/components/schemas/ItemChanges/goal`.
@@ -3564,7 +3735,7 @@ extension Components {
             ///   - doers:
             ///   - doneWhen:
             ///   - duplicates:
-            ///   - estimate:
+            ///   - estimate: 0 to 1000 (points or hours)
             ///   - goal:
             ///   - held:
             ///   - hill:
@@ -5366,22 +5537,37 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NewDevice/key`.
             internal var key: Swift.String
+            /// mobile (iOS, iPadOS) or desktop (the Mac): the built-in group its settings read. A new device says it; one registering again without it keeps its own
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewDevice/kind`.
+            internal enum KindPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case mobile = "mobile"
+                case desktop = "desktop"
+            }
+            /// mobile (iOS, iPadOS) or desktop (the Mac): the built-in group its settings read. A new device says it; one registering again without it keeps its own
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewDevice/kind`.
+            internal var kind: Components.Schemas.NewDevice.KindPayload?
             /// - Remark: Generated from `#/components/schemas/NewDevice/name`.
             internal var name: Swift.String
             /// Creates a new `NewDevice`.
             ///
             /// - Parameters:
             ///   - key: the P-256 public key, base64 of its 65-byte X9.63 form (04‖X‖Y)
+            ///   - kind: mobile (iOS, iPadOS) or desktop (the Mac): the built-in group its settings read. A new device says it; one registering again without it keeps its own
             ///   - name:
             internal init(
                 key: Swift.String,
+                kind: Components.Schemas.NewDevice.KindPayload? = nil,
                 name: Swift.String
             ) {
                 self.key = key
+                self.kind = kind
                 self.name = name
             }
             internal enum CodingKeys: String, CodingKey {
                 case key
+                case kind
                 case name
             }
         }
@@ -5436,6 +5622,8 @@ extension Components {
             internal var doers: [Swift.String]?
             /// - Remark: Generated from `#/components/schemas/NewItem/done_when`.
             internal var doneWhen: [Swift.String]?
+            /// 0 to 1000 (points or hours)
+            ///
             /// - Remark: Generated from `#/components/schemas/NewItem/estimate`.
             internal var estimate: Swift.Double?
             /// - Remark: Generated from `#/components/schemas/NewItem/goal`.
@@ -5534,7 +5722,7 @@ extension Components {
             ///   - deadline:
             ///   - doers:
             ///   - doneWhen:
-            ///   - estimate:
+            ///   - estimate: 0 to 1000 (points or hours)
             ///   - goal:
             ///   - held:
             ///   - hill:
@@ -5798,6 +5986,8 @@ extension Components {
         internal struct NewNote: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/NewNote/text`.
             internal var text: Swift.String
+            /// seconds in
+            ///
             /// - Remark: Generated from `#/components/schemas/NewNote/timecode`.
             internal var timecode: Swift.Double?
             /// the version it's about (default: none in particular)
@@ -5812,7 +6002,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - text:
-            ///   - timecode:
+            ///   - timecode: seconds in
             ///   - version: the version it's about (default: none in particular)
             ///   - x:
             ///   - y:
@@ -6086,6 +6276,8 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/NewRendition`.
         internal struct NewRendition: Codable, Hashable, Sendable {
+            /// seconds
+            ///
             /// - Remark: Generated from `#/components/schemas/NewRendition/duration`.
             internal var duration: Swift.Double?
             /// - Remark: Generated from `#/components/schemas/NewRendition/height`.
@@ -6107,7 +6299,7 @@ extension Components {
             /// Creates a new `NewRendition`.
             ///
             /// - Parameters:
-            ///   - duration:
+            ///   - duration: seconds
             ///   - height:
             ///   - mime:
             ///   - name:

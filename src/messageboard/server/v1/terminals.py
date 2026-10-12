@@ -262,7 +262,7 @@ def add_device(body: NewDevice, response: Response, p=Depends(person), c: sqlite
     a_device(c, p)
     try:
         with core_db.transaction(c):
-            d, new = devices.add(c, p.member_id, p.token_id, " ".join(body.name.split()), body.key)
+            d, new = devices.add(c, p.member_id, p.token_id, " ".join(body.name.split()), body.key, body.kind)
             if new:
                 audit.by(c, p, "device.added", encode("device", d["id"]), {"name": d["name"], "fingerprint": d["fingerprint"]})
     except devices.Refused as e:

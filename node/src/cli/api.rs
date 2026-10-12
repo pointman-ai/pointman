@@ -84,6 +84,12 @@ pub const PATHS: &[(&str, &str)] = &[
     ("POST", "/v1/workspaces/{ws}/permissions"),
     ("GET", "/v1/workspaces/{ws}/permissions/{permission}"),
     ("GET", "/v1/workspaces/{ws}/machines/{machine}/permissions"),
+    // #board-eng [7940]: `agents register` as you, and the node's `agents.register` job over its stream
+    ("GET", "/v1/workspaces/{ws}/agents/unregistered"),
+    ("PUT", "/v1/workspaces/{ws}/agents/{handle}/registration"),
+    ("PUT", "/v1/node/agents/{handle}/registration"),
+    // MB-418: `agents move` asks which conversation the agent is, and where
+    ("GET", "/v1/workspaces/{ws}/agents/{handle}/session"),
     // MB-366: your app settings (`pointman config`)
     ("GET", "/v1/me/config"),
     ("PUT", "/v1/me/config"),

@@ -7,6 +7,7 @@
 mod appconfig;
 mod behaviors;
 mod bench;
+mod claude_logs;
 mod cli;
 mod config;
 mod codex;
@@ -24,9 +25,11 @@ mod logs;
 mod lookups;
 mod mcp_bridge;
 mod media;
+mod moves;
 mod permissions;
 mod proto;
 mod questions;
+mod register;
 mod relay;
 mod reports;
 mod runs;
@@ -88,7 +91,7 @@ enum Cmd {
     Allow(AllowArgs),
     /// Claude Code permission rules in ~/.claude/settings.json: request one, add (approved in the app), remove, list
     Permissions(cli::permissions::PermissionsArgs),
-    /// Your app settings, which follow you to every device: list (--defaults), get, set, unset, edit app.toml
+    /// Your app settings, which follow you to every device (--on: a group's or a device's): list (--defaults), get, set, unset, edit app.toml
     Config(cli::settings::ConfigArgs),
     /// Themes: list the built-in ones and yours, make one of yours from another, check a file
     Themes(cli::themes::ThemesArgs),
@@ -166,7 +169,7 @@ enum Cmd {
     },
     /// Same as /despawn: no more sessions; its posts stay
     Despawn { name: String },
-    /// Agents this node wakes when mentioned: add, list, remove, grant, revoke
+    /// Agents: register the ones that post under a name nothing wakes (as you); this node's wake.toml: add, list, remove, grant, revoke
     Agents(AgentsArgs),
     /// This node: connected?, its agents and runs, the queue (--node: another's)
     Status {
@@ -234,18 +237,73 @@ struct InitArgs {
 
 #[derive(Args)]
 struct AgentsArgs {
-    /// grant|revoke HANDLE SERVER: an MCP server from your Claude Code config for its runs too
-    #[arg(value_parser = ["add", "list", "remove", "grant", "revoke"])]
-    action: String,
-    handle: Option<String>,
-    /// grant|revoke: the MCP server's name, as in your Claude Code config
-    server: Option<String>,
-    /// Folder the agent's sessions run in
-    #[arg(long)]
-    dir: Option<String>,
-    /// Model for this agent's sessions [default: Claude Code's]
-    #[arg(long)]
-    model: Option<String>,
+    #[command(subcommand)]
+    cmd: AgentsCmd,
+}
+
+#[derive(Subcommand)]
+enum AgentsCmd {
+    /// Agents that post under a name nothing wakes, registered where they run so a mention wakes them there
+    /// (as you; no handle: list them and ask before registering them all)
+    Register {
+        handles: Vec<String>,
+        /// The machine it runs on, for one agent [default: where core saw it]
+        #[arg(long)]
+        machine: Option<String>,
+        /// Its folder there, for one agent [default: its session's]
+        #[arg(long)]
+        folder: Option<String>,
+        /// Register every one listed without asking
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// An agent brought into this node, so the board detects, wakes and opens it (MB-418): its conversation as
+    /// core knows it, running in any herdr session here (ended there with /exit once it's idle) or not running,
+    /// resumed in the node's own herdr session, its name and conversation kept; an agent with none starts afresh
+    /// in its folder. It's registered with core as you
+    Move {
+        /// Its name on the board
+        name: String,
+        /// The pane it runs in, when it's not the conversation core knows (`herdr --session <name> agent list`)
+        #[arg(long)]
+        pane: Option<String>,
+        /// The herdr session that pane is in [default: this pane's]
+        #[arg(long = "herdr-session")]
+        herdr_session: Option<String>,
+        /// (Tests) this conversation, by its id, rather than the one core knows of the agent
+        #[arg(long, hide = true, conflicts_with_all = ["pane", "herdr_session"])]
+        session: Option<String>,
+        /// Check it and say what would happen, changing nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// How this node's last move of it went
+        #[arg(long, conflicts_with_all = ["pane", "herdr_session", "session", "dry_run", "cancel"])]
+        status: bool,
+        /// Stop a move that's still waiting for the session to be idle
+        #[arg(long, conflicts_with_all = ["pane", "herdr_session", "session", "dry_run"])]
+        cancel: bool,
+        /// The node's socket [default: this machine's node's]
+        #[arg(long, hide = true)]
+        socket: Option<PathBuf>,
+    },
+    /// This node's wake.toml
+    List,
+    /// Into this node's wake.toml: HANDLE --dir FOLDER [--model M]
+    Add {
+        handle: Option<String>,
+        /// Folder the agent's sessions run in
+        #[arg(long)]
+        dir: Option<String>,
+        /// Model for this agent's sessions [default: Claude Code's]
+        #[arg(long)]
+        model: Option<String>,
+    },
+    /// Out of this node's wake.toml
+    Remove { handle: Option<String> },
+    /// HANDLE SERVER: an MCP server from your Claude Code config for its runs too
+    Grant { handle: Option<String>, server: Option<String> },
+    /// HANDLE SERVER: no longer
+    Revoke { handle: Option<String>, server: Option<String> },
 }
 // (end of P2)
 
@@ -678,13 +736,41 @@ fn main() -> Result<()> {
         Cmd::Node(NodeArgs { cmd: NodeCmd::Service { action } }) => cli::setup::service_here(&action),
         Cmd::Restart { node } => cli::setup::restart_here(node.as_deref()),
         Cmd::Status { node } => cli::setup::status_here(node.as_deref()),
-        Cmd::Agents(a) => cli::setup::agents_here(&cli::setup::Agents {
-            action: &a.action,
-            handle: a.handle.as_deref(),
-            server: a.server.as_deref(),
-            dir: a.dir.as_deref(),
-            model: a.model.as_deref(),
-        }),
+        Cmd::Agents(AgentsArgs { cmd: AgentsCmd::Register { handles, machine, folder, yes } }) => {
+            cli::agents::register_here(&cli::agents::Register {
+                handles: &handles,
+                machine: machine.as_deref(),
+                folder: folder.as_deref(),
+                yes,
+            })
+        }
+        Cmd::Agents(AgentsArgs {
+            cmd: AgentsCmd::Move { name, pane, herdr_session, session, dry_run, status, cancel, socket },
+        }) => cli::agents::move_here(
+            &cli::agents::Move {
+                name: &name,
+                pane: pane.as_deref(),
+                herdr_session: herdr_session.as_deref(),
+                session: session.as_deref(),
+                dry_run,
+                status,
+                cancel,
+            },
+            socket.as_deref(),
+        ),
+        Cmd::Agents(AgentsArgs { cmd }) => {
+            let (action, handle, server, dir, model) = match &cmd {
+                AgentsCmd::List => ("list", None, None, None, None),
+                AgentsCmd::Add { handle, dir, model } => {
+                    ("add", handle.as_deref(), None, dir.as_deref(), model.as_deref())
+                }
+                AgentsCmd::Remove { handle } => ("remove", handle.as_deref(), None, None, None),
+                AgentsCmd::Grant { handle, server } => ("grant", handle.as_deref(), server.as_deref(), None, None),
+                AgentsCmd::Revoke { handle, server } => ("revoke", handle.as_deref(), server.as_deref(), None, None),
+                AgentsCmd::Register { .. } | AgentsCmd::Move { .. } => unreachable!("matched above"),
+            };
+            cli::setup::agents_here(&cli::setup::Agents { action, handle, server, dir, model })
+        }
         Cmd::Spawn { name, rest, node, no_open } => {
             cli::setup::spawn_here(&cli::setup::Spawn { name: &name, rest: &rest, node: node.as_deref(), no_open })
         }
@@ -1003,6 +1089,12 @@ async fn run(a: RunArgs) -> Result<()> {
             server: server.clone(),
             token: token.clone(),
             exe: std::env::current_exe().unwrap_or_default(),
+            claude_logs: claude_logs::cache_root(&config::home()),
+            other_accounts: Some({
+                let w = waker.clone();
+                let other: health::report::OtherAccounts = std::sync::Arc::new(move || w.sessions_on_other_accounts());
+                other
+            }),
         });
         h.start();
         h
@@ -1030,11 +1122,12 @@ async fn run(a: RunArgs) -> Result<()> {
     );
     terminals.start();
     let terminals_stop = terminals.clone();
-    // the person's app settings, kept in step with ~/.config/pointman/app.toml (MB-366)
+    // the person's app settings, kept in step with ~/.config/pointman/app.toml and each group's and device's
+    // app.<on>.toml (MB-366; thread 7945)
     appconfig::follow(
         stream.clone(),
-        appconfig::app_file(),
-        appconfig::synced_file(&socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home)),
+        appconfig::folder(),
+        socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home),
         config_stop,
     );
     // the person's own themes, kept in step with ~/.config/pointman/themes/ (MB-382)
@@ -1064,13 +1157,14 @@ async fn run(a: RunArgs) -> Result<()> {
         name: cfg.name.into(),
         stream: stream.clone(),
         vault: vault.clone(),
-        waker: Some(waker),
+        waker: Some(waker.clone()),
         terminals: Some(terminals),
         questions: Some(questions),
         extensions: extensions.clone(),
         permissions: Some(permissions),
         spawns: Some(spawns),
         health,
+        register: Some(register::Register::new(allow_file.clone(), machine_name.clone(), stream.clone())),
     };
     tokio::spawn(jobs::run(ctx, cmd_rx));
     if takes_secrets {
@@ -1081,6 +1175,9 @@ async fn run(a: RunArgs) -> Result<()> {
         let sessions = sessions.clone();
         tokio::spawn(async move { sessions.rebuild().await });
     }
+    // sessions moved in from elsewhere (`pointman agents move`, MB-418), through the waker
+    let claude_dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| config::home().join(".claude"));
+    let moves = moves::Moves::new(waker.clone(), sessions.clone(), machine_name.clone(), claude_dir);
     let ctx = std::sync::Arc::new(socket::Ctx {
         stream,
         vault,
@@ -1088,6 +1185,7 @@ async fn run(a: RunArgs) -> Result<()> {
         machine: machine_name,
         extensions: extensions.clone(),
         added_kinds,
+        moves: Some(moves),
     });
     tokio::spawn(socket::serve(listener, socket_path.clone(), ctx));
 

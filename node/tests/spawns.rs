@@ -229,3 +229,46 @@ async fn a_rename_moves_the_token_file_and_a_despawn_removes_it() {
     send(&ctl, 56, "despawn", json!({"handle": "ghost"}));
     assert_eq!(ended(&core, 56, &node).await, ("done".to_string(), "@ghost despawned".to_string()));
 }
+
+#[tokio::test]
+async fn agents_register_checks_each_folder_here_then_asks_core() {
+    // a person's tap on Needs you (#board-eng [7940]): each folder against node-allow.toml, then core, with the job
+    let dir = home("register");
+    std::fs::create_dir_all(dir.path("agents/ship")).unwrap();
+    std::fs::create_dir_all(dir.path("outside")).unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let node = Node::start_with_env(
+        &dir,
+        &core.url(),
+        TOKEN,
+        &["--kinds", "agents.register", "--machine", "testnode"],
+        &[("HOME", dir.0.as_path())],
+    );
+    let (_, hello, _, ctl) = core.hello(5.0).await.expect("hello");
+    assert!(hello["kinds"].as_array().unwrap().contains(&json!("agents.register")), "{hello}");
+    send(
+        &ctl,
+        61,
+        "agents.register",
+        json!({"handles": ["shipwright", "spark", "taken"],
+               "folders": {"shipwright": "~/agents/ship", "spark": "~/outside", "taken": "~/agents/ship"}}),
+    );
+    let (status, message) = ended(&core, 61, &node).await;
+    assert_eq!(status, "done", "{message}");
+    assert!(message.starts_with("@shipwright registered on testnode: a mention wakes it here"), "{message}");
+    assert!(message.contains("@spark: the folder ~/outside (it resolves to"), "{message}");
+    assert!(message.contains("isn't inside a folder this node allows"), "{message}");
+    assert!(message.contains("@taken: the board refused it (403: job 61 doesn't register @taken)"), "{message}");
+    // core heard of shipwright and taken only, each with the job and its folder as the job named it
+    let puts: Vec<Value> = core
+        .history
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|f| f["method"] == "PUT" && f["path"].as_str().unwrap_or("").starts_with("/v1/node/agents/"))
+        .cloned()
+        .collect();
+    let paths: Vec<&str> = puts.iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, ["/v1/node/agents/shipwright/registration", "/v1/node/agents/taken/registration"]);
+    assert_eq!(puts[0]["body"], json!({"job": 61, "machine": "testnode", "folder": "~/agents/ship"}));
+}

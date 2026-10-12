@@ -32,6 +32,16 @@ final class DeviceKeyTests: XCTestCase {
         XCTAssertFalse(a.contains("first"))
     }
 
+    /// The built-in group a device's settings read, sent when it registers (docs/dev/config.md, "Per device
+    /// and per group"): app.mobile.toml on the iPhone and iPad, app.desktop.toml on the Mac.
+    func testItsKind() {
+        #if os(iOS)
+        XCTAssertEqual(DeviceRegistration.kind, "mobile")
+        #else
+        XCTAssertEqual(DeviceRegistration.kind, "desktop")
+        #endif
+    }
+
     func testThePayloadIsSortedWithNoSpaces() throws {
         let payload = try SignedPayload.make(ws: "ws_1", machine: "studio", ["op": "terminal.open", "kind": "shell"],
                                              now: Date(timeIntervalSince1970: 1791340800.7),

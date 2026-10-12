@@ -451,7 +451,7 @@ pub(crate) const RUST_UNIT: &str = "pointman-rust-node";
 /// the vault's, wakes, terminals and agents' questions, devices and permissions, then spawning agents,
 /// health checks and extension installs from the apps. `--kinds all` is these, so a build with a new kind
 /// takes it once it runs, with no service file to change (thread 6653 [7761]).
-pub(crate) const NODE_KINDS: [&str; 23] = [
+pub(crate) const NODE_KINDS: [&str; 24] = [
     "node_ping",
     "secret_read",
     "secret_save",
@@ -475,6 +475,7 @@ pub(crate) const NODE_KINDS: [&str; 23] = [
     "health.fix",
     "extension.install",
     "extension.remove",
+    "agents.register",
 ];
 
 /// `--kinds` as given, with `all` as every kind this build takes ([`NODE_KINDS`]).
@@ -1400,7 +1401,7 @@ fn board_override(d: &Value, agent: &WakeAgent, session: &str, machine: &str, r:
 }
 
 /// A random (v4) UUID, for the session's id.
-fn uuid4() -> String {
+pub(crate) fn uuid4() -> String {
     let mut b = [0u8; 16];
     if std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).is_err() {
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();

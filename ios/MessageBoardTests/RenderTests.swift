@@ -1,5 +1,6 @@
 import CryptoKit
 import SwiftUI
+import Vision
 import XCTest
 @testable import MessageBoard
 #if canImport(OpenAPIRuntime)
@@ -476,6 +477,43 @@ final class RenderTests: XCTestCase {
         }
         .padding(16)
         try render("uploads", view)
+    }
+
+    /// Settings › Panes on screen with values from a group's file and this device's (docs/dev/config.md, "Per
+    /// device and per group"): each says which, small, under its name, and app.toml's and defaults say nothing.
+    /// Read back off the screen (the PNG's path is printed).
+    func testSettingsSayWhereAValueComesFrom() async throws {
+        let model = try model()
+        model.config = AppConfig(version: 4, values: [AppConfig.barKey: .string("hidden"), AppConfig.opacityKey: .number(0.6),
+                                                      AppConfig.agentsKey: .bool(true), AppConfig.onExitKey: .string("retry")],
+                                 device: "iphone",
+                                 from: [AppConfig.barKey: "app.mobile.toml", AppConfig.opacityKey: "app.iphone.toml",
+                                        AppConfig.agentsKey: "app.toml", AppConfig.onExitKey: "app.work.toml"])
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        window.rootViewController = UIHostingController(rootView: NavigationStack { Form { PanesSection() } }.environment(model))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .seconds(1))
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("settings-panes-from.png")
+        try XCTUnwrap(image.pngData()).write(to: url)
+        print("render:", url.path)
+
+        let read = VNRecognizeTextRequest()
+        read.recognitionLevel = .accurate
+        read.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: try XCTUnwrap(image.cgImage)).perform([read])
+        let lines = (read.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+        let text = lines.joined(separator: "\n")
+        for file in ["app.mobile.toml", "app.iphone.toml", "app.work.toml"] {
+            XCTAssertTrue(lines.contains { $0.contains("from \(file)") }, "\(file) not on screen:\n\(text)")
+        }
+        XCTAssertFalse(text.contains("from app.toml"), "app.toml's says nothing")
+        XCTAssertTrue(lines.contains { $0.contains("Pane bar") }, text)
     }
 
     /// See-through panes in Miami (James, thread 5827 [6494]): the iPad's tiles, a thread and a shell, as

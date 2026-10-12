@@ -261,7 +261,7 @@ def slug(name: str) -> str:
 def devices_of(conn, person: int) -> list[dict]:
     """The person's devices, oldest first, each with its `slug` (two alike: the second is `ipad-2`)."""
     out, seen = [], {}
-    for r in conn.execute("SELECT id, name, token_id, share_panes FROM devices WHERE member_id = ? ORDER BY id",
+    for r in conn.execute("SELECT id, name, token_id, share_panes, kind FROM devices WHERE member_id = ? ORDER BY id",
                           (person,)):
         d, base = dict(r), slug(r["name"])
         seen[base] = seen.get(base, 0) + 1

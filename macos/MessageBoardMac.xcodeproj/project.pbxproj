@@ -66,6 +66,7 @@
 		48677CE5C0B89C1A902E03F8 /* OpenAPIURLSession in Frameworks */ = {isa = PBXBuildFile; productRef = 00C86D8B2183E90468FFA773 /* OpenAPIURLSession */; };
 		49C43976D49B273F9BFB2685 /* AttachRelayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8810E0737A02E83E74440D7 /* AttachRelayTests.swift */; };
 		4A7440FCD88BCF1377C68B79 /* ProfilePicture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 108AFF9AAEFCA5EF5B7272D1 /* ProfilePicture.swift */; };
+		4A808E14B27D1EB8FF1BAE76 /* AppZoom.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D8A92D945EE30888C39A7E6 /* AppZoom.swift */; };
 		4D26C1CD1ED49D3166D2223E /* ExtensionBlocks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A66B9D549F4A8AD84B3BABB /* ExtensionBlocks.swift */; };
 		4D26DB7B15B7674E5D04721B /* PanelLayoutBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBCDBABE66D63B88AF3443AE /* PanelLayoutBridge.swift */; };
 		4E2408C8FAFE4F8B870FDFC9 /* FolderCardRenderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73307052767586732F16C679 /* FolderCardRenderTests.swift */; };
@@ -262,6 +263,7 @@
 		1BA5885BD97156483DE9680F /* Vault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Vault.swift; path = ../ios/MessageBoard/Support/Vault.swift; sourceTree = "<group>"; };
 		1BABFAB792DA17BA502A1921 /* FolderCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FolderCard.swift; path = ../ios/MessageBoard/Support/FolderCard.swift; sourceTree = "<group>"; };
 		1D3DD1A902577F1DA1802E64 /* PanelsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelsView.swift; sourceTree = "<group>"; };
+		1D8A92D945EE30888C39A7E6 /* AppZoom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppZoom.swift; sourceTree = "<group>"; };
 		1DAC1D7DB5234C7A66C52CEB /* DiskCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DiskCache.swift; path = ../ios/MessageBoard/Support/DiskCache.swift; sourceTree = "<group>"; };
 		23440450EA7E43567B67A33F /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		23BCC7812A8DBF43DB8FFBCB /* Commands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Commands.swift; path = ../ios/MessageBoard/Support/Commands.swift; sourceTree = "<group>"; };
@@ -705,6 +707,7 @@
 		922A2F91196522E8D5009298 /* App */ = {
 			isa = PBXGroup;
 			children = (
+				1D8A92D945EE30888C39A7E6 /* AppZoom.swift */,
 				49C8C2A11B3940148A25F91B /* DebugSnapshot.swift */,
 				70C51A3CB15AEAE6F948D8D4 /* MacActions.swift */,
 				7DA77E03DC6C0FF88F256588 /* MessageBoardMacApp.swift */,
@@ -1066,6 +1069,7 @@
 				42D705BE8800B48970A01F89 /* AgentSettings.swift in Sources */,
 				A77DF3B6865E6422051E4E33 /* AppConfig.swift in Sources */,
 				386F4B34FB3A8B390ACAB071 /* AppModel.swift in Sources */,
+				4A808E14B27D1EB8FF1BAE76 /* AppZoom.swift in Sources */,
 				C49ACC00BFDFE09B28355ED4 /* ArtifactPanel.swift in Sources */,
 				CF558C73AFB5712F6DB3243C /* AssetDetailView.swift in Sources */,
 				D43E4284F062828C8E50728B /* AttachRelay.swift in Sources */,

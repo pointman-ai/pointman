@@ -16,12 +16,13 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query
 
-from .. import agent_registry, audit, board, sessions
+from .. import agent_registry, audit, board, node_binding, sessions, waking
 from .. import db as core_db
-from .common import ApiError, Workspace, conn, decode, encode, iso, moment, not_found, workspace
+from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
 from .conversations import actor, thread_row, visible
-from .models import (AgentChanges, AgentLimits, AgentOut, AtWorkOut, AuthorOut, AvailableOut, LastSeenOut, Page,
-                     RecentOut, RunActivityOut, RunItemEpicOut, RunItemOut, RunOut)
+from .models import (AgentChanges, AgentLimits, AgentOut, AgentRegistration, AgentSessionOut, AtWorkOut, AuthorOut,
+                     AvailableOut, LastSeenOut, NodeAgentRegistration, Page, RecentOut, RunActivityOut, RunItemEpicOut,
+                     RunItemOut, RunOut, UnregisteredAgentOut)
 
 router = APIRouter()
 RUN_SELECT = """SELECT r.*, m.handle, m.name, m.kind AS member_kind, c.workspace_id AS run_workspace FROM agent_runs r
@@ -299,7 +300,8 @@ def available_out(c: sqlite3.Connection, w: Workspace, p, thread_id: int | None,
         last = m.get("last_post")
         out.append(AvailableOut(
             member=AuthorOut(id=encode("member", m["id"]), handle=m["handle"], name=m["name"], kind=m["kind"]),
-            status=m["status"], activity=m["activity"], description=m.get("description"),
+            status=m["status"], registered=m["registered"] if m["kind"] == "agent" else None,
+            activity=m["activity"], description=m.get("description"),
             machine=m.get("machine") if m.get("session_id") else None, last_active_at=iso(m["last_active"]),
             in_thread_at=iso(m["last_in_thread"]), in_channel_at=iso(m["last_in_channel"]),
             last_post=LastSeenOut(channel=encode("channel", last["channel_id"]), thread=encode("thread", last["thread_id"]),
@@ -411,10 +413,16 @@ def agents_by_id(c: sqlite3.Connection, ids: list[int]) -> dict[int, AgentOut]:
                                                      ids)}
 
 
-def agent_row(c: sqlite3.Connection, w: Workspace, handle: str) -> sqlite3.Row:
-    row = c.execute(AGENT_SELECT + """ WHERE m.handle = ? AND m.kind = 'agent' AND m.session_id IS NULL
-                                      AND m.despawned_at IS NULL AND m.id IN
-                                      (SELECT member_id FROM workspace_members WHERE workspace_id = ?)""",
+# the registry's agents: those with a token of their own, and sessions' members once registered (a session that
+# chose a name and posts under it, #board-eng [7940]); the other sessions aren't agents to set up
+IN_REGISTRY = "(m.session_id IS NULL OR s.folder IS NOT NULL)"
+
+
+def agent_row(c: sqlite3.Connection, w: Workspace, handle: str, *, sessions_too: bool = False) -> sqlite3.Row:
+    """An agent of the workspace by handle; `sessions_too`: any session's member as well (to register one)."""
+    row = c.execute(AGENT_SELECT + f""" WHERE m.handle = ? AND m.kind = 'agent' {'' if sessions_too else 'AND ' + IN_REGISTRY}
+                                       AND m.despawned_at IS NULL AND m.id IN
+                                       (SELECT member_id FROM workspace_members WHERE workspace_id = ?)""",
                     (handle.lstrip("@").lower(), w.id)).fetchone()
     if row is None:
         raise not_found("agent")
@@ -423,11 +431,22 @@ def agent_row(c: sqlite3.Connection, w: Workspace, handle: str) -> sqlite3.Row:
 
 @router.get("/workspaces/{ws}/agents", response_model=list[AgentOut], tags=["agents"])
 def list_agents(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
-    """The workspace's agents (not their sessions) and their settings, by handle."""
-    rows = c.execute(AGENT_SELECT + """ WHERE m.kind = 'agent' AND m.session_id IS NULL AND m.despawned_at IS NULL
-                                       AND m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)
-                                       ORDER BY m.handle""", (w.id,)).fetchall()
+    """The workspace's agents (not their sessions, unless one is registered) and their settings, by handle."""
+    rows = c.execute(AGENT_SELECT + f""" WHERE m.kind = 'agent' AND {IN_REGISTRY} AND m.despawned_at IS NULL
+                                        AND m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)
+                                        ORDER BY m.handle""", (w.id,)).fetchall()
     return [agent_out(r) for r in rows]
+
+
+@router.get("/workspaces/{ws}/agents/unregistered", response_model=list[UnregisteredAgentOut], tags=["agents"])
+def unregistered_agents(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """Agents that post under their name but that nothing wakes (no machine and folder in the registry), each
+    with where it seems to run (#board-eng [7940]). Register one (PUT …/agents/{handle}/registration, or
+    `pointman agents register`) and a mention wakes it there."""
+    return [UnregisteredAgentOut(id=encode("member", a["member_id"]), handle=a["handle"], session=bool(a["session_id"]),
+                                 open=a["open"], machine=a["machine"], folder=a["folder"],
+                                 last_post_at=iso(a["last_post_at"]), renamed_at=iso(a["renamed_at"]))
+            for a in agent_registry.unregistered(c, w.id)]
 
 
 @router.get("/workspaces/{ws}/agents/{handle}", response_model=AgentOut, tags=["agents"])
@@ -454,3 +473,99 @@ def edit_agent(handle: str, body: AgentChanges, w: Workspace = Depends(workspace
     except agent_registry.Invalid as e:
         raise ApiError(400, "invalid_request", str(e)) from None
     return agent_out(agent_row(c, w, handle))
+
+
+def register(c: sqlite3.Connection, w: Workspace, row: sqlite3.Row, editor_id: int, body: AgentRegistration,
+             said: dict, by) -> AgentOut:
+    """registration's work for both routes: the registry and its wake (agent_registry.register), audited as
+    `agent.settings` by `by(action, target, detail)`. With a session (`pointman agents move`, MB-418): refused
+    when the handle is another session's member (the wrong pane moved in under a name), else kept as the
+    agent's one session, so core's wakes resume it."""
+    if body.session_id:
+        own = c.execute("SELECT session_id FROM members WHERE id = ?", (row["id"],)).fetchone()["session_id"]
+        if own and own != body.session_id:
+            raise ApiError(409, "conflict", f"@{row['handle']} is session {own}, not {body.session_id}")
+        said = {**said, "session": body.session_id}
+    try:
+        with core_db.transaction(c):
+            before, after = agent_registry.register(c, row["id"], w.id, editor_id, body.machine, body.folder,
+                                                    body.client, body.model, body.resident)
+            if body.session_id:
+                waking.keep_session(c, row["handle"], body.session_id)
+            by("agent.settings", encode("member", row["id"]),
+               {"handle": row["handle"], "before": before, "after": after, "registered": True, **said})
+    except agent_registry.Invalid as e:
+        raise ApiError(400, "invalid_request", str(e)) from None
+    return agent_out(agent_row(c, w, row["handle"]))
+
+
+@router.put("/workspaces/{ws}/agents/{handle}/registration", response_model=AgentOut, tags=["agents"])
+def register_agent(handle: str, body: AgentRegistration, w: Workspace = Depends(workspace), p=Depends(actor),
+                   c: sqlite3.Connection = Depends(conn)):
+    """Register an agent where it runs, so core wakes it there when it's mentioned (#board-eng [7940]): its
+    machine and folder in the registry, and it wakes from that machine, as a /spawn's agent does. A session's
+    member too (one that chose a name with set_name). Owners and admins, through an app (`pointman agents
+    register` asks as you); audited as `agent.settings`. Its node still checks the folder at every wake."""
+    if p.token_kind != "app" or w.role not in ("owner", "admin"):
+        raise ApiError(403, "forbidden", "only a workspace's owners and admins register an agent")
+    row = agent_row(c, w, handle, sessions_too=True)
+    return register(c, w, row, p.member_id, body, {}, lambda *a: audit.by(c, p, *a, workspace_id=w.id))
+
+
+@router.get("/workspaces/{ws}/agents/{handle}/session", response_model=AgentSessionOut, tags=["agents"])
+def agent_session(handle: str, w: Workspace = Depends(workspace), p=Depends(actor),
+                  c: sqlite3.Connection = Depends(conn)):
+    """Which conversation an agent is, where, and whether it's open now, as core knows it: for `pointman agents
+    move` (MB-418), which resumes it in its node's own herdr session wherever it is, or starts it fresh when
+    core knows none. A session's member that isn't registered too. Owners and admins, through an app (`move`
+    asks as you)."""
+    if p.token_kind != "app" or w.role not in ("owner", "admin"):
+        raise ApiError(403, "forbidden", "only a workspace's owners and admins look up an agent's session")
+    row = agent_row(c, w, handle, sessions_too=True)
+    m = c.execute("SELECT session_id, cwd, machine FROM members WHERE id = ?", (row["id"],)).fetchone()
+    run = c.execute("""SELECT session_id FROM agent_runs WHERE member_id = ? AND session_id IS NOT NULL
+                       ORDER BY id DESC LIMIT 1""", (row["id"],)).fetchone()
+    sid = m["session_id"] or waking.session_of(c, row["handle"]) or (run["session_id"] if run else None)
+    seen = c.execute("""SELECT machine, cwd, status FROM machine_sessions WHERE session_id = ?
+                        ORDER BY seen_at DESC LIMIT 1""", (sid,)).fetchone() if sid else None
+    resident = c.execute(f"""SELECT 1 FROM resident_sessions WHERE session_id = ?
+                             AND state IN ({','.join('?' * len(waking.OPEN))})""",
+                         (sid, *waking.OPEN)).fetchone() if sid else None
+    return AgentSessionOut(
+        handle=row["handle"], session_id=sid,
+        folder=row["folder"] or m["cwd"] or (seen["cwd"] if seen else None),
+        machine=row["machine"] or m["machine"] or (seen["machine"] if seen else None),
+        open=None if sid is None else bool(resident or (seen and seen["status"] in sessions.OPEN)))
+
+
+@router.put("/node/agents/{handle}/registration", response_model=AgentOut, include_in_schema=False)
+def node_register_agent(handle: str, body: NodeAgentRegistration, p=Depends(caller),
+                        c: sqlite3.Connection = Depends(conn)):
+    """A node doing an `agents.register` job (a person's tap on Needs you): the agent registered on the node's
+    own machine, as the person who tapped, once the node has checked the folder against its allowlist. Only a
+    handle the job names, in the folder it names, and only for an owner's or admin's job."""
+    if not node_binding.is_node(p):
+        raise ApiError(403, "forbidden", "this is a node's, with its node's token")
+    machine = sessions.clean_machine(body.machine)
+    try:
+        node_binding.check(c, p, machine)
+    except node_binding.Mismatch as e:
+        raise ApiError(403, "forbidden", str(e)) from None
+    job = c.execute("SELECT * FROM requests WHERE id = ? AND kind = 'agents.register'", (body.job,)).fetchone()
+    if job is None or job["status"] != "running" or job["claimed_by"] != p.name or job["machine"] != machine:
+        raise ApiError(403, "forbidden", f"job {body.job} isn't an agents.register job this node is doing on {machine}")
+    params = core_db.loads(job["params"], {}) or {}
+    h = handle.lstrip("@").lower()
+    if h not in (params.get("handles") or []):
+        raise ApiError(403, "forbidden", f"job {body.job} doesn't register @{h}")
+    if (want := (params.get("folders") or {}).get(h)) and want != body.folder:
+        raise ApiError(403, "forbidden", f"job {body.job} registers @{h} in {want}, not {body.folder}")
+    ws = c.execute("""SELECT w.id, w.slug, w.name, m.role FROM workspaces w JOIN workspace_members m
+                      ON m.workspace_id = w.id AND m.member_id = ? WHERE w.id = ?""",
+                   (job["member_id"], job["workspace_id"])).fetchone()
+    if ws is None or ws["role"] not in ("owner", "admin"):
+        raise ApiError(403, "forbidden", "only a workspace's owners and admins register an agent")
+    w = Workspace(ws["id"], ws["slug"], ws["name"], ws["role"])
+    row = agent_row(c, w, h, sessions_too=True)
+    return register(c, w, row, job["member_id"], body, {"job": job["id"], "machine": machine},
+                    lambda *a: audit.record(c, job["member_id"], *a, workspace_id=w.id))

@@ -151,7 +151,7 @@ def refusal(e: numbers.Unbounded, *, to_node: bool) -> dict | None:
 
 
 def _event(e) -> dict:
-    data = e.model_dump(exclude={"cursor", "type"})
+    data = e.model_dump(exclude={"cursor", "type"}, by_alias=True)   # as REST writes it: `from`, a decision's `for`
     return {"t": "event", "cursor": e.cursor, "type": e.type, "data": data}
 
 

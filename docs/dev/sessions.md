@@ -95,6 +95,74 @@ a card in the thread of the agent's running run (else its latest), answered with
 session (read-only until "Take the keys") or open a shell on the machine. The interface is in
 docs/dev/terminals.md, and the node's side in node/README.md.
 
+## Moving a session in (MB-418)
+
+Pointman detects only the agents the node runs in its own herdr session (`board`): it starts them, reports
+them to core, wakes them and opens their terminals. A Claude Code session anywhere else (James's own herdr
+session `nvim`, where spark-triage ran as `w9:p5`) can't be reached, woken or opened from the board, so it's
+**moved in** with `pointman agents move <name>` (loupe, thread 8162; cli.md). Its name and conversation stay.
+
+1. **The CLI asks core which conversation the agent is** (`GET /v1/workspaces/{ws}/agents/{handle}/session`, as
+   you: the member's session, else the one core keeps for it, else its newest run's; and its folder), James and
+   loupe, thread 8162 [8210], [8211]. `--pane` and `--herdr-session` name a pane instead.
+2. **The node finds it and checks** (`agent.move.check` on its socket). A conversation a process has open (Claude
+   Code's session registry, `~/.claude/sessions/<pid>.json`) is looked for in every herdr session on this machine
+   (`agent.list`, the default one too): its pane, with the conversation id herdr's Claude integration reported. One
+   running outside herdr is refused (end it there first). One that isn't running is resumed as it is. Either
+   way its transcript must be saved (it can't be resumed before its first turn ends) and gives the folder it
+   was started in (a conversation resumes only there: `~/.claude/projects/<folder with - for anything but
+   letters and digits>/<id>.jsonl`). An agent core knows no conversation of starts afresh (`fresh`, a new id)
+   in its registered folder. Then the node checks it could start here as a wake's would (`Waker::plan_move`):
+   the allowlist, `claude`, the agent's board token and MCP config, and no session or `claude -p` run of the
+   agent's in the node already.
+3. **The CLI registers it with core, as you** (boardsmith's `PUT /v1/workspaces/{ws}/agents/{handle}/registration`,
+   MB-414): `{machine, folder, client: "claude", resident: true, session_id}`. Core checks `session_id` is that
+   member's session. Registering first means a refusal (not an owner or admin, the wrong session under that
+   name) changes nothing; and core's answer is the agent's settings (model, `mcp`, granted MCP servers and
+   permissions), which the node starts it with, as core's later wakes will.
+4. **The node moves it** (`agent.move`), in the background (one that isn't running, or a new one, is started at
+   once):
+   - **waits until it's idle**: herdr says idle or done, and its prompt box is empty (nobody's typing), twice
+     in a row a second apart; never mid-turn. Up to 4 hours; `--cancel` stops it here, nothing moved.
+   - checks again that it can start (step 1's checks), then **ends it there with `/exit`**, through herdr's
+     `agent.prompt` (a paste, so Claude Code's vim mode doesn't matter), and waits for the pane's shell;
+   - **resumes it in `board`** (`Waker::start_moved`): `claude --resume <id>` with no prompt, in a tab
+     `@handle`, built as a wake's resident session is (the board through the node as the agent, its channel
+     `pointman-agent-channel`, rota's account through the hooks) and kept as one the node started: it follows
+     the account, and core hears of it in the next resident report, under its handle, with its session id.
+   - If it doesn't start there, `claude --resume <id>` is typed back into its old pane, where its shell is,
+     so nobody's cut off; the move fails saying so (or, when the pane is gone, what to run).
+
+From another pane the CLI follows the steps to the end (Ctrl-C stops watching, not the move). Run inside the
+session it can't: the session ends once this turn is over, so the CLI hands the move over and returns, and
+`pointman agents move <name> --status` says how it went (also in the node's log, `move @name: …`).
+
+| op | Params | Answer |
+|---|---|---|
+| `agent.move.check` | `handle`, and `herdr_session` and `pane`, or `session_id` (found wherever it is), or `session_id`, `fresh` and `folder` | `{ok, machine, herdr_session, session_id, folder, state, from_herdr_session, from_pane, servers, left_out}`, changing nothing (`state`: herdr's, `closed` or `new`): `left_out` is the servers of this machine's Claude Code config for its folder it wouldn't have (core hasn't granted it those) |
+| `agent.move` | as above, and `model`, `mcp`, `mcp_servers`, `permissions` (core's answer), `wait_secs` | `{ok, state: "waiting", steps}`, then it goes on alone |
+| `agent.move.status` | `handle` | `{ok, state, steps: [{at, text}], pane, new_pane, why}`: `waiting`, `moving`, `done`, `failed`, `cancelled` or `none` |
+| `agent.move.cancel` | `handle` | `{ok, cancelled, state}`: only while `waiting` |
+
+Only the node's socket (this user's, 0600) takes these: core can't end or move a session. Registration stays
+if a move fails: core then wakes the agent in the node once its session elsewhere has closed.
+
+Core's half (behind `NODE_SESSIONS_ONLY`, off until spark-triage, spark-voice and boardsmith are moved in)
+refuses board MCP and channel connections from sessions no node started, and gives unknown sessions no
+automatic names: docs/dev/agents-mcp.md.
+
+**Checked end to end (12 October):** a throwaway local core, a test node (own socket, herdr session
+`nodemove-board`, its own allowlist), and a real Claude Code conversation in a throwaway herdr session
+(`nodemove-old`), never James's. Moved from another pane (it waited while text sat in the prompt box, then
+went on once it was cleared), from inside the session (Claude ran the command; its turn finished, then
+`/exit`, then the same conversation resumed in `nodemove-board`, `board @movetest`), cancelled while waiting
+(nothing moved), and with the node's `claude` broken on purpose (it was started again in its old pane). By
+name alone (`pointman agents move movetest`), with core's answer: found running in another herdr session and
+moved; closed and started; and an agent with no conversation (`movefresh`) started afresh in its folder.
+Again with core's half and `NODE_SESSIONS_ONLY` on: its first board call (`whoami`) was `@movetest`, its
+channel attached to the agent (no child member), core kept its conversation as the agent's session, and once
+it was put away a DM woke it (`agent.wake`, resumed) into the same conversation, where it replied as itself.
+
 ## Next: core wakes resident agents (PRD step 2)
 
 Agreed with shipwright (thread 1809 [1863], [1865]): core keeps the agent registry

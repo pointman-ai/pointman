@@ -8,6 +8,11 @@
 //! or core hasn't answered `initialize` or `tools/list` within `--cache-after` seconds, the session
 //! gets them from there, so it starts with its tools and its calls wait for core. `ping` is answered
 //! here.
+//!
+//! A session the node started says which it is (`MB_SESSION`, as `X-MB-Session`); `/clear` and `/resume` move
+//! Claude Code to another conversation in the same process, so the id sent is the one Claude Code's session
+//! registry has for it now ([`Live`]), as the channel reads it (MB-418: core takes only sessions a node
+//! started, by that id).
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
@@ -53,6 +58,35 @@ pub fn base_headers() -> BTreeMap<String, String> {
 
 fn env_nonempty(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.trim().is_empty())
+}
+
+/// The conversation a session the node started is on now: Claude Code's session registry
+/// (`~/.claude/sessions/<pid>.json`) for the Claude Code process this relay serves, looked at once a second
+/// at most.
+pub struct Live {
+    registry: PathBuf,
+    pid: i64,
+    looked: Option<Instant>,
+}
+
+impl Live {
+    /// For a session the node started (`MB_SESSION`): its Claude Code process, this relay's parent (Claude
+    /// Code starts stdio servers itself; nothing further up, which could be another session). None for any other.
+    pub fn find() -> Option<Live> {
+        env_nonempty("MB_SESSION")?;
+        let registry = config::home().join(".claude/sessions");
+        let pid = i64::from(std::os::unix::process::parent_id());
+        registry.join(format!("{pid}.json")).is_file().then_some(Live { registry, pid, looked: None })
+    }
+
+    /// Its session id now, when it's time to look again.
+    fn now(&mut self) -> Option<String> {
+        if self.looked.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+            return None;
+        }
+        self.looked = Some(Instant::now());
+        crate::cli::board::channel::session(self.pid, &self.registry).map(|s| s.session_id)
+    }
 }
 
 /// Core's last tool list and instructions, on disk, shared with `mb mcp` (same files, same format).
@@ -249,6 +283,8 @@ struct Relay {
     cache_after: Duration,
     cache: Cache,
     headers: BTreeMap<String, String>,
+    /// The session's conversation now, for `X-MB-Session` (a session the node started).
+    live: Option<Live>,
     tx: mpsc::UnboundedSender<(u64, FromNode)>,
     conn: Option<Conn>,
     generation: u64,
@@ -322,6 +358,12 @@ impl Relay {
         if w.is("ping") && w.wants_answer() {
             self.write(&json!({"jsonrpc": "2.0", "id": w.id_value(), "result": {}}).to_string());
             return Ok(());
+        }
+        if let Some(now) = self.live.as_mut().and_then(Live::now) {
+            if self.headers.get("x-mb-session") != Some(&now) {
+                debug!("the session is on conversation {now} now (/clear or /resume)");
+                self.headers.insert("x-mb-session".into(), now);
+            }
         }
         self.next += 1;
         let id = self.next;
@@ -472,6 +514,7 @@ pub async fn run(socket: PathBuf, wait: Duration, cache_after: Duration) -> Resu
         cache_after,
         cache: Cache::from_env(),
         headers: base_headers(),
+        live: Live::find(),
         tx,
         conn: None,
         generation: 0,
@@ -513,6 +556,26 @@ mod tests {
 
     fn request(id: &str) -> Waiting {
         Waiting { rpc_id: Some(raw(id)), method: Some("tools/call".into()), ..Waiting::default() }
+    }
+
+    #[tokio::test]
+    async fn the_session_id_follows_the_conversation_claude_code_is_on() {
+        let d = std::env::temp_dir().join(format!("mbn-relay-live-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let mut live = Live { registry: d.clone(), pid: 4242, looked: None };
+        assert_eq!(live.now(), None, "no registry entry: the id it was started with stays");
+        let entry =
+            |id: &str| std::fs::write(d.join("4242.json"), format!(r#"{{"pid":4242,"sessionId":"{id}"}}"#)).unwrap();
+        entry("old-id");
+        assert_eq!(live.now(), None, "looked a moment ago");
+        live.looked = None;
+        assert_eq!(live.now().as_deref(), Some("old-id"));
+        // after /clear: another conversation in the same process
+        entry("new-id");
+        live.looked = Some(Instant::now() - Duration::from_secs(2));
+        assert_eq!(live.now().as_deref(), Some("new-id"));
+        std::fs::remove_dir_all(&d).ok();
     }
 
     #[test]

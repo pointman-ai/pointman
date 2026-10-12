@@ -21,7 +21,7 @@ import logging
 import time
 import uuid
 
-from . import board, db, otel
+from . import board, db, otel, settings
 
 log = logging.getLogger("messageboard.waking")
 
@@ -64,10 +64,15 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
     """A node's resident sessions, as it sees them now (POST /v1/node/agent/resident): one per agent,
     {handle, state, session_id, since, state_since}; replaces its last report. Each keeps when it last
     changed state (the node's `state_since`, else when core first saw that state), so one session's
-    change never resets another's idle clock."""
+    change never resets another's idle clock. An open one's session is its agent's one session from then on
+    (keep_session), when the agent's registered on this machine: a session `pointman agents move` resumed has no
+    run to keep it by, and a session's id changes on /clear, so its next wake after it's put away resumes the
+    conversation it was in (MB-418)."""
     t = db.now()
     before = {r["handle"]: (r["state"], r["state_since"]) for r in conn.execute(
         "SELECT handle, state, state_since FROM resident_sessions WHERE machine = ?", (machine,))}
+    here = {r[0] for r in conn.execute("""SELECT m.handle FROM agent_settings s JOIN members m ON m.id = s.member_id
+                                          WHERE s.machine = ? AND m.despawned_at IS NULL""", (machine,))}
     after = {str(s["handle"])[:64]: str(s.get("state") or "missing")[:16] for s in sessions[:500] if s.get("handle")}
     was = {k: v[0] for k, v in before.items()}
     moved = {k for k in set(was) | set(after) if was.get(k) != after.get(k)
@@ -95,6 +100,8 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
                                 state_since = excluded.state_since, updated_at = excluded.updated_at""",
                          (machine, handle, state, (str(s["session_id"])[:64] if s.get("session_id") else None),
                           s.get("since"), min(since, t), t))
+            if s.get("session_id") and state in OPEN and handle in here:
+                keep_session(conn, handle, str(s["session_id"])[:64])
         db.work_updated(conn, changed)
 
 
@@ -103,6 +110,20 @@ def core_woken(agents: list[dict], kinds_on) -> dict[str, dict]:
     they're resident or that node takes RUNS too (`agents` from resident_agents(conn, every=True))."""
     return {a["handle"]: a for a in agents
             if "agent.wake" in (k := kinds_on(a.get("machine"))) and (a.get("resident", True) or RUNS in k)}
+
+
+# the request kinds the stream nodes on a machine take now (app.py sets it to Streams.kinds_on), for wakeable()
+stream_kinds = lambda machine: set()  # noqa: E731
+
+
+def wakeable(conn) -> tuple[set[str], set[str]]:
+    """(registered, woken now), as handles, for who_is_available: the agents in the registry with a folder, and
+    those a mention wakes now ("wakes when mentioned"), which core wakes (MB_CORE_WAKES) and core_woken() has, so
+    their machine's node is on the stream taking their wakes. Nothing else wakes an agent (#board-eng [7940]:
+    unregistered agents were shown as waking, and their posts waited unread). One query."""
+    agents = resident_agents(conn, every=True)
+    woken = set(core_woken(agents, stream_kinds)) if settings.on("CORE_WAKES") else set()
+    return {a["handle"] for a in agents}, woken
 
 
 def create_run(conn, member_id: int, trigger: dict, session_id: str, taken_through: int | None) -> int:

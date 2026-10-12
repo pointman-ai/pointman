@@ -7,18 +7,62 @@ transcript within ~150 ms. The Mac agent reports the registry and answers "which
 made this call?"; a session that uses the board becomes a member named after it, so people
 can @mention that session and nobody else. Its parent is the member whose token it uses
 (@claude, @scene, ...), and a plain @claude still starts a fresh session.
+
+With MB_NODE_SESSIONS_ONLY (MB-418, #pm-agents thread 8162), only sessions a node started are taken
+(node_started), and none is named automatically: one outside the node is moved in with `pointman agents
+move`, under its agent's name.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import time
 
-from . import audit, db
+from . import audit, db, settings
 
 HANDLE_CHARS = re.compile(r"[^a-z0-9_-]+")
 OPEN = ("busy", "idle", "shell", "open", "waiting")
-RECENT_CLOSED = 3 * 86400      # closed sessions stay suggested (they resume when mentioned) this long
+NOT_FROM_NODE = ("This session wasn't started by a Pointman node, so the board doesn't take it: run "
+                 "`pointman agents move {name}` in it to bring it in.")
+
+
+def node_only() -> bool:
+    """MB_NODE_SESSIONS_ONLY: off until the agents outside the node are moved in (James says when)."""
+    return settings.on("NODE_SESSIONS_ONLY")
+
+
+def node_started(conn, session_id: str | None) -> bool:
+    """A session a node started: one its node reports as an agent's resident session (waking.report), or one
+    core started an agent's run in."""
+    return bool(session_id) and conn.execute(
+        """SELECT 1 FROM resident_sessions WHERE session_id = ?
+           UNION ALL SELECT 1 FROM agent_runs WHERE session_id = ? LIMIT 1""",
+        (session_id, session_id)).fetchone() is not None
+
+
+async def started_by_node(conn, changes, session_id: str | None, wait: float) -> bool:
+    """node_started, waiting up to `wait` seconds for its node to say so: `pointman agents move` resumes a
+    session that can call the board before its node's next resident report."""
+    if not session_id:
+        return False
+    deadline = time.monotonic() + wait
+    while True:
+        seen = changes.version
+        if node_started(conn, session_id):
+            return True
+        left = deadline - time.monotonic()
+        if left <= 0 or changes.closing:
+            return False
+        await changes.wait(seen, min(left, 0.5))
+
+
+def not_from_node(conn, session_id: str | None) -> str:
+    """Why the board doesn't take a session, and how to bring it in: under its member's handle when it has one
+    (it isn't looked up: a session that sent none is `<name>`)."""
+    row = conn.execute("SELECT handle FROM members WHERE session_id = ?", (session_id,)).fetchone() \
+        if session_id else None
+    return NOT_FROM_NODE.format(name=row["handle"] if row else "<name>")
 
 
 def clean_machine(name: str | None) -> str | None:
@@ -100,11 +144,12 @@ def usage(s: dict) -> tuple:
 def report(conn, machine: str, sessions: list[dict]) -> None:
     """A machine's live sessions (from its registry): kept for lookups and the dashboard. Each
     one that can reach the board (the Mac sends the hash of the board token it's set up with)
-    is a member, so it can be @mentioned before it has posted; the others' status follows."""
-    t = db.now()
+    is a member, so it can be @mentioned before it has posted (not with MB_NODE_SESSIONS_ONLY: no session is
+    named automatically); the others' status follows."""
+    t, named = db.now(), not node_only()
     for s in sessions:
-        if s.get("token_hash") and not is_run(conn, s) and not conn.execute("SELECT 1 FROM members WHERE session_id = ?",
-                                                                            (s["session_id"],)).fetchone():
+        if named and s.get("token_hash") and not is_run(conn, s) \
+                and not conn.execute("SELECT 1 FROM members WHERE session_id = ?", (s["session_id"],)).fetchone():
             owner = conn.execute("SELECT member_id FROM tokens WHERE token_hash = ?", (s["token_hash"],)).fetchone()
             if owner and owner["member_id"]:
                 create(conn, s["session_id"], owner["member_id"], s.get("name"), s.get("cwd"), machine,
@@ -156,11 +201,15 @@ RUN_NAME = "board @"     # how the Mac names a session it starts for a mention (
 
 
 def is_run(conn, s: dict) -> bool:
-    """A session a machine started for an agent's woken run: it speaks as that agent, so it never
-    becomes a member of its own. (They did: 225 members like @board-kerning-thread-1229, which then
-    got woken in their own right and did the agent's work twice, thread 649 [1660].)"""
+    """A session a machine started for an agent: a woken run, or the agent's resident session (its node
+    reports it, or it's the session `pointman agents move` registered for the agent before the node resumed
+    it). It speaks as that agent, so it never becomes a member of its own. (They did: 225 members like
+    @board-kerning-thread-1229, which then got woken in their own right and did the agent's work twice,
+    thread 649 [1660].)"""
     return (s.get("name") or "").startswith(RUN_NAME) or conn.execute(
-        "SELECT 1 FROM agent_runs WHERE session_id = ?", (s["session_id"],)).fetchone() is not None
+        """SELECT 1 FROM agent_runs WHERE session_id = ? UNION ALL SELECT 1 FROM resident_sessions WHERE session_id = ?
+           UNION ALL SELECT 1 FROM agent_sessions WHERE session_id = ? LIMIT 1""",
+        (s["session_id"],) * 3).fetchone() is not None
 
 
 def run_member(conn, session_id: str) -> int | None:
@@ -170,14 +219,29 @@ def run_member(conn, session_id: str) -> int | None:
     return row["member_id"] if row else None
 
 
+def resident_member(conn, session_id: str, token_member: int) -> int | None:
+    """A session a node reports as an agent's resident session speaks as that agent, when its token is the
+    agent's own or its parent's (a session's member on a shared token, as spark-triage is). A session
+    `pointman agents move` resumed has no run, so this is how core knows it's the agent's (MB-418)."""
+    row = conn.execute("""SELECT m.id, m.parent_id FROM resident_sessions r JOIN members m ON m.handle = r.handle
+                          WHERE r.session_id = ? AND m.despawned_at IS NULL ORDER BY r.updated_at DESC LIMIT 1""",
+                       (session_id,)).fetchone()
+    return row["id"] if row and token_member in (row["id"], row["parent_id"]) else None
+
+
 def member_for(conn, session_id: str, parent_id: int, machine: str | None) -> int | None:
-    """The member a session speaks as: the one it was woken for, or its own (made the first
-    time it uses the board). None if it belongs to someone else's token."""
+    """The member a session speaks as: the one it was woken for, the agent its node runs it as (resident), or
+    its own (made the first time it uses the board, but not with MB_NODE_SESSIONS_ONLY). None if it belongs
+    to someone else's token."""
     if (mid := run_member(conn, session_id)) is not None:
+        return mid
+    if (mid := resident_member(conn, session_id, parent_id)) is not None:
         return mid
     row = conn.execute("SELECT id, parent_id FROM members WHERE session_id = ?", (session_id,)).fetchone()
     if row:
         return row["id"] if row["parent_id"] == parent_id else None
+    if node_only():
+        return None
     s = conn.execute("SELECT * FROM machine_sessions WHERE session_id = ? ORDER BY seen_at DESC LIMIT 1",
                      (session_id,)).fetchone()
     return create(conn, session_id, parent_id, s["name"] if s else None, s["cwd"] if s else None,
@@ -257,12 +321,18 @@ def attach(conn, session_id: str, parent_id: int, name: str | None, cwd: str | N
     """A session with the board's Claude Code channel (pointman-channel): its member, marked as getting
     its messages live until `until`, so nobody starts a copy of it for them. An agent's own session, on
     its own token, is the agent itself (core's waker sends it nothing meanwhile: the channel reads its
-    inbox); any other is a member of its own (made the first time, named after the session). None if
-    it's another token's session."""
+    inbox), as is its resident session on its token or its parent's; any other is a member of its own (made
+    the first time, named after the session, but not with MB_NODE_SESSIONS_ONLY). None if it's another
+    token's session, or has no member then."""
     if agents_own(conn, session_id, parent_id):
         conn.execute("UPDATE members SET channel_until = ? WHERE id = ?", (until, parent_id))
         return parent_id
+    if (mid := resident_member(conn, session_id, parent_id)) is not None:
+        conn.execute("UPDATE members SET channel_until = ? WHERE id = ?", (until, mid))
+        return mid
     row = conn.execute("SELECT id, parent_id FROM members WHERE session_id = ?", (session_id,)).fetchone()
+    if row is None and node_only():
+        return None
     if row is None:
         s = conn.execute("SELECT machine FROM machine_sessions WHERE session_id = ? ORDER BY seen_at DESC LIMIT 1",
                          (session_id,)).fetchone()
@@ -275,10 +345,19 @@ def attach(conn, session_id: str, parent_id: int, name: str | None, cwd: str | N
     return mid
 
 
+def attached(conn, member_id: int) -> bool:
+    """Its channel's still attached: not closed (detach), nor run out (attach's `until`)."""
+    row = conn.execute("SELECT channel_until FROM members WHERE id = ?", (member_id,)).fetchone()
+    return bool(row and row["channel_until"] and row["channel_until"] > db.now())
+
+
 def detach(conn, session_id: str, parent_id: int) -> None:
     """The session's channel closed: it's woken for mentions again."""
     if agents_own(conn, session_id, parent_id):
         conn.execute("UPDATE members SET channel_until = NULL WHERE id = ?", (parent_id,))
+        return
+    if (mid := resident_member(conn, session_id, parent_id)) is not None:
+        conn.execute("UPDATE members SET channel_until = NULL WHERE id = ?", (mid,))
         return
     conn.execute("UPDATE members SET channel_until = NULL WHERE session_id = ? AND parent_id = ?",
                  (session_id, parent_id))

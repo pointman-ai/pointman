@@ -5,8 +5,9 @@ import SwiftUI
 // force, and all of it by keyboard. ↑↓ move between the actions; Return records a key in place of its keys,
 // + records one more (a second press within a second makes a sequence, up to three: ⌃W then h); ⌫ leaves it
 // with none; D puts its defaults back; Esc stops recording. A change is saved to your settings
-// (`app.keys.<id>`), so it follows you to each device and to app.toml; a key another action has isn't sent
-// (the app checks, as core no longer does), and what's wrong shows under the action, as does what core says.
+// (`app.keys.<id>`), so it follows you to each device and to app.toml (or to the group's or device's file its
+// keys come from, named beside it); a key another action has isn't sent (the app checks, as core no longer
+// does), and what's wrong shows under the action, as does what core says.
 
 struct KeySettings: View {
     @Environment(AppModel.self) private var model
@@ -49,7 +50,7 @@ struct KeySettings: View {
                 Text("Keys: \(group.name)")
             } footer: {
                 if i == groups.count - 1 {
-                    Text("↑↓ to move, Return to record a key in place of its keys, + to add one, ⌫ for none, D for its own, Esc to stop recording. A second key within a second makes a sequence, as ⌃W then h. Keys follow you to each of your devices and to ~/.config/pointman/app.toml.")
+                    Text("↑↓ to move, Return to record a key in place of its keys, + to add one, ⌫ for none, D for its own, Esc to stop recording. A second key within a second makes a sequence, as ⌃W then h. Keys follow you to each of your devices and to ~/.config/pointman/app.toml, \(SettingFrom.unless(model.config?.device)).")
                 }
             }
         }
@@ -64,6 +65,7 @@ struct KeySettings: View {
         return VStack(alignment: .leading, spacing: Space.xs) {
             HStack(spacing: Space.s) {
                 Text(action.name)
+                if let file = model.config?.file(Keys.prefix + action.id) { SettingFrom(file) }
                 Spacer(minLength: Space.m)
                 if recordingHere {
                     if recording?.adding == true { ForEach(keys, id: \.self) { cap($0.symbol) } }

@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import re
 
-from . import board, db
+from . import board, db, sessions
 
 CLIENTS = ("claude", "codex", "gemini")
 MCP_MODES = ("board", "all")
@@ -195,3 +195,132 @@ def edit(conn, member_id: int, workspace_id: int, editor_id: int, changes: dict)
                      f"WHERE member_id = ?", (*changes.values(), db.now(), editor_id, member_id))
     new = conn.execute("SELECT * FROM agent_settings WHERE member_id = ?", (member_id,)).fetchone()
     return before, {k: new[k] for k in FIELDS}
+
+
+# ---------------------------------------------------------------- registering agents nothing wakes (#board-eng [7940])
+
+UNREGISTERED_DAYS = 14     # an agent that posted (or was renamed) this recently and that nothing wakes is listed
+
+
+def register(conn, member_id: int, workspace_id: int, editor_id: int, machine: str, folder: str,
+             client: str | None = None, model: str | None = None, resident: bool | None = None) -> tuple[dict, dict]:
+    """An agent core wakes from now on: its machine and folder in the registry (edit(), checked and audited by
+    the caller), and woken on that machine as spawning.ready does for a spawned one. A session's member too: a
+    session that chose a name posts under it, and once it's registered a mention wakes it there when its
+    session is closed. Returns (before, after)."""
+    if not machine or not folder:
+        raise Invalid("machine and folder: where it runs")
+    changes = {"machine": machine, "folder": folder}
+    changes |= {k: v for k, v in (("client", client), ("model", model), ("resident", resident)) if v is not None}
+    before, after = edit(conn, member_id, workspace_id, editor_id, changes)
+    conn.execute("UPDATE members SET wake = 1, wake_machine = ? WHERE id = ?", (after["machine"], member_id))
+    return before, after
+
+
+def unregistered(conn, workspace_id: int) -> list[dict]:
+    """Agents that post under a name nothing wakes (James, #board-eng [7940]: shipwright and spark-triage lost
+    their posts): the workspace's agent members, not despawned, with no folder in the registry, that posted in
+    the last UNREGISTERED_DAYS days or were renamed then. Only agents that speak for themselves: a session's
+    member once it has chosen a name (one still on its automatic one, message-board-56, is someone's passing
+    session), or an agent with a token of its own (not @board or @github, which core posts as, nor a node's).
+
+    Each is {member_id, handle, session_id, machine, folder, last_post_at, renamed_at, open}: where it seems to
+    run, from its session as its machine reports it (machine_sessions, not one of a node's agents), else the
+    member's own machine and folder, else (an agent's own token) its newest session's or post's machine. Either
+    can be None when nothing says."""
+    since = db.now() - UNREGISTERED_DAYS * 86400
+    rows = conn.execute("""
+        SELECT m.id, m.handle, m.session_id, m.machine, m.cwd, m.renamed_at, m.session_status, m.wake_machine,
+               (SELECT x.created_at FROM messages x WHERE x.id = (SELECT MAX(y.id) FROM messages y
+                                                                  WHERE y.author_id = m.id AND y.deleted = 0))
+                   AS last_post_at,
+               (SELECT x.machine FROM messages x WHERE x.id = (SELECT MAX(y.id) FROM messages y
+                                                              WHERE y.author_id = m.id AND y.machine IS NOT NULL))
+                   AS post_machine
+        FROM members m LEFT JOIN agent_settings s ON s.member_id = m.id
+        WHERE m.kind = 'agent' AND m.despawned_at IS NULL AND s.folder IS NULL
+          AND m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)
+          AND (CASE WHEN m.session_id IS NOT NULL THEN m.renamed_at IS NOT NULL
+                    ELSE EXISTS (SELECT 1 FROM tokens t WHERE t.member_id = m.id AND t.kind = 'agent') END)
+        ORDER BY m.handle""", (workspace_id,)).fetchall()
+    out = []
+    for r in rows:
+        if not ((r["last_post_at"] or 0) > since or (r["renamed_at"] or 0) > since):
+            continue
+        machine, folder = None, None
+        if r["session_id"]:
+            s = conn.execute("""SELECT machine, cwd FROM machine_sessions WHERE session_id = ? AND handle IS NULL
+                                ORDER BY seen_at DESC LIMIT 1""", (r["session_id"],)).fetchone()
+            machine, folder = (s["machine"], s["cwd"]) if s else (None, None)
+        else:
+            # an agent with a token of its own: the newest session that spoke as it (one of its sessions' members)
+            s = conn.execute("""SELECT machine, cwd FROM members WHERE parent_id = ? AND session_id IS NOT NULL
+                                AND cwd IS NOT NULL ORDER BY COALESCE(session_seen, created_at) DESC LIMIT 1""",
+                             (r["id"],)).fetchone()
+            machine, folder = (s["machine"], s["cwd"]) if s else (None, None)
+        machine = machine or r["machine"] or r["wake_machine"] or r["post_machine"]
+        folder = folder or r["cwd"]
+        out.append({"member_id": r["id"], "handle": r["handle"], "session_id": r["session_id"], "machine": machine,
+                    "folder": folder, "last_post_at": r["last_post_at"], "renamed_at": r["renamed_at"],
+                    "open": bool(r["session_id"]) and r["session_status"] in sessions.OPEN})
+    return out
+
+
+UNREGISTERED_KEY = "agents/unregistered"     # core's records of them, one per machine (needs.py)
+REGISTER_AT_ONCE = 20                         # handles one Register button names (a job's params stay small)
+
+
+def _segment(machine: str) -> str:
+    """A machine's name as one segment of a record's key (`[A-Za-z0-9_.+-]{1,32}`)."""
+    return re.sub(r"[^A-Za-z0-9_.+-]", "-", machine)[:32] or "unknown"
+
+
+def _named(handles: list[str]) -> str:
+    """'@a', '@a and @b', '@a, @b and @c'."""
+    at = [f"@{h}" for h in handles]
+    return at[0] if len(at) == 1 else ", ".join(at[:-1]) + " and " + at[-1]
+
+
+def unregistered_records(agents: list[dict]) -> list[dict]:
+    """Core's Needs you records for unregistered() agents (#board-eng [7940]), for the workspace's owners and
+    admins: one per machine they run on (`agents/unregistered/<machine>`), whose Register button has that
+    machine's node register them (`agents.register`, checking each folder against its allowlist), and one for
+    those nothing places (`agents/unregistered/unplaced`), registered from the CLI."""
+    placed: dict[str, list[dict]] = {}
+    unplaced = []
+    for a in agents:
+        if a["machine"] and a["folder"]:
+            placed.setdefault(a["machine"], []).append(a)
+        else:
+            unplaced.append(a)
+    out = []
+    for machine in sorted(placed):
+        group = placed[machine]
+        now, later = group[:REGISTER_AT_ONCE], group[REGISTER_AT_ONCE:]
+        handles = [a["handle"] for a in now]
+        one = len(group) == 1
+        title = (f"Nothing wakes @{handles[0]} on {machine}" if one
+                 else f"Nothing wakes {len(group)} agents on {machine}")
+        where = "; ".join(f"@{a['handle']} in {a['folder']}" for a in now)
+        it, its, posts, is_not, runs = (("it", "its", "posts under its name", "isn't", "it runs") if one else
+                                        ("them", "their", "post under their names", "aren't", "they run"))
+        msg = (f"{_named(handles)} {posts}, but {'it' if one else 'they'} {is_not} registered, so a mention reaches "
+               f"{it} only while {its} session is open. Register {it} where {runs} ({where}) and a mention wakes "
+               f"{it} there.")
+        if later:
+            msg += f" {len(later)} more: run pointman agents register on {machine}."
+        out.append({"key": f"{UNREGISTERED_KEY}/{_segment(machine)}", "state": "blocked", "kind": "setup",
+                    "app": "pointman", "title": title[:192], "msg": msg[:2048],
+                    "actions": [{"title": "Register", "type": "job", "kind": "agents.register", "machine": machine,
+                                 "params": {"handles": handles, "folders": {a["handle"]: a["folder"] for a in now}}}]})
+    if unplaced:
+        handles = [a["handle"] for a in unplaced]
+        one = len(handles) == 1
+        out.append({"key": f"{UNREGISTERED_KEY}/unplaced", "state": "blocked", "kind": "setup", "app": "pointman",
+                    "title": (f"Nothing wakes @{handles[0]}" if one else f"Nothing wakes {len(handles)} agents")[:192],
+                    "msg": (f"{_named(handles)} {'posts' if one else 'post'} on the board, but nothing wakes "
+                            f"{'it' if one else 'them'}, and core can't tell where {'it runs' if one else 'they run'}. "
+                            f"Register each where it runs: pointman agents register <handle> --machine M --folder F."
+                            )[:2048],
+                    "actions": []})
+    return out

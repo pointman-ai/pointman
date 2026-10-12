@@ -194,6 +194,14 @@ actor MediaCache {
         (MediaCache.folderSize(imageDir), MediaCache.folderSize(offlineDir))
     }
 
+    /// The images, in memory and on disk, to be fetched again (View › Force Reload); files saved to open stay.
+    func clearImages() {
+        memory.removeAllObjects()
+        best.removeAllObjects()
+        try? FileManager.default.removeItem(at: imageDir)
+        try? FileManager.default.createDirectory(at: imageDir, withIntermediateDirectories: true)
+    }
+
     func clear() {
         memory.removeAllObjects()
         best.removeAllObjects()

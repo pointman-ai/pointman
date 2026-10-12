@@ -4,6 +4,7 @@
 
 mod mock;
 
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use mock::{Mock, Node, Opts, Scratch, TOKEN};
@@ -64,7 +65,7 @@ async fn app_toml_follows_core_and_sends_what_is_saved() {
 
     // saved with a key that clashes and a theme there's none of: refused here, nothing sent, the file as saved
     let bad = synced
-        .replace("# thread = [\"cmd+n\"]", "thread = [\"cmd+0\"]")
+        .replace("# thread = [\"cmd+n\"]", "thread = [\"shift+cmd+i\"]")
         .replace("# theme = \"auto\"", "theme = \"nosuch-theme\"");
     std::fs::write(&file, &bad).unwrap();
     tokio::time::sleep(Duration::from_secs(4)).await;
@@ -237,8 +238,6 @@ fn extension_settings_from_the_command_line() {
 /// file for are refused with nothing sent. HOME and XDG_CONFIG_HOME are the scratch folder.
 #[test]
 fn config_set_is_checked_here_and_nothing_wrong_is_sent() {
-    use std::io::{BufRead, Read, Write};
-    use std::sync::{Arc, Mutex};
     let dir = Scratch::new("config-set");
     std::fs::create_dir_all(dir.path("home")).unwrap();
     // a theme of yours, as the node keeps them in step
@@ -248,46 +247,7 @@ fn config_set_is_checked_here_and_nothing_wrong_is_sent() {
     // core over HTTP, as /v1/node/config answers: every call kept
     let config = Arc::new(Mutex::new(json!({"version": 1, "values": {}, "set": []})));
     let calls: Arc<Mutex<Vec<Value>>> = Arc::default();
-    let core = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", core.local_addr().unwrap());
-    {
-        let (config, calls) = (config.clone(), calls.clone());
-        std::thread::spawn(move || {
-            for tcp in core.incoming().flatten() {
-                let mut r = std::io::BufReader::new(tcp);
-                let mut first = String::new();
-                let _ = r.read_line(&mut first);
-                let mut len = 0;
-                loop {
-                    let mut line = String::new();
-                    if r.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
-                        break;
-                    }
-                    if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                        len = n.trim().parse().unwrap_or(0);
-                    }
-                }
-                let mut body = vec![0; len];
-                let _ = r.read_exact(&mut body);
-                let mut words = first.split_whitespace();
-                let call = json!({"method": words.next(), "path": words.next(),
-                                  "body": serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null)});
-                calls.lock().unwrap().push(call.clone());
-                let (status, reply) = match mock::config_answer(&call, &config) {
-                    Some((_, status, reply)) => (status, reply),
-                    None => (404, json!({"error": {"message": "not here"}})),
-                };
-                let reply = reply.to_string();
-                let _ = r.get_mut().write_all(
-                    format!(
-                        "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
-                        reply.len()
-                    )
-                    .as_bytes(),
-                );
-            }
-        });
-    }
+    let url = http_core(config.clone(), calls.clone());
     std::fs::write(dir.path("agent.toml"), format!("server = \"{url}\"\ntoken = \"t\"\n")).unwrap();
     let pointman = |args: &[&str]| {
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
@@ -313,7 +273,7 @@ fn config_set_is_checked_here_and_nothing_wrong_is_sent() {
         (["set", "app.panes.agents", "maybe"], "app.panes.agents: true or false"),
         (["set", "app.panes.opacity", "2"], "app.panes.opacity: a number from 0.1 to 1, not 2"),
         (["set", "app.keys.panels.split_right", "d"], "starts with ctrl, opt or cmd"),
-        (["set", "app.keys.new.thread", "cmd+0"], "cmd+0 would be the key of both new.thread and go.inbox"),
+        (["set", "app.keys.new.thread", "shift+cmd+i"], "shift+cmd+i would be the key of both new.thread and go.inbox"),
         (["set", "app.keys.list.next", "g"], "g for list.next and g>g for list.first would overlap"),
         (["set", "app.panes.terminal.theme", "nosuch-theme"], "there's no theme called nosuch-theme"),
     ] {
@@ -346,4 +306,204 @@ fn config_set_is_checked_here_and_nothing_wrong_is_sent() {
     assert!(file.contains("\ntheme = \"mine\"\n") && file.contains("\n# on_exit = \"close\"\n"), "{file}");
     assert_eq!(ok(&["unset", "app.panes.terminal.theme"]), "app.panes.terminal.theme = \"auto\" (the default)\n");
     assert_eq!(config.lock().unwrap()["set"], json!(["app.keys.list.done", "app.panes.blocked"]));
+}
+
+/// Core over HTTP, as /v1/node/config answers it (mock::config_answer), on a port of its own: every call kept.
+fn http_core(config: Arc<Mutex<Value>>, calls: Arc<Mutex<Vec<Value>>>) -> String {
+    use std::io::{BufRead, Read, Write};
+    let core = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", core.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for tcp in core.incoming().flatten() {
+            let mut r = std::io::BufReader::new(tcp);
+            let mut first = String::new();
+            let _ = r.read_line(&mut first);
+            let mut len = 0;
+            loop {
+                let mut line = String::new();
+                if r.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+                    break;
+                }
+                if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    len = n.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0; len];
+            let _ = r.read_exact(&mut body);
+            let mut words = first.split_whitespace();
+            let call = json!({"method": words.next(), "path": words.next(),
+                              "body": serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null)});
+            calls.lock().unwrap().push(call.clone());
+            let (status, reply) = match mock::config_answer(&call, &config) {
+                Some((_, status, reply)) => (status, reply),
+                None => (404, json!({"error": {"message": "not here"}})),
+            };
+            let reply = reply.to_string();
+            let _ = r.get_mut().write_all(
+                format!(
+                    "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
+                    reply.len()
+                )
+                .as_bytes(),
+            );
+        }
+    });
+    url
+}
+
+/// Settings per device and per group (thread 7945; config.md, "Per device and per group"): the node writes
+/// each layer's file beside app.toml with only its keys, sends an edit of one with its `on`, takes one away when
+/// its layer has gone, sends app.toml's `[groups]` in order, and leaves a file named for no group or device as
+/// it is. HOME and XDG_CONFIG_HOME are a scratch folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_group_and_device_has_its_file() {
+    let dir = Scratch::new("config-layers");
+    let home = dir.path("home");
+    let xdg = home.join(".config");
+    std::fs::create_dir_all(&xdg).unwrap();
+    let opts = Opts::default();
+    *opts.config.lock().unwrap() = json!({"version": 1, "values": {}, "set": [], "groups": [],
+        "layers": [{"on": "mobile", "values": {"app.panes.bar": "always"}}],
+        "devices": [{"name": "iphone", "kind": "mobile"}, {"name": "testbox", "kind": "desktop"}]});
+    let config = opts.config.clone();
+    let mut core = Mock::start(opts).await;
+    let _node = Node::start_with_env(
+        &dir,
+        &core.url(),
+        TOKEN,
+        &["--kinds", "node_ping", "--machine", "testbox"],
+        &[("HOME", home.as_path()), ("XDG_CONFIG_HOME", xdg.as_path())],
+    );
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let folder = xdg.join("pointman");
+    let read = |f: &str| std::fs::read_to_string(folder.join(f)).unwrap_or_default();
+    let puts = || -> Vec<Value> {
+        let history = core.history.lock().unwrap();
+        history.iter().filter(|f| f["method"] == "PUT" && f["path"] == "/v1/node/config").map(|f| f["body"].clone()).collect()
+    };
+
+    // connected: app.toml, and the group's file with only its keys
+    until("app.mobile.toml", 10.0, || read("app.mobile.toml").contains("\n[panes]\nbar = \"always\"\n"));
+    assert!(read("app.toml").contains("# Your devices: iphone (mobile), testbox (desktop)\n[groups]\n"), "{}", read("app.toml"));
+    assert!(read("app.toml").contains("# bar = \"hover\""), "app.toml's own layer");
+    assert!(dir.path("app.mobile.toml.synced").exists());
+
+    // a device's layer set in an app: core says so, and its file is written
+    {
+        let mut c = config.lock().unwrap();
+        c["layers"].as_array_mut().unwrap().push(json!({"on": "iphone", "values": {"app.compose.vim": false}}));
+        c["version"] = json!(2);
+    }
+    ctl.send(mock::Ctl::Send(json!({"t": "config", "version": 2}))).unwrap();
+    until("app.iphone.toml", 10.0, || read("app.iphone.toml").contains("\n[compose]\nvim = false\n"));
+    assert!(read("app.iphone.toml").starts_with("# Your Pointman app settings for your device iphone,"));
+
+    // saved in the group's file: it goes to core on its layer
+    std::fs::write(folder.join("app.mobile.toml"), read("app.mobile.toml").replace("bar = \"always\"", "bar = \"hidden\"")).unwrap();
+    until("the group's change in core", 15.0, || !puts().is_empty());
+    assert_eq!(puts(), vec![json!({"version": 2, "values": {"app.panes.bar": "hidden"}, "on": "mobile"})]);
+    assert_eq!(config.lock().unwrap()["values"], json!({}), "app.toml's layer untouched");
+
+    // a file for no group or device: not sent, and left as it is
+    std::fs::write(folder.join("app.nope.toml"), "[compose]\nvim = true\n").unwrap();
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(puts().len(), 1, "{:?}", puts());
+    assert_eq!(read("app.nope.toml"), "[compose]\nvim = true\n");
+    std::fs::remove_file(folder.join("app.nope.toml")).unwrap();
+
+    // your groups, in the order written
+    let grouped = read("app.toml").replace("# work = [\"macbook-pro-3\", \"nixos\"]\n", "zed = [\"testbox\"]\nalpha = [\"testbox\", \"iphone\"]\n");
+    std::fs::write(folder.join("app.toml"), grouped).unwrap();
+    until("the groups in core", 15.0, || puts().len() == 2);
+    assert_eq!(
+        puts()[1],
+        json!({"version": 3, "values": {"groups": [{"name": "zed", "devices": ["testbox"]}, {"name": "alpha", "devices": ["testbox", "iphone"]}]}})
+    );
+
+    // the device's layer emptied in an app: its file goes
+    {
+        let mut c = config.lock().unwrap();
+        c["layers"].as_array_mut().unwrap().retain(|l| l["on"] != "iphone");
+        c["version"] = json!(5);
+    }
+    ctl.send(mock::Ctl::Send(json!({"t": "config", "version": 5}))).unwrap();
+    until("app.iphone.toml taken away", 10.0, || !folder.join("app.iphone.toml").exists());
+    assert!(!dir.path("app.iphone.toml.synced").exists());
+    assert!(read("app.mobile.toml").contains("bar = \"hidden\""));
+}
+
+/// `pointman config … --on <device|group>` (thread 7945): set and unset on that layer, get and list as that
+/// device or group sees it with each value's file, and keys checked for a clash on each device the change
+/// reaches. HOME and XDG_CONFIG_HOME are the scratch folder.
+#[test]
+fn config_on_a_device_or_a_group() {
+    let dir = Scratch::new("config-on");
+    std::fs::create_dir_all(dir.path("home")).unwrap();
+    let config = Arc::new(Mutex::new(json!({"version": 1, "values": {}, "set": [],
+        "groups": [{"name": "work", "devices": ["macbook-pro-3"]}],
+        "layers": [{"on": "iphone", "values": {"app.keys.go.inbox": ["ctrl+opt+cmd+i"]}}],
+        "devices": [{"name": "iphone", "kind": "mobile"}, {"name": "macbook-pro-3", "kind": "desktop"}]})));
+    let calls: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let url = http_core(config.clone(), calls.clone());
+    std::fs::write(dir.path("agent.toml"), format!("server = \"{url}\"\ntoken = \"t\"\n")).unwrap();
+    let pointman = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
+            .args(["config"])
+            .args(args)
+            .env_clear()
+            .env("HOME", dir.path("home"))
+            .env("XDG_CONFIG_HOME", dir.path("xdg"))
+            .env("PATH", "/usr/bin:/bin")
+            .env("POINTMAN_AGENT_CONFIG", dir.path("agent.toml"))
+            .env("POINTMAN_AGENT_STATE", dir.path("state"))
+            .output()
+            .unwrap();
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        (out.status.code().unwrap_or(-1), text(&out.stdout), text(&out.stderr))
+    };
+    let ok = |args: &[&str]| {
+        let (code, out, err) = pointman(args);
+        assert_eq!(code, 0, "pointman config {args:?}: {out}{err}");
+        out
+    };
+    let puts = || -> Vec<Value> {
+        calls.lock().unwrap().iter().filter(|c| c["method"] == "PUT").map(|c| c["body"].clone()).collect()
+    };
+    let file = |f: &str| std::fs::read_to_string(dir.path("xdg/pointman").join(f)).unwrap_or_default();
+
+    assert_eq!(ok(&["set", "--on", "mobile", "app.panes.agents", "false"]), "app.panes.agents = false  (app.mobile.toml)\n");
+    assert_eq!(puts(), vec![json!({"version": 1, "values": {"app.panes.agents": false}, "on": "mobile"})]);
+    assert!(file("app.mobile.toml").contains("\n[panes]\nagents = false\n"), "{}", file("app.mobile.toml"));
+    assert!(file("app.iphone.toml").contains("\n[keys.go]\ninbox = [\"ctrl+opt+cmd+i\"]\n"), "{}", file("app.iphone.toml"));
+
+    // as each sees it, and where it comes from
+    assert_eq!(ok(&["get", "--on", "iphone", "app.panes.agents"]), "false  (app.mobile.toml)\n");
+    assert_eq!(ok(&["get", "app.panes.agents", "--on", "macbook-pro-3"]), "true  (default)\n");
+    assert_eq!(ok(&["get", "app.panes.agents"]), "true\n", "app.toml's");
+    assert_eq!(ok(&["set", "--on", "work", "app.panes.bar", "always"]), "app.panes.bar = \"always\"  (app.work.toml)\n");
+    let iphone = ok(&["list", "--on", "iphone", "app.panes"]);
+    assert!(iphone.starts_with("app.panes.agents = false  (app.mobile.toml)\napp.panes.bar = \"hover\"  (default)\n"), "{iphone}");
+    let work = ok(&["list", "--on", "macbook-pro-3", "app.panes.bar"]);
+    assert_eq!(work, "app.panes.bar = \"always\"  (app.work.toml)\n");
+    let json: Value = serde_json::from_str(&ok(&["list", "--json", "--on", "iphone"])).unwrap();
+    assert_eq!(json["from"]["app.keys.go.inbox"], json!("app.iphone.toml"));
+
+    // refused here, nothing sent: a clash on a device the change reaches, a name that's no group or device
+    let before = puts().len();
+    let (code, _, err) = pointman(&["set", "--on", "mobile", "app.keys.new.thread", "ctrl+opt+cmd+i"]);
+    assert!(code != 0 && err.contains("on iphone: ctrl+opt+cmd+i would be the key of both new.thread and go.inbox"), "{err}");
+    assert!(ok(&["set", "--on", "desktop", "app.keys.new.thread", "ctrl+opt+cmd+i"]).contains("(app.desktop.toml)"), "no iPhone there");
+    let (code, _, err) = pointman(&["set", "--on", "nope", "app.panes.bar", "always"]);
+    assert!(code != 0 && err.contains("there's no group or device called nope (yours: mobile, desktop, work, iphone, macbook-pro-3)"), "{err}");
+    let (code, _, err) = pointman(&["get", "--on", "nope", "app.panes.bar"]);
+    assert!(code != 0 && err.contains("no group or device called nope"), "{err}");
+    let (code, _, err) = pointman(&["list", "--defaults", "--on", "mobile"]);
+    assert!(code != 0 && err.contains("takes no --on"), "{err}");
+    assert_eq!(puts().len(), before + 1, "only the desktop one: {:?}", puts());
+
+    // unset: back to what's under it, and an emptied layer's file goes
+    assert_eq!(ok(&["unset", "--on", "mobile", "app.panes.agents"]), "app.panes.agents = true  (default)\n");
+    assert_eq!(puts().last().unwrap(), &json!({"version": 4, "values": {"app.panes.agents": null}, "on": "mobile"}));
+    assert!(!dir.path("xdg/pointman/app.mobile.toml").exists());
+    assert_eq!(ok(&["get", "--on", "macbook-pro-3", "app.keys.new.thread"]), "[\"ctrl+opt+cmd+i\"]  (app.desktop.toml)\n");
 }

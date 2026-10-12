@@ -24,7 +24,7 @@ use tokio::sync::Notify;
 use tracing::{info, warn};
 
 use super::common::{self, short, Env, Fixed, Part, ACTIONS};
-use super::{clients, mcp, HERDR_PART, NODE_PART};
+use super::{accounts, clients, mcp, HERDR_PART, NODE_PART};
 use crate::extensions::Extensions;
 use crate::jobs::Outcome;
 use crate::proto::Command;
@@ -67,6 +67,21 @@ pub struct Options {
     pub token: String,
     /// This program, as it started (an update replaces the file).
     pub exe: PathBuf,
+    /// Claude Code's MCP logs (claude_logs.rs): whether channels work on this machine's login.
+    pub claude_logs: PathBuf,
+    /// The sessions this node started on another account than the machine's own login (rota's), by session
+    /// id: their channel logs say nothing of this login's org.
+    pub other_accounts: Option<OtherAccounts>,
+}
+
+/// [`Options::other_accounts`]: the waker's.
+pub type OtherAccounts = Arc<dyn Fn() -> std::collections::HashSet<String> + Send + Sync>;
+
+/// What the last check found of the machine's own login, for its records (accounts.rs).
+#[derive(Default, Clone)]
+pub struct AccountsSeen {
+    pub login: Option<accounts::Login>,
+    pub heard: Option<crate::claude_logs::Evidence>,
 }
 
 /// What core said in its answer to the last report.
@@ -88,6 +103,7 @@ pub struct Health {
     runner: Arc<dyn common::Runner>,
     registry: Arc<common::Registry>,
     unheard: AtomicBool,
+    accounts: Mutex<AccountsSeen>,
 }
 
 /// This machine as core names its node builds: aarch64-macos, x86_64-linux, …
@@ -101,6 +117,19 @@ fn platform_name() -> Option<String> {
         _ => return None,
     };
     Some(format!("{arch}-{os}"))
+}
+
+/// The newest channel log of a session on this machine's own login (claude_logs.rs), when its org decides
+/// whether channels work (a file read: call it off the runtime's threads).
+fn channels_heard(
+    logs: &Path,
+    login: Option<&accounts::Login>,
+    other: Option<OtherAccounts>,
+) -> Option<crate::claude_logs::Evidence> {
+    login.filter(|l| l.logged_in && l.org_decides())?;
+    let other = other.map(|f| f()).unwrap_or_default();
+    let skip = |e: &crate::claude_logs::Evidence| e.session_id.as_ref().is_some_and(|s| other.contains(s));
+    crate::claude_logs::newest_channel_heard(logs, accounts::evidence_since(), accounts::EVIDENCE_FILES, &skip)
 }
 
 fn sha256_file(path: &Path) -> Option<String> {
@@ -127,6 +156,7 @@ impl Health {
             runner,
             registry,
             unheard: AtomicBool::new(false),
+            accounts: Mutex::default(),
         })
     }
 
@@ -235,14 +265,20 @@ impl Health {
             self.o.allow_file.clone(),
             self.o.missing_behaviors.lock().unwrap().clone(),
         );
-        let (clients, behaviors, servers) = tokio::task::spawn_blocking(move || {
+        let (logs, other) = (self.o.claude_logs.clone(), self.o.other_accounts.clone());
+        let (clients, behaviors, servers, seen) = tokio::task::spawn_blocking(move || {
             env.folders = folders();
             let behaviors = behavior_parts(&dir, &allow, &env.machine, &missing);
-            (clients::parts(&env), behaviors, mcp::parts(&env))
+            let (clients, login) = clients::parts_and_login(&env);
+            let seen = AccountsSeen { heard: channels_heard(&logs, login.as_ref(), other), login };
+            (clients, behaviors, mcp::parts(&env), seen)
         })
         .await
         .unwrap_or_default();
         out.extend(clients.iter().map(Part::value));
+        let account = accounts::default_part(seen.login.as_ref(), seen.heard.as_ref(), &self.o.machine);
+        out.extend(account.map(|p| p.value()));
+        *self.accounts.lock().unwrap() = seen;
         if let Some(x) = &self.o.extensions {
             out.extend(x.health_parts().await);
         }
@@ -252,6 +288,11 @@ impl Health {
         let mut seen = BTreeSet::new();
         out.retain(|p| seen.insert(p["id"].as_str().unwrap_or_default().to_string()));
         out
+    }
+
+    /// What the last check found of the machine's own login (accounts.rs's records come from it).
+    pub fn accounts_seen(&self) -> AccountsSeen {
+        self.accounts.lock().unwrap().clone()
     }
 
     /// `node`: this pointman-node, and whether it's the build core has for this platform.
@@ -766,6 +807,8 @@ mod tests {
                 server: "http://127.0.0.1:9".into(),
                 token: "t".into(),
                 exe,
+                claude_logs: d.join("claude-cli-nodejs"),
+                other_accounts: None,
             },
             Arc::new(common::System),
             Arc::new(common::Registry::new(Arc::new(|_: &str| None))),

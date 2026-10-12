@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Generic, Literal, TypeVar
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import ConfigDict, BaseModel, Field, model_validator
 
 from .. import agent_registry, board, decisions, projects, vault
 
@@ -810,7 +810,9 @@ class AvailableOut(BaseModel):
     """Someone you could @mention, and whether they'd answer now."""
     member: AuthorOut
     status: str | None = Field(None, description="working (on something now) | live (using the board) | "
-                                                  "wakes (a node starts it when mentioned) | none: away")
+                                                  "wakes (core wakes it when mentioned) | none: away")
+    registered: bool | None = Field(None, description="an agent: in the registry with a machine and folder, so a "
+                                                      "mention can wake it; false: nothing wakes it (null: a person)")
     activity: str | None = Field(None, description="working: what on")
     description: str | None = None
     machine: str | None = Field(None, description="an agent session's machine")
@@ -867,6 +869,52 @@ class AgentChanges(BaseModel):
     mcp_servers: list[str] | None = Field(None, description="MCP servers' names, the whole list; [] or null for none")
     permissions: list[str] | None = Field(None, description="Claude Code permission rules, the whole list; [] or null "
                                                             "for none")
+
+
+class AgentRegistration(BaseModel):
+    """Where core wakes an agent from now on: its machine and folder (the machine's node still checks the folder
+    against its own allowlist at every wake)."""
+    machine: str = Field(min_length=1, max_length=64)
+    folder: str = Field(min_length=1, max_length=500, description="an absolute path there, or ~/…")
+    client: str | None = Field(None, description="claude | codex | gemini [default: as it was, else claude]")
+    model: str | None = None
+    resident: bool | None = Field(None, description="lives in an open session (herdr) instead of a run per wake")
+    session_id: str | None = Field(None, min_length=1, max_length=64,
+                                   description="the Claude session it is (`pointman agents move`): 409 when the "
+                                               "handle is another session's member; kept as the agent's one "
+                                               "session, which core resumes when it wakes it")
+
+
+class AgentSessionOut(BaseModel):
+    """An agent's conversation as core knows it (`pointman agents move`, MB-418): each part null when core
+    doesn't know it."""
+    handle: str
+    session_id: str | None = Field(None, description="its session member's own, else the one core keeps for it "
+                                                     "(the session its wakes resume), else its newest run's")
+    folder: str | None = Field(None, description="the registry's, else its member's, else that session's as its "
+                                                 "machine reports it")
+    machine: str | None = Field(None, description="the registry's, else its member's, else where that session's "
+                                                  "machine reports it")
+    open: bool | None = Field(None, description="that session is open now: its machine reports it open, or its "
+                                                "node as a resident session (null with no session)")
+
+
+class NodeAgentRegistration(AgentRegistration):
+    """A node registering an agent for a person's tap (the `agents.register` job it's doing)."""
+    job: int = Field(description="the agents.register job, running on this node")
+
+
+class UnregisteredAgentOut(BaseModel):
+    """An agent that posts under its name but that nothing wakes: no machine and folder in the registry."""
+    id: str = Field(examples=["mem_42"])
+    handle: str
+    session: bool = Field(description="a Claude Code session's member that chose a name (set_name), not an agent "
+                                      "with a token of its own")
+    open: bool = Field(description="its session is open now (it reads the board itself until it closes)")
+    machine: str | None = Field(None, description="where it seems to run: its session's machine, as reported")
+    folder: str | None = Field(None, description="and its folder there")
+    last_post_at: str | None = None
+    renamed_at: str | None = None
 
 
 class NewChannel(BaseModel):
@@ -1603,18 +1651,47 @@ class LayoutOut(BaseModel):
                                                         "shared one")
 
 
+class ConfigGroupOut(BaseModel):
+    """One of the person's own groups of devices, app.toml's [groups]: its file is app.<name>.toml."""
+    name: str = Field(examples=["work"])
+    devices: list[str] = Field(examples=[["macbook-pro-3", "nixos"]], description="device names, as in pane addresses")
+
+
+class ConfigLayerOut(BaseModel):
+    """One layer as core keeps it, one file: app.toml (`on` null), app.<group>.toml or app.<device>.toml."""
+    on: str | None = Field(None, examples=["mobile"], description="null: every device (app.toml); else a group or device")
+    values: dict[str, Any]
+
+
+class ConfigDeviceOut(BaseModel):
+    name: str = Field(examples=["iphone"], description="as in pane addresses")
+    kind: str = Field(examples=["mobile"], description="mobile or desktop: the built-in group it reads")
+
+
 class ConfigOut(BaseModel):
-    """A person's settings (MB-364): the same on every device of theirs, and in ~/.config/pointman/app.toml."""
+    """A person's settings (MB-364) as one device ends up with them (docs/dev/config.md, "Per device and per
+    group"): app.toml, then the device's built-in group, the groups that hold it, then its own file; a later
+    one wins, key by key."""
+    model_config = ConfigDict(populate_by_name=True)
     version: int = Field(description="0: none set yet")
-    values: dict[str, Any] = Field(description="the keys they set; a key not here is at its default, which the clients know")
-    set: list[str] = Field(default_factory=list, description="the keys they set themselves")
+    device: str | None = Field(None, description="the asking app's device; null for a token with none (the CLI's, a node's): app.toml's view")
+    values: dict[str, Any] = Field(description="the keys set in this device's layers; a key not here is at its default, which the clients know")
+    from_: dict[str, str] = Field(default_factory=dict, alias="from",
+                                  description="each key's file: app.toml, app.mobile.toml, app.work.toml, app.iphone.toml")
+    groups: list[ConfigGroupOut] = Field(default_factory=list, description="app.toml's [groups], in order: a later one wins")
+    set: list[str] = Field(default_factory=list, description="the keys in `values`")
     updated_at: str | None = None
     updated_by: str | None = Field(None, description="who changed them last (a handle)")
+    layers: list[ConfigLayerOut] | None = Field(None, description="with ?layers=1: every layer as kept, for the node's files")
+    devices: list[ConfigDeviceOut] | None = Field(None, description="with ?layers=1: the person's devices and their kinds")
 
 
 class ConfigIn(BaseModel):
     version: int = Field(description="the version you read (0 for none yet): 409 with `current` if it moved on")
-    values: dict[str, Any] = Field(description="only these keys change; null puts one back to its default")
+    values: dict[str, Any] = Field(description="only these keys change, on the layer `on`; null takes one off it. "
+                                               "`groups` (app.toml's [groups], a list of {name, devices}) with no `on`")
+    on: str | None = Field(None, examples=["mobile"],
+                           description="the layer: null (every device, app.toml), mobile, desktop, one of your groups, or one of your devices")
 
 
 class ThemeOut(BaseModel):
@@ -1784,6 +1861,9 @@ class TerminalOut(BaseModel):
 class NewDevice(BaseModel):
     name: str = Field(min_length=1, max_length=64, examples=["James's iPhone"])
     key: str = Field(max_length=200, description="the P-256 public key, base64 of its 65-byte X9.63 form (04‖X‖Y)")
+    kind: Literal["mobile", "desktop"] | None = Field(
+        None, description="mobile (iOS, iPadOS) or desktop (the Mac): the built-in group its settings read. A new "
+                          "device says it; one registering again without it keeps its own")
 
 
 class DeviceOut(BaseModel):

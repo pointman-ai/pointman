@@ -107,12 +107,15 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
     """Everyone but you and the Mac daemon, for choosing whom to @mention. Whoever posted in
     this thread comes first, then this channel (most recent first); then agents that would answer
     now ("working": a woken session is on something; "live": used the board in the last few
-    minutes; "wakes": the Mac starts it when mentioned and the Mac is online), the named agents
+    minutes; "wakes": core wakes it when mentioned, waking.wakeable), the named agents
     before sessions working elsewhere, then everyone else. Each row is
-    the member plus status, active, last_in_thread, last_in_channel and last_active, and for a
-    working one what it's doing now (activity)."""
+    the member plus status, active, last_in_thread, last_in_channel and last_active, for a
+    working one what it's doing now (activity), and whether an agent is in the registry (registered:
+    one that isn't, nothing wakes, #board-eng [7940])."""
+    from . import waking
+
     now = db.now()
-    mac_online = (conn.execute("SELECT MAX(last_seen) FROM agents").fetchone()[0] or 0) > now - 120
+    registered, wakes = waking.wakeable(conn)
     daemons = {r[0] for r in conn.execute("SELECT member_id FROM tokens WHERE role = 'daemon'")}
     working = {r[0]: r[1] for r in conn.execute("SELECT member_id, activity FROM agent_runs WHERE status = 'running'")}
 
@@ -142,18 +145,19 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
         elif m["session_id"]:                    # one agent session (sessions.py)
             if m["session_status"] in sessions.OPEN:
                 status = "working" if m["session_status"] == "busy" else "live"
-            elif m["wake"] and mac_online and (m["session_seen"] or 0) > now - sessions.RECENT_CLOSED:
-                status = "wakes"                 # closed: the Mac resumes it when mentioned
+            elif m["handle"] in wakes:
+                status = "wakes"                 # closed, and registered: core wakes it when mentioned
             else:
                 status = None
         elif (m["last_seen"] or 0) > now - LIVE_SECONDS:
             status = "live"
-        elif m["wake"] and mac_online:
+        elif m["handle"] in wakes:
             status = "wakes"
         else:
             status = None
         seen = [t for t in (m["last_seen"], anywhere.get(m["id"])) if t]
         out.append({**dict(m), "status": status, "active": m["kind"] == "agent" and status is not None,
+                    "registered": m["kind"] == "agent" and m["handle"] in registered,
                     "activity": working.get(m["id"]),
                     "last_in_thread": in_thread.get(m["id"]), "last_in_channel": in_channel.get(m["id"]),
                     "last_active": max(seen) if seen else None, "last_post": last_public.get(m["id"])})

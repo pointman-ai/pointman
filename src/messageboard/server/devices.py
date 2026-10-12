@@ -62,22 +62,31 @@ def fingerprint(key: str) -> str:
     return "-".join(h[i:i + 4] for i in range(0, 16, 4))
 
 
-def add(conn, member_id: int, token_id: int | None, name: str, key: str) -> tuple[dict, bool]:
+KINDS = ("mobile", "desktop")
+
+
+def add(conn, member_id: int, token_id: int | None, name: str, key: str, kind: str | None = None) -> tuple[dict, bool]:
     """A person's device: (it, whether it's new). The same key again is the same device, now on the token
     that sent it (an app signed in again), since that's how core knows which device a call is from (its
-    panes, panes.py)."""
+    panes, panes.py). Its `kind`, `mobile` (iOS, iPadOS) or `desktop` (the Mac), is the built-in group its
+    settings read (person_config); a device registering again without one keeps the kind it has."""
     public_key(key)
     fp = fingerprint(key)
+    if kind is not None and kind not in KINDS:
+        raise Refused("kind: mobile or desktop")
     row = conn.execute("SELECT * FROM devices WHERE member_id = ? AND fingerprint = ?", (member_id, fp)).fetchone()
     if row is not None:
-        if row["token_id"] != token_id:
-            row = conn.execute("UPDATE devices SET token_id = ? WHERE id = ? RETURNING *", (token_id, row["id"])).fetchone()
+        if row["token_id"] != token_id or (kind is not None and row["kind"] != kind):
+            row = conn.execute("UPDATE devices SET token_id = ?, kind = COALESCE(?, kind) WHERE id = ? RETURNING *",
+                               (token_id, kind, row["id"])).fetchone()
         return dict(row), False
+    if kind is None:
+        raise Refused("kind: a new device says whether it's mobile (iOS, iPadOS) or desktop (the Mac)")
     if conn.execute("SELECT COUNT(*) FROM devices WHERE member_id = ?", (member_id,)).fetchone()[0] >= MAX_DEVICES:
         raise Refused(f"at most {MAX_DEVICES} devices: remove one first", 409)
-    row = conn.execute("""INSERT INTO devices (member_id, token_id, name, public_key, fingerprint, created_at)
-                          VALUES (?, ?, ?, ?, ?, ?) RETURNING *""",
-                       (member_id, token_id, name, key, fp, db.now())).fetchone()
+    row = conn.execute("""INSERT INTO devices (member_id, token_id, name, public_key, fingerprint, created_at, kind)
+                          VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *""",
+                       (member_id, token_id, name, key, fp, db.now(), kind)).fetchone()
     return dict(row), True
 
 

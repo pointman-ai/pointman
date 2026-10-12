@@ -90,6 +90,15 @@ source = "macos/MessageBoardMac/App/Notifier.swift"
 platforms = ["Mac"]
 
 [[group.setting]]
+key = "appZoom"
+type = "enum"
+default = 1
+values = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]
+doc = "The whole app's zoom, as a browser's: View › Actual Size (⌘0), Zoom In (⌘+) and Zoom Out (⌘−). The window's content is laid out narrower and drawn bigger, and reflows; the toolbar stays as it is. A terminal's or a web page's own text isn't zoomed: the same keys change its font or its page zoom while it has the focus, and a project's timeline while it shows."
+source = "macos/MessageBoardMac/App/AppZoom.swift"
+platforms = ["Mac"]
+
+[[group.setting]]
 key = "terminalApp"
 type = "enum"
 default = "pointman"

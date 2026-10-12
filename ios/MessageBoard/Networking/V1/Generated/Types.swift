@@ -109,7 +109,9 @@ internal protocol APIProtocol: Sendable {
     func removeAvatar(_ input: Operations.RemoveAvatar.Input) async throws -> Operations.RemoveAvatar.Output
     /// Get Config
     ///
-    /// Your settings: the ones you set (the apps and the CLI know every setting's default).
+    /// Your settings as this device ends up with them: app.toml, its kind's group, the groups that hold it and
+    /// its own file, a later one winning, each key with the file it came from (the apps and the CLI know every
+    /// setting's default).
     ///
     /// - Remark: HTTP `GET /me/config`.
     /// - Remark: Generated from `#/paths//me/config/get(getConfig)`.
@@ -119,7 +121,7 @@ internal protocol APIProtocol: Sendable {
     /// Change some of your settings, with the version you read: 409 with `current` if another device of
     /// yours changed them since; 400 for a key that isn't an `app.*` name, or a value too big or of no kind
     /// core keeps. Core doesn't know the settings: the clients check a value before they send it. Your apps
-    /// get `config.updated`.
+    /// get `config.updated`, each with its own view.
     ///
     /// - Remark: HTTP `PUT /me/config`.
     /// - Remark: Generated from `#/paths//me/config/put(putConfig)`.
@@ -1624,19 +1626,27 @@ extension APIProtocol {
     }
     /// Get Config
     ///
-    /// Your settings: the ones you set (the apps and the CLI know every setting's default).
+    /// Your settings as this device ends up with them: app.toml, its kind's group, the groups that hold it and
+    /// its own file, a later one winning, each key with the file it came from (the apps and the CLI know every
+    /// setting's default).
     ///
     /// - Remark: HTTP `GET /me/config`.
     /// - Remark: Generated from `#/paths//me/config/get(getConfig)`.
-    internal func getConfig(headers: Operations.GetConfig.Input.Headers = .init()) async throws -> Operations.GetConfig.Output {
-        try await getConfig(Operations.GetConfig.Input(headers: headers))
+    internal func getConfig(
+        query: Operations.GetConfig.Input.Query = .init(),
+        headers: Operations.GetConfig.Input.Headers = .init()
+    ) async throws -> Operations.GetConfig.Output {
+        try await getConfig(Operations.GetConfig.Input(
+            query: query,
+            headers: headers
+        ))
     }
     /// Put Config
     ///
     /// Change some of your settings, with the version you read: 409 with `current` if another device of
     /// yours changed them since; 400 for a key that isn't an `app.*` name, or a value too big or of no kind
     /// core keeps. Core doesn't know the settings: the clients check a value before they send it. Your apps
-    /// get `config.updated`.
+    /// get `config.updated`, each with its own view.
     ///
     /// - Remark: HTTP `PUT /me/config`.
     /// - Remark: Generated from `#/paths//me/config/put(putConfig)`.

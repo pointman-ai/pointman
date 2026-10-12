@@ -16,6 +16,7 @@ use std::time::Duration;
 use regex::Regex;
 use serde_json::{json, Value};
 
+use super::accounts::Login;
 use super::common::{argv, newer, short, version_in, Env, Fixed, Part, RunError};
 
 /// Each client and its npm package (health.py's CLIENTS): where its newest version is when no package
@@ -119,31 +120,33 @@ fn look(env: &Env, name: &str) -> Option<Seen> {
     Some(Seen { path, version, latest, state, why })
 }
 
+/// The machine's own Claude login (`claude auth status --json`), which accounts.rs reads too; None when it
+/// can't say.
+fn claude_login(env: &Env, path: &Path) -> Option<Login> {
+    let r = env.run(&argv(path, &["auth", "status", "--json"]), None, ASK).ok()?;
+    Login::parse(&r.stdout)
+}
+
 /// None when it can't say (and gemini never can).
-fn signed_in(env: &Env, name: &str, path: &Path) -> Option<bool> {
+fn signed_in(env: &Env, name: &str, path: &Path, login: &mut Option<Login>) -> Option<bool> {
     match name {
         "claude" => {
-            let r = env.run(&argv(path, &["auth", "status", "--json"]), None, ASK).ok()?;
-            let out = r.stdout.trim();
-            if out.is_empty() {
-                return Some(false);
-            }
-            let v: Value = serde_json::from_str(out).ok()?;
-            Some(v.get("loggedIn") == Some(&Value::Bool(true)))
+            *login = claude_login(env, path);
+            login.as_ref().map(|l| l.logged_in)
         }
         "codex" => env.run(&argv(path, &["login", "status"]), None, ASK).ok().map(|r| r.ok()),
         _ => None,
     }
 }
 
-fn part(env: &Env, name: &str) -> Option<Part> {
+fn part(env: &Env, name: &str, login: &mut Option<Login>) -> Option<Part> {
     let Seen { path, version, latest, state, mut why } = look(env, name)?;
     let mut needs = vec![];
     if let Some(l) = latest.as_deref().filter(|l| newer(Some(l), version.as_deref())) {
         needs.push("update");
         why.push(format!("{l} is out"));
     }
-    if signed_in(env, name, &path) == Some(false) {
+    if signed_in(env, name, &path, login) == Some(false) {
         needs.push("auth");
         why.push(format!("not signed in: run `{}` on {}", sign_in(name), env.machine));
     }
@@ -159,8 +162,17 @@ fn part(env: &Env, name: &str) -> Option<Part> {
 }
 
 /// `client/claude`, `client/codex`, `client/gemini`: each one installed here.
+#[cfg(test)]
 pub fn parts(env: &Env) -> Vec<Part> {
-    CLIENTS.iter().filter_map(|(name, _)| part(env, name)).collect()
+    parts_and_login(env).0
+}
+
+/// [`parts`], and the machine's own Claude login as claude said it while it was asked whether it's signed in
+/// (None without claude, or when it couldn't say), for accounts.rs.
+pub fn parts_and_login(env: &Env) -> (Vec<Part>, Option<Login>) {
+    let mut login = None;
+    let parts = CLIENTS.iter().filter_map(|(name, _)| part(env, name, &mut login)).collect();
+    (parts, login)
 }
 
 fn sessions(n: usize) -> String {

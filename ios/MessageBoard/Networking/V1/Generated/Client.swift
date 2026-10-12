@@ -10,7 +10,7 @@ import struct Foundation.Data
 import struct Foundation.Date
 #endif
 import HTTPTypes
-/// Core 0.1.0. Ids are opaque strings; errors are `{"error": {"code", "message"}}`; lists page with `after` and `next`.
+/// Core 0.1.0. Ids are opaque strings; errors are `{"error": {"code", "message"}}`; lists page with `after` and `next`. Every number in a body is finite and within ±2^53.
 internal struct Client: APIProtocol {
     /// The underlying HTTP client.
     private let client: UniversalClient
@@ -902,7 +902,9 @@ internal struct Client: APIProtocol {
     }
     /// Get Config
     ///
-    /// Your settings: the ones you set (the apps and the CLI know every setting's default).
+    /// Your settings as this device ends up with them: app.toml, its kind's group, the groups that hold it and
+    /// its own file, a later one winning, each key with the file it came from (the apps and the CLI know every
+    /// setting's default).
     ///
     /// - Remark: HTTP `GET /me/config`.
     /// - Remark: Generated from `#/paths//me/config/get(getConfig)`.
@@ -920,6 +922,20 @@ internal struct Client: APIProtocol {
                     method: .get
                 )
                 suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "on",
+                    value: input.query.on
+                )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "layers",
+                    value: input.query.layers
+                )
                 converter.setAcceptHeader(
                     in: &request.headerFields,
                     contentTypes: input.headers.accept
@@ -950,6 +966,28 @@ internal struct Client: APIProtocol {
                         preconditionFailure("bestContentType chose an invalid content type.")
                     }
                     return .ok(.init(body: body))
+                case 422:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.GetConfig.Output.UnprocessableContent.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.HTTPValidationError.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .unprocessableContent(.init(body: body))
                 default:
                     return .undocumented(
                         statusCode: response.status.code,
@@ -967,7 +1005,7 @@ internal struct Client: APIProtocol {
     /// Change some of your settings, with the version you read: 409 with `current` if another device of
     /// yours changed them since; 400 for a key that isn't an `app.*` name, or a value too big or of no kind
     /// core keeps. Core doesn't know the settings: the clients check a value before they send it. Your apps
-    /// get `config.updated`.
+    /// get `config.updated`, each with its own view.
     ///
     /// - Remark: HTTP `PUT /me/config`.
     /// - Remark: Generated from `#/paths//me/config/put(putConfig)`.
