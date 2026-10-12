@@ -2009,4 +2009,8 @@ class DeviceOut(BaseModel):
     kind: Literal["mobile", "desktop", "machine"] = Field(
         description="mobile (iOS, iPadOS) or desktop (the Mac), an app's; or machine, a machine's own key that its "
                     "node registered (`sudo pointman machine key`), let in and removed as any device is")
+    app: str | None = Field(None, examples=["app_12"],
+                            description="the app sign-in it registered from (GET /v1/apps), so Remove can sign it out "
+                                        "too (DELETE /v1/apps/{app}); two devices can share one. None for a machine, "
+                                        "and once that sign-in is gone")
 

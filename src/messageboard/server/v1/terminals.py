@@ -290,11 +290,18 @@ def close_terminal(term: str, request: Request, w: Workspace = Depends(workspace
 # ---------------------------------------------------------------- device keys (devices.py, MB-272)
 
 
-def device_out(d: dict, token_id: int | None, roots: dict[str, list[str]]) -> DeviceOut:
+def device_out(d: dict, token_id: int | None, roots: dict[str, list[str]], apps: set[int] = frozenset()) -> DeviceOut:
+    """`apps`: the person's app sign-ins (app_tokens), each device's own named as `app` while it's there."""
+    app = encode("app", d["token_id"]) if d["kind"] != devices.MACHINE and d["token_id"] in apps else None
     return DeviceOut(id=encode("device", d["id"]), name=d["name"], key=d["public_key"], fingerprint=d["fingerprint"],
                      created_at=iso(d["created_at"]), current=d["token_id"] == token_id, shares=d["share_panes"],
                      state=devices.state(d, roots), approved_by=d["approved_by"], roots_on=roots.get(d["fingerprint"], []),
-                     kind=d["kind"])
+                     kind=d["kind"], app=app)
+
+
+def app_tokens(c: sqlite3.Connection, member_id: int) -> set[int]:
+    """This person's app sign-ins, as GET /v1/apps lists them (loupe, thread 9175 [9208])."""
+    return {r["id"] for r in c.execute("SELECT id FROM tokens WHERE member_id = ? AND kind = 'app'", (member_id,))}
 
 
 def node_device(d: dict, roots: dict[str, list[str]]) -> dict:
@@ -340,15 +347,15 @@ def add_device(body: NewDevice, request: Request, response: Response, p=Depends(
                                 body="A new device wants to join. Let it in from one of yours (Settings › Devices).",
                                 member_id=p.member_id, data={"device": encode("device", d["id"])})
     response.status_code = 201 if new else 200
-    return device_out(d, p.token_id, devices.roots_of(c, p.member_id))
+    return device_out(d, p.token_id, devices.roots_of(c, p.member_id), app_tokens(c, p.member_id))
 
 
 @router.get("/me/devices", response_model=list[DeviceOut], tags=["you"])
 def list_devices(p=Depends(person), c: sqlite3.Connection = Depends(conn)):
     """Your devices' keys, oldest first, each with whether it's in: a root (pinned on a machine), joined
     (let in by one that's in) or waiting. A change is a `device.updated` event."""
-    roots = devices.roots_of(c, p.member_id)
-    return [device_out(d, p.token_id, roots) for d in devices.of(c, [p.member_id])]
+    roots, apps = devices.roots_of(c, p.member_id), app_tokens(c, p.member_id)
+    return [device_out(d, p.token_id, roots, apps) for d in devices.of(c, [p.member_id])]
 
 
 @router.delete("/me/devices/{device}", status_code=204, tags=["you"])
@@ -468,7 +475,8 @@ def join_device(device: str, body: DeviceSigned, p=Depends(person), c: sqlite3.C
     a_device(c, p)
     target = own_device(c, p.member_id, device)
     let_in(c, p, p.member_id, target, body.signed)
-    return device_out(own_device(c, p.member_id, device), p.token_id, devices.roots_of(c, p.member_id))
+    return device_out(own_device(c, p.member_id, device), p.token_id, devices.roots_of(c, p.member_id),
+                      app_tokens(c, p.member_id))
 
 
 def let_in(c: sqlite3.Connection, p, member_id: int, target: dict, signed: Signed, ws_id: int | None = None) -> None:
@@ -521,7 +529,8 @@ def leave_device(device: str, body: DeviceSigned, p=Depends(person), c: sqlite3.
                                                    "by": signer, "left": [d["fingerprint"] for d in gone]}, wid)
     except devices.Refused as e:
         raise refused_device(e) from None
-    return device_out(own_device(c, p.member_id, device), p.token_id, devices.roots_of(c, p.member_id))
+    return device_out(own_device(c, p.member_id, device), p.token_id, devices.roots_of(c, p.member_id),
+                      app_tokens(c, p.member_id))
 
 
 @router.get("/node/devices/{fingerprint}/chain", include_in_schema=False)

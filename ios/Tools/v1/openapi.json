@@ -1274,6 +1274,14 @@
    "DeviceOut": {
     "description": "An app's own key, made in its Secure Enclave: every machine trusts it once it's in, pinned on a machine\n(`pointman init`) or let in by one of your devices that's in (docs/dev/terminals-signing.md).",
     "properties": {
+     "app": {
+      "description": "the app sign-in it registered from (GET /v1/apps), so Remove can sign it out too (DELETE /v1/apps/{app}); two devices can share one. None for a machine, and once that sign-in is gone",
+      "examples": [
+       "app_12"
+      ],
+      "title": "App",
+      "type": "string"
+     },
      "approved_by": {
       "description": "joined: the fingerprint of the device that let it in",
       "examples": [

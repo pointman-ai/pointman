@@ -559,3 +559,29 @@ def test_a_machine_lets_in_only_with_its_own_key_and_once_its_in(core):
     assert states(c, james)["iPad"] == ("waiting", None, [])
     assert c.post(f"/v1/node/devices/{ipad.id}/join", headers=studio, json={"signed": sig}).status_code == 200
     assert states(c, james)["iPad"] == ("joined", here.fp, [])
+
+
+def test_each_device_names_its_sign_in_so_remove_can_sign_it_out_too(core):
+    """A device's `app` is the sign-in it registered from (GET /v1/apps), for Remove to sign it out too (loupe,
+    thread 9175 [9208]). Two devices on one sign-in share it (James's Mac and iPhone did), a machine has none, and
+    it's gone once that app is signed out."""
+    c, james = core["c"], core["james"]
+    phone = register(c, james, "James's iPhone")
+    again = register(c, james, "James's iPhone, its new key", signed_in=phone)
+    mine = {a["name"]: a["id"] for a in c.get("/v1/apps", headers=phone.headers).json()}
+    listed = {d["id"]: d["app"] for d in c.get("/v1/me/devices", headers=phone.headers).json()}
+    assert listed[phone.id] == listed[again.id] == mine["James's iPhone"]
+
+    node = make_token(core["data"], "studio-key", "agent")
+    resident = {"machine": "studio-key", "sessions": []}
+    assert c.post("/api/agent/resident", headers=node, json=resident).status_code == 200
+    _, key = device_key()
+    machine = c.post("/v1/node/devices", headers=node, json={"name": "studio-key", "key": key}).json()
+    assert {d["id"]: d["app"] for d in c.get("/v1/me/devices", headers=phone.headers).json()}[machine["id"]] is None
+
+    ipad = register(c, james, "James's iPad")
+    signed_in = mine["James's iPhone"]
+    assert c.delete(f"/v1/apps/{signed_in}", headers=ipad.headers).status_code == 204
+    after = {d["id"]: d["app"] for d in c.get("/v1/me/devices", headers=ipad.headers).json()}
+    assert after[phone.id] is None and after[again.id] is None
+    assert after[ipad.id] is not None

@@ -29,6 +29,8 @@ struct MyDevice: Decodable, Identifiable, Equatable {
     var approvedBy: String?
     /// "mobile", "desktop", or "machine" for a machine's own key
     var kind: String?
+    /// the app sign-in it registered from (`GET /v1/apps`), which Remove signs out too; none for a machine
+    var app: String?
 
     var isIn: Bool { state == .root || state == .joined }
     var isMachine: Bool { kind == "machine" }
@@ -44,12 +46,12 @@ struct MyDevice: Decodable, Identifiable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, key, fingerprint, current, state, kind
+        case id, name, key, fingerprint, current, state, kind, app
         case approvedBy = "approved_by"
     }
 
     init(id: String, name: String, key: String, fingerprint: String, current: Bool = false, state: State? = nil,
-         approvedBy: String? = nil, kind: String? = nil) {
+         approvedBy: String? = nil, kind: String? = nil, app: String? = nil) {
         self.id = id
         self.name = name
         self.key = key
@@ -58,6 +60,7 @@ struct MyDevice: Decodable, Identifiable, Equatable {
         self.state = state
         self.approvedBy = approvedBy
         self.kind = kind
+        self.app = app
     }
 
     init(from decoder: Decoder) throws {
@@ -70,6 +73,7 @@ struct MyDevice: Decodable, Identifiable, Equatable {
         state = try? c.decodeIfPresent(State.self, forKey: .state)
         approvedBy = try c.decodeIfPresent(String.self, forKey: .approvedBy)
         kind = try c.decodeIfPresent(String.self, forKey: .kind)
+        app = try c.decodeIfPresent(String.self, forKey: .app)
     }
 }
 
@@ -138,6 +142,25 @@ struct DeviceNetwork: Equatable {
             }
         }
         return out
+    }
+
+    /// What Remove does about a device's sign-in to the board, which is apart from its key (James was
+    /// surprised his removed iPhone could still read the board: loupe, thread 9175 [9208]).
+    enum SignIn: Equatable {
+        /// its own sign-in, signed out with it
+        case signsOut(String)
+        /// this device's sign-in too (James's Mac and iPhone shared one): signing it out would sign this out
+        case sharesThis
+        /// a machine's node, which stays connected
+        case node
+        /// this device, or a sign-in that's gone already
+        case none
+    }
+
+    func signIn(of d: MyDevice) -> SignIn {
+        if d.isMachine { return .node }
+        guard !d.current, let app = d.app else { return .none }
+        return app == this?.app ? .sharesThis : .signsOut(app)
     }
 
     /// This device's old key (it let this one in, under the same name), kept on the board unused.
@@ -303,8 +326,10 @@ extension AppModel {
         await refreshDevices()
     }
 
+    /// Remove also signs the device out of the board when it has a sign-in of its own (loupe, 9175 [9208]).
     func remove(_ device: MyDevice) async throws {
         guard let api else { return }
+        let signIn = DeviceNetwork(devices: myDevices ?? []).signIn(of: device)
         try await OwnerCheck.ask("remove \(device.name)")
         if device.isIn {
             guard let ws = try await workspaceID(BoardV1(api)) else { return }
@@ -313,6 +338,14 @@ extension AppModel {
             try await DeviceRegistration.forget(device, api: api)
         }
         await refreshDevices()
+        if case .signsOut(let app) = signIn {
+            do {
+                try await BoardV1(api).signOut(app: app)
+            } catch {
+                throw VaultWrite.Problem("\(device.name) is removed but still signed in: \(LoadFailure(error).message) "
+                                         + "Sign it out under Apps signed in as you.")
+            }
+        }
     }
 }
 
@@ -371,7 +404,9 @@ struct DevicesSection: View {
             .confirmationDialog(removing.map { "Remove \($0.name)?" } ?? "",
                                 isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                                 titleVisibility: .visible, presenting: removing) { d in
-                Button("Remove", role: .destructive) { Task { await act(d) { try await model.remove(d) } } }
+                Button(Self.removeTitle(d, net: DeviceNetwork(devices: model.myDevices ?? [])), role: .destructive) {
+                    Task { await act(d) { try await model.remove(d) } }
+                }
                 Button("Cancel", role: .cancel) {}
             } message: { d in
                 Text(Self.removing(d, net: DeviceNetwork(devices: model.myDevices ?? [])))
@@ -388,9 +423,20 @@ struct DevicesSection: View {
         return "None of your devices is in yet. Make this one the first: run `pointman init` at a machine's own terminal and check its fingerprint, \(net.this.map { DeviceJoin.plain($0.fingerprint) } ?? "…"), there. Then let your others in from here."
     }
 
-    /// What Remove says it does, before it's done, naming each device that leaves with it.
+    /// "Remove and Sign Out" when Remove signs the device out of the board too.
+    static func removeTitle(_ d: MyDevice, net: DeviceNetwork) -> String {
+        if case .signsOut = net.signIn(of: d) { return "Remove and Sign Out" }
+        return "Remove"
+    }
+
+    /// What Remove says it does, before it's done, naming each device that leaves with it, and saying
+    /// plainly what happens to its sign-in to the board.
     static func removing(_ d: MyDevice, net: DeviceNetwork) -> String {
-        guard d.isIn else { return "\(d.name) comes off your list. If it's yours, it shows again when its app next starts." }
+        let signIn = net.signIn(of: d)
+        guard d.isIn else {
+            if case .signsOut = signIn { return "\(d.name) comes off your list and is signed out of the board: it needs a new pairing to come back." }
+            return "\(d.name) comes off your list. If it's yours, it shows again when its app next starts." + signedIn(signIn)
+        }
         var words = "\(d.name) leaves every machine within a minute."
         let with = net.leavingWith(d)
         if !with.isEmpty {
@@ -402,7 +448,17 @@ struct DevicesSection: View {
         if d.current || with.contains(where: \.current) {
             words += " This device then opens nothing until another of yours lets it in again."
         }
-        return words
+        return words + signedIn(signIn)
+    }
+
+    /// The sign-in, in one line: what stays, or what goes.
+    private static func signedIn(_ s: DeviceNetwork.SignIn) -> String {
+        switch s {
+        case .signsOut: " It's signed out of the board too, and needs a new pairing to come back."
+        case .sharesThis: " It stays signed in to the board: it shares this device's sign-in. Pair it again (Pair a device) to give it its own."
+        case .node: " Its node stays connected to the board."
+        case .none: ""
+        }
     }
 
     private func load() async {
@@ -536,7 +592,9 @@ struct DeviceWaitingCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("device-waiting-\(device.id)")
         .confirmationDialog("Remove \(device.name)?", isPresented: $notMine, titleVisibility: .visible) {
-            Button("Remove", role: .destructive) { Task { await act { try await model.remove(device) } } }
+            Button(DevicesSection.removeTitle(device, net: DeviceNetwork(devices: model.myDevices ?? [])), role: .destructive) {
+                Task { await act { try await model.remove(device) } }
+            }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(DevicesSection.removing(device, net: DeviceNetwork(devices: model.myDevices ?? [])))
