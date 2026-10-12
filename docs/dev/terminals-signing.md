@@ -154,6 +154,29 @@ somewhere should also be unpinned there (`pointman devices remove`).
 3. **Remove** signs `device.leave`: `POST /v1/me/devices/{device}/leave {signed}`. Core takes out that
    device and every join that hangs from it, and audits it.
 
+### Letting in asks who you are; nothing else does (James, 1018 [8603])
+- **On a phone or Mac:** **Let in** and **Remove** ask Face ID, Touch ID or the device's passcode first
+  (LocalAuthentication's device-owner check), then sign with no further prompt. Terminals, answers and
+  permissions never ask.
+- **On a machine:** `sudo pointman devices let-in <device>` (a fingerprint or a name). sudo's password, or
+  Touch ID where the Mac's sudo takes it, is the check.
+
+### Machines in the network
+Any device **or machine** that's in can let a new device in (James, 1018 [8588]).
+- **A machine's own key:** a P-256 key in the device format, made by `sudo pointman machine key` (which
+  `pointman init` runs). It's kept where only root reads it: `/Library/Application Support/Pointman/machine-sign.key`
+  on a Mac, `/etc/pointman/machine-sign.key` on Linux, 0600, owned by root. Agents run as the user, so they
+  can neither read it nor sign with it; only `sudo` can.
+- **It joins once, like a device:** the node registers its public half as one of its owner's devices, kind
+  `machine`, named after the machine (`POST /v1/node/devices {name, key}`, node token). It waits, the owner's
+  devices get the push ("Let studio in?"), and one Let in takes it in.
+- **Letting in from it:** `sudo pointman devices let-in <device>` signs `device.join` with the machine's key
+  and sends `POST /v1/node/devices/{device}/join {signed}` (node token). Core checks that the signer is this
+  node's own machine key and that it's in, then keeps the join as from any device. Chains run through
+  machines as through devices: a node checks keys, not kinds.
+- **The apps** list machines among your devices, as **In** or **Waiting**, with Let in and Remove as for any
+  device.
+
 ### No prompt per request
 §1's keys asked for Face ID or Touch ID for every signature. Now a key signs without asking while the device
 is unlocked (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, no biometry flag): the device's own lock is the
