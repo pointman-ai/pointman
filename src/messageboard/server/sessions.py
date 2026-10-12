@@ -345,6 +345,12 @@ def attach(conn, session_id: str, parent_id: int, name: str | None, cwd: str | N
     return mid
 
 
+def attached(conn, member_id: int) -> bool:
+    """Its channel's still attached: not closed (detach), nor run out (attach's `until`)."""
+    row = conn.execute("SELECT channel_until FROM members WHERE id = ?", (member_id,)).fetchone()
+    return bool(row and row["channel_until"] and row["channel_until"] > db.now())
+
+
 def detach(conn, session_id: str, parent_id: int) -> None:
     """The session's channel closed: it's woken for mentions again."""
     if agents_own(conn, session_id, parent_id):

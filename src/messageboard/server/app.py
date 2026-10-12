@@ -3146,15 +3146,16 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     # ------------------------------------------------------------ Claude Code channels (agent/channel.py)
 
     @app.get("/api/channel/next")
-    async def channel_next(session_id: str, after: int | None = None, name: str | None = None,
+    async def channel_next(request: Request, session_id: str, after: int | None = None, name: str | None = None,
                            cwd: str | None = None, wait: float = Query(50, ge=0, le=55),
                            p: Principal = Depends(token_principal), conn=Depends(get_db)):
         """Long poll for a session's channel (`mb channel`, with the session's own board token):
         its new mentions, DMs and people's replies in its threads, taken from its inbox as
         they're handed over. While it polls, the Mac doesn't start a copy of the session for
         them. The first call (no `after`) only returns where to start: what was already waiting
-        stays for check_inbox. With MB_NODE_SESSIONS_ONLY, a session no node started gets 403 saying how
-        to move it in (MB-418)."""
+        stays for check_inbox. It stops taking once its session has gone (its channel closed, or
+        the client with it). With MB_NODE_SESSIONS_ONLY, a session no node started gets 403 saying
+        how to move it in (MB-418)."""
         if sessions.node_only() and not await sessions.started_by_node(conn, changes, session_id,
                                                                        mcp_tools.REPORT_WAIT):
             raise HTTPException(403, sessions.not_from_node(conn, session_id))
@@ -3167,15 +3168,35 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
             return {"handle": handle, "items": [],
                     "cursor": conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0]}
         deadline = time.monotonic() + wait
-        while True:
-            seen = changes.inbox
-            after, items = await asyncio.to_thread(board.channel_take, conn, mid, after)
-            left = deadline - time.monotonic()
-            if items or left <= 0 or changes.closing:
-                return {"handle": handle, "items": items, "cursor": after}
-            # only a post, a mention or a DM's members can add to it: every session's channel looked again
-            # at every commit before (optimisation sprint, thread 6216)
-            await changes.until(lambda: changes.inbox > seen, min(left, 10))
+        gone = asyncio.Event()
+
+        async def listen() -> None:
+            """The client going (its session's process exited). Request.is_disconnected() never sees it here:
+            behind an @app.middleware it looks inside a cancelled scope, which drops the message."""
+            try:
+                while (await request.receive())["type"] != "http.disconnect":
+                    pass
+            finally:
+                gone.set()
+
+        listening = asyncio.create_task(listen())
+        try:
+            while True:
+                seen = changes.inbox
+                # its session's gone: what's come stays in its inbox for the waker, not taken by a poll nobody
+                # reads (nodemove, thread 8162 [8196]: a resident session put away lost the first post after it,
+                # to the poll in flight when it exited)
+                if gone.is_set() or not await asyncio.to_thread(sessions.attached, conn, mid):
+                    return {"handle": handle, "items": [], "cursor": after}
+                after, items = await asyncio.to_thread(board.channel_take, conn, mid, after)
+                left = deadline - time.monotonic()
+                if items or left <= 0 or changes.closing:
+                    return {"handle": handle, "items": items, "cursor": after}
+                # only a post, a mention or a DM's members can add to it: every session's channel looked again
+                # at every commit before (optimisation sprint, thread 6216)
+                await changes.until(lambda: changes.inbox > seen or gone.is_set(), min(left, 10))
+        finally:
+            listening.cancel()
 
     @app.delete("/api/channel/{session_id}")
     def channel_closed(session_id: str, p: Principal = Depends(token_principal), conn=Depends(get_db)):
