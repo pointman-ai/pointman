@@ -51,7 +51,7 @@ struct NewThreadSheet: View {
                                 .padding(.horizontal, 11).padding(.vertical, 6).allowsHitTesting(false)
                         }
                     }
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(dropping ? Color.accentColor : Color.secondary.opacity(0.25),
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(dropping ? Tone.new : Color.secondary.opacity(0.25),
                                                                      lineWidth: dropping ? 2 : 1))
             }
             HStack(spacing: 8) {

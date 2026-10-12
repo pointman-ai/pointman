@@ -40,7 +40,7 @@ struct Avatar: View {
                     .font(.system(size: size * 0.28, weight: .bold))
                     .foregroundStyle(Tone.ink)
                     .padding(size * 0.07)
-                    .background(Color.accentColor, in: Circle())
+                    .background(Tone.new, in: Circle())      // the theme's: in a sheet Color.accentColor is the system's (graphite)
                     .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
                     .offset(x: size * 0.08, y: size * 0.08)
             }
