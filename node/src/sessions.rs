@@ -393,6 +393,11 @@ impl Sessions {
         &self.opts.herdr_bin
     }
 
+    /// The node's own herdr session (`board`): a session moved in comes here from any other (MB-418).
+    pub fn herdr_session(&self) -> &str {
+        &self.opts.session
+    }
+
     /// Whether the node's herdr session is running now (it isn't started to find out).
     pub async fn running(&self) -> bool {
         self.herdr(false).await.is_ok()

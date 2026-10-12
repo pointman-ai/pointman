@@ -25,6 +25,7 @@ mod logs;
 mod lookups;
 mod mcp_bridge;
 mod media;
+mod moves;
 mod permissions;
 mod proto;
 mod questions;
@@ -255,6 +256,32 @@ enum AgentsCmd {
         /// Register every one listed without asking
         #[arg(long, short)]
         yes: bool,
+    },
+    /// A Claude Code session running elsewhere on this machine brought into this node, so the board detects,
+    /// wakes and opens it (MB-418): run it in the session's pane, or say where the session is. It's registered
+    /// with core as you; once it's idle, the node ends it there with /exit and resumes it in its own herdr
+    /// session, its name and conversation kept
+    Move {
+        /// Its name on the board
+        name: String,
+        /// The pane it runs in (`herdr --session <name> agent list`) [default: this one]
+        #[arg(long)]
+        pane: Option<String>,
+        /// The herdr session that pane is in [default: this pane's]
+        #[arg(long = "herdr-session")]
+        herdr_session: Option<String>,
+        /// Check it and say what would happen, changing nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// How this node's last move of it went
+        #[arg(long, conflicts_with_all = ["pane", "herdr_session", "dry_run", "cancel"])]
+        status: bool,
+        /// Stop a move that's still waiting for the session to be idle
+        #[arg(long, conflicts_with_all = ["pane", "herdr_session", "dry_run"])]
+        cancel: bool,
+        /// The node's socket [default: this machine's node's]
+        #[arg(long, hide = true)]
+        socket: Option<PathBuf>,
     },
     /// This node's wake.toml
     List,
@@ -714,6 +741,19 @@ fn main() -> Result<()> {
                 yes,
             })
         }
+        Cmd::Agents(AgentsArgs {
+            cmd: AgentsCmd::Move { name, pane, herdr_session, dry_run, status, cancel, socket },
+        }) => cli::agents::move_here(
+            &cli::agents::Move {
+                name: &name,
+                pane: pane.as_deref(),
+                herdr_session: herdr_session.as_deref(),
+                dry_run,
+                status,
+                cancel,
+            },
+            socket.as_deref(),
+        ),
         Cmd::Agents(AgentsArgs { cmd }) => {
             let (action, handle, server, dir, model) = match &cmd {
                 AgentsCmd::List => ("list", None, None, None, None),
@@ -723,7 +763,7 @@ fn main() -> Result<()> {
                 AgentsCmd::Remove { handle } => ("remove", handle.as_deref(), None, None, None),
                 AgentsCmd::Grant { handle, server } => ("grant", handle.as_deref(), server.as_deref(), None, None),
                 AgentsCmd::Revoke { handle, server } => ("revoke", handle.as_deref(), server.as_deref(), None, None),
-                AgentsCmd::Register { .. } => unreachable!("matched above"),
+                AgentsCmd::Register { .. } | AgentsCmd::Move { .. } => unreachable!("matched above"),
             };
             cli::setup::agents_here(&cli::setup::Agents { action, handle, server, dir, model })
         }
@@ -1112,7 +1152,7 @@ async fn run(a: RunArgs) -> Result<()> {
         name: cfg.name.into(),
         stream: stream.clone(),
         vault: vault.clone(),
-        waker: Some(waker),
+        waker: Some(waker.clone()),
         terminals: Some(terminals),
         questions: Some(questions),
         extensions: extensions.clone(),
@@ -1130,6 +1170,9 @@ async fn run(a: RunArgs) -> Result<()> {
         let sessions = sessions.clone();
         tokio::spawn(async move { sessions.rebuild().await });
     }
+    // sessions moved in from elsewhere (`pointman agents move`, MB-418), through the waker
+    let claude_dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| config::home().join(".claude"));
+    let moves = moves::Moves::new(waker.clone(), sessions.clone(), machine_name.clone(), claude_dir);
     let ctx = std::sync::Arc::new(socket::Ctx {
         stream,
         vault,
@@ -1137,6 +1180,7 @@ async fn run(a: RunArgs) -> Result<()> {
         machine: machine_name,
         extensions: extensions.clone(),
         added_kinds,
+        moves: Some(moves),
     });
     tokio::spawn(socket::serve(listener, socket_path.clone(), ctx));
 

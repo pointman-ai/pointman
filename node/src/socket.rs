@@ -31,6 +31,8 @@ pub struct Ctx {
     /// What its flags add to `--kinds` (`--reports`' health checks): an `update` keeps them, as it
     /// keeps the extensions'.
     pub added_kinds: Vec<String>,
+    /// Sessions moved into the node (`pointman agents move`, MB-418).
+    pub moves: Option<Arc<crate::moves::Moves>>,
 }
 
 /// Binds the socket: its directory made if needed (0700), a stale file from an earlier run removed,
@@ -157,6 +159,11 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
                 (Some(x), Some((part, action))) if part.starts_with("extension/") => x.fix(&part, &action).await,
                 _ => crate::health::fix(line, &ctx.machine),
             },
+            // a session moved into the node (MB-418): only from this socket, never from core
+            op if crate::moves::OPS.contains(&op) => match &ctx.moves {
+                Some(m) => m.answer(op, line).await,
+                None => Err("this node doesn't move sessions in".into()),
+            },
             _ => match serde_json::from_str::<sessions::Request>(line) {
                 Ok(req) => ctx.sessions.handle(req).await,
                 Err(e) => Err(format!("not an op line: {e}")),
@@ -257,6 +264,7 @@ mod tests {
             machine: "studio".into(),
             extensions: None,
             added_kinds: vec!["health.check".into()],
+            moves: None,
         };
         let v: Value = serde_json::from_str(&answer("nope", &ctx).await).unwrap();
         assert_eq!((v["status"].as_u64(), v["id"].is_null()), (Some(400), true));

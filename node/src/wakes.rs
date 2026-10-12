@@ -1047,6 +1047,79 @@ impl Launched {
     }
 }
 
+/// A session as [`Waker::configure`] makes it: the wake as the node takes it, its folder resolved, its
+/// command line and env, the behaviours it asked for that this node lacks, and its MCP servers by name.
+struct Configured {
+    wake: Wake,
+    folder: PathBuf,
+    argv: Vec<String>,
+    env: Vec<(String, String)>,
+    missing: Vec<String>,
+    servers: Vec<String>,
+}
+
+/// A Claude Code session moved into the node (`pointman agents move`, MB-418): the agent, the folder it
+/// runs in, its conversation, and its settings in core's registry (core's answer to registering it), so it
+/// starts as core's later wakes start it.
+#[derive(Debug, Clone, Default)]
+pub struct MoveSpec {
+    pub handle: String,
+    pub folder: String,
+    pub session_id: String,
+    pub model: Option<String>,
+    /// `board` or `all`, as the registry says
+    pub mcp: String,
+    pub mcp_servers: Vec<String>,
+    pub permissions: Vec<String>,
+}
+
+impl MoveSpec {
+    /// As a wake to resume it, with no prompt: the node builds its config as it does a wake's.
+    fn wake(&self) -> Result<Wake, String> {
+        if !sessions::valid_handle(&self.handle) {
+            return Err(format!("{:?} isn't a handle this node runs", self.handle));
+        }
+        if !valid_uuid(&self.session_id) {
+            return Err("the session id isn't a UUID".into());
+        }
+        if let Some(m) = self.model.as_deref().filter(|m| !valid_model(m)) {
+            return Err(format!("{m:?} isn't a model name"));
+        }
+        let mcp = match self.mcp.as_str() {
+            "" | "board" => Mcp::Board,
+            "all" => Mcp::All,
+            other => return Err(format!("mcp {other:?}: board or all")),
+        };
+        Ok(Wake {
+            run_id: 0,
+            handle: self.handle.clone(),
+            thread: 0,
+            folder: self.folder.clone(),
+            client: "claude".into(),
+            model: self.model.clone(),
+            mcp,
+            permission_mode: "auto".into(),
+            allowed_tools: Vec::new(),
+            session_id: self.session_id.clone(),
+            resume: true,
+            // argv's first argument, which resume_argv drops: a moved session starts with no prompt
+            prompt: "(moved)".into(),
+            behaviors: Vec::new(),
+            add_dirs: Vec::new(),
+            mcp_servers: self.mcp_servers.clone(),
+            permissions: self.permissions.clone(),
+            resident: true,
+        })
+    }
+}
+
+/// What a move's check found: where it would start, and the MCP servers it would have.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MovePlan {
+    pub folder: PathBuf,
+    pub servers: Vec<String>,
+}
+
 /// A resident command line (`argv`, prompt first) to resume its session: the same, without the prompt,
 /// `--resume` in place of `--session-id`.
 fn resume_argv(argv: &[String]) -> Vec<String> {
@@ -1354,83 +1427,19 @@ impl Waker {
             if wake.client == "codex" {
                 wake.resident = false;
             }
-            let allow = Allow::load(&self.opts.allow_file)?;
-            let folder = allow.check_folder(&wake.folder)?;
-            allow.check_client(&wake.client)?;
-            allow.apply_to(&mut wake)?;
-            // behaviours (MB-93): core says which, the node adds those it has and allows
-            let added = crate::behaviors::add(
-                &wake.prompt,
-                &wake.behaviors,
-                &wake.client,
-                &self.opts.extensions_dir,
-                &allow.extensions,
-            );
-            if !added.missing.is_empty() {
-                warn!(
-                    "agent.wake: @{} asked for behaviours this node lacks: {}",
-                    wake.handle,
-                    added.missing.join(", ")
-                );
+            let c = self.configure(wake, true)?;
+            if !c.missing.is_empty() {
+                warn!("agent.wake: @{} asked for behaviours this node lacks: {}", c.wake.handle, c.missing.join(", "));
             }
             {
                 let mut missing = self.missing_behaviors.lock().unwrap();
-                if added.missing.is_empty() {
-                    missing.remove(&wake.handle);
+                if c.missing.is_empty() {
+                    missing.remove(&c.wake.handle);
                 } else {
-                    missing.insert(wake.handle.clone(), added.missing.clone());
+                    missing.insert(c.wake.handle.clone(), c.missing.clone());
                 }
             }
-            wake.prompt = added.prompt;
-            wake.add_dirs = added.folders;
-            let cli = if wake.client == "codex" {
-                crate::codex::find().ok_or("Codex CLI isn't installed on this machine")?
-            } else {
-                self.opts.claude.clone().or_else(find_claude).ok_or("claude isn't installed on this machine")?
-            };
-            let given = expand(&wake.folder);
-            let (token, local) = self.opts.board.find(&wake.handle, &[given.as_path(), folder.as_path()]);
-            let token = token.ok_or_else(|| {
-                format!(
-                    "no board token for @{}: its token file ({}), or message-board in {}",
-                    wake.handle,
-                    self.opts.board.agents_dir.join(format!("{}.token", wake.handle)).display(),
-                    self.opts.board.claude_json.display()
-                )
-            })?;
-            let machine = machine_servers(&self.opts.board.claude_json, &folder);
-            let (mut config, strict) = mcp_config(&wake, &token, &self.opts.relay, dot_mcp(&folder), local);
-            if strict && wake.mcp_servers.iter().any(|g| !g.starts_with(crate::connectors::PREFIX)) {
-                let served = self.served.lock().unwrap().clone().map(|f| f()).unwrap_or_default();
-                let user = user_servers(&self.opts.board.claude_json);
-                if let Some(m) = config["mcpServers"].as_object_mut() {
-                    m.extend(granted_servers(&wake, &token, &self.opts.relay.exe, &user, &served));
-                }
-            }
-            if wake.resident {
-                // the board's channel, as the agent: in settings' allowedMcpServers with the rest of its own
-                if let Some(m) = config["mcpServers"].as_object_mut() {
-                    m.insert(CHANNEL.into(), channel_server(&self.opts.relay.exe, &self.opts.board_url, &token));
-                }
-            }
-            if wake.client == "codex" {
-                let (argv, env) = crate::codex::setup(&self.opts.state_dir, &wake, &config["mcpServers"])?;
-                return Ok((wake, folder, argv, env));
-            }
-            let file = write_mcp_config(&mcp_dir(&self.opts.state_dir), &wake.handle, &config)?;
-            let settings = strict.then(|| {
-                let own: Vec<String> =
-                    config["mcpServers"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
-                let wants = wake.mcp_servers.iter().any(|g| crate::connectors::is_connector(g));
-                let account = if wants { crate::connectors::listed(&cli) } else { Some(Vec::new()) };
-                let urls: Vec<String> = config["mcpServers"]
-                    .as_object()
-                    .map(|m| m.values().filter_map(|v| v["url"].as_str().map(str::to_string)).collect())
-                    .unwrap_or_default();
-                crate::connectors::settings(&own, &wake.mcp_servers, account.as_deref(), &machine, &urls)
-            });
-            let argv = argv(&cli, &wake, &file, settings.as_ref(), wake.resident);
-            Ok((wake, folder, argv, Vec::new()))
+            Ok((c.wake, c.folder, c.argv, c.env))
         })?;
         let configured = configuring.elapsed();
         if !wake.resident {
@@ -1565,6 +1574,74 @@ impl Waker {
         ))
     }
 
+    /// A wake's session, as the node starts it: checked against the allowlist (folder, client, the node's own
+    /// permission mode and tools), its behaviours added, its board token found, its MCP config (written
+    /// owner-only when `write`; else only its path, for a check that changes nothing) and its command line.
+    /// Reads files, so it runs off the runtime's threads.
+    fn configure(&self, wake: Wake, write: bool) -> Result<Configured, String> {
+        let mut wake = wake;
+        let allow = Allow::load(&self.opts.allow_file)?;
+        let folder = allow.check_folder(&wake.folder)?;
+        allow.check_client(&wake.client)?;
+        allow.apply_to(&mut wake)?;
+        // behaviours (MB-93): core says which, the node adds those it has and allows
+        let added =
+            crate::behaviors::add(&wake.prompt, &wake.behaviors, &wake.client, &self.opts.extensions_dir, &allow.extensions);
+        wake.prompt = added.prompt;
+        wake.add_dirs = added.folders;
+        let cli = if wake.client == "codex" {
+            crate::codex::find().ok_or("Codex CLI isn't installed on this machine")?
+        } else {
+            self.opts.claude.clone().or_else(find_claude).ok_or("claude isn't installed on this machine")?
+        };
+        let given = expand(&wake.folder);
+        let (token, local) = self.opts.board.find(&wake.handle, &[given.as_path(), folder.as_path()]);
+        let token = token.ok_or_else(|| {
+            format!(
+                "no board token for @{}: its token file ({}), or message-board in {}",
+                wake.handle,
+                self.opts.board.agents_dir.join(format!("{}.token", wake.handle)).display(),
+                self.opts.board.claude_json.display()
+            )
+        })?;
+        let machine = machine_servers(&self.opts.board.claude_json, &folder);
+        let (mut config, strict) = mcp_config(&wake, &token, &self.opts.relay, dot_mcp(&folder), local);
+        if strict && wake.mcp_servers.iter().any(|g| !g.starts_with(crate::connectors::PREFIX)) {
+            let served = self.served.lock().unwrap().clone().map(|f| f()).unwrap_or_default();
+            let user = user_servers(&self.opts.board.claude_json);
+            if let Some(m) = config["mcpServers"].as_object_mut() {
+                m.extend(granted_servers(&wake, &token, &self.opts.relay.exe, &user, &served));
+            }
+        }
+        if wake.resident {
+            // the board's channel, as the agent: in settings' allowedMcpServers with the rest of its own
+            if let Some(m) = config["mcpServers"].as_object_mut() {
+                m.insert(CHANNEL.into(), channel_server(&self.opts.relay.exe, &self.opts.board_url, &token));
+            }
+        }
+        let servers: Vec<String> = config["mcpServers"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
+        if wake.client == "codex" {
+            let (argv, env) = crate::codex::setup(&self.opts.state_dir, &wake, &config["mcpServers"])?;
+            return Ok(Configured { wake, folder, argv, env, missing: added.missing, servers });
+        }
+        let file = if write {
+            write_mcp_config(&mcp_dir(&self.opts.state_dir), &wake.handle, &config)?
+        } else {
+            mcp_dir(&self.opts.state_dir).join(format!("{}.json", wake.handle))
+        };
+        let settings = strict.then(|| {
+            let wants = wake.mcp_servers.iter().any(|g| crate::connectors::is_connector(g));
+            let account = if wants { crate::connectors::listed(&cli) } else { Some(Vec::new()) };
+            let urls: Vec<String> = config["mcpServers"]
+                .as_object()
+                .map(|m| m.values().filter_map(|v| v["url"].as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+            crate::connectors::settings(&servers, &wake.mcp_servers, account.as_deref(), &machine, &urls)
+        });
+        let argv = argv(&cli, &wake, &file, settings.as_ref(), wake.resident);
+        Ok(Configured { wake, folder, argv, env: Vec::new(), missing: added.missing, servers })
+    }
+
     /// Whether the session that just exited in this pane said Claude Code has no conversation to resume.
     async fn never_saved(&self, pane: &str) -> bool {
         let screen = self.sessions.screen(pane, false).await.unwrap_or_default();
@@ -1644,6 +1721,107 @@ impl Waker {
         }
         info!("agent.stop: @{handle}");
         Ok((answer["stopped"] == true).then_some("session"))
+    }
+
+    // ------------------------------------------------------------ sessions moved in (MB-418)
+
+    /// Whether a moved session could start here now, changing nothing: the allowlist, `claude`, its board
+    /// token and MCP config, as a wake's; and the agent has no run or open session of the node's already.
+    pub async fn plan_move(&self, spec: &MoveSpec) -> Result<MovePlan, String> {
+        let wake = spec.wake()?;
+        if let Some(run) = self.runs.has(&spec.handle) {
+            return Err(format!("@{} has run {run} going on this node: move it once that's ended", spec.handle));
+        }
+        let status = self
+            .sessions
+            .handle(sessions::Request {
+                op: "session.status".into(),
+                handle: Some(spec.handle.clone()),
+                ..Default::default()
+            })
+            .await?;
+        if let Some(state) = status["state"].as_str().filter(|s| !matches!(*s, "missing" | "exited")) {
+            return Err(format!(
+                "@{} already has a session in the node ({state}, pane {})",
+                spec.handle,
+                status["pane"].as_str().unwrap_or("?")
+            ));
+        }
+        let c = crate::runs::off_runtime(|| self.configure(wake, false))?;
+        Ok(MovePlan { folder: c.folder, servers: c.servers })
+    }
+
+    /// Starts a moved session in the node's herdr session as a resident one: `claude --resume <id>` with no
+    /// prompt, built as a wake's (the board as the agent, its channel, rota's account) and kept as a session
+    /// the node started, so it follows the account and core hears of it under its handle. Its pane and state;
+    /// one core woke meanwhile counts. One that doesn't get going is put away again.
+    pub async fn start_moved(&self, spec: &MoveSpec) -> Result<(String, String), String> {
+        let lock = self.wake_lock(&spec.handle);
+        let _one = lock.lock().await;
+        let wake = spec.wake()?;
+        let c = crate::runs::off_runtime(|| self.configure(wake, true))?;
+        let argv = resume_argv(&c.argv);
+        let base = BTreeMap::from([("PATH".to_string(), session_path())]);
+        let mut launched = Launched {
+            handle: spec.handle.clone(),
+            argv: argv.clone(),
+            folder: c.folder.to_string_lossy().into_owned(),
+            label: sessions::tab_label(&spec.handle),
+            env: base.clone(),
+            client: "claude".into(),
+            model: c.wake.model.clone(),
+            connectors: c.wake.mcp_servers.iter().filter(|g| crate::connectors::is_connector(g)).cloned().collect(),
+            account: None,
+            moved_at: 0.0,
+        };
+        // the account it runs on (rota), as a wake's
+        let mut env = base;
+        if let Some(prepared) = self.runs.prepare(launched.info()).await {
+            env.extend(prepared.env);
+            launched.account = prepared.account;
+        }
+        let answer = self
+            .sessions
+            .handle(sessions::Request {
+                op: "session.start".into(),
+                handle: Some(spec.handle.clone()),
+                folder: Some(launched.folder.clone()),
+                argv: Some(argv),
+                env: Some(env),
+                label: Some(launched.label.clone()),
+                text: None,
+            })
+            .await?;
+        let pane = answer["pane"].as_str().unwrap_or_default().to_string();
+        let state = answer["state"].as_str().unwrap_or("missing").to_string();
+        if answer["existing"] == true {
+            info!("session @{} was already open in the node (pane {pane}): core woke it meanwhile", spec.handle);
+            return Ok((pane, state));
+        }
+        if matches!(state.as_str(), "exited" | "missing" | "blocked") {
+            let why = if state == "blocked" {
+                let q = answer["question"].as_str().map(|q| format!("\"{q}\"")).unwrap_or_else(|| "a question".into());
+                format!("it asked {q} at start, which the node doesn't answer")
+            } else if self.never_saved(&pane).await {
+                "Claude Code has no conversation to resume under its id".to_string()
+            } else {
+                "it closed as it started".to_string()
+            };
+            let _ = self
+                .sessions
+                .handle(sessions::Request {
+                    op: "session.stop".into(),
+                    handle: Some(spec.handle.clone()),
+                    ..Default::default()
+                })
+                .await;
+            return Err(why);
+        }
+        self.known.lock().unwrap().insert(spec.handle.clone(), spec.session_id.clone());
+        self.launched.lock().unwrap().insert(spec.handle.clone(), launched);
+        self.keep();
+        info!("session @{} moved in: resumed in pane {pane} ({state})", spec.handle);
+        Ok((pane, state))
     }
 
     // ------------------------------------------------------------ resident sessions follow the account
@@ -1991,6 +2169,38 @@ mod tests {
             assert!(!t.contains(&format!("Bash(pointman {c}:*)")));
         }
         assert!(!t.iter().any(|x| x == "Bash(pointman:*)" || x == "Bash(mb:*)"));
+    }
+
+    #[test]
+    fn a_moved_session_resumes_as_a_resident_one_with_no_prompt() {
+        let spec = MoveSpec {
+            handle: "spark-triage".into(),
+            folder: "/w/spark".into(),
+            session_id: "14ccd2b8-af5c-45ec-94fa-803e8a4f1f81".into(),
+            model: Some("opus".into()),
+            mcp: "board".into(),
+            mcp_servers: vec!["linear".into()],
+            permissions: vec![],
+        };
+        let w = spec.wake().unwrap();
+        assert!(w.resident && w.resume && w.client == "claude" && w.mcp == Mcp::Board);
+        assert_eq!((w.mcp_servers.clone(), w.model.clone()), (vec!["linear".to_string()], Some("opus".to_string())));
+        let a = resume_argv(&argv(Path::new("/opt/homebrew/bin/claude"), &w, Path::new("/s/m.json"), None, true));
+        assert_eq!(&a[..5], ["/opt/homebrew/bin/claude", "--permission-mode", "auto", "--name", "board @spark-triage"]);
+        assert!(!a.contains(&w.prompt), "no prompt: it starts idle");
+        assert!(a.windows(2).any(|p| p == ["--resume", "14ccd2b8-af5c-45ec-94fa-803e8a4f1f81"]));
+        assert!(a.windows(2).any(|p| p == [DEV_CHANNELS, "server:pointman-agent-channel"]));
+        // its fields are checked as a wake's are
+        for bad in [
+            MoveSpec { handle: "Spark".into(), ..spec.clone() },
+            MoveSpec { session_id: "w9:p5".into(), ..spec.clone() },
+            MoveSpec { model: Some("--dangerously-skip-permissions".into()), ..spec.clone() },
+            MoveSpec { mcp: "every".into(), ..spec.clone() },
+        ] {
+            assert!(bad.wake().is_err(), "{bad:?}");
+        }
+        // core's registry says board when it has nothing else
+        assert_eq!(MoveSpec { mcp: String::new(), ..spec }.wake().unwrap().mcp, Mcp::Board);
     }
 
     #[test]

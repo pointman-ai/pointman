@@ -4,11 +4,20 @@
 //! seems to run (`GET …/agents/unregistered`); registering is an owner's or admin's, as you
 //! (`PUT …/agents/{handle}/registration`). A folder on this machine is checked against its allowlist first,
 //! as its node checks every wake.
+//!
+//! `pointman agents move <name>` (MB-418; loupe, thread 8162): a Claude Code session running anywhere else on this
+//! machine (James's own herdr session) brought into the node, which detects only the sessions it runs in its
+//! own herdr session. Run in the session's pane, or given `--pane` and `--herdr-session`. The node checks it
+//! could start there (`agent.move.check` on its socket); then it's registered with core as you, with its
+//! conversation's id, and the node moves it (`agent.move`): once it's idle, `/exit` there and `claude --resume`
+//! in the node (moves.rs). From outside the session the command follows each step to the end; inside it, it
+//! can't (the session ends), so `--status` says how it went.
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 
 use crate::wakes::Allow;
@@ -176,6 +185,187 @@ pub fn register_here(a: &Register) -> Result<()> {
     register(a, &AsPerson { core, ws }, &board.name, &allow, &mut ask, &mut std::io::stdout())
 }
 
+// ---------------------------------------------------------------- `agents move` (MB-418)
+
+/// The node, as `agents move` needs it: a line on its socket, its answer back (a test's own stands in).
+pub trait Node {
+    fn ask(&self, line: &Value) -> Result<Value>;
+}
+
+/// This machine's node, on its socket.
+pub struct Socket(pub PathBuf);
+
+impl Node for Socket {
+    fn ask(&self, line: &Value) -> Result<Value> {
+        use std::io::{BufRead, BufReader};
+        let mut s = std::os::unix::net::UnixStream::connect(&self.0)
+            .with_context(|| format!("this machine's node isn't running (nothing on {})", self.0.display()))?;
+        s.set_read_timeout(Some(Duration::from_secs(120)))?;
+        let mut l = line.clone();
+        l["id"] = json!(1);
+        writeln!(s, "{l}")?;
+        let mut got = String::new();
+        BufReader::new(&s).read_line(&mut got).context("the node's answer")?;
+        let v: Value = serde_json::from_str(&got).context("the node's answer")?;
+        if let Some(e) = v["error"].as_str() {
+            bail!("{e}");
+        }
+        Ok(v)
+    }
+}
+
+/// What `agents move` was given.
+pub struct Move<'a> {
+    pub name: &'a str,
+    pub pane: Option<&'a str>,
+    pub herdr_session: Option<&'a str>,
+    pub dry_run: bool,
+    pub status: bool,
+    pub cancel: bool,
+}
+
+/// Where the command runs: herdr's pane and session, and Claude Code's conversation, when it's inside one.
+#[derive(Default)]
+pub struct Here {
+    pub herdr_session: Option<String>,
+    pub pane: Option<String>,
+    pub session_id: Option<String>,
+}
+
+impl Here {
+    pub fn from_env() -> Here {
+        let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        Here {
+            herdr_session: var("HERDR_SESSION"),
+            pane: var("HERDR_PANE_ID"),
+            session_id: var("CLAUDE_CODE_SESSION_ID"),
+        }
+    }
+}
+
+/// A move's steps from `seen` on, one per line; how many it has.
+fn steps(status: &Value, seen: usize, out: &mut dyn Write) -> Result<usize> {
+    let all = status["steps"].as_array().cloned().unwrap_or_default();
+    for s in all.iter().skip(seen) {
+        writeln!(out, "  {}", s["text"].as_str().unwrap_or_default())?;
+    }
+    Ok(all.len().max(seen))
+}
+
+/// `register`: core's `PUT …/agents/{handle}/registration` as you, its answer the agent's settings (AgentOut).
+pub fn move_agent(
+    a: &Move,
+    here: &Here,
+    node: &dyn Node,
+    register: &mut dyn FnMut(&str, &Value) -> Result<Value>,
+    poll: Duration,
+    out: &mut dyn Write,
+) -> Result<()> {
+    let h = a.name.trim_start_matches('@').to_lowercase();
+    let op = |op: &str| json!({"op": op, "handle": h});
+    if a.status {
+        let s = node.ask(&op("agent.move.status"))?;
+        if s["state"] == "none" {
+            writeln!(out, "This node hasn't moved @{h} since it started.")?;
+            return Ok(());
+        }
+        writeln!(out, "Moving @{h}: {}", s["state"].as_str().unwrap_or("?"))?;
+        steps(&s, 0, out)?;
+        return Ok(());
+    }
+    if a.cancel {
+        let s = node.ask(&op("agent.move.cancel"))?;
+        match (s["cancelled"] == true, s["state"].as_str().unwrap_or("none")) {
+            (true, _) => writeln!(out, "Stopped moving @{h}: nothing was moved.")?,
+            (false, "none") => writeln!(out, "This node isn't moving @{h}.")?,
+            (false, state) => bail!("@{h}'s move is {state}: past the point it can stop"),
+        }
+        return Ok(());
+    }
+    let (session, pane) = match (a.herdr_session, a.pane, &here.pane) {
+        (Some(s), Some(p), _) => (s.to_string(), p.to_string()),
+        (None, Some(p), Some(_)) => (here.herdr_session.clone().unwrap_or_else(|| "default".into()), p.to_string()),
+        (None, Some(p), None) => bail!("--herdr-session: the herdr session pane {p} is in"),
+        (Some(_), None, _) => bail!("--pane: the pane it runs in (`herdr --session <name> agent list` lists them)"),
+        (None, None, Some(p)) => (here.herdr_session.clone().unwrap_or_else(|| "default".into()), p.clone()),
+        (None, None, None) => bail!(
+            "run it in the session's own pane, or say where the session is: --pane <id> --herdr-session <name> \
+             (`herdr --session <name> agent list` lists them)"
+        ),
+    };
+    let inside = here.pane.as_deref() == Some(pane.as_str())
+        && here.herdr_session.as_deref().unwrap_or("default") == session;
+    let expected = if inside { here.session_id.clone() } else { None };
+    let mut ask = json!({"op": "agent.move.check", "handle": h, "herdr_session": session, "pane": pane,
+                         "session_id": expected});
+    let found = node.ask(&ask).map_err(|e| anyhow!("@{h} not moved: {e:#}"))?;
+    let text = |k: &str| found[k].as_str().unwrap_or_default().to_string();
+    let (machine, folder, session_id) = (text("machine"), text("folder"), text("session_id"));
+    let servers: Vec<&str> = found["servers"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    if a.dry_run {
+        writeln!(out, "@{h}: session {session_id} in pane {pane} of herdr session {session} ({}), in {folder}.", text("state"))?;
+        writeln!(
+            out,
+            "It can start in the node's herdr session {} on {machine}, with {}.",
+            text("herdr_session"),
+            servers.join(", ")
+        )?;
+        writeln!(
+            out,
+            "Dry run: nothing changed. Without --dry-run, @{h} is registered with core (as you), then once it's idle \
+             the node ends it there with /exit and resumes it in its own herdr session."
+        )?;
+        return Ok(());
+    }
+    let body = json!({"machine": machine, "folder": folder, "client": "claude", "resident": true, "session_id": session_id});
+    let agent = register(&h, &body).map_err(|e| anyhow!("@{h} not moved: registering it with core: {e:#}"))?;
+    writeln!(out, "Registered @{h} on {machine} in {folder}: core wakes it there.")?;
+    ask["op"] = json!("agent.move");
+    for k in ["model", "mcp", "mcp_servers", "permissions"] {
+        ask[k] = agent[k].clone();
+    }
+    let first = node.ask(&ask).map_err(|e| anyhow!("@{h} not moved: {e:#}"))?;
+    let mut seen = steps(&first, 0, out)?;
+    if inside {
+        writeln!(
+            out,
+            "The node moves it once this turn is over: it waits until the session is idle, ends it with /exit and \
+             resumes it in herdr session {}. `pointman agents move {h} --status` says how it went.",
+            text("herdr_session")
+        )?;
+        return Ok(());
+    }
+    writeln!(out, "(Ctrl-C stops watching, not the move; `pointman agents move {h} --cancel` stops it while it waits.)")?;
+    loop {
+        std::thread::sleep(poll);
+        let s = node.ask(&op("agent.move.status"))?;
+        seen = steps(&s, seen, out)?;
+        match s["state"].as_str() {
+            Some("done") => return Ok(()),
+            Some("failed" | "cancelled") => bail!("@{h} not moved: {}", s["why"].as_str().unwrap_or("it stopped")),
+            _ => {}
+        }
+    }
+}
+
+pub fn move_here(a: &Move, socket: Option<&Path>) -> Result<()> {
+    let socket = socket.map(crate::config::expand).unwrap_or_else(crate::config::default_socket);
+    let node = Socket(socket);
+    let mut core: Option<AsPerson> = None;
+    let mut register = |handle: &str, body: &Value| -> Result<Value> {
+        if core.is_none() {
+            let board = super::board()?;
+            let c = board
+                .as_person()
+                .map_err(|e| anyhow!(e.to_string().replacen("this acts", "moving an agent registers it, which acts", 1)))?;
+            let ws = super::api::workspace(&c)?;
+            core = Some(AsPerson { core: c, ws });
+        }
+        core.as_ref().expect("made above").register(handle, body)
+    };
+    move_agent(a, &Here::from_env(), &node, &mut register, Duration::from_secs(1), &mut std::io::stdout())
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -314,5 +504,165 @@ mod tests {
         assert!(r.is_ok() && asked.is_empty());
         assert_eq!(said, "Every agent that posts is registered: a mention wakes each where it runs.\n");
         std::fs::remove_dir_all(&d).ok();
+    }
+
+    // ------------------------------------------------------------ agents move (MB-418)
+
+    /// The node: what it was asked, and its answers (a move's status advances a step at each look).
+    struct FakeNode {
+        asked: RefCell<Vec<Value>>,
+        refuse_check: Option<&'static str>,
+        looks: RefCell<usize>,
+        ends: &'static str,
+    }
+
+    const SID: &str = "14ccd2b8-af5c-45ec-94fa-803e8a4f1f81";
+
+    impl Node for FakeNode {
+        fn ask(&self, line: &Value) -> Result<Value> {
+            self.asked.borrow_mut().push(line.clone());
+            let step = |t: &str| json!({"at": 1.0, "text": t});
+            match line["op"].as_str().unwrap() {
+                "agent.move.check" => match self.refuse_check {
+                    Some(why) => bail!("{why}"),
+                    None => Ok(json!({"ok": true, "machine": "studio", "herdr_session": "board", "session_id": SID,
+                                      "folder": "/w/spark", "state": "idle",
+                                      "servers": ["pointman", "pointman-agent-channel"]})),
+                },
+                "agent.move" => Ok(json!({"ok": true, "state": "waiting", "steps": [step("found it"), step("it can start")]})),
+                "agent.move.status" => {
+                    *self.looks.borrow_mut() += 1;
+                    let n = *self.looks.borrow();
+                    let mut steps = vec![step("found it"), step("it can start"), step("waiting until it's idle")];
+                    let state = if n < 2 {
+                        "waiting"
+                    } else {
+                        steps.push(step("ended in pane w9:p5"));
+                        if self.ends == "done" {
+                            steps.push(step("@spark-triage lives in the node now"));
+                        }
+                        self.ends
+                    };
+                    Ok(json!({"ok": true, "state": state, "steps": steps, "why": "it didn't start in the node (x)"}))
+                }
+                "agent.move.cancel" => Ok(json!({"ok": true, "cancelled": true, "state": "waiting"})),
+                other => bail!("no op {other}"),
+            }
+        }
+    }
+
+    fn node(refuse_check: Option<&'static str>, ends: &'static str) -> FakeNode {
+        FakeNode { asked: RefCell::default(), refuse_check, looks: RefCell::default(), ends }
+    }
+
+    fn moving(name: &str) -> Move<'_> {
+        Move { name, pane: None, herdr_session: None, dry_run: false, status: false, cancel: false }
+    }
+
+    /// The command against the fake node and a registry that answers with the agent's settings, or `refuse`s.
+    fn run_move(a: &Move, here: &Here, n: &FakeNode, refuse: bool) -> (Result<()>, String, Vec<(String, Value)>) {
+        let mut put = vec![];
+        let mut out = Vec::new();
+        let mut register = |h: &str, body: &Value| -> Result<Value> {
+            put.push((h.to_string(), body.clone()));
+            if refuse {
+                bail!("403 only a workspace's owners and admins register an agent");
+            }
+            Ok(json!({"handle": h, "model": "opus", "mcp": "board", "mcp_servers": ["linear"], "permissions": []}))
+        };
+        let r = move_agent(a, here, n, &mut register, Duration::from_millis(1), &mut out);
+        (r, String::from_utf8(out).unwrap(), put)
+    }
+
+    fn inside() -> Here {
+        Here { herdr_session: Some("nvim".into()), pane: Some("w9:p5".into()), session_id: Some(SID.into()) }
+    }
+
+    #[test]
+    fn moved_from_inside_it_registers_then_hands_the_move_to_the_node() {
+        let n = node(None, "done");
+        let (r, said, put) = run_move(&moving("@Spark-Triage"), &inside(), &n, false);
+        assert!(r.is_ok(), "{said}");
+        let asked = n.asked.borrow();
+        // checked where it runs, as the conversation it is
+        assert_eq!(asked[0], json!({"op": "agent.move.check", "handle": "spark-triage", "herdr_session": "nvim",
+                                     "pane": "w9:p5", "session_id": SID}));
+        // registered as you, with its conversation, before anything changes
+        assert_eq!(put, [("spark-triage".to_string(), json!({"machine": "studio", "folder": "/w/spark",
+                     "client": "claude", "resident": true, "session_id": SID}))]);
+        // then moved, with the registry's settings, so it starts as core's wakes start it
+        assert_eq!(asked[1]["op"], "agent.move");
+        assert_eq!((asked[1]["model"].clone(), asked[1]["mcp_servers"].clone()), (json!("opus"), json!(["linear"])));
+        // inside it, it can't watch: the session ends once this turn is over
+        assert_eq!(asked.len(), 2);
+        assert!(said.contains("Registered @spark-triage on studio in /w/spark: core wakes it there."), "{said}");
+        assert!(said.contains("  found it\n  it can start\n"), "{said}");
+        assert!(said.contains("`pointman agents move spark-triage --status` says how it went"), "{said}");
+    }
+
+    #[test]
+    fn moved_from_outside_it_follows_each_step_to_the_end() {
+        let n = node(None, "done");
+        let a = Move { pane: Some("w9:p5"), herdr_session: Some("nvim"), ..moving("spark-triage") };
+        let (r, said, _) = run_move(&a, &Here::default(), &n, false);
+        assert!(r.is_ok(), "{said}");
+        assert_eq!(n.asked.borrow()[0]["session_id"], Value::Null); // not inside it: herdr says which
+        for step in ["found it", "it can start", "waiting until it's idle", "ended in pane w9:p5", "lives in the node now"] {
+            assert_eq!(said.matches(step).count(), 1, "{step}: {said}");
+        }
+        // a move that fails says why, and the command fails
+        let n = node(None, "failed");
+        let (r, said, _) = run_move(&a, &Here::default(), &n, false);
+        assert_eq!(r.unwrap_err().to_string(), "@spark-triage not moved: it didn't start in the node (x)");
+        assert!(said.contains("ended in pane w9:p5"));
+        // --pane alone, from another pane of the same herdr session
+        let n = node(None, "done");
+        let other = Here { pane: Some("w1:p1".into()), ..inside() };
+        let (r, _, _) = run_move(&Move { pane: Some("w9:p5"), ..moving("spark-triage") }, &other, &n, false);
+        assert!(r.is_ok());
+        assert_eq!((n.asked.borrow()[0]["herdr_session"].clone(), n.asked.borrow()[0]["session_id"].clone()),
+                   (json!("nvim"), Value::Null));
+    }
+
+    #[test]
+    fn nothing_changes_when_a_check_or_core_says_no() {
+        // the node's check: nothing registered, nothing moved
+        let n = node(Some("pane w9:p5 runs session 1, not 2"), "done");
+        let (r, _, put) = run_move(&moving("spark-triage"), &inside(), &n, false);
+        assert_eq!(r.unwrap_err().to_string(), "@spark-triage not moved: pane w9:p5 runs session 1, not 2");
+        assert!(put.is_empty() && n.asked.borrow().len() == 1);
+        // core won't register it: the node isn't asked to move it
+        let n = node(None, "done");
+        let (r, _, put) = run_move(&moving("spark-triage"), &inside(), &n, true);
+        assert!(r.unwrap_err().to_string().starts_with("@spark-triage not moved: registering it with core: 403"));
+        assert_eq!(put.len(), 1);
+        assert!(n.asked.borrow().iter().all(|l| l["op"] == "agent.move.check"));
+        // a dry run only checks
+        let n = node(None, "done");
+        let (r, said, put) = run_move(&Move { dry_run: true, ..moving("spark-triage") }, &inside(), &n, false);
+        assert!(r.is_ok() && put.is_empty() && n.asked.borrow().len() == 1, "{said}");
+        assert!(said.contains(&format!("@spark-triage: session {SID} in pane w9:p5 of herdr session nvim (idle), in /w/spark.")));
+        assert!(said.contains("It can start in the node's herdr session board on studio, with pointman, pointman-agent-channel."));
+        assert!(said.contains("Dry run: nothing changed."));
+        // nowhere to look
+        let n = node(None, "done");
+        let (r, _, _) = run_move(&moving("spark-triage"), &Here::default(), &n, false);
+        assert!(r.unwrap_err().to_string().starts_with("run it in the session's own pane, or say where"));
+        let (r, _, _) = run_move(&Move { pane: Some("w9:p5"), ..moving("x") }, &Here::default(), &n, false);
+        assert!(r.unwrap_err().to_string().starts_with("--herdr-session"));
+        assert!(n.asked.borrow().is_empty());
+    }
+
+    #[test]
+    fn status_and_cancel_ask_the_node() {
+        let n = node(None, "done");
+        let (r, said, _) = run_move(&Move { status: true, ..moving("spark-triage") }, &Here::default(), &n, false);
+        assert!(r.is_ok());
+        assert!(said.starts_with("Moving @spark-triage: waiting\n  found it\n"), "{said}");
+        let (r, said, _) = run_move(&Move { cancel: true, ..moving("spark-triage") }, &Here::default(), &n, false);
+        assert!(r.is_ok());
+        assert_eq!(said, "Stopped moving @spark-triage: nothing was moved.\n");
+        assert_eq!(n.asked.borrow().iter().map(|l| l["op"].clone()).collect::<Vec<_>>(),
+                   [json!("agent.move.status"), json!("agent.move.cancel")]);
     }
 }

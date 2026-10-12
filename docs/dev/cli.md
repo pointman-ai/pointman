@@ -41,6 +41,7 @@ Extensions
 Agents
   pointman spawn | despawn              as /spawn and /despawn
   pointman agents register [handle…]    register agents nothing wakes, where they run
+  pointman agents move <name>           bring a session running elsewhere into this node
   pointman agents add|list|remove|grant|revoke
   pointman health · nodes
 
@@ -253,6 +254,22 @@ the same (an `agents.register` job).
 pointman agents register                     # list them, then ask
 pointman agents register shipwright
 pointman agents register nightly --machine mac-m4 --folder ~/Documents/nightly
+```
+
+**`pointman agents move <name> [--pane P --herdr-session S] [--dry-run]`** brings a Claude Code session that
+runs elsewhere on this machine (your own herdr session, say) into this node, which detects, wakes and opens
+only the sessions it runs in its own herdr session (MB-418, docs/dev/sessions.md, "Moving a session in"). Run
+it in the session's pane (in the session itself, or `!pointman agents move <name>`), or say where the session
+is. The node checks the session could start there; then it's registered with core as you (an owner or admin),
+and once it's idle, never mid-turn, the node ends it there with `/exit` and resumes it (`claude --resume`) in
+its own herdr session, its name and conversation kept. From another pane the command follows each step;
+inside the session it can't (the session ends once its turn is over), so `--status` says how it went.
+`--cancel` stops a move that's still waiting, `--dry-run` only checks.
+
+```bash
+pointman agents move spark-triage                                   # in its pane
+pointman agents move spark-triage --pane w9:p5 --herdr-session nvim --dry-run
+pointman agents move spark-triage --status
 ```
 
 The rest are this machine's wake.toml, which the node used to wake agents from:
