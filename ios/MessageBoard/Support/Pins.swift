@@ -13,14 +13,7 @@ struct PinnedLinks: View {
                 PinChips(pins: pins, onUnpin: onUnpin)
                     .padding(.trailing, 20)                // the last chip can scroll clear of the fade
             }
-            // fading out at the end, so a row longer than the bar reads as one that scrolls, not as a chip cut
-            // mid-word ("Settings proposal with a lo")
-            .mask {
-                HStack(spacing: 0) {
-                    Rectangle()
-                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 20)
-                }
-            }
+            .fadesAtTrailingEdge()
             .accessibilityIdentifier("thread-pins")
         }
     }

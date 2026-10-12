@@ -135,6 +135,19 @@ extension View {
 }
 
 extension View {
+    /// A sideways row that scrolls, fading out at its trailing edge: one longer than its place reads as a row that
+    /// scrolls on, not as its last chip cut mid-word ("Settings proposal with a lo", "Fil")
+    func fadesAtTrailingEdge(_ width: CGFloat = 20) -> some View {
+        mask {
+            HStack(spacing: 0) {
+                Rectangle()
+                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: width)
+            }
+        }
+    }
+}
+
+extension View {
     /// A prominent button on the theme's accent with its ink. Disabled, or in a window that isn't in front (where the
     /// Mac draws the bezel grey, not in the accent), the label is the system's: ink on that grey (white by day) hid
     /// it, as New Thread's Post until there was a title, and an empty channel's Start a Thread behind other windows.

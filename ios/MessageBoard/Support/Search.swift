@@ -263,6 +263,7 @@ struct SearchChips: View {
             row.padding(.horizontal, inset)
         }
         .scrollClipDisabled()
+        .fadesAtTrailingEdge()          // Files and Decisions were cut off at the column's edge, with nothing to say more
     }
 
     /// The chips themselves (a render draws these: it skips what's in a ScrollView).
