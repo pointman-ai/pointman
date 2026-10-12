@@ -97,6 +97,57 @@ extension EnvironmentValues {
     @Entry var paneScrolls = true
     /// moves to put the typing in a checklist's add field (Today's New Todo)
     @Entry var checklistAdd = 0
+    /// the extension and machine whose pane this is: a `credential` block opens that extension's form there
+    @Entry var paneSource: PaneSource? = nil
+}
+
+struct PaneSource: Hashable {
+    let ext: String
+    let machine: String?
+}
+
+/// A `credential` block: an extension's credentials form (its manifest's `[[credentials]]`, MB-154), opened
+/// in place in the pane (James, 12 Oct: one block any extension can use, so rota's accounts pane keeps its
+/// own setup). Sign in when the form can, or paste a value; it's sealed on this device as /rota add's is. Once
+/// it's in the vault the pane hears `tap` with the block's id and "added", so the extension can look again.
+struct PaneCredential: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.paneSend) private var send
+    @Environment(\.paneSource) private var source
+    let id: String
+    let form: String
+    let title: String?
+    let label: String?
+    @State private var draft: SecretDraft?
+
+    /// this extension's form, on the pane's machine if it has it
+    private var found: ExtensionForm? {
+        guard let source else { return nil }
+        let theirs = model.extensionForms.filter { $0.ext == source.ext && $0.form.id == form }
+        return theirs.first { $0.machine == source.machine } ?? theirs.first
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            if let f = found {
+                if draft == nil {
+                    Button {
+                        var d = SecretDraft(form: f)
+                        if let label, CredentialForm.validLabel(label) { d.label = label }
+                        draft = d
+                    } label: {
+                        Label(title ?? "Add a \(f.form.title)", systemImage: "person.badge.key")
+                    }
+                    .buttonStyle(.borderedProminent).tint(Tone.warm)
+                    .accessibilityIdentifier("pane-credential-\(id)")
+                }
+            } else {
+                PaneEmpty(title: title ?? "Can't add one here yet",
+                          note: "\(source?.machine ?? "Its machine") hasn't said what \(source?.ext ?? "the extension") needs yet.")
+            }
+        }
+        .secretForm($draft, onStored: { send(.tap(block: id, value: .string("added"))) })
+    }
 }
 
 /// One block, and the node's reason when it refused this block's last input.
@@ -162,6 +213,8 @@ struct PaneBlockView: View {
             PaneActions(id: block.id, buttons: buttons)
         case .form(let fields, let submit):
             PaneForm(id: block.id, fields: fields, submit: submit)
+        case .credential(let form, let title, let label):
+            PaneCredential(id: block.id, form: form, title: title, label: label)
         case .empty(let title, let note):
             PaneEmpty(title: title, note: note)
         case .unknown(let type):

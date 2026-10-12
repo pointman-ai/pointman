@@ -63,6 +63,12 @@ struct RootView: View {
             return .handled
         })
         .fullScreenCover(item: $reading) { SafariView(url: $0.url).ignoresSafeArea() }
+        // a sign-in's page goes once its value is stored (James, Rota thread 8028)
+        .onReceive(NotificationCenter.default.publisher(for: .signInDone)) { note in
+            guard let link = note.object as? String else { return }
+            if reading?.url.absoluteString == link { reading = nil }
+            withAnimation(.snappy(duration: 0.2)) { tiles.closePages(showing: link) }
+        }
         .sheet(item: $linkPane) { LinkPaneSheet(request: $0.request, url: $0.url) }
     }
 

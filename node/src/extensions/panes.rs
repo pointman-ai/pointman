@@ -263,6 +263,11 @@ fn block_fields(b: &Map<String, Value>) -> Result<(), String> {
             }
             opt("submit", is_text, "text")
         }
+        "credential" => {
+            has("form", is_text, "one of the extension's [[credentials]] forms")?;
+            opt("title", is_text, "text")?;
+            opt("label", is_text, "text")
+        }
         "empty" => {
             opt("title", is_text, "text")?;
             opt("note", is_text, "text")
@@ -1492,6 +1497,7 @@ mod tests {
             {"type": "timeline", "id": "tl", "events": [{"id": "e1", "who": "james", "markdown": "lgtm"}]},
             {"type": "actions", "id": "ac", "buttons": [{"id": "ok", "title": "Approve", "confirm": "Sure?"}]},
             {"type": "form", "id": "f", "fields": [{"id": "k", "kind": "secret-ref", "label": "Key"}], "submit": "Save"},
+            {"type": "credential", "id": "cr", "form": "account", "title": "Add an account", "label": "work"},
             {"type": "empty", "id": "e", "title": "Nothing yet"},
             {"type": "hologram", "id": "new", "whatever": 1}
         ]);
@@ -1508,6 +1514,7 @@ mod tests {
             {"type": "stack", "id": "s", "children": [{"type": "stat", "id": "bad", "label": "x"}, {"type": "empty", "id": "fine"}]},
             {"type": "actions", "id": "many", "buttons": (0..7).map(|i| json!({"id": format!("b{i}"), "title": "x"})).collect::<Vec<_>>()},
             {"type": "form", "id": "pw", "fields": [{"id": "p", "kind": "password"}]},
+            {"type": "credential", "id": "noform", "title": "Add one"},
             {"type": "list", "id": "dup", "items": [{"id": "a", "title": "x"}, {"id": "a", "title": "y"}]},
             "a string"
         ]);
@@ -1517,7 +1524,8 @@ mod tests {
             json!([{"type": "text", "id": "ok", "markdown": "kept"},
                    {"type": "stack", "id": "s", "children": [{"type": "empty", "id": "fine"}]}])
         );
-        assert_eq!(problems.len(), 8, "{problems:?}");
+        assert_eq!(problems.len(), 9, "{problems:?}");
+        assert!(problems.iter().any(|p| p.contains("[[credentials]]")), "{problems:?}");
         assert!(problems.iter().any(|p| p.contains("a second block with the id \"ok\"")), "{problems:?}");
         assert!(problems.iter().any(|p| p.contains("password")), "{problems:?}");
         assert!(check(

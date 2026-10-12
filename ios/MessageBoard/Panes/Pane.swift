@@ -7,7 +7,7 @@ import Foundation
 // What's in this folder:
 // - Pane.swift: the shared words (formats, inputs) the session and the renderers both use.
 // - PaneSession.swift: one open pane on the stream: set, patch, input, refused, title, closed.
-// - PaneBlocks.swift, PanePatch.swift, PaneBlocksView.swift: blocks v2 (18 types), patches by id
+// - PaneBlocks.swift, PanePatch.swift, PaneBlocksView.swift: blocks v2 (19 types), patches by id
 //   (`/b/<id>/…`, `/i/<id>/…`), and their drawing on the Mac, iPhone and iPad.
 // Shared with the Mac.
 

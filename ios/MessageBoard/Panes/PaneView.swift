@@ -48,6 +48,7 @@ struct PaneView: View {
             let decoded = PaneBlocks.decode(pane.content ?? .array([]))
             PaneBlocksView(blocks: decoded.blocks, enabled: live, revision: pane.revision, refusal: pane.refusal,
                            problems: decoded.problems) { pane.send($0) }
+                .environment(\.paneSource, PaneSource(ext: pane.ext, machine: pane.machine))
                 // a patch changes what it names in place: rows slide, values move, nothing flashes
                 .animation(.snappy(duration: 0.22), value: pane.revision)
         case .board?:

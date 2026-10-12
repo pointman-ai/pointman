@@ -136,6 +136,12 @@ final class Panels: TileTree {
         split(beside, .h, before: false, content: content)
     }
 
+    /// A sign-in's page, once its value is stored (James, Rota thread 8028): each page panel showing that
+    /// link closes, as ⌘W would.
+    func closePages(showing link: String) {
+        for leaf in tree.leaves where leaf.content?.kind == .page && leaf.content?.url == link { close(leaf.id) }
+    }
+
     /// A page panel's web view: the same one while the panel stays, so it keeps its place.
     func webPage(_ panel: Panel) -> OpenPage? {
         if let open = webPages[panel.id] { return open }

@@ -346,7 +346,7 @@ struct ExtensionRow: View {
         } message: {
             Text("Its node stops it and turns it off there. Agents on that machine lose what it adds; it can be added again.")
         }
-        .sheet(item: $account) { d in SecretSheet(draft: d) }
+        .secretForm($account)
     }
 
     /// The buttons on the right: GitHub's screen, Sign In, Add Account, or Add on a machine.
