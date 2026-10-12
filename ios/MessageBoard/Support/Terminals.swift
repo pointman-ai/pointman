@@ -1685,7 +1685,7 @@ struct OpenTerminalRow: View {
                         .textFieldStyle(.roundedBorder)
                         .onSubmit(open)
                         .accessibilityIdentifier("terminal-folder-\(machine.machine)")
-                    Button(action: open) { TerminalButtonLabel(title: "Open terminal", symbol: "apple.terminal") }
+                    Button(action: open) { TerminalButtonLabel(title: "Open terminal", symbol: "apple.terminal").fixedSize() }   // whole: "Open ter…" in a narrow column
                         .buttonStyle(.bordered)
                         .disabled(!machine.takesTerminals)
                         .accessibilityIdentifier("open-terminal-\(machine.machine)")
