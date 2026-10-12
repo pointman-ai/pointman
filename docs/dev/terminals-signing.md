@@ -144,7 +144,9 @@ somewhere should also be unpinned there (`pointman devices remove`).
 ### How it travels
 1. A new device registers its key, as §1. Your other devices show it as **Waiting**: `GET /v1/me/devices`
    gives each one `state` (`root`, `joined` or `waiting`; the apps show the first two as **In**) and
-   `approved_by`, and a change is a `device.updated` event.
+   `approved_by`, and a change is a `device.updated` event. A new device that waits is also a push to your
+   devices that take them (James, 1018 [8594]): "Let James's iPad in?", with `{"device": "dev_7"}` in its
+   data so tapping it opens Let in. A key an app replaces on the same sign-in sends none.
 2. On any device that's in, **Let in** signs `device.join` for a waiting one, with no prompt: `POST
    /v1/me/devices/{device}/join {signed}`. Core checks that the signer is one of the same person's devices
    that's in, that the signature verifies, and the `ts` and nonce, then keeps it and audits it. (The same

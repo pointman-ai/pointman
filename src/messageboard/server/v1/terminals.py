@@ -254,10 +254,12 @@ def a_device(c: sqlite3.Connection, p) -> None:
 
 
 @router.post("/me/devices", response_model=DeviceOut, tags=["you"])
-def add_device(body: NewDevice, response: Response, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+def add_device(body: NewDevice, request: Request, response: Response, p=Depends(person),
+               c: sqlite3.Connection = Depends(conn)):
     """This app's own key, made in its Secure Enclave (only its public half comes here): it waits until a
-    device that's in lets it in (POST …/join), or a machine pins it. The same key again is the same device.
-    A device's app only; audited."""
+    device that's in lets it in (POST …/join). The same key again is the same device. A new one that waits is
+    a push to your devices (James, thread 1018 [8594]), unless it's a key this sign-in already has a device
+    for (an app replacing its key, which its old key lets in at once). A device's app only; audited."""
     a_device(c, p)
     try:
         with core_db.transaction(c):
@@ -266,6 +268,15 @@ def add_device(body: NewDevice, response: Response, p=Depends(person), c: sqlite
                 audit.by(c, p, "device.added", encode("device", d["id"]), {"name": d["name"], "fingerprint": d["fingerprint"]})
     except devices.Refused as e:
         raise ApiError(e.status, "invalid_request" if e.status == 400 else "conflict", e.message) from None
+    replacing = p.token_id is not None and c.execute(
+        "SELECT 1 FROM devices WHERE member_id = ? AND token_id = ? AND id <> ?", (p.member_id, p.token_id, d["id"])
+    ).fetchone() is not None
+    if new and not replacing:
+        # the name only: a push goes through Apple
+        ctx = request.app.state.ctx
+        ctx.notifier.send_async(conn_factory=lambda: core_db.connect(ctx.db_path), title=f"Let {d['name']} in?",
+                                body="A new device wants to join. Let it in from one of yours (Settings › Devices).",
+                                member_id=p.member_id, data={"device": encode("device", d["id"])})
     response.status_code = 201 if new else 200
     return device_out(d, p.token_id, devices.roots_of(c, p.member_id))
 

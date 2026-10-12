@@ -381,3 +381,17 @@ def test_each_machines_own_device_approvals_are_gone(core):
     assert c.post("/v1/workspaces/ws_1/jobs", headers=james, json={"kind": "device.allow", "params": {}}).status_code == 400
     assert c.post("/api/requests", headers=james, json={"kind": "device.remove", "params": {}}).status_code == 400
     assert rows(core, "SELECT COUNT(*) AS n FROM requests WHERE kind LIKE 'device.%'")[0]["n"] == 0
+
+
+def test_a_new_device_that_waits_is_a_push_and_a_key_replaced_on_its_sign_in_isnt(core, monkeypatch):
+    """James, thread 1018 [8594]: devices that take pushes hear when a new one asks to join. The push names the
+    device and nothing else; a key an app replaces on the same sign-in (let in by its old key at once) is quiet."""
+    c, james = core["c"], core["james"]
+    sent = []
+    monkeypatch.setattr(c.app.state.ctx.notifier, "send_async", lambda **kw: sent.append(kw))
+    phone = register(c, james, "James's iPhone")
+    assert [(s["title"], s["data"]) for s in sent] == [("Let James's iPhone in?", {"device": phone.id})]
+    assert sent[0]["member_id"] is not None and "D8B2" not in sent[0]["body"]
+    sent.clear()
+    register(c, james, "James's iPhone", signed_in=phone)
+    assert sent == []
