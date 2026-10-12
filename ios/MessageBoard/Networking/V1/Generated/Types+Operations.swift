@@ -2183,8 +2183,9 @@ internal enum Operations {
     /// Add Device
     ///
     /// This app's own key, made in its Secure Enclave (only its public half comes here): it waits until a
-    /// device that's in lets it in (POST …/join), or a machine pins it. The same key again is the same device.
-    /// A device's app only; audited.
+    /// device that's in lets it in (POST …/join). The same key again is the same device. A new one that waits is
+    /// a push to your devices (James, thread 1018 [8594]), unless it's a key this sign-in already has a device
+    /// for (an app replacing its key, which its old key lets in at once). A device's app only; audited.
     ///
     /// - Remark: HTTP `POST /me/devices`.
     /// - Remark: Generated from `#/paths//me/devices/post(addDevice)`.

@@ -1797,6 +1797,18 @@ extension Components {
             internal var id: Swift.String
             /// - Remark: Generated from `#/components/schemas/DeviceOut/key`.
             internal var key: Swift.String
+            /// mobile (iOS, iPadOS) or desktop (the Mac), an app's; or machine, a machine's own key that its node registered (`sudo pointman machine key`), let in and removed as any device is
+            ///
+            /// - Remark: Generated from `#/components/schemas/DeviceOut/kind`.
+            internal enum KindPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case mobile = "mobile"
+                case desktop = "desktop"
+                case machine = "machine"
+            }
+            /// mobile (iOS, iPadOS) or desktop (the Mac), an app's; or machine, a machine's own key that its node registered (`sudo pointman machine key`), let in and removed as any device is
+            ///
+            /// - Remark: Generated from `#/components/schemas/DeviceOut/kind`.
+            internal var kind: Components.Schemas.DeviceOut.KindPayload
             /// - Remark: Generated from `#/components/schemas/DeviceOut/name`.
             internal var name: Swift.String
             /// the machines that pinned it, as their heartbeats say
@@ -1828,6 +1840,7 @@ extension Components {
             ///   - fingerprint: the first 16 hex of SHA-256 over its 65 bytes
             ///   - id:
             ///   - key:
+            ///   - kind: mobile (iOS, iPadOS) or desktop (the Mac), an app's; or machine, a machine's own key that its node registered (`sudo pointman machine key`), let in and removed as any device is
             ///   - name:
             ///   - rootsOn: the machines that pinned it, as their heartbeats say
             ///   - shares: shares its panes with the person's other devices that share (PUT /v1/me/devices/{id})
@@ -1839,6 +1852,7 @@ extension Components {
                 fingerprint: Swift.String,
                 id: Swift.String,
                 key: Swift.String,
+                kind: Components.Schemas.DeviceOut.KindPayload,
                 name: Swift.String,
                 rootsOn: [Swift.String]? = nil,
                 shares: Swift.Bool? = nil,
@@ -1850,6 +1864,7 @@ extension Components {
                 self.fingerprint = fingerprint
                 self.id = id
                 self.key = key
+                self.kind = kind
                 self.name = name
                 self.rootsOn = rootsOn
                 self.shares = shares
@@ -1862,6 +1877,7 @@ extension Components {
                 case fingerprint
                 case id
                 case key
+                case kind
                 case name
                 case rootsOn = "roots_on"
                 case shares
