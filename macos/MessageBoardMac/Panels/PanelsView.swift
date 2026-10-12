@@ -96,6 +96,12 @@ struct PanelsView: View {
             if panels.hasTerminal { withAnimation(.snappy(duration: 0.2)) { panels.placeTerminal(id) } }
             else { for s in model.terminals where s.id.uuidString != id { model.dismissTerminal(s) } }
         }
+        // a sign-in's page goes once its value is stored: its panel, or the page open over the thread
+        .onReceive(NotificationCenter.default.publisher(for: .signInDone)) { note in
+            guard let link = note.object as? String else { return }
+            withAnimation(.snappy(duration: 0.2)) { panels.closePages(showing: link) }
+            nav.closeDoc(link)
+        }
         // Open as Panel on a file's card: beside the focused panel
         .onReceive(NotificationCenter.default.publisher(for: .openPanel)) { note in
             guard let content = note.object as? PanelContent else { return }

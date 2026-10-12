@@ -116,6 +116,12 @@ final class Navigator {
         self.focus = focus
     }
 
+    /// A page opened on its own (where there's no thread to put it beside) showing this link goes: a
+    /// sign-in's page, once its value is stored.
+    func closeDoc(_ link: String) {
+        detailPath.removeAll { if case .doc(let url) = $0 { return url.absoluteString == link } else { return false } }
+    }
+
     /// A page from a link: in a panel beside the open thread (649 [4330]), or on its own where
     /// there's no thread (Today, a project's card) or something's open over the thread (a file).
     func openPage(_ url: URL) {

@@ -127,6 +127,12 @@ final class TouchTiles: TileTree {
         split(.h, content: content)
     }
 
+    /// A sign-in's page, once its value is stored (James, Rota thread 8028): each page tile showing that link
+    /// closes.
+    func closePages(showing link: String) {
+        for leaf in tree.leaves where leaf.content?.kind == .page && leaf.content?.url == link { close(leaf.id) }
+    }
+
     func set(_ id: UUID, content: PanelContent?) {
         tree.set(id, content: content)
         persist()

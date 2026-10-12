@@ -574,15 +574,28 @@ struct SignInSection: View {
         }
     }
 
-    /// The link opens once, when it first arrives.
+    /// The link opens once, when it first arrives; once the value is stored, the page it opened goes too
+    /// (`signInDone`; James, Rota thread 8028).
     private func show(_ s: ExtensionSignIn.State) {
         now = s
         if s.state == "code", let link = s.url, opened != link, let url = URL(string: link) {
             opened = link
             openURL(url)
         }
-        if s.state == "done" { onDone(s) }
+        if s.state == "done" {
+            if let link = opened {
+                opened = nil
+                NotificationCenter.default.post(name: .signInDone, object: URL(string: link)?.absoluteString ?? link)
+            }
+            onDone(s)
+        }
     }
+}
+
+extension Notification.Name {
+    /// A sign-in's value is stored: the page its link opened (a panel, a tile, Safari over the app) closes.
+    /// The object is the link, as the page was opened with it.
+    static let signInDone = Notification.Name("mb.signInDone")
 }
 
 /// An agent asking for a secret (request_secret, MB-67/68): the name and why, and "Add it", which
