@@ -159,7 +159,8 @@ enum PostSegments {
 }
 
 /// A table in a post. `rows` shows only the first few (a folded post). With `tap`, a row is a button
-/// that gives its index (a pane's `table` block with `tap`, PaneBlocksView).
+/// that gives its index (a pane's `table` block with `tap`, PaneBlocksView); without, each cell's text
+/// can be selected and copied, as the post's other text (James, thread 1018 [9167]).
 struct PostTable: View {
     @Environment(AppModel.self) private var model: AppModel?
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -168,13 +169,20 @@ struct PostTable: View {
     var tap: ((Int) -> Void)? = nil
 
     var body: some View {
+        // not clipped to its corners (the header's strip rounds its own): a clipShape around selectable
+        // text loops SwiftUI's layout with AppKit's selection field, which froze the Mac (PanelsView)
+        Group {
+            if tap == nil { fitting.textSelection(.enabled) } else { fitting }
+        }
+        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(.separator))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var fitting: some View {
         ViewThatFits(in: .horizontal) {
             grid
             stacked
         }
-        .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(.separator))
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var shown: [[String]] { rows.map { Array(table.rows.prefix($0)) } ?? table.rows }
@@ -187,7 +195,8 @@ struct PostTable: View {
                            cap: min(TableCell.wrapAt * sized.em, TableCell.widest)) {
             ForEach(Array(table.header.enumerated()), id: \.offset) { c, cell in
                 TableCell(text: TableMemo.cell(cell, me: me), column: nil, align: align(c),
-                          header: true, last: shown.isEmpty)
+                          header: true, last: shown.isEmpty,
+                          corners: (c == 0, c == table.header.count - 1))
             }
             ForEach(Array(shown.enumerated()), id: \.offset) { r, row in
                 ForEach(Array(row.enumerated()), id: \.offset) { c, cell in
@@ -331,6 +340,9 @@ private struct TableCell: View {
     let align: MarkdownTable.Align
     let header: Bool
     let last: Bool
+    /// a header cell at the table's leading or trailing edge: its strip rounds that corner (top, and
+    /// bottom too when the table has no rows)
+    var corners: (leading: Bool, trailing: Bool) = (false, false)
 
     #if os(macOS)
     static let font = Font.body
@@ -349,7 +361,16 @@ private struct TableCell: View {
             .padding(.horizontal, Space.s).padding(.vertical, vertical)
             .frame(maxWidth: .infinity, maxHeight: .infinity,
                    alignment: align == .trailing ? .topTrailing : align == .center ? .top : .topLeading)
-            .background(header ? Color.primary.opacity(Fill.card) : Color.clear)
+            .background {
+                if header {
+                    let r = Radius.control
+                    UnevenRoundedRectangle(topLeadingRadius: corners.leading ? r : 0,
+                                           bottomLeadingRadius: corners.leading && last ? r : 0,
+                                           bottomTrailingRadius: corners.trailing && last ? r : 0,
+                                           topTrailingRadius: corners.trailing ? r : 0, style: .continuous)
+                        .fill(Color.primary.opacity(Fill.card))
+                }
+            }
             .overlay(alignment: .bottom) { if !last { Divider() } }
             .accessibilityLabel(header || (column ?? "").isEmpty ? plain : "\(column ?? ""): \(plain)")
             .accessibilityAddTraits(header ? .isHeader : [])

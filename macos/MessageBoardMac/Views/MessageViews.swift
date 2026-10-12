@@ -75,8 +75,8 @@ struct MessageText: View {
                                          me: model?.me?.handle, thread: { model?.knownThread($0) }, here: channel,
                                          links: model?.linkRules ?? ExtensionLinks.rules, tasks: taskKeys)
         Group {
-            if PillText.has(attributed) {       // GitHub links drawn as pills (copy from the post's menu)
-                LivePillText(attributed: attributed)
+            if PillText.has(attributed) {       // GitHub links drawn as pills
+                LivePillText(attributed: attributed, selectable: selectable)
             } else if selectable {
                 LinkText.text(attributed).textSelection(.enabled)
             } else {
@@ -784,6 +784,10 @@ struct Composer: View {
 /// thread 1018 [3160]): the text is selectable, so AppKit gave it its own text menu there (Look Up,
 /// Font, Speech…). Read-only text inside a view with a `.contextMenu` now gets that menu, with Copy
 /// on top while part of the text is selected. Text you type into keeps its own menu.
+///
+/// What's copied from it (⌘C, Edit › Copy, or that Copy) is the text as it reads (James, thread 1018
+/// [9167]): a pill's icon is an image in the text, and its words are held together with no-break spaces
+/// and hyphens (PillText), which pasted as a box and as look-alikes a terminal doesn't take.
 enum PostTextMenus {
     static func install() {
         NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { event in
@@ -794,6 +798,43 @@ enum PostTextMenus {
                 return nil
             }
         }
+        copyAsRead()
+    }
+
+    /// NSTextView's Copy, then, for read-only text whose selection doesn't read as it's written, the words
+    /// as they read in its place.
+    private static func copyAsRead() {
+        let sel = #selector(NSText.copy(_:))
+        guard let method = class_getInstanceMethod(NSTextView.self, sel) else { return }
+        typealias Copy = @convention(c) (NSTextView, Selector, Any?) -> Void
+        let original = unsafeBitCast(method_getImplementation(method), to: Copy.self)
+        let copy: @convention(block) (NSTextView, Any?) -> Void = { editor, sender in
+            original(editor, sel, sender)
+            MainActor.assumeIsolated {
+                guard readOnlyText(editor) != nil, editor.selectedRange().length > 0 else { return }
+                let selected = (editor.string as NSString).substring(with: editor.selectedRange())
+                let read = PostTextMenus.plain(selected)
+                if read != selected { Pasteboard.copy(read) }
+            }
+        }
+        method_setImplementation(method, imp_implementationWithBlock(copy))
+    }
+
+    /// Text as it reads: no pills' icons (attachments) or word joiners, no-break hyphens plain ones, and
+    /// no-break spaces plain, those padding a pill one space or none (none before a full stop or comma).
+    static func plain(_ text: String) -> String {
+        var out = "", space = false
+        for c in text {
+            switch c {
+            case "\u{FFFC}", "\u{2060}": continue
+            case "\u{00A0}", "\u{202F}": space = true
+            default:
+                if space, !c.isWhitespace, !".,;:!?)]}".contains(c), let last = out.last, !last.isWhitespace { out.append(" ") }
+                space = false
+                out.append(c == "\u{2011}" ? "-" : c)
+            }
+        }
+        return out
     }
 
     /// The menu around the read-only text under a click, and the view whose menu it is; nil when
@@ -851,7 +892,7 @@ enum PostTextMenus {
 
         required init(coder: NSCoder) { fatalError("not used") }
 
-        @objc private func copySelection() { Pasteboard.copy(text) }
+        @objc private func copySelection() { Pasteboard.copy(PostTextMenus.plain(text)) }
     }
 }
 
