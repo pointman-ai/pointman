@@ -39,9 +39,11 @@ def test_the_spec_is_served_and_names_every_route(env):
               "/workspaces/{ws}/secrets/{name}", "/workspaces/{ws}/secrets/{name}/revoke",
               "/workspaces/{ws}/secrets/{name}/access/{handle}", "/workspaces/{ws}/jobs", "/workspaces/{ws}/jobs/{job}",
               "/workspaces/{ws}/jobs/{job}/cancel", "/workspaces/{ws}/machines",
-              "/workspaces/{ws}/machines/{machine}/approve", "/workspaces/{ws}/machines/{machine}/devices",
-              "/workspaces/{ws}/machines/{machine}/devices/{fingerprint}"):
+              "/workspaces/{ws}/machines/{machine}/approve", "/me/devices/{device}/join",
+              "/me/devices/{device}/leave"):
         assert p in paths, p
+    # each machine's own device approvals (D2) are gone: a device joins once, for every machine
+    assert not [p for p in paths if p.startswith("/workspaces/{ws}/machines/{machine}/devices")]
     # two models with one name get their module's path as a name instead
     # ("messageboard__server__v1__models__AppOut"), which renames the type every generated client uses
     clashes = [n for n in spec["components"]["schemas"] if n.startswith("messageboard__")]

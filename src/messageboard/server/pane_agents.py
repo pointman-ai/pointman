@@ -259,10 +259,11 @@ def slug(name: str) -> str:
 
 
 def devices_of(conn, person: int) -> list[dict]:
-    """The person's devices, oldest first, each with its `slug` (two alike: the second is `ipad-2`)."""
+    """The person's devices, oldest first, each with its `slug` (two alike: the second is `ipad-2`). An old key
+    its replacement took the place of isn't one (devices.replace)."""
     out, seen = [], {}
-    for r in conn.execute("SELECT id, name, token_id, share_panes, kind FROM devices WHERE member_id = ? ORDER BY id",
-                          (person,)):
+    for r in conn.execute("""SELECT id, name, token_id, share_panes, kind FROM devices
+                             WHERE member_id = ? AND replaced_by IS NULL ORDER BY id""", (person,)):
         d, base = dict(r), slug(r["name"])
         seen[base] = seen.get(base, 0) + 1
         out.append({**d, "slug": base if seen[base] == 1 else f"{base}-{seen[base]}"})

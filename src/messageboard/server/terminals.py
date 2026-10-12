@@ -39,7 +39,7 @@ DRIVE_OPS = ("send", "read", "wait")
 DRIVER_SECONDS = 3600                     # a driver's time from the open, renewed by the node on each use
 # core's own commands to a node, sent only by its own routes (owners' devices only: here, permissions.py,
 # panes.py's) and only to a node bound to that machine, never claimed over HTTP: a terminal's, an answer's, a
-# permission rule's, a pane's and a device approval's (devices.py)
+# permission rule's and a pane's. `device.` stays core's too, so no one queues a node a job by that name
 CORE_KINDS = ("terminal.", "session.", "permission.", "pane.", "device.")
 CORE_KINDS_SQL = ("(substr(kind, 1, 9) = 'terminal.' OR substr(kind, 1, 8) = 'session.'"
                   " OR substr(kind, 1, 11) = 'permission.' OR substr(kind, 1, 5) = 'pane.'"

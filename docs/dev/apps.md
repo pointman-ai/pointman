@@ -356,15 +356,10 @@ takes font points at 96 dpi on iOS and 72 on the Mac, so the phone's 10 pt is th
     key.
   - Settings › This device shows its fingerprint, the first 16 hex of SHA-256 over the 65 bytes.
     It also shows the command to trust it on a machine, `pointman devices add <fingerprint>`.
-  - Settings › Devices (MB-323, D3 of [terminals-signing.md](terminals-signing.md);
-    `Support/TrustedDevices.swift`) lists your devices (`GET /v1/me/devices`) and the machines that
-    trust each one (each machine's `devices` in `GET …/machines`, from its node's heartbeat). On a
-    machine that trusts this device, your others get **Trust on …**, and those it trusts get
-    **Remove from …** (never this device itself). Each signs `op: "device.allow"` or `"device.remove"`
-    with the other's fingerprint as `device`, sent to `POST …/machines/{machine}/devices` or `DELETE
-    …/devices/{fingerprint}`. The answer is the node's job, followed each second until it says what
-    it did; its result's `devices` stands in for the machine's list until the next heartbeat reaches
-    core. Keys a machine pins that aren't among your devices (a replaced Mac key) show with Remove.
+  - Settings › Devices ([terminals-signing.md](terminals-signing.md), "One check per device", N3) lists
+    your devices (`GET /v1/me/devices`), each `root`, `joined` or `waiting`. On a device that's in,
+    **Let in** signs `device.join` for a waiting one (`POST /v1/me/devices/{id}/join`) and **Remove**
+    signs `device.leave` (`POST …/leave`); `device.updated` events keep the list current.
   - A signature covers `pointman-sig-v1\n` + the payload: JSON with sorted keys and no spaces
     (`SignedPayload`), with `ws`, `machine`, `ts` and a 32-hex `nonce`. It's raw r ‖ s, base64.
   - The simulator has no usable enclave (it says it has one, then refuses), so debug builds there use

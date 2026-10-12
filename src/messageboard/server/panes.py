@@ -1041,6 +1041,23 @@ def save_layout(conn, *, member_id: int, workspace_id: int, version: int, layout
     return version + 1, t
 
 
+def carry_over(conn, member_id: int, old_id: int, new_id: int) -> None:
+    """One device's own layouts onto another of the person's, in each workspace, in place of any it has (its
+    key replaced: devices.replace). Its apps get `layout.updated`, never at a version below the one they had.
+    In a transaction (db.transaction)."""
+    had = {r["workspace_id"]: r["version"] for r in conn.execute(
+        "SELECT workspace_id, version FROM layouts WHERE member_id = ? AND device_id = ? FOR UPDATE", (member_id, new_id))}
+    for r in conn.execute("SELECT workspace_id FROM layouts WHERE member_id = ? AND device_id = ? FOR UPDATE",
+                          (member_id, old_id)).fetchall():
+        ws = r["workspace_id"]
+        if ws in had:
+            conn.execute("DELETE FROM layouts WHERE member_id = ? AND workspace_id = ? AND device_id = ?",
+                         (member_id, ws, new_id))
+        conn.execute("""UPDATE layouts SET device_id = ?, version = GREATEST(version, ?)
+                        WHERE member_id = ? AND workspace_id = ? AND device_id = ?""",
+                     (new_id, had.get(ws, -1) + 1, member_id, ws, old_id))
+
+
 def share(conn, member_id: int, device_id: int, on: bool) -> tuple[dict | None, bool]:
     """One of this person's devices starts or stops sharing its panes (James, thread 7235), in each workspace.
     Turned on, it moves onto the shared layout, or its own becomes that when there's none yet; turned off,

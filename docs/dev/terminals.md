@@ -426,21 +426,20 @@ running there can read it (review B2), so being a person's app isn't enough.
 The plan is [terminals-signing.md](terminals-signing.md). Core's part: device keys, and checking and
 passing on signatures. The node's check is the one that counts (MB-273), and the apps sign (MB-271, MB-274).
 
-**Device keys.** Each app makes a P-256 key in its Secure Enclave that signs only after Face ID or
-Touch ID, and registers the public half:
+**Device keys.** Each app makes a P-256 key in its Secure Enclave and registers the public half:
 
 - `POST /v1/me/devices {name, key}` → `DeviceOut {id: "dev_3", name, key, fingerprint, created_at,
-  current}`: 201, or 200 for a key already registered (the same device).
+  current, state, approved_by, roots_on}`: 201, or 200 for a key already registered (the same device).
 - `key` is base64 of the 65-byte X9.63 point (`04‖X‖Y`, CryptoKit's `x963Representation`), checked to be
   on P-256. `fingerprint` is the first 16 hex characters (uppercase) of SHA-256 over those 65 bytes, as
   `XXXX-XXXX-XXXX-XXXX`.
-- `GET /v1/me/devices` lists yours. `DELETE /v1/me/devices/{id}` forgets one here; nodes that pinned it
-  keep it until it's unpinned there.
+- `GET /v1/me/devices` lists yours. `DELETE /v1/me/devices/{id}` forgets one here, and whatever it let in
+  leaves with it; nodes that pinned it keep it until it's unpinned there.
 - Only a device's app (above) registers or removes one. Both are audited (`device.added`,
   `device.removed`), and a person has at most 20.
-- **Nodes:** `GET /v1/node/devices` → `{ws: "ws_1", devices: [{fingerprint, key, name, handle}]}`, the
-  workspace owners' devices. `pointman devices add <fingerprint>` pins the one the person names
-  on the machine. Core can't pin one.
+- **Nodes:** `GET /v1/node/devices` → `{ws: "ws_1", devices: [{fingerprint, key, name, handle, state,
+  approved_by, roots_on}]}`, the workspace owners' devices. `pointman devices add <fingerprint>` pins the
+  one the person names on the machine. Core can't pin one.
 
 **Signed requests.** `POST …/terminals` and `POST …/questions/{id}/answer` take
 `signed: {device, payload, signature}`:
@@ -464,27 +463,41 @@ Touch ID, and registers the public half:
   keystrokes, `0x01` before a control's JSON. Core keeps relaying plaintext `resize` and `close`, which
   are harmless, and unsigned terminals keep plaintext `keys` until the apps sign (MB-274).
 
-**A trusted device approves another** (terminals-signing.md D2, MB-322). A device a machine trusts trusts
-the next one there, or stops trusting one, without anyone at the machine:
+**One check per device: joins and leaves** (terminals-signing.md, "One check per device", N2). A device is
+checked once, when it joins; after that every machine trusts it:
 
-- `POST /v1/workspaces/{ws}/machines/{machine}/devices {signed}` with `op: "device.allow"`, and
-  `DELETE …/machines/{machine}/devices/{fingerprint} {signed}` with `op: "device.remove"`. Beyond `ws`,
-  `machine`, `ts` and `nonce`, the payload has `device`: the other device's fingerprint (for a remove, the
-  one in the path).
-- Only an owner's device app (B2), and only for your own devices: one that's someone else's is 403, and
-  an allow for a fingerprint that's no device's is 400 (its node takes the key from core's list). A remove
-  may name a fingerprint core has forgotten, for a lost phone removed here first.
-- Core checks the signature as above, then sends the machine's node a `device.allow` or `device.remove` job
-  with `params: {signed}` unchanged, and audits it (`device.allow_asked`, `device.remove_asked`, with the
-  signer's fingerprint). The answer is 202 with that job (JobOut): follow it as any job (`GET …/jobs/{job}`,
-  `job.updated`), and its result says what the node did. 404 for a machine that isn't the workspace's;
-  409 while its node isn't on the stream taking that kind (a signature is good for 60 s, so it can't wait).
-- Like a terminal's, these jobs go only to a node bound to that machine, never by a claim, and can't be
-  asked for through `POST …/jobs`. They do show in `GET …/jobs`, for the app to follow.
-- **Where each device is trusted:** a node's heartbeat may carry `info.devices`, the fingerprints it has
-  pinned. Core keeps the last list for the machine its token speaks for (a heartbeat without the key, from
-  the other node on the same token, leaves it), and `GET …/machines` gives each machine's `devices`
-  (empty when it pins none or doesn't say).
+- **Roots:** a node's heartbeat may carry `info.devices`, the fingerprints it has pinned. Core keeps the last
+  list for the machine its token speaks for (a heartbeat without the key, from the other node on the same
+  token, leaves it), and `GET …/machines` gives each machine's `devices` (empty when it pins none or doesn't
+  say).
+- **Each device's state** in `GET /v1/me/devices` (and `GET /v1/node/devices`): `root` when a machine of one
+  of your workspaces pinned it (`roots_on` names them), else `joined` when a device let it in
+  (`approved_by` is its fingerprint), else `waiting`. A change, a machine's list included, is a
+  `device.updated` event for its person (its subject the device; `GET /v1/me/devices` has it as it is).
+- `POST /v1/me/devices/{id}/join {signed}` lets a device of yours with no join yet in: a waiting one, or a
+  root on some machines that was never let in (so two roots may let each other in, and either can be a new
+  machine's root). The payload is `{op: "device.join", ws, device, key, name, ts, nonce}` with no
+  `machine`: `device` and `key` are its fingerprint and registered key. The signer must be another of your
+  devices that's in, a root on one of that workspace's machines or joined there (else 403), and you an
+  owner of `ws`. Core checks it as a signed request above, takes its nonce once (a replay is 400), then
+  keeps the envelope (`join_signed`), its signer (`approved_by`) and when, and audits `device.joined`. A
+  device that has joined already is 409. The answer is the device; `state` stays `root` for one pinned
+  anywhere, and `approved_by` says it has a join.
+- **A key replaced:** a join whose signer is on the same sign-in as the device it lets in (the same
+  `token_id`) is an app replacing its key (one that asked for Face ID; thread 8284 [8342]). The new record
+  takes the old one's own layouts (never at a lower version), `share_panes` and kind, and the old one gets
+  `replaced_by`, so pane addresses and per-device settings (`pane_agents.devices_of`) name the new one as
+  they named the old. The old record stays, unused; forgetting it takes the new one out, since its join hangs
+  from it. Audited as `device.joined` with `replaces`.
+- `POST /v1/me/devices/{id}/leave {signed}`, with `{op: "device.leave", ws, device, ts, nonce}`, signed by any
+  of your devices that's in, the one leaving too, takes its join out and every join hanging from it (audited
+  `device.left`, with the fingerprints that left). A root stays one until it's unpinned on its machine
+  (`pointman devices remove`); a leave with nothing to take out is 409.
+- **Nodes:** `GET /v1/node/devices/{fingerprint}/chain` → `{chain: [{device, key, name, join}]}`: the
+  device's join first (`join` is its `signed` envelope, as kept), then its approver's, and so on, ending at
+  a join signed by one of the calling node's machine's roots. 404 when the device isn't in, its joins
+  aren't for the node's workspace, or no chain of at most 8 links (no device twice) ends there. The
+  workspace owners' devices only. The node checks every link's signature itself (N1).
 
 ## Safety
 

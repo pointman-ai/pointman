@@ -2071,13 +2071,66 @@ CREATE OR REPLACE TRIGGER events_lock BEFORE UPDATE ON spawn_folders
     FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
 CREATE OR REPLACE TRIGGER events_folder_changed AFTER UPDATE OF state ON spawn_folders
     FOR EACH ROW WHEN (new.state IS DISTINCT FROM old.state) EXECUTE FUNCTION events_folder();
--- the devices each machine's node has pinned, as its last heartbeat that said so (devices.py; terminals-signing.md
--- D2): fingerprints only, a JSON list, so the apps know where a device is trusted and where to offer Trust on …
+-- the devices each machine's node has pinned, its roots, as its last heartbeat that said so (devices.py;
+-- terminals-signing.md): fingerprints only, a JSON list
 CREATE TABLE IF NOT EXISTS machine_devices (
     machine text PRIMARY KEY,
     devices text NOT NULL,
     updated_at double precision NOT NULL
 );
+-- a device's join (devices.py; terminals-signing.md, "One check per device"): the envelope a device that's in
+-- signed to let it in, as JSON, its signer's fingerprint and when. A leave clears it, and every join hanging
+-- from the device leaving
+ALTER TABLE devices ADD COLUMN IF NOT EXISTS join_signed text;
+ALTER TABLE devices ADD COLUMN IF NOT EXISTS approved_by text;
+ALTER TABLE devices ADD COLUMN IF NOT EXISTS joined_at double precision;
+-- an old key that let its replacement in on the same sign-in (devices.replace):
+-- the new record took its place, so pane addresses and settings leave it out (pane_agents.devices_of)
+ALTER TABLE devices ADD COLUMN IF NOT EXISTS replaced_by bigint REFERENCES devices(id) ON DELETE SET NULL;
+-- the nonces of the joins and leaves core took lately: each one once
+CREATE TABLE IF NOT EXISTS device_nonces (
+    nonce text PRIMARY KEY,
+    at double precision NOT NULL
+);
+-- a device registered, renamed, let in, out or forgotten, or a machine's roots changed: a device.updated for its
+-- person, in each of their workspaces (its subject the device's id; GET /v1/me/devices has them as they are)
+CREATE OR REPLACE FUNCTION events_device() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        INSERT INTO events (at, workspace_id, member_id, kind, subject)
+        SELECT mb_now(), wm.workspace_id, old.member_id, 'device.updated', old.id
+        FROM workspace_members wm WHERE wm.member_id = old.member_id;
+    ELSE
+        INSERT INTO events (at, workspace_id, member_id, kind, subject)
+        SELECT mb_now(), wm.workspace_id, new.member_id, 'device.updated', new.id
+        FROM workspace_members wm WHERE wm.member_id = new.member_id;
+    END IF;
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE OR DELETE ON devices
+    FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
+CREATE OR REPLACE TRIGGER events_device AFTER INSERT OR DELETE ON devices
+    FOR EACH ROW EXECUTE FUNCTION events_device();
+CREATE OR REPLACE TRIGGER events_device_changed AFTER UPDATE OF name, join_signed ON devices
+    FOR EACH ROW WHEN (new.name IS DISTINCT FROM old.name OR new.join_signed IS DISTINCT FROM old.join_signed)
+    EXECUTE FUNCTION events_device();
+-- (the fingerprints that came onto or left a machine's list)
+CREATE OR REPLACE FUNCTION events_roots() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE was text := CASE WHEN TG_OP = 'UPDATE' THEN old.devices ELSE '[]' END;
+BEGIN
+    INSERT INTO events (at, workspace_id, member_id, kind, subject)
+    SELECT mb_now(), wm.workspace_id, d.member_id, 'device.updated', d.id
+    FROM devices d JOIN workspace_members wm ON wm.member_id = d.member_id
+    WHERE d.fingerprint IN ((SELECT jsonb_array_elements_text(new.devices::jsonb)
+                             EXCEPT SELECT jsonb_array_elements_text(was::jsonb))
+                            UNION (SELECT jsonb_array_elements_text(was::jsonb)
+                                   EXCEPT SELECT jsonb_array_elements_text(new.devices::jsonb)));
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE ON machine_devices
+    FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
+CREATE OR REPLACE TRIGGER events_roots AFTER INSERT OR UPDATE ON machine_devices
+    FOR EACH ROW EXECUTE FUNCTION events_roots();
 
 -- until a second workspace exists, a new member joins the one there is; on a new board the first
 -- person is its owner, and it takes their name

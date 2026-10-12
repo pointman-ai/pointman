@@ -4,8 +4,6 @@ result; whoever asked, or a person, cancels it. Every change is an event (`job.u
 
 Core's own commands to a node (a wake, a secret's, a sign-in's, a terminal's) are jobs too, but never shown here:
 what they carry is only the node's.
-A device approval (`device.allow`, `device.remove`) is one of core's own too, sent only from
-…/machines/{machine}/devices (v1/terminals.py), but shown, so the app that asked follows it.
 """
 
 from __future__ import annotations
@@ -21,10 +19,10 @@ from .conversations import actor, once
 from .models import JobOut, NewJob, Page
 
 router = APIRouter()
-HIDDEN = ("agent.", "secret_", "oauth_", "terminal.", "session.", "permission.", "pane.")
+HIDDEN = ("agent.", "secret_", "oauth_", "terminal.", "session.", "permission.", "pane.", "device.")
 SHOWN = ("substr(kind, 1, 6) != 'agent.' AND substr(kind, 1, 7) != 'secret_' AND substr(kind, 1, 6) != 'oauth_' "
          "AND substr(kind, 1, 9) != 'terminal.' AND substr(kind, 1, 8) != 'session.' "
-         "AND substr(kind, 1, 11) != 'permission.' AND substr(kind, 1, 5) != 'pane.'")
+         "AND substr(kind, 1, 11) != 'permission.' AND substr(kind, 1, 5) != 'pane.' AND substr(kind, 1, 7) != 'device.'")
 OPEN = ("queued", "running")
 
 

@@ -674,7 +674,9 @@ class EventOut(BaseModel):
                                   "member's name, handle, picture, description, kind or role changed, or an agent "
                                   "was taken away or brought back: `member`) | node.updated (a node came or went, "
                                   "or its version, disk or extensions' states changed: `node`) | "
-                                  "needs_you.changed (yours: what's waiting on you changed: `needs_you`)")
+                                  "needs_you.changed (yours: what's waiting on you changed: `needs_you`) | "
+                                  "device.updated (yours: a device of yours registered, renamed, let in, taken out "
+                                  "or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices)")
     at: str
     workspace: str
     channel: str | None = None
@@ -1085,8 +1087,8 @@ class MachineKeyOut(BaseModel):
     approved_by: str | None = None
     key: str | None = Field(None, description="the approved public key (base64), to seal to; null until approved")
     devices: list[str] = Field(default_factory=list, examples=[["1A2B-3C4D-5E6F-7A8B"]],
-                               description="the devices its node has pinned, by fingerprint, as it last said: where "
-                                           "each of your devices is trusted (empty when it pins none, or doesn't say)")
+                               description="the devices its node has pinned, its roots, by fingerprint, as it last "
+                                           "said (empty when it pins none, or doesn't say)")
 
 
 class MachineDecision(BaseModel):
@@ -1775,15 +1777,16 @@ class Signed(BaseModel):
     it to the node unchanged, and the node checks it against the devices pinned there."""
     device: str = Field(max_length=19, examples=["1A2B-3C4D-5E6F-7A8B"], description="the device's fingerprint")
     payload: str = Field(max_length=4096, description="JSON, sorted keys and no spaces: what's asked, with ws, "
-                                                      "machine, ts (unix seconds) and nonce (32 hex)")
+                                                      "ts (unix seconds) and nonce (32 hex), and machine for what "
+                                                      "one machine does")
     signature: str = Field(max_length=200, description='ECDSA P-256 over SHA-256 of "pointman-sig-v1\\n" + payload, '
                                                        "base64 of the raw r‖s (64 bytes)")
 
 
-class DeviceApproval(BaseModel):
-    signed: Signed = Field(description='op "device.allow" (or "device.remove"), with ws, machine and device: the '
-                                       "fingerprint of the device to trust (or stop trusting) there, signed by one "
-                                       "of your devices that machine trusts")
+class DeviceSigned(BaseModel):
+    signed: Signed = Field(description='op "device.join", with ws, device (the fingerprint of the device to let '
+                                       'in), key (its key) and name; or "device.leave", with ws and device. No '
+                                       "machine: it holds on every machine. Signed by one of your devices that's in")
 
 
 class QuestionAnswer(BaseModel):
@@ -1867,8 +1870,8 @@ class NewDevice(BaseModel):
 
 
 class DeviceOut(BaseModel):
-    """An app's own key, made in its Secure Enclave: a node trusts it once it's pinned there by fingerprint
-    (`pointman devices add`)."""
+    """An app's own key, made in its Secure Enclave: every machine trusts it once it's in, pinned on a machine
+    (`pointman init`) or let in by one of your devices that's in (docs/dev/terminals-signing.md)."""
     id: str = Field(examples=["dev_3"])
     name: str
     key: str
@@ -1878,3 +1881,10 @@ class DeviceOut(BaseModel):
     current: bool = Field(False, description="registered by the app making this request")
     shares: bool = Field(False, description="shares its panes with the person's other devices that share (PUT "
                                             "/v1/me/devices/{id})")
+    state: Literal["root", "joined", "waiting"] = Field(
+        "waiting", description="root: pinned on a machine; joined: let in by one of your devices that's in; "
+                               "waiting: neither yet (Let in signs device.join for it)")
+    approved_by: str | None = Field(None, examples=["1A2B-3C4D-5E6F-7A8B"],
+                                    description="joined: the fingerprint of the device that let it in")
+    roots_on: list[str] = Field(default_factory=list, examples=[["studio"]],
+                                description="the machines that pinned it, as their heartbeats say")

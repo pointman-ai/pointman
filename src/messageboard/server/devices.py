@@ -1,16 +1,16 @@
 """Device keys (docs/dev/terminals-signing.md, MB-269; core's part MB-272): each app makes a P-256 key in
-its Secure Enclave that signs only after Face ID or Touch ID, and registers the public half here. A node
-pins the devices allowed to drive it, by fingerprint, on the machine itself (`pointman-node allow
---device`); core lists keys for that and can't pin one, nor sign.
+its Secure Enclave and registers the public half here. Core lists keys and can't sign with them.
 
 Terminal opens and answers carry the device's signature over what they ask (`signed`). Core checks it
 before relaying, so a mistake shows at once in the app, and passes it to the node unchanged: the node's
 check is the one that counts.
 
-A device a machine trusts approves the next one there (terminals-signing.md, D2): its app signs
-`device.allow` or `device.remove` with the other device's fingerprint, and core sends the machine's node
-that job with `signed` unchanged. Each node's heartbeat says which devices it has pinned (`devices`,
-fingerprints only), so the apps know where to offer **Trust on …**.
+A device is checked once, when it joins ("One check per device", N2). Each machine pins its roots itself
+(`pointman init`), and its heartbeat names them (`devices`, fingerprints only). A device that's in, a root on
+one of the workspace's machines or joined, signs `device.join` for another of its person's, and core keeps
+that join. A node asks for a device's chain of joins back to one of its own roots and checks every
+signature, so core alone can't let a device in. A `device.leave` takes a device's join out, and every join
+that hangs from it.
 """
 
 from __future__ import annotations
@@ -27,16 +27,17 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 
-from . import db
+from . import db, node_binding, panes
 
 PREFIX = b"pointman-sig-v1\n"       # what every signature covers, before the payload
 CLOCK_SECONDS = 60                  # a signature's `ts` within this of core's clock
 MAX_DEVICES = 20                    # per person
 NONCE = re.compile(r"[0-9a-f]{32}")
-FINGERPRINT = re.compile(r"[0-9A-F]{4}(?:-[0-9A-F]{4}){3}")
-ALLOW_KIND = "device.allow"         # a machine's node: pin this device (by fingerprint), as a pinned one signed
-REMOVE_KIND = "device.remove"       # and unpin it
 MAX_PINNED = 100                    # fingerprints kept from a heartbeat
+JOIN = "device.join"                # a device that's in lets another of its person's in
+LEAVE = "device.leave"              # and takes one out, with whatever it let in
+MAX_CHAIN = 8                       # links in a chain, at most
+NONCE_SECONDS = 600                 # a join's or leave's nonce kept (its ts is good for CLOCK_SECONDS)
 
 
 class Refused(Exception):
@@ -140,7 +141,7 @@ def sealed_key_sha256(sealed_key: str) -> str:
     return hashlib.sha256(base64.b64decode(sealed_key)).hexdigest()
 
 
-# ---------------------------------------------------------------- where each device is trusted (D2)
+# ---------------------------------------------------------------- roots, joins and leaves (N2)
 
 
 def normalized(fp) -> str | None:
@@ -151,7 +152,7 @@ def normalized(fp) -> str | None:
 
 
 def pinned_report(conn, machine: str, value) -> None:
-    """A machine's node said which devices it has pinned: kept as its last list, written only when it
+    """A machine's node said which devices it has pinned, its roots: kept as its last list, written only when it
     changed (every write wakes every long poll). A heartbeat that doesn't say (the other node on the same
     token) leaves the list as it was, and so does one that isn't a list; an entry that isn't a fingerprint
     is left out."""
@@ -172,3 +173,168 @@ def pinned_on(conn, machines: list[str]) -> dict[str, list[str]]:
         return {}
     return {r["machine"]: json.loads(r["devices"]) for r in conn.execute(
         f"SELECT machine, devices FROM machine_devices WHERE machine IN ({','.join('?' * len(machines))})", machines)}
+
+
+def roots(conn, workspace_ids) -> dict[str, list[str]]:
+    """The roots on these workspaces' machines: each one's fingerprint, and the machines that pinned it."""
+    out: dict[str, list[str]] = {}
+    for r in conn.execute("SELECT machine, devices FROM machine_devices ORDER BY machine"):
+        if node_binding.workspace_of_machine(conn, r["machine"]) in workspace_ids:
+            for fp in json.loads(r["devices"]):
+                out.setdefault(fp, []).append(r["machine"])
+    return out
+
+
+def roots_of(conn, member_id: int) -> dict[str, list[str]]:
+    """roots(), on the machines of this person's workspaces."""
+    return roots(conn, {r[0] for r in conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ?",
+                                                   (member_id,))})
+
+
+def state(d: dict, roots_: dict[str, list[str]]) -> str:
+    """root (pinned on a machine), joined (let in by a device that's in) or waiting."""
+    return "root" if d["fingerprint"] in roots_ else "joined" if d["join_signed"] else "waiting"
+
+
+def join_ws(join_signed: str | None) -> str | None:
+    """The workspace a kept join is for, as its payload names it."""
+    try:
+        ws = json.loads(json.loads(join_signed)["payload"]).get("ws") if join_signed else None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return ws if isinstance(ws, str) else None
+
+
+def payload_ws(signed) -> str:
+    """The workspace a join or leave names, before it's checked: the caller must be one of its owners."""
+    try:
+        ws = json.loads(signed.payload).get("ws")
+    except (ValueError, AttributeError):
+        ws = None
+    if not isinstance(ws, str):
+        raise Refused("signed.payload: ws, the workspace it's for")
+    return ws
+
+
+def is_in(conn, member_id: int, fp: str, roots_: dict[str, list[str]], ws: str) -> bool:
+    """This person's device is in, in this workspace: a root on one of its machines, or joined there."""
+    if fp in roots_:
+        return True
+    row = conn.execute("SELECT join_signed FROM devices WHERE member_id = ? AND fingerprint = ?",
+                       (member_id, fp)).fetchone()
+    return row is not None and join_ws(row["join_signed"]) == ws
+
+
+def once(conn, nonce: str) -> None:
+    """A join's or leave's nonce, taken once: the same signature again is refused."""
+    conn.execute("DELETE FROM device_nonces WHERE at < ?", (db.now() - NONCE_SECONDS,))
+    if conn.execute("INSERT INTO device_nonces (nonce, at) VALUES (?, ?) ON CONFLICT DO NOTHING RETURNING nonce",
+                    (nonce, db.now())).fetchone() is None:
+        raise Refused("signed.payload: nonce: that one's been used (sign it again)")
+
+
+def signed_in(conn, member_id: int, signed, expected: dict, roots_: dict[str, list[str]], ws: str) -> tuple[str, dict]:
+    """A join or leave checked as check() checks a request, signed by one of this person's devices that's
+    in: (its signer's fingerprint, its payload)."""
+    signer = check(conn, member_id, signed, {**expected, "ws": ws})
+    if not is_in(conn, member_id, signer, roots_, ws):
+        raise Refused(f"signed.device: {signer} isn't in: let it in from one of your devices that is, or pin it on a "
+                      "machine (`pointman init`)", 403)
+    return signer, json.loads(signed.payload)
+
+
+def join(conn, member_id: int, target: dict, signed, ws: str, ws_id: int) -> tuple[str, dict | None]:
+    """Let one of this person's devices with no join yet in (one that's waiting, or a root on some machines
+    that was never let in: shipwright, thread 8284 [8315]), with `device.join` signed by another of theirs
+    that's in (its `device` and `key` the target's): kept. (Its signer's fingerprint; the signer, when it's
+    the same sign-in's old key, which the target replaces.)"""
+    if target["join_signed"]:
+        raise Refused(f"{target['name']} has joined already", 409)
+    roots_ = roots(conn, {ws_id})
+    signer, data = signed_in(conn, member_id, signed, {"op": JOIN, "device": target["fingerprint"],
+                                                        "key": target["public_key"]}, roots_, ws)
+    if signer == target["fingerprint"]:
+        raise Refused("signed.device: another of your devices lets it in, not itself", 403)
+    if not isinstance(data.get("name"), str):
+        raise Refused("signed.payload: name, the device's name as you saw it")
+    once(conn, data["nonce"])
+    if conn.execute("""UPDATE devices SET join_signed = ?, approved_by = ?, joined_at = ?
+                       WHERE id = ? AND join_signed IS NULL RETURNING id""",
+                    (json.dumps(signed.model_dump(), separators=(",", ":")), signer, db.now(), target["id"])
+                    ).fetchone() is None:
+        raise Refused(f"{target['name']} has joined already", 409)          # (another join, just now)
+    old = dict(conn.execute("SELECT * FROM devices WHERE member_id = ? AND fingerprint = ?", (member_id, signer)
+                            ).fetchone())
+    if target["token_id"] is None or old["token_id"] != target["token_id"]:
+        return signer, None
+    replace(conn, member_id, old, target)
+    return signer, old
+
+
+def replace(conn, member_id: int, old: dict, new: dict) -> None:
+    """A device's new key, let in by its old one on the same sign-in (an app replacing a key that asked for
+    Face ID; shipwright, thread 8284 [8342]): the new record takes the old one's place, with its layouts,
+    `share_panes` and kind, and its name in pane addresses and settings (pane_agents.devices_of leaves the old
+    one out). The old one stays, unused."""
+    if new["share_panes"] != old["share_panes"]:
+        panes.share(conn, member_id, new["id"], old["share_panes"])
+    if not old["share_panes"]:
+        panes.carry_over(conn, member_id, old["id"], new["id"])
+    conn.execute("UPDATE devices SET kind = ? WHERE id = ?", (old["kind"], new["id"]))
+    conn.execute("UPDATE devices SET replaced_by = ? WHERE id = ?", (new["id"], old["id"]))
+
+
+def hanging(conn, member_id: int, fp: str) -> list[dict]:
+    """The devices whose joins hang from this one: let in by it, or by one it let in, and so on."""
+    out, seen, frontier = [], {fp}, [fp]
+    while frontier:
+        found = conn.execute(f"""SELECT * FROM devices WHERE member_id = ? AND join_signed IS NOT NULL
+                                 AND approved_by IN ({','.join('?' * len(frontier))}) ORDER BY id""",
+                             (member_id, *frontier)).fetchall()
+        frontier = [r["fingerprint"] for r in found if r["fingerprint"] not in seen]
+        seen.update(frontier)
+        out += [dict(r) for r in found if r["fingerprint"] in frontier]
+    return out
+
+
+def unjoin(conn, ids: list[int]) -> None:
+    if ids:
+        conn.execute(f"""UPDATE devices SET join_signed = NULL, approved_by = NULL, joined_at = NULL
+                         WHERE id IN ({','.join('?' * len(ids))})""", ids)
+
+
+def leave(conn, member_id: int, target: dict, signed, ws: str, ws_id: int) -> tuple[str, list[dict]]:
+    """Take one of this person's devices out, with `device.leave` signed by any of theirs that's in (it
+    too): its join goes, and every join hanging from it. (Its signer's fingerprint, the devices that left.)"""
+    roots_ = roots(conn, {ws_id})
+    gone = ([target] if target["join_signed"] else []) + hanging(conn, member_id, target["fingerprint"])
+    if not gone:
+        raise Refused(f"{target['name']} is pinned on {', '.join(roots_[target['fingerprint']])}, and only "
+                      f"`pointman devices remove {target['fingerprint']}` there unpins it"
+                      if target["fingerprint"] in roots_ else f"{target['name']} isn't in", 409)
+    signer, data = signed_in(conn, member_id, signed, {"op": LEAVE, "device": target["fingerprint"]}, roots_, ws)
+    once(conn, data["nonce"])
+    unjoin(conn, [d["id"] for d in gone])
+    return signer, gone
+
+
+def chain(conn, member_ids: list[int], ws: str, fp: str, roots_here: set[str]) -> list[dict] | None:
+    """A device's chain of joins for a machine whose roots are `roots_here`: its join, then its approver's,
+    and so on, to one signed by a root there; None when it isn't in or no chain ends there (at most
+    MAX_CHAIN links, no device twice). These people's devices only, joins for this workspace only."""
+    if not member_ids:
+        return None
+    row = conn.execute(f"""SELECT * FROM devices WHERE fingerprint = ? AND member_id IN ({','.join('?' * len(member_ids))})
+                           ORDER BY join_signed IS NULL, id LIMIT 1""", (fp, *member_ids)).fetchone()
+    links, seen = [], set()
+    while row is not None and row["fingerprint"] not in seen and len(links) < MAX_CHAIN:
+        if join_ws(row["join_signed"]) != ws:
+            return None
+        seen.add(row["fingerprint"])
+        links.append({"device": row["fingerprint"], "key": row["public_key"], "name": row["name"],
+                      "join": json.loads(row["join_signed"])})
+        if row["approved_by"] in roots_here:
+            return links
+        row = conn.execute("SELECT * FROM devices WHERE member_id = ? AND fingerprint = ?",
+                           (row["member_id"], row["approved_by"])).fetchone()
+    return None
