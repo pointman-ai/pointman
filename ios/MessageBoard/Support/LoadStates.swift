@@ -88,7 +88,7 @@ struct LoadFailedView: View {
             } label: {
                 if trying { MarkLoader() } else { Text("Try Again") }
             }
-            .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink).clickable()
+            .inkButton().clickable()
             .disabled(trying)
             .padding(.top, Space.xs)
         }

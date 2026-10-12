@@ -135,6 +135,20 @@ extension View {
 }
 
 extension View {
+    /// A prominent button on the theme's accent with its ink. Disabled, the label is the system's grey: ink on the
+    /// disabled bezel (white on light grey by day) hid it, as New Thread's Post did until there was a title.
+    func inkButton() -> some View { modifier(InkButton()) }
+}
+
+private struct InkButton: ViewModifier {
+    @Environment(\.isEnabled) private var enabled
+
+    func body(content: Content) -> some View {
+        content.buttonStyle(.borderedProminent).foregroundStyle(enabled ? AnyShapeStyle(Tone.ink) : AnyShapeStyle(.secondary))
+    }
+}
+
+extension View {
     /// An icon button's target on the Mac: at least 24 × 24 pt, a soft highlight while the pointer
     /// is over it, and the hand cursor (ui-rules.md, rule 2). Nothing changes on the phone.
     func hoverTarget(_ minSize: CGFloat = 24) -> some View { modifier(HoverTarget(minSize: minSize)) }

@@ -74,7 +74,7 @@ struct NewThreadSheet: View {
                 if posting { MarkLoader().controlSize(.small).accessibilityLabel("Posting") }
                 Button(posting ? "Posting…" : "Post") { Task { await post() } }
                     .keyboardShortcut(.return, modifiers: .command)
-                    .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink)
+                    .inkButton()
                     .disabled(!canPost)
                     .help("Post (⌘Return)")
             }
