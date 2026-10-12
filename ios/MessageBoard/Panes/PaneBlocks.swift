@@ -27,6 +27,8 @@ struct PaneBlock: Identifiable, Hashable {
         case timeline(events: [Event])
         case actions(buttons: [Button])
         case form(fields: [Field], submit: String?)
+        /// an extension's credentials form (its manifest's `[[credentials]]`), opened in place: Sign in or paste
+        case credential(form: String, title: String?, label: String?)
         case empty(title: String?, note: String?)
         /// a type this app doesn't know yet: drawn as `empty`, naming it
         case unknown(String)
@@ -349,6 +351,9 @@ private struct Reading {
             }
             try f.unique(fields.map(\.id), "field")
             return .form(fields: fields, submit: try f.may("submit", \.string, "the button's title"))
+        case "credential":
+            return .credential(form: try f.need("form", \.string, "a credentials form's id"),
+                               title: try f.may("title", \.string, "a string"), label: try f.may("label", \.string, "a string"))
         case "empty":
             return .empty(title: try f.may("title", \.string, "a string"), note: try f.may("note", \.string, "a string"))
         default:

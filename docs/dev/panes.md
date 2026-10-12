@@ -178,6 +178,7 @@ that's unique in the pane; containers have `children`.
 | `timeline` | `events: [{id, at, who, kind, markdown}]` | A conversation: comments, reviews, CI |
 | `actions` | `buttons: [{id, title, tone, confirm}]`, at most 6 | Buttons. A tap sends `tap` |
 | `form` | `fields: [{id, kind (text, secret-ref, select, toggle, number), label, value, choices}]`, `submit` | A form. Submit sends `submit` with the values. A secret is never a field: `secret-ref` names a vault item for the app's own sheet |
+| `credential` | `form` (one of the extension's `[[credentials]]`), `title`, `label` | The extension's credentials form, opened in place in the pane: Sign in where the form can (MB-216), or paste a value, sealed on the device as `/rota add` is. Once it's in the vault the pane gets `tap` with the block's id and `"added"`. No secret ever passes through the pane |
 | `empty` | `title`, `note` | A placeholder: nothing here yet, or what went wrong |
 
 - **`tone`** (stat, meter, list items, actions' buttons) is one of five (loupe, 5179 [5288]): `good`
