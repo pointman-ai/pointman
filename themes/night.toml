@@ -1,0 +1,58 @@
+# Night: Pointman's own by night (brand v1, route B: thread 7991 [8906], [8914]), from the brand's tokens
+# (board-docs/brand/route-b/system/tokens/tokens.css). The night scale for the sky, night-700 over the ground
+# (night-800) down to night-950; cards of glass in Snow; the accent is the brand's at-work cyan, as the
+# accent means new or at work ([8920]); red, orange and green are its needs-you, decision and done. Its
+# scene is quiet: the brand's lattice fading down a night sky, and the lead in First Light with its glow.
+# No purple. Day is its pair. Code in GitHub's dark colours.
+format = 1
+
+[theme]
+id = "night"
+name = "Night"
+summary = "Pointman's night sky, with First Light"
+scheme = "dark"
+family = "pointman"
+order = 1
+
+[sky]
+stops = [{ color = "#13223F", at = 0.0 }, { color = "#0B1426", at = 0.45 }, { color = "#04060C", at = 1.0 }]
+surface = "#F2F2F70E"
+edge = "#FFFFFF17"
+track = "#F2F2F729"
+
+[hues]
+accent = "#4FD8FF"
+highlight = "#F2F2F7"
+alert = "#FF453A"
+warm = "#FF9F0A"
+done = "#30D158"
+ink = "#0B1426"
+series = ["#4FD8FF", "#FFD9B8", "#F2F2F7", "#FF9F0A", "#8E97AD", "system.mint", "system.yellow", "system.brown"]
+
+[scene]
+caption = "The lattice, lit by First Light"
+sky = ["#13223F", "#0F1B35", "#0B1426"]
+
+[[scene.layer]]
+kind = "sun"                       # First Light's glow, high where the lead is (the brand's hero)
+x = 0.72
+y = 0.27
+size = 0.3
+disc = "#FFD9B800"
+glow = "#FFD9B826"
+
+[[scene.layer]]
+kind = "pixels"                    # the lattice, fading down
+color = "#F2F2F724"
+spacing = 22
+from = 0.11
+to = 0.0
+bottom = 0.8
+
+[[scene.layer]]
+kind = "sun"                       # and the lead: the one warm light
+x = 0.72
+y = 0.27
+size = 0.011
+disc = ["#FFF1E4", "#FFD9B8"]
+glow = "#FFD9B866"

@@ -3,8 +3,8 @@ import SwiftUI
 // The apps' themes, "looks" in the code (James, thread 649 [1987], [1988]; designed in Open Design,
 // [1971]-[1983], then through the board's Open Design integration). Each is one file since MB-380
 // (thread 5827 [6198]; docs/dev/themes.md, Themes.swift): the built-ins in the repo's themes/ folder,
-// which the apps bundle (Dawn by day, Pulse by night; Dusk, Aurora and Loft that you unlock; Hackerman;
-// Catppuccin's four flavours), and yours from core.
+// which the apps bundle (Pointman's own Day and Night, brand v1; Dawn and Pulse; Dusk, Aurora and Loft that
+// you unlock; Hackerman; Catppuccin's four flavours), and yours from core.
 //
 // Automatic follows the system's light and dark (which can switch at sunset), with a day theme (any
 // light one) and a night theme (any dark one) picked in Settings › Theme (James, 649 [2234]); or
@@ -62,6 +62,7 @@ struct Look: Hashable, Identifiable, RawRepresentable {
         }
         defaults.removeObject(forKey: "catppuccin")
         defaults.removeObject(forKey: "backgroundMigrated")
+        LookDefaults.pin(defaults)
     }
 }
 
@@ -69,9 +70,19 @@ struct Look: Hashable, Identifiable, RawRepresentable {
 enum LookDefaults {
     static let dayKey = "lookDay"
     static let nightKey = "lookNight"
-    /// until you pick others
-    static let day = "dawn"
-    static let night = "pulse"
+    /// until you pick others: Pointman's own since brand v1 (thread 7991 [8914])
+    static let day = "day"
+    static let night = "night"
+
+    /// People keep the theme they have: a device set up before brand v1 that never picked Automatic's themes
+    /// keeps Dawn and Pulse, the defaults then, written down once. A new one writes Day and Night, so pairing
+    /// it later changes nothing. Set up: it was paired (`serverURL`, or the `deviceName` that outlives
+    /// signing out).
+    static func pin(_ defaults: UserDefaults) {
+        let before = defaults.object(forKey: "serverURL") != nil || defaults.object(forKey: "deviceName") != nil
+        if defaults.string(forKey: dayKey) == nil { defaults.set(before ? "dawn" : day, forKey: dayKey) }
+        if defaults.string(forKey: nightKey) == nil { defaults.set(before ? "pulse" : night, forKey: nightKey) }
+    }
 }
 
 /// What core counts toward the themes you unlock (GET /v1/me/progress).
@@ -335,12 +346,12 @@ struct Hues {
         // the Mac's tests run in the app's own settings: they test the move on settings of their own
         if NSClassFromString("XCTestCase") == nil { Look.migrate(.standard) }
         let themes = ThemeRegistry.shared
-        // the built-ins always have Dawn and Pulse (the tests check)
-        let dawn = themes.theme(LookDefaults.day)!
-        day = dawn
+        // the built-ins always have Day and Night (the tests check)
+        let first = themes.theme(LookDefaults.day)!
+        day = first
         night = themes.theme(LookDefaults.night)!
-        hues = dawn.hues
-        syntax = dawn.syntax
+        hues = first.hues
+        syntax = first.syntax
         reload(force: true)
         watching = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil,
                                                           queue: nil) { [weak self] _ in
@@ -629,7 +640,8 @@ func cycled<T: Equatable>(_ current: T, in choices: [T], by: Int) -> T? {
     return choices[((i + by) % choices.count + choices.count) % choices.count]
 }
 
-/// Settings › Theme, under a family when it's picked: which of it (Catppuccin's flavour).
+/// Settings › Theme, under a family when it's picked: which of it (Catppuccin's flavour, Pointman's Night or
+/// Day), under the family's name.
 struct FamilyPicker: View {
     let family: ThemeFamily
     let open: (Theme) -> Bool
@@ -638,7 +650,7 @@ struct FamilyPicker: View {
 
     var body: some View {
         let choices = family.members.filter { open($0) || Look($0.id) == look }.map { Look($0.id) }
-        Picker("Flavour", selection: $look) {
+        Picker(family.name, selection: $look) {
             ForEach(family.members.filter { choices.contains(Look($0.id)) }) { Text(family.short($0)).tag(Look($0.id)) }
         }
         .accessibilityIdentifier("family-picker")
