@@ -104,11 +104,9 @@ jobs and `POST`/`DELETE …/machines/{machine}/devices`), which are removed.
   device in node-allow.toml's `devices`, after the person checks its fingerprint; it's the only device a
   machine pins. `pointman devices add` doesn't pin anything: it lets a device into the network from this
   machine (James, [8605], [8628]). The apps never show machines beside a device: it's **In** or **Waiting**.
-- **Devices pinned by hand before this** (roots on only some machines with no join, like James's iPhone on
-  mac-m4) are let in once, automatically: the app on a device pinned on **every** machine (the first device;
-  `roots_on` names them all) signs their joins at its next launch. A device pinned everywhere is never let in
-  by another, so two of them can't let each other in. After that, nothing is a root without a join except
-  the first device, so this happens only once.
+- **Nothing comes in by itself:** a device is in only once a person lets it in. On 12 Oct the first device's
+  app let James's iPhone in once, automatically, as it was pinned by hand before this; that migration is
+  gone from the apps (ttyapp, 8284 [8878]), so a device that's removed stays out until someone lets it in.
 - **A join** is one device letting another in. It's signed by a device that's in already (a root on some
   machine, or joined itself) and kept by core:
 
@@ -147,10 +145,10 @@ somewhere should also be unpinned there (`pointman devices remove`).
    `approved_by`, and a change is a `device.updated` event. A new device that waits is also a push to your
    devices that take them (James, 1018 [8594]): "Let James's iPad in?", with `{"device": "dev_7"}` in its
    data so tapping it opens Let in. A key an app replaces on the same sign-in sends none.
-2. On any device that's in, **Let in** signs `device.join` for a waiting one, with no prompt: `POST
-   /v1/me/devices/{device}/join {signed}`. Core checks that the signer is one of the same person's devices
-   that's in, that the signature verifies, and the `ts` and nonce, then keeps it and audits it. (The same
-   call lets in a device pinned by hand before this; the first device's app does that by itself, above.)
+2. On any device that's in, **Let in** signs `device.join` for a waiting one, after the device-owner check
+   (Face ID, Touch ID or the passcode, below): `POST /v1/me/devices/{device}/join {signed}`. Core checks that
+   the signer is one of the same person's devices that's in, that the signature verifies, and the `ts` and
+   nonce, then keeps it and audits it.
 3. **Remove** signs `device.leave`: `POST /v1/me/devices/{device}/leave {signed}`. Core takes out that
    device and every join that hangs from it, and audits it.
 
