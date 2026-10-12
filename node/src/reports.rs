@@ -16,6 +16,7 @@
 //!   first): `ram_mb`, `procs` and its biggest processes (`top`), worked out when a report goes, and
 //!   `scratch_mb` (`scratch_partial` when the walk stopped short), sized in the background every 15
 //!   minutes (footprint.rs).
+//! - **Garbage collection** every 6 hours (gc.rs): what agents left behind, stopped or removed.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -500,8 +501,8 @@ impl Reports {
         }
     }
 
-    /// What garbage collection would take (gc.rs), logged 5 minutes after the node starts and every 6 hours
-    /// after. Report only: it stops and removes nothing yet.
+    /// Garbage collection (gc.rs): 5 minutes after the node starts and every 6 hours after, what agents left
+    /// behind is worked out, checked again, and stopped or removed, each logged with why.
     async fn collect(self: Arc<Self>) {
         tokio::time::sleep(Duration::from_secs(300)).await;
         loop {
@@ -513,32 +514,16 @@ impl Reports {
                     live_sessions(&registry, &claude_json, &skip).iter().filter_map(|s| s["session_id"].as_str().map(String::from)),
                 );
                 let tmp = PathBuf::from("/tmp").canonicalize().unwrap_or_else(|_| PathBuf::from("/tmp"));
-                let plan = crate::gc::plan(
-                    &crate::footprint::processes(),
-                    &crate::footprint::claude_tmp(),
-                    &[tmp],
-                    &keep,
-                    SystemTime::now(),
-                );
-                let (mut procs, mut proc_mb, mut folders, mut folder_mb) = (0, 0.0, 0, 0.0);
-                for c in &plan {
-                    match c {
-                        crate::gc::Collect::Stop { pid, name, mb, why } => {
-                            (procs, proc_mb) = (procs + 1, proc_mb + mb);
-                            info!("gc (report only): would stop {name} ({pid}, {mb} MB): {why}");
-                        }
-                        crate::gc::Collect::Remove { path, why } => {
-                            let (mb, all) = crate::footprint::size_mb(path, crate::footprint::SIZE_CAP);
-                            (folders, folder_mb) = (folders + 1, folder_mb + mb);
-                            let more = if all { "" } else { " or more" };
-                            info!("gc (report only): would remove {} ({mb} MB{more}): {why}", path.display());
-                        }
-                    }
-                }
+                let scratch = crate::footprint::claude_tmp();
+                let plan =
+                    crate::gc::plan(&crate::footprint::processes(), &scratch, std::slice::from_ref(&tmp), &keep, SystemTime::now());
+                let done = crate::gc::act(&plan, &crate::footprint::processes(), &[scratch, tmp]);
                 info!(
-                    "gc (report only): would stop {procs} process(es) ({proc_mb:.0} MB) and remove {folders} folder(s) \
-                     ({:.1} GB)",
-                    folder_mb / 1024.0
+                    "gc: stopped {} process(es) ({:.0} MB) and removed {} folder(s) ({:.1} GB)",
+                    done.stopped,
+                    done.stopped_mb,
+                    done.removed,
+                    done.removed_mb / 1024.0
                 );
             })
             .await;
