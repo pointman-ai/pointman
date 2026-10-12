@@ -8,7 +8,7 @@ final class PanelLayoutBridgeTests: XCTestCase {
         .split(axis: .h, ratio: 0.6,
                first: .leaf(Panel(content: .thread(4159))),
                second: .split(axis: .v, ratio: 0.5,
-                              first: .leaf(Panel(content: PanelContent(kind: .github, url: "https://github.com/pointman-ai/pointman/pull/42"))),
+                              first: .leaf(Panel(content: PanelContent(kind: .page, url: "https://github.com/pointman-ai/pointman/pull/42"))),
                               second: .leaf(Panel(content: PanelContent(kind: .terminal, session: "s1")))))
     }
 
@@ -16,7 +16,7 @@ final class PanelLayoutBridgeTests: XCTestCase {
         let old = tiles()
         let shell = TerminalTarget.session("shipwright", on: "mac-m4")
         let node = PanelLayoutBridge.node(old) { $0 == "s1" ? shell : nil }
-        XCTAssertEqual(node.panes.map(\.kind), ["thread", "extension", "terminal"])
+        XCTAssertEqual(node.panes.map(\.kind), ["thread", "page", "terminal"])
         XCTAssertEqual(node.panes[0].raw["thread"], .string("thr_4159"))
         if case .object(let t)? = node.panes[2].raw["terminal"] {
             XCTAssertEqual(t["handle"], .string("shipwright"))
@@ -70,16 +70,15 @@ final class PanelLayoutBridgeTests: XCTestCase {
         XCTAssertEqual(PanelLayoutBridge.content(.thread("thr_5"))?.pane, nil)
     }
 
-    /// An agent's GitHub pane, accounts or terminal reads back as the same panel, so it isn't opened
+    /// An agent's page, accounts or terminal reads back as the same panel, so it isn't opened
     /// again on every layout.updated (shipwright, 5179 [5451]).
     func testWhatCoreAddsKeepsThePanel() {
-        let gh = PaneLayout.Spec(["extension": .string("github"), "open": .string("view"),
-                                  "target": .object(["url": .string("https://github.com/a/b/pull/1")]), "opened_by": .string("cairn")])
-        let c = PanelLayoutBridge.content(gh)
-        XCTAssertEqual(c?.kind, .github)
-        XCTAssertEqual(PanelLayoutBridge.spec(c), gh, "back to core as it came")
+        let page = PaneLayout.Spec(["kind": .string("page"), "url": .string("https://github.com/a/b/pull/1"), "opened_by": .string("cairn")])
+        let c = PanelLayoutBridge.content(page)
+        XCTAssertEqual(c?.kind, .page)
+        XCTAssertEqual(PanelLayoutBridge.spec(c), page, "back to core as it came")
         let old: PanelNode = .leaf(Panel(content: c))
-        XCTAssertEqual(PanelLayoutBridge.tree(.pane(gh), reusing: old).leaves[0].id, old.leaves[0].id, "matched: not opened again")
+        XCTAssertEqual(PanelLayoutBridge.tree(.pane(page), reusing: old).leaves[0].id, old.leaves[0].id, "matched: not opened again")
 
         let shell = TerminalTarget.shell(on: "mac-m4", in: nil)
         var t = PanelLayoutBridge.terminalSpec(shell)
@@ -91,5 +90,21 @@ final class PanelLayoutBridgeTests: XCTestCase {
         let acct = PaneLayout.Spec(["extension": .string("rota"), "open": .string("accounts"), "target": .object([:]),
                                     "opened_by": .string("cairn")])
         XCTAssertEqual(PanelLayoutBridge.spec(PanelLayoutBridge.content(acct)), acct)
+    }
+
+    /// github's view pane is gone (James, Github thread 8446): one core's layout still has opens its link as a
+    /// page, and goes back to core as that page.
+    func testAGitHubPaneInCoresLayoutIsItsPage() {
+        let link = "https://github.com/a/b/pull/1"
+        let gh = PaneLayout.Spec(["extension": .string("github"), "open": .string("view"),
+                                  "target": .object(["url": .string(link)]), "opened_by": .string("cairn")])
+        let c = PanelLayoutBridge.content(gh)
+        XCTAssertEqual(c?.kind, .page)
+        XCTAssertEqual(c?.url, link)
+        XCTAssertEqual(c?.pane?.raw["opened_by"], .string("cairn"), "who opened it still shows")
+        XCTAssertEqual(PanelLayoutBridge.spec(c), PaneLayout.Spec(["kind": .string("page"), "url": .string(link)]))
+        let tree = PanelLayoutBridge.tree(.split(axis: .h, ratio: 0.5, children: [.pane(.thread("thr_4")), .pane(gh)]))
+        XCTAssertEqual(tree.leaves.map(\.content?.kind), [.thread, .page])
+        XCTAssertEqual(PanelLayoutBridge.node(tree).panes.map(\.kind), ["thread", "page"])
     }
 }

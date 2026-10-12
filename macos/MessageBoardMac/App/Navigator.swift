@@ -130,14 +130,6 @@ final class Navigator {
         withAnimation(.snappy(duration: 0.2)) { panels.openPage(url, from: thread) }
     }
 
-    /// A PR, commit or file-at-a-commit link: its diff in a panel beside the open thread (649 [4424]).
-    /// False where there's no thread to put it beside: it opens on GitHub, as before.
-    func openGitHub(_ url: URL) -> Bool {
-        guard let thread, detailPath.isEmpty, !onBoard else { return false }
-        withAnimation(.snappy(duration: 0.2)) { panels.openGitHub(url, from: thread) }
-        return true
-    }
-
     /// A link an extension's pane opens: in a panel beside the open thread. False where there's no
     /// thread to put it beside: the link opens as before.
     func openPane(_ request: PaneRequest) -> Bool {
@@ -161,8 +153,8 @@ final class Navigator {
     }
 
     /// messageboard://… links: files, threads and channels open here. Web links too unless they open in your
-    /// browser (`links`, app.links.open; James, thread 5404 [7152]): our docs' pages, GitHub's PRs, commits and
-    /// files at a commit in its pane, any other https page in a page panel. Anything else isn't ours.
+    /// browser (`links`, app.links.open; James, thread 5404 [7152]): our docs' pages, a link an extension's
+    /// pane opens in that pane, any other https page (GitHub's too) in a page panel. Anything else isn't ours.
     func handle(_ url: URL, links: AppConfig.LinksOpen = .pane) -> Bool {
         let scheme = url.scheme?.lowercased()
         if scheme == "http" || scheme == "https", links == .browser { return false }
@@ -171,7 +163,6 @@ final class Navigator {
             openPage(page)
             return true
         }
-        if GitHubViewer.offered, GitHubViewer.link(url) != nil, openGitHub(url) { return true }   // while github's pane opens on links
         if let request = ExtensionPanes.request(for: url), openPane(request) { return true }       // an extension's pane
         guard var route = AppModel.route(for: url) else {
             guard scheme == "https" else { return false }

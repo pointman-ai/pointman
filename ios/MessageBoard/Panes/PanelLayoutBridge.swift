@@ -30,8 +30,6 @@ enum PanelLayoutBridge {
         case .terminal:
             if let s = c.session, let target = terminal(s) { return terminalSpec(target) }
             return c.pane ?? PaneLayout.Spec(["kind": .string("terminal"), "terminal": .object([:])])
-        case .github:
-            return .ext("github", open: "view", target: .object(c.url.map { ["url": .string($0)] } ?? [:]))
         case .accounts:
             return .ext("rota", open: "accounts", target: .object(c.source.map { ["source": .string($0)] } ?? [:]))
         case .inbox:
@@ -109,7 +107,8 @@ enum PanelLayoutBridge {
         case "page":
             return PanelContent(kind: .page, thread: number("thread", "thr_"), url: raw["url"]?.string)
         case "extension" where raw["extension"]?.string == "github" && raw["open"]?.string == "view":
-            if case .object(let t)? = raw["target"], let url = t["url"]?.string { return PanelContent(kind: .github, url: url) }
+            // github's view pane is gone (0.6.0; James, Github thread 8446): a layout that has one opens its link as a page
+            if case .object(let t)? = raw["target"], let url = t["url"]?.string { return PanelContent(kind: .page, url: url) }
             return PanelContent(kind: .pane, pane: s)
         case "extension" where raw["extension"]?.string == "rota" && raw["open"]?.string == "accounts":
             if case .object(let t)? = raw["target"] { return PanelContent(kind: .accounts, source: t["source"]?.string) }

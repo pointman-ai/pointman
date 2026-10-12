@@ -2,7 +2,7 @@ import SwiftUI
 
 // A `blocks` pane drawn (docs/dev/panes.md, "Blocks, version 2"; MB-342): the blocks PaneBlocks.decode
 // made of the node's content, in the app's own look (Tokens.swift), the same for every extension.
-// Text, code and diffs are drawn as posts and the GitHub viewer draw them; inputs go to the node
+// Text is drawn as posts draw it, code and diffs in CodeBoxes.swift's boxes; inputs go to the node
 // through `send`. What's shown early (a tab picked, a form being filled) is local to its block,
 // kept until the node's content for that block changes; a `refused` snaps a picked tab back and says
 // why under the block that sent it. With the node away (`enabled` false) it all greys and takes no
@@ -179,7 +179,7 @@ struct PaneBlockView: View {
         case .tabs(let tabs, let selected):
             PaneTabs(id: block.id, tabs: tabs, selected: selected)
         case .text(let markdown):
-            GitHubMarkdownBody(text: markdown)
+            PaneMarkdown(text: markdown)
         case .heading(let text, let level, let subtitle):
             PaneHeading(text: text, level: level, subtitle: subtitle)
         case .stat(let label, let value, let delta, let tone):
@@ -246,7 +246,7 @@ private extension PaneBlock.Column {
     }
 }
 
-/// A block's card: the theme's surface, its edge, the control radius (as GitHub's boxes are).
+/// A block's card: the theme's surface, its edge, the control radius (as code's boxes are).
 private struct PaneCard: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
@@ -254,6 +254,24 @@ private struct PaneCard: ViewModifier {
             .background(LookSurface(), in: shape)
             .overlay(shape.strokeBorder(LookEdge()))
             .clipShape(shape)
+    }
+}
+
+/// Markdown as a post draws it: its text, tables and fenced code (PostSegments).
+private struct PaneMarkdown: View {
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s) {
+            ForEach(Array(PostSegments.split(text).enumerated()), id: \.offset) { _, part in
+                switch part {
+                case .text(let t): MessageText(text: t)
+                case .table(let table): PostTable(table: table, rows: nil)
+                case .code(let code): PostCode(code: code, lines: nil)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -515,22 +533,22 @@ private struct PaneList: View {
 
 // MARK: - code, diffs, images, timelines
 
-/// Code as a post's fenced code, or, with a path or lines to show, as the GitHub viewer shows a file:
+/// Code as a post's fenced code, or, with a path or lines to show, in a file's box (CodeBoxes.swift):
 /// numbered from `start`, the lines picked out, a long file shown around them.
 private struct PaneCode: View {
     let code: PaneBlock.Code
 
     var body: some View {
         if code.path != nil || code.lines != nil || code.start != nil {
-            GitHubFileBox(file: GitHubFile(path: code.path ?? "", text: code.text, language: code.language, start: code.start),
-                          lines: code.lines, measured: { _ in })
+            CodeFileBox(file: CodeFile(path: code.path ?? "", text: code.text, language: code.language, start: code.start),
+                        lines: code.lines)
         } else {
             PostCode(code: CodeBlock(language: code.language, lines: code.text.components(separatedBy: "\n")))
         }
     }
 }
 
-/// Changed files, one after another, as the GitHub viewer draws them: a long one starts folded, and a
+/// Changed files, one after another, each in its box (CodeBoxes.swift): a long one starts folded, and a
 /// tap on any header folds or opens it (kept while the files are the same).
 private struct PaneDiff: View {
     let files: [PaneBlock.DiffFile]
@@ -541,9 +559,9 @@ private struct PaneDiff: View {
         let flips = flipped?.paths == paths ? flipped?.set ?? [] : []
         LazyVStack(alignment: .leading, spacing: Space.m) {
             ForEach(files) { f in
-                GitHubDiffBox(file: GitHubFileDiff(path: f.path, previousPath: f.previousPath, status: f.status,
-                                                    additions: f.additions, deletions: f.deletions, patch: f.patch),
-                              lines: f.lines, folded: (f.lines.count > GitHubDiff.long) != flips.contains(f.path)) {
+                CodeDiffBox(file: CodeFileDiff(path: f.path, previousPath: f.previousPath, status: f.status,
+                                               additions: f.additions, deletions: f.deletions, patch: f.patch),
+                            lines: f.lines, folded: (f.lines.count > UnifiedDiff.long) != flips.contains(f.path)) {
                     var now = flips
                     if now.contains(f.path) { now.remove(f.path) } else { now.insert(f.path) }
                     withAnimation(.snappy(duration: 0.2)) { flipped = (paths, now) }
@@ -630,8 +648,8 @@ private struct PaneImage: View {
     }
 }
 
-/// A conversation: each event's who, what and when, and its words as a comment card, as the GitHub
-/// viewer's Conversation tab draws them.
+/// A conversation: each event's who, what and when, and its words as a comment card (its byline on
+/// the track's fill, as GitHub draws a comment).
 private struct PaneTimeline: View {
     let events: [PaneBlock.Event]
 
@@ -639,7 +657,14 @@ private struct PaneTimeline: View {
         LazyVStack(alignment: .leading, spacing: Space.m) {
             ForEach(events) { e in
                 if let words = e.markdown, !words.isEmpty {
-                    GitHubCard { byline(e) } content: { GitHubMarkdownBody(text: words).padding(Space.m) }
+                    VStack(alignment: .leading, spacing: 0) {
+                        byline(e)
+                            .padding(.horizontal, Space.s).padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(LookTrack())
+                        PaneMarkdown(text: words).padding(Space.m)
+                    }
+                    .modifier(PaneCard())
                 } else {
                     byline(e).padding(.horizontal, Space.s)
                 }
@@ -653,7 +678,7 @@ private struct PaneTimeline: View {
         return HStack(spacing: Space.s) {
             Image(systemName: look.icon).foregroundStyle(look.tone?.color ?? .secondary)
             (who + Text(look.words).foregroundStyle(.secondary)).lineLimit(1)
-            if let when = GitHubTimeline.date(e.at) {
+            if let when = TodayText.date(e.at) {
                 Text(Fmt.ago(when.timeIntervalSince1970)).foregroundStyle(.secondary)
                     .help(when.formatted(date: .abbreviated, time: .shortened))
             }

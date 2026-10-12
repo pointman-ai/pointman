@@ -166,6 +166,22 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertEqual(again.focused, t.focused)
     }
 
+    /// Tiles kept with a GitHub panel, the pane that's gone (James, Github thread 8446), load with it a page of
+    /// its link beside the same thread.
+    func testAKeptGitHubPanelComesBackAsItsPage() throws {
+        let link = "https://github.com/pointman-ai/pointman/pull/42"
+        let t = tiles()
+        t.show(thread: 4815)
+        t.split(.h, content: PanelContent(kind: .page, thread: 4815, url: link))
+        let kept = String(decoding: try XCTUnwrap(defaults.data(forKey: "tiles")), as: UTF8.self)
+        XCTAssertTrue(kept.contains(#""kind":"page""#))
+        defaults.set(Data(kept.replacingOccurrences(of: #""kind":"page""#, with: #""kind":"github""#).utf8), forKey: "tiles")
+        let again = tiles()
+        XCTAssertEqual(again.tree, t.tree, "loaded, not fresh tiles")
+        XCTAssertEqual(again.focused, t.focused)
+        XCTAssertEqual(again.tree.leaves.last?.content, PanelContent(kind: .page, thread: 4815, url: link))
+    }
+
     // MARK: core's layout
 
     func testAdoptKeepsMatchedPanelsAndFocus() {

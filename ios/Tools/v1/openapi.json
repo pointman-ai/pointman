@@ -1274,6 +1274,14 @@
    "DeviceOut": {
     "description": "An app's own key, made in its Secure Enclave: every machine trusts it once it's in, pinned on a machine\n(`pointman init`) or let in by one of your devices that's in (docs/dev/terminals-signing.md).",
     "properties": {
+     "app": {
+      "description": "the app sign-in it registered from (GET /v1/apps), so Remove can sign it out too (DELETE /v1/apps/{app}); two devices can share one. None for a machine, and once that sign-in is gone",
+      "examples": [
+       "app_12"
+      ],
+      "title": "App",
+      "type": "string"
+     },
      "approved_by": {
       "description": "joined: the fingerprint of the device that let it in",
       "examples": [
@@ -7856,9 +7864,44 @@
     "title": "TelemetryEventOut",
     "type": "object"
    },
+   "TerminalDevice": {
+    "description": "The device whose app opened a terminal: the only one holding its key.",
+    "properties": {
+     "current": {
+      "default": false,
+      "description": "the app making this request: the one that can reattach it",
+      "title": "Current",
+      "type": "boolean"
+     },
+     "id": {
+      "description": "its device key's id; null for an app that registered none",
+      "examples": [
+       "dev_3"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "name": {
+      "examples": [
+       "James's iPhone"
+      ],
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "TerminalDevice",
+    "type": "object"
+   },
    "TerminalOut": {
     "description": "A terminal: its frames go on the stream as `term` and `term_ctl` with this id (docs/dev/terminals.md).",
     "properties": {
+     "device": {
+      "$ref": "#/components/schemas/TerminalDevice",
+      "description": "the device that opened it; null once its app is gone"
+     },
      "folder": {
       "title": "Folder",
       "type": "string"
@@ -9182,7 +9225,7 @@
   },
   "/apps/{app}": {
    "delete": {
-    "description": "Sign an app out: its token stops working at once. Signing out the app you're using works too.",
+    "description": "Sign an app out: its token stops working at once, and the terminals it opened close (only it held\ntheir keys). Signing out the app you're using works too.",
     "operationId": "signOutApp",
     "parameters": [
      {
@@ -19356,6 +19399,68 @@
    }
   },
   "/workspaces/{ws}/terminals": {
+   "get": {
+    "description": "Your terminals open now in this workspace, oldest first, opened from any of your devices: `device`\nsays which (`current` when it was this app, the only one holding its key). A relaunched app reattaches\nthe shells whose keys it kept (docs/dev/terminals.md, Coming back to a shell). Owners only, through a\ndevice's app.",
+    "operationId": "listTerminals",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "description": "1: those open now (the only list there is)",
+      "in": "query",
+      "name": "open",
+      "required": false,
+      "schema": {
+       "default": false,
+       "description": "1: those open now (the only list there is)",
+       "title": "Open",
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/TerminalOut"
+         },
+         "title": "Response Listterminals",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Terminals",
+    "tags": [
+     "terminals"
+    ]
+   },
    "post": {
     "description": "Open a terminal on a machine: an agent's session (read-only until the app sends `keys on`) or a\nshell. Its frames then go on the stream with the id this answers (docs/dev/terminals.md). Owners only,\nafter Face ID or Touch ID in the app; audited, never its content. 409 when the machine's node isn't on\nthe stream with terminals switched on.",
     "operationId": "openTerminal",
@@ -19408,6 +19513,56 @@
      }
     ],
     "summary": "Open Terminal",
+    "tags": [
+     "terminals"
+    ]
+   }
+  },
+  "/workspaces/{ws}/terminals/{term}": {
+   "delete": {
+    "description": "Close one of your terminals, from any of your devices: a shell stays open while no app looks, so one\nleft on another device (or by an app signed out since) closes here. Its node and its app hear `close`\nand `closed`. Owners only, through a device's app; audited. 404 for one that isn't yours and open.",
+    "operationId": "closeTerminal",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "term",
+      "required": true,
+      "schema": {
+       "title": "Term",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Close Terminal",
     "tags": [
      "terminals"
     ]

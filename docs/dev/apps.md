@@ -369,7 +369,10 @@ takes font points at 96 dpi on iOS and 72 on the Mac, so the phone's 10 pt is th
     in, a waiting one gets **Let in**, signing `device.join` (`device`, its `key`, `name`, with no
     `machine`) to `POST /v1/me/devices/{id}/join {signed}`, and any that's in gets **Remove**, signing
     `device.leave` to `…/leave`: it and what it let in leave every machine within a minute. A waiting
-    one can come off the list (`DELETE /v1/me/devices/{id}`), nothing signed. Let in and Remove ask
+    one can come off the list (`DELETE /v1/me/devices/{id}`), nothing signed. Remove also signs the
+    device out of the board (`DELETE /v1/apps/{app}`, its `app` in the list) when it has a sign-in of its
+    own, as **Remove and Sign Out**; one that shares this device's sign-in, or a machine's node, stays
+    signed in, and the dialog says so (loupe, 9175 [9208]). Let in and Remove ask
     Face ID, Touch ID or the passcode first (`OwnerCheck`, LocalAuthentication's device-owner check;
     [8603]); nothing else asks. The list is read again on `device.updated`.
   - **Nothing is let in without a person's Let in.** The one-time migration of devices pinned by hand

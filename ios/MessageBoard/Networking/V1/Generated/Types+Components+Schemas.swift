@@ -1779,6 +1779,10 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/DeviceOut`.
         internal struct DeviceOut: Codable, Hashable, Sendable {
+            /// the app sign-in it registered from (GET /v1/apps), so Remove can sign it out too (DELETE /v1/apps/{app}); two devices can share one. None for a machine, and once that sign-in is gone
+            ///
+            /// - Remark: Generated from `#/components/schemas/DeviceOut/app`.
+            internal var app: Swift.String?
             /// joined: the fingerprint of the device that let it in
             ///
             /// - Remark: Generated from `#/components/schemas/DeviceOut/approved_by`.
@@ -1834,6 +1838,7 @@ extension Components {
             /// Creates a new `DeviceOut`.
             ///
             /// - Parameters:
+            ///   - app: the app sign-in it registered from (GET /v1/apps), so Remove can sign it out too (DELETE /v1/apps/{app}); two devices can share one. None for a machine, and once that sign-in is gone
             ///   - approvedBy: joined: the fingerprint of the device that let it in
             ///   - createdAt:
             ///   - current: registered by the app making this request
@@ -1846,6 +1851,7 @@ extension Components {
             ///   - shares: shares its panes with the person's other devices that share (PUT /v1/me/devices/{id})
             ///   - state: root: pinned on a machine; joined: let in by one of your devices that's in; waiting: neither yet (Let in signs device.join for it)
             internal init(
+                app: Swift.String? = nil,
                 approvedBy: Swift.String? = nil,
                 createdAt: Swift.String,
                 current: Swift.Bool? = nil,
@@ -1858,6 +1864,7 @@ extension Components {
                 shares: Swift.Bool? = nil,
                 state: Components.Schemas.DeviceOut.StatePayload? = nil
             ) {
+                self.app = app
                 self.approvedBy = approvedBy
                 self.createdAt = createdAt
                 self.current = current
@@ -1871,6 +1878,7 @@ extension Components {
                 self.state = state
             }
             internal enum CodingKeys: String, CodingKey {
+                case app
                 case approvedBy = "approved_by"
                 case createdAt = "created_at"
                 case current

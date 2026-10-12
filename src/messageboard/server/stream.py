@@ -596,8 +596,9 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         streams.terminals.app_back(p.token_id)       # its terminals have their app again
         streams.panes.app_back(p.member_id)          # and its person's panes
         otel.connected("app", 1)
+        # keeps_shells: a shell stays open while no app looks, for its app to reattach (terminals.py)
         await send({"t": "welcome", "protocol": PROTOCOL, "core": __version__, "app": app_conn.name,
-                    "cursor": f"evt_{start}", "ping": PING_SECONDS})
+                    "cursor": f"evt_{start}", "ping": PING_SECONDS, "keeps_shells": True})
         log.info("stream: app %s (%s) connected as %s", app_conn.name, app_conn.version, p.name)
 
         async def push_events() -> None:

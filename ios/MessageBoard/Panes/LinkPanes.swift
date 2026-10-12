@@ -4,8 +4,7 @@ import SwiftUI
 // [[links]] matches"): the extensions list says which of its [[panes]] opens on a link (ExtensionOut
 // .panes, `opens` has "link"), and the pane opens with `{url}` as its target. On the Mac, in a panel
 // beside the thread (Navigator.handle); on the iPhone and iPad, in a sheet. Where no node runs it, the
-// link opens as it did. GitHub keeps its own panel, which shows its pane (ExtensionPane).
-// Shared with the Mac.
+// link opens as it did. Shared with the Mac.
 
 enum ExtensionPanes {
     /// the pane each extension opens on a link, by extension id; kept across launches like the link rules
@@ -36,7 +35,7 @@ enum ExtensionPanes {
         var picks: [MenuPane] = []
         for e in list {
             let panes = e.panes ?? []
-            if e.id != "github", let pane = panes.first(where: { $0.opens?.contains("link") ?? false }) { out[e.id] = pane.id }
+            if let pane = panes.first(where: { $0.opens?.contains("link") ?? false }) { out[e.id] = pane.id }
             guard (e.nodes ?? []).contains(where: { $0.state == "running" }) else { continue }
             picks += panes.filter { $0.opens?.contains("menu") ?? false }.map { MenuPane(ext: e.id, pane: $0.id, title: $0.title) }
                 .filter { !listedNatively.contains($0.id) }

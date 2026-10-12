@@ -40,10 +40,13 @@ fn private_write(path: &Path, text: &str) -> Result<(), String> {
     f.write_all(text.as_bytes()).map_err(|e| e.to_string())
 }
 
+/// How Codex runs for an agent: its command line, and the environment it runs with.
+pub type Run = (Vec<String>, Vec<(String, String)>);
+
 /// A separate Codex home per agent: its own board identity and sessions, using this machine's
 /// subscription login. Tokens stay in an owner-only config, never in the command line. User-wide
 /// MCP servers are imported only for `mcp = all`; the agent's Pointman server always replaces them.
-pub fn setup(state: &Path, wake: &Wake, servers: &Value) -> Result<(Vec<String>, Vec<(String, String)>), String> {
+pub fn setup(state: &Path, wake: &Wake, servers: &Value) -> Result<Run, String> {
     let bin = find().ok_or("Codex CLI isn't installed on this machine")?;
     let home = state.join("codex").join(&wake.handle);
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&home).map_err(|e| e.to_string())?;

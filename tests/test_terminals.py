@@ -70,7 +70,10 @@ def fast(monkeypatch):
 def stream(c, headers, hello):
     with c.websocket_connect("/v1/stream", headers=headers) as ws:
         ws.send_json(hello)
-        assert ws.receive_json()["t"] == "welcome"
+        welcome = ws.receive_json()
+        assert welcome["t"] == "welcome"
+        if hello.get("kind") == "app":                # it keeps shells while no app looks (thread 6653 [7837])
+            assert welcome["keeps_shells"] is True
         yield ws
 
 
@@ -304,8 +307,11 @@ def frames_relayed(core, caplog):
         node.send_json({"t": "term_ctl", "id": tid, "op": "opened", "cols": 80, "rows": 24, "extra": "dropped"})
         assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "opened", "cols": 80, "rows": 24}
         secret = base64.b64encode(b"ciphertext-and-tag-" + os.urandom(16)).decode()
-        app.send_json({"t": "term", "id": "term_999", "seq": 0, "data": "AAAA"})        # not one it holds: dropped
-        stranger.send_json({"t": "term", "id": tid, "seq": 0, "data": "AAAA"})          # not the opener: dropped
+        gone = {"t": "term_ctl", "op": "closed", "reason": "gone"}
+        app.send_json({"t": "term", "id": "term_999", "seq": 0, "data": "AAAA"})        # not one it holds: dropped,
+        assert next_of(app, "term_ctl") == {**gone, "id": "term_999"}                  # and it hears so
+        stranger.send_json({"t": "term", "id": tid, "seq": 0, "data": "AAAA"})          # not the opener: the same
+        assert next_of(stranger, "term_ctl") == {**gone, "id": tid}
         app.send_json({"t": "term", "id": tid, "seq": 0, "data": secret, "note": "dropped"})
         assert next_of(node, "term") == {"t": "term", "id": tid, "seq": 0, "data": secret}
         node.send_json({"t": "term", "id": tid, "seq": 0, "data": secret})
@@ -316,10 +322,13 @@ def frames_relayed(core, caplog):
         app.send_json({"t": "term_ctl", "id": tid, "op": "close", "reason": "done"})
         assert next_of(node, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "close", "reason": "done"}
         assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "closed", "reason": "done"}
-        # closed: frames for it go nowhere now
+        # closed: frames for it go nowhere now, and the app hears it's gone rather than freezing
         app.send_json({"t": "term", "id": tid, "seq": 1, "data": "AAAA"})
+        assert next_of(app, "term_ctl") == {**gone, "id": tid}
+        app.send_json({"t": "term_ctl", "id": tid, "op": "resize", "cols": 90, "rows": 30})
+        assert next_of(app, "term_ctl") == {**gone, "id": tid}
         app.send_json({"t": "call", "id": 1, "method": "GET", "path": "/v1/me"})
-        assert next_of(app, "reply")["id"] == 1
+        assert next_of(app, "reply", "term", "term_ctl")["id"] == 1
     eventually(lambda: rows(core, "SELECT 1 FROM audit WHERE action = 'terminal.closed'"))
     audit = {r["action"]: json.loads(r["detail"]) for r in rows(
         core, "SELECT action, detail FROM audit WHERE action LIKE 'terminal.%'")}
@@ -439,10 +448,11 @@ def test_terminals_left_open_by_the_last_core_wait_for_their_node(tmp_path, monk
                == [{"close_reason": "core restarted"}])
 
 
-def test_idle_terminals_and_ones_whose_apps_left_close(fast, core):
+def test_idle_sessions_and_ones_whose_apps_left_close(fast, core):
+    """An agent's session still closes when idle and when its app has gone (a shell doesn't: below)."""
     c, james = core["c"], core["james"]
     key, _ = sealed_key()
-    body = {"machine": "studio", "kind": "shell", "cols": 80, "rows": 24, "sealed_key": key}
+    body = {"machine": "studio", "kind": "session", "handle": "scene", "cols": 80, "rows": 24, "sealed_key": key}
     with stream(c, core["mac"], NODE) as node:
         with stream(c, james, APP) as app:
             tid = c.post("/v1/workspaces/ws_1/terminals", headers=james, json=body).json()["id"]
@@ -692,15 +702,25 @@ def short(monkeypatch):
     monkeypatch.setattr(terminals, "MAX_SECONDS", 0.5)
 
 
-def test_a_terminal_closes_after_its_longest_life(short, core):
+def test_a_terminal_closes_after_its_longest_life(short, core, monkeypatch):
+    """A session after 8 hours; a shell has no limit (James's pick, thread 6653 [7831]) unless one is set."""
     c, james = core["c"], core["james"]
     key, _ = sealed_key()
     with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
+        shell = c.post("/v1/workspaces/ws_1/terminals", headers=james,
+                       json={"machine": "studio", "kind": "shell", "cols": 80, "rows": 24, "sealed_key": key}).json()["id"]
+        next_of(node, "command")
         tid = c.post("/v1/workspaces/ws_1/terminals", headers=james,
-                     json={"machine": "studio", "kind": "shell", "cols": 80, "rows": 24, "sealed_key": key}).json()["id"]
+                     json={"machine": "studio", "kind": "session", "handle": "scene", "cols": 80, "rows": 24,
+                           "sealed_key": key}).json()["id"]
         next_of(node, "command")
         app.send_json({"t": "term", "id": tid, "seq": 0, "data": "AAAA"})     # busy, but not forever
         close = {"t": "term_ctl", "id": tid, "op": "close", "reason": "too long"}
+        assert next_of(node, "term_ctl") == close and next_of(app, "term_ctl") == close
+        time.sleep(0.6)                                                      # past MAX_SECONDS: the shell stays
+        assert int(shell[5:]) in c.app.state.ctx.streams.terminals.live
+        monkeypatch.setattr(terminals, "SHELL_MAX_SECONDS", 0.5)             # a cap, in its one constant
+        close = {"t": "term_ctl", "id": shell, "op": "close", "reason": "too long"}
         assert next_of(node, "term_ctl") == close and next_of(app, "term_ctl") == close
 
 
@@ -900,3 +920,169 @@ def test_heartbeats_say_which_devices_each_machine_pinned(core):
     other = make_token(core["data"], "nixos", "agent")
     c.post("/v1/node/agent/heartbeat", headers=other, json={"info": {"hostname": "studio", "devices": two}})
     assert pinned() == [] and [r["machine"] for r in rows(core, "SELECT machine FROM machine_devices")] == ["studio"]
+
+
+# ---------------------------------------------------------------- coming back to a shell (James, thread 6653 [7831])
+
+
+GONE = {"t": "term_ctl", "op": "closed", "reason": "gone"}
+SHELL = {"machine": "studio", "kind": "shell", "cols": 80, "rows": 24}
+
+
+def test_a_shell_stays_while_no_app_looks_and_its_app_reattaches(fast, core):
+    """A shell isn't closed when its app goes, nor when it's idle: its app comes back with `reattach`, and the
+    node's `resumed` (a new epoch, its screen next) reaches it. A session still closes as `app gone`."""
+    c, james = core["c"], core["james"]
+    key, _ = sealed_key()
+    with stream(c, core["mac"], NODE) as node:
+        with stream(c, james, APP) as app:
+            tid = c.post("/v1/workspaces/ws_1/terminals", headers=james, json={**SHELL, "sealed_key": key}).json()["id"]
+            next_of(node, "command")
+            sid = c.post("/v1/workspaces/ws_1/terminals", headers=james,
+                         json={**SHELL, "kind": "session", "handle": "scene", "sealed_key": key}).json()["id"]
+            next_of(node, "command")
+            node.send_json({"t": "term_ctl", "id": tid, "op": "opened", "cols": 80, "rows": 24})
+            next_of(app, "term_ctl")
+        assert next_of(node, "term_ctl") == {"t": "term_ctl", "id": sid, "op": "close", "reason": "app gone"}
+        time.sleep(1.5)                                       # past the grace and IDLE_SECONDS: the shell stays
+        live = c.app.state.ctx.streams.terminals.live
+        assert int(tid[5:]) in live and int(sid[5:]) not in live
+        with stream(c, james, APP) as app:
+            app.send_json({"t": "term_ctl", "id": tid, "op": "reattach", "extra": "dropped"})
+            assert next_of(node, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "reattach"}
+            app.send_json({"t": "term_ctl", "id": sid, "op": "reattach"})              # closed: gone
+            assert next_of(app, "term_ctl") == {**GONE, "id": sid}
+            for bad in (0, 1 << 32, "2", None, True):
+                node.send_json({"t": "term_ctl", "id": tid, "op": "resumed", "epoch": bad})   # dropped
+            node.send_json({"t": "term_ctl", "id": tid, "op": "resumed", "epoch": 1, "screen": True, "key": "x"})
+            assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "resumed", "epoch": 1, "screen": True}
+            node.send_json({"t": "term_ctl", "id": tid, "op": "resumed", "epoch": 1})      # never back: dropped
+            node.send_json({"t": "term_ctl", "id": tid, "op": "resumed", "epoch": 2, "screen": "yes"})
+            assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "resumed", "epoch": 2}
+            node.send_json({"t": "term", "id": tid, "seq": 0, "data": "AAAA"})            # the screen, epoch 2's
+            assert next_of(app, "term") == {"t": "term", "id": tid, "seq": 0, "data": "AAAA"}
+            app.send_json({"t": "term", "id": tid, "seq": 0, "data": "BBBB"})
+            assert next_of(node, "term")["data"] == "BBBB"
+    eventually(lambda: rows(core, "SELECT close_reason FROM terminals WHERE id = ?", (int(sid[5:]),))
+               == [{"close_reason": "app gone"}])
+
+
+def test_only_the_opening_app_reattaches(core):
+    """Only the app that opened it holds its key: a reattach from another of the person's apps, or another
+    person's, is answered `gone`, and the shell carries on."""
+    c, james = core["c"], core["james"]
+    mac_app = pair_from(c, james, "Mac app")
+    key, _ = sealed_key()
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as phone, stream(c, mac_app, APP) as other, \
+            stream(c, core["editor"], APP) as stranger:
+        tid = c.post("/v1/workspaces/ws_1/terminals", headers=james, json={**SHELL, "sealed_key": key}).json()["id"]
+        next_of(node, "command")
+        for who in (other, stranger):
+            who.send_json({"t": "term_ctl", "id": tid, "op": "reattach"})
+            assert next_of(who, "term_ctl") == {**GONE, "id": tid}
+        phone.send_json({"t": "term_ctl", "id": tid, "op": "reattach"})
+        assert next_of(node, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "reattach"}    # the opener's, only
+        node.send_json({"t": "term_ctl", "id": tid, "op": "resumed", "epoch": 1})
+        assert next_of(phone, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "resumed", "epoch": 1}
+        assert int(tid[5:]) in c.app.state.ctx.streams.terminals.live
+
+
+def test_a_reattach_while_its_node_is_away_goes_on_once_its_claimed(core):
+    c, james = core["c"], core["james"]
+    key, _ = sealed_key()
+    with stream(c, james, APP) as app:
+        with stream(c, core["mac"], NODE) as node:
+            tid = c.post("/v1/workspaces/ws_1/terminals", headers=james, json={**SHELL, "sealed_key": key}).json()["id"]
+            next_of(node, "command")
+        away = {"t": "term_ctl", "id": tid, "op": "away"}
+        assert next_of(app, "term_ctl") == away
+        app.send_json({"t": "term_ctl", "id": tid, "op": "reattach"})
+        assert next_of(app, "term_ctl") == away                  # held: it waits for the node
+        with stream(c, core["mac"], NODE) as node:
+            node.send_json({"t": "term_ctl", "op": "resume", "terminals": [{"id": tid, "epoch": 1}]})
+            assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "resumed", "epoch": 1}
+            assert next_of(node, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "reattach"}
+            node.send_json({"t": "term_ctl", "id": tid, "op": "resumed", "epoch": 2, "screen": True})
+            assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "resumed", "epoch": 2, "screen": True}
+
+
+def test_your_open_terminals_are_listed_and_close_from_any_device(core):
+    """GET …/terminals?open=1: the caller's open terminals, from all their devices, each with the device that
+    opened it; DELETE closes one from any of them (a shell left on another device stays otherwise)."""
+    c, james = core["c"], core["james"]
+    mac_app = pair_from(c, james, "Mac app")
+    _, public = device_key()
+    dev = c.post("/v1/me/devices", headers=james, json={"name": "James's iPhone", "key": public, "kind": "mobile"}).json()
+    key, _ = sealed_key()
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as phone, stream(c, mac_app, APP) as mac:
+        a = c.post("/v1/workspaces/ws_1/terminals", headers=james,
+                   json={**SHELL, "folder": "~/Documents", "sealed_key": key}).json()
+        next_of(node, "command")
+        assert a["device"] == {"id": dev["id"], "name": "James's iPhone", "current": True}
+        b = c.post("/v1/workspaces/ws_1/terminals", headers=mac_app,
+                   json={**SHELL, "kind": "session", "handle": "scene", "sealed_key": key}).json()
+        next_of(node, "command")
+        done = c.post("/v1/workspaces/ws_1/terminals", headers=james, json={**SHELL, "sealed_key": key}).json()["id"]
+        next_of(node, "command")
+        phone.send_json({"t": "term_ctl", "id": done, "op": "close", "reason": "exit"})
+        assert next_of(node, "term_ctl")["id"] == done
+        eventually(lambda: rows(core, "SELECT closed_at FROM terminals WHERE id = ?", (int(done[5:]),))[0]["closed_at"])
+        listed = c.get("/v1/workspaces/ws_1/terminals?open=1", headers=james)
+        assert listed.status_code == 200, listed.text
+        assert [(t["id"], t["kind"], t["device"]) for t in listed.json()] == [
+            (a["id"], "shell", {"id": dev["id"], "name": "James's iPhone", "current": True}),
+            (b["id"], "session", {"id": None, "name": "Mac app", "current": False})]
+        first = listed.json()[0]
+        assert first["machine"] == "studio" and first["folder"] == "~/Documents" and first["opened_at"] == a["opened_at"]
+        assert [t["device"]["current"] for t in c.get("/v1/workspaces/ws_1/terminals?open=1", headers=mac_app).json()] \
+            == [False, True]
+        assert c.get("/v1/workspaces/ws_1/terminals?open=0", headers=james).status_code == 400
+        assert c.get("/v1/workspaces/ws_1/terminals", headers=james).status_code == 400
+        for who in (core["editor"], core["scene"], core["mac"]):
+            assert c.get("/v1/workspaces/ws_1/terminals?open=1", headers=who).status_code == 403
+            assert c.delete(f"/v1/workspaces/ws_1/terminals/{a['id']}", headers=who).status_code == 403
+        # closed from another of his devices: its node and the app that opened it hear so
+        assert c.delete(f"/v1/workspaces/ws_1/terminals/{b['id']}", headers=james).status_code == 204
+        why = {"id": b["id"], "reason": "closed from another device"}
+        assert next_of(node, "term_ctl") == {"t": "term_ctl", "op": "close", **why}
+        assert next_of(mac, "term_ctl") == {"t": "term_ctl", "op": "closed", **why}
+        for gone in (b["id"], done, "term_999"):
+            assert c.delete(f"/v1/workspaces/ws_1/terminals/{gone}", headers=james).status_code == 404
+        assert [t["id"] for t in c.get("/v1/workspaces/ws_1/terminals?open=1", headers=james).json()] == [a["id"]]
+    assert rows(core, "SELECT close_reason FROM terminals WHERE id = ?", (int(b["id"][5:]),)) == [
+        {"close_reason": "closed from another device"}]
+    assert "/workspaces/{ws}/terminals/{term}" in c.get("/v1/openapi.json").json()["paths"]
+
+
+def test_the_same_pane_opened_again_from_its_app_closes_the_old_one(core):
+    """A layout pane's shell open on another device is 409; opened again from the same app, whose view froze,
+    the old one closes (`opened again`) and the new one opens (ttyapp, thread 6653 [7836])."""
+    c, james = core["c"], core["james"]
+    mac_app = pair_from(c, james, "Mac app")
+    key, _ = sealed_key()
+    body = {**SHELL, "sealed_key": key, "pane_ref": "pane-ref-0001"}
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as phone:
+        old = c.post("/v1/workspaces/ws_1/terminals", headers=james, json=body).json()["id"]
+        next_of(node, "command")
+        assert c.post("/v1/workspaces/ws_1/terminals", headers=mac_app, json=body).status_code == 409
+        new = c.post("/v1/workspaces/ws_1/terminals", headers=james, json=body)
+        assert new.status_code == 201, new.text
+        assert next_of(node, "term_ctl") == {"t": "term_ctl", "id": old, "op": "close", "reason": "opened again"}
+        assert next_of(phone, "term_ctl") == {"t": "term_ctl", "id": old, "op": "closed", "reason": "opened again"}
+        assert next_of(node, "command")["params"]["terminal"] == new.json()["id"]
+    assert [r["close_reason"] for r in rows(core, "SELECT close_reason FROM terminals ORDER BY id")] == [
+        "opened again", None]
+
+
+def test_signing_out_an_app_closes_its_terminals(core):
+    """Only that app held their keys: nothing could come back to them, so they close."""
+    c, james = core["c"], core["james"]
+    mac_app = pair_from(c, james, "Mac app")
+    key, _ = sealed_key()
+    with stream(c, core["mac"], NODE) as node:
+        tid = c.post("/v1/workspaces/ws_1/terminals", headers=mac_app, json={**SHELL, "sealed_key": key}).json()["id"]
+        next_of(node, "command")
+        app = next(a["id"] for a in c.get("/v1/apps", headers=james).json() if a["name"] == "Mac app")
+        assert c.delete(f"/v1/apps/{app}", headers=james).status_code == 204
+        assert next_of(node, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "close", "reason": "app signed out"}
+    assert rows(core, "SELECT close_reason FROM terminals") == [{"close_reason": "app signed out"}]

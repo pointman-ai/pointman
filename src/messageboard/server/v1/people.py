@@ -181,8 +181,9 @@ def list_apps(p=Depends(person), c: sqlite3.Connection = Depends(conn)):
 
 
 @router.delete("/apps/{app}", status_code=204, tags=["you"])
-def sign_out_app(app: str, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
-    """Sign an app out: its token stops working at once. Signing out the app you're using works too."""
+def sign_out_app(app: str, request: Request, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+    """Sign an app out: its token stops working at once, and the terminals it opened close (only it held
+    their keys). Signing out the app you're using works too."""
     row = c.execute("SELECT id, name FROM tokens WHERE id = ? AND member_id = ? AND kind = 'app'",
                     (decode("app", app), p.member_id)).fetchone()
     if row is None:
@@ -190,6 +191,8 @@ def sign_out_app(app: str, p=Depends(person), c: sqlite3.Connection = Depends(co
     with core_db.transaction(c):
         c.execute("DELETE FROM tokens WHERE id = ?", (row["id"],))
         audit.by(c, p, "app.sign_out", encode("app", row["id"]), {"name": row["name"]})
+    for t in c.execute("SELECT id FROM terminals WHERE token_id = ? AND closed_at IS NULL", (row["id"],)).fetchall():
+        request.app.state.ctx.streams.terminals.close_now(t["id"], "app signed out")    # a shell would wait forever
     return Response(status_code=204)
 
 

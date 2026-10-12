@@ -30,10 +30,14 @@
 //! - **A session** opens read-only: the node sends the pane's screen (herdr has no raw output, so
 //!   it's repainted: the whole screen first, then the rows that changed), and types what comes in
 //!   only after `keys on`. **A shell** takes keys from the start (`keys` true) and resizes.
-//! - **Closing:** after 15 minutes without a frame from the app that opens (output and anything
-//!   unsealed don't count), after 8 hours whatever happens, when the app or core closes it, or when the
-//!   shell or session ends. A shell's whole session is hung up, every job it started included. Logs say
+//! - **Closing:** a session after 15 minutes without a frame from the app that opens (output and anything
+//!   unsealed don't count) or after 8 hours whatever happens; either, when the app or core closes it, or when
+//!   the shell or session ends. A shell's whole session is hung up, every job it started included. Logs say
 //!   which terminal, its kind, size and bytes, never what's in it.
+//! - **Coming back to a shell** (James, thread 6653 [7831]): a shell is kept while no app looks, for as long
+//!   as it's open. Its app comes back with `term_ctl reattach` (through core): the shell goes into its next
+//!   epoch, as on resume, the app hears `resumed {epoch, screen: true}`, and the node draws the screen again
+//!   whole from its vt100 model, scrollback first ([`redraw`]).
 //! - **Resume** (docs/dev/terminals.md; James, thread 1018 [6661]): each terminal has a keeper of its own
 //!   (termkeep.rs), which outlives the node: a shell's holds its PTY, and every one holds the terminal's key
 //!   and epoch, in its memory only, and talks only to the node's binary. With a core that takes terminals
@@ -95,10 +99,16 @@ pub fn is_terminal_kind(kind: &str) -> bool {
 }
 
 /// A terminal with no frame from the app that opens, for this long, is closed. Apps send an empty
-/// one every 5 minutes while the terminal's on screen.
+/// one every 5 minutes while the terminal's on screen. Not a shell: it's kept while no app looks, for its
+/// app to come back to ([`Terminals::reattach`]; James, 6653 [7831]).
 pub const IDLE: Duration = Duration::from_secs(15 * 60);
-/// A terminal is closed after this long, whatever happens.
+/// A terminal is closed after this long, whatever happens. Not a shell: it stays until it's closed (James's
+/// recommended pick in 6653 [7831]).
 pub const MAX_LIFE: Duration = Duration::from_secs(8 * 60 * 60);
+/// A reattach that hasn't moved the epoch on by then closes its terminal.
+const REATTACH_WITHIN: Duration = Duration::from_secs(30);
+/// For this long after a reattach, an app's frame sealed under the epoch before is dropped.
+const REATTACH_LATE: Duration = Duration::from_secs(10);
 /// At most this many terminals open on a node at once.
 pub const MAX_OPEN: usize = 8;
 /// The most a frame carries, before sealing and base64 (well under the stream's 1 MiB).
@@ -537,6 +547,34 @@ pub fn screen_text(parser: &mut vt100::Parser, lines: usize) -> String {
     out[skip..].join("\n")
 }
 
+/// What draws a shell's screen again whole on an app's terminal that has just been reset (a reattach): its
+/// scrollback a row at a time, which then goes up past the screen into the app's own, and the screen itself,
+/// its colours, cursor and modes. In the alternate screen (a full-screen program's), only that screen.
+pub fn redraw(parser: &mut vt100::Parser) -> Vec<u8> {
+    let mut out = Vec::new();
+    let screen = parser.screen_mut();
+    let (rows, cols) = screen.size();
+    if screen.alternate_screen() {
+        out.extend_from_slice(b"\x1b[?1049h");
+    } else {
+        screen.set_scrollback(usize::MAX);
+        let mut left = screen.scrollback();
+        while left > 0 {
+            screen.set_scrollback(left);
+            let take = left.min(rows as usize);
+            for row in screen.rows_formatted(0, cols).take(take) {
+                out.extend(row);
+                out.extend_from_slice(b"\x1b[m\r\n");
+            }
+            left -= take;
+        }
+        screen.set_scrollback(0);
+        out.extend(std::iter::repeat_n(b'\n', rows.saturating_sub(1) as usize));
+    }
+    out.extend(screen.state_formatted());
+    out
+}
+
 /// A shell's folder: `~`, `~/…` or absolute, and there; home when none is given.
 pub fn shell_folder(folder: Option<&str>) -> Result<PathBuf, String> {
     let Some(f) = folder else { return Ok(config::home()) };
@@ -791,6 +829,8 @@ enum Input {
     NextEpoch(tokio::sync::oneshot::Sender<u32>),
     /// The keys the keeper hands a node started next.
     KeysOn(bool),
+    /// Draw it again whole, for an app whose terminal has just been reset (a reattach).
+    Redraw,
 }
 
 /// The app's frames, put in order whichever path they come by: the seq due next, and the ones above it
@@ -869,6 +909,9 @@ struct Term {
     /// Its key, from which each epoch's comes.
     key: zeroize::Zeroizing<[u8; 32]>,
     crypt: RwLock<Crypt>,
+    /// The epoch before a reattach, and when it moved on: the app's frames sealed under it a moment later
+    /// (sent before it heard `resumed`) are dropped, not taken as someone else's.
+    before: Mutex<Option<(Crypt, Instant)>>,
     /// While the stream's down (or, adopted, before it's first up): when it gives up waiting.
     away: Mutex<Option<Instant>>,
     keys: AtomicBool,
@@ -1063,9 +1106,12 @@ impl Terminals {
                     .filter_map(|t| {
                         if t.away.lock().unwrap().is_some_and(|until| Instant::now() >= until) {
                             Some((t.id.clone(), "the node lost its connection to core", false))
-                        } else if t.opened.elapsed() >= me.opts.max_life {
+                        } else if t.kind != Kind::Shell && t.opened.elapsed() >= me.opts.max_life {
                             Some((t.id.clone(), "open too long", true))
-                        } else if !t.is_away() && t.activity.lock().unwrap().elapsed() >= me.opts.idle {
+                        } else if t.kind != Kind::Shell
+                            && !t.is_away()
+                            && t.activity.lock().unwrap().elapsed() >= me.opts.idle
+                        {
                             Some((t.id.clone(), "idle", true))
                         } else {
                             None
@@ -1152,6 +1198,37 @@ impl Terminals {
                 (hold + AWAY_GRACE).as_secs()
             );
         }
+    }
+
+    /// The opener's app is back for a shell it kept (`term_ctl reattach`, through core; James, 6653 [7831],
+    /// ttyapp [7832]): the terminal goes into its next epoch as on resume (the key and the counts each way
+    /// start again, its direct paths go), the app hears `resumed` with `screen: true`, and the screen is drawn
+    /// again whole under the new key, a shell's from its vt100 model, a session's from its pane. Meanwhile
+    /// it's away: what it prints waits, and app frames (sealed under the epoch before) are dropped rather than
+    /// closing it. Core can send one too, but it only moves the epoch on: it never has the key.
+    async fn reattach(self: Arc<Self>, term: Arc<Term>) {
+        if term.is_away() || term.is_closed() {
+            return;
+        }
+        *term.away.lock().unwrap() = Some(Instant::now() + REATTACH_WITHIN);
+        let before = Crypt::new(&term.key, term.epoch());
+        {
+            let mut out = term.outbox.lock().unwrap();
+            for p in out.paths.drain(..) {
+                p.kill.notify_one();
+            }
+            out.current = None;
+        }
+        self.move_epoch(&term).await;
+        if term.is_closed() {
+            return;
+        }
+        *term.before.lock().unwrap() = Some((before, Instant::now()));
+        self.ctl(&term.id, "resumed", json!({"epoch": term.epoch(), "screen": true}));
+        *term.activity.lock().unwrap() = Instant::now();
+        *term.away.lock().unwrap() = None;
+        let _ = term.input.send(Input::Redraw);
+        info!("terminal {}: its app is back, in epoch {}", term.id, term.epoch());
     }
 
     /// A terminal into its next epoch: the keeper's count plus one, kept there before it answers, so no two
@@ -1286,7 +1363,7 @@ impl Terminals {
             }
             _ => {}
         }
-        if unix_now().saturating_sub(held.opened) >= self.opts.max_life.as_secs() {
+        if held.kind != "shell" && unix_now().saturating_sub(held.opened) >= self.opts.max_life.as_secs() {
             return Err(hung_up(&mut to, "open too long").await);
         }
         let mut raw = B64.decode(&held.key).unwrap_or_default();
@@ -1654,6 +1731,10 @@ impl Terminals {
         let id = f["id"].as_str().unwrap_or_default();
         let Some(term) = self.open.lock().unwrap().get(id).cloned() else {
             debug!("a {} frame for terminal {id:?}, which isn't open here", f["t"]);
+            // an app back for one this node no longer has: core and the app hear it's gone
+            if f["t"] == "term_ctl" && f["op"] == "reattach" && valid_terminal_id(id) {
+                self.ctl(id, "closed", json!({"reason": "not open on its machine"}));
+            }
             return;
         };
         // while it waits for the stream, nothing from the app is taken: it's in its next epoch already
@@ -1679,6 +1760,12 @@ impl Terminals {
                     return false;
                 };
                 return self.take(term, seq, data, direct);
+            }
+            "term_ctl" if f["op"] == "reattach" => {
+                if !direct {
+                    let (me, term) = (self.clone(), term.clone());
+                    tokio::spawn(async move { me.reattach(term).await });
+                }
             }
             "term_ctl" => {
                 if f["op"] == "keys" && !term.plain_keys {
@@ -1710,6 +1797,13 @@ impl Terminals {
         let opened = term.crypt.read().unwrap().sealer.open(TO_NODE, seq, data);
         let Some(bytes) = opened else {
             drop(inbox);
+            let late = term.before.lock().unwrap().as_ref().is_some_and(|(before, at)| {
+                at.elapsed() < REATTACH_LATE && before.sealer.open(TO_NODE, seq, data).is_some()
+            });
+            if late {
+                debug!("terminal {}: frame {seq} was sealed before its app came back, dropped", term.id);
+                return true;
+            }
             warn!("terminal {}: frame {seq} doesn't open with its key", term.id);
             if !direct {
                 self.close(&term.id, "a frame that doesn't open with its key", true);
@@ -1886,7 +1980,7 @@ impl Terminals {
     /// `terminal.drive {terminal, handle, op, text, keys, lines, pattern, timeout}`: an agent reads a shell's
     /// screen, waits for a pattern on it, or types into it, only when the person has let that agent in
     /// (`send` only when they let it type) and its time hasn't run out. Using it moves the end on to an hour
-    /// ahead (never past the terminal's own 8 hours), told to the app at most once a minute.
+    /// ahead, told to the app at most once a minute.
     async fn drive(&self, cmd: &Command) -> Result<Value, String> {
         if let Some(m) = cmd.machine.as_deref().filter(|m| *m != self.opts.machine) {
             return Err(format!("this terminal is on machine {m}; this node is on {}", self.opts.machine));
@@ -1913,8 +2007,7 @@ impl Terminals {
             if op == "send" && d.mode != Mode::Type {
                 return Err(format!("@{handle} may read {id}, not type in it"));
             }
-            let left = self.opts.max_life.saturating_sub(term.opened.elapsed());
-            let renewed = d.until.max((now + DRIVE_FOR.as_secs()).min(now + left.as_secs()));
+            let renewed = d.until.max(now + DRIVE_FOR.as_secs());
             let told = term.driver_told.lock().unwrap().is_some_and(|t| t.elapsed() < DRIVE_TOLD_EVERY);
             if renewed > d.until {
                 d.until = renewed;
@@ -2212,6 +2305,7 @@ impl Terminals {
             target: h.target.clone(),
             key: zeroize::Zeroizing::new(*key),
             crypt: RwLock::new(Crypt::new(key, h.epoch)),
+            before: Mutex::new(None),
             away: Mutex::new(away),
             keys: AtomicBool::new(h.keys),
             driver: Mutex::new(None),
@@ -2319,7 +2413,7 @@ impl Terminals {
                 to.next_epoch().await.is_ok()
             }
             Input::KeysOn(on) => to.keys_on(on).await.is_ok(),
-            Input::Keys(_) | Input::Resize(..) => true,
+            Input::Keys(_) | Input::Resize(..) | Input::Redraw => true,
         }
     }
 
@@ -2387,6 +2481,20 @@ impl Terminals {
                         }
                         let _ = to.resize(c, r).await;
                         debug!("terminal {}: resized to {c}×{r}", term.id);
+                    }
+                    // what's held is on the screen already: acked, never sent as well
+                    Some(Input::Redraw) => {
+                        let end = held.back().map(|(at, bytes)| at + bytes.len() as u64);
+                        held.clear();
+                        if let Some(end) = end {
+                            if to.ack(end).await.is_err() {
+                                break Some("the shell's keeper ended".into());
+                            }
+                        }
+                        if let Some(screen) = &term.screen {
+                            let bytes = redraw(&mut screen.lock().unwrap());
+                            self.output(&term, &bytes);
+                        }
                     }
                     Some(other) => {
                         if !Self::ask(&mut to, other, &mut epochs).await {
@@ -2489,7 +2597,7 @@ impl Terminals {
                         }
                     }
                     // the pane's size is herdr's; the app's terminal is drawn again whole
-                    Some(Input::Resize(..)) => shown = None,
+                    Some(Input::Resize(..) | Input::Redraw) => shown = None,
                     Some(other) => {
                         if !Self::ask(&mut to, other, &mut epochs).await {
                             break Some("the terminal's keeper ended".into());
@@ -2734,6 +2842,31 @@ mod tests {
         assert!(screen_text(&mut p, 2).ends_with("line12\nred"));
         assert_eq!(p.screen().scrollback(), 0);
         assert_eq!(screen_text(&mut vt100::Parser::new(5, 20, 0), 10), "");
+    }
+
+    /// James (6653 [7831]): an app back for a shell starts from a reset terminal, and what the node draws
+    /// there is the same screen as before, colours and cursor too, with the scrollback above it in the app's
+    /// own; a full-screen program's alternate screen comes back as that.
+    #[test]
+    fn a_shell_drawn_again_is_the_same_screen_and_scrollback() {
+        let mut was = vt100::Parser::new(5, 20, SCROLLBACK);
+        for n in 1..=12 {
+            was.process(format!("line{n}\r\n").as_bytes());
+        }
+        was.process(b"\x1b[31mred\x1b[0m $ ");
+        let mut now = vt100::Parser::new(5, 20, SCROLLBACK);
+        now.process(&redraw(&mut was));
+        assert_eq!(now.screen().contents(), was.screen().contents());
+        assert_eq!(now.screen().cursor_position(), was.screen().cursor_position());
+        assert_eq!(now.screen().cell(4, 0).unwrap().fgcolor(), vt100::Color::Idx(1), "red still");
+        assert_eq!(screen_text(&mut now, 40), screen_text(&mut was, 40), "the scrollback as well");
+        assert_eq!(was.screen().scrollback(), 0, "the view's back at the bottom");
+
+        was.process(b"\x1b[?1049h\x1b[H\x1b[2Jfull screen");
+        let mut now = vt100::Parser::new(5, 20, SCROLLBACK);
+        now.process(&redraw(&mut was));
+        assert!(now.screen().alternate_screen());
+        assert_eq!(now.screen().contents(), was.screen().contents());
     }
 
     #[test]

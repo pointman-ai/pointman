@@ -58,7 +58,7 @@ enum TodayText {
     /// Core's ISO 8601 times, with or without fractions of a second (Python's six digits too).
     static func date(_ s: String?) -> Date? {
         guard let s else { return nil }
-        if let d = GitHubTimeline.date(s) { return d }
+        if let d = (try? Date(s, strategy: .iso8601)) ?? (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(s)) { return d }
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         if let d = f.date(from: s) { return d }

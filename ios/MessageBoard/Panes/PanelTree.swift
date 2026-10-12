@@ -3,16 +3,26 @@ import Foundation
 
 // Tiles (James, thread 649 [4106], design asset 1392): the thread pane is one tree of splits, tmux's
 // way. A panel shows one thing (a thread, the Claude accounts, a file, an artifact, a web page, Inbox,
-// a GitHub link's diff, a project's board); a split puts two side by side (h) or one over the other (v), the first taking
+// a project's board); a split puts two side by side (h) or one over the other (v), the first taking
 // `ratio` of the room. With one panel it's the app as it always was. Everything here is plain values,
 // so it's tested on its own (PanelTreeTests); the Mac's Panels.swift keeps the window's tree, and
 // PanelsView.swift draws it. Shared with the iPad (MB-290).
 
 /// What a panel shows.
 enum PanelKind: String, Codable, CaseIterable, Identifiable {
-    case thread, accounts, terminal, file, artifact, page, inbox, github, pane, project
+    case thread, accounts, terminal, file, artifact, page, inbox, pane, project
 
     var id: String { rawValue }
+
+    /// A panel saved as `github`, the GitHub pane that's gone (James, Github thread 8446), comes back as a
+    /// page of its link: the Mac's window and layouts and the iPad's tiles are kept as they were saved.
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        guard let kind = PanelKind(rawValue: raw == "github" ? "page" : raw) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "no panel kind \(raw)"))
+        }
+        self = kind
+    }
 
     var title: String {
         switch self {
@@ -23,7 +33,6 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
         case .artifact: "Artifact"
         case .page: "Page"
         case .inbox: "Inbox"
-        case .github: "GitHub"
         case .pane: "Pane"
         case .project: "Project"
         }
@@ -38,7 +47,6 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
         case .artifact: "doc.richtext"
         case .page: "globe"
         case .inbox: "tray"
-        case .github: "arrow.triangle.pull"
         case .pane: "square.on.square"
         case .project: "rectangle.split.3x1"
         }
@@ -58,7 +66,7 @@ struct PanelContent: Codable, Hashable {
     var title: String? = nil
     /// a terminal panel's session (TerminalSession.id), while one is open in it
     var session: String? = nil
-    /// a page's address (a Spacesheep page, one of our docs), or a GitHub link's in the viewer;
+    /// a page's address (a Spacesheep page, one of our docs, any web page);
     /// `thread` is the thread it was opened from, where Add to Chat puts what's picked on a page
     var url: String? = nil
     /// an extension's pane, or a terminal, as core's layout says to open it (Panes/PaneLayout.swift)

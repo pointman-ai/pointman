@@ -11,9 +11,11 @@ change of state is a `question.updated` event (pg.SCHEMA's trigger on questions)
 vault key; core sends that machine's node `terminal.open`, then relays `term` and `term_ctl` frames by
 id between the opener's apps and that node, here in memory (the Relay). Core never has the key: frames
 are ChaCha20-Poly1305 under it, and core neither opens, keeps nor logs them, and drops a frame for an id
-its sender doesn't hold. A terminal closes when either side says so, after 15 idle minutes, when the
-node's stream drops, or 30 s after the opener's last app left the stream. Opening, closing and answers
-are audited with who, where, how long and how many bytes: never what.
+its sender doesn't hold (and tells an app so: `closed`, reason `gone`). A terminal closes when either side
+says so, or when its node's stream drops and it isn't claimed back. An agent's session also closes after 15
+idle minutes, 30 s after the opener's last app left the stream, or after 8 hours; a shell stays until it's
+closed, for its app to come back to (`reattach`). Opening, closing and answers are audited with who, where,
+how long and how many bytes: never what.
 """
 
 from __future__ import annotations
@@ -47,19 +49,24 @@ CORE_KINDS_SQL = ("(substr(kind, 1, 9) = 'terminal.' OR substr(kind, 1, 8) = 'se
 KINDS = ("permission", "question")
 TERMINAL_KINDS = ("session", "shell")
 SEALED_KEY_BYTES = 32 + 12 + 32 + 16      # the vault's v1 seal of a 32-byte key: ephemeral key, nonce, key, tag
-IDLE_SECONDS = 15 * 60                    # no frame either way for this long: closed (the node counts the same)
-APP_GRACE_SECONDS = 30                    # the opener's apps all gone this long: closed (a phone's blip isn't)
+IDLE_SECONDS = 15 * 60                    # a session with no frame either way for this long: closed (the node counts
+                                          # the same); never a shell, which waits for its app (reattach)
+APP_GRACE_SECONDS = 30                    # a session's opening app gone this long: closed (a phone's blip isn't)
 UNTAKEN_SECONDS = 60                      # no node took terminal.open by then: closed
-MAX_SECONDS = 8 * 3600                    # whatever happens, closed after this long (the node's limit too)
+MAX_SECONDS = 8 * 3600                    # whatever happens, a session closes after this long (the node's limit too)
+SHELL_MAX_SECONDS: float | None = None    # and a shell: until it's closed (James's pick, thread 6653 [7831])
 RESUME_SECONDS = 60                       # a terminal whose node left (or core restarted) waits this long to be claimed
 CLAIM_SECONDS = 5                         # a node back on the stream claims its machine's terminals by then
 MAX_CLAIMS = 64
+CLOSE_WAIT_SECONDS = 10                   # a route closing one waits this long for its close to be told and recorded
 SWEEP_SECONDS = 10
 OPEN_PER_PERSON = 8
 MAX_OPTIONS = 12
-APP_OPS = ("resize", "keys", "close")     # what an app may send about a terminal
-NODE_OPS = ("opened", "closed", "close", "direct", "driver")  # and a node (direct: a path attached or gone, or
-                                                             # where it is; driver: who may type there now, and until)
+APP_OPS = ("resize", "keys", "close", "reattach")     # what an app may send about a terminal (reattach: its
+                                                     # opening app back, for the screen under a new epoch)
+NODE_OPS = ("opened", "closed", "close", "direct", "driver", "resumed")  # and a node (direct: a path attached or
+                                     # gone, or where it is; driver: who may type there now, and until; resumed: a
+                                     # reattach's new epoch)
 NUMBER = re.compile(r"[0-9]{1,18}")       # ids' numbers: ASCII digits only ("²" is a digit to str.isdigit)
 OPTION_KEY = re.compile(r"[\x20-\x7e]{1,16}")    # typed into a pane: printable ASCII, never a control key
 PANE = re.compile(r"[A-Za-z0-9:._-]{1,128}")
@@ -267,8 +274,10 @@ def open_terminal(conn, *, p, workspace_id: int, machine: str, kind: str, handle
                         (p.member_id,)).fetchone()[0] >= OPEN_PER_PERSON:
             raise Refused(429, "rate_limited", f"at most {OPEN_PER_PERSON} terminals open at once: close one")
         if pane_ref and conn.execute("""SELECT 1 FROM terminals WHERE member_id = ? AND pane_ref = ?
-                                        AND closed_at IS NULL""", (p.member_id, pane_ref)).fetchone():
-            # a pane on a layout two devices share: the first to open it holds it (its key is that app's)
+                                        AND closed_at IS NULL AND token_id IS DISTINCT FROM ?""",
+                                     (p.member_id, pane_ref, getattr(p, "token_id", None))).fetchone():
+            # a pane on a layout two devices share: the first to open it holds it (its key is that app's). The
+            # same app opening it again had its view freeze: the route closed the old one first (ttyapp, 6653 [7836])
             raise Refused(409, "conflict", "that pane's shell is open already, on another of your devices")
         tid, = conn.execute("""INSERT INTO terminals (workspace_id, member_id, token_id, machine, kind, handle,
                                                       folder, opened_at, driver, driver_until, driver_mode,
@@ -387,7 +396,7 @@ def record_close(conn, tid: int, reason: str, up: int, down: int) -> None:
 def left_open(conn) -> list[dict]:
     """At start: the terminals a core before this one had open, for their nodes to claim (Relay.restore): who
     opened each, where, and whether it was signed (its keys then never go in plaintext)."""
-    rows = conn.execute("""SELECT t.id, t.member_id, t.token_id, t.machine, t.request_id, t.opened_at, r.params
+    rows = conn.execute("""SELECT t.id, t.member_id, t.token_id, t.machine, t.kind, t.request_id, t.opened_at, r.params
                            FROM terminals t LEFT JOIN requests r ON r.id = t.request_id
                            WHERE t.closed_at IS NULL ORDER BY t.id""").fetchall()
     return [{**dict(r), "signed": bool((db.loads(r["params"], {}) or {}).get("signed"))} for r in rows]
@@ -412,6 +421,8 @@ class Live:
     away: float | None = None         # its node left (or core restarted) then: it waits RESUME_SECONDS to be claimed
     away_reason: str = "node gone"    # what it closes as if nobody claims it
     epoch: int = 0                    # the last resume's: its key is the epoch's (docs/dev/terminals.md, Resume)
+    kind: str = "session"             # a shell stays while no app looks; a session closes as before
+    reattach: bool = False            # its app reattached while its node was away: passed on once it's claimed
 
 
 def _bytes(data: str) -> int:
@@ -466,6 +477,13 @@ def frame(msg: dict, ops: tuple[str, ...]) -> tuple[int, dict] | None:
             out["direct"] = direct
         if "on" not in out and "direct" not in out:
             return None
+    if op == "resumed":                   # a reattach's new epoch (docs/dev/terminals.md, Coming back to a shell)
+        epoch = msg.get("epoch")
+        if type(epoch) is not int or not 1 <= epoch < 1 << 32:
+            return None
+        out["epoch"] = epoch
+        if isinstance(msg.get("screen"), bool):   # its redraw (the shell's screen) comes next
+            out["screen"] = msg["screen"]
     if op == "driver":                    # the node's word on who may type now: a handle and until, or none
         handle, until = msg.get("handle"), msg.get("until")
         mode = msg.get("mode")
@@ -521,11 +539,11 @@ class Relay:
         self.restored = asyncio.Event()       # what the last core left open is back (run): claims wait for it
 
     def add(self, tid: int, member_id: int, token_id: int | None, machine: str, request_id: int,
-            signed: bool = False) -> None:
+            signed: bool = False, kind: str = "session") -> None:
         now = time.monotonic()
         with self.lock:
             self.live[tid] = Live(tid, member_id, token_id, machine, request_id, now, now,
-                                  node=self.taken.pop(tid, None), signed=signed)
+                                  node=self.taken.pop(tid, None), signed=signed, kind=kind)
 
     def restore(self, rows: list[dict]) -> None:
         """At start (run): the terminals the last core had open wait for their nodes, as if each node had just
@@ -536,7 +554,7 @@ class Relay:
                 self.live[r["id"]] = Live(r["id"], r["member_id"], r["token_id"], r["machine"], r["request_id"] or 0,
                                           opened=now - max(0.0, wall - r["opened_at"]), seen=now, signed=r["signed"],
                                           apps_left=None if self._apps(r["token_id"]) else now, away=now,
-                                          away_reason="core restarted")
+                                          away_reason="core restarted", kind=r["kind"])
 
     def took(self, params: dict, conn_id: str) -> None:
         """A node stream was sent terminal.open: that node holds the terminal now."""
@@ -563,15 +581,32 @@ class Relay:
             await node.send(out)
 
     async def from_app(self, app, msg: dict) -> None:
-        got = frame(msg, APP_OPS)
-        t = self.live.get(got[0]) if got else None
+        tid = _id(msg.get("id"))
+        if tid is None:
+            return                        # no id to answer about: dropped
+        if tid not in self.live and not self.restored.is_set():
+            try:                          # core just started: what the last one left open first
+                await asyncio.wait_for(self.restored.wait(), CLAIM_SECONDS)
+            except asyncio.TimeoutError:
+                pass
+        t = self.live.get(tid)
         if t is None or t.token_id is None or app.token_id != t.token_id:
-            return                        # not a terminal this app opened: dropped
+            # not a terminal core holds for this app (closed, unknown, or another's): it hears so, rather than
+            # typing into nothing (ttyapp, thread 6653 [7831]). Only to this stream: nobody else learns of it.
+            if app.send is not None:
+                await app.send({"t": "term_ctl", "id": f"term_{tid}", "op": "closed", "reason": "gone"})
+            return
+        got = frame(msg, APP_OPS)
+        if got is None:
+            return                        # not well formed, or not an app's op: dropped
         out = got[1]
         if t.away is not None:                # its node is away: held, not passed on (the app sends none)
             if out.get("op") == "close":
                 reason = out["reason"] or "closed in the app"
                 await self.close(t, reason, apps={**out, "op": "closed", "reason": reason})
+            elif out.get("op") == "reattach":     # passed on once its node claims it; meanwhile the app waits
+                t.reattach = True
+                await self._to_apps(t, {"t": "term_ctl", "id": f"term_{t.id}", "op": "away"})
             return
         if t.signed and out.get("op") == "keys":
             return                        # a signed terminal's keys go inside its sealed frames (MB-269)
@@ -597,6 +632,10 @@ class Relay:
             t.down += _bytes(out["data"])
         if out.get("op") == "direct" and "on" in out:
             t.direct = out["on"]
+        if out.get("op") == "resumed":        # a reattach moved it on: never back to an epoch it has had
+            if out["epoch"] <= t.epoch:
+                return
+            t.epoch = out["epoch"]
         if out.get("op") == "driver":         # kept for routing an agent's terminal.drive (the node decides)
             await asyncio.to_thread(self._driver, t.id, out["handle"], out["until"], out["mode"])
         if out.get("op") == "closed":         # what went on its direct paths, counted by the node
@@ -639,6 +678,20 @@ class Relay:
             record_close(conn, tid, reason, up, down)
         finally:
             conn.close()
+
+    def close_now(self, tid: int, reason: str) -> None:
+        """From a route's thread: close it now, its node told `close` and its apps `closed` with the reason, and
+        return once it's recorded. One the relay doesn't hold (or before it runs) is only recorded."""
+        t = self.live.get(tid)
+        if t is not None and self.loop is not None:
+            node = {"t": "term_ctl", "id": f"term_{tid}", "op": "close", "reason": reason}
+            done = asyncio.run_coroutine_threadsafe(self.close(t, reason, node=node, apps={**node, "op": "closed"}),
+                                                    self.loop)
+            try:
+                done.result(CLOSE_WAIT_SECONDS)
+            except Exception:  # noqa: BLE001 - recorded below, whatever became of telling them
+                log.exception("terminal term_%d: closing it (%s) failed", tid, reason)
+        self._record(tid, reason, 0, 0)       # nothing to do once close has recorded it
 
     def ended(self, tid: int, reason: str) -> None:
         """From a request's thread: the node finished the terminal's job without saying so on the stream."""
@@ -708,6 +761,9 @@ class Relay:
             t.node, t.away, t.epoch, t.seen = node.conn_id, None, epoch, now
             log.info("terminal term_%d on %s: claimed again by %s (epoch %d)", t.id, t.machine, node.name, epoch)
             await self._to_apps(t, {"t": "term_ctl", "id": f"term_{t.id}", "op": "resumed", "epoch": epoch})
+            if t.reattach:                    # its app came back while it was away: now the node redraws it
+                t.reattach = False
+                await self._to_node(t, {"t": "term_ctl", "id": f"term_{t.id}", "op": "reattach"})
         await self._unclaimed(node.machine, now)
 
     def app_left(self, token_id: int | None) -> None:
@@ -727,13 +783,15 @@ class Relay:
         now = time.monotonic()
         for t in list(self.live.values()):
             ctl = {"t": "term_ctl", "id": f"term_{t.id}", "op": "close"}
-            idle = not t.direct and now - t.seen >= IDLE_SECONDS     # a direct one's frames never reach core
+            shell = t.kind == "shell"         # waits for its app, however long it's away (reattach)
+            idle = not shell and not t.direct and now - t.seen >= IDLE_SECONDS     # a direct one's frames never reach core
+            longest = SHELL_MAX_SECONDS if shell else MAX_SECONDS
             if t.away is not None and now - t.away >= RESUME_SECONDS:
                 await self._lost(t)
-            elif idle or now - t.opened >= MAX_SECONDS:
+            elif idle or (longest is not None and now - t.opened >= longest):
                 why = "idle" if idle else "too long"
                 await self.close(t, why, node={**ctl, "reason": why}, apps={**ctl, "reason": why})
-            elif t.apps_left is not None and now - t.apps_left >= APP_GRACE_SECONDS:
+            elif not shell and t.apps_left is not None and now - t.apps_left >= APP_GRACE_SECONDS:
                 await self.close(t, "app gone", node={**ctl, "reason": "app gone"})
             elif t.node is None and t.away is None and now - t.opened >= UNTAKEN_SECONDS:
                 await self.close(t, "no node took it", apps={**ctl, "op": "closed", "reason": "no node took it"})

@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 import sqlite3
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 
 from .. import audit, devices, node_binding, pairing, panes, sessions, terminals
 from .. import db as core_db
@@ -18,7 +18,7 @@ from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_
 from .panes import device_out as pane_device
 from .models import (DeviceOut, DeviceSettings, DeviceSigned, NewDevice, NewMachineKey, NewQuestion, NewTerminal,
                      PaneDevice, QuestionAnswer, QuestionMade, QuestionOption, QuestionOut, QuestionPatch, Signed,
-                     TerminalOut)
+                     TerminalDevice, TerminalOut)
 
 router = APIRouter()
 
@@ -225,6 +225,10 @@ def open_terminal(body: NewTerminal, request: Request, w: Workspace = Depends(wo
         if body.signed is not None:               # the node takes a driver only from a signature (or a sealed control)
             expected |= {"driver": driver, "driver_until": until, "driver_mode": body.driver_mode}
     device = checked(c, p, body.signed, expected)
+    if body.pane_ref:     # this app's own shell for the pane froze, so it opens it again: the old one goes first
+        for r in c.execute("""SELECT id FROM terminals WHERE member_id = ? AND pane_ref = ? AND token_id = ?
+                              AND closed_at IS NULL""", (p.member_id, body.pane_ref, p.token_id)).fetchall():
+            streams.terminals.close_now(r["id"], "opened again")
     try:
         tid, rid, at = terminals.open_terminal(c, p=p, workspace_id=w.id, machine=machine, kind=body.kind,
                                                handle=handle, folder=folder, cols=body.cols,
@@ -235,19 +239,69 @@ def open_terminal(body: NewTerminal, request: Request, w: Workspace = Depends(wo
                                                pane_ref=body.pane_ref)
     except terminals.Refused as e:
         raise refused(e) from None
-    streams.terminals.add(tid, p.member_id, p.token_id, machine, rid, signed=device is not None)
+    streams.terminals.add(tid, p.member_id, p.token_id, machine, rid, signed=device is not None, kind=body.kind)
     return TerminalOut(id=encode("terminal", tid), machine=machine, kind=body.kind, handle=handle,
-                       folder=folder, opened_at=iso(at))
+                       folder=folder, opened_at=iso(at), device=opened_by(c, p, p.token_id))
+
+
+def opened_by(c: sqlite3.Connection, p, token_id: int | None) -> TerminalDevice | None:
+    """The device whose app opened a terminal: its device key's name, else the app's; None once the app is gone."""
+    d = panes.device_of(c, p.member_id, token_id)
+    if d is not None:
+        return TerminalDevice(id=encode("device", d["id"]), name=d["name"], current=token_id == p.token_id)
+    app = c.execute("SELECT name FROM tokens WHERE id = ?", (token_id,)).fetchone() if token_id else None
+    return TerminalDevice(name=app["name"], current=token_id == p.token_id) if app else None
+
+
+@router.get("/workspaces/{ws}/terminals", response_model=list[TerminalOut], tags=["terminals"])
+def list_terminals(open_: bool = Query(False, alias="open", description="1: those open now (the only list there is)"),
+                   w: Workspace = Depends(workspace), p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
+    """Your terminals open now in this workspace, oldest first, opened from any of your devices: `device`
+    says which (`current` when it was this app, the only one holding its key). A relaunched app reattaches
+    the shells whose keys it kept (docs/dev/terminals.md, Coming back to a shell). Owners only, through a
+    device's app."""
+    owner(c, w, p, "list their terminals")
+    if not open_:
+        raise ApiError(400, "invalid_request", "open=1: only terminals open now are listed")
+    rows = c.execute("""SELECT id, machine, kind, handle, folder, opened_at, token_id FROM terminals
+                        WHERE workspace_id = ? AND member_id = ? AND closed_at IS NULL ORDER BY id""",
+                     (w.id, p.member_id)).fetchall()
+    return [TerminalOut(id=encode("terminal", r["id"]), machine=r["machine"], kind=r["kind"], handle=r["handle"],
+                        folder=r["folder"], opened_at=iso(r["opened_at"]), device=opened_by(c, p, r["token_id"]))
+            for r in rows]
+
+
+@router.delete("/workspaces/{ws}/terminals/{term}", status_code=204, tags=["terminals"])
+def close_terminal(term: str, request: Request, w: Workspace = Depends(workspace), p=Depends(caller),
+                   c: sqlite3.Connection = Depends(conn)):
+    """Close one of your terminals, from any of your devices: a shell stays open while no app looks, so one
+    left on another device (or by an app signed out since) closes here. Its node and its app hear `close`
+    and `closed`. Owners only, through a device's app; audited. 404 for one that isn't yours and open."""
+    owner(c, w, p, "close terminals")
+    row = c.execute("""SELECT id, token_id FROM terminals WHERE id = ? AND workspace_id = ? AND member_id = ?
+                       AND closed_at IS NULL""", (decode("terminal", term), w.id, p.member_id)).fetchone()
+    if row is None:
+        raise not_found("terminal")
+    request.app.state.ctx.streams.terminals.close_now(
+        row["id"], "closed in the app" if row["token_id"] == p.token_id else "closed from another device")
+    return Response(status_code=204)
 
 
 # ---------------------------------------------------------------- device keys (devices.py, MB-272)
 
 
-def device_out(d: dict, token_id: int | None, roots: dict[str, list[str]]) -> DeviceOut:
+def device_out(d: dict, token_id: int | None, roots: dict[str, list[str]], apps: set[int] = frozenset()) -> DeviceOut:
+    """`apps`: the person's app sign-ins (app_tokens), each device's own named as `app` while it's there."""
+    app = encode("app", d["token_id"]) if d["kind"] != devices.MACHINE and d["token_id"] in apps else None
     return DeviceOut(id=encode("device", d["id"]), name=d["name"], key=d["public_key"], fingerprint=d["fingerprint"],
                      created_at=iso(d["created_at"]), current=d["token_id"] == token_id, shares=d["share_panes"],
                      state=devices.state(d, roots), approved_by=d["approved_by"], roots_on=roots.get(d["fingerprint"], []),
-                     kind=d["kind"])
+                     kind=d["kind"], app=app)
+
+
+def app_tokens(c: sqlite3.Connection, member_id: int) -> set[int]:
+    """This person's app sign-ins, as GET /v1/apps lists them (loupe, thread 9175 [9208])."""
+    return {r["id"] for r in c.execute("SELECT id FROM tokens WHERE member_id = ? AND kind = 'app'", (member_id,))}
 
 
 def node_device(d: dict, roots: dict[str, list[str]]) -> dict:
@@ -293,15 +347,15 @@ def add_device(body: NewDevice, request: Request, response: Response, p=Depends(
                                 body="A new device wants to join. Let it in from one of yours (Settings › Devices).",
                                 member_id=p.member_id, data={"device": encode("device", d["id"])})
     response.status_code = 201 if new else 200
-    return device_out(d, p.token_id, devices.roots_of(c, p.member_id))
+    return device_out(d, p.token_id, devices.roots_of(c, p.member_id), app_tokens(c, p.member_id))
 
 
 @router.get("/me/devices", response_model=list[DeviceOut], tags=["you"])
 def list_devices(p=Depends(person), c: sqlite3.Connection = Depends(conn)):
     """Your devices' keys, oldest first, each with whether it's in: a root (pinned on a machine), joined
     (let in by one that's in) or waiting. A change is a `device.updated` event."""
-    roots = devices.roots_of(c, p.member_id)
-    return [device_out(d, p.token_id, roots) for d in devices.of(c, [p.member_id])]
+    roots, apps = devices.roots_of(c, p.member_id), app_tokens(c, p.member_id)
+    return [device_out(d, p.token_id, roots, apps) for d in devices.of(c, [p.member_id])]
 
 
 @router.delete("/me/devices/{device}", status_code=204, tags=["you"])
@@ -421,7 +475,8 @@ def join_device(device: str, body: DeviceSigned, p=Depends(person), c: sqlite3.C
     a_device(c, p)
     target = own_device(c, p.member_id, device)
     let_in(c, p, p.member_id, target, body.signed)
-    return device_out(own_device(c, p.member_id, device), p.token_id, devices.roots_of(c, p.member_id))
+    return device_out(own_device(c, p.member_id, device), p.token_id, devices.roots_of(c, p.member_id),
+                      app_tokens(c, p.member_id))
 
 
 def let_in(c: sqlite3.Connection, p, member_id: int, target: dict, signed: Signed, ws_id: int | None = None) -> None:
@@ -474,7 +529,8 @@ def leave_device(device: str, body: DeviceSigned, p=Depends(person), c: sqlite3.
                                                    "by": signer, "left": [d["fingerprint"] for d in gone]}, wid)
     except devices.Refused as e:
         raise refused_device(e) from None
-    return device_out(own_device(c, p.member_id, device), p.token_id, devices.roots_of(c, p.member_id))
+    return device_out(own_device(c, p.member_id, device), p.token_id, devices.roots_of(c, p.member_id),
+                      app_tokens(c, p.member_id))
 
 
 @router.get("/node/devices/{fingerprint}/chain", include_in_schema=False)

@@ -1,9 +1,9 @@
 import SwiftUI
 
-// The first panes (P5, MB-343; docs/dev/panes.md, "Moving what's there onto panes"): a GitHub link is the
-// `github` extension's `view` pane, and the Claude accounts rota's `accounts` pane, drawn alike on every
-// app. Those panes only (James, 5179 [5635]: no fallbacks): this asks core for the pane and shows it,
-// and where no node runs the extension, one line says so, asked again each minute until one does.
+// The first panes (P5, MB-343; docs/dev/panes.md, "Moving what's there onto panes"): the Claude accounts
+// are rota's `accounts` pane, drawn alike on every app. That pane only (James, 5179 [5635]: no fallbacks):
+// this asks core for the pane and shows it, and where no node runs the extension, one line says so, asked
+// again each minute until one does.
 // Shared with the Mac.
 
 struct ExtensionPane: View {
@@ -97,11 +97,6 @@ struct ExtensionPane: View {
 }
 
 extension PaneRequest {
-    /// The `github` extension's view of a GitHub link (pointman-github's README, "The view pane").
-    static func gitHub(_ url: URL) -> PaneRequest {
-        PaneRequest(ext: "github", open: "view", target: .object(["url": .string(url.absoluteString)]))
-    }
-
     /// rota's Claude accounts on a machine: `rota/accounts@mac-m4`, or the first that runs it.
     static func accounts(source: String?) -> PaneRequest {
         let machine = source?.split(separator: "@", maxSplits: 1).dropFirst().first.map(String.init)

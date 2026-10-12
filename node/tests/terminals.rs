@@ -383,36 +383,32 @@ async fn terminals_are_refused_unless_allowed_and_keys_are_one_use() {
     assert!(report(&mut core, 631).await["message"].as_str().unwrap().contains("already open"));
 }
 
+/// Whether a `closed` comes for a terminal within `secs`.
+async fn closes_within(core: &mut Mock, id: &str, secs: f64) -> bool {
+    core.wait(secs, |e| match e {
+        Event::Frame { frame, .. } if frame["t"] == "term_ctl" && frame["id"] == id && frame["op"] == "closed" => {
+            Some(())
+        }
+        _ => None,
+    })
+    .await
+    .is_some()
+}
+
+/// James (6653 [7831]): a shell is kept while no app looks, for its app to come back to: no idle close.
 #[tokio::test]
-async fn an_idle_terminal_closes_and_a_lost_stream_closes_the_rest() {
+async fn a_shell_stays_while_no_app_looks_and_a_lost_stream_closes_the_rest() {
     let dir = Scratch::new("tidle");
     let mut core = Mock::start(Opts::default()).await;
     let node = node(&dir, &core, r#"["shell"]"#, &["--terminal-idle-secs", "2"]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
 
-    // output doesn't keep it open: only the app's own frames do
+    // nothing from the app for twice the idle time, printing all the while: still open
     let mut app = App::new(&dir.path("secret.key"), 7, "shell");
     ctl.send(Ctl::Send(open_shell(701, "term_i1", &app, &dir.0))).unwrap();
     ctl_frame(&mut core, "term_i1", "opened", 5.0).await;
     ctl.send(Ctl::Send(app.frame("term_i1", "while :; do echo tick; sleep 0.2; done\n"))).unwrap();
-    let closed = ctl_frame(&mut core, "term_i1", "closed", 8.0).await;
-    assert_eq!(closed["reason"], "idle");
-    assert!(report(&mut core, 701).await["message"].as_str().unwrap().ends_with(": idle"));
-
-    // an empty frame now and then keeps it open past the idle time; then it closes
-    let mut app = App::new(&dir.path("secret.key"), 9, "shell");
-    ctl.send(Ctl::Send(open_shell(704, "term_i4", &app, &dir.0))).unwrap();
-    ctl_frame(&mut core, "term_i4", "opened", 5.0).await;
-    for _ in 0..8 {
-        ctl.send(Ctl::Send(app.frame("term_i4", ""))).unwrap();
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-    let closed = ctl_frame(&mut core, "term_i4", "closed", 8.0).await;
-    assert_eq!(closed["reason"], "idle");
-    let log = node.log_text();
-    let lived = log.lines().find(|l| l.contains("terminal term_i4 closed (idle)")).unwrap().to_string();
-    let secs: f64 = lived.split("open ").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
-    assert!(secs >= 5.0, "kept open by its empty frames: {lived}");
+    assert!(!closes_within(&mut core, "term_i1", 5.0).await, "a shell doesn't close as idle:\n{}", node.log_text());
 
     // a cancelled job closes its terminal
     let app = App::new(&dir.path("secret.key"), 10, "shell");
@@ -434,6 +430,72 @@ async fn an_idle_terminal_closes_and_a_lost_stream_closes_the_rest() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     panic!("not closed with the stream:\n{}", node.log_text());
+}
+
+/// A session (an agent's pane, read-only) still closes when no app has looked for the idle time.
+#[tokio::test]
+async fn a_session_still_closes_as_idle() {
+    let dir = Scratch::new("tsidle");
+    let (herdr, xdg) = serve_herdr(&dir);
+    {
+        let mut h = herdr.lock().unwrap();
+        h.status = "working".into();
+        h.screen = "> ".into();
+    }
+    let mut core = Mock::start(Opts::default()).await;
+    let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), allow(&dir, r#"["session"]"#));
+    let args = ["--kinds", "terminal.open", "--machine", MACHINE, "--key-file", &key, "--allow-file", &allow];
+    let more = ["--herdr-session", "fk", "--terminal-idle-secs", "2"];
+    let _node =
+        Node::start_with_env(&dir, &core.url(), TOKEN, &[&args[..], &more[..]].concat(), &[("XDG_CONFIG_HOME", &xdg)]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let app = App::new(&dir.path("secret.key"), 11, "session");
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 940, "kind": "terminal.open", "params": {
+        "terminal": "term_si1", "kind": "session", "handle": "scene", "cols": 80, "rows": 24,
+        "sealed_key": app.sealed, "keys": false}})))
+        .unwrap();
+    ctl_frame(&mut core, "term_si1", "opened", 5.0).await;
+    assert_eq!(ctl_frame(&mut core, "term_si1", "closed", 10.0).await["reason"], "idle");
+}
+
+/// James (6653 [7831]), ttyapp's interface ([7832], [7836]): the app comes back to the shell it left.
+/// `reattach` moves it into its next epoch, the app hears `resumed` with `screen`, and the screen comes
+/// whole under the new key, scrollback first. A frame the app sealed before it is dropped, not taken as a
+/// stranger's; typing goes on under the new key. A reattach for one the node doesn't have says it's gone.
+#[tokio::test]
+async fn an_app_comes_back_to_the_shell_it_left() {
+    let dir = Scratch::new("treattach");
+    let mut core = Mock::start(Opts::default()).await;
+    let node = node(&dir, &core, r#"["shell"]"#, &["--terminal-idle-secs", "1"]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let (id, byte) = ("term_b1", 107);
+    let mut app = App::new(&dir.path("secret.key"), byte, "shell");
+    ctl.send(Ctl::Send(open_shell(930, id, &app, &dir.0))).unwrap();
+    ctl_frame(&mut core, id, "opened", 5.0).await;
+    let cmd = "printf 'KEPT_%s\\n' $((6*7)); for i in $(seq 1 60); do echo row$i; done; echo DONE_$((2+3))\n";
+    ctl.send(Ctl::Send(app.frame(id, cmd))).unwrap();
+    Screen::new().until(&mut core, &app, id, "DONE_5", 10.0).await.unwrap();
+
+    // away for longer than the idle time; a frame sealed now comes late, after it's back
+    assert!(!closes_within(&mut core, id, 3.0).await, "kept while away:\n{}", node.log_text());
+    let late = app.frame(id, "echo STALE_$((1+1))\n");
+    ctl.send(Ctl::Send(json!({"t": "term_ctl", "id": id, "op": "reattach"}))).unwrap();
+    let resumed = ctl_frame(&mut core, id, "resumed", 10.0).await;
+    assert_eq!((resumed["epoch"].clone(), resumed["screen"].clone()), (json!(1), json!(true)), "{resumed}");
+    ctl.send(Ctl::Send(late)).unwrap();
+
+    // drawn again whole under epoch 1's key, from seq 0: the scrollback's KEPT_42 too
+    app.enter_epoch(&[byte; 32], 1);
+    let mut screen = Screen::new();
+    screen.until(&mut core, &app, id, "row60", 10.0).await.unwrap();
+    assert!(screen.out.contains("KEPT_42"), "the scrollback comes first: {:?}", screen.out);
+    ctl.send(Ctl::Send(app.frame(id, "echo AFTER_$((1+1))\n"))).unwrap();
+    screen.until(&mut core, &app, id, "AFTER_2", 10.0).await.unwrap();
+    assert!(!screen.out.contains("STALE_2"), "the late frame was dropped: {:?}", screen.out);
+    assert!(node.log_text().contains(&format!("terminal {id}: its app is back, in epoch 1")), "{}", node.log_text());
+
+    ctl.send(Ctl::Send(json!({"t": "term_ctl", "id": "term_b9", "op": "reattach"}))).unwrap();
+    assert_eq!(ctl_frame(&mut core, "term_b9", "closed", 5.0).await["reason"], "not open on its machine");
 }
 
 /// shipwright's review: closing hangs up the shell's whole session, a job that ignores the hangup too.

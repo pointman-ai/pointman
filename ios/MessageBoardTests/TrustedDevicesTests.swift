@@ -107,6 +107,35 @@ final class TrustedDevicesTests: XCTestCase {
         XCTAssertEqual(DeviceNetwork(devices: [Self.mac, left]).waitingForMe, [left], "left: a card, for a person to let it back in")
     }
 
+    /// Remove says what happens to a device's sign-in to the board, and signs it out when it has its own
+    /// (loupe, thread 9175 [9208]): James's removed iPhone could still read the board, on the Mac's sign-in.
+    func testRemoveSaysWhatHappensToItsSignIn() {
+        var mac = Self.mac, ipad = Self.ipad, phone = Self.phone
+        (mac.app, ipad.app, phone.app) = ("app_9", "app_12", "app_9")
+        let studio = MyDevice(id: "dev_9", name: "studio", key: "k", fingerprint: "5757-0000-1111-2222", state: .joined,
+                              approvedBy: Self.mac.fingerprint, kind: "machine")
+        let net = DeviceNetwork(devices: [mac, ipad, phone, studio])
+        XCTAssertEqual(net.signIn(of: ipad), .signsOut("app_12"))
+        XCTAssertEqual(net.signIn(of: phone), .sharesThis, "the Mac's own sign-in: never signed out from here")
+        XCTAssertEqual(net.signIn(of: studio), .node)
+        XCTAssertEqual(net.signIn(of: mac), .none, "this device")
+        var gone = ipad
+        gone.app = nil
+        XCTAssertEqual(net.signIn(of: gone), .none, "signed out already")
+
+        XCTAssertEqual(DevicesSection.removeTitle(ipad, net: net), "Remove and Sign Out")
+        XCTAssertEqual(DevicesSection.removeTitle(phone, net: net), "Remove")
+        XCTAssertTrue(DevicesSection.removing(ipad, net: net).hasSuffix("It's signed out of the board too, and needs a new pairing to come back."))
+        XCTAssertTrue(DevicesSection.removing(phone, net: net).contains("It stays signed in to the board: it shares this device's sign-in."))
+        XCTAssertTrue(DevicesSection.removing(studio, net: net).hasSuffix("Its node stays connected to the board."))
+        var waiting = ipad
+        waiting.state = .waiting
+        XCTAssertEqual(DevicesSection.removing(waiting, net: DeviceNetwork(devices: [mac, waiting])),
+                       "James's iPad comes off your list and is signed out of the board: it needs a new pairing to come back.")
+        let decoded = try? JSONDecoder().decode(MyDevice.self, from: Data(#"{"id": "dev_2", "name": "iPad", "key": "k", "fingerprint": "1A2B-3C4D-5E6F-7A8B", "app": "app_12"}"#.utf8))
+        XCTAssertEqual(decoded?.app, "app_12")
+    }
+
     /// This device is the one with this app's key, whatever core says is current: the Mac and the iPhone
     /// shared a sign-in, so core marked both (8284 [8683]), and the iPhone was never let in.
     func testThisDeviceIsTheOneWithThisKey() {
