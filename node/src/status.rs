@@ -272,10 +272,20 @@ impl Herdr for HerdrSocket {
     }
 }
 
+/// A session that ended, and the seq of its end: a report from before it (a hook that came late) is dropped, so
+/// it can't bring the session back; one after (the same conversation resumed) is a new start.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy)]
+struct Ended {
+    seq: u64,
+    at: f64,
+}
+
 #[derive(Serialize, Deserialize, Default)]
 struct Kept {
     #[serde(default)]
     sessions: HashMap<String, Entry>,
+    #[serde(default)]
+    ended: HashMap<String, Ended>,
     #[serde(default)]
     agents: HashMap<String, Agent>,
     #[serde(default)]
@@ -286,6 +296,8 @@ struct Kept {
 struct Inner {
     /// By Claude Code's session id.
     sessions: HashMap<String, Entry>,
+    /// Sessions that ended, by id, for FORGET_AFTER.
+    ended: HashMap<String, Ended>,
     /// Agents' sessions, by session id.
     agents: HashMap<String, Agent>,
     /// Agents' limits and failures, by handle.
@@ -338,6 +350,7 @@ impl Status {
         {
             let t = now();
             inner.sessions = kept.sessions.into_iter().filter(|(_, e)| t - e.at < FORGET_AFTER).collect();
+            inner.ended = kept.ended.into_iter().filter(|(_, e)| t - e.at < FORGET_AFTER).collect();
             inner.agents = kept.agents.into_iter().filter(|(_, a)| t - a.at < 4.0 * FORGET_AFTER).collect();
             inner.problems = kept.problems.into_iter().filter(|(_, p)| !p.is_empty()).collect();
             // each pane's holder again: its newest session there
@@ -412,6 +425,14 @@ impl Status {
 
     fn apply(&self, g: &mut Inner, r: &Report, fx: &mut Effects) -> bool {
         let id = r.session_id.clone();
+        if g.ended.get(&id).is_some_and(|e| r.seq <= e.seq) {
+            // from before its session ended: it ended, whatever this says (ss-oai, #board-eng [9213])
+            debug!("status: a {} from before its session ended, dropped", r.event);
+            return false;
+        }
+        if g.ended.remove(&id).is_some() {
+            fx.keep = true; // the same conversation, resumed
+        }
         let place = r.socket_pane();
         // an agent's /clear or /resume: the new session is the agent's, in the same pane
         if r.event == "SessionStart"
@@ -589,6 +610,10 @@ impl Status {
         }
         if ended {
             g.sessions.remove(&id);
+            let t = now();
+            g.ended.retain(|_, e| t - e.at < FORGET_AFTER);
+            g.ended.insert(id.clone(), Ended { seq: r.seq, at: t });
+            fx.keep = true;
         }
         if changed {
             debug!(
@@ -801,7 +826,12 @@ impl Status {
 
     fn kept(&self, g: &Inner) -> Option<Vec<u8>> {
         self.file.as_ref()?;
-        let kept = Kept { sessions: g.sessions.clone(), agents: g.agents.clone(), problems: g.problems.clone() };
+        let kept = Kept {
+            sessions: g.sessions.clone(),
+            ended: g.ended.clone(),
+            agents: g.agents.clone(),
+            problems: g.problems.clone(),
+        };
         serde_json::to_vec(&kept).ok()
     }
 
@@ -960,6 +990,43 @@ mod tests {
         t.agent("s1", "SessionEnd", json!({"reason": "prompt_input_exit"}));
         assert_eq!(t.herdr.take(), vec!["w1:p1 released"]);
         assert_eq!(t.status.state_of_pane("w1:p1"), None);
+    }
+
+    /// A hook that started before its session ended but came after (ss-oai, #board-eng [9213]): dropped, so
+    /// it brings back neither the session's pane nor its record, nor after the node restarts; the same
+    /// conversation resumed later is a new start.
+    #[test]
+    fn a_hook_that_comes_after_its_sessions_end_doesnt_bring_it_back() {
+        let dir = std::env::temp_dir().join(format!("pointman-status-ended-{}", now_nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("status.json");
+        let mut t = T::new(Some(file.clone()));
+        t.status.expect("s1", "loupe", true);
+        t.agent("s1", "UserPromptSubmit", json!({}));
+        let asked = t.seq + 1; // the permission hook started here, and came after the end
+        t.seq += 2;
+        t.agent("s1", "SessionEnd", json!({"reason": "prompt_input_exit"}));
+        t.herdr.take();
+        let late = |seq: u64| -> Report {
+            serde_json::from_value(json!({"event": "PermissionRequest", "session_id": "s1", "seq": seq,
+                                         "pane": "w1:p1", "herdr_socket": BOARD, "tool": "Bash"}))
+            .unwrap()
+        };
+        t.status.report(late(asked)).unwrap();
+        assert_eq!(t.status.state_of_pane("w1:p1"), None);
+        assert!(t.needs.keys().is_empty() && t.herdr.take().is_empty());
+        // nor after a restart: the end is kept with the rest
+        let again = Status::new(Options { herdr: t.herdr.clone(), board_socket: Some(BOARD.into()), file: Some(file) });
+        again.set_needs(t.needs.clone());
+        again.report(late(asked)).unwrap();
+        assert_eq!(again.state_of_pane("w1:p1"), None);
+        assert!(t.needs.keys().is_empty() && t.herdr.take().is_empty());
+        // the same conversation resumed later is a new start, and asks again
+        t.agent("s1", "SessionStart", json!({"source": "resume"}));
+        assert_eq!(t.status.state_of_pane("w1:p1").unwrap().0, State::Idle);
+        t.agent("s1", "PermissionRequest", json!({"tool": "Bash"}));
+        assert_eq!(t.needs.keys(), vec!["sessions/loupe/permission"]);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

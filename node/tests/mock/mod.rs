@@ -570,6 +570,10 @@ fn answer(
         let id: i64 = path.rsplit('/').next().unwrap().parse().unwrap_or(0);
         return Some((Duration::ZERO, 200, json!({"id": id, "status": body["status"]})));
     }
+    // Needs you records (needs.rs): the node's whole set, taken
+    if method == "PUT" && path == "/v1/node/needs" {
+        return Some((Duration::ZERO, 200, json!({"refused": [], "stale": false})));
+    }
     Some((Duration::ZERO, 404, json!({"detail": "Not Found"})))
 }
 

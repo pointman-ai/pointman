@@ -87,12 +87,15 @@ a `claude -p` run) Claude Code hooks in its `--settings`, each running `pointman
   transcript) and exits 0 within a second, printing nothing. Each command ends `|| true`, so it never
   blocks a prompt or a stop, even from a `pointman` without `hook`.
 - **The node** (node/src/status.rs) keys reports by session id and applies them in the order the hooks
-  started. A session is an agent's when the waker started it as that session id (a `/clear` or
+  started. A session's end is kept (with the rest, across a restart): a hook that started before it but
+  came after is dropped, so it can't bring the session back; the conversation resumed later starts again. A session is an agent's when the waker started it as that session id (a `/clear` or
   `/resume` in its pane carries it on). A blocked agent session is a record
   `sessions/<handle>/permission|question|auth`; a usage limit `sessions/<handle>/limit` (state `error`,
   Claude Code's own words, its reset time included when it says one); a failure
   `sessions/<handle>/error`. A limit or failure outlives the session, until one of the agent's sessions
-  works again. A card answered from the apps carries the session on (or, answered no, back to its prompt).
+  works again. Records go to core under the machine, for the person who spawned the agent (else the
+  workspace's owners): node/src/needs.rs, [Needs you](needs-you.md). A card answered from the apps carries
+  the session on (or, answered no, back to its prompt).
 - **herdr** hears it too: a session in a herdr pane (`HERDR_PANE_ID`) has its state reported there
   (`pane.report_agent`, source `pointman`, agent `claude`, with why it's blocked or stopped), and the pane
   released when it ends, so herdr shows what the session said. Only the session holding the pane reports

@@ -208,7 +208,8 @@ ESC ] 7501 ; state=blocked:kind=permission:app=terraform:msg=QXBwbHkgMyB0byBhZGQ
 - **Needs you:** blocked, error and done records are raised as records
   `terminals/<term>/root` and `terminals/<term>/id/<id>` (kind `permission`, `question`, `auth` with
   blocked), titled with the program and the terminal's folder (`terraform in ~/infra`), its `msg` as the
-  message, never markup.
+  message, never markup. The node sends them to core under its machine, for whoever opened the terminal
+  (node/src/needs.rs; [Needs you](needs-you.md)).
 - **Lifetimes:** a new shell prompt (OSC 133 A) or the shell's exit drops working and blocked records; a
   full reset (RIS) drops every one; done and error stay until replaced or cleared; the terminal closing
   takes them all.

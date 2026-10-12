@@ -29,6 +29,7 @@ mod mcp_bridge;
 mod media;
 mod moves;
 mod needlink;
+mod needs;
 mod osc7501;
 mod permissions;
 mod proto;
@@ -973,13 +974,14 @@ async fn run(a: RunArgs) -> Result<()> {
         board_socket: sessions.herdr_socket().map(|p| p.to_string_lossy().into_owned()),
         file: Some(status_file),
     });
-    let needs = needlink::wire();
-    if let Some(sink) = &needs {
-        status.set_needs(sink.clone());
-    }
     sessions.set_status(status.clone());
 
     let stream = stream::Stream::new(offer);
+    // Needs you records, from its agents' sessions (status.rs) and its shells' OSC 7501 (terminals.rs), to core
+    // as the node's whole set (needs.rs)
+    let needs = needs::Needs::new(link.machine.clone(), stream.clone());
+    status.set_needs(needs.clone());
+    needs.start();
     let (shutdown_tx, shutdown) = watch::channel(false);
     let config_stop = shutdown.clone(); // app.toml's follower ends with the node too (MB-366)
     let themes_stop = shutdown.clone(); // and the themes folder's (MB-382)
@@ -1161,9 +1163,7 @@ async fn run(a: RunArgs) -> Result<()> {
         sessions.clone(),
         vault.clone(),
     );
-    if let Some(sink) = &needs {
-        terminals.set_needs(sink.clone());
-    }
+    terminals.set_needs(needs.clone());
     terminals.start();
     let terminals_stop = terminals.clone();
     // the person's app settings, kept in step with ~/.config/pointman/app.toml and each group's and device's

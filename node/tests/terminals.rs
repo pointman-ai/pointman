@@ -253,6 +253,80 @@ async fn a_shell_types_resizes_and_closes_without_logging_a_byte() {
     }
 }
 
+/// The node's next Needs you report whose records are `want` (id and state each), and that report's records.
+async fn records(core: &mut Mock, want: &[(&str, &str)]) -> Vec<Value> {
+    let want: Vec<(String, String)> = want.iter().map(|(i, s)| (i.to_string(), s.to_string())).collect();
+    let f = core
+        .call(10.0, |f| {
+            f["path"] == "/v1/node/needs"
+                && f["body"]["records"].as_array().is_some_and(|rs| {
+                    rs.iter()
+                        .map(|r| (r["id"].as_str().unwrap_or("").to_string(), r["state"].as_str().unwrap_or("").to_string()))
+                        .collect::<Vec<_>>()
+                        == want
+                })
+        })
+        .await
+        .unwrap_or_else(|| panic!("no report of {want:?}"));
+    f["body"]["records"].as_array().unwrap().clone()
+}
+
+/// What a program in a shell says with OSC 7501 reaches core as the node's Needs you records (osc7501.rs,
+/// needlink.rs, needs.rs): the whole set when it changes, with the process's incarnation and a rev; a new prompt
+/// (OSC 133 A) ends what was blocked; the query is answered into the shell; a closed terminal's records go.
+#[tokio::test]
+async fn osc_7501_in_a_shell_reaches_core_as_records() {
+    let dir = Scratch::new("tneeds");
+    let mut core = Mock::start(Opts::default()).await;
+    let _node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
+    // first, the empty set: whatever a process before this one left is gone
+    let first = core.call(10.0, |f| f["method"] == "PUT" && f["path"] == "/v1/node/needs").await.expect("a report");
+    assert_eq!(first["body"]["records"], json!([]));
+    assert_eq!(first["body"]["rev"], 1);
+    let incarnation = first["body"]["incarnation"].as_u64().unwrap();
+    assert!(incarnation > 1_700_000_000_000, "unix ms: {incarnation}");
+
+    let mut app = App::new(&dir.path("secret.key"), 5, "shell");
+    ctl.send(Ctl::Send(open_shell(511, "term_n1", &app, &dir.0))).unwrap();
+    ctl_frame(&mut core, "term_n1", "opened", 5.0).await;
+
+    // a program is blocked on the person, then the prompt comes back
+    let title = B64.encode("terraform apply");
+    let blocked =
+        format!("printf '\\033]7501;state=blocked:kind=permission:app=terraform:id=apply:title={title}\\033\\\\'\n");
+    ctl.send(Ctl::Send(app.frame("term_n1", &blocked))).unwrap();
+    let got = records(&mut core, &[("testbox/terminals/term_n1/id/apply", "blocked")]).await;
+    assert_eq!((got[0]["kind"].clone(), got[0]["app"].clone()), (json!("permission"), json!("terraform")));
+    assert!(got[0]["title"].as_str().unwrap().starts_with("terraform apply in "), "{}", got[0]);
+    assert_eq!(got[0]["action"], json!({"label": "Open the terminal", "open": "pointman://terminal/term_n1"}));
+    ctl.send(Ctl::Send(app.frame("term_n1", "printf '\\033]133;A\\007'\n"))).unwrap();
+    records(&mut core, &[]).await;
+
+    // the query is answered into the shell: the shell reads the answer, and says so with a record of its own
+    let ask = "stty -icanon -echo min 0 time 20; printf '\\033]7501;?\\007'; r=$(dd bs=200 count=1 2>/dev/null); \
+               stty icanon echo; case \"$r\" in *'7501;?'*) printf '\\033]7501;state=done:id=heard\\007';; esac\n";
+    ctl.send(Ctl::Send(app.frame("term_n1", ask))).unwrap();
+    records(&mut core, &[("testbox/terminals/term_n1/id/heard", "done")]).await;
+
+    // done stays at a prompt; with no id it's the terminal's root; closing the terminal takes them all
+    let done = format!("printf '\\033]7501;state=error:msg={}\\007'\n", B64.encode("build failed"));
+    ctl.send(Ctl::Send(app.frame("term_n1", &done))).unwrap();
+    let got = records(
+        &mut core,
+        &[("testbox/terminals/term_n1/id/heard", "done"), ("testbox/terminals/term_n1/root", "error")],
+    )
+    .await;
+    assert_eq!(got[1]["msg"], "build failed");
+    ctl.send(Ctl::Send(json!({"t": "term_ctl", "id": "term_n1", "op": "close", "reason": "done"}))).unwrap();
+    let last = core
+        .call(10.0, |f| f["path"] == "/v1/node/needs" && f["body"]["records"] == json!([]))
+        .await
+        .expect("an empty set");
+    assert_eq!(last["body"]["incarnation"].as_u64(), Some(incarnation));
+    assert!(last["body"]["rev"].as_u64().unwrap() > 1);
+}
+
 /// The app's frames are taken in seq order, whichever path brings them (Direct paths): one again is
 /// dropped, one early waits up to 2 s for the gap to fill, then the node carries on past it. One that
 /// doesn't open is someone else's, and the terminal closes (shipwright's review).

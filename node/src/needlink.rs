@@ -5,7 +5,7 @@
 //! - [`NeedSink`] is the registry as these modules see it. [`NeedSet`] keeps what one reporter raised under its
 //!   prefix and turns "what's needed now" into the sets and clears that make it so (a clear takes every record
 //!   under its key, so records still needed under a cleared one are set again).
-//! - [`wire`] connects the node's registry, when it has one.
+//! - The registry is needs.rs's `Needs`, which sends core the node's whole set.
 
 use std::collections::BTreeMap;
 
@@ -13,7 +13,9 @@ use std::collections::BTreeMap;
 /// a post or thread, actions).
 #[derive(Debug, Clone, PartialEq)]
 pub struct NeedRecord {
-    /// The reporter's stable id: segments of `[A-Za-z0-9_.+-]{1,32}` joined by `/`, at most 128 bytes and 8 deep.
+    /// The reporter's stable id under the machine: segments of `[A-Za-z0-9_.+-]{1,32}` joined by `/`, at most
+    /// [`MAX_KEY`] bytes and [`MAX_KEY_DEPTH`] deep, so a program's own OSC 7501 id (128 bytes, 8 deep) fits
+    /// under its terminal's `terminals/<term>/id/`.
     pub key: String,
     /// `blocked`, `error` or `done`.
     pub state: &'static str,
@@ -34,14 +36,20 @@ pub trait NeedSink: Send + Sync {
     fn clear(&self, prefix: &str);
 }
 
-/// A key the registry takes.
+/// A key's bounds: core's for a record's whole id (256 bytes, 12 deep), less the machine's segment in front.
+pub const MAX_KEY: usize = 256 - 33;
+pub const MAX_KEY_DEPTH: usize = 11;
+
+/// A key the registry takes (`.` and `..` aren't: they'd be lost from a record's URL).
 pub fn valid_key(key: &str) -> bool {
     let segments: Vec<&str> = key.split('/').collect();
-    key.len() <= 128
-        && segments.len() <= 8
+    key.len() <= MAX_KEY
+        && segments.len() <= MAX_KEY_DEPTH
         && segments.iter().all(|s| {
             !s.is_empty()
                 && s.len() <= 32
+                && *s != "."
+                && *s != ".."
                 && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'+' | b'-'))
         })
 }
@@ -87,12 +95,6 @@ impl NeedSet {
     }
 }
 
-/// The node's record registry, as a sink. None until needs.rs (boardsmith/needs) is on this branch: the
-/// statuses are kept and shown to herdr and the apps' terminals meanwhile, and nothing is raised.
-pub fn wire() -> Option<std::sync::Arc<dyn NeedSink>> {
-    None
-}
-
 #[cfg(test)]
 pub mod tests {
     use super::*;
@@ -135,6 +137,15 @@ pub mod tests {
         assert!(valid_key("sessions/loupe/permission") && valid_key("terminals/term_5/id/a/b"));
         assert!(!valid_key("") && !valid_key("a//b") && !valid_key("a b") && !valid_key(&"a/".repeat(9)));
         assert!(!valid_key(&"x".repeat(33)) && valid_key(&"x".repeat(32)));
+        assert!(!valid_key("terminals/term_5/id/../x") && !valid_key("terminals/term_5/id/./x"));
+        // the longest and deepest id a program may give (OSC 7501: 128 bytes, 8 deep) fits under its terminal
+        let deepest = ["a"; 8].join("/");
+        let longest = [&"b".repeat(32)[..], &"c".repeat(32), &"d".repeat(32), &"e".repeat(29)].join("/");
+        assert_eq!(longest.len(), 128);
+        for id in [deepest, longest] {
+            assert!(valid_key(&format!("terminals/term_{}/id/{id}", "9".repeat(18))), "{id}");
+        }
+        assert!(!valid_key(&format!("terminals/term_5/id/{}", ["a"; 9].join("/"))));
     }
 
     #[test]
