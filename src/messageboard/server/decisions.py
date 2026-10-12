@@ -75,12 +75,22 @@ def attach(conn, message_id: int, options: list[str], pick: int | None) -> None:
                         "asker": board.member(conn, m["author_id"])["handle"], "status": "open"}
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), message_id))
     if m["thread_id"]:   # asking again in the same thread replaces what it asked before,
-        # but an ask to use one secret stands beside the agent's other asks (2318 [3175], [3176])
-        using = (meta.get("secret_access") or {}).get("name")
+        # but an ask for one thing (a secret, an MCP server, a permission rule) stands beside the agent's other
+        # asks (2318 [3175], [3176]): a later plain decision marked an open server or rule ask "Asked again below"
+        # (macaudit, thread 9175)
+        asking = subject(meta)
         for row in open_in_thread(conn, m["thread_id"], message_id):
-            theirs = ((db.loads(row["meta"], {}) or {}).get("secret_access") or {}).get("name")
-            if row["author_id"] == m["author_id"] and theirs == using:
+            if row["author_id"] == m["author_id"] and subject(db.loads(row["meta"], {}) or {}) == asking:
                 settle(conn, row["id"], m["author_id"], text="Asked again below", where=message_id, how="asked_again")
+
+
+def subject(meta: dict) -> tuple[str, str] | None:
+    """What an ask is for, when it's for one thing: a secret, an MCP server or a permission rule (its post's meta,
+    written before attach); None for a plain decision."""
+    for key, field in (("secret_access", "name"), ("access", "server"), ("permission", "rule")):
+        if value := (meta.get(key) or {}).get(field):
+            return key, value
+    return None
 
 
 def answer(conn, message_id: int, member_id: int, choice: int | None = None, text: str | None = None) -> int:

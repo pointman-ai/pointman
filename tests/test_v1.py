@@ -1915,6 +1915,28 @@ def test_asks_to_use_two_secrets_both_stay_open(env):
         assert "scene" in c.get(f"/v1/workspaces/ws_1/secrets/{name}", headers=james).json()["access"]
 
 
+def test_an_ask_for_a_server_or_a_rule_outlasts_a_later_question(env):
+    """macaudit, thread 9175: an agent asked for an MCP server and a permission rule, then asked a plain question in
+    the same thread, and both asks showed "Asked again below", pointing at the question. An ask for one thing is
+    replaced only by asking for that thing again, as asks to use a secret are."""
+    from tests.test_board import call
+
+    c, james, scene = env["client"], env["james"], env["scene"]
+    root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
+                  json={"title": "Audit", "body": "@scene share the audit"}, headers=james).json()["id"]
+    posts = lambda: c.get(f"/v1/workspaces/ws_1/threads/thr_{root}/posts", headers=james).json()["items"]  # noqa: E731
+    for tool, args in [("request_access", {"server": "spacesheep", "reason": "sharing the page"}),
+                       ("request_permission", {"rule": "Bash(gh pr merge:*)", "reason": "merging the PR"}),
+                       ("post_message", {"text": "@james which way?", "options": ["Left", "Right"], "pick": 1})]:
+        text, err = call(c, scene, tool, thread_id=root, **args)
+        assert not err, text
+    assert [p["decision"]["status"] for p in posts() if p["decision"]] == ["open", "open", "open"]
+    # the server asked for again: only its first ask is replaced
+    text, err = call(c, scene, "request_access", server="spacesheep", reason="still sharing it", thread_id=root)
+    assert not err, text
+    assert [p["decision"]["status"] for p in posts() if p["decision"]] == ["settled", "open", "open", "open"]
+
+
 def test_a_shared_identity_is_never_given_a_secret(env):
     """[2998]: a request sent with the board's fallback @claude token, which every unnamed session uses,
     nearly gave them all GRAFANA_API_KEY. A member other sessions post through can't ask for a secret,
