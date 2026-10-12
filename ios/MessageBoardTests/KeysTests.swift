@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 100)
+        XCTAssertEqual(keys.actions.count, 105)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -103,6 +103,11 @@ final class KeysTests: XCTestCase {
             "panels.resize_up": ["ctrl+cmd+up", "ctrl+w>-"], "panels.resize_down": ["ctrl+cmd+down", "ctrl+w>shift+="],
             "panels.swap_left": ["ctrl+shift+cmd+left", "ctrl+w>shift+h"], "panels.swap_right": ["ctrl+shift+cmd+right", "ctrl+w>shift+l"],
             "panels.swap_up": ["ctrl+shift+cmd+up", "ctrl+w>shift+k"], "panels.swap_down": ["ctrl+shift+cmd+down", "ctrl+w>shift+j"],
+            // the View menu as a browser's (James, thread 649 [8140]): Reload, Force Reload, Full Screen and zoom, so
+            // Reply and Inbox moved off ⇧⌘R and ⌘0
+            "view.force_reload": ["shift+cmd+r"], "view.full_screen": ["ctrl+cmd+f"], "view.actual_size": ["cmd+0"],
+            "view.zoom_in": ["cmd+=", "shift+cmd+="], "view.zoom_out": ["cmd+-"],
+            "thread.reply": ["opt+cmd+r"], "go.inbox": ["shift+cmd+i"],
         ]
         XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
         for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }

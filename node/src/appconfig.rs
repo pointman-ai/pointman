@@ -1586,8 +1586,8 @@ pub mod tests {
         let one = |k: &str, v: Value| Map::from_iter([(k.to_string(), v)]);
         // two actions, one key
         assert_eq!(
-            checked(&one("app.keys.new.thread", json!(["cmd+0"])), &none, None).unwrap_err(),
-            "cmd+0 would be the key of both new.thread and go.inbox: a key does one thing, so give one of them \
+            checked(&one("app.keys.new.thread", json!(["shift+cmd+i"])), &none, None).unwrap_err(),
+            "shift+cmd+i would be the key of both new.thread and go.inbox: a key does one thing, so give one of them \
              another (both can change at once)"
         );
         // one starts the other
@@ -1682,7 +1682,11 @@ pub mod tests {
             ("# agents = true", "agents = \"yes\"", "app.panes.agents is true or false, not \"yes\""),
             ("# opacity = 1.0", "opacity = 2", "is a number from 0.1 to 1, not 2"),
             ("# theme = \"auto\"", "theme = \"nosuch-theme\"", "there's no theme called nosuch-theme"),
-            ("# thread = [\"cmd+n\"]", "thread = [\"cmd+0\"]", "cmd+0 would be the key of both new.thread and go.inbox"),
+            (
+                "# thread = [\"cmd+n\"]",
+                "thread = [\"shift+cmd+i\"]",
+                "shift+cmd+i would be the key of both new.thread and go.inbox",
+            ),
             ("# split_right = [\"cmd+d\", \"ctrl+w>v\"]", "split_right = [\"d\"]", "starts with ctrl, opt or cmd"),
             ("# work = [\"macbook-pro-3\", \"nixos\"]", "Work = [\"nixos\"]", "\"Work\" isn't a group's name"),
             ("# work = [\"macbook-pro-3\", \"nixos\"]", "mobile = [\"nixos\"]", "mobile is built in"),

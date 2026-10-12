@@ -9,11 +9,11 @@ struct MainWindow: View {
         Group {
             if model.isPaired {
                 BoardSplitView()
+                    .id(model.reloads)                    // made again by Force Reload: every screen loads as at a launch
             } else {
                 PairingView()
             }
         }
-        .frame(minWidth: 900, minHeight: 560)
         .vignetteWindow((model.config ?? AppConfig()).vignette)   // the background fading to black at the edges
         .onOpenURL { url in
             if let link = AppModel.parsePairing(url.absoluteString) {
@@ -52,6 +52,8 @@ struct BoardSplitView: View {
     @Environment(Navigator.self) private var nav
     @Environment(\.openWindow) private var openWindow
     @Environment(\.controlActiveState) private var active
+    /// the window's zoom (View › Zoom Out; AppZoom)
+    @Environment(\.appZoom) private var zoom
     @State private var newThread = false
     @State private var newChannel = false
     @State private var newDM = false
@@ -161,7 +163,7 @@ struct BoardSplitView: View {
         @Bindable var nav = nav
         return NavigationSplitView(columnVisibility: $columns) {
             Sidebar()
-                .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 280)
+                .navigationSplitViewColumnWidth(min: sidebarMin, ideal: 220 / unzoomed, max: 280 / unzoomed)
         } detail: {
             NavigationStack(path: $nav.detailPath) {
                 Group {
@@ -201,7 +203,7 @@ struct BoardSplitView: View {
         @Bindable var nav = nav
         return NavigationSplitView(columnVisibility: $columns) {
             Sidebar()
-                .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 280)
+                .navigationSplitViewColumnWidth(min: sidebarMin, ideal: 220 / unzoomed, max: 280 / unzoomed)
         } content: {
             Group {
                 if !nav.search.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -232,6 +234,11 @@ struct BoardSplitView: View {
             .navigationSplitViewColumnWidth(min: 400, ideal: 640)
         }
     }
+
+    /// Zoomed out, the sidebar keeps its width on the screen, at least its usual one: the toolbar's part over it,
+    /// which doesn't zoom, has room for its buttons.
+    private var unzoomed: CGFloat { min(zoom, 1) }
+    private var sidebarMin: CGFloat { zoom < 1 ? 220 / zoom : 180 }
 
     /// a project's board is open, so it gets the window
     private var onBoard: Bool {
