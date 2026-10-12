@@ -4,7 +4,8 @@ import SwiftUI
 // person they work for unless that person turns it off, for all of them or for some. Two of your
 // settings (`app.panes.agents`, `app.panes.blocked`; docs/dev/config.md, MB-367), kept in core, so it's
 // the same on each of your devices and in app.toml; an agent's tools then say so. Then how see-through
-// panes and terminals are, and whose colours a terminal has (James, thread 5827 [6494]). Shared with the Mac.
+// panes and terminals are, and whose colours a terminal has (James, thread 5827 [6494]). A value set in a
+// group's or device's file says which, small, and a change goes to that file. Shared with the Mac.
 
 struct PanesSection: View {
     @Environment(AppModel.self) private var model
@@ -20,15 +21,15 @@ struct PanesSection: View {
                 .accessibilityIdentifier("panes-share")
             }
             if let settings = model.config {
-                Toggle("Let agents arrange my panes", isOn: Binding(get: { settings.panesAgents }, set: { on in
+                Toggle(isOn: Binding(get: { settings.panesAgents }, set: { on in
                     save { _ in [AppConfig.agentsKey: .bool(on)] }
-                }))
+                })) { SettingName("Let agents arrange my panes", settings.file(AppConfig.agentsKey)) }
                 .accessibilityIdentifier("panes-agents")
                 if settings.panesAgents {
                     ForEach(settings.panesBlocked, id: \.self) { handle in
-                        LabeledContent("@\(handle)") {
+                        LabeledContent {
                             Button("Allow") { save { blocked($0.panesBlocked.filter { $0 != handle }) } }
-                        }
+                        } label: { SettingName("@\(handle)", settings.file(AppConfig.blockedKey)) }
                     }
                     if !agents.isEmpty {
                         Menu("Not this agent…") {
@@ -38,25 +39,26 @@ struct PanesSection: View {
                         }
                     }
                 }
-                Picker("When a terminal ends", selection: Binding(get: { settings.terminalOnExit }, set: { pick in
+                Picker(selection: Binding(get: { settings.terminalOnExit }, set: { pick in
                     save { _ in [AppConfig.onExitKey: .string(pick.rawValue)] }
                 })) {
                     Text("Close its pane").tag(AppConfig.OnExit.close)
                     Text("Back to Open a terminal").tag(AppConfig.OnExit.retry)
-                }
+                } label: { SettingName("When a terminal ends", settings.file(AppConfig.onExitKey)) }
                 .accessibilityIdentifier("panes-terminal-on-exit")
-                Picker("Pane bar", selection: Binding(get: { settings.panesBar }, set: { pick in
+                Picker(selection: Binding(get: { settings.panesBar }, set: { pick in
                     save { _ in [AppConfig.barKey: .string(pick.rawValue)] }
                 })) {
                     Text("Always").tag(AppConfig.Bar.always)
                     Text("On hover").tag(AppConfig.Bar.hover)
                     Text("Hidden").tag(AppConfig.Bar.hidden)
-                }
+                } label: { SettingName("Pane bar", settings.file(AppConfig.barKey)) }
                 .accessibilityIdentifier("panes-bar")
-                OpacityRow(title: "Pane opacity", key: AppConfig.opacityKey, saved: settings.panesOpacity, stop: .panes, focus: $stop)
+                OpacityRow(title: "Pane opacity", key: AppConfig.opacityKey, saved: settings.panesOpacity,
+                           file: settings.file(AppConfig.opacityKey), stop: .panes, focus: $stop)
                     .accessibilityIdentifier("panes-opacity")
                 OpacityRow(title: "Terminal opacity", key: AppConfig.terminalOpacityKey, saved: settings.terminalOpacity,
-                           stop: .terminal, focus: $stop)
+                           file: settings.file(AppConfig.terminalOpacityKey), stop: .terminal, focus: $stop)
                     .accessibilityIdentifier("panes-terminal-opacity")
                 terminalTheme(settings)
             } else {
@@ -65,7 +67,7 @@ struct PanesSection: View {
         } header: {
             Text("Panes")
         } footer: {
-            Text("Each device has panes of its own, unless you share them: devices that share show the same ones. Agents you work with open, move and close panes beside their work, on the device they name, each change with Undo. They never see what's in a pane, and a shell still needs this device to sign. Below 100%, the theme's backdrop shows through panes and terminals. These follow you to each of your devices and to ~/.config/pointman/app.toml.")
+            Text("Each device has panes of its own, unless you share them: devices that share show the same ones. Agents you work with open, move and close panes beside their work, on the device they name, each change with Undo. They never see what's in a pane, and a shell still needs this device to sign. Below 100%, the theme's backdrop shows through panes and terminals. These follow you to each of your devices and to ~/.config/pointman/app.toml, \(SettingFrom.unless(model.config?.device)).")
         }
         .task { await model.refreshConfig() }
     }
@@ -76,9 +78,9 @@ struct PanesSection: View {
         // one the app doesn't know (yet) is drawn as Automatic, so it's shown as that
         let picked = choices.contains { $0.id == settings.terminalTheme } ? settings.terminalTheme : AppConfig.automaticTerminal
         let pick = { (id: String) in save { _ in [AppConfig.terminalThemeKey: .string(id)] } }
-        return Picker("Terminal theme", selection: Binding(get: { picked }, set: pick)) {
+        return Picker(selection: Binding(get: { picked }, set: pick)) {
             ForEach(choices) { Text($0.name).tag($0.id) }
-        }
+        } label: { SettingName("Terminal theme", settings.file(AppConfig.terminalThemeKey)) }
         .paneLookStop(.theme, $stop) { by in
             if let next = cycled(picked, in: choices.map(\.id), by: by) { pick(next) }
         }
@@ -95,7 +97,8 @@ struct PanesSection: View {
         [AppConfig.blockedKey: .array(handles.map(JSONValue.string))]
     }
 
-    /// shown at once, then saved with the version it was read at; put back if core says no
+    /// shown at once, then saved with the version it was read at, to the file the value comes from; put back
+    /// if core says no
     private func save(_ change: @escaping (AppConfig) -> [String: JSONValue]) {
         Task { await model.setConfig(change) }
     }
@@ -131,6 +134,8 @@ private struct OpacityRow: View {
     let key: String
     /// as your settings have it
     let saved: Double
+    /// the group's or device's file it comes from (AppConfig.file)
+    let file: String?
     let stop: PaneLookStop
     var focus: FocusState<PaneLookStop?>.Binding
     /// while it moves, and until it's saved
@@ -144,12 +149,12 @@ private struct OpacityRow: View {
         let percent = Text(value, format: .percent.precision(.fractionLength(0))).monospacedDigit().foregroundStyle(.secondary)
         Group {
             #if os(macOS)
-            LabeledContent(title) {             // the Mac's form: its name on the left, as each row there
+            LabeledContent {                    // the Mac's form: its name on the left, as each row there
                 HStack(spacing: Space.s) {
                     slider
                     percent.frame(minWidth: 36, alignment: .trailing)
                 }
-            }
+            } label: { SettingName(title, file) }
             #else
             VStack(alignment: .leading, spacing: Space.xs) {
                 HStack {
@@ -157,6 +162,7 @@ private struct OpacityRow: View {
                     Spacer()
                     percent
                 }
+                if let file { SettingFrom(file) }
                 slider
             }
             #endif
@@ -174,6 +180,48 @@ private struct OpacityRow: View {
             await model.setConfig { [key] _ in [key: .number(value)] }
             if !Task.isCancelled { moving = nil }
         }
+    }
+}
+
+/// A setting's name in Settings and, when its value comes from a group's or device's file, that file under
+/// it, small (docs/dev/config.md, "Per device and per group"); just the name for app.toml's and a default.
+struct SettingName: View {
+    let title: String
+    let file: String?
+
+    init(_ title: String, _ file: String?) {
+        self.title = title
+        self.file = file
+    }
+
+    var body: some View {
+        if let file {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                SettingFrom(file)
+            }
+        } else {
+            Text(title)
+        }
+    }
+}
+
+/// "from app.mobile.toml": where a setting's value comes from, small.
+struct SettingFrom: View {
+    let file: String
+
+    init(_ file: String) { self.file = file }
+
+    static func text(_ file: String) -> String { "from \(file)" }
+
+    /// The end of a Settings footer's "These follow you to each of your devices and to app.toml, …".
+    static func unless(_ device: String?) -> String {
+        let own = device.map { " (this device's is app.\($0).toml)" } ?? ""
+        return "unless a group's or a device's file there sets one\(own)"
+    }
+
+    var body: some View {
+        Text(Self.text(file)).font(.caption).foregroundStyle(.secondary)
     }
 }
 

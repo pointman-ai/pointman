@@ -122,4 +122,55 @@ final class AppSettingsTests: XCTestCase {
             if s.type == "enum" { XCTAssertEqual(try read(s.key, .string("someday")), s.value, s.key) }
         }
     }
+
+    // MARK: per device and per group (docs/dev/config.md)
+
+    /// Core's answer as this device ends up with it: its name, each key's file and your groups in their order;
+    /// from a `config.updated` (the generated client's type) the same; and one kept from before, with none of
+    /// them, still reads.
+    func testThisDevicesSettingsAndWhereEachComesFrom() throws {
+        let json = #"""
+        {"version": 7, "device": "iphone", "values": {"app.panes.bar": "hidden", "app.vignette": 0.4},
+         "from": {"app.panes.bar": "app.mobile.toml", "app.vignette": "app.toml"},
+         "groups": [{"name": "work", "devices": ["macbook-pro-3", "nixos"]}, {"name": "studio", "devices": ["iphone"]}],
+         "set": ["app.panes.bar", "app.vignette"], "updated_at": null, "updated_by": "james"}
+        """#
+        let c = try JSONDecoder().decode(AppConfig.self, from: Data(json.utf8))
+        XCTAssertEqual(c.device, "iphone")
+        XCTAssertEqual(c.panesBar, .hidden)
+        XCTAssertEqual(c.groups.map(\.name), ["work", "studio"], "in [groups]' order")
+        XCTAssertEqual(c.groups.first?.devices, ["macbook-pro-3", "nixos"])
+        let event = try JSONDecoder().decode(Components.Schemas.ConfigOut.self, from: Data(json.utf8))
+        XCTAssertEqual(AppConfig(core: event), c, "a config.updated keeps them")
+
+        let kept = try JSONDecoder().decode(AppConfig.self, from: Data(#"{"version": 3, "values": {"app.panes.bar": "always"}}"#.utf8))
+        XCTAssertEqual(kept, AppConfig(version: 3, values: [AppConfig.barKey: .string("always")]))
+        XCTAssertEqual(try JSONDecoder().decode(AppConfig.self, from: JSONEncoder().encode(c)), c, "kept on this device as read")
+    }
+
+    /// The layer a change goes on is the file its value comes from; app.toml's and a default's is every device's.
+    /// Settings names the file only when it's a group's or a device's.
+    func testAChangeGoesToItsFile() {
+        let c = AppConfig(values: [AppConfig.barKey: .string("hidden"), AppConfig.opacityKey: .number(0.5),
+                                   AppConfig.agentsKey: .bool(false), AppConfig.vimKey: .bool(true)],
+                          device: "macbook-pro-3",
+                          from: [AppConfig.barKey: "app.desktop.toml", AppConfig.opacityKey: "app.work.toml",
+                                 AppConfig.agentsKey: "app.macbook-pro-3.toml", AppConfig.vimKey: "app.toml"])
+        XCTAssertEqual(c.layer(AppConfig.barKey), "desktop")
+        XCTAssertEqual(c.layer(AppConfig.opacityKey), "work")
+        XCTAssertEqual(c.layer(AppConfig.agentsKey), "macbook-pro-3")
+        XCTAssertNil(c.layer(AppConfig.vimKey), "app.toml's: every device")
+        XCTAssertNil(c.layer(AppConfig.linksKey), "at its default: every device")
+        XCTAssertEqual(c.file(AppConfig.barKey), "app.desktop.toml")
+        XCTAssertEqual(c.file(AppConfig.agentsKey), "app.macbook-pro-3.toml")
+        XCTAssertNil(c.file(AppConfig.vimKey), "app.toml's says nothing")
+        XCTAssertNil(c.file(AppConfig.linksKey))
+        for odd in ["app.toml", "app..toml", "pointman.toml", "app.a.b.toml", "app.mobile"] {
+            XCTAssertNil(AppConfig.layer(of: odd), odd)
+        }
+        XCTAssertEqual(SettingFrom.text("app.desktop.toml"), "from app.desktop.toml")
+        XCTAssertEqual(SettingFrom.unless("macbook-pro-3"),
+                       "unless a group's or a device's file there sets one (this device's is app.macbook-pro-3.toml)")
+        XCTAssertEqual(SettingFrom.unless(nil), "unless a group's or a device's file there sets one")
+    }
 }

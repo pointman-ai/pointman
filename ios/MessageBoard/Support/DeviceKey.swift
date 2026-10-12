@@ -262,20 +262,31 @@ enum DeviceRegistration {
         #endif
     }
 
-    /// Makes the key if there isn't one and tells core its public half, once per key and sign-in (and when
-    /// the key changed, the old one goes). Core knows a device by the token that posted its key, which is
-    /// how it finds this device's panes, so a new sign-in posts it again and core moves the device onto the
-    /// new token (panedev, thread 7235 [7416]). Quietly does nothing where there's no key to be had, or on
-    /// a core without the route.
+    /// Which of the built-in groups its settings read (docs/dev/config.md, "Per device and per group"):
+    /// app.mobile.toml on the iPhone and iPad, app.desktop.toml on the Mac.
+    static var kind: String {
+        #if os(iOS)
+        "mobile"
+        #else
+        "desktop"
+        #endif
+    }
+
+    /// Makes the key if there isn't one and tells core its public half and kind, once per key and sign-in
+    /// (and when the key changed, the old one goes). Core knows a device by the token that posted its key,
+    /// which is how it finds this device's panes, so a new sign-in posts it again and core moves the device
+    /// onto the new token (panedev, thread 7235 [7416]). One registered before it sent its kind posts once
+    /// more with it, the same key being the same device. Quietly does nothing where there's no key to be
+    /// had, or on a core without the route.
     static func ensure(_ api: API) async {
         let before = UserDefaults.standard.string(forKey: registeredKey)
         guard DeviceKey.available, let key = try? DeviceKey.key() else { return }
-        let mark = "\(DeviceKey.fingerprint(of: key.publicKeyX963)) \(signIn(api.token))"
+        let mark = "\(DeviceKey.fingerprint(of: key.publicKeyX963)) \(signIn(api.token)) \(kind)"
         guard before != mark else { return }
         do {
             let made: Device = try await send("POST", "v1/me/devices",
-                                              ["name": name, "key": key.publicKeyX963.base64EncodedString()], api: api)
-            UserDefaults.standard.set("\(made.fingerprint) \(signIn(api.token))", forKey: registeredKey)
+                                              ["name": name, "key": key.publicKeyX963.base64EncodedString(), "kind": kind], api: api)
+            UserDefaults.standard.set("\(made.fingerprint) \(signIn(api.token)) \(kind)", forKey: registeredKey)
             if let old = before?.split(separator: " ").first.map(String.init), old != made.fingerprint {
                 await remove(old, api: api)
             }
@@ -297,9 +308,10 @@ enum DeviceRegistration {
         let _: NoContent? = try? await send("DELETE", "v1/me/devices/\(old.id)", nil, api: api)
     }
 
+    /// the mark ensure() keeps starts with the fingerprint core has
     static var registered: Bool {
-        guard let fp = UserDefaults.standard.string(forKey: registeredKey), let now = try? DeviceKey.fingerprint() else { return false }
-        return fp == now
+        guard let mark = UserDefaults.standard.string(forKey: registeredKey), let now = try? DeviceKey.fingerprint() else { return false }
+        return mark.split(separator: " ").first.map(String.init) == now
     }
 
     private struct Envelope: Decodable { struct E: Decodable { let message: String }; let error: E }
