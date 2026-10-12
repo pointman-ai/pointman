@@ -11,4 +11,28 @@ final class MachinesTests: XCTestCase {
         XCTAssertEqual(AllGoodRow.words(2), "Both machines are online, and nothing failed today.")
         XCTAssertEqual(AllGoodRow.words(5), "All 5 machines are online, and nothing failed today.")
     }
+
+    /// Each machine's sessions and what they use, from its nodes' `usage` as core sends it (resources.md §1;
+    /// thread 6216 [8553]): every online node's on the machine (an offline one's are stale), the most memory
+    /// first, `top` read from its pairs.
+    func testAMachinesAgentsAndWhatTheyUse() throws {
+        let json = """
+        [{"id": "n1", "name": "mac-m4", "machine": "mac-m4", "online": true, "via": "stream", "usage": [
+           {"who": "loupe", "agent": true, "ram_mb": 2150.4, "procs": 14,
+            "top": [["node", 820.0], ["xcodebuild", 310.2], ["claude", 290.0]], "scratch_mb": 4300.0, "scratch_partial": true},
+           {"who": "fix the tests", "agent": false, "ram_mb": 120.0, "procs": 1, "top": [["claude", 120.0]]}]},
+         {"id": "n2", "name": "mac-m4-py", "machine": "mac-m4", "online": true, "via": "http", "usage": [
+           {"who": "shipwright", "agent": true, "ram_mb": 900.0}]},
+         {"id": "n3", "name": "mac-m4-old", "machine": "mac-m4", "online": false, "via": "stream", "usage": [
+           {"who": "gone", "agent": true, "ram_mb": 5000.0}]}]
+        """
+        let listed = try JSONDecoder().decode([BoardV1.Node].self, from: Data(json.utf8)).map(Nodes.node)
+        let usage = try XCTUnwrap(Nodes.machines(status: nil, nodes: listed).first).usage
+        XCTAssertEqual(usage.map(\.name), ["@loupe", "@shipwright", "fix the tests"])
+        XCTAssertEqual(usage[0].top, [.init(name: "node", mb: 820), .init(name: "xcodebuild", mb: 310.2), .init(name: "claude", mb: 290)])
+        XCTAssertEqual(usage[0].detail, "14 processes · node 820 MB, xcodebuild 310 MB, claude 290 MB · scratch 4.2 GB+")
+        XCTAssertEqual(SessionUsage.size(usage[0].ramMb ?? 0), "2.1 GB")
+        XCTAssertEqual(usage[1].detail, "")
+        XCTAssertEqual(usage[2].detail, "1 process · claude 120 MB")
+    }
 }

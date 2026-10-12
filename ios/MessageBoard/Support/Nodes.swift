@@ -21,9 +21,47 @@ struct NodeInfo: Codable, Identifiable, Hashable {
     var lastSeen: Double? = nil
     /// the extensions it runs, with the forms they need a person to fill in (Support/ExtensionForms.swift)
     var extensions: [NodeExtension]? = nil
+    /// what each Claude Code session on it uses, the most memory first (docs/dev/resources.md §1)
+    var usage: [SessionUsage]? = nil
 
     var id: String { node }
     var onStream: Bool { via == "stream" }
+}
+
+/// One session's memory, processes and scratch folder, as its node measures them (resources.md §1):
+/// `who` is the agent's handle, or the session's name when it isn't one of the node's agents.
+struct SessionUsage: Codable, Hashable, Identifiable {
+    let who: String
+    let agent: Bool
+    var ramMb: Double? = nil
+    var procs: Int? = nil
+    /// its biggest processes, by name, in MB
+    var top: [Process] = []
+    var scratchMb: Double? = nil
+    /// the scratch folder had more entries than were counted: its size is "or more"
+    var scratchPartial: Bool = false
+
+    struct Process: Codable, Hashable {
+        let name: String
+        let mb: Double
+    }
+
+    var id: String { name }
+    var name: String { agent ? "@\(who)" : who }
+
+    /// "14 processes · node 820 MB, Xcode 310 MB · scratch 4.1 GB"
+    var detail: String {
+        var parts: [String] = []
+        if let procs { parts.append(procs == 1 ? "1 process" : "\(procs) processes") }
+        if !top.isEmpty { parts.append(top.map { "\($0.name) \(Self.size($0.mb))" }.joined(separator: ", ")) }
+        if let scratchMb, scratchMb > 0 { parts.append("scratch \(Self.size(scratchMb))\(scratchPartial ? "+" : "")") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// MB as the node counts them (1024²), as "820 MB" or "4.1 GB"
+    static func size(_ mb: Double) -> String {
+        mb < 1000 ? "\(Int(mb.rounded())) MB" : String(format: "%.1f GB", mb / 1024)
+    }
 }
 
 /// A machine: its nodes, and the Python node's heartbeat (publishing, disk) while it has one.
@@ -34,6 +72,10 @@ struct MachineNodes: Identifiable {
 
     var id: String { machine }
     var online: Bool { agent?.online ?? nodes.contains(where: \.online) }
+    /// every session its online nodes measure, the most memory first (an offline node's are its last)
+    var usage: [SessionUsage] {
+        nodes.filter(\.online).flatMap { $0.usage ?? [] }.sorted { ($0.ramMb ?? 0) > ($1.ramMb ?? 0) }
+    }
 }
 
 enum Nodes {
@@ -72,7 +114,19 @@ enum Nodes {
         let stream = n.via == "stream"
         return NodeInfo(node: n.name, machine: n.machine ?? n.name, version: n.version, via: n.via ?? "http",
                         kinds: stream ? (n.kinds ?? []) : nil, online: n.online, lastSeen: BoardV1.seconds(n.lastSeenAt),
-                        extensions: n.extensions?.compactMap { V1Models.decoded($0, as: NodeExtension.self) })
+                        extensions: n.extensions?.compactMap { V1Models.decoded($0, as: NodeExtension.self) },
+                        usage: n.usage?.map(usage))
+    }
+
+    /// A session's usage from API v1; `top` comes as [name, MB] pairs.
+    static func usage(_ u: Components.Schemas.SessionUsageOut) -> SessionUsage {
+        let top: [SessionUsage.Process] = (u.top ?? []).compactMap { pair in
+            guard case .array(let v)? = V1Models.json(pair), v.count == 2,
+                  case .string(let name) = v[0], case .number(let mb) = v[1] else { return nil }
+            return SessionUsage.Process(name: name, mb: mb)
+        }
+        return SessionUsage(who: u.who, agent: u.agent, ramMb: u.ramMb, procs: u.procs, top: top,
+                            scratchMb: u.scratchMb, scratchPartial: u.scratchPartial ?? false)
     }
 
     /// The Python node, from its heartbeat.
@@ -151,6 +205,62 @@ struct NodeLine: View {
                 .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// What a machine's agents use (resources.md §1; shipwright and James, thread 6216 [8553]): rows under
+/// the machine, one per session, the most memory first: the first five, then the rest on "Show all".
+struct MachineUsageRows: View {
+    let machine: MachineNodes
+    @State private var all = false
+    static let first = 5
+
+    var body: some View {
+        let usage = machine.usage
+        if !usage.isEmpty {
+            let total = usage.reduce(0) { $0 + ($1.ramMb ?? 0) }
+            Text("Agents' memory · \(SessionUsage.size(total)) in \(usage.count == 1 ? "1 session" : "\(usage.count) sessions")")
+                .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                .padding(.leading, 9 + Space.m)
+                .accessibilityIdentifier("usage-\(machine.machine)")
+            ForEach(all ? usage : Array(usage.prefix(Self.first))) { SessionUsageRow(usage: $0) }
+            if usage.count > Self.first {
+                Button(all ? "Show fewer" : "Show all \(usage.count)") { all.toggle() }
+                    .font(.caption)
+                    .padding(.leading, 9 + Space.m)
+            }
+        }
+    }
+}
+
+/// One session's line: who, what it holds, and its processes and scratch folder under it.
+struct SessionUsageRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let usage: SessionUsage
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(usage.name).font(.callout.weight(usage.agent ? .medium : .regular))
+                    .foregroundStyle(usage.agent ? .primary : .secondary)
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1).truncationMode(.middle)
+                if typeSize.isAccessibilitySize { size }    // the largest sizes: under, not beside
+                if !usage.detail.isEmpty {
+                    Text(usage.detail).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(typeSize.isAccessibilitySize ? 4 : 1)
+                }
+            }
+            if !typeSize.isAccessibilitySize {
+                Spacer(minLength: Space.s)
+                size
+            }
+        }
+        .padding(.leading, 9 + Space.m)                    // under the machine's name, past its dot
+        .accessibilityElement(children: .combine)
+    }
+
+    private var size: some View {
+        Text(usage.ramMb.map(SessionUsage.size) ?? "–").font(.callout.monospacedDigit())
     }
 }
 

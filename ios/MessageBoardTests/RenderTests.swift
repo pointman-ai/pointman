@@ -113,6 +113,26 @@ final class RenderTests: XCTestCase {
         }
     }
 
+    /// A machine with what its agents use under it (resources.md §1; thread 6216 [8553]).
+    func testRenderMachineUsage() throws {
+        let json = """
+        [{"id": "n1", "name": "mac-m4", "machine": "mac-m4", "online": true, "via": "stream", "version": "c6a038e", "usage": [
+           {"who": "loupe", "agent": true, "ram_mb": 2150.4, "procs": 14,
+            "top": [["node", 820.0], ["xcodebuild", 310.2], ["claude", 290.0]], "scratch_mb": 4300.0, "scratch_partial": true},
+           {"who": "shipwright", "agent": true, "ram_mb": 1210.0, "procs": 9, "top": [["cargo", 600.0], ["claude", 310.0]], "scratch_mb": 820.0},
+           {"who": "spark-voice", "agent": true, "ram_mb": 640.0, "procs": 6, "top": [["claude", 300.0], ["node", 210.0]]},
+           {"who": "fix the flaky tests", "agent": false, "ram_mb": 120.0, "procs": 1, "top": [["claude", 120.0]]},
+           {"who": "todaycore", "agent": true, "ram_mb": 95.0, "procs": 2, "top": [["claude", 90.0]]},
+           {"who": "nodemove", "agent": true, "ram_mb": 60.0, "procs": 1, "top": [["claude", 60.0]]}]}]
+        """
+        let listed = try JSONDecoder().decode([BoardV1.Node].self, from: Data(json.utf8)).map(Nodes.node)
+        let machine = try XCTUnwrap(Nodes.machines(status: nil, nodes: listed).first)
+        try render("machine-usage", VStack(alignment: .leading, spacing: 8) {
+            MachineNodesRow(machine: machine)
+            MachineUsageRows(machine: machine)
+        }.padding(16))
+    }
+
     /// The board's search: filter chips, then threads with the words that matched in bold (thread 868).
     func testRenderSearch() throws {
         let query = "deploys from:@shipwright"

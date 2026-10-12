@@ -42,6 +42,7 @@ struct MachinesView: View {
                     } else {
                         NavigationLink { MachinePartsPage(machine: m.machine) } label: { MachineNodesRow(machine: m) }
                     }
+                    MachineUsageRows(machine: m)                 // what its agents use (resources.md §1)
                 }
             }
             NewAgentsSection { model.open(.thread($0)) }

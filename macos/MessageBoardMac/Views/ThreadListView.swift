@@ -428,6 +428,7 @@ struct MachinesListView: View {
                 }
                 ForEach(model.machines) { m in
                     MachineNodesRow(machine: m)
+                    MachineUsageRows(machine: m)                 // what its agents use (resources.md §1)
                     OpenTerminalRow(machine: m)                  // MB-265: a shell there, owners only
                     DisclosureGroup("What it runs") {             // MB-32: the node, clients, extensions, MCP servers
                         MachinePartsList(machine: m.machine)

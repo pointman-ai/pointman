@@ -40,7 +40,10 @@ Core keeps the numbers with the session (`machine_sessions`) and lists them on e
 …/nodes` as `usage`, the most memory first: `who` (the agent, or the session's name), `ram_mb`, `procs`,
 `top`, `scratch_mb`. They don't change a node's fingerprint, so they make no `node.updated` events.
 
-**Next for the apps:** the Machines page shows each machine's `usage`, and an agent's page shows its own.
+**In the apps:** the Machines page (Mac, iPhone and iPad) shows each machine's `usage` under it, from its
+online nodes (`MachineUsageRows`, Support/Nodes.swift): the total, then a row per session, the most memory first, with its
+processes, its three biggest and its scratch folder ("4.2 GB+" when partial); the first five, then "Show all".
+It moves as the page refreshes, since usage makes no events. **Next:** an agent's page shows its own.
 
 ## 2. Garbage collection (on)
 
