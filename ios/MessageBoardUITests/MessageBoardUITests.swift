@@ -142,6 +142,48 @@ final class MessageBoardUITests: XCTestCase {
         }
     }
 
+    /// Settings › Theme with Lava lamp picked and Motion on (James, 7777 [7779]; thread 9175): the app froze
+    /// each time Background's moving preview came on screen. Scrolls the whole list down to Motion and back
+    /// up to Automatic, twice, and fails if the app stops answering: each swipe and look must come back
+    /// within SCROLL_BUDGET seconds (20 by default; a step takes 1–4 s, a frozen app 30+).
+    func testThemeListScrollsWithAMovingScene() throws {
+        let budget = env["SCROLL_BUDGET"].flatMap(Double.init) ?? 20
+        let app = try launch(["-look", "lava", "-backgroundOn.lava", "YES", "-themeMotion", "YES", "-themesEarned", "aurora,dusk,loft"])
+        XCTAssertTrue(app.staticTexts["Today"].firstMatch.waitForExistence(timeout: 30))
+        app.buttons["Settings"].firstMatch.tap()
+        let theme = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Theme'")).firstMatch
+        XCTAssertTrue(theme.waitForExistence(timeout: 10))
+        theme.tap()
+        let top = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Automatic'")).firstMatch
+        let bottom = app.switches["motion-switch"]
+        XCTAssertTrue(top.waitForExistence(timeout: 10), "Settings › Theme")
+        var slowest = 0.0, steps: [String] = []
+        /// one swipe, then whether `end` is on screen: how long the two took
+        func step(_ name: String, _ swipe: () -> Void, until end: XCUIElement) -> Bool {
+            let started = Date()
+            swipe()
+            let there = end.exists && end.isHittable
+            let took = Date().timeIntervalSince(started)
+            slowest = max(slowest, took)
+            steps.append(String(format: "%@ %.1f s", name, took))
+            XCTAssertLessThan(took, budget, "\(name) took \(Int(took)) s: the app stopped answering")
+            return there
+        }
+        for round in 1...2 {
+            var down = 0
+            while down < 24, !step("round \(round) down \(down)", { app.swipeUp(velocity: .slow) }, until: bottom) { down += 1 }
+            XCTAssertTrue(bottom.isHittable, "round \(round): down to Motion")
+            var up = 0
+            while up < 24, !step("round \(round) up \(up)", { app.swipeDown(velocity: .slow) }, until: top) { up += 1 }
+            XCTAssertTrue(top.isHittable, "round \(round): back up to Automatic")
+        }
+        let log = XCTAttachment(string: steps.joined(separator: "\n") + String(format: "\nslowest %.1f s", slowest))
+        log.name = "theme-scroll-steps"
+        log.lifetime = .keepAlways
+        add(log)
+        print(String(format: "THEMESCROLL slowest %.1f s over %d steps", slowest, steps.count))
+    }
+
     /// Every theme's whole palette in the app (649 [2231]-[2246], [2305], [2311]): Today, a channel, a
     /// thread, the Inbox and Settings › Theme; Automatic with Catppuccin Latte by day and Hackerman by
     /// night. Run in light and in dark (simctl ui <device> appearance) for Automatic's two.

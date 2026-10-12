@@ -1,5 +1,6 @@
 import SwiftUI
 import XCTest
+import UIKit
 @testable import MessageBoard
 
 /// The scene layer kinds (MB-381; docs/dev/themes.md › Scene layers), each loaded from a theme file
@@ -203,6 +204,166 @@ final class SceneKindsTests: XCTestCase {
                 }
             }
             XCTAssertEqual(scene.motion, moves, "\(theme.id): motion should be \(moves)")
+        }
+    }
+}
+
+/// How long each built-in theme's scene takes to draw (thread 9175: Settings › Theme froze on the iPhone as
+/// Lava lamp's Background preview came on screen). A bench, not a check: it runs with
+/// TEST_RUNNER_SCENE_BENCH set (`all`, or theme ids with commas), best on the simulator in Release, and prints
+/// a SCENEBENCH line for each theme and size: on screen, moving as ThemeScene draws it, how much of the time
+/// the main thread was busy and its longest busy stretch; off screen, each layer's frame and the whole scene's.
+@MainActor
+final class SceneSpeedTests: XCTestCase {
+    private struct Size {
+        let name: String
+        let size: CGSize
+        let scale: CGFloat
+    }
+
+    /// Settings' preview (Background's row, 120 high), Today's (TodayBackdrop: 62% of an iPhone 17 Pro's
+    /// 874), and an iPad's panes (PaneBackdrop: 55% of a 13" iPad's 1032)
+    private let sizes = [Size(name: "preview", size: CGSize(width: 338, height: 120), scale: 3),
+                         Size(name: "today", size: CGSize(width: 402, height: 542), scale: 3),
+                         Size(name: "ipad", size: CGSize(width: 1376, height: 568), scale: 2)]
+
+    private func themes() throws -> [Theme] {
+        guard let pick = ProcessInfo.processInfo.environment["SCENE_BENCH"] else { throw XCTSkip("set TEST_RUNNER_SCENE_BENCH") }
+        let ids = Set(pick.split(separator: ",").map(String.init))
+        return ThemeRegistry(cache: nil).builtIns.filter { $0.scene != nil && (pick == "all" || ids.contains($0.id)) }
+    }
+
+    /// The main thread's busy time, from its run loop: each stretch from waking to waiting again.
+    private final class MainLoad {
+        var busy = 0.0, longest = 0.0, woke = 0.0
+        private var observer: CFRunLoopObserver?
+
+        func start() {
+            busy = 0; longest = 0; woke = CACurrentMediaTime()
+            let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.afterWaiting.rawValue
+            observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 0) { [unowned self] _, activity in
+                let now = CACurrentMediaTime()
+                if activity == .afterWaiting {
+                    woke = now
+                } else if woke > 0 {
+                    busy += now - woke
+                    longest = max(longest, now - woke)
+                    woke = 0
+                }
+            }
+            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        }
+
+        func stop() {
+            if woke > 0 { let now = CACurrentMediaTime(); busy += now - woke; longest = max(longest, now - woke) }
+            if let observer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+            observer = nil
+        }
+    }
+
+    /// Counts the frames a TimelineView beside the scene gets, on the same schedule as ThemeScene's: the
+    /// frames a second the scene could have drawn.
+    private final class Ticks {
+        var count = 0
+    }
+
+    /// The scene moving on screen for `seconds`: the main thread's busy share, its longest stretch, and the
+    /// frames a second it kept up.
+    private func onScreen(_ theme: Theme, _ size: CGSize, seconds: Double) async throws -> (busy: Double, longest: Double, fps: Double) {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        UserDefaults.standard.set(true, forKey: Backdrop.motionKey)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: size)
+        window.windowLevel = .alert + 1
+        let ticks = Ticks()
+        window.rootViewController = UIHostingController(rootView: ThemeScene(theme: theme)
+            .frame(width: size.width, height: size.height)
+            .overlay(alignment: .topLeading) {
+                TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
+                    let _ = ticks.count += 1
+                    Color.clear.frame(width: 1, height: 1)
+                }
+            }
+            .environment(\.colorScheme, .dark)
+            .environment(\.scenePhase, .active))         // a hosting controller outside an app's scene is in the background
+        window.isHidden = false
+        try await Task.sleep(for: .milliseconds(300))           // on screen, and moving
+        let load = MainLoad()
+        load.start()
+        let started = CACurrentMediaTime(), ticked = ticks.count
+        try await Task.sleep(for: .seconds(seconds))
+        load.stop()
+        let took = CACurrentMediaTime() - started, frames = ticks.count - ticked
+        window.isHidden = true
+        window.rootViewController = nil
+        try await Task.sleep(for: .milliseconds(200))
+        return (load.busy / took, load.longest, Double(frames) / took)
+    }
+
+    /// One frame of `layers` over the scene's sky, drawn off screen as ImageRenderer draws it: the median of
+    /// `frames` frames' times, in ms.
+    private func offScreen(_ sky: [Color], _ layers: [SceneLayer], _ size: Size, frames: Int = 5) -> Double {
+        var times: [Double] = []
+        for f in 0..<frames {
+            let time = 0.7 + Double(f) * 0.4
+            let renderer = ImageRenderer(content: Canvas { ctx, s in
+                SceneKinds.draw(sky: sky, layers: layers, in: ctx, size: s, time: time)
+            }.frame(width: size.size.width, height: size.size.height))
+            renderer.scale = size.scale
+            let started = CACurrentMediaTime()
+            _ = renderer.cgImage.flatMap { $0.dataProvider?.data }.map(CFDataGetLength)   // its pixels: it draws when they're read
+            times.append((CACurrentMediaTime() - started) * 1000)
+        }
+        return times.sorted()[times.count / 2]
+    }
+
+    /// Each built-in's scene still (Motion off), as the screen draws it at Today's size, into
+    /// TEST_RUNNER_SCENE_STILLS (a folder) as <theme>.png: to compare builds.
+    func testSceneStills() async throws {
+        guard let folder = ProcessInfo.processInfo.environment["SCENE_STILLS"] else { throw XCTSkip("set TEST_RUNNER_SCENE_STILLS") }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        UserDefaults.standard.set(false, forKey: Backdrop.motionKey)
+        defer { UserDefaults.standard.set(true, forKey: Backdrop.motionKey) }
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let size = sizes[1].size
+        for theme in ThemeRegistry(cache: nil).builtIns where theme.scene != nil {
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(origin: .zero, size: size)
+            window.windowLevel = .alert + 1
+            window.rootViewController = UIHostingController(rootView: ThemeScene(theme: theme)
+                .frame(width: size.width, height: size.height).environment(\.scenePhase, .active))
+            window.isHidden = false
+            try await Task.sleep(for: .milliseconds(400))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(theme.id).png"))
+            window.isHidden = true
+        }
+    }
+
+    func testSceneFrameTimes() async throws {
+        let themes = try themes()
+        func ms(_ v: Double) -> String { String(format: "%.1f", v) }
+        print("SCENEBENCH theme size onscreen-busy% onscreen-longest-ms onscreen-fps | offscreen-ms: all, then each layer")
+        for theme in themes {
+            let scene = try XCTUnwrap(theme.scene)
+            for size in sizes {
+                var line = "SCENEBENCH \(theme.id) \(size.name)"
+                if size.name != "ipad" {               // the iPhone's screen is 3x; the iPad's own size runs off screen only
+                    let (busy, longest, fps) = try await onScreen(theme, size.size, seconds: 2)
+                    line += " \(Int((busy * 100).rounded()))% \(ms(longest * 1000)) \(Int(fps.rounded()))fps"
+                } else {
+                    line += " - - -"
+                }
+                line += " | all \(ms(offScreen(scene.sky, scene.layers, size)))"
+                line += " none \(ms(offScreen(scene.sky, [], size)))"
+                for (i, layer) in scene.layers.enumerated() {
+                    let goo = layer.kind == "blobs" && layer.bool("goo") ? "+goo" : ""
+                    line += " \(i):\(layer.kind)\(goo) \(ms(offScreen(scene.sky, [layer], size)))"
+                }
+                print(line)
+            }
         }
     }
 }
