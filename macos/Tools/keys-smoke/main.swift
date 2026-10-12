@@ -478,6 +478,16 @@ Task { @MainActor in
     check("at 150% the content is laid out at its width over 1.5 and drawn 1.5 times bigger",
           zoomed.map { abs($0.bounds.width * 1.5 - $0.frame.width) < 0.5 } == true,
           "frame \(zoomed?.frame.width ?? -1), bounds \(zoomed?.bounds.width ?? -1)")
+    // SwiftUI's text drawn at the screen's pixels, not stretched (ZoomScale): every one of its layers at the zoom's scale
+    var scales: [CGFloat: Int] = [:]
+    @MainActor func drawn(_ layer: CALayer) {
+        if "\(type(of: layer))".contains("CGDrawingLayer") { scales[layer.contentsScale, default: 0] += 1 }
+        layer.sublayers?.forEach(drawn)
+    }
+    if let layer = zoomed?.layer { drawn(layer) }
+    let sharp = window.backingScaleFactor * 1.5
+    check("at 150% SwiftUI draws its text at the screen's scale times 1.5", scales.count == 1 && scales[sharp] ?? 0 > 0,
+          "\(scales.sorted { $0.key < $1.key }.map { "\($0.key)x: \($0.value)" }), caller \(ZoomScale.callerDepth) frames up")
     for _ in 0..<4 { await press("cmd+=", window: window) }
     await settle(0.3)
     check("200% at the most", AppZoom.current == 2, "\(AppZoom.current)")

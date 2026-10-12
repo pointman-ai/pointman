@@ -167,11 +167,11 @@ enum ZoomScale {
     private nonisolated(unsafe) static var original: IMP?
     /// SwiftUI's and SwiftUICore's code in memory, to tell their own asks from AppKit's
     private nonisolated(unsafe) static var swiftUI: [Range<UInt>] = []
-    /// how many frames up from the getter's own its caller is: 1, or more where the build puts thunks between
-    /// (a Debug build does); 0 until it's known (calibrate)
+    /// how many frames up from the getter's own its caller is: 1, or more where the build puts thunks between;
+    /// 0 until it's known (calibrate)
     private nonisolated(unsafe) static var depth = 0
-    /// an address in calibrate while it asks
-    private nonisolated(unsafe) static var probe: UnsafeMutableRawPointer?
+    /// while calibrate asks: each ask's frames
+    private nonisolated(unsafe) static var probes: [[UInt]]?
     /// room for the getter's frames, made once (the getter runs on the main thread)
     private nonisolated(unsafe) static let frames = UnsafeMutablePointer<UnsafeMutableRawPointer?>.allocate(capacity: 8)
 
@@ -194,11 +194,9 @@ enum ZoomScale {
         let getter: Getter = { window, sel in
             let real = unsafeBitCast(ZoomScale.original, to: Getter.self)(window, sel)
             guard Thread.isMainThread else { return real }
-            if let probe = ZoomScale.probe {                       // calibrate's ask: where its caller is
-                let n = Int(backtrace(ZoomScale.frames, 8)), at = Int(bitPattern: probe)
-                ZoomScale.depth = (1..<max(n, 1)).first { i in
-                    ZoomScale.frames[i].map { abs(Int(bitPattern: $0) - at) < 4096 } ?? false
-                } ?? 0
+            if ZoomScale.probes != nil {                           // calibrate's asks: their frames
+                let n = Int(backtrace(ZoomScale.frames, 8))
+                ZoomScale.probes?.append((0..<n).map { UInt(bitPattern: ZoomScale.frames[$0]) })
                 return real
             }
             let depth = ZoomScale.depth
@@ -210,14 +208,21 @@ enum ZoomScale {
         method_setImplementation(method, unsafeBitCast(getter, to: IMP.self))
     }()
 
-    /// Asks the getter once from here, so it learns how far up its caller is in this build.
+    /// Asks the getter from two places, so it learns how far up its caller is in this build: the frames the two
+    /// asks share are the getter's own (and its thunks'), and the first that differs is the caller's.
     @MainActor @inline(never) private static func calibrate(_ window: NSWindow) {
-        var here: UnsafeMutableRawPointer?
-        guard backtrace(&here, 1) == 1, original != nil else { return }
-        probe = here
+        guard original != nil else { return }
+        probes = []
         _ = window.backingScaleFactor
-        probe = nil
+        askAgain(window)
+        let asked = probes ?? []
+        probes = nil
+        guard asked.count == 2 else { return }
+        let (a, b) = (asked[0], asked[1])
+        depth = (1..<min(a.count, b.count)).first { a[$0] != b[$0] } ?? 0
     }
+
+    @MainActor @inline(never) private static func askAgain(_ window: NSWindow) { _ = window.backingScaleFactor }
 
     /// The __TEXT segments of the loaded images whose paths end so.
     private static func codeRanges(of names: [String]) -> [Range<UInt>] {
