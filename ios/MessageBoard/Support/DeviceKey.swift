@@ -319,7 +319,11 @@ extension AppModel {
     /// Never under XCTest: the Mac's test host is a Debug Pointman with the app's own defaults.
     func registerDevice() async {
         guard NSClassFromString("XCTestCase") == nil else { return }
-        guard let api, let ws = (try? await workspaceID(BoardV1(api))) ?? nil, canOpenTerminals else { return }
+        guard let api, let ws = (try? await workspaceID(BoardV1(api))) ?? nil, canOpenTerminals else {
+            let why = api == nil ? "no board yet" : workspaceRole == nil ? "no workspace" : "not an owner"
+            DeviceNetwork.log.notice("DEVICES not registered at launch: \(why, privacy: .public)")
+            return
+        }
         await DeviceRegistration.replaceAskingKey(api: api, ws: ws)
         await DeviceRegistration.ensure(api)
         await refreshDevices()

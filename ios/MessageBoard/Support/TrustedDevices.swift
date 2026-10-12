@@ -1,4 +1,5 @@
 import LocalAuthentication
+import OSLog
 import SwiftUI
 
 // Settings › Devices (N3 of "One check per device: joining the network" in docs/dev/terminals-signing.md;
@@ -108,6 +109,7 @@ enum DeviceJoin {
 /// and Remove any, while this one is in itself; and, on the first device, let in once the ones pinned by
 /// hand before the network was one.
 struct DeviceNetwork: Equatable {
+    static let log = Logger(subsystem: "ai.aurelio.messageboard", category: "devices")
     let devices: [MyDevice]
 
     /// this app's own
@@ -165,6 +167,17 @@ struct DeviceNetwork: Equatable {
     /// The network's first device: pinned on every machine, with no join (James's Mac).
     func isFirst(_ d: MyDevice) -> Bool {
         d.state == .root && d.approvedBy == nil && !d.rootsOn.isEmpty && Set(d.rootsOn) == pinning
+    }
+
+    /// One line for the log, each device public: "this CA7B-… root first; D8B2-… root on 1 of 2; …".
+    var summary: String {
+        let n = pinning.count
+        return devices.map { d in
+            let state = d.state?.rawValue ?? "?"
+            let joined = d.approvedBy.map { " by " + DeviceJoin.plain($0) } ?? ""
+            let place = isFirst(d) ? " first" : d.state == .root ? " on \(d.rootsOn.count) of \(n)" : ""
+            return (d.current ? "this " : "") + DeviceJoin.plain(d.fingerprint) + " " + state + joined + place
+        }.joined(separator: "; ") + (this == nil ? " (none is this device)" : "")
     }
 
     /// What the first device lets in by itself at launch (shipwright, 8284 [8585], [8587]): devices pinned
@@ -275,9 +288,16 @@ extension DeviceRegistration {
 extension AppModel {
     /// Your devices again, from core: at launch, on `device.updated`, and as Settings › Devices shows.
     func refreshDevices() async {
-        guard let api, canOpenTerminals, DeviceKey.available,
-              let all = try? await DeviceRegistration.mine(api: api) else { return }
+        guard let api, canOpenTerminals, DeviceKey.available else { return }
+        let all: [MyDevice]
+        do {
+            all = try await DeviceRegistration.mine(api: api)
+        } catch {
+            DeviceNetwork.log.notice("DEVICES couldn't list them: \(LoadFailure(error).message, privacy: .public)")
+            return
+        }
         if all != myDevices { myDevices = all }
+        DeviceNetwork.log.notice("DEVICES \(DeviceNetwork(devices: all).summary, privacy: .public)")
         await letInPinnedByHand(all, api: api)
     }
 
@@ -293,7 +313,14 @@ extension AppModel {
             pinnedTried.subtract(pinned.map(\.id))
             return
         }
-        for d in pinned { try? await DeviceRegistration.letIn(d, ws: ws, api: api) }
+        for d in pinned {
+            do {
+                try await DeviceRegistration.letIn(d, ws: ws, api: api)
+                DeviceNetwork.log.notice("DEVICES let \(DeviceJoin.plain(d.fingerprint), privacy: .public) in, pinned by hand")
+            } catch {
+                DeviceNetwork.log.notice("DEVICES couldn't let \(DeviceJoin.plain(d.fingerprint), privacy: .public) in: \(LoadFailure(error).message, privacy: .public)")
+            }
+        }
         await refreshDevices()
     }
 

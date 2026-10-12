@@ -104,6 +104,7 @@ final class TrustedDevicesTests: XCTestCase {
         XCTAssertTrue(net.isFirst(Self.mac))
         XCTAssertFalse(net.isFirst(pinnedPhone))
         XCTAssertEqual(net.pinnedByHand, [pinnedPhone])
+        XCTAssertEqual(net.summary, "this CA7B-1CD5-F5D4-94AD root first; 1A2B-3C4D-5E6F-7A8B joined by CA7B-1CD5-F5D4-94AD; D8B2-3032-8BB5-B46F root on 1 of 2")
         XCTAssertEqual(net.waitingForMe, [], "no card")
         XCTAssertFalse(net.canLetIn(pinnedPhone), "no Let in either")
 
