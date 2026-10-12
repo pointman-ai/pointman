@@ -817,6 +817,12 @@ def test_what_the_apps_draw(env):
     # search finds files by name
     found = c.get("/v1/workspaces/ws_1/search", params={"q": "loft key"}, headers=james).json()
     assert [x["id"] for x in found["files"]] == [f["id"]]
+    # and keeps to the search's filters: posted by james, in this channel, but no decision (macaudit, thread 9175)
+    def files(q):
+        return [x["id"] for x in c.get("/v1/workspaces/ws_1/search", params={"q": q}, headers=james).json()["files"]]
+    assert files("loft key from:@james") == [f["id"]] and files(f"loft key in:#{ch['name']}") == [f["id"]]
+    assert files("loft key from:@scene") == [] and files("loft key is:decision") == []
+    assert files("loft key has:file") == [f["id"]]
     # a chart post carries its spec
     conn = db.connect(env["data"] / "board.db")
     from messageboard.server import board

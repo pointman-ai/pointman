@@ -135,16 +135,25 @@ def list_files(request: Request, kind: str | None = None, project: str | None = 
                          next=f"cur_{rows[-1]['updated_at']!r}_{rows[-1]['id']}" if more else None)
 
 
-def search_files(c: sqlite3.Connection, ctx, w: Workspace, p, words: str, limit: int) -> list[FileOut]:
-    """Files you can see whose name or path has every word, the most recently changed first."""
+def search_files(c: sqlite3.Connection, ctx, w: Workspace, p, words: str, limit: int,
+                 filters: dict[str, str] | None = None) -> list[FileOut]:
+    """Files you can see whose name or path has every word, the most recently changed first. With a search's
+    filters (from:, in:, is:, before:, after:), only files a post that meets them attaches: they were left out, so
+    "from:@dawn footer" listed files nobody but Loupe had posted, and "is:decision" every file (macaudit, thread 9175)."""
     terms = [t for t in words.split() if t][:8]
     if not terms:
         return []
     cond, args = seen_where(w, p)
     where = " AND ".join([f"({core_db.contains('a.title')} OR {core_db.contains('a.path')})"] * len(terms))
     likes = [f"%{core_db.like_escape(t)}%" for t in terms]
-    rows = c.execute(ctx.asset_select + f" WHERE {cond} AND {where} ORDER BY a.updated_at DESC LIMIT ?",
-                     (*args, *[x for t in likes for x in (t, t)], limit)).fetchall()
+    posted, posted_args = "", ()
+    if {k for k in (filters or {}) if k != "has"}:
+        m_where, m_args = board.search_where(p.member_id, filters or {}, w.id)
+        posted = (" AND EXISTS (SELECT 1 FROM message_attachments x JOIN messages m ON m.id = x.message_id"
+                  f" JOIN channels c ON c.id = m.channel_id WHERE x.asset_id = a.id AND {m_where})")
+        posted_args = tuple(m_args)
+    rows = c.execute(ctx.asset_select + f" WHERE {cond} AND {where}{posted} ORDER BY a.updated_at DESC LIMIT ?",
+                     (*args, *[x for t in likes for x in (t, t)], *posted_args, limit)).fetchall()
     return [file_out(a) for a in ctx.assets_out(c, rows)]
 
 
