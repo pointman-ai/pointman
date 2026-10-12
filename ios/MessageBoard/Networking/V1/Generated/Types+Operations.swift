@@ -1698,13 +1698,39 @@ internal enum Operations {
     }
     /// Get Config
     ///
-    /// Your settings: the ones you set (the apps and the CLI know every setting's default).
+    /// Your settings as this device ends up with them: app.toml, its kind's group, the groups that hold it and
+    /// its own file, a later one winning, each key with the file it came from (the apps and the CLI know every
+    /// setting's default).
     ///
     /// - Remark: HTTP `GET /me/config`.
     /// - Remark: Generated from `#/paths//me/config/get(getConfig)`.
     internal enum GetConfig {
         internal static let id: Swift.String = "getConfig"
         internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/me/config/GET/query`.
+            internal struct Query: Sendable, Hashable {
+                /// a device's or group's view (the CLI's `--on`)
+                ///
+                /// - Remark: Generated from `#/paths/me/config/GET/query/on`.
+                internal var on: Swift.String?
+                /// every layer as kept too, and your devices
+                ///
+                /// - Remark: Generated from `#/paths/me/config/GET/query/layers`.
+                internal var layers: Swift.Bool?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - on: a device's or group's view (the CLI's `--on`)
+                ///   - layers: every layer as kept too, and your devices
+                internal init(
+                    on: Swift.String? = nil,
+                    layers: Swift.Bool? = nil
+                ) {
+                    self.on = on
+                    self.layers = layers
+                }
+            }
+            internal var query: Operations.GetConfig.Input.Query
             /// - Remark: Generated from `#/paths/me/config/GET/header`.
             internal struct Headers: Sendable, Hashable {
                 internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.GetConfig.AcceptableContentType>]
@@ -1720,8 +1746,13 @@ internal enum Operations {
             /// Creates a new `Input`.
             ///
             /// - Parameters:
+            ///   - query:
             ///   - headers:
-            internal init(headers: Operations.GetConfig.Input.Headers = .init()) {
+            internal init(
+                query: Operations.GetConfig.Input.Query = .init(),
+                headers: Operations.GetConfig.Input.Headers = .init()
+            ) {
+                self.query = query
                 self.headers = headers
             }
         }
@@ -1777,6 +1808,57 @@ internal enum Operations {
                     }
                 }
             }
+            internal struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/me/config/GET/responses/422/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/me/config/GET/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.GetConfig.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.GetConfig.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//me/config/get(getConfig)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.GetConfig.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Operations.GetConfig.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
             /// Undocumented response.
             ///
             /// A response with a code that is not documented in the OpenAPI document.
@@ -1813,7 +1895,7 @@ internal enum Operations {
     /// Change some of your settings, with the version you read: 409 with `current` if another device of
     /// yours changed them since; 400 for a key that isn't an `app.*` name, or a value too big or of no kind
     /// core keeps. Core doesn't know the settings: the clients check a value before they send it. Your apps
-    /// get `config.updated`.
+    /// get `config.updated`, each with its own view.
     ///
     /// - Remark: HTTP `PUT /me/config`.
     /// - Remark: Generated from `#/paths//me/config/put(putConfig)`.

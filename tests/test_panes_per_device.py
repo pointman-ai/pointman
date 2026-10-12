@@ -75,7 +75,8 @@ def core(tmp_path, monkeypatch):
         ids, keys = {}, {}
         for name, headers in (("James's Mac mini", mac), ("James's iPhone", phone)):
             keys[name] = device_key()[1]
-            r = c.post("/v1/me/devices", headers=headers, json={"name": name, "key": keys[name]})
+            r = c.post("/v1/me/devices", headers=headers, json={"name": name, "key": keys[name],
+                                                                  "kind": "mobile" if "iP" in name else "desktop"})
             assert r.status_code == 201, r.text
             ids[name] = r.json()["id"]
         conn = db.connect(tmp_path / "board.db")
@@ -247,7 +248,7 @@ def test_a_device_signed_in_again_is_still_that_device(core):
     c = core["c"]
     save(c, core["phone"], 0, "thr_1")
     again = app_token(core["data"], "james", "iPhone again")
-    r = c.post("/v1/me/devices", headers=again, json={"name": "James's iPhone", "key": core["phone_key"]})
+    r = c.post("/v1/me/devices", headers=again, json={"name": "James's iPhone", "key": core["phone_key"], "kind": "mobile"})
     assert r.status_code == 200 and r.json()["id"] == core["phone_id"] and r.json()["current"]
     got = c.get(L, headers=again).json()
     assert got["device"]["id"] == core["phone_id"] and threads_in(got) == ["thr_1"]

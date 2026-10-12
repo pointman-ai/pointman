@@ -780,7 +780,7 @@ def sign(k, fingerprint, **fields):
 def test_a_device_registers_its_key_and_nodes_list_them(core):
     c, james = core["c"], core["james"]
     k, public = device_key()
-    r = c.post("/v1/me/devices", headers=james, json={"name": "James's iPhone", "key": public})
+    r = c.post("/v1/me/devices", headers=james, json={"name": "James's iPhone", "key": public, "kind": "mobile"})
     assert r.status_code == 201, r.text
     d = r.json()
     raw = base64.b64decode(public)
@@ -789,10 +789,10 @@ def test_a_device_registers_its_key_and_nodes_list_them(core):
     assert d["id"].startswith("dev_") and d["current"]
     again = c.post("/v1/me/devices", headers=james, json={"name": "again", "key": public})
     assert again.status_code == 200 and again.json()["id"] == d["id"]
-    assert c.post("/v1/me/devices", headers=james, json={"name": "x", "key": base64.b64encode(b"\x04" + b"1" * 64).decode()}
+    assert c.post("/v1/me/devices", headers=james, json={"name": "x", "key": base64.b64encode(b"\x04" + b"1" * 64).decode(), "kind": "desktop"}
                   ).status_code == 400                           # not a point on P-256
     admin = make_token(core["data"], "cli", "admin", "human")    # a person's token, not a device's
-    assert c.post("/v1/me/devices", headers=admin, json={"name": "x", "key": device_key()[1]}).status_code == 403
+    assert c.post("/v1/me/devices", headers=admin, json={"name": "x", "key": device_key()[1], "kind": "desktop"}).status_code == 403
     assert [x["id"] for x in c.get("/v1/me/devices", headers=james).json()] == [d["id"]]
     listed = c.get("/v1/node/devices", headers=core["mac"]).json()
     assert listed == {"ws": "ws_1", "devices": [{"fingerprint": d["fingerprint"], "key": public,
@@ -807,7 +807,7 @@ def test_a_device_registers_its_key_and_nodes_list_them(core):
 def test_a_signed_open_is_checked_and_passed_through(core):
     c, james = core["c"], core["james"]
     k, public = device_key()
-    fp = c.post("/v1/me/devices", headers=james, json={"name": "iPhone", "key": public}).json()["fingerprint"]
+    fp = c.post("/v1/me/devices", headers=james, json={"name": "iPhone", "key": public, "kind": "mobile"}).json()["fingerprint"]
     key, _ = sealed_key()
     digest = __import__("hashlib").sha256(base64.b64decode(key)).hexdigest()
     open_id = "open_" + os.urandom(8).hex()
@@ -846,7 +846,7 @@ def test_a_signed_open_is_checked_and_passed_through(core):
 def test_a_signed_answer_is_checked_and_passed_through(core):
     c, james = core["c"], core["james"]
     k, public = device_key()
-    fp = c.post("/v1/me/devices", headers=james, json={"name": "iPhone", "key": public}).json()["fingerprint"]
+    fp = c.post("/v1/me/devices", headers=james, json={"name": "iPhone", "key": public, "kind": "mobile"}).json()["fingerprint"]
     with stream(c, core["mac"], NODE) as node:
         qid = ask(core).json()["id"]
         q = c.get(f"/v1/workspaces/ws_1/questions/{qid}", headers=james).json()
@@ -875,8 +875,8 @@ def test_a_trusted_device_approves_another_through_the_machines_node(core):
     with `signed` unchanged, audits it, and the app follows the job; then the same for `device.remove`."""
     c, james = core["c"], core["james"]
     k, public = device_key()
-    phone = c.post("/v1/me/devices", headers=james, json={"name": "iPhone", "key": public}).json()["fingerprint"]
-    mac = c.post("/v1/me/devices", headers=james, json={"name": "Mac", "key": device_key()[1]}).json()["fingerprint"]
+    phone = c.post("/v1/me/devices", headers=james, json={"name": "iPhone", "key": public, "kind": "mobile"}).json()["fingerprint"]
+    mac = c.post("/v1/me/devices", headers=james, json={"name": "Mac", "key": device_key()[1], "kind": "desktop"}).json()["fingerprint"]
     url = "/v1/workspaces/ws_1/machines/studio/devices"
     with stream(c, core["mac"], TRUSTING) as node:
         signed = sign(k, phone, op="device.allow", ws="ws_1", machine="studio", device=mac)
@@ -914,8 +914,8 @@ def test_a_trusted_device_approves_another_through_the_machines_node(core):
 def test_only_your_own_devices_from_a_devices_app_on_a_machine_there_is(core):
     c, james = core["c"], core["james"]
     k, public = device_key()
-    phone = c.post("/v1/me/devices", headers=james, json={"name": "iPhone", "key": public}).json()["fingerprint"]
-    mac = c.post("/v1/me/devices", headers=james, json={"name": "Mac", "key": device_key()[1]}).json()["fingerprint"]
+    phone = c.post("/v1/me/devices", headers=james, json={"name": "iPhone", "key": public, "kind": "mobile"}).json()["fingerprint"]
+    mac = c.post("/v1/me/devices", headers=james, json={"name": "Mac", "key": device_key()[1], "kind": "desktop"}).json()["fingerprint"]
     # another owner, with her own device
     ada = make_token(core["data"], "ada", "member", "human")
     cx = db.connect(core["data"] / "board.db")
@@ -923,7 +923,7 @@ def test_only_your_own_devices_from_a_devices_app_on_a_machine_there_is(core):
     cx.close()
     device(core["data"], "ada")
     ka, public = device_key()
-    hers = c.post("/v1/me/devices", headers=ada, json={"name": "Ada's iPhone", "key": public}).json()["fingerprint"]
+    hers = c.post("/v1/me/devices", headers=ada, json={"name": "Ada's iPhone", "key": public, "kind": "mobile"}).json()["fingerprint"]
     url = "/v1/workspaces/ws_1/machines/studio/devices"
 
     def allow(headers=james, by=(k, phone), at="studio", **over):

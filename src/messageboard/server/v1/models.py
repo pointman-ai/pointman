@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Generic, Literal, TypeVar
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import ConfigDict, BaseModel, Field, model_validator
 
 from .. import agent_registry, board, decisions, projects, vault
 
@@ -1603,18 +1603,47 @@ class LayoutOut(BaseModel):
                                                         "shared one")
 
 
+class ConfigGroupOut(BaseModel):
+    """One of the person's own groups of devices, app.toml's [groups]: its file is app.<name>.toml."""
+    name: str = Field(examples=["work"])
+    devices: list[str] = Field(examples=[["macbook-pro-3", "nixos"]], description="device names, as in pane addresses")
+
+
+class ConfigLayerOut(BaseModel):
+    """One layer as core keeps it, one file: app.toml (`on` null), app.<group>.toml or app.<device>.toml."""
+    on: str | None = Field(None, examples=["mobile"], description="null: every device (app.toml); else a group or device")
+    values: dict[str, Any]
+
+
+class ConfigDeviceOut(BaseModel):
+    name: str = Field(examples=["iphone"], description="as in pane addresses")
+    kind: str = Field(examples=["mobile"], description="mobile or desktop: the built-in group it reads")
+
+
 class ConfigOut(BaseModel):
-    """A person's settings (MB-364): the same on every device of theirs, and in ~/.config/pointman/app.toml."""
+    """A person's settings (MB-364) as one device ends up with them (docs/dev/config.md, "Per device and per
+    group"): app.toml, then the device's built-in group, the groups that hold it, then its own file; a later
+    one wins, key by key."""
+    model_config = ConfigDict(populate_by_name=True)
     version: int = Field(description="0: none set yet")
-    values: dict[str, Any] = Field(description="the keys they set; a key not here is at its default, which the clients know")
-    set: list[str] = Field(default_factory=list, description="the keys they set themselves")
+    device: str | None = Field(None, description="the asking app's device; null for a token with none (the CLI's, a node's): app.toml's view")
+    values: dict[str, Any] = Field(description="the keys set in this device's layers; a key not here is at its default, which the clients know")
+    from_: dict[str, str] = Field(default_factory=dict, alias="from",
+                                  description="each key's file: app.toml, app.mobile.toml, app.work.toml, app.iphone.toml")
+    groups: list[ConfigGroupOut] = Field(default_factory=list, description="app.toml's [groups], in order: a later one wins")
+    set: list[str] = Field(default_factory=list, description="the keys in `values`")
     updated_at: str | None = None
     updated_by: str | None = Field(None, description="who changed them last (a handle)")
+    layers: list[ConfigLayerOut] | None = Field(None, description="with ?layers=1: every layer as kept, for the node's files")
+    devices: list[ConfigDeviceOut] | None = Field(None, description="with ?layers=1: the person's devices and their kinds")
 
 
 class ConfigIn(BaseModel):
     version: int = Field(description="the version you read (0 for none yet): 409 with `current` if it moved on")
-    values: dict[str, Any] = Field(description="only these keys change; null puts one back to its default")
+    values: dict[str, Any] = Field(description="only these keys change, on the layer `on`; null takes one off it. "
+                                               "`groups` (app.toml's [groups], a list of {name, devices}) with no `on`")
+    on: str | None = Field(None, examples=["mobile"],
+                           description="the layer: null (every device, app.toml), mobile, desktop, one of your groups, or one of your devices")
 
 
 class ThemeOut(BaseModel):
@@ -1784,6 +1813,9 @@ class TerminalOut(BaseModel):
 class NewDevice(BaseModel):
     name: str = Field(min_length=1, max_length=64, examples=["James's iPhone"])
     key: str = Field(max_length=200, description="the P-256 public key, base64 of its 65-byte X9.63 form (04‖X‖Y)")
+    kind: Literal["mobile", "desktop"] | None = Field(
+        None, description="mobile (iOS, iPadOS) or desktop (the Mac): the built-in group its settings read. A new "
+                          "device says it; one registering again without it keeps its own")
 
 
 class DeviceOut(BaseModel):
