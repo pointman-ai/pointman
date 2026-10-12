@@ -27,8 +27,6 @@ struct MyDevice: Decodable, Identifiable, Equatable {
     var state: State?
     /// the fingerprint of the device that let it in
     var approvedBy: String?
-    /// the machines that pinned it themselves: read to find the first device, never shown
-    var rootsOn: [String] = []
     /// "mobile", "desktop", or "machine" for a machine's own key
     var kind: String?
 
@@ -47,11 +45,11 @@ struct MyDevice: Decodable, Identifiable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, key, fingerprint, current, state, kind
-        case approvedBy = "approved_by", rootsOn = "roots_on"
+        case approvedBy = "approved_by"
     }
 
     init(id: String, name: String, key: String, fingerprint: String, current: Bool = false, state: State? = nil,
-         approvedBy: String? = nil, rootsOn: [String] = [], kind: String? = nil) {
+         approvedBy: String? = nil, kind: String? = nil) {
         self.id = id
         self.name = name
         self.key = key
@@ -59,7 +57,6 @@ struct MyDevice: Decodable, Identifiable, Equatable {
         self.current = current
         self.state = state
         self.approvedBy = approvedBy
-        self.rootsOn = rootsOn
         self.kind = kind
     }
 
@@ -72,7 +69,6 @@ struct MyDevice: Decodable, Identifiable, Equatable {
         current = try c.decodeIfPresent(Bool.self, forKey: .current) ?? false
         state = try? c.decodeIfPresent(State.self, forKey: .state)
         approvedBy = try c.decodeIfPresent(String.self, forKey: .approvedBy)
-        rootsOn = try c.decodeIfPresent([String].self, forKey: .rootsOn) ?? []
         kind = try c.decodeIfPresent(String.self, forKey: .kind)
     }
 }
@@ -109,8 +105,8 @@ enum DeviceJoin {
 }
 
 /// What this device can do about your others, from your devices as core has them: Let in a waiting one
-/// and Remove any, while this one is in itself; and, on the first device, let in once the ones pinned by
-/// hand before the network was one.
+/// and Remove any, while this one is in itself. Nothing is let in without a person's Let in (the one-time
+/// migration of hand-pinned devices ran on 12 Oct and is gone: shipwright, 8284 [8850]).
 struct DeviceNetwork: Equatable {
     static let log = Logger(subsystem: "ai.aurelio.messageboard", category: "devices")
     let devices: [MyDevice]
@@ -164,32 +160,12 @@ struct DeviceNetwork: Equatable {
         }
     }
 
-    /// Every machine that pinned one of your devices.
-    var pinning: Set<String> { Set(devices.flatMap(\.rootsOn)) }
-
-    /// The network's first device: pinned on every machine, with no join (James's Mac).
-    func isFirst(_ d: MyDevice) -> Bool {
-        d.state == .root && d.approvedBy == nil && !d.rootsOn.isEmpty && Set(d.rootsOn) == pinning
-    }
-
-    /// One line for the log, each device public: "this CA7B-… root first; D8B2-… root on 1 of 2; …".
+    /// One line for the log, each device public: "this CA7B-… root; D8B2-… joined by CA7B-…; …".
     var summary: String {
-        let n = pinning.count
-        return devices.map { d in
-            let state = d.state?.rawValue ?? "?"
+        devices.map { d in
             let joined = d.approvedBy.map { " by " + DeviceJoin.plain($0) } ?? ""
-            let place = isFirst(d) ? " first" : d.state == .root ? " on \(d.rootsOn.count) of \(n)" : ""
-            return (d.current ? "this " : "") + DeviceJoin.plain(d.fingerprint) + " " + state + joined + place
+            return (d.current ? "this " : "") + DeviceJoin.plain(d.fingerprint) + " " + (d.state?.rawValue ?? "?") + joined
         }.joined(separator: "; ") + (this == nil ? " (none is this device)" : "")
-    }
-
-    /// What the first device lets in by itself at launch (shipwright, 8284 [8585], [8587]): devices pinned
-    /// by hand on only some machines before the network was one, never let in (James's iPhone on mac-m4).
-    /// One pinned everywhere is never let in by another, so two of them can't let each other in. Empty
-    /// on any other device, and once these are in.
-    var pinnedByHand: [MyDevice] {
-        guard let this, isFirst(this) else { return [] }
-        return devices.filter { $0.state == .root && $0.approvedBy == nil && !$0.current && !isFirst($0) }
     }
 
     /// This device first, then those that are in, then the waiting ones, each by name.
@@ -313,30 +289,6 @@ extension AppModel {
         }
         if all != myDevices { myDevices = all }
         DeviceNetwork.log.notice("DEVICES \(DeviceNetwork(devices: all).summary, privacy: .public)")
-        await letInPinnedByHand(all, api: api)
-    }
-
-    /// On the first device: lets in the devices pinned by hand before the network was one, with no prompt
-    /// and no card, whenever the list shows one. Not only at launch: core learns which machines pinned
-    /// what from their heartbeats, so just after core or a node restarts no device may count as first yet,
-    /// and `device.updated` comes once a machine's roots do (8284 [8666]). Each is tried once a launch.
-    private func letInPinnedByHand(_ all: [MyDevice], api: API) async {
-        let pinned = DeviceNetwork(devices: all).pinnedByHand.filter { !pinnedTried.contains($0.id) }
-        guard !pinned.isEmpty else { return }
-        pinnedTried.formUnion(pinned.map(\.id))
-        guard let ws = (try? await workspaceID(BoardV1(api))) ?? nil else {
-            pinnedTried.subtract(pinned.map(\.id))
-            return
-        }
-        for d in pinned {
-            do {
-                try await DeviceRegistration.letIn(d, ws: ws, api: api)
-                DeviceNetwork.log.notice("DEVICES let \(DeviceJoin.plain(d.fingerprint), privacy: .public) in, pinned by hand")
-            } catch {
-                DeviceNetwork.log.notice("DEVICES couldn't let \(DeviceJoin.plain(d.fingerprint), privacy: .public) in: \(LoadFailure(error).message, privacy: .public)")
-            }
-        }
-        await refreshDevices()
     }
 
     /// Your devices waiting to be let in, when this one can let them in.

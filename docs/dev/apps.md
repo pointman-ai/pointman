@@ -372,12 +372,9 @@ takes font points at 96 dpi on iOS and 72 on the Mac, so the phone's 10 pt is th
     one can come off the list (`DELETE /v1/me/devices/{id}`), nothing signed. Let in and Remove ask
     Face ID, Touch ID or the passcode first (`OwnerCheck`, LocalAuthentication's device-owner check;
     [8603]); nothing else asks. The list is read again on `device.updated`.
-  - **Devices pinned by hand before the network was one** (roots on only some machines with no join,
-    like James's iPhone on mac-m4): the first device (a root with no join whose `roots_on` names every
-    machine any of yours is pinned on) lets them in, with no prompt and no card, at launch and whenever
-    the list changes: core learns roots from heartbeats, so just after a restart none may count as first
-    yet (`DeviceNetwork.pinnedByHand`; shipwright, 8284 [8585], [8587], [8666]). A device pinned
-    everywhere is never let in by another, so two of them can't let each other in.
+  - **Nothing is let in without a person's Let in.** The one-time migration of devices pinned by hand
+    (the first device letting James's iPhone in at launch) ran on 12 Oct and is gone, so a device that
+    left can't come back by itself (shipwright, 8284 [8850]). `roots_on` isn't read.
   - **A card** on Today and Needs you, on each of your devices that's in, while one of yours waits
     (`DeviceWaitingCards`): Let in right there, or Not mine. Core's push for it ("Let James's iPad in?",
     `{"device": "dev_N"}`) opens that card in a sheet (`LetInSheet`).
