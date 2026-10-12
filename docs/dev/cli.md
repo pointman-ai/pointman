@@ -30,7 +30,7 @@ Your machine
   pointman status | restart | run       how it is, restart it, run it in the foreground
   pointman node service install|remove  its background service
   pointman allow                        what it lets agents and the apps do here
-  pointman devices list|add|remove      your phones and Macs that are in, and this machine's roots
+  pointman devices list|add|remove      your devices and machines, in or waiting; sudo … add lets one in
   pointman permissions …                Claude Code permission rules for agents' runs
 
 Extensions
@@ -55,7 +55,7 @@ People, tokens and machines
   pointman member list|add|remove
   pointman core token create|list|revoke|keep|forget|device
   pointman pair
-  pointman machine list|rename|approve|reject|fingerprint
+  pointman machine list|rename|approve|reject|fingerprint|key
 
 For Claude Code (it starts these, not you)
   pointman mcp · channel
@@ -84,14 +84,16 @@ Sets this machine up as a node, in three steps:
    the node (letters, digits, `-` and `_`; the default is the computer's name). `--root` is the folder
    whose new work this machine publishes: it's asked for if you leave it out. An existing agent.toml is
    kept unless you pass `--force`.
-2. **Pins one of your devices.** It offers the workspace owners' phones and Macs one at a time (roots on
-   other machines first, then ones let in, then ones waiting): compare the fingerprint it shows with
-   Settings › This device on that device, then say yes. The first yes is this machine's root, and it stops
-   there: your other devices join from one that's in (Settings › Devices › Let in), and a device let in
-   from a root opens terminals and answers agents' questions wherever that root is pinned. A machine with
-   a root already isn't asked. `--trust-device FP` (repeatable) pins one without asking.
+2. **Pins your network's first device.** Your devices are one network (terminals-signing.md, "One check
+   per device"): a device that's in works on every machine, and a machine trusts the network through the
+   one device it pins, your network's first device (the one that's in without being let in). init shows
+   its name and fingerprint once: compare it with Settings › This device on it, then say yes. With none of
+   your devices in yet, it offers them one at a time, and the one you pin becomes the first device. A
+   machine that pins it already isn't asked. `--trust-device FP` pins it without asking.
 3. **Starts the node as a background service** (launchd on a Mac, a systemd user unit on Linux), which
-   runs at login and restarts it if it stops. `--no-service` stops after agent.toml.
+   runs at login and restarts it if it stops. `--no-service` skips it.
+4. **Makes the machine's key,** with `sudo pointman machine key` (sudo asks for your password; with
+   nobody at the terminal, init says to run it). The machine then waits to be let in, like a new device.
 
 ```bash
 pointman init --server https://board.aurelio.ai --token mb_… --node studio --root ~/Documents/youtube
@@ -131,22 +133,25 @@ It writes `~/.config/pointman/node-allow.toml`. Agents can't run it without aski
 
 ### `pointman devices list|add|remove`
 
-Your phones and Macs, which of them are in, and which this machine pinned as its roots. A device opens
-terminals and answers questions here when it's a root here, or was let in by a device that's in, through
-signed joins back to a root here (terminals-signing.md, "One check per device"). A root is pinned only at
-the machine, by the fingerprint it shows under Settings › This device, so core can't add one. One root per
-machine is enough.
+Your phones, Macs and machines, each **In** or **Waiting**. They're one network: a device that's in opens
+terminals and answers questions on every machine. Each machine trusts the network through your network's
+first device, which `pointman init` pins after you check its fingerprint, so core can't add a device.
 
 ```bash
-pointman devices                       # yours as core sees them: a root here or elsewhere, let in, or waiting
-pointman devices add 3F2A-91C0-77DE-1B44      # pin a root here
-pointman devices remove 3F2A-91C0-77DE-1B44   # unpin it here
+pointman devices                              # each one In (and who let it in) or Waiting
+sudo pointman devices add "James's iPad"      # let it in from this machine: its name or fingerprint
+pointman devices remove 3F2A-91C0-77DE-1B44   # unpin a device pinned here
 ```
 
-`list` (the default) reads `GET /v1/node/devices` with this machine's token. It also shows roots here that
-core no longer has, such as an old key after a reinstall, with the command that removes each. `remove`
-only unpins: to take a device out everywhere, Remove it under Settings › Devices. Like `allow`, agents
-can't run these without asking.
+- **`list`** (the default) reads `GET /v1/node/devices` with this machine's token. It says if this machine
+  doesn't pin your first device yet, and shows a pinned key core no longer has (an old key after a
+  reinstall), with the command that removes it.
+- **`add`** lets a waiting device in from this machine, as **Let in** does on a phone or Mac. It signs
+  `device.join` with the machine's key (`pointman machine key`), so it needs sudo, and sudo's password is
+  the check. The machine must be in itself. The first device is never let in: it lets the others in.
+- **`remove`** only unpins here: to take a device out everywhere, Remove it under Settings › Devices.
+
+Like `allow`, agents can't run these without asking.
 
 ### `pointman permissions`
 
@@ -578,7 +583,15 @@ pointman machine fingerprint                                   # on the new mach
 pointman machine approve linux --fingerprint 3F2A-91C0-77DE-1B44   # from an admin, once they match
 pointman machine reject linux
 pointman machine rename Jamess-MacBook-Pro-7 mac-m4
+sudo pointman machine key                                      # its signing key, root's alone (init runs it)
 ```
+
+`machine key` makes the machine's signing key once (a P-256 key, base64 of its 32 bytes, 0600):
+`/Library/Application Support/Pointman/machine-sign.key` on a Mac, `/etc/pointman/machine-sign.key` on
+Linux. It's never replaced, since the joins it signed would go with it. It registers the public half as one
+of your devices, kind `machine` (`POST /v1/node/devices`, as the node), and the machine waits to be let in
+like any device. Once it's in, `sudo pointman devices add` lets your devices in from it. Agents run as you,
+so they can't read the key or sign with it.
 
 A machine can open secrets only once its key is approved. Compare the fingerprint the machine prints
 with what the app shows before approving. After a rename, set `name` in that machine's agent.toml and

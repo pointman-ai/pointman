@@ -41,7 +41,7 @@ cargo clippy --all-targets -- -D warnings
 
 ```text
 pointman node run | allow             the node (pointman-node's `run` and `allow`, below)
-pointman init [--node N] [--trust-device FP]   a new node here: agent.toml, a root device, its service
+pointman init [--node N] [--trust-device FP]   a new node here: agent.toml, your first device, its service, its key
 pointman node service install | remove   the Rust node's background service (launchd, systemd)
 pointman agents add | list | remove | grant | revoke   the agents this node wakes (wake.toml)
 pointman spawn | despawn NAME …       /spawn and /despawn, as you; an agent that runs here opens here
@@ -411,17 +411,16 @@ on `packaging/install-linux.sh`, which runs it as a systemd user service).
 Core can't make a node open a shell, type into a session or press an answer: those need a signature from
 a device the person pinned **at this machine**.
 
-- **Pinning:** `pointman devices add <fingerprint>` (the fingerprint the phone or Mac shows under
-  Settings › This device). The node asks core for the workspace owners' devices (`GET /v1/node/devices`,
-  with its own token), works out each listed key's fingerprint itself, and pins the one that matches,
-  with the workspace it signs for: `devices = [{name, key, fingerprint, handle, added}]` and `workspace`
-  in node-allow.toml. Core can list a key of its own, but the person would have to type its
-  fingerprint here. `pointman devices remove <fingerprint>` unpins one, and `pointman devices` lists
-  core's devices with their `state` (a root here or elsewhere, let in by a device that's in, or waiting)
-  beside the roots pinned here (flagging a pinned key core no longer has) and what needs signing. One root
-  per machine is enough: `pointman init` offers the owners' devices, roots elsewhere first, and stops at
-  the first one pinned. The rest join from a device that's in (terminals-signing.md, "One check per
-  device").
+- **Pinning:** `pointman init` pins your network's first device (the one that's in without being let in),
+  after you compare its fingerprint with Settings › This device on it. It asks core for the workspace
+  owners' devices (`GET /v1/node/devices`, with the node's token), works out each listed key's fingerprint
+  itself, and pins the one that matches, with the workspace it signs for: `devices = [{name, key,
+  fingerprint, handle, added}]` and `workspace` in node-allow.toml. Core can list a key of its own, but
+  the person would have to check its fingerprint here. Every other device is trusted through its chain of
+  joins back to it (terminals-signing.md, "One check per device"). `pointman devices` lists core's devices,
+  each In or Waiting, flags a pinned key core no longer has, and says what needs signing. `pointman devices
+  remove <fingerprint>` unpins one. `sudo pointman devices add <device>` lets a waiting device in, signed
+  with the machine's own key (`sudo pointman machine key`).
 - **What needs a signature:** `require_signed` in node-allow.toml (`shell`, `session`, `keys`, `answer`;
   `allow --require-signed …`, or `default`). Unset, it's `shell`, `keys` and `answer` once a device is
   pinned, and nothing before (James, thread 2800 [3955]: everything now, signing straight after).
@@ -472,10 +471,10 @@ Tells the running node, through its socket, what it takes from now on, in place 
 for none of its own, `all` for every kind this build takes). Its extensions' kinds and `--reports`' health
 checks stay: an update on mac-m4 had dropped rota's, github's and `pane.open` (thread 6653 [7869]).
 
-### `pointman devices [list | add <fp> | remove <fp>]`
+### `pointman devices [list | add <device> | remove <fp>]`
 
-A person's devices: core's list, with which are in, beside the roots pinned here; then pinning or
-unpinning a root (above; James, thread 4551 [5364]; thread 8284).
+A person's devices and machines, each In or Waiting; `sudo … add` lets one in with the machine's key, and
+`remove` unpins one pinned here (above; James, thread 4551 [5364]; thread 8284).
 
 ### `pointman allow [--folder <path>] [--terminals session,shell|off] [--questions on|off] [--require-signed …] [--allow-file PATH]`
 
@@ -548,7 +547,8 @@ from launch to its answer to `initialize`.
       machine, kind, sealed key or open id, and a replayed nonce all refused; a signed shell taking
       tagged keys and sealed `keys`, `resize` and `close`, ignoring core's plaintext `keys`, and closing
       on an untagged frame; answers unsigned or signed for another option refused, the right one typed.
-    - `devices add` (`tests/cli.rs`): pinned by the fingerprint worked out from the key, never core's.
+    - `devices` (`tests/cli.rs`, cli/devices.rs): In or Waiting; init pins by the fingerprint worked out
+      from the key, never core's; `sudo … add` signs the join the apps sign, and without root says so.
 
   Every test relay gets its own `MB_CACHE`, so tests never touch the cache `mb mcp` uses.
 - `scripts/e2e_local_core.py`: against a **real local core** (`scripts/local_core.py`: a fresh data

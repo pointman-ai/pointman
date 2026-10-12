@@ -130,7 +130,7 @@ pub struct Allow {
     /// what's on screen to core, and an answer approves what the agent asked.
     #[serde(default)]
     pub questions: bool,
-    /// Devices pinned here (MB-269): a person's phone or Mac, added at this machine with `devices add`,
+    /// Devices pinned here (MB-269): the network's first device, pinned at this machine by `pointman init`,
     /// never by core. Only what they sign opens what `require_signed` lists.
     #[serde(default)]
     pub devices: Vec<crate::signed::Device>,
@@ -387,7 +387,7 @@ fn devices_value(devices: &[crate::signed::Device]) -> Result<toml::Value, Strin
     toml::Value::try_from(devices).map_err(|e| e.to_string())
 }
 
-/// `pointman devices add <fingerprint>`: pins a device (as core listed it for `workspace`), or
+/// `pointman init`'s pin: pins a device (as core listed it for `workspace`), or
 /// replaces one with its fingerprint. A workspace other than the one pinned already is refused.
 /// Returns every device pinned.
 pub fn pin_device(

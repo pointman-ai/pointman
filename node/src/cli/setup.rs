@@ -246,7 +246,7 @@ pub struct Init<'a> {
 }
 
 /// Where `init` asks core and the node: the owners' devices core lists for this machine (None when it
-/// can't), and `pointman devices add`, which prints what it did and says whether it pinned one.
+/// can't), and the pin, which prints what it did and says whether it pinned one.
 pub struct Trust<'a> {
     pub listed: &'a mut dyn FnMut() -> Option<Vec<Value>>,
     pub pin: &'a mut dyn FnMut(&str) -> bool,
@@ -289,6 +289,7 @@ pub fn init(a: &Init, p: &Places, m: &mut dyn Machine, out: &mut dyn Write, trus
     if !a.no_service {
         service_install(p, m, out)?;
     }
+    machine_key(&std::env::current_exe()?, m, out)?;
     Ok(true)
 }
 
@@ -368,12 +369,12 @@ fn set_name(path: &Path, name: &str) -> Result<()> {
     std::fs::write(path, lines.concat()).with_context(|| format!("writing {}", path.display()))
 }
 
-/// `pointman init`'s devices (MB-324; thread 8284 [8287]): a terminal from the apps opens here for a device
-/// that's in through a root this machine pinned itself, so core can't add one. One root is enough: core lists
-/// the workspace owners' devices, and they're offered one at a time (compared with Settings › This device on
-/// each) until the first yes, which is `pointman devices add`. Roots elsewhere come first, then joined ones,
-/// then those waiting: the devices let in from a root are trusted wherever it is. `--trust-device FP` names
-/// them without asking. False when one named wasn't pinned.
+/// `pointman init`'s devices (MB-324; James, 1018 [8579], [8580], [8605]): your devices are one network, and a
+/// machine trusts it through the one device it pins itself, your network's first device, so core can't add
+/// one. Core lists the workspace owners' devices; init asks once to compare the first device's fingerprint
+/// with Settings › This device on it, and pins it on a yes. With none in yet, the devices are offered one at a
+/// time until a yes, and that one becomes the first device. `--trust-device FP` names it without asking.
+/// False when one named wasn't pinned.
 fn trust_devices(
     named: &[String],
     allow_file: &Path,
@@ -381,41 +382,69 @@ fn trust_devices(
     out: &mut dyn Write,
     trust: Trust,
 ) -> Result<bool> {
+    use super::devices::{fingerprint_of, first_device};
     if !named.is_empty() {
         // every one, even after one fails
         let pinned: Vec<bool> = named.iter().map(|fp| (trust.pin)(fp)).collect();
         return Ok(pinned.iter().all(|ok| *ok));
     }
-    if wakes::Allow::load(allow_file).is_ok_and(|a| !a.devices.is_empty()) {
-        return Ok(true); // a root here already
-    }
-    let Some(mut listed) = (trust.listed)() else {
-        writeln!(out, "(core didn't list your devices: pointman devices add <fingerprint> pins one here later)")?;
+    let Some(listed) = (trust.listed)() else {
+        writeln!(
+            out,
+            "(core didn't list your devices: nothing from them opens here until init pins your first device)"
+        )?;
         return Ok(true);
     };
-    let rank = |d: &Value| match d["state"].as_str() {
-        Some("root") => 0,
-        Some("joined") => 1,
-        _ => 2,
+    let pinned: Vec<String> = wakes::Allow::load(allow_file)
+        .map(|a| a.devices.iter().map(|d| crate::signed::normalize(&d.fingerprint)).collect())
+        .unwrap_or_default();
+    let named_fp = |d: &Value| {
+        let name = d["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("a device").to_string();
+        fingerprint_of(d).map(|fp| (fp, name))
     };
-    listed.sort_by_key(rank);
-    let devices: Vec<(&str, &str)> = listed
-        .iter()
-        .filter_map(|d| Some((d["fingerprint"].as_str().filter(|f| !f.is_empty())?, d["name"].as_str().unwrap_or(""))))
-        .collect();
+    if let Some((fp, name)) = first_device(&listed).and_then(named_fp) {
+        if pinned.contains(&fp) {
+            return Ok(true);
+        }
+        if !m.tty() {
+            writeln!(
+                out,
+                "Your devices work here once this machine trusts your network's first device, {name} ({fp}). \
+                 Compare its fingerprint with Settings › This device on it, then: pointman init --trust-device {fp}"
+            )?;
+            return Ok(true);
+        }
+        writeln!(
+            out,
+            "Your devices work here once this machine trusts your network's first device. Compare this \
+             fingerprint with Settings › This device on {name}."
+        )?;
+        out.flush()?;
+        let said = m.ask(&format!("Trust {name} ({fp}) here? [y/N] ")).unwrap_or_default();
+        if !(matches!(said.trim().to_lowercase().as_str(), "y" | "yes") && (trust.pin)(&fp)) {
+            writeln!(out, "Not pinned: nothing from your devices opens here until init pins {name}")?;
+        }
+        return Ok(true);
+    }
+    // none in yet: the one pinned here becomes the network's first device
+    if !pinned.is_empty() {
+        return Ok(true); // core hears of it in this node's next heartbeat
+    }
+    let devices: Vec<(String, String)> = listed.iter().filter_map(named_fp).collect();
     if devices.is_empty() {
         writeln!(
             out,
-            "No phone or Mac of yours has its app set up yet. Once one has: pointman devices add \
-             <fingerprint> here (it's under Settings › This device)"
+            "No phone or Mac of yours has its app set up yet. Once one has, pointman init --trust-device \
+             <fingerprint> pins it here (it's under Settings › This device)"
         )?;
         return Ok(true);
     }
     if !m.tty() {
         writeln!(
             out,
-            "Your devices open terminals here once one of them is pinned here, and the rest join from it. Compare \
-             its fingerprint with Settings › This device on it, then: pointman devices add <fingerprint>"
+            "None of your devices is in yet. The one pinned here becomes your network's first device, and the \
+             rest join from it. Compare its fingerprint with Settings › This device on it, then: pointman init \
+             --trust-device <fingerprint>"
         )?;
         for (fp, name) in &devices {
             writeln!(out, "  {fp}  {name}")?;
@@ -424,20 +453,40 @@ fn trust_devices(
     }
     writeln!(
         out,
-        "Terminals from the apps open here for your devices once one of them is pinned here; the rest join from \
-         it. Compare the fingerprint with Settings › This device on that phone or Mac."
+        "None of your devices is in yet: the one you trust here becomes your network's first device, and the \
+         rest join from it. Compare the fingerprint with Settings › This device on that phone or Mac."
     )?;
     out.flush()?;
     for (fp, name) in &devices {
-        let name = if name.is_empty() { "a device" } else { name };
         let said = m.ask(&format!("Trust {name} ({fp}) here? [y/N] ")).unwrap_or_default();
         if matches!(said.trim().to_lowercase().as_str(), "y" | "yes") && (trust.pin)(fp) {
-            writeln!(out, "Your other devices join from {name}: Let in, under Settings › Devices")?;
+            writeln!(
+                out,
+                "{name} is your network's first device: your others join from it (Settings › Devices › Let in)"
+            )?;
             return Ok(true);
         }
     }
-    writeln!(out, "None pinned: pointman devices add <fingerprint> pins one here later")?;
+    writeln!(out, "None pinned: nothing from your devices opens here until init pins one")?;
     Ok(true)
+}
+
+/// `pointman init`'s machine key (thread 8284 [8625]): `sudo pointman machine key` makes it, root's alone, and
+/// registers it, to be let in like a device. sudo asks at the terminal; with nobody there, init says to run it.
+fn machine_key(exe: &Path, m: &mut dyn Machine, out: &mut dyn Write) -> Result<()> {
+    if !m.tty() {
+        writeln!(out, "Then make this machine's key, to be let in like a device: sudo pointman machine key")?;
+        return Ok(());
+    }
+    writeln!(out, "This machine's own key is root's: sudo asks for your password to make it.")?;
+    out.flush()?;
+    let argv: Vec<String> = vec!["sudo".into(), exe.display().to_string(), "machine".into(), "key".into()];
+    match m.run(&argv) {
+        Ok(r) if r.ok => write!(out, "{}", r.stdout)?,
+        Ok(r) => writeln!(out, "sudo pointman machine key didn't: {} (run it yourself later)", r.stderr.trim())?,
+        Err(e) => writeln!(out, "sudo pointman machine key didn't start: {e} (run it yourself later)")?,
+    }
+    Ok(())
 }
 
 // ------------------------------------------------------------------------------- the background service
@@ -1515,7 +1564,7 @@ fn behaviors_from_core(core: &Core, handle: &str) -> Option<Vec<String>> {
 // ------------------------------------------------------------------------------- the commands, on this machine
 
 /// `pointman init` here: core's list of devices with this machine's new token, and `pin` for each one
-/// trusted (`devices add`). Exits 1 when a device named with --trust-device wasn't trusted.
+/// trusted (`devices::pin`). Exits 1 when a device named with --trust-device wasn't trusted.
 pub fn init_here(a: &Init, pin: &mut dyn FnMut(&str) -> bool) -> Result<()> {
     let p = Places::here();
     let mut listed = || {
@@ -1940,9 +1989,10 @@ mod tests {
         assert_eq!(
             text(out),
             format!(
-                "wrote {}\nNo phone or Mac of yours has its app set up yet. Once one has: pointman devices add \
-                 <fingerprint> here (it's under Settings › This device)\n`pointman` is the Rust build now\nrunning \
-                 ai.aurelio.messageboard.node: {}, taking {}; log: {}\n",
+                "wrote {}\nNo phone or Mac of yours has its app set up yet. Once one has, pointman init \
+                 --trust-device <fingerprint> pins it here (it's under Settings › This device)\n`pointman` is the \
+                 Rust build now\nrunning ai.aurelio.messageboard.node: {}, taking {}; log: {}\nThen make this \
+                 machine's key, to be let in like a device: sudo pointman machine key\n",
                 p.agent_toml.display(),
                 bin.display(),
                 NODE_KINDS.join(","),
@@ -2056,7 +2106,8 @@ mod tests {
         let name = format!("{}-rust", config::short_hostname().unwrap());
         assert_eq!(std::fs::read_to_string(units.join("pointman-rust-node.service")).unwrap(), systemd_unit(&name));
         assert!(text(out).ends_with(&format!(
-            "running pointman-rust-node: {}, taking {}; log: journalctl --user -u pointman-rust-node -f\n",
+            "running pointman-rust-node: {}, taking {}; log: journalctl --user -u pointman-rust-node -f\nThen make \
+             this machine's key, to be let in like a device: sudo pointman machine key\n",
             bin.display(),
             NODE_KINDS.join(",")
         )));
@@ -2077,19 +2128,26 @@ mod tests {
         assert_eq!(err, "systemctl failed: Failed to connect to bus: No medium found");
     }
 
+    /// A device as core lists it, with a real key: its fingerprint is worked out from that.
+    fn listed_device(seed: u8, name: &str, state: &str, by: Option<&str>) -> (Value, String) {
+        use base64::Engine;
+        let sk = p256::ecdsa::SigningKey::from_slice(&[seed; 32]).unwrap();
+        let key =
+            base64::engine::general_purpose::STANDARD.encode(sk.verifying_key().to_encoded_point(false).as_bytes());
+        let fp = crate::signed::fingerprint(&key).unwrap();
+        (json!({"fingerprint": "0000-0000-0000-0000", "key": key, "name": name, "state": state, "approved_by": by}), fp)
+    }
+
     #[test]
-    fn init_pins_one_device_the_first_you_say_yes_to() {
+    fn init_pins_your_networks_first_device() {
         let home = scratch("trust");
         let allow = home.join("node-allow.toml");
-        // core's order, oldest first; offered roots first, then joined, then waiting
-        let listed = || {
-            Some(vec![
-                json!({"fingerprint": "5555-6666-7777-8888", "name": null, "key": "k3", "state": "waiting"}),
-                json!({"fingerprint": "XXXX-0000-0000-0000", "name": "Old Mac", "key": "k0", "state": "joined"}),
-                json!({"fingerprint": "1111-2222-3333-4444", "name": "iPhone", "key": "k2", "state": "joined"}),
-                json!({"fingerprint": "AAAA-BBBB-CCCC-DDDD", "name": "Mac", "key": "k", "state": "root"}),
-            ])
-        };
+        // core's order, oldest first: the first device is the oldest that's in and wasn't let in
+        let (old, _) = listed_device(1, "Old iPad", "waiting", None);
+        let (mac, mac_fp) = listed_device(2, "Mac", "root", None);
+        let (phone, _) = listed_device(3, "iPhone", "joined", Some(&mac_fp));
+        let (by_hand, _) = listed_device(4, "iPhone 2", "root", None);
+        let network = vec![old.clone(), mac, phone, by_hand];
         let pinned = std::cell::RefCell::new(Vec::<String>::new());
         let mut pin = |fp: &str| {
             pinned.borrow_mut().push(fp.to_string());
@@ -2097,67 +2155,110 @@ mod tests {
         };
         // named: each is pinned without asking (all of them, even after one fails)
         let mut m = Fake::default();
-        let named = ["XXXX".to_string(), "1111-2222-3333-4444".to_string()];
+        let named = ["XXXX".to_string(), mac_fp.clone()];
         let ok = trust_devices(&named, &allow, &mut m, &mut Vec::new(), Trust { listed: &mut || None, pin: &mut pin });
         assert!(!ok.unwrap());
         assert_eq!(*pinned.borrow(), named);
         pinned.borrow_mut().clear();
-        // nobody at the terminal: the devices, and the command
+
+        // nobody at the terminal: the first device and how to pin it, none of the others
         let mut out = Vec::new();
-        let mut l = listed;
+        let mut l = || Some(network.clone());
         assert!(trust_devices(&[], &allow, &mut m, &mut out, Trust { listed: &mut l, pin: &mut pin }).unwrap());
         assert_eq!(
             text(out),
-            "Your devices open terminals here once one of them is pinned here, and the rest join from it. Compare \
-             its fingerprint with Settings › This device on it, then: pointman devices add <fingerprint>\n  \
-             AAAA-BBBB-CCCC-DDDD  Mac\n  XXXX-0000-0000-0000  Old Mac\n  1111-2222-3333-4444  iPhone\n  \
-             5555-6666-7777-8888  \n"
+            format!(
+                "Your devices work here once this machine trusts your network's first device, Mac ({mac_fp}). \
+                 Compare its fingerprint with Settings › This device on it, then: pointman init --trust-device \
+                 {mac_fp}\n"
+            )
         );
-        // at a terminal: offered in turn until one is pinned (a no, a yes that didn't pin, a yes)
-        let mut m = Fake { tty: true, typed: vec!["n".into(), "y".into(), "yes".into()], ..Default::default() };
+        // at a terminal: asked once, about it alone
+        let mut m = Fake { tty: true, typed: vec!["y".into()], ..Default::default() };
         let mut out = Vec::new();
         assert!(trust_devices(&[], &allow, &mut m, &mut out, Trust { listed: &mut l, pin: &mut pin }).unwrap());
-        assert_eq!(
-            m.asked,
-            [
-                "Trust Mac (AAAA-BBBB-CCCC-DDDD) here? [y/N] ",
-                "Trust Old Mac (XXXX-0000-0000-0000) here? [y/N] ",
-                "Trust iPhone (1111-2222-3333-4444) here? [y/N] "
-            ]
-        );
-        assert_eq!(*pinned.borrow(), ["XXXX-0000-0000-0000", "1111-2222-3333-4444"]);
-        let said = text(out);
-        assert!(said.starts_with("Terminals from the apps open here for your devices once one of them is pinned"));
-        assert!(said.ends_with("Your other devices join from iPhone: Let in, under Settings › Devices\n"), "{said}");
-        // no to all
+        assert_eq!(m.asked, [format!("Trust Mac ({mac_fp}) here? [y/N] ")]);
+        assert_eq!(*pinned.borrow(), [mac_fp.as_str()]);
+        assert!(text(out).starts_with("Your devices work here once this machine trusts your network's first device."));
+        // a no: said what that means
+        let mut m = Fake { tty: true, typed: vec!["n".into()], ..Default::default() };
+        let mut out = Vec::new();
+        assert!(trust_devices(&[], &allow, &mut m, &mut out, Trust { listed: &mut l, pin: &mut pin }).unwrap());
+        assert_eq!(m.asked.len(), 1);
+        assert!(text(out).ends_with("Not pinned: nothing from your devices opens here until init pins Mac\n"));
+
+        // none in yet: offered in turn until a yes, which becomes the first device
+        let (a, _) = listed_device(5, "", "waiting", None);
+        let (b, b_fp) = listed_device(6, "iPhone", "waiting", None);
+        let mut fresh = || Some(vec![a.clone(), b.clone()]);
+        let mut m = Fake { tty: true, typed: vec!["".into(), "yes".into()], ..Default::default() };
+        let mut out = Vec::new();
+        pinned.borrow_mut().clear();
+        assert!(trust_devices(&[], &allow, &mut m, &mut out, Trust { listed: &mut fresh, pin: &mut pin }).unwrap());
+        assert_eq!(m.asked.len(), 2);
+        assert!(m.asked[0].starts_with("Trust a device ("), "{:?}", m.asked);
+        assert_eq!(*pinned.borrow(), [b_fp]);
+        assert!(text(out).ends_with(
+            "iPhone is your network's first device: your others join from it (Settings › Devices › Let in)\n"
+        ));
         let mut m = Fake { tty: true, typed: vec![], ..Default::default() };
         let mut out = Vec::new();
-        assert!(trust_devices(&[], &allow, &mut m, &mut out, Trust { listed: &mut l, pin: &mut pin }).unwrap());
-        assert_eq!(m.asked.len(), 4);
-        assert!(text(out).ends_with("None pinned: pointman devices add <fingerprint> pins one here later\n"));
+        assert!(trust_devices(&[], &allow, &mut m, &mut out, Trust { listed: &mut fresh, pin: &mut pin }).unwrap());
+        assert!(text(out).ends_with("None pinned: nothing from your devices opens here until init pins one\n"));
         // core didn't answer; none set up yet
         let mut out = Vec::new();
         assert!(trust_devices(&[], &allow, &mut m, &mut out, Trust { listed: &mut || None, pin: &mut pin }).unwrap());
         assert_eq!(
             text(out),
-            "(core didn't list your devices: pointman devices add <fingerprint> pins one here later)\n"
+            "(core didn't list your devices: nothing from them opens here until init pins your first device)\n"
         );
         let mut out = Vec::new();
         assert!(trust_devices(&[], &allow, &mut m, &mut out, Trust { listed: &mut || Some(vec![]), pin: &mut pin })
             .unwrap());
         assert!(text(out).starts_with("No phone or Mac of yours has its app set up yet."));
 
-        // a root here already: nothing to ask, and core isn't asked
+        // the first device pinned here already: nothing to ask
         std::fs::write(
             &allow,
-            "workspace = \"ws_1\"\n[[devices]]\nname = \"iPhone\"\nkey = \"k\"\nfingerprint = \"AAAA-BBBB-CCCC-DDDD\"\n",
+            format!(
+                "workspace = \"ws_1\"\n[[devices]]\nname = \"Mac\"\nkey = \"{}\"\nfingerprint = \"{mac_fp}\"\n",
+                network[1]["key"].as_str().unwrap()
+            ),
         )
         .unwrap();
         let mut m = Fake { tty: true, typed: vec!["y".into()], ..Default::default() };
         let mut out = Vec::new();
-        let mut asked = || -> Option<Vec<Value>> { panic!("core asked with a root here") };
-        assert!(trust_devices(&[], &allow, &mut m, &mut out, Trust { listed: &mut asked, pin: &mut pin }).unwrap());
+        assert!(trust_devices(&[], &allow, &mut m, &mut out, Trust { listed: &mut l, pin: &mut pin }).unwrap());
         assert!(out.is_empty() && m.asked.is_empty());
+    }
+
+    #[test]
+    fn init_makes_the_machines_key_with_sudo() {
+        let exe = Path::new("/home/j/.local/bin/pointman-node");
+        // at a terminal: sudo runs it, and what it said is passed on
+        let said = vec![("sudo /home/j/.local/bin/pointman-node".into(), "Made studio's key\n".into())];
+        let mut m = Fake { tty: true, said, ..Default::default() };
+        let mut out = Vec::new();
+        machine_key(exe, &mut m, &mut out).unwrap();
+        assert_eq!(m.ran, [vec!["sudo", "/home/j/.local/bin/pointman-node", "machine", "key"]]);
+        assert_eq!(
+            text(out),
+            "This machine's own key is root's: sudo asks for your password to make it.\nMade studio's key\n"
+        );
+        // sudo said no: how to do it later, and init goes on
+        let fail = vec![("sudo".into(), "sudo: 3 incorrect password attempts\n".into())];
+        let mut m = Fake { tty: true, fail, ..Default::default() };
+        let mut out = Vec::new();
+        machine_key(exe, &mut m, &mut out).unwrap();
+        assert!(text(out).ends_with(
+            "sudo pointman machine key didn't: sudo: 3 incorrect password attempts (run it yourself later)\n"
+        ));
+        // nobody at the terminal: nothing run, what to run
+        let mut m = Fake::default();
+        let mut out = Vec::new();
+        machine_key(exe, &mut m, &mut out).unwrap();
+        assert!(m.ran.is_empty());
+        assert_eq!(text(out), "Then make this machine's key, to be let in like a device: sudo pointman machine key\n");
     }
 
     #[test]

@@ -16,6 +16,8 @@ pub const PATHS: &[(&str, &str)] = &[
     ("GET", "/v1/node/channels"),
     ("GET", "/v1/node/status"),
     ("GET", "/v1/node/devices"),
+    ("POST", "/v1/node/devices"),
+    ("POST", "/v1/node/devices/{device}/join"),
     ("POST", "/v1/node/dms"),
     ("POST", "/v1/node/channels/{channel_id}/messages"),
     ("POST", "/v1/node/agent/vault/redeem"),
