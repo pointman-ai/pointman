@@ -682,10 +682,11 @@ enum ThemeKeyStop: Hashable {
     }
 }
 
-/// How the arrows go through Settings › Theme (settingsux's Appearance, thread 649 [9171]). In the grid, ← and
-/// → go to the tile before or after, ↑ and ↓ a row up or down, to the tile nearest below or above that you
-/// can pick, and off the grid's top or bottom to the pickers above it or the switches below it. Elsewhere ↑
-/// and ↓ go along `order`. A locked or broken theme is never a stop.
+/// How the arrows go through Settings › Theme (settingsux's Appearance, thread 649 [9171], [9253]). In the grid,
+/// → goes to the next tile, on to the next row; ← to the one before in its row, and from its first back to the
+/// sidebar; ↑ and ↓ a row up or down, to the tile nearest above or below that you can pick, and off the grid's
+/// top or bottom to the pickers above it or the switches below it. Elsewhere ↑ and ↓ go along `order`. A
+/// locked or broken theme is never a stop.
 struct ThemeKeyMap: Equatable {
     enum Arrow { case up, down, left, right }
 
@@ -715,11 +716,14 @@ struct ThemeKeyMap: Equatable {
     func step(from stop: ThemeKeyStop, _ arrow: Arrow) -> ThemeKeyStop? {
         if let at = tiles.firstIndex(of: stop) {
             switch arrow {
-            case .left, .right:
-                let by = arrow == .right ? 1 : -1
-                var i = at + by
-                while tiles.indices.contains(i), tiles[i] == nil { i += by }
+            case .right:                                   // on along the rows
+                var i = at + 1
+                while tiles.indices.contains(i), tiles[i] == nil { i += 1 }
                 return tiles.indices.contains(i) ? tiles[i] : nil
+            case .left:                                    // back along its row; from its first, the sidebar's
+                var i = at - 1
+                while i >= at - at % columns, tiles[i] == nil { i -= 1 }
+                return i >= at - at % columns ? tiles[i] : nil
             case .up, .down:
                 let by = arrow == .down ? 1 : -1, column = at % columns
                 var row = at / columns + by
