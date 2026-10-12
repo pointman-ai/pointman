@@ -19,9 +19,11 @@
 //!    as resident sessions start, so core reaches it, wakes it and opens its terminal. If that doesn't take,
 //!    `claude --resume <id>` is typed back into its old pane, where its shell is, so nobody's cut off.
 //!
-//! A conversation that isn't running anywhere (its session closed, as shipwright's was on 12 Oct) moves the same
-//! way with no pane: the ask names it (`session_id`), no Claude Code process has it open (Claude Code's session
-//! registry), its transcript gives its folder, and step 5 starts it.
+//! The CLI asks core which conversation the agent is (James and loupe, thread 8162 [8210], [8211]), and the node
+//! finds it from that alone: running in a pane of any herdr session on this machine (as above), running
+//! outside herdr (refused: end it there first), or closed (no Claude Code process has it open, by Claude
+//! Code's session registry), when its transcript gives its folder and step 5 starts it, as shipwright's was
+//! on 12 Oct. An agent core knows no conversation of starts fresh (`fresh`) in the folder core registered.
 //!
 //! Each step is kept (`agent.move.status`) and logged; `agent.move.cancel` stops a move still waiting. The ops
 //! come only from the node's socket (this user's, 0600): core can't move a session.
@@ -80,6 +82,12 @@ pub struct Ask {
     /// How long to wait for it to be idle, in seconds [default: 4 hours].
     #[serde(default)]
     pub wait_secs: Option<u64>,
+    /// A conversation that's never been (core knows none of the agent's): `session_id` is its new id, started
+    /// in `folder`.
+    #[serde(default)]
+    pub fresh: bool,
+    #[serde(default)]
+    pub folder: Option<String>,
 }
 
 /// A conversation's transcript, `<claude dir>/projects/<project>/<id>.jsonl`: under `folder`'s name first,
@@ -189,13 +197,30 @@ impl Move {
     }
 }
 
-/// The session a move found: its herdr session's client and the pane's agent (none for a closed one), its
-/// conversation and folder.
+/// The session a move found: its herdr session, pane and client and the pane's agent (none for a closed or
+/// fresh one), its conversation and folder.
 struct Found {
     herdr: Option<Client>,
+    herdr_session: String,
+    pane: String,
     session_id: String,
     folder: String,
     status: Option<AgentStatus>,
+    fresh: bool,
+}
+
+/// This machine's herdr sessions that are running: (name, socket), the default one too.
+fn herdr_sessions() -> Vec<(String, PathBuf)> {
+    let Ok(dir) = pointman_herdr::socket::config_dir() else { return Vec::new() };
+    let mut out = vec![("default".to_string(), dir.join(pointman_herdr::socket::SOCKET_FILE))];
+    if let Ok(entries) = std::fs::read_dir(dir.join("sessions")) {
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            out.push((name, e.path().join(pointman_herdr::socket::SOCKET_FILE)));
+        }
+    }
+    out.retain(|(_, sock)| sock.exists());
+    out
 }
 
 pub struct Moves {
@@ -268,58 +293,96 @@ impl Moves {
         }
     }
 
-    /// A conversation no process has open: saved, and its folder from its transcript.
-    async fn find_closed(&self, ask: &Ask) -> Result<Found, String> {
+    /// The session to move: in the pane the ask names; else its conversation wherever it is ([`Moves::locate`]):
+    /// a pane of any herdr session here, or closed; else (`fresh`) a new one in core's folder for it.
+    async fn find(&self, ask: &Ask) -> Result<Found, String> {
+        if !ask.herdr_session.is_empty() || !ask.pane.is_empty() {
+            return self.find_in_pane(ask, &ask.herdr_session, &ask.pane).await;
+        }
         let id = ask.session_id.clone().filter(|s| crate::wakes::valid_uuid(s)).ok_or(
-            "session_id: the conversation to move (a UUID), or herdr_session and pane: where the session runs now",
+            "session_id: the agent's conversation (a UUID), or herdr_session and pane: where the session runs now",
         )?;
+        if ask.fresh {
+            let folder = ask.folder.clone().filter(|f| !f.is_empty()).ok_or("folder: where it starts")?;
+            return Ok(Found {
+                herdr: None,
+                herdr_session: String::new(),
+                pane: String::new(),
+                session_id: id,
+                folder,
+                status: None,
+                fresh: true,
+            });
+        }
         let dir = self.claude_dir.clone();
+        let open = crate::runs::off_runtime(|| running(&dir, &id));
+        if let Some(pid) = open {
+            let own = self.sessions.herdr_session().to_string();
+            return match self.locate(&id).await {
+                Some((s, _)) if s == own => Err(format!("conversation {id} runs in the node's own herdr session already")),
+                Some((s, p)) => self.find_in_pane(ask, &s, &p).await,
+                None => Err(format!(
+                    "conversation {id} runs outside herdr (pid {pid}), where the node can't end it: end it there, then \
+                     move it again"
+                )),
+            };
+        }
         let folder = crate::runs::off_runtime(|| {
-            if let Some(pid) = running(&dir, &id) {
-                return Err(format!(
-                    "conversation {id} is open in Claude Code (pid {pid}): move it from its pane (in it, or with \
-                     --pane and --herdr-session)"
-                ));
-            }
             let t = transcript(&dir, None, &id)
                 .ok_or_else(|| format!("Claude Code has no conversation {id} on this machine"))?;
             resume_folder(&t, None)
         })?;
-        Ok(Found { herdr: None, session_id: id, folder, status: None })
+        Ok(Found {
+            herdr: None,
+            herdr_session: String::new(),
+            pane: String::new(),
+            session_id: id,
+            folder,
+            status: None,
+            fresh: false,
+        })
     }
 
-    /// The pane's session: Claude Code, its conversation saved, in a herdr session other than the node's. With
-    /// no pane, a closed conversation ([`Moves::find_closed`]).
-    async fn find(&self, ask: &Ask) -> Result<Found, String> {
-        let own = self.sessions.herdr_session();
-        if ask.herdr_session.is_empty() && ask.pane.is_empty() {
-            return self.find_closed(ask).await;
+    /// The herdr session and pane a conversation runs in, among this machine's herdr sessions.
+    async fn locate(&self, session_id: &str) -> Option<(String, String)> {
+        for (name, sock) in crate::runs::off_runtime(herdr_sessions) {
+            let Ok(Ok(c)) = tokio::time::timeout(Duration::from_secs(2), Client::connect(SocketTarget::Path(sock))).await
+            else {
+                continue;
+            };
+            let Ok(Ok(agents)) = tokio::time::timeout(Duration::from_secs(5), c.agent_list()).await else { continue };
+            if let Some(a) = agents.iter().find(|a| claude_session(a).as_deref() == Some(session_id)) {
+                return Some((name, a.pane_id.clone()));
+            }
         }
-        if ask.herdr_session.is_empty() || ask.pane.is_empty() {
+        None
+    }
+
+    /// The session in a pane: Claude Code, its conversation saved, in a herdr session other than the node's.
+    async fn find_in_pane(&self, ask: &Ask, herdr_session: &str, pane: &str) -> Result<Found, String> {
+        let own = self.sessions.herdr_session();
+        if herdr_session.is_empty() || pane.is_empty() {
             return Err("herdr_session and pane: where the session runs now".into());
         }
-        if ask.herdr_session == own {
-            return Err(format!("pane {} is in the node's own herdr session ({own}) already", ask.pane));
+        if herdr_session == own {
+            return Err(format!("pane {pane} is in the node's own herdr session ({own}) already"));
         }
-        let target = SocketTarget::session(&ask.herdr_session).map_err(|e| e.to_string())?;
+        let target = SocketTarget::session(herdr_session).map_err(|e| e.to_string())?;
         let herdr = Client::connect(target)
             .await
-            .map_err(|e| format!("herdr session {} isn't running ({})", ask.herdr_session, herr(&e)))?;
-        let agent = herdr.agent_get(&ask.pane).await.map_err(|e| match e.code() {
-            Some(c) if c.contains("not_found") => {
-                format!("herdr session {} has no agent in pane {}", ask.herdr_session, ask.pane)
-            }
+            .map_err(|e| format!("herdr session {herdr_session} isn't running ({})", herr(&e)))?;
+        let agent = herdr.agent_get(pane).await.map_err(|e| match e.code() {
+            Some(c) if c.contains("not_found") => format!("herdr session {herdr_session} has no agent in pane {pane}"),
             _ => herr(&e),
         })?;
         let session_id = claude_session(&agent).ok_or_else(|| {
             format!(
-                "pane {} runs {}, not a Claude Code session herdr knows the id of (Claude Code tells herdr at start)",
-                ask.pane,
+                "pane {pane} runs {}, not a Claude Code session herdr knows the id of (Claude Code tells herdr at start)",
                 agent.agent.as_deref().unwrap_or("nothing herdr recognises")
             )
         })?;
         if let Some(want) = ask.session_id.as_deref().filter(|w| !w.is_empty() && *w != session_id) {
-            return Err(format!("pane {} runs session {session_id}, not {want}", ask.pane));
+            return Err(format!("pane {pane} runs session {session_id}, not {want}"));
         }
         let cwd = agent.cwd.clone().or(agent.foreground_cwd.clone());
         let dir = self.claude_dir.clone();
@@ -330,7 +393,15 @@ impl Moves {
             )?;
             resume_folder(&t, cwd.as_deref())
         })?;
-        Ok(Found { herdr: Some(herdr), session_id, folder, status: Some(agent.agent_status) })
+        Ok(Found {
+            herdr: Some(herdr),
+            herdr_session: herdr_session.to_string(),
+            pane: pane.to_string(),
+            session_id,
+            folder,
+            status: Some(agent.agent_status),
+            fresh: false,
+        })
     }
 
     fn spec(ask: &Ask, found: &Found) -> MoveSpec {
@@ -342,6 +413,7 @@ impl Moves {
             mcp: ask.mcp.clone().unwrap_or_default(),
             mcp_servers: ask.mcp_servers.clone(),
             permissions: ask.permissions.clone(),
+            fresh: found.fresh,
         }
     }
 
@@ -349,9 +421,14 @@ impl Moves {
     async fn check(&self, ask: &Ask) -> Answer {
         let found = self.find(ask).await?;
         let plan = self.waker.plan_move(&Self::spec(ask, &found)).await?;
+        let state = match found.status {
+            Some(s) => sessions::map_status(s).as_str(),
+            None if found.fresh => "new",
+            None => "closed",
+        };
         Ok(json!({"ok": true, "machine": self.machine, "herdr_session": self.sessions.herdr_session(),
-                  "session_id": found.session_id, "folder": plan.folder,
-                  "state": found.status.map_or("closed", |s| sessions::map_status(s).as_str()),
+                  "session_id": found.session_id, "folder": plan.folder, "state": state,
+                  "from_herdr_session": found.herdr_session, "from_pane": found.pane,
                   "servers": plan.servers, "left_out": plan.left_out}))
     }
 
@@ -377,8 +454,8 @@ impl Moves {
                 state: "waiting",
                 steps: Vec::new(),
                 cancel: cancel.clone(),
-                herdr_session: ask.herdr_session.clone(),
-                pane: ask.pane.clone(),
+                herdr_session: found.herdr_session.clone(),
+                pane: found.pane.clone(),
                 error: None,
                 new_pane: None,
             },
@@ -386,8 +463,10 @@ impl Moves {
         let found_it = if found.herdr.is_some() {
             format!(
                 "found session {} in pane {} of herdr session {}, in {}",
-                found.session_id, ask.pane, ask.herdr_session, found.folder
+                found.session_id, found.pane, found.herdr_session, found.folder
             )
+        } else if found.fresh {
+            format!("no conversation of its own yet: a new one, {}, in {}", found.session_id, found.folder)
         } else {
             format!("found conversation {}, open nowhere, in {}", found.session_id, found.folder)
         };
@@ -437,6 +516,9 @@ impl Moves {
             m.state = "moving";
         }
         self.step(handle, format!("starting it in the node's herdr session {}", self.sessions.herdr_session()));
+        if spec.fresh {
+            info!("move @{handle}: starting afresh, as core knows no conversation of it");
+        }
         let (new_pane, state) =
             self.waker.start_moved(&spec).await.map_err(|e| ("failed", format!("it didn't start in the node: {e}")))?;
         if let Some(m) = self.moves.lock().unwrap().get_mut(handle) {
@@ -462,7 +544,8 @@ impl Moves {
         wait: Duration,
     ) -> Result<(), (&'static str, String)> {
         let handle = ask.handle.as_str();
-        let (old_session, pane) = (ask.herdr_session.as_str(), ask.pane.as_str());
+        let (old_session, pane) = (found.herdr_session.clone(), found.pane.clone());
+        let (old_session, pane) = (old_session.as_str(), pane.as_str());
         let Some(mut herdr) = found.herdr else { return Err(("failed", "no pane to move it from".into())) };
         let failed = |why: String| ("failed", why);
         self.step(handle, "waiting until it's idle, with nothing in its prompt box".into());

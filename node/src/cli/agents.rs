@@ -254,12 +254,66 @@ fn steps(status: &Value, seen: usize, out: &mut dyn Write) -> Result<usize> {
     Ok(all.len().max(seen))
 }
 
-/// `register`: core's `PUT …/agents/{handle}/registration` as you, its answer the agent's settings (AgentOut).
+/// Core as you, as `agents move` needs it (a test's own stands in).
+pub trait Person {
+    /// `GET …/agents/{handle}/session`: the agent's conversation and folder as core knows them, each null when
+    /// it doesn't.
+    fn session(&mut self, handle: &str) -> Result<Value>;
+    /// `PUT …/agents/{handle}/registration`: its answer, the agent's settings (AgentOut).
+    fn register(&mut self, handle: &str, body: &Value) -> Result<Value>;
+}
+
+/// An answer's text field, "" when it has none.
+fn field(v: &Value, k: &str) -> String {
+    v[k].as_str().unwrap_or_default().to_string()
+}
+
+/// The move as the node is asked for it, from what the command was given: a pane it names, else (or with
+/// `--session`) the agent's conversation core knows, which the node finds wherever it is, else a new one in
+/// the agent's folder.
+fn target(a: &Move, h: &str, here: &Here, core: &mut dyn Person) -> Result<Value> {
+    let base = |more: Value| {
+        let mut v = json!({"op": "agent.move.check", "handle": h});
+        v.as_object_mut().expect("an object").extend(more.as_object().cloned().unwrap_or_default());
+        v
+    };
+    match (a.herdr_session, a.pane) {
+        (Some(s), Some(p)) => return Ok(base(json!({"herdr_session": s, "pane": p}))),
+        (None, Some(p)) => {
+            let s = here.pane.as_ref().map(|_| here.herdr_session.clone().unwrap_or_else(|| "default".into()));
+            let s = s.ok_or_else(|| anyhow!("--herdr-session: the herdr session pane {p} is in"))?;
+            return Ok(base(json!({"herdr_session": s, "pane": p})));
+        }
+        (Some(_), None) => bail!("--pane: the pane it runs in (`herdr --session <name> agent list` lists them)"),
+        (None, None) => {}
+    }
+    if let Some(id) = a.session {
+        return Ok(base(json!({"session_id": id})));
+    }
+    let known = core
+        .session(h)
+        .map_err(|e| anyhow!("@{h} not moved: asking core which conversation it is: {e:#}"))?;
+    match known["session_id"].as_str().filter(|s| !s.is_empty()) {
+        Some(id) => Ok(base(json!({"session_id": id}))),
+        None => {
+            let folder = known["folder"].as_str().filter(|f| !f.is_empty()).ok_or_else(|| {
+                anyhow!(
+                    "@{h} not moved: core knows no conversation or folder of it. Run this in its session's pane, or \
+                     register it first: pointman agents register {h} --machine M --folder F"
+                )
+            })?;
+            Ok(base(json!({"session_id": super::setup::uuid4(), "fresh": true, "folder": folder})))
+        }
+    }
+}
+
+/// `pointman agents move`: as above, with `core` as you (only asked once it's needed, as it may ask you to
+/// allow it) and `node` this machine's.
 pub fn move_agent(
     a: &Move,
     here: &Here,
     node: &dyn Node,
-    register: &mut dyn FnMut(&str, &Value) -> Result<Value>,
+    core: &mut dyn Person,
     poll: Duration,
     out: &mut dyn Write,
 ) -> Result<()> {
@@ -284,29 +338,10 @@ pub fn move_agent(
         }
         return Ok(());
     }
-    if let Some(id) = a.session {
-        // a closed conversation: no pane, nothing to wait for or end
-        if a.pane.is_some() || a.herdr_session.is_some() {
-            bail!("--session is for a conversation that isn't running: no --pane or --herdr-session");
-        }
-        return move_closed(a, &h, id, node, register, poll, out);
+    if a.session.is_some() && (a.pane.is_some() || a.herdr_session.is_some()) {
+        bail!("--session names a conversation for the node to find: no --pane or --herdr-session");
     }
-    let (session, pane) = match (a.herdr_session, a.pane, &here.pane) {
-        (Some(s), Some(p), _) => (s.to_string(), p.to_string()),
-        (None, Some(p), Some(_)) => (here.herdr_session.clone().unwrap_or_else(|| "default".into()), p.to_string()),
-        (None, Some(p), None) => bail!("--herdr-session: the herdr session pane {p} is in"),
-        (Some(_), None, _) => bail!("--pane: the pane it runs in (`herdr --session <name> agent list` lists them)"),
-        (None, None, Some(p)) => (here.herdr_session.clone().unwrap_or_else(|| "default".into()), p.clone()),
-        (None, None, None) => bail!(
-            "run it in the session's own pane, or say where the session is: --pane <id> --herdr-session <name> \
-             (`herdr --session <name> agent list` lists them)"
-        ),
-    };
-    let inside =
-        here.pane.as_deref() == Some(pane.as_str()) && here.herdr_session.as_deref().unwrap_or("default") == session;
-    let expected = if inside { here.session_id.clone() } else { None };
-    let mut ask = json!({"op": "agent.move.check", "handle": h, "herdr_session": session, "pane": pane,
-                         "session_id": expected});
+    let mut ask = target(a, &h, here, core)?;
     let found = node.ask(&ask).map_err(|e| match e.to_string() {
         // a node from before `agents move` takes the line as a session op it doesn't know
         s if s.contains("no op \"agent.move") => {
@@ -316,20 +351,26 @@ pub fn move_agent(
         }
         _ => anyhow!("@{h} not moved: {e:#}"),
     })?;
-    let text = |k: &str| found[k].as_str().unwrap_or_default().to_string();
-    let (machine, folder, session_id) = (text("machine"), text("folder"), text("session_id"));
-    let servers: Vec<&str> =
-        found["servers"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let (machine, folder, session_id) = (field(&found, "machine"), field(&found, "folder"), field(&found, "session_id"));
+    let (from_session, from_pane) = (field(&found, "from_herdr_session"), field(&found, "from_pane"));
+    // run in the session itself: it ends once this turn is over, so the node goes on alone
+    let inside = !from_pane.is_empty()
+        && here.pane.as_deref() == Some(from_pane.as_str())
+        && here.herdr_session.as_deref().unwrap_or("default") == from_session;
+    let state = field(&found, "state");
+    let what = match state.as_str() {
+        "new" => format!("@{h} has no conversation core knows of: a new one starts in {folder}."),
+        "closed" => format!("@{h}'s conversation {session_id} isn't running anywhere: it starts in {folder}."),
+        _ => format!("@{h}: session {session_id} in pane {from_pane} of herdr session {from_session} ({state}), in {folder}."),
+    };
+    writeln!(out, "{what}")?;
     if a.dry_run {
-        writeln!(
-            out,
-            "@{h}: session {session_id} in pane {pane} of herdr session {session} ({}), in {folder}.",
-            text("state")
-        )?;
+        let servers: Vec<&str> =
+            found["servers"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
         writeln!(
             out,
             "It can start in the node's herdr session {} on {machine}, with {}.",
-            text("herdr_session"),
+            field(&found, "herdr_session"),
             servers.join(", ")
         )?;
         let left: Vec<&str> =
@@ -341,16 +382,17 @@ pub fn move_agent(
                 left.join(", ")
             )?;
         }
-        writeln!(
-            out,
-            "Dry run: nothing changed. Without --dry-run, @{h} is registered with core (as you), then once it's idle \
-             the node ends it there with /exit and resumes it in its own herdr session."
-        )?;
+        let then = if from_pane.is_empty() {
+            "the node starts it in its own herdr session"
+        } else {
+            "once it's idle the node ends it there with /exit and resumes it in its own herdr session"
+        };
+        writeln!(out, "Dry run: nothing changed. Without --dry-run, @{h} is registered with core (as you), then {then}.")?;
         return Ok(());
     }
     let body =
         json!({"machine": machine, "folder": folder, "client": "claude", "resident": true, "session_id": session_id});
-    let agent = register(&h, &body).map_err(|e| anyhow!("@{h} not moved: registering it with core: {e:#}"))?;
+    let agent = core.register(&h, &body).map_err(|e| anyhow!("@{h} not moved: registering it with core: {e:#}"))?;
     writeln!(out, "Registered @{h} on {machine} in {folder}: core wakes it there.")?;
     ask["op"] = json!("agent.move");
     for k in ["model", "mcp", "mcp_servers", "permissions"] {
@@ -363,7 +405,7 @@ pub fn move_agent(
             out,
             "The node moves it once this turn is over: it waits until the session is idle, ends it with /exit and \
              resumes it in herdr session {}. `pointman agents move {h} --status` says how it went.",
-            text("herdr_session")
+            field(&found, "herdr_session")
         )?;
         return Ok(());
     }
@@ -383,66 +425,38 @@ pub fn move_agent(
     }
 }
 
-/// `--session`: a conversation no process has open, registered with it and started in the node.
-fn move_closed(
-    a: &Move,
-    h: &str,
-    id: &str,
-    node: &dyn Node,
-    register: &mut dyn FnMut(&str, &Value) -> Result<Value>,
-    poll: Duration,
-    out: &mut dyn Write,
-) -> Result<()> {
-    let mut ask = json!({"op": "agent.move.check", "handle": h, "session_id": id});
-    let found = node.ask(&ask).map_err(|e| anyhow!("@{h} not moved: {e:#}"))?;
-    let text = |k: &str| found[k].as_str().unwrap_or_default().to_string();
-    let (machine, folder) = (text("machine"), text("folder"));
-    if a.dry_run {
-        writeln!(out, "@{h}: conversation {id}, open nowhere, in {folder}.")?;
-        writeln!(out, "It can start in the node's herdr session {} on {machine}.", text("herdr_session"))?;
-        writeln!(
-            out,
-            "Dry run: nothing changed. Without --dry-run, @{h} is registered with core (as you) and started there."
-        )?;
-        return Ok(());
-    }
-    let body = json!({"machine": machine, "folder": folder, "client": "claude", "resident": true, "session_id": id});
-    let agent = register(h, &body).map_err(|e| anyhow!("@{h} not moved: registering it with core: {e:#}"))?;
-    writeln!(out, "Registered @{h} on {machine} in {folder}: core wakes it there.")?;
-    ask["op"] = json!("agent.move");
-    for k in ["model", "mcp", "mcp_servers", "permissions"] {
-        ask[k] = agent[k].clone();
-    }
-    let first = node.ask(&ask).map_err(|e| anyhow!("@{h} not moved: {e:#}"))?;
-    let mut seen = steps(&first, 0, out)?;
-    loop {
-        std::thread::sleep(poll);
-        let s = node.ask(&json!({"op": "agent.move.status", "handle": h}))?;
-        seen = steps(&s, seen, out)?;
-        match s["state"].as_str() {
-            Some("done") => return Ok(()),
-            Some("failed" | "cancelled") => bail!("@{h} not moved: {}", s["why"].as_str().unwrap_or("it stopped")),
-            _ => {}
+/// Core as you, made at its first use: it may ask you (the Keychain) to allow it.
+struct LazyPerson(Option<AsPerson>);
+
+impl LazyPerson {
+    fn core(&mut self) -> Result<&AsPerson> {
+        if self.0.is_none() {
+            let board = super::board()?;
+            let c = board
+                .as_person()
+                .map_err(|e| anyhow!(e.to_string().replacen("this acts", "moving an agent acts", 1)))?;
+            let ws = super::api::workspace(&c)?;
+            self.0 = Some(AsPerson { core: c, ws });
         }
+        Ok(self.0.as_ref().expect("made above"))
+    }
+}
+
+impl Person for LazyPerson {
+    fn session(&mut self, handle: &str) -> Result<Value> {
+        let c = self.core()?;
+        c.core.get(&format!("/v1/workspaces/{}/agents/{}/session", c.ws, super::health::encode(handle)))
+    }
+
+    fn register(&mut self, handle: &str, body: &Value) -> Result<Value> {
+        Registry::register(self.core()?, handle, body)
     }
 }
 
 pub fn move_here(a: &Move, socket: Option<&Path>) -> Result<()> {
     let socket = socket.map(crate::config::expand).unwrap_or_else(crate::config::default_socket);
     let node = Socket(socket);
-    let mut core: Option<AsPerson> = None;
-    let mut register = |handle: &str, body: &Value| -> Result<Value> {
-        if core.is_none() {
-            let board = super::board()?;
-            let c = board.as_person().map_err(|e| {
-                anyhow!(e.to_string().replacen("this acts", "moving an agent registers it, which acts", 1))
-            })?;
-            let ws = super::api::workspace(&c)?;
-            core = Some(AsPerson { core: c, ws });
-        }
-        core.as_ref().expect("made above").register(handle, body)
-    };
-    move_agent(a, &Here::from_env(), &node, &mut register, Duration::from_secs(1), &mut std::io::stdout())
+    move_agent(a, &Here::from_env(), &node, &mut LazyPerson(None), Duration::from_secs(1), &mut std::io::stdout())
 }
 
 #[cfg(test)]

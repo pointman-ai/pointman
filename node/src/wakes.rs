@@ -1071,6 +1071,8 @@ pub struct MoveSpec {
     pub mcp: String,
     pub mcp_servers: Vec<String>,
     pub permissions: Vec<String>,
+    /// A conversation that's never been: started with `--session-id`, not resumed.
+    pub fresh: bool,
 }
 
 impl MoveSpec {
@@ -1101,7 +1103,7 @@ impl MoveSpec {
             permission_mode: "auto".into(),
             allowed_tools: Vec::new(),
             session_id: self.session_id.clone(),
-            resume: true,
+            resume: !self.fresh,
             // argv's first argument, which resume_argv drops: a moved session starts with no prompt
             prompt: "(moved)".into(),
             behaviors: Vec::new(),
@@ -1783,11 +1785,17 @@ impl Waker {
         let _one = lock.lock().await;
         let wake = spec.wake()?;
         let c = crate::runs::off_runtime(|| self.configure(wake, true))?;
-        let argv = resume_argv(&c.argv);
+        // with no prompt; a new one starts under its id, and resumes as any other from then on
+        let resume = resume_argv(&c.argv);
+        let argv: Vec<String> = if spec.fresh {
+            c.argv.iter().enumerate().filter(|(i, _)| *i != 1).map(|(_, a)| a.clone()).collect()
+        } else {
+            resume.clone()
+        };
         let base = BTreeMap::from([("PATH".to_string(), session_path())]);
         let mut launched = Launched {
             handle: spec.handle.clone(),
-            argv: argv.clone(),
+            argv: resume,
             folder: c.folder.to_string_lossy().into_owned(),
             label: sessions::tab_label(&spec.handle),
             env: base.clone(),
@@ -2212,6 +2220,7 @@ mod tests {
             mcp: "board".into(),
             mcp_servers: vec!["linear".into()],
             permissions: vec![],
+            fresh: false,
         };
         let w = spec.wake().unwrap();
         assert!(w.resident && w.resume && w.client == "claude" && w.mcp == Mcp::Board);
@@ -2231,7 +2240,9 @@ mod tests {
             assert!(bad.wake().is_err(), "{bad:?}");
         }
         // core's registry says board when it has nothing else
-        assert_eq!(MoveSpec { mcp: String::new(), ..spec }.wake().unwrap().mcp, Mcp::Board);
+        assert_eq!(MoveSpec { mcp: String::new(), ..spec.clone() }.wake().unwrap().mcp, Mcp::Board);
+        // an agent with no conversation yet starts a new one under its id
+        assert!(!MoveSpec { fresh: true, ..spec }.wake().unwrap().resume);
     }
 
     #[test]

@@ -1401,7 +1401,7 @@ fn board_override(d: &Value, agent: &WakeAgent, session: &str, machine: &str, r:
 }
 
 /// A random (v4) UUID, for the session's id.
-fn uuid4() -> String {
+pub(crate) fn uuid4() -> String {
     let mut b = [0u8; 16];
     if std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).is_err() {
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
