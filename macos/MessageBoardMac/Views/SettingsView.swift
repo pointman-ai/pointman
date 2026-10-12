@@ -11,7 +11,7 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section { AboutHeader() }            // the brand's lockup and the version (thread 7991)
-            ThemeSettings(title: "Theme")      // the themes, then Background and Motion: one run of keys (MB-380)
+            ThemeSettings(style: .grid)      // the themes, then Background, Motion and Vignette: one run of keys (MB-380)
             Section("Board") {
                 if let api = model.api {
                     LabeledContent("Server", value: api.baseURL.absoluteString)
