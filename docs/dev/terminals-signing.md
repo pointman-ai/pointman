@@ -138,9 +138,12 @@ somewhere should also be unpinned there (`pointman devices remove`).
 1. A new device registers its key, as §1. Your other devices show it as waiting: `GET /v1/me/devices`
    gives each one `state` (`root`, `joined` or `waiting`), `approved_by` and `roots_on` (the machines that
    pinned it), and a change is a `device.updated` event.
-2. On any device that's in, **Let in** signs `device.join` for the waiting one, with no prompt: `POST
-   /v1/me/devices/{device}/join {signed}`. Core checks that the signer is one of the same person's devices
-   that's in, that the signature verifies, and the `ts` and nonce, then keeps it and audits it.
+2. On any device that's in, **Let in** signs `device.join` for one that has no join yet, with no prompt:
+   `POST /v1/me/devices/{device}/join {signed}`. That's a waiting device, or a root on some machines that
+   was never let in (pm-cli, 8284 [8314]): without a join it's trusted only where it's pinned. Core checks
+   that the signer is one of the same person's devices that's in, that the signature verifies, and the `ts`
+   and nonce, then keeps it and audits it. Two roots may let each other in: a chain never takes a device
+   twice, so either one can be the root a new machine pins.
 3. **Remove** signs `device.leave`: `POST /v1/me/devices/{device}/leave {signed}`. Core takes out that
    device and every join that hangs from it, and audits it.
 
