@@ -97,10 +97,12 @@ final class ThemeTests: XCTestCase {
         }
         let registry = ThemeRegistry(cache: nil)
         XCTAssertEqual(registry.builtIns.count, files.count, "each loads")
-        XCTAssertEqual(registry.theme("dawn")?.scheme, .light, "Automatic's by day")
+        XCTAssertEqual(registry.theme(LookDefaults.day)?.scheme, .light, "Automatic's by day")
+        XCTAssertEqual(registry.theme(LookDefaults.night)?.scheme, .dark, "and by night")
+        XCTAssertEqual(registry.theme("dawn")?.scheme, .light, "kept by day where it was set up before Day")
         XCTAssertEqual(registry.theme("pulse")?.scheme, .dark, "and by night")
-        XCTAssertEqual(Array(registry.builtIns.map(\.id).prefix(10)),
-                       ["dawn", "pulse", "dusk", "aurora", "loft", "hackerman",
+        XCTAssertEqual(Array(registry.builtIns.map(\.id).prefix(12)),
+                       ["night", "day", "dawn", "pulse", "dusk", "aurora", "loft", "hackerman",
                         "catppuccin-latte", "catppuccin-frappe", "catppuccin-macchiato", "catppuccin-mocha"])
     }
 
@@ -110,6 +112,8 @@ final class ThemeTests: XCTestCase {
         let registry = ThemeRegistry(cache: nil)
         func theme(_ id: String) throws -> Theme { try XCTUnwrap(registry.theme(id), id) }
         let kinds = { (id: String) in try theme(id).scene?.layers.map(\.kind) ?? [] }
+        XCTAssertEqual(try kinds("night"), ["sun", "pixels", "sun"], "First Light's glow, the lattice, the lead")
+        XCTAssertEqual(try kinds("day"), ["sun", "pixels", "sun"])
         XCTAssertEqual(try kinds("dawn"), ["sun", "ridge", "ridge", "ridge"])
         XCTAssertEqual(try kinds("pulse"), ["sun", "stars", "ridge", "ridge", "ridge"])
         XCTAssertEqual(try kinds("aurora"), ["stars", "ribbon", "ribbon", "ribbon", "ridge", "ridge", "ridge"])
@@ -287,14 +291,19 @@ final class ThemeTests: XCTestCase {
     func testAFamilyIsOneRow() throws {
         let registry = ThemeRegistry(cache: nil)
         let list = ThemeEntry.list(registry)
-        XCTAssertEqual(list.prefix(8).map(\.id), ["automatic", "dawn", "pulse", "dusk", "aurora", "loft", "hackerman", "family:catppuccin"])
-        guard case .family(let family) = list[7] else { return XCTFail("Catppuccin") }
+        XCTAssertEqual(list.prefix(9).map(\.id), ["automatic", "family:pointman", "dawn", "pulse", "dusk", "aurora", "loft", "hackerman",
+                                                   "family:catppuccin"])
+        guard case .family(let pointman) = list[1] else { return XCTFail("Pointman") }
+        XCTAssertEqual(pointman.name, "Pointman", "its id: Night and Day's names share no word")
+        XCTAssertEqual(pointman.members.map { pointman.short($0) }, ["Night", "Day"])
+        XCTAssertEqual(list[1].pick(.automatic, nil, earned: []), Look("night"), "Night first")
+        guard case .family(let family) = list[8] else { return XCTFail("Catppuccin") }
         XCTAssertEqual(family.name, "Catppuccin")
         XCTAssertEqual(family.members.map { family.short($0) }, ["Latte", "Frappé", "Macchiato", "Mocha"])
-        XCTAssertTrue(list[7].holds(Look("catppuccin-macchiato")))
-        XCTAssertEqual(list[7].pick(Look("dawn"), nil, earned: []), Look("catppuccin-latte"), "its first")
-        XCTAssertEqual(list[7].pick(Look("catppuccin-mocha"), nil, earned: []), Look("catppuccin-mocha"), "or the one picked")
-        XCTAssertFalse(list[3].open(nil, earned: []), "Dusk: locked until earned")
+        XCTAssertTrue(list[8].holds(Look("catppuccin-macchiato")))
+        XCTAssertEqual(list[8].pick(Look("dawn"), nil, earned: []), Look("catppuccin-latte"), "its first")
+        XCTAssertEqual(list[8].pick(Look("catppuccin-mocha"), nil, earned: []), Look("catppuccin-mocha"), "or the one picked")
+        XCTAssertFalse(list[4].open(nil, earned: []), "Dusk: locked until earned")
     }
 
     // MARK: the settings from before
@@ -321,6 +330,46 @@ final class ThemeTests: XCTestCase {
         Look.migrate(defaults)                                       // again: nothing left to move
         XCTAssertEqual(defaults.string(forKey: Look.key), "catppuccin-latte")
         XCTAssertFalse(defaults.bool(forKey: "backgroundOn.catppuccin-mocha"))
+    }
+
+    /// Brand v1 (thread 7991 [8914]): a new device's Automatic is Day and Night; one set up before keeps Dawn
+    /// and Pulse, written down once, and what anyone picked stays.
+    func testPeopleKeepTheThemeTheyHave() throws {
+        func fresh(_ set: [String: Any]) throws -> (UserDefaults, () -> Void) {
+            let name = "themes-\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+            for (k, v) in set {
+                if let url = v as? URL { defaults.set(url, forKey: k) } else { defaults.set(v, forKey: k) }
+            }
+            return (defaults, { defaults.removePersistentDomain(forName: name) })
+        }
+        func automatic(_ d: UserDefaults) -> [String?] { [d.string(forKey: LookDefaults.dayKey), d.string(forKey: LookDefaults.nightKey)] }
+
+        let (new, done1) = try fresh([:])
+        defer { done1() }
+        Look.migrate(new)
+        XCTAssertEqual(automatic(new), ["day", "night"], "a new device")
+        new.set(URL(string: "https://board.example")!, forKey: "serverURL")      // then pairs
+        Look.migrate(new)
+        XCTAssertEqual(automatic(new), ["day", "night"], "pairing later changes nothing")
+
+        let (paired, done2) = try fresh(["serverURL": URL(string: "https://board.example")!, Look.key: "automatic"])
+        defer { done2() }
+        Look.migrate(paired)
+        XCTAssertEqual(automatic(paired), ["dawn", "pulse"], "set up before: what it showed")
+
+        let (signedOut, done3) = try fresh(["deviceName": "James's iPhone"])
+        defer { done3() }
+        Look.migrate(signedOut)
+        XCTAssertEqual(automatic(signedOut), ["dawn", "pulse"], "signed out since: its name stays")
+
+        let (picked, done4) = try fresh(["serverURL": URL(string: "https://board.example")!, LookDefaults.nightKey: "hackerman"])
+        defer { done4() }
+        Look.migrate(picked)
+        XCTAssertEqual(automatic(picked), ["dawn", "hackerman"], "one picked stays")
+        picked.set("night", forKey: LookDefaults.nightKey)
+        Look.migrate(picked)
+        XCTAssertEqual(automatic(picked), ["dawn", "night"], "and so does Night, picked later")
     }
 
     // MARK: the review (configurate, 5827 [6372])
@@ -364,7 +413,7 @@ final class ThemeTests: XCTestCase {
         XCTAssertEqual(family.name, "Catppuccin")
         XCTAssertEqual(family.members.map { family.short($0) }, ["Latte", "Frappé", "Macchiato", "Mocha", "My Latte"])
         XCTAssertTrue(list.contains { $0.id == "alone" }, "a family of one: its own row")
-        XCTAssertEqual(list.filter { $0.id.hasPrefix("family:") }.count, 1)
+        XCTAssertEqual(list.filter { $0.id.hasPrefix("family:") }.map(\.id), ["family:pointman", "family:catppuccin"], "the built-ins' only")
     }
 
     /// 3: a look that names a theme there isn't is Automatic: no colour scheme of its own, ticked and named so.
@@ -460,7 +509,7 @@ final class ThemeTests: XCTestCase {
         XCTAssertEqual(Array(automatic.prefix(3)), [.row("automatic"), .day, .night])
         XCTAssertEqual(Array(automatic.suffix(2)), [.background, .motion])
         let rows = automatic.dropFirst(3).dropLast(2)
-        XCTAssertEqual(Array(rows.prefix(4)), [.row("dawn"), .row("pulse"), .row("hackerman"), .row("family:catppuccin")])
+        XCTAssertEqual(Array(rows.prefix(5)), [.row("family:pointman"), .row("dawn"), .row("pulse"), .row("hackerman"), .row("family:catppuccin")])
         XCTAssertTrue(rows.contains(.row("flow")) && rows.contains(.row("riso")), "the newer built-ins are stops too")
         XCTAssertTrue(rows.allSatisfy { if case .row = $0 { true } else { false } })
         let catppuccin = ThemeKeyStop.order(entries, look: Look("catppuccin-mocha"), open: open, background: false)

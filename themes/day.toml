@@ -1,0 +1,57 @@
+# Day: Pointman's own by day, Night's pair (brand v1, route B: thread 7991 [8906], [8914]), from the brand's
+# tokens. Cool white, not cream: day-0 at the top over the ground (day-50) to day-100, white cards and Ink's
+# text; the accent is the brand's at-work by day, with white on it ([8920]); red, orange and green are its
+# needs-you, decision and done by day. Its scene is Night's by daylight: the lattice in Ink, and the lead
+# in Ember. Code in GitHub's light colours.
+format = 1
+
+[theme]
+id = "day"
+name = "Day"
+summary = "Pointman's cool white, with First Light"
+scheme = "light"
+family = "pointman"
+order = 2
+
+[sky]
+stops = [{ color = "#FFFFFF", at = 0.0 }, { color = "#F4F6FA", at = 0.5 }, { color = "#E8ECF3", at = 1.0 }]
+surface = "#FFFFFFD9"
+edge = "#0A0D141A"
+track = "#0A0D1433"
+
+[hues]
+accent = "#00708F"
+highlight = "#0A0D14"
+alert = "#C8102E"
+warm = "#9A5200"
+done = "#18793A"
+ink = "#FFFFFF"
+series = ["#00708F", "#EE5C2A", "#0A0D14", "#9A5200", "#555D70", "system.mint", "system.yellow", "system.brown"]
+
+[scene]
+caption = "The lattice, lit by Ember"
+sky = ["#FFFFFF", "#F8F9FC", "#F4F6FA"]
+
+[[scene.layer]]
+kind = "sun"                       # a warm glow, high where the lead is
+x = 0.72
+y = 0.27
+size = 0.3
+disc = "#EE5C2A00"
+glow = "#FFD9B83D"
+
+[[scene.layer]]
+kind = "pixels"                    # the lattice in Ink, fading down
+color = "#0A0D1424"
+spacing = 22
+from = 0.11
+to = 0.0
+bottom = 0.8
+
+[[scene.layer]]
+kind = "sun"                       # and the lead, Ember by day
+x = 0.72
+y = 0.27
+size = 0.011
+disc = "#EE5C2A"
+glow = "#EE5C2A40"

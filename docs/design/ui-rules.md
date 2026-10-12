@@ -39,16 +39,17 @@ Each comes in the theme's own shade (below), so use `Tone`, never `.red`, `.gree
 ## Themes: each sets the whole palette
 
 The apps' themes ("looks" in the code) come from `ios/MessageBoard/Support/Looks.swift` (James, thread 649 [1987];
-designed in Open Design, [1971]-[1983]). **Dawn** is light: sand and cream under a soft sunrise.
-**Pulse** is dark: a calm night sky, ink blue to near black. Dusk, Aurora, Loft, Hackerman and
-Catppuccin's four flavours join them. Automatic follows the system's light and dark with a day
-theme (any light one) and a night theme (any dark one), picked in Settings › Theme; or Settings ›
-Theme picks one for good.
+designed in Open Design, [1971]-[1983]). Pointman's own come first (brand v1, thread 7991): **Night**,
+the brand's night sky with First Light, and **Day**, its cool white. **Dawn** is light: sand and cream
+under a soft sunrise. **Pulse** is dark: a calm night sky, ink blue to near black. Dusk, Aurora, Loft,
+Hackerman and Catppuccin's four flavours join them. Automatic follows the system's light and dark with
+a day theme (any light one; Day until you pick) and a night theme (any dark one; Night), picked in
+Settings › Theme; or Settings › Theme picks one for good.
 
 Each theme sets its sky, its surfaces and its palette (`Hues`: accent, highlight, alert, warm,
 done, the ink on a filled badge, and a chart's series; [2231], [2233]). Dawn and Pulse's accent is
 **Ink**, no colour: near black by day, near white by night ([2305]), so only red, orange and green
-stand out. Dusk's is rose, Aurora's teal, Loft's brass ([2311]), Hackerman's phosphor green and
+stand out. Night and Day's is the brand's at-work cyan ([8920]). Dusk's is rose, Aurora's teal, Loft's brass ([2311]), Hackerman's phosphor green and
 Catppuccin's its mauve. On a fill of the accent, text is `Tone.ink` (`.foregroundStyle(Tone.ink)` on
 a `.borderedProminent` button, or Ink's white label vanishes on Pulse's white). `Tone` reads the palette of
 the theme in use, and `.lookScheme()` makes its accent the tint and `Color.accentColor`. Colours keep
