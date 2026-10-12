@@ -41,7 +41,7 @@ cargo clippy --all-targets -- -D warnings
 
 ```text
 pointman node run | allow             the node (pointman-node's `run` and `allow`, below)
-pointman init [--node N] [--trust-device FP]   a new node here: agent.toml, your devices, its service
+pointman init [--node N] [--trust-device FP]   a new node here: agent.toml, a root device, its service
 pointman node service install | remove   the Rust node's background service (launchd, systemd)
 pointman agents add | list | remove | grant | revoke   the agents this node wakes (wake.toml)
 pointman spawn | despawn NAME …       /spawn and /despawn, as you; an agent that runs here opens here
@@ -417,8 +417,11 @@ a device the person pinned **at this machine**.
   with the workspace it signs for: `devices = [{name, key, fingerprint, handle, added}]` and `workspace`
   in node-allow.toml. Core can list a key of its own, but the person would have to type its
   fingerprint here. `pointman devices remove <fingerprint>` unpins one, and `pointman devices` lists
-  core's devices beside the ones pinned here (flagging a pinned key core no longer has) and what needs
-  signing.
+  core's devices with their `state` (a root here or elsewhere, let in by a device that's in, or waiting)
+  beside the roots pinned here (flagging a pinned key core no longer has) and what needs signing. One root
+  per machine is enough: `pointman init` offers the owners' devices, roots elsewhere first, and stops at
+  the first one pinned. The rest join from a device that's in (terminals-signing.md, "One check per
+  device").
 - **What needs a signature:** `require_signed` in node-allow.toml (`shell`, `session`, `keys`, `answer`;
   `allow --require-signed …`, or `default`). Unset, it's `shell`, `keys` and `answer` once a device is
   pinned, and nothing before (James, thread 2800 [3955]: everything now, signing straight after).
@@ -471,8 +474,8 @@ checks stay: an update on mac-m4 had dropped rota's, github's and `pane.open` (t
 
 ### `pointman devices [list | add <fp> | remove <fp>]`
 
-A person's devices: core's list beside the ones pinned here, then pinning or unpinning one (above;
-James, thread 4551 [5364]).
+A person's devices: core's list, with which are in, beside the roots pinned here; then pinning or
+unpinning a root (above; James, thread 4551 [5364]; thread 8284).
 
 ### `pointman allow [--folder <path>] [--terminals session,shell|off] [--questions on|off] [--require-signed …] [--allow-file PATH]`
 
