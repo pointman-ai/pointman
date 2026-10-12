@@ -108,7 +108,9 @@ struct KeyPicker: View {
     var body: some View {
         VStack(spacing: Space.m) {
             if let title { Text(title).font(.headline) }
-            VStack(spacing: Space.xs) {
+            // as tall as its rows, up to 460, and never more than its panel leaves it: held at its full height
+            // (fixedSize), it ran past a short panel's edge, under the panel below at 150% (macaudit, thread 9175)
+            UpTo(most: 460, withinOffer: true) { VStack(spacing: Space.xs) {
                 field
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -123,9 +125,8 @@ struct KeyPicker: View {
                         if let id { withAnimation(.snappy(duration: 0.15)) { proxy.scrollTo(id, anchor: nil) } }
                     }
                 }
-            }
-            .frame(maxWidth: 320, maxHeight: 460)
-            .fixedSize(horizontal: false, vertical: true)
+            } }
+            .frame(maxWidth: 320)
         }
         .onAppear { if focusWhen { focused = true } }
         .onChange(of: focusWhen) { _, now in if now { focused = true } }
