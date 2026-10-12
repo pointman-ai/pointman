@@ -320,13 +320,10 @@ impl Moves {
             let own = self.sessions.herdr_session().to_string();
             return match self.locate(&id).await {
                 Some((s, _)) if s == own => {
-                    Err(format!("conversation {id} runs in the node's own herdr session already"))
+                    Err(format!("its conversation runs in the node's own herdr session ({own})"))
                 }
                 Some((s, p)) => self.find_in_pane(ask, &s, &p).await,
-                None => Err(format!(
-                    "conversation {id} runs outside herdr (pid {pid}), where the node can't end it: end it there, then \
-                     move it again"
-                )),
+                None => Err(format!("it runs outside herdr (pid {pid}): end it there, then move it again")),
             };
         }
         let folder = crate::runs::off_runtime(|| {
@@ -420,8 +417,21 @@ impl Moves {
         }
     }
 
-    /// Whether it would move, changing nothing: what's there, and that it can start here.
+    /// The pane of the agent's session in the node's own herdr session, if it has one open there.
+    async fn in_node(&self, handle: &str) -> Option<String> {
+        let req = sessions::Request { op: "session.status".into(), handle: Some(handle.into()), ..Default::default() };
+        let status = self.sessions.handle(req).await.ok()?;
+        status["state"].as_str().filter(|s| !matches!(*s, "missing" | "exited"))?;
+        Some(status["pane"].as_str().unwrap_or_default().to_string())
+    }
+
+    /// Whether it would move, changing nothing: what's there, and that it can start here. `state` is `in_node`
+    /// when the agent's session is open in the node already: nothing to move.
     async fn check(&self, ask: &Ask) -> Answer {
+        if let Some(pane) = self.in_node(&ask.handle).await {
+            return Ok(json!({"ok": true, "machine": self.machine, "herdr_session": self.sessions.herdr_session(),
+                             "state": "in_node", "pane": pane}));
+        }
         let found = self.find(ask).await?;
         let plan = self.waker.plan_move(&Self::spec(ask, &found)).await?;
         let state = match found.status {

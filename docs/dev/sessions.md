@@ -133,13 +133,18 @@ session `nvim`, where spark-triage ran as `w9:p5`) can't be reached, woken or op
    - If it doesn't start there, `claude --resume <id>` is typed back into its old pane, where its shell is,
      so nobody's cut off; the move fails saying so (or, when the pane is gone, what to run).
 
-From another pane the CLI follows the steps to the end (Ctrl-C stops watching, not the move). Run inside the
-session it can't: the session ends once this turn is over, so the CLI hands the move over and returns, and
-`pointman agents move <name> --status` says how it went (also in the node's log, `move @name: …`).
+**What it says** (James, thread 8162 [8279]): only whether the agent lives in the node already and, if not,
+where it is now (`is in herdr session nvim, pane wH:p1`, `isn't running`, `has never run`), then `Dry run:
+nothing changed` or `@x lives in the node now`. The node's check answers `state: in_node` when the agent's
+session is open in `board`; the CLI also counts an agent registered on this machine as resident, asleep, as in
+the node. The steps are kept for `pointman agents move <name> --status` and the node's log (`move @name: …`).
+From another pane the CLI waits for the move to end (Ctrl-C stops waiting, not the move). Run inside the session
+it can't: the session ends once this turn is over, so it says `moves into the node when this turn ends` and
+returns.
 
 | op | Params | Answer |
 |---|---|---|
-| `agent.move.check` | `handle`, and `herdr_session` and `pane`, or `session_id` (found wherever it is), or `session_id`, `fresh` and `folder` | `{ok, machine, herdr_session, session_id, folder, state, from_herdr_session, from_pane, servers, left_out}`, changing nothing (`state`: herdr's, `closed` or `new`): `left_out` is the servers of this machine's Claude Code config for its folder it wouldn't have (core hasn't granted it those) |
+| `agent.move.check` | `handle`, and `herdr_session` and `pane`, or `session_id` (found wherever it is), or `session_id`, `fresh` and `folder` | `{ok, machine, herdr_session, session_id, folder, state, from_herdr_session, from_pane, servers, left_out}`, changing nothing (`state`: herdr's, `closed`, `new`, or `in_node` with only `pane` when the agent's session is open in the node already): `left_out` is the servers of this machine's Claude Code config for its folder it wouldn't have (core hasn't granted it those) |
 | `agent.move` | as above, and `model`, `mcp`, `mcp_servers`, `permissions` (core's answer), `wait_secs` | `{ok, state: "waiting", steps}`, then it goes on alone |
 | `agent.move.status` | `handle` | `{ok, state, steps: [{at, text}], pane, new_pane, why}`: `waiting`, `moving`, `done`, `failed`, `cancelled` or `none` |
 | `agent.move.cancel` | `handle` | `{ok, cancelled, state}`: only while `waiting` |
