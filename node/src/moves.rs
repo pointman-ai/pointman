@@ -319,7 +319,9 @@ impl Moves {
         if let Some(pid) = open {
             let own = self.sessions.herdr_session().to_string();
             return match self.locate(&id).await {
-                Some((s, _)) if s == own => Err(format!("conversation {id} runs in the node's own herdr session already")),
+                Some((s, _)) if s == own => {
+                    Err(format!("conversation {id} runs in the node's own herdr session already"))
+                }
                 Some((s, p)) => self.find_in_pane(ask, &s, &p).await,
                 None => Err(format!(
                     "conversation {id} runs outside herdr (pid {pid}), where the node can't end it: end it there, then \
@@ -346,7 +348,8 @@ impl Moves {
     /// The herdr session and pane a conversation runs in, among this machine's herdr sessions.
     async fn locate(&self, session_id: &str) -> Option<(String, String)> {
         for (name, sock) in crate::runs::off_runtime(herdr_sessions) {
-            let Ok(Ok(c)) = tokio::time::timeout(Duration::from_secs(2), Client::connect(SocketTarget::Path(sock))).await
+            let Ok(Ok(c)) =
+                tokio::time::timeout(Duration::from_secs(2), Client::connect(SocketTarget::Path(sock))).await
             else {
                 continue;
             };

@@ -257,21 +257,21 @@ enum AgentsCmd {
         #[arg(long, short)]
         yes: bool,
     },
-    /// A Claude Code session running elsewhere on this machine brought into this node, so the board detects,
-    /// wakes and opens it (MB-418): run it in the session's pane, or say where the session is. It's registered
-    /// with core as you; once it's idle, the node ends it there with /exit and resumes it in its own herdr
-    /// session, its name and conversation kept
+    /// An agent brought into this node, so the board detects, wakes and opens it (MB-418): its conversation as
+    /// core knows it, running in any herdr session here (ended there with /exit once it's idle) or not running,
+    /// resumed in the node's own herdr session, its name and conversation kept; an agent with none starts afresh
+    /// in its folder. It's registered with core as you
     Move {
         /// Its name on the board
         name: String,
-        /// The pane it runs in (`herdr --session <name> agent list`) [default: this one]
+        /// The pane it runs in, when it's not the conversation core knows (`herdr --session <name> agent list`)
         #[arg(long)]
         pane: Option<String>,
         /// The herdr session that pane is in [default: this pane's]
         #[arg(long = "herdr-session")]
         herdr_session: Option<String>,
-        /// A conversation that isn't running anywhere, by its id: registered with it and started in the node
-        #[arg(long, conflicts_with_all = ["pane", "herdr_session"])]
+        /// (Tests) this conversation, by its id, rather than the one core knows of the agent
+        #[arg(long, hide = true, conflicts_with_all = ["pane", "herdr_session"])]
         session: Option<String>,
         /// Check it and say what would happen, changing nothing
         #[arg(long)]

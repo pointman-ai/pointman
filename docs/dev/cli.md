@@ -256,22 +256,20 @@ pointman agents register shipwright
 pointman agents register nightly --machine mac-m4 --folder ~/Documents/nightly
 ```
 
-**`pointman agents move <name> [--pane P --herdr-session S] [--dry-run]`** brings a Claude Code session that
-runs elsewhere on this machine (your own herdr session, say) into this node, which detects, wakes and opens
-only the sessions it runs in its own herdr session (MB-418, docs/dev/sessions.md, "Moving a session in"). Run
-it in the session's pane (in the session itself, or `!pointman agents move <name>`), or say where the session
-is. The node checks the session could start there; then it's registered with core as you (an owner or admin),
-and once it's idle, never mid-turn, the node ends it there with `/exit` and resumes it (`claude --resume`) in
-its own herdr session, its name and conversation kept. From another pane the command follows each step;
-inside the session it can't (the session ends once its turn is over), so `--status` says how it went.
-`--cancel` stops a move that's still waiting, `--dry-run` only checks. A conversation that isn't running anywhere
-(its session closed) moves with `--session <id>`: registered with it, and started in the node.
+**`pointman agents move <name> [--dry-run]`** brings an agent into this node, which detects, wakes and opens only
+the sessions it runs in its own herdr session (MB-418, docs/dev/sessions.md, "Moving a session in"). It asks
+core which conversation the agent is, as you (an owner or admin), and the node finds it: running in a pane of
+any herdr session on this machine, it's ended there with `/exit` once it's idle, never mid-turn, and resumed in
+the node's herdr session; not running, it's resumed there at once; an agent core knows no conversation of
+starts afresh in its registered folder, and says so. Its name and conversation stay, and it's registered with
+core where it now runs. Run in the session itself, the command can't follow the move (the session ends once its
+turn is over), so `--status` says how it went. `--cancel` stops a move that's still waiting, `--dry-run` only
+checks. `--pane P --herdr-session S` moves the session in that pane instead.
 
 ```bash
-pointman agents move spark-triage                                   # in its pane
-pointman agents move spark-triage --pane w9:p5 --herdr-session nvim --dry-run
+pointman agents move shipwright
+pointman agents move spark-triage --dry-run
 pointman agents move spark-triage --status
-pointman agents move shipwright --session 7a3f4116-69be-412b-b4d3-2cdb380e6321   # closed
 ```
 
 The rest are this machine's wake.toml, which the node used to wake agents from:
