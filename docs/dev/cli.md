@@ -264,12 +264,14 @@ is. The node checks the session could start there; then it's registered with cor
 and once it's idle, never mid-turn, the node ends it there with `/exit` and resumes it (`claude --resume`) in
 its own herdr session, its name and conversation kept. From another pane the command follows each step;
 inside the session it can't (the session ends once its turn is over), so `--status` says how it went.
-`--cancel` stops a move that's still waiting, `--dry-run` only checks.
+`--cancel` stops a move that's still waiting, `--dry-run` only checks. A conversation that isn't running anywhere
+(its session closed) moves with `--session <id>`: registered with it, and started in the node.
 
 ```bash
 pointman agents move spark-triage                                   # in its pane
 pointman agents move spark-triage --pane w9:p5 --herdr-session nvim --dry-run
 pointman agents move spark-triage --status
+pointman agents move shipwright --session 7a3f4116-69be-412b-b4d3-2cdb380e6321   # closed
 ```
 
 The rest are this machine's wake.toml, which the node used to wake agents from:

@@ -126,13 +126,18 @@ session `nvim`, where spark-triage ran as `w9:p5`) can't be reached, woken or op
    - If it doesn't start there, `claude --resume <id>` is typed back into its old pane, where its shell is,
      so nobody's cut off; the move fails saying so (or, when the pane is gone, what to run).
 
+**A closed conversation** (no process has it open, as shipwright's on 12 Oct) moves with `--session <id>` and no
+pane: the node checks Claude Code's session registry (`~/.claude/sessions/<pid>.json`) has no live process on
+it, finds its folder in its transcript, and after the registration starts it in `board` at once; there's
+nothing to wait for or end.
+
 From another pane the CLI follows the steps to the end (Ctrl-C stops watching, not the move). Run inside the
 session it can't: the session ends once this turn is over, so the CLI hands the move over and returns, and
 `pointman agents move <name> --status` says how it went (also in the node's log, `move @name: …`).
 
 | op | Params | Answer |
 |---|---|---|
-| `agent.move.check` | `handle`, `herdr_session`, `pane`, `session_id` (optional) | `{ok, machine, herdr_session, session_id, folder, state, servers, left_out}`, changing nothing: `left_out` is the servers of this machine's Claude Code config for its folder it wouldn't have (core hasn't granted it those) |
+| `agent.move.check` | `handle`, `herdr_session`, `pane`, `session_id` (optional; alone, a closed conversation) | `{ok, machine, herdr_session, session_id, folder, state, servers, left_out}`, changing nothing: `left_out` is the servers of this machine's Claude Code config for its folder it wouldn't have (core hasn't granted it those) |
 | `agent.move` | as above, and `model`, `mcp`, `mcp_servers`, `permissions` (core's answer), `wait_secs` | `{ok, state: "waiting", steps}`, then it goes on alone |
 | `agent.move.status` | `handle` | `{ok, state, steps: [{at, text}], pane, new_pane, why}`: `waiting`, `moving`, `done`, `failed`, `cancelled` or `none` |
 | `agent.move.cancel` | `handle` | `{ok, cancelled, state}`: only while `waiting` |

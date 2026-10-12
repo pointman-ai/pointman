@@ -219,6 +219,8 @@ pub struct Move<'a> {
     pub name: &'a str,
     pub pane: Option<&'a str>,
     pub herdr_session: Option<&'a str>,
+    /// A conversation that isn't running anywhere, by its id.
+    pub session: Option<&'a str>,
     pub dry_run: bool,
     pub status: bool,
     pub cancel: bool,
@@ -281,6 +283,13 @@ pub fn move_agent(
             (false, state) => bail!("@{h}'s move is {state}: past the point it can stop"),
         }
         return Ok(());
+    }
+    if let Some(id) = a.session {
+        // a closed conversation: no pane, nothing to wait for or end
+        if a.pane.is_some() || a.herdr_session.is_some() {
+            bail!("--session is for a conversation that isn't running: no --pane or --herdr-session");
+        }
+        return move_closed(a, &h, id, node, register, poll, out);
     }
     let (session, pane) = match (a.herdr_session, a.pane, &here.pane) {
         (Some(s), Some(p), _) => (s.to_string(), p.to_string()),
@@ -365,6 +374,50 @@ pub fn move_agent(
     loop {
         std::thread::sleep(poll);
         let s = node.ask(&op("agent.move.status"))?;
+        seen = steps(&s, seen, out)?;
+        match s["state"].as_str() {
+            Some("done") => return Ok(()),
+            Some("failed" | "cancelled") => bail!("@{h} not moved: {}", s["why"].as_str().unwrap_or("it stopped")),
+            _ => {}
+        }
+    }
+}
+
+/// `--session`: a conversation no process has open, registered with it and started in the node.
+fn move_closed(
+    a: &Move,
+    h: &str,
+    id: &str,
+    node: &dyn Node,
+    register: &mut dyn FnMut(&str, &Value) -> Result<Value>,
+    poll: Duration,
+    out: &mut dyn Write,
+) -> Result<()> {
+    let mut ask = json!({"op": "agent.move.check", "handle": h, "session_id": id});
+    let found = node.ask(&ask).map_err(|e| anyhow!("@{h} not moved: {e:#}"))?;
+    let text = |k: &str| found[k].as_str().unwrap_or_default().to_string();
+    let (machine, folder) = (text("machine"), text("folder"));
+    if a.dry_run {
+        writeln!(out, "@{h}: conversation {id}, open nowhere, in {folder}.")?;
+        writeln!(out, "It can start in the node's herdr session {} on {machine}.", text("herdr_session"))?;
+        writeln!(
+            out,
+            "Dry run: nothing changed. Without --dry-run, @{h} is registered with core (as you) and started there."
+        )?;
+        return Ok(());
+    }
+    let body = json!({"machine": machine, "folder": folder, "client": "claude", "resident": true, "session_id": id});
+    let agent = register(h, &body).map_err(|e| anyhow!("@{h} not moved: registering it with core: {e:#}"))?;
+    writeln!(out, "Registered @{h} on {machine} in {folder}: core wakes it there.")?;
+    ask["op"] = json!("agent.move");
+    for k in ["model", "mcp", "mcp_servers", "permissions"] {
+        ask[k] = agent[k].clone();
+    }
+    let first = node.ask(&ask).map_err(|e| anyhow!("@{h} not moved: {e:#}"))?;
+    let mut seen = steps(&first, 0, out)?;
+    loop {
+        std::thread::sleep(poll);
+        let s = node.ask(&json!({"op": "agent.move.status", "handle": h}))?;
         seen = steps(&s, seen, out)?;
         match s["state"].as_str() {
             Some("done") => return Ok(()),
@@ -585,7 +638,7 @@ mod tests {
     }
 
     fn moving(name: &str) -> Move<'_> {
-        Move { name, pane: None, herdr_session: None, dry_run: false, status: false, cancel: false }
+        Move { name, pane: None, herdr_session: None, session: None, dry_run: false, status: false, cancel: false }
     }
 
     /// The command against the fake node and a registry that answers with the agent's settings, or `refuse`s.
@@ -702,6 +755,21 @@ mod tests {
         let (r, _, _) = run_move(&Move { pane: Some("w9:p5"), ..moving("x") }, &Here::default(), &n, false);
         assert!(r.unwrap_err().to_string().starts_with("--herdr-session"));
         assert!(n.asked.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_closed_conversation_is_registered_and_started_with_no_pane() {
+        let n = node(None, "done");
+        let a = Move { session: Some(SID), ..moving("shipwright") };
+        let (r, said, put) = run_move(&a, &Here::default(), &n, false);
+        assert!(r.is_ok(), "{said}");
+        assert_eq!(n.asked.borrow()[0], json!({"op": "agent.move.check", "handle": "shipwright", "session_id": SID}));
+        assert_eq!(put[0].1["session_id"], SID);
+        assert_eq!(n.asked.borrow()[1]["op"], "agent.move");
+        assert!(said.contains("lives in the node now"), "{said}");
+        // not with a pane
+        let (r, _, _) = run_move(&Move { pane: Some("w1:p1"), ..a }, &Here::default(), &n, false);
+        assert!(r.unwrap_err().to_string().starts_with("--session is for a conversation that isn't running"));
     }
 
     #[test]

@@ -19,6 +19,10 @@
 //!    as resident sessions start, so core reaches it, wakes it and opens its terminal. If that doesn't take,
 //!    `claude --resume <id>` is typed back into its old pane, where its shell is, so nobody's cut off.
 //!
+//! A conversation that isn't running anywhere (its session closed, as shipwright's was on 12 Oct) moves the same
+//! way with no pane: the ask names it (`session_id`), no Claude Code process has it open (Claude Code's session
+//! registry), its transcript gives its folder, and step 5 starts it.
+//!
 //! Each step is kept (`agent.move.status`) and logged; `agent.move.cancel` stops a move still waiting. The ops
 //! come only from the node's socket (this user's, 0600): core can't move a session.
 
@@ -62,7 +66,7 @@ pub struct Ask {
     #[serde(default)]
     pub pane: String,
     /// The conversation the CLI expects there (`CLAUDE_CODE_SESSION_ID` in the session itself): a pane that
-    /// runs another is refused.
+    /// runs another is refused. With no pane, the closed conversation to move.
     #[serde(default)]
     pub session_id: Option<String>,
     #[serde(default)]
@@ -118,6 +122,25 @@ pub fn resume_folder(transcript: &Path, pane_cwd: Option<&str>) -> Result<String
     ))
 }
 
+/// The process that has a conversation open, if one does: Claude Code's session registry
+/// (`<claude dir>/sessions/<pid>.json`, `sessionId`), for a process that's still there.
+pub fn running(claude_dir: &Path, session_id: &str) -> Option<i64> {
+    std::fs::read_dir(claude_dir.join("sessions")).ok()?.flatten().find_map(|e| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let pid: i64 = name.strip_suffix(".json")?.parse().ok()?;
+        let v: Value = serde_json::from_slice(&std::fs::read(e.path()).ok()?).ok()?;
+        (v["sessionId"].as_str() == Some(session_id) && alive(pid)).then_some(pid)
+    })
+}
+
+/// Whether a process is there (one of another user's still is).
+fn alive(pid: i64) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
+    // SAFETY: signal 0 only checks the process exists; nothing is sent
+    pid > 0
+        && (unsafe { libc::kill(pid, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
+}
+
 /// A rule across the screen, as Claude Code draws above and below its prompt box: the one above carries the
 /// session's name when it has one (`──── board @scene ─`).
 fn is_rule(line: &str) -> bool {
@@ -166,12 +189,13 @@ impl Move {
     }
 }
 
-/// The session a move found: its herdr session's client, the pane's agent, its conversation and folder.
+/// The session a move found: its herdr session's client and the pane's agent (none for a closed one), its
+/// conversation and folder.
 struct Found {
-    herdr: Client,
+    herdr: Option<Client>,
     session_id: String,
     folder: String,
-    status: AgentStatus,
+    status: Option<AgentStatus>,
 }
 
 pub struct Moves {
@@ -244,9 +268,33 @@ impl Moves {
         }
     }
 
-    /// The pane's session: Claude Code, its conversation saved, in a herdr session other than the node's.
+    /// A conversation no process has open: saved, and its folder from its transcript.
+    async fn find_closed(&self, ask: &Ask) -> Result<Found, String> {
+        let id = ask.session_id.clone().filter(|s| crate::wakes::valid_uuid(s)).ok_or(
+            "session_id: the conversation to move (a UUID), or herdr_session and pane: where the session runs now",
+        )?;
+        let dir = self.claude_dir.clone();
+        let folder = crate::runs::off_runtime(|| {
+            if let Some(pid) = running(&dir, &id) {
+                return Err(format!(
+                    "conversation {id} is open in Claude Code (pid {pid}): move it from its pane (in it, or with \
+                     --pane and --herdr-session)"
+                ));
+            }
+            let t = transcript(&dir, None, &id)
+                .ok_or_else(|| format!("Claude Code has no conversation {id} on this machine"))?;
+            resume_folder(&t, None)
+        })?;
+        Ok(Found { herdr: None, session_id: id, folder, status: None })
+    }
+
+    /// The pane's session: Claude Code, its conversation saved, in a herdr session other than the node's. With
+    /// no pane, a closed conversation ([`Moves::find_closed`]).
     async fn find(&self, ask: &Ask) -> Result<Found, String> {
         let own = self.sessions.herdr_session();
+        if ask.herdr_session.is_empty() && ask.pane.is_empty() {
+            return self.find_closed(ask).await;
+        }
         if ask.herdr_session.is_empty() || ask.pane.is_empty() {
             return Err("herdr_session and pane: where the session runs now".into());
         }
@@ -282,7 +330,7 @@ impl Moves {
             )?;
             resume_folder(&t, cwd.as_deref())
         })?;
-        Ok(Found { herdr, session_id, folder, status: agent.agent_status })
+        Ok(Found { herdr: Some(herdr), session_id, folder, status: Some(agent.agent_status) })
     }
 
     fn spec(ask: &Ask, found: &Found) -> MoveSpec {
@@ -302,7 +350,8 @@ impl Moves {
         let found = self.find(ask).await?;
         let plan = self.waker.plan_move(&Self::spec(ask, &found)).await?;
         Ok(json!({"ok": true, "machine": self.machine, "herdr_session": self.sessions.herdr_session(),
-                  "session_id": found.session_id, "folder": plan.folder, "state": sessions::map_status(found.status).as_str(),
+                  "session_id": found.session_id, "folder": plan.folder,
+                  "state": found.status.map_or("closed", |s| sessions::map_status(s).as_str()),
                   "servers": plan.servers, "left_out": plan.left_out}))
     }
 
@@ -334,13 +383,15 @@ impl Moves {
                 new_pane: None,
             },
         );
-        self.step(
-            &handle,
+        let found_it = if found.herdr.is_some() {
             format!(
                 "found session {} in pane {} of herdr session {}, in {}",
                 found.session_id, ask.pane, ask.herdr_session, found.folder
-            ),
-        );
+            )
+        } else {
+            format!("found conversation {}, open nowhere, in {}", found.session_id, found.folder)
+        };
+        self.step(&handle, found_it);
         let without = if plan.left_out.is_empty() {
             String::new()
         } else {
@@ -358,7 +409,10 @@ impl Moves {
         let first = self.status(&handle);
         tokio::spawn(async move {
             let wait = ask.wait_secs.map(Duration::from_secs).unwrap_or(IDLE_WAIT);
-            let out = me.clone().run(&ask, found, spec, cancel, wait).await;
+            let out = match found.herdr.is_some() {
+                true => me.clone().run(&ask, found, spec, cancel, wait).await,
+                false => me.clone().run_closed(&ask, spec).await,
+            };
             match out {
                 Ok(()) => me.end(&ask.handle, "done", None),
                 Err((state, why)) => {
@@ -369,6 +423,33 @@ impl Moves {
             }
         });
         Ok(first)
+    }
+
+    /// A closed conversation's move once it's checked: started here, if nothing opened it meanwhile.
+    async fn run_closed(self: Arc<Self>, ask: &Ask, spec: MoveSpec) -> Result<(), (&'static str, String)> {
+        let handle = ask.handle.as_str();
+        let dir = self.claude_dir.clone();
+        let id = spec.session_id.clone();
+        if let Some(pid) = crate::runs::off_runtime(|| running(&dir, &id)) {
+            return Err(("failed", format!("conversation {id} was opened meanwhile (pid {pid}): nothing was moved")));
+        }
+        if let Some(m) = self.moves.lock().unwrap().get_mut(handle) {
+            m.state = "moving";
+        }
+        self.step(handle, format!("starting it in the node's herdr session {}", self.sessions.herdr_session()));
+        let (new_pane, state) =
+            self.waker.start_moved(&spec).await.map_err(|e| ("failed", format!("it didn't start in the node: {e}")))?;
+        if let Some(m) = self.moves.lock().unwrap().get_mut(handle) {
+            m.new_pane = Some(new_pane.clone());
+        }
+        self.step(
+            handle,
+            format!(
+                "@{handle} lives in the node now: pane {new_pane} of herdr session {} ({state}), where core wakes it",
+                self.sessions.herdr_session()
+            ),
+        );
+        Ok(())
     }
 
     /// The move once it's checked: waits, ends it there, resumes it here. Err: how it ended and why.
@@ -382,7 +463,7 @@ impl Moves {
     ) -> Result<(), (&'static str, String)> {
         let handle = ask.handle.as_str();
         let (old_session, pane) = (ask.herdr_session.as_str(), ask.pane.as_str());
-        let mut herdr = found.herdr;
+        let Some(mut herdr) = found.herdr else { return Err(("failed", "no pane to move it from".into())) };
         let failed = |why: String| ("failed", why);
         self.step(handle, "waiting until it's idle, with nothing in its prompt box".into());
         let until = Instant::now() + wait;
@@ -585,6 +666,25 @@ mod tests {
         std::fs::write(&t, r#"{"cwd":"/other"}"#).unwrap();
         let e = resume_folder(&t, Some("/w/x")).unwrap_err();
         assert!(e.contains("-w-spark-main") && e.contains("/w/x"), "{e}");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn a_conversation_is_open_while_a_process_in_the_registry_has_it() {
+        let d = std::env::temp_dir().join(format!("mbn-moves-running-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("sessions")).unwrap();
+        let id = "7a3f4116-69be-412b-b4d3-2cdb380e6321";
+        assert_eq!(running(&d, id), None);
+        // this test's own process has it: open
+        let me = std::process::id();
+        std::fs::write(d.join(format!("sessions/{me}.json")), format!(r#"{{"pid":{me},"sessionId":"{id}"}}"#)).unwrap();
+        assert_eq!(running(&d, id), Some(i64::from(me)));
+        assert_eq!(running(&d, "another"), None);
+        // a process that's gone left its entry: closed
+        std::fs::remove_file(d.join(format!("sessions/{me}.json"))).unwrap();
+        std::fs::write(d.join("sessions/999999.json"), format!(r#"{{"pid":999999,"sessionId":"{id}"}}"#)).unwrap();
+        assert_eq!(running(&d, id), None);
         std::fs::remove_dir_all(&d).ok();
     }
 

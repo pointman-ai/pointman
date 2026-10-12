@@ -270,14 +270,17 @@ enum AgentsCmd {
         /// The herdr session that pane is in [default: this pane's]
         #[arg(long = "herdr-session")]
         herdr_session: Option<String>,
+        /// A conversation that isn't running anywhere, by its id: registered with it and started in the node
+        #[arg(long, conflicts_with_all = ["pane", "herdr_session"])]
+        session: Option<String>,
         /// Check it and say what would happen, changing nothing
         #[arg(long)]
         dry_run: bool,
         /// How this node's last move of it went
-        #[arg(long, conflicts_with_all = ["pane", "herdr_session", "dry_run", "cancel"])]
+        #[arg(long, conflicts_with_all = ["pane", "herdr_session", "session", "dry_run", "cancel"])]
         status: bool,
         /// Stop a move that's still waiting for the session to be idle
-        #[arg(long, conflicts_with_all = ["pane", "herdr_session", "dry_run"])]
+        #[arg(long, conflicts_with_all = ["pane", "herdr_session", "session", "dry_run"])]
         cancel: bool,
         /// The node's socket [default: this machine's node's]
         #[arg(long, hide = true)]
@@ -742,12 +745,13 @@ fn main() -> Result<()> {
             })
         }
         Cmd::Agents(AgentsArgs {
-            cmd: AgentsCmd::Move { name, pane, herdr_session, dry_run, status, cancel, socket },
+            cmd: AgentsCmd::Move { name, pane, herdr_session, session, dry_run, status, cancel, socket },
         }) => cli::agents::move_here(
             &cli::agents::Move {
                 name: &name,
                 pane: pane.as_deref(),
                 herdr_session: herdr_session.as_deref(),
+                session: session.as_deref(),
                 dry_run,
                 status,
                 cancel,
