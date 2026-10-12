@@ -41,17 +41,61 @@ enum AppZoom {
     @MainActor fileprivate static let boxes = NSHashTable<ZoomBox>.weakObjects()
 }
 
-/// The main window's content at this Mac's zoom (AppZoom).
+/// The main window's content at this Mac's zoom (AppZoom), and the window never smaller than it needs.
 struct Zoomed<Content: View>: View {
     @AppStorage(AppZoom.key) private var zoom = 1.0
+    @State private var least = ZoomLeast()
+    /// the window's least size, in the screen's points, whatever the content's
+    let minSize: CGSize
     let content: Content
 
-    init(@ViewBuilder content: () -> Content) { self.content = content() }
+    init(minSize: CGSize, @ViewBuilder content: () -> Content) {
+        self.minSize = minSize
+        self.content = content()
+    }
 
     var body: some View {
         let zoom = CGFloat(AppZoom.clamped(zoom))
-        ZoomedHost(zoom: zoom, content: content.environment(\.appZoom, zoom))
+        // the content's least size on the screen (James, thread 649 [8228]): zoomed in, the window let itself be
+        // narrower than that, and held the content at its least, cut off at the edge and still while it was resized.
+        // SwiftUI makes the window's least size from this frame, as it did from the content's before the zoom
+        // hosted it; never more than the screen, so zoomed far in the content is cut off rather than the window
+        // run off the screen.
+        let room = NSScreen.main?.visibleFrame.size ?? CGSize(width: CGFloat.infinity, height: .infinity)
+        ZoomedHost(zoom: zoom, content: LeastLayout(least: least) { content.environment(\.appZoom, zoom) })
             .ignoresSafeArea()                   // under the toolbar, as the window's own content is (ZoomHost's safe area)
+            .frame(minWidth: min(max(minSize.width, least.size.width * zoom), room.width),
+                   minHeight: min(max(minSize.height, least.size.height * zoom), room.height))
+    }
+}
+
+/// The content's least size in its own points, as its layout last found it (LeastLayout).
+@Observable
+final class ZoomLeast {
+    private(set) var size = CGSize.zero
+
+    /// After the layout pass, and only when it changed.
+    fileprivate func found(_ size: CGSize) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, abs(self.size.width - size.width) > 0.5 || abs(self.size.height - size.height) > 0.5 else { return }
+            self.size = size
+        }
+    }
+}
+
+/// Lays the content out as it is, and measures its least size as it goes: what it takes when offered nothing,
+/// SwiftUI's own measure, as the window's least size was before the zoom hosted the content.
+private struct LeastLayout: Layout {
+    let least: ZoomLeast
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(proposal) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let content = subviews.first else { return }
+        content.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+        least.found(content.sizeThatFits(.zero))
     }
 }
 

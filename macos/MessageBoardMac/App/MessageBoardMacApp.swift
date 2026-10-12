@@ -17,13 +17,12 @@ struct MessageBoardMacApp: App {
     var body: some Scene {
         Window("Pointman", id: "main") {
             // at this Mac's zoom (View › Zoom In; AppZoom), the toolbar as it is
-            Zoomed {
+            Zoomed(minSize: CGSize(width: 900, height: 560)) {
                 MainWindow()
                     .environment(model)
                     .environment(nav)
                     .lookScheme()
             }
-            .frame(minWidth: 900, minHeight: 560)
             .lookScheme()                                 // the window's own light or dark, around the zoomed content
             .onAppear {
                 delegate.model = model

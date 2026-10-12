@@ -148,10 +148,12 @@ Task { @MainActor in
     let window = SmokeWindow(contentRect: rect, styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
     window.identifier = NSUserInterfaceItemIdentifier("main-smoke")        // PanelKeys takes the main window's keys
     window.isReleasedWhenClosed = false
-    let host = NSHostingView(rootView: Zoomed { MainWindow().environment(model).environment(nav).lookScheme() }   // as the app's window
-        .frame(width: size.width, height: size.height))
+    let host = NSHostingView(rootView: Zoomed(minSize: CGSize(width: 900, height: 560)) {               // as the app's window
+        MainWindow().environment(model).environment(nav).lookScheme()
+    }.frame(maxWidth: .infinity, maxHeight: .infinity))
     let box = NSView(frame: NSRect(origin: .zero, size: size))
     host.frame = box.bounds
+    host.autoresizingMask = [.width, .height]                                // it follows the window, for the resize checks
     box.addSubview(host)
     let terminal = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 300, height: 120))   // under the window's own content
     let bytes = SentBytes()
@@ -514,6 +516,45 @@ Task { @MainActor in
     own.removeFromSuperview()
     MacTerminalViewCache.forget(shell.id)
 
+    // zoomed, the window still resizes (James, thread 649 [8228]): dragging its right edge makes it wider and its
+    // content is laid out wider, and so does a smaller window, at 150% and at 75%
+    @MainActor func drag(by dx: CGFloat) async {
+        func mouse(_ type: NSEvent.EventType, _ x: CGFloat) {
+            let at = NSPoint(x: x, y: window.frame.height / 2)
+            if let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                          pressure: type == .leftMouseUp ? 0 : 1) { NSApp.postEvent(e, atStart: false) }
+        }
+        let edge = window.frame.width + 2                                    // just outside the right edge, where it resizes
+        mouse(.leftMouseDown, edge)
+        for step in 1...10 { mouse(.leftMouseDragged, edge + dx * CGFloat(step) / 10) }
+        mouse(.leftMouseUp, edge + dx)
+        await settle(0.8)
+    }
+    @MainActor func splitWidth() -> CGFloat {
+        guard let zoomed = zoomBox(window.contentView!) else { return -1 }
+        return splitItems(zoomed).first.map { $0.frame.width } ?? -1
+    }
+    for zoom in [1.5, 0.75] {
+        UserDefaults.standard.set(zoom, forKey: AppZoom.key)
+        window.setContentSize(size)
+        await settle(0.8)
+        let start = window.frame.width, wide = splitWidth()
+        await drag(by: 120)
+        let dragged = window.frame.width, wider = splitWidth()
+        window.setContentSize(NSSize(width: size.width - 200, height: size.height - 100))
+        await settle(0.8)
+        let smaller = window.frame.size, narrower = splitWidth()
+        let box = zoomBox(window.contentView!)
+        check("at \(Int(zoom * 100))%: dragging the edge 120 wider and setting it smaller resize the window, and the content follows",
+              dragged == start + 120 && abs(wider - (wide + 120 / zoom)) < 2 && smaller == NSSize(width: size.width - 200, height: size.height - 100 + window.frame.height - window.contentRect(forFrameRect: window.frame).height)
+              && abs(narrower - (size.width - 200) / zoom) < 2 && box.map { abs($0.bounds.width * zoom - $0.frame.width) < 0.5 } == true,
+              "window \(Int(start)) → \(Int(dragged)) → \(Int(smaller.width))×\(Int(smaller.height)), content \(Int(wide)) → \(Int(wider)) → \(Int(narrower))")
+    }
+    UserDefaults.standard.removeObject(forKey: AppZoom.key)
+    window.setContentSize(size)
+    await settle(0.8)
+
     // ⌥⌘R to the reply box (a thread's panel focused: the link above left a page's), ⇧⌘I to the inbox
     if let thread = nav.panels.tree.leaves.first(where: { $0.content?.kind == .thread }) { nav.panels.focus(thread.id) }
     await settle(0.3)
@@ -529,6 +570,35 @@ Task { @MainActor in
     await settle(0.3)
     check("⇧⌘I opens the inbox", nav.sidebar == .inbox, "\(String(describing: nav.sidebar))")
     UserDefaults.standard.removeObject(forKey: AppZoom.key)
+
+    // zoomed in, a window narrower than its content needs grows to it and keeps it as its least, so nothing is cut
+    // off and resizing moves the content (thread 649 [8228]: it held the content at its least, still and cut off).
+    // A window of its own, its content the window's as in the app, with the terminal's pane open: 150% needs ~1600.
+    let roomy = SmokeWindow(contentRect: NSRect(x: -9000, y: 200, width: 1200, height: 800),
+                            styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+    roomy.identifier = NSUserInterfaceItemIdentifier("resize-smoke")       // not "main": PanelKeys leaves it alone
+    roomy.isReleasedWhenClosed = false
+    roomy.contentView = NSHostingView(rootView: Zoomed(minSize: CGSize(width: 900, height: 560)) {
+        MainWindow().environment(model).environment(nav).lookScheme()
+    })
+    roomy.orderFrontRegardless()
+    let pane = TerminalSession(.shell(on: "mac-m4", in: nil))
+    model.terminals.append(pane)
+    model.terminal = pane
+    model.terminalShown = true
+    UserDefaults.standard.set(1.5, forKey: AppZoom.key)
+    await settle(2)
+    let roomyBox = zoomBox(roomy.contentView!), held = roomy.contentMinSize.width
+    let content = roomyBox.flatMap { splitItems($0).first }?.frame.width ?? .infinity
+    check("at 150% with the terminal's pane open, the window grows to its content's least size and holds it there, nothing cut off",
+          held > 1200 && roomy.contentRect(forFrameRect: roomy.frame).width >= held - 1 && content <= (roomyBox?.bounds.width ?? 0) + 1,
+          "least \(Int(held)), window \(Int(roomy.frame.width)), content \(Int(content)) in \(Int(roomyBox?.bounds.width ?? -1))")
+    model.terminalShown = false
+    model.terminal = nil
+    model.terminals.removeAll { $0 === pane }
+    roomy.orderOut(nil)
+    UserDefaults.standard.removeObject(forKey: AppZoom.key)
+    await settle(0.8)
 
     let failed = results.filter { !$0.1 }
     print("\(results.count - failed.count) of \(results.count) passed")
