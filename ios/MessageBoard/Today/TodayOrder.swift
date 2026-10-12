@@ -1,7 +1,10 @@
 import Foundation
 
 // Edit Today's list (docs/dev/today.md, "Your order"): the sections Today shows, in your order, and the rest
-// you could add. Pure, so tests can check it; EditTodayView draws it. Shared with the Mac.
+// you could add. Your order is `app.today.sections`, kept in core and copied to ~/.config/pointman/app.toml by
+// your machines' nodes; an edit of that file (or another device's save) while Edit Today is open comes in
+// through `follow` (James, 7945 [8039]: Edit Today stays in step with the config files). Pure, so tests can
+// check it; EditTodayView draws it. Shared with the Mac.
 
 struct TodayOrder: Equatable {
     struct Row: Equatable, Identifiable, Hashable {
@@ -14,8 +17,8 @@ struct TodayOrder: Equatable {
         var gone = false
     }
 
-    /// the order as it was when Edit Today opened
-    let saved: [String]
+    /// your order as saved (core, app.toml): as Edit Today opened, or as it changed since
+    private(set) var saved: [String]
     /// the sections shown, in order: what's saved
     private(set) var ids: [String]
     /// every section known, in the order the hidden ones are listed: core's, then those offered, then any
@@ -23,10 +26,13 @@ struct TodayOrder: Equatable {
     private(set) var known: [Row]
     /// where each one hidden here was, so showing it again puts it back
     private var places: [String: Int] = [:]
+    /// the ids core offers, once it has said
+    private var offered: Set<String>?
+    /// your order changed elsewhere after you'd changed it here: saving puts this one in its place
+    private(set) var overtaken = false
 
     init(order: [String], sections: [TodaySection] = [], offers: [TodayOffer]? = nil) {
-        var seen = Set<String>()
-        saved = order.filter { !$0.isEmpty && seen.insert($0).inserted }
+        saved = Self.cleaned(order)
         ids = saved
         known = (TodayPage.defaultOrder + saved).reduce(into: []) { rows, id in
             if !rows.contains(where: { $0.id == id }) { rows.append(Self.row(id)) }
@@ -49,6 +55,7 @@ struct TodayOrder: Equatable {
             if let title = s.title, !title.isEmpty, let i = known.firstIndex(where: { $0.id == s.id }) { known[i].title = title }
         }
         guard let offers else { return }
+        offered = Set(offers.map(\.id))
         var rows = known.filter { TodayPage.coreSections.contains($0.id) }
         for o in offers {
             if let i = rows.firstIndex(where: { $0.id == o.id }) {          // core's own, or offered twice
@@ -67,6 +74,36 @@ struct TodayOrder: Equatable {
             rows.append(row)
         }
         known = rows
+    }
+
+    /// Your order as it's saved now, changed elsewhere (app.toml edited, another device): shown as it is when
+    /// nothing's been changed here; when something has, what's here stays and `overtaken` says so.
+    mutating func follow(_ order: [String]) {
+        let now = Self.cleaned(order)
+        guard now != saved else { return }
+        if now == ids {                   // what's here, saved (this one's own save, or the same change)
+            overtaken = false
+        } else if !changed {
+            ids = now
+            places = [:]
+        } else {
+            overtaken = true
+        }
+        saved = now
+        for id in now where !known.contains(where: { $0.id == id }) {
+            var row = Self.row(id)
+            if let offered, !offered.contains(id), !TodayPage.coreSections.contains(id) {
+                row.gone = true
+                row.detail = "No machine runs it now"
+            }
+            known.append(row)
+        }
+    }
+
+    /// Each once, none empty, in the order given (as the node checks app.toml's).
+    static func cleaned(_ order: [String]) -> [String] {
+        var seen = Set<String>()
+        return order.filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 
     /// One shown section up (-1) or down (+1); false at either end, or if it isn't shown.

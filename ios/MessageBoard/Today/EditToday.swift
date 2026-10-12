@@ -4,7 +4,9 @@ import SwiftUI
 // saved as `app.today.sections`. Shown ones first, in order; under them the rest you could add, core's and
 // your extensions'. A sheet on the iPhone and the iPad (drag to reorder, − to hide, + to add); on the Mac all of
 // it by keyboard (James, 5179 [5994]): ↑/↓ pick, ⌥↑/⌥↓ move, Space hides or shows, A adds from a KeyPicker,
-// Return saves and Esc cancels. Shared with the Mac.
+// Return saves and Esc cancels. In step with the config files (James, 7945 [8039]): it reads your settings
+// again as it opens and follows them while it's open (an app.toml edit comes as `config.updated`), and its
+// save goes to core, whose nodes write app.toml. Shared with the Mac.
 
 struct EditTodayView: View {
     @Environment(AppModel.self) private var model
@@ -38,6 +40,21 @@ struct EditTodayView: View {
                 if order == nil { order = TodayOrder(order: start ?? (model.config ?? AppConfig()).todaySections, offers: offers) }
             }
             .task { await loadOffers() }
+            // yours as saved now, not as last read (app.toml may have changed since)
+            .task { if start == nil { await model.refreshConfig(force: true) } }
+            .onChange(of: (model.config ?? AppConfig()).todaySections) { _, now in
+                if start == nil, !saving { withAnimation(.snappy) { order?.follow(now) } }
+            }
+    }
+
+    /// Said under the list: why it couldn't save or list, or that your order changed elsewhere meanwhile.
+    private var notes: [String] {
+        var out: [String] = []
+        if order?.overtaken == true {
+            out.append("Your order changed in app.toml or on another device while you were here: Save puts this one in its place, Cancel keeps that.")
+        }
+        if let problem { out.append(problem) }
+        return out
     }
 
     /// What core offers besides (extensions' sections), and the titles it gives core's.
@@ -80,14 +97,14 @@ struct EditTodayView: View {
                     } header: {
                         headline("Shown")
                     } footer: {
-                        if order.shown.isEmpty { Text("Today shows only the date.") }
+                        Text(order.shown.isEmpty ? "Today shows only the date." : "Saved as app.today.sections, in app.toml too.")
                     }
                     if !order.hidden.isEmpty {
                         Section { ForEach(order.hidden) { row($0, shown: false) } } header: { headline("More to add") }
                     }
                 }
-                if let problem {
-                    Section { Text(problem).font(.footnote).foregroundStyle(.secondary) }
+                ForEach(notes, id: \.self) { note in
+                    Section { Text(note).font(.footnote).foregroundStyle(.secondary) }
                 }
             }
             .environment(\.editMode, .constant(.active))
@@ -138,7 +155,8 @@ struct EditTodayView: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Edit Today").font(.title3.weight(.semibold))
-                Text("What Today shows, and in what order").font(.subheadline).foregroundStyle(.secondary)
+                Text("What Today shows, and in what order: app.today.sections, in app.toml too").font(.subheadline)
+                    .foregroundStyle(.secondary)
             }
             .padding(.horizontal, Space.xl).padding(.top, Space.l).padding(.bottom, Space.m)
             if adding, let order {
@@ -156,8 +174,8 @@ struct EditTodayView: View {
             } else {
                 list
             }
-            if let problem {
-                Text(problem).font(.callout).foregroundStyle(.secondary)
+            ForEach(notes, id: \.self) { note in
+                Text(note).font(.callout).foregroundStyle(.secondary)
                     .padding(.horizontal, Space.xl).padding(.bottom, Space.s)
             }
             Divider()

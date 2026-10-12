@@ -119,6 +119,45 @@ final class TodayOrderTests: XCTestCase {
         XCTAssertEqual(order.ids, TodayPage.defaultOrder + ["ext:github/reviews"])
     }
 
+    /// app.toml edited (or another device saved) while Edit Today is open (James, 7945 [8039]).
+    func testAnEditElsewhereIsShownWhenNothingsChangedHere() {
+        var order = TodayOrder(order: TodayPage.defaultOrder)
+        order.offer([reviews])
+        order.hide("needs_you")
+        order.show("needs_you")
+        order.follow(["todos", "rings", "todos", "ext:linear/cycle"])
+        XCTAssertEqual(order.ids, ["todos", "rings", "ext:linear/cycle"], "as the file has it, each once")
+        XCTAssertEqual(order.saved, order.ids)
+        XCTAssertFalse(order.changed)
+        XCTAssertFalse(order.overtaken)
+        XCTAssertEqual(order.shown.last?.title, "Cycle", "a section only the file named")
+        XCTAssertEqual(order.shown.last?.gone, true, "and no machine runs it")
+        XCTAssertTrue(order.hidden.contains { $0.id == "ext:github/reviews" })
+        order.show("needs_you")
+        XCTAssertEqual(order.ids.last, "needs_you", "where it was before isn't where it was in the file")
+    }
+
+    func testAnEditElsewhereDoesntUndoYours() {
+        var order = TodayOrder(order: TodayPage.defaultOrder)
+        order.move("todos", by: -1)
+        order.follow(["rings", "done"])
+        XCTAssertEqual(order.ids, ["rings", "todos", "needs_you", "done"], "yours stays")
+        XCTAssertTrue(order.overtaken)
+        XCTAssertTrue(order.changed, "so saving puts it in the file's place")
+        XCTAssertEqual(order.saved, ["rings", "done"])
+        order.follow(order.ids)
+        XCTAssertFalse(order.overtaken, "saved as it is here (this one's own save)")
+        XCTAssertFalse(order.changed)
+    }
+
+    func testTheSameOrderAgainChangesNothing() {
+        var order = TodayOrder(order: ["rings", "todos"])
+        order.move("todos", by: -1)
+        let before = order
+        order.follow(["rings", "todos", "rings"])
+        XCTAssertEqual(order, before)
+    }
+
     func testEverythingHidden() {
         var order = TodayOrder(order: TodayPage.defaultOrder)
         for id in TodayPage.defaultOrder { order.hide(id) }
