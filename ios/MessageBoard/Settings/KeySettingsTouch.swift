@@ -104,7 +104,7 @@ struct KeySettings: View {
         // the keyboard's presses, once an action's selected (a tap): not as the page appears, so they stay
         // where they were (Settings' sidebar)
         .background {
-            KeyCatcher(active: selected == action.id, claim: claim) { press in pressed(press, action, order) }
+            KeyCatcher(active: selected == action.id, claim: claim) { press in pressed(press, order) }
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
@@ -143,9 +143,10 @@ struct KeySettings: View {
                 .fill(recording ? Tone.working : Color.secondary.opacity(mac ? Fill.card : 0.14)))
     }
 
-    /// A key pressed with `action` selected: while recording, the action's next key; else the page's own keys.
-    /// False: it goes on.
-    private func pressed(_ press: KeyPressed, _ action: KeyAction, _ order: [String]) -> Bool {
+    /// A key pressed with an action selected (whichever row's responder has it): while recording, the action's
+    /// next key; else the page's own keys. False: it goes on.
+    private func pressed(_ press: KeyPressed, _ order: [String]) -> Bool {
+        guard let action = selected.flatMap({ Keys.shared.action($0) }) else { return false }
         if recording?.id == action.id {
             recorded(KeyStroke(press), action)
             return true
@@ -330,7 +331,8 @@ extension KeyStroke {
 
 /// Settings › Keys' responder on the iPad: the first responder once its row is the selected one (and again
 /// on `claim`'s change: a tap, Record), so the keyboard's presses come to `pressed` (true: taken, and nothing
-/// after it sees the press).
+/// after it sees the press). It keeps the rows beside its own on screen: a list draws only the rows it shows,
+/// and the next ↑ or ↓ goes to one of them.
 struct KeyCatcher: UIViewRepresentable {
     let active: Bool
     let claim: Int
@@ -366,9 +368,17 @@ struct KeyCatcher: UIViewRepresentable {
 
         private func take() {
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.active, self.window != nil, !self.isFirstResponder else { return }
-                self.becomeFirstResponder()
+                guard let self, self.active, self.window != nil else { return }
+                if !self.isFirstResponder { self.becomeFirstResponder() }
+                self.revealNeighbours()
             }
+        }
+
+        private func revealNeighbours() {
+            var view = superview
+            while let v = view, !(v is UIScrollView) { view = v.superview }
+            guard let scroll = view as? UIScrollView else { return }
+            scroll.scrollRectToVisible(convert(bounds, to: scroll).insetBy(dx: 0, dy: -bounds.height * 1.5), animated: true)
         }
 
         override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
