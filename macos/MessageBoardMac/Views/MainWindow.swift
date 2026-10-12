@@ -65,6 +65,8 @@ struct BoardSplitView: View {
     @FocusState private var searchFocused: Bool
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var fold = SidebarFold()
+    /// the window's room (in its zoom's points), for a sheet that would be wider than the window (Keyboard Shortcuts)
+    @State private var room = CGSize(width: 1240, height: 860)
     /// the columns showing before a page filled the window, to go back to
     @State private var columnsBeforePage: NavigationSplitViewVisibility?
 
@@ -81,6 +83,7 @@ struct BoardSplitView: View {
             if let window, !window.titlebarAppearsTransparent { window.titlebarAppearsTransparent = true }
             if let window { FullScreenToolbar.watch(window) }
         })
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { room = $0 }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             if let show = fold.resized(to: width, showing: columns == .all) {
                 withAnimation(.snappy(duration: 0.25)) { columns = show ? .all : .doubleColumn }
@@ -148,7 +151,7 @@ struct BoardSplitView: View {
         .onReceive(NotificationCenter.default.publisher(for: .keyMap)) { _ in keyMap = true }
         .sheet(isPresented: $jumping) { JumpSheet() }
         .modifier(LetAgentHost())
-        .sheet(isPresented: $keyMap) { KeyMapSheet() }
+        .sheet(isPresented: $keyMap) { KeyMapSheet(room: CGSize(width: room.width - 40, height: room.height - 60)) }
     }
 
     /// A project's board fills the window, with no column waiting for a card (James, thread 2295

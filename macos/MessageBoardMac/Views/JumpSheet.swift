@@ -306,6 +306,12 @@ struct JumpRow: View {
 struct KeyMapSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openSettings) private var openSettings
+    /// what the window leaves it: at 1240 × 860 it was wider than a narrow window, and at 150% cut off on both sides,
+    /// its Done out of sight, so it takes what's there, in 4, 3 or 2 columns
+    var room = CGSize(width: 1240, height: 860)
+
+    private var width: CGFloat { min(1240, max(600, room.width)) }
+    private var count: Int { width >= 1180 ? 4 : width >= 900 ? 3 : 2 }
 
     /// the keys that aren't actions of keys.toml's, by the group they go with
     static let fixed: [String: [Keys.Line]] = [
@@ -356,7 +362,7 @@ struct KeyMapSheet: View {
             }
             ScrollView {
                 HStack(alignment: .top, spacing: 28) {
-                    ForEach(Array(Self.columns(Self.groups(), 4).enumerated()), id: \.offset) { _, groups in column(groups) }
+                    ForEach(Array(Self.columns(Self.groups(), count).enumerated()), id: \.offset) { _, groups in column(groups) }
                 }
             }
             HStack {
@@ -373,8 +379,8 @@ struct KeyMapSheet: View {
             }
         }
         .padding(22)
-        .frame(width: 1240)
-        .frame(maxHeight: 860)
+        .frame(width: width)
+        .frame(maxHeight: min(860, max(360, room.height)))
     }
 
     private func column(_ groups: [(String, [Keys.Line])]) -> some View {
