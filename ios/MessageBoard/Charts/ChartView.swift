@@ -416,7 +416,9 @@ struct StatView: View {
                 Text(spec.column(e.label).map { row[$0].display } ?? e.y?.title ?? "")
                     .font(.subheadline).foregroundStyle(.secondary)
                 if let fields = spec.tooltip?.fields, !fields.isEmpty {
-                    HStack(alignment: .top, spacing: 16) {
+                    // onto a new line when they don't fit, each label whole: squeezed side by side in a narrow
+                    // card (Telemetry's two columns on the Mac) they broke mid-word, "Cach/e/reads"
+                    FlowRow(spacing: 14) {
                         ForEach(Array(fields.enumerated()), id: \.offset) { _, f in
                             if let i = spec.data.columns.firstIndex(of: f.field) {
                                 VStack(alignment: .leading, spacing: 1) {
