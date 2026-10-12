@@ -56,10 +56,16 @@ struct LoadFailure: Equatable {
     var icon: String { offline ? "wifi.slash" : "exclamationmark.triangle" }
 }
 
-/// Loading for the first time.
+/// Loading for the first time: the mark lighting (brand v1), and what it's doing.
 struct LoadingView: View {
     var body: some View {
-        ProgressView("Loading…").controlSize(.large).accessibilityIdentifier("loading")
+        VStack(spacing: Space.m) {
+            MarkLoader().controlSize(.large)
+            Text("Loading…").font(.callout).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading…")
+        .accessibilityIdentifier("loading")
     }
 }
 
@@ -80,7 +86,7 @@ struct LoadFailedView: View {
             Button {
                 Task { trying = true; await retry(); trying = false }
             } label: {
-                if trying { ProgressView() } else { Text("Try Again") }
+                if trying { MarkLoader() } else { Text("Try Again") }
             }
             .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink).clickable()
             .disabled(trying)
@@ -98,7 +104,7 @@ struct LoadFailedView: View {
 struct LoadingRow: View {
     var body: some View {
         HStack(spacing: Space.s) {
-            ProgressView().controlSize(.small)
+            MarkLoader().controlSize(.small)
             Text("Loading…").foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .combine)
@@ -125,7 +131,7 @@ struct LoadFailedRow: View {
             Button {
                 Task { trying = true; await retry(); trying = false }
             } label: {
-                if trying { ProgressView().controlSize(.small) } else { Text("Retry").fontWeight(.semibold) }
+                if trying { MarkLoader().controlSize(.small) } else { Text("Retry").fontWeight(.semibold) }
             }
             .buttonStyle(.borderless).foregroundStyle(.tint).clickable()
             #if os(iOS)
@@ -154,7 +160,7 @@ struct StaleBanner: View {
             Button {
                 Task { trying = true; await retry(); trying = false }
             } label: {
-                if trying { ProgressView().controlSize(.small) } else { Text("Retry").fontWeight(.semibold) }
+                if trying { MarkLoader().controlSize(.small) } else { Text("Retry").fontWeight(.semibold) }
             }
             .buttonStyle(.plain).foregroundStyle(.tint).clickable()
             #if os(iOS)

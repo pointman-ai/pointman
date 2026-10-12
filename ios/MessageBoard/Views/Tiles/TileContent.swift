@@ -203,7 +203,7 @@ struct PaneTile: View {
             } else if let r = panel.content?.pane?.request(), let seen = model.paneHub?.preview(r) {
                 PaneView(pane: seen)                    // as it showed last here, inputs off, while core answers
             } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                MarkLoader().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .animation(.smooth(duration: 0.25), value: session == nil)
@@ -349,7 +349,7 @@ struct TerminalMachines: View {
         if !model.canOpenTerminals {
             Text("Only the workspace's owners open terminals.").foregroundStyle(.secondary)
         } else if model.machines.isEmpty {
-            ProgressView()
+            MarkLoader()
         } else {
             ForEach(model.machines) { m in
                 VStack(alignment: .leading, spacing: Space.xs) {

@@ -105,10 +105,7 @@ struct TodayRing: View {
         VStack(spacing: Space.xs) {
             RingSquare(most: ringSize) {
                 ZStack {
-                    Circle().strokeBorder(LookTrack(), lineWidth: Self.line)
-                    Circle().inset(by: Self.line / 2).trim(from: 0, to: max(0.001, min(1, fill)))
-                        .stroke(tone, style: StrokeStyle(lineWidth: Self.line, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
+                    DotRing(fill: fill, tone: tone)           // 24 dots (brand v1, thread 7991 [8906])
                     (Text(value) + Text(of.map { "/\($0)" } ?? "").font(.system(.title3, design: .rounded)).foregroundStyle(.secondary))
                         .font(.system(size: 40, weight: .light, design: .rounded).monospacedDigit())
                         .minimumScaleFactor(0.5).lineLimit(1).padding(Space.m + Self.line / 2)
@@ -126,8 +123,9 @@ struct TodayRing: View {
         .accessibilityLabel("\(title): \(value)\(of.map { " of \($0)" } ?? "")\(detail.isEmpty ? "" : ", \(detail)")")
     }
 
+    /// the ring's own width, around the number: its dots and the head's glow
     static let line: CGFloat = 7
-    /// across the ring's outer edge at most: a 92 pt circle and its line, as on the iPhone
+    /// across the ring's outer edge at most: 99 pt, as the stroked ring was on the iPhone
     private var ringSize: CGFloat { (typeSize.isAccessibilitySize ? 120 : 92) + Self.line }
 }
 

@@ -33,7 +33,7 @@ struct ProfilePictureSection: View {
                     }
                 }
                 .disabled(working)
-                if working { ProgressView() }
+                if working { MarkLoader() }
             }
             .accessibilityIdentifier("profile-picture")
             if let problem {

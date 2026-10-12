@@ -1433,7 +1433,7 @@ struct TerminalAwayLine: View {
 
     var body: some View {
         HStack(spacing: Space.s) {
-            ProgressView().controlSize(.small).tint(.white)
+            MarkLoader(scheme: .dark).controlSize(.small)
             Text("\(machine) is away. Waiting for it to come back…")
                 .font(.callout).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
             Spacer(minLength: 0)

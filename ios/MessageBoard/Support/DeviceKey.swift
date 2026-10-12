@@ -352,7 +352,7 @@ struct ThisDeviceSection: View {
                 } else if let problem {
                     Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Tone.needsYou)
                 } else {
-                    ProgressView()
+                    MarkLoader()
                 }
             } header: {
                 Text("This device")

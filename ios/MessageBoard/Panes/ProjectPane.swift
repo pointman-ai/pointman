@@ -213,7 +213,7 @@ struct ProjectPane: View {
                         NativeProjectPane(key: project.key)
                     }
                 } else if !connected.loaded {
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    MarkLoader().frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     VStack(spacing: Space.m) {
                         Text(connected.failure ?? "No project \(key) is connected.")
@@ -250,7 +250,7 @@ struct ProjectScreen: View {
             } else if connected.loaded || connected.project(key) != nil {
                 ProjectBoardView(key: key, open: open)
             } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                MarkLoader().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .task { if !connected.loaded { await connected.load(model.api) } }
@@ -326,7 +326,7 @@ struct ProjectChooser: View {
     var body: some View {
         VStack(spacing: Space.m) {
             if !connected.loaded {
-                ProgressView()
+                MarkLoader()
             } else {
                 if let failure = connected.failure, connected.list.isEmpty {
                     Text(failure).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -469,7 +469,7 @@ struct AddProjectSheet: View {
             HStack {
                 Button("Back") { making = false }
                 Spacer()
-                if busy == "native" { ProgressView().controlSize(.small) }
+                if busy == "native" { MarkLoader().controlSize(.small) }
                 Button("Make the project", action: make)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canMake)

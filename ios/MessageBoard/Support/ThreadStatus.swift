@@ -187,7 +187,7 @@ struct RunHistory: View {
             } else if let failure {
                 Text(failure.message).font(.callout).foregroundStyle(.secondary).padding(16)
             } else {
-                ProgressView().frame(maxWidth: .infinity).padding(24)
+                MarkLoader().frame(maxWidth: .infinity).padding(24)
             }
             Spacer(minLength: 0)
         }

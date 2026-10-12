@@ -122,7 +122,7 @@ struct VaultItemSheet: View {
                         }
                     }
                 } else if problem == nil {
-                    ProgressView()
+                    MarkLoader()
                 }
                 if let problem {
                     Text(problem).font(.caption).foregroundStyle(Tone.needsYou)

@@ -214,7 +214,7 @@ struct ProjectItemView: View {
             if openIssue {                           // gone once an issue is linked
                 Button { openOnGitHub() } label: {
                     HStack(spacing: Space.s) {
-                        if openingIssue { ProgressView().controlSize(.small) }
+                        if openingIssue { MarkLoader().controlSize(.small) }
                         else { Image(systemName: "arrow.up.forward.square").foregroundStyle(Tone.new) }
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Open on GitHub").font(.subheadline.weight(.semibold)).foregroundStyle(Tone.new)

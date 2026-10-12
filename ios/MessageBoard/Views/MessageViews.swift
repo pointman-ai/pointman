@@ -711,7 +711,7 @@ struct Composer: View {
                     if text.isEmpty && focused { KeyboardLeftovers.clear(sent: sent) { text.isEmpty } }
                 } label: {
                     Group {
-                        if sending || (uploading && !sendsWhileUploading) { ProgressView() } else {
+                        if sending || (uploading && !sendsWhileUploading) { MarkLoader() } else {
                             Image(systemName: "arrow.up.circle.fill").font(.system(size: 28))
                         }
                     }
@@ -981,7 +981,7 @@ struct PendingChip: View {
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel("\(upload.name), \(Int(upload.progress * 100)) percent uploaded")
                             } else {
-                                ProgressView().tint(.white)   // preparing: nothing sent yet
+                                MarkLoader(scheme: .dark)   // preparing: nothing sent yet
                             }
                         }
                 }

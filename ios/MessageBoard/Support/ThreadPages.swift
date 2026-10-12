@@ -141,7 +141,7 @@ struct EarlierPostsRow: View {
     var body: some View {
         Group {
             if loading {
-                ProgressView().controlSize(.small)
+                MarkLoader().controlSize(.small)
                     .accessibilityLabel("Loading earlier posts")
             } else {
                 Button(action: action) { Label("Show earlier posts", systemImage: "arrow.up") }

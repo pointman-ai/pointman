@@ -43,7 +43,7 @@ struct PairingView: View {
                     } label: {
                         HStack {
                             Text("Connect")
-                            if busy { Spacer(); ProgressView() }
+                            if busy { Spacer(); MarkLoader() }
                         }
                     }
                     .disabled(URL(string: server) == nil || token.isEmpty || busy)

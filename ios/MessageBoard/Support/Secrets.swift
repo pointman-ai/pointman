@@ -219,7 +219,7 @@ struct SecretSheet: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { cancel() } }
                     ToolbarItem(placement: .confirmationAction) {
-                        if storing { ProgressView() } else {
+                        if storing { MarkLoader() } else {
                             Button(draft.form == nil ? "Store" : "Add") { Task { await store() } }.disabled(!canStore).accessibilityIdentifier("secret-store")
                         }
                     }
@@ -258,7 +258,7 @@ struct SecretSheet: View {
                 Button("Cancel") { cancel() }
                     .help("Cancel (Esc)")
                     .accessibilityIdentifier("secret-cancel")
-                if storing { ProgressView().controlSize(.small) } else {
+                if storing { MarkLoader().controlSize(.small) } else {
                     Button(draft.form == nil ? "Store" : "Add") { Task { await store() } }
                         .buttonStyle(.borderedProminent)
                         .disabled(!canStore)
@@ -481,7 +481,7 @@ struct SignInSection: View {
         Section {
             switch now?.state {
             case "starting":
-                Label { Text("Asking \(form.machine) for a sign-in link…") } icon: { ProgressView().controlSize(.small) }
+                Label { Text("Asking \(form.machine) for a sign-in link…") } icon: { MarkLoader().controlSize(.small) }
             case "code":
                 if let url = now?.url.flatMap(URL.init(string:)) {
                     Button { openURL(url) } label: { Label("Open the sign-in page", systemImage: "safari") }
@@ -496,12 +496,12 @@ struct SignInSection: View {
                     .onSubmit { Task { await send() } }
                     .accessibilityIdentifier("sign-in-code")
                 Button { Task { await send() } } label: {
-                    if busy { ProgressView().controlSize(.small) } else { Text("Send the code") }
+                    if busy { MarkLoader().controlSize(.small) } else { Text("Send the code") }
                 }
                 .disabled(busy || code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .accessibilityIdentifier("sign-in-send")
             case "storing", "done":
-                Label { Text("\(form.machine) is storing it in the vault…") } icon: { ProgressView().controlSize(.small) }
+                Label { Text("\(form.machine) is storing it in the vault…") } icon: { MarkLoader().controlSize(.small) }
             default:                                    // not started, or failed
                 Button { Task { await start() } } label: {
                     Label(now == nil ? "Sign in" : "Start again", systemImage: "person.badge.key")

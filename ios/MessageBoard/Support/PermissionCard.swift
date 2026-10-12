@@ -123,7 +123,7 @@ struct PermissionCard: View {
                     .foregroundStyle(Tone.done)
             } else if p.isAdding {
                 HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
+                    MarkLoader().controlSize(.small)
                     Text("\(who) approved it: adding on \(p.machine)…")
                 }
                 .foregroundStyle(Tone.warm)
@@ -157,7 +157,7 @@ struct PermissionCard: View {
             HStack(spacing: Space.m) {
                 Button { Task { await approve() } } label: {
                     HStack(spacing: 6) {
-                        if sending { ProgressView().controlSize(.small) }
+                        if sending { MarkLoader().controlSize(.small) }
                         Text("Approve")
                     }
                     #if os(iOS)

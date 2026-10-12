@@ -182,7 +182,7 @@ struct MacView: View {
                                 Spacer()
                                 Text(job.stage ?? "").font(.caption).foregroundStyle(.secondary)
                             }
-                            if let p = job.progress { ProgressView(value: p) } else { ProgressView().progressViewStyle(.linear) }
+                            if let p = job.progress { DotProgress(value: p) } else { DotProgress(value: nil) }
                         }
                     }
                     HStack {
@@ -322,7 +322,7 @@ struct RequestRow: View {
                     .font(.caption2).foregroundStyle(.secondary)
             }
             if request.status == "running", let p = request.progress {
-                ProgressView(value: p / 100)
+                DotProgress(value: p / 100)
             }
             if let m = request.message, !m.isEmpty {
                 Text(m).font(.caption).foregroundStyle(request.status == "failed" ? Tone.needsYou : .secondary).lineLimit(2)
@@ -348,7 +348,7 @@ struct RequestRow: View {
     private var icon: some View {
         switch request.status {
         case "queued": Image(systemName: "clock").foregroundStyle(.secondary)
-        case "running": ProgressView().controlSize(.mini)
+        case "running": MarkLoader().controlSize(.mini)
         case "done": Image(systemName: "checkmark.circle.fill").foregroundStyle(Tone.done)
         case "failed": Image(systemName: "xmark.octagon.fill").foregroundStyle(Tone.needsYou)
         default: Image(systemName: "minus.circle").foregroundStyle(.secondary)
@@ -413,7 +413,7 @@ struct FileBrowserView: View {
             } else if let error {
                 Text(error).foregroundStyle(Tone.needsYou)
             } else {
-                ProgressView()
+                MarkLoader()
             }
         }
         .navigationTitle(path.isEmpty ? "Files on the Mac" : String(path.split(separator: "/").last ?? ""))
@@ -545,7 +545,7 @@ struct RunRow: View {
     @ViewBuilder
     private var icon: some View {
         switch run.status {
-        case "running", "cancelling": ProgressView().controlSize(.small)
+        case "running", "cancelling": MarkLoader().controlSize(.small)
         case "done": Image(systemName: "checkmark.circle.fill").foregroundStyle(Tone.done)
         case "cancelled": Image(systemName: "stop.circle").foregroundStyle(.secondary)
         default: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Tone.warm)

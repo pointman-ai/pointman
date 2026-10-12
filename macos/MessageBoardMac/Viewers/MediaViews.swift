@@ -391,7 +391,7 @@ struct ModelViewer: View {
                 } else {
                     RemoteImage(file: preview, maxPixel: AssetDetailView.imagePixels, contentMode: .fit).background(Color(white: 0.12))
                 }
-                if loading { ProgressView().tint(.white) }
+                if loading { MarkLoader(scheme: .dark) }
             }
             .aspectRatio(16 / 9, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -478,7 +478,7 @@ struct DocumentViewer: View {
             } else if let error {
                 Text(error).foregroundStyle(Tone.needsYou)
             } else {
-                ProgressView().frame(height: 200)
+                MarkLoader().frame(height: 200)
             }
         }
         .task(id: file.sha256) {

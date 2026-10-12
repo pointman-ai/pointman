@@ -142,7 +142,7 @@ struct PairDeviceView: View {
                 }
                 .frame(minHeight: 260)
             } else {
-                ProgressView().frame(minHeight: 260)
+                MarkLoader().frame(minHeight: 260)
             }
         }
         .padding(Space.xl)

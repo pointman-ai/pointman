@@ -40,7 +40,7 @@ struct AgentSettingsSection: View {
                     Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.needsYou)
                     Button("Try Again") { Task { await load() } }
                 } else {
-                    ProgressView()
+                    MarkLoader()
                 }
             } header: {
                 Text("How it runs")

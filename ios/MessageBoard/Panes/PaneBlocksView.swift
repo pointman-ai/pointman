@@ -401,13 +401,7 @@ private struct PaneMeter: View {
                 Spacer(minLength: Space.s)
                 Text("\(Int((part * 100).rounded()))%").font(.caption.monospacedDigit().weight(.medium)).foregroundStyle(color)
             }
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(LookTrack())
-                    Capsule().fill(color).frame(width: Swift.max(geo.size.width * part, part > 0 ? 4 : 0))
-                }
-            }
-            .frame(height: 6)
+            DotProgress(value: part, tone: color)                 // dots, not a bar (brand v1)
             if let note {
                 Text(note).font(.caption).foregroundStyle(.secondary)
             }
@@ -464,7 +458,7 @@ private struct PaneList: View {
                     .accessibilityIdentifier("pane-row-\(id)-\(item.id)")
                 }
                 if more {
-                    ProgressView().controlSize(.small)
+                    MarkLoader().controlSize(.small)
                         .frame(maxWidth: .infinity).padding(Space.s)
                         .onAppear {
                             guard enabled, askedAt != items.count else { return }
@@ -597,7 +591,7 @@ private struct PaneImage: View {
 
     private var loading: some View {
         Rectangle().fill(.quaternary).aspectRatio(16 / 9, contentMode: .fit)
-            .overlay { ProgressView().controlSize(.small) }
+            .overlay { MarkLoader().controlSize(.small) }
     }
 
     private var missing: some View {

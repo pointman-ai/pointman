@@ -350,7 +350,7 @@ struct DevicesSection: View {
             let net = DeviceNetwork(devices: model.myDevices ?? [])
             Section {
                 if model.myDevices == nil && problem == nil {
-                    ProgressView()
+                    MarkLoader()
                 } else if net.devices.isEmpty {
                     Text("None yet").foregroundStyle(.secondary)
                 }
@@ -521,7 +521,7 @@ struct DeviceWaitingCard: View {
                     .accessibilityIdentifier("device-card-let-in")
                 Button("Not mine…", role: .destructive) { notMine = true }
                     .buttonStyle(.bordered)
-                if progress?.running == true { ProgressView().controlSize(.small) }
+                if progress?.running == true { MarkLoader().controlSize(.small) }
             }
             .clickable()
             .disabled(progress?.running == true)

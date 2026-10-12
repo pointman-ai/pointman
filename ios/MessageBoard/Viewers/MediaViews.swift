@@ -204,7 +204,7 @@ private struct ZoomPage: View {
     var body: some View {
         let image = sharp ?? MediaCache.shared.cached(file, maxPixel: ZoomGallery.pixels) ?? MediaCache.shared.anyCached(file.sha256)
         ZoomableScrollView(image: image)
-            .overlay { if image == nil { ProgressView().tint(.white) } }
+            .overlay { if image == nil { MarkLoader(scheme: .dark) } }
             .task(id: file.sha256) {
                 guard let api = model.api, MediaCache.shared.cached(file, maxPixel: ZoomGallery.pixels) == nil else { return }
                 sharp = await MediaCache.shared.image(file, url: api.url(file.url), maxPixel: ZoomGallery.pixels)
@@ -392,7 +392,7 @@ struct ModelViewer: View {
                 } else {
                     RemoteImage(file: preview, maxPixel: AssetDetailView.imagePixels, contentMode: .fit).background(Color(white: 0.12))
                 }
-                if loading { ProgressView().tint(.white) }
+                if loading { MarkLoader(scheme: .dark) }
             }
             .aspectRatio(16 / 9, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 14))
@@ -492,7 +492,7 @@ struct DocumentViewer: View {
             } else if let error {
                 Text(error).foregroundStyle(Tone.needsYou)
             } else {
-                ProgressView().frame(height: 200)
+                MarkLoader().frame(height: 200)
             }
         }
         .task(id: file.sha256) {

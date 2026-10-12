@@ -61,6 +61,20 @@ is a terminal's cyan, as its accent is green).
   `Sky.of(scheme).edge` for its border, `.track` for an empty ring or bar.
 - **Big numbers** (Today's rings): SF Pro Rounded, light, tabular figures.
 
+## The mark and its dots
+
+Pointman's brand v1 (James, thread 7991 [8899]) makes the mark's five dots the system's
+(`ios/MessageBoard/Support/Dots.swift`, colours and timings in Tokens.swift's `Brand` and `Light`).
+The dots never move or grow; only light does.
+
+- **Loading:** `MarkLoader()` in place of an indeterminate `ProgressView()`, sized by the control size
+  like a spinner (`.controlSize(.small)`), or `MarkLoader(height:)`. On a photo or a terminal, give it
+  `scheme: .dark`. It keeps the brand's light in every theme: First Light leads by night, Ember by day.
+  With Reduce Motion it's the mark lit and still.
+- **Progress:** `DotProgress(value:)` in place of a bar (`nil` while it isn't known); pass `tone:` when
+  the bar means something (running long is `Tone.warm`).
+- **Rings:** Today's are `DotRing`s of 24 dots. `Divider()` stays for structure.
+
 ## The rules
 
 1. **Every action answers within 100 ms.** Show a pressed state at once, progress after 400 ms,

@@ -55,6 +55,36 @@ enum Fill {
     static let chip = 0.15
 }
 
+/// Pointman's own light (brand v1: James, thread 7991 [8899]; tokens.css in the brand system), for the
+/// mark and the dots made from it (Support/Dots.swift). The brand's, not a theme's, so the mark is the
+/// same in every theme: First Light leads by night, Ember by day.
+enum Brand {
+    static let firstLight = Sky.hex(0xFFD9B8)
+    /// First Light lit up: the lead's flash as a wave starts, by night
+    static let flash = Sky.hex(0xFFF4EA)
+    static let ember = Sky.hex(0xEE5C2A)
+    static let snow = Sky.hex(0xF2F2F7)
+    static let ink = Sky.hex(0x0A0D14)
+
+    /// the lead dot: First Light by night, Ember by day
+    static func lead(_ scheme: ColorScheme) -> Color { scheme == .dark ? firstLight : ember }
+    /// the dots that follow it: Snow by night, Ink by day
+    static func follower(_ scheme: ColorScheme) -> Color { scheme == .dark ? snow : ink }
+    /// a dot not lit yet (a ring's or a progress's track): the follower at this light
+    static let unlit = 0.2
+}
+
+/// How light moves on the dots (brand v1 §1): the dots never move, only light does. Seconds.
+enum Light {
+    /// from one rank of the V to the next
+    static let waveStep = 0.16
+    /// the loader's loop
+    static let loading = 1.6
+    /// light passing along a progress's dots: its loop, and from one dot to the next
+    static let passing = 1.8
+    static let passStep = 0.09
+}
+
 /// The one count badge: the theme's ink on a capsule (white on red, mostly). Red when it's yours
 /// to see to ("@2" mentions of you, what needs you), else the accent for what's new ("3", "3 new").
 struct CountBadge: View {

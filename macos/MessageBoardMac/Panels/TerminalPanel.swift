@@ -69,7 +69,7 @@ struct TerminalPanel: View {
                 Text("Only the workspace's owners open terminals.").foregroundStyle(.secondary)
             } else if model.machines.isEmpty {
                 Label("Open a terminal", systemImage: "apple.terminal").font(.headline)
-                ProgressView().controlSize(.small)
+                MarkLoader().controlSize(.small)
             } else {
                 KeyPicker(title: "Open a terminal", prompt: "Find a machine, or type a folder (~/…)", rows: rows,
                           numbered: true, focusWhen: panelFocused, typed: folderRows, preferred: saved == nil ? nil : "again",

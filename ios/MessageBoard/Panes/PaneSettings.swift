@@ -62,7 +62,7 @@ struct PanesSection: View {
                     .accessibilityIdentifier("panes-terminal-opacity")
                 terminalTheme(settings)
             } else {
-                ProgressView()
+                MarkLoader()
             }
         } header: {
             Text("Panes")

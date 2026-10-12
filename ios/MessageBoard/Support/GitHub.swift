@@ -332,7 +332,7 @@ struct GitHubSettingsView: View {
                     connect
                 }
             } else {
-                HStack(spacing: Space.s) { ProgressView().controlSize(.small); Text("Loading…").foregroundStyle(.secondary) }
+                HStack(spacing: Space.s) { MarkLoader().controlSize(.small); Text("Loading…").foregroundStyle(.secondary) }
             }
             if let working {
                 Text(working).font(.caption).foregroundStyle(.secondary)
@@ -429,7 +429,7 @@ struct GitHubSettingsView: View {
                     Text(query.isEmpty ? "No repos yet: pick some on GitHub." : "None match.").foregroundStyle(.secondary)
                 }
             } else {
-                HStack(spacing: Space.s) { ProgressView().controlSize(.small); Text("Asking GitHub…").foregroundStyle(.secondary) }
+                HStack(spacing: Space.s) { MarkLoader().controlSize(.small); Text("Asking GitHub…").foregroundStyle(.secondary) }
             }
         } header: {
             Text("Repos")
@@ -603,7 +603,7 @@ struct GitHubRepoChannels: View {
                             Text("#" + (c.name ?? c.title)).foregroundStyle(.primary)
                             Spacer()
                             if working == id {
-                                ProgressView().controlSize(.small)
+                                MarkLoader().controlSize(.small)
                             } else if on {
                                 Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
                             }

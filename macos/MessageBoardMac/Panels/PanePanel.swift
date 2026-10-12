@@ -34,7 +34,7 @@ struct PanePanel: View {
             } else if let r = panel.content?.pane?.request(), let seen = model.paneHub?.preview(r) {
                 PaneView(pane: seen)                    // as it showed last here, inputs off, while core answers
             } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                MarkLoader().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .task(id: panel.content?.pane) { await open() }

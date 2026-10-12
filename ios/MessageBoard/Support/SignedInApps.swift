@@ -100,7 +100,7 @@ struct SignedInAppRow: View {
             }
             Spacer(minLength: Space.s)
             if busy {
-                ProgressView().controlSize(.small)
+                MarkLoader().controlSize(.small)
             } else if !app.current {
                 Button("Sign Out", role: .destructive) { confirming = true }
                     .buttonStyle(.borderless)

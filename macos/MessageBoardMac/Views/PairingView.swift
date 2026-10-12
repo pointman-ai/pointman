@@ -57,7 +57,7 @@ struct PairingView: View {
             }
             .frame(width: 520)
 
-            if busy { ProgressView().controlSize(.small) }
+            if busy { MarkLoader().controlSize(.small) }
             if let error { Text(error).foregroundStyle(Tone.needsYou).frame(width: 520) }
         }
         .padding(40)

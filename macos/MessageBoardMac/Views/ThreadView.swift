@@ -875,7 +875,7 @@ struct MessageAttachmentsView: View {
                 }
                 .padding()
             } else {
-                ProgressView().padding(.top, 80)
+                MarkLoader().padding(.top, 80)
             }
         }
         .navigationTitle("\(message?.attachmentCount ?? 0) files")

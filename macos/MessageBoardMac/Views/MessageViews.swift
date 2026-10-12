@@ -710,7 +710,7 @@ struct Composer: View {
                     .padding(.vertical, 5)
                 if vimOn, focused { VimModeLabel(vim: vim) }
                 Button(action: { if !takeSecret(), !takePrivate() { onSend() } }) {
-                    if sending || (uploading && !sendsWhileUploading) { ProgressView().controlSize(.small).frame(width: 26, height: 26) } else {
+                    if sending || (uploading && !sendsWhileUploading) { MarkLoader().controlSize(.small).frame(width: 26, height: 26) } else {
                         Image(systemName: "arrow.up.circle.fill").font(.system(size: 22))
                             .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.5))
                     }
@@ -1221,7 +1221,7 @@ struct PendingChip: View {
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel("\(upload.name), \(Int(upload.progress * 100)) percent uploaded")
                             } else {
-                                ProgressView().controlSize(.small).tint(.white)   // preparing: nothing sent yet
+                                MarkLoader(scheme: .dark).controlSize(.small)   // preparing: nothing sent yet
                             }
                         }
                 }

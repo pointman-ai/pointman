@@ -138,7 +138,7 @@ struct FolderCard: View {
                 Label("\(who) allowed it: @\(f.agent) works here", systemImage: "checkmark.circle.fill").foregroundStyle(Tone.done)
             } else if f.isAdding {
                 HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
+                    MarkLoader().controlSize(.small)
                     Text("\(who) allowed it: adding it on \(f.machine)…")
                 }
                 .foregroundStyle(Tone.warm)
@@ -176,7 +176,7 @@ struct FolderCard: View {
             HStack(spacing: Space.m) {
                 Button { Task { await allow() } } label: {
                     HStack(spacing: 6) {
-                        if sending { ProgressView().controlSize(.small) }
+                        if sending { MarkLoader().controlSize(.small) }
                         Text("Allow")
                     }
                     #if os(iOS)

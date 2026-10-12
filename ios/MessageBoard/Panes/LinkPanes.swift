@@ -87,7 +87,7 @@ struct LinkPaneSheet: View {
                 } else if let seen = model.paneHub?.preview(request) {
                     PaneView(pane: seen)                // as it showed last here, inputs off, while core answers
                 } else {
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    MarkLoader().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .navigationTitle(pane?.title ?? request.ext.capitalized)

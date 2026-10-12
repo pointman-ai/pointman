@@ -71,7 +71,7 @@ struct NewThreadSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                if posting { ProgressView().controlSize(.small).accessibilityLabel("Posting") }
+                if posting { MarkLoader().controlSize(.small).accessibilityLabel("Posting") }
                 Button(posting ? "Posting…" : "Post") { Task { await post() } }
                     .keyboardShortcut(.return, modifiers: .command)
                     .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink)

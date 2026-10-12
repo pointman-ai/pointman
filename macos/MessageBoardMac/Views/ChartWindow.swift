@@ -32,7 +32,7 @@ struct ChartWindowView: View {
             } else if message != nil {
                 ContentUnavailableView("This post has no chart", systemImage: "chart.xyaxis.line")
             } else {
-                ProgressView().padding(.top, 120)
+                MarkLoader().padding(.top, 120)
             }
         }
         .frame(minWidth: 560, minHeight: 420)

@@ -106,7 +106,7 @@ struct QuestionCard: View {
                 .padding(.horizontal, option.key.count > 1 ? 4 : 0)
                 .background(Capsule().fill(chosen ? Tone.done : Color.primary.opacity(0.1)))
             Text(option.label).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-            if sending == option.key { ProgressView().controlSize(.small) }
+            if sending == option.key { MarkLoader().controlSize(.small) }
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
         #if os(iOS)
