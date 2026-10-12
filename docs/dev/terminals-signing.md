@@ -102,8 +102,9 @@ jobs and `POST`/`DELETE …/machines/{machine}/devices`), which are removed.
 - **One network, never per machine** (James, 1018 [8579], [8580]): a device that's in works on every
   machine. Each machine trusts the network through its **first device**: the one device that's in without a
   join, which every other device's chain of joins leads back to (James's Mac). `pointman init` pins that
-  device in node-allow.toml's `devices`; it's the only device a machine pins. `pointman devices add` takes
-  only a device that's in, and the apps never show machines beside a device: it's **In** or **Waiting**.
+  device in node-allow.toml's `devices`, after the person checks its fingerprint; it's the only device a
+  machine pins, and there's no `pointman devices add` (James, [8605]). The apps never show machines beside a
+  device: it's **In** or **Waiting**.
 - **Devices pinned by hand before this** (roots on only some machines with no join, like James's iPhone on
   mac-m4) are let in once, automatically: the app on a device pinned on **every** machine (the first device;
   `roots_on` names them all) signs their joins at its next launch. A device pinned everywhere is never let in
