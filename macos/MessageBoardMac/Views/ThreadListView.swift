@@ -478,6 +478,9 @@ struct NeedsYouListView: View {
             if $0 != nil && NSApp.currentEvent?.type == .leftMouseDown { nav.replyFocus = true }
             selection = $0
         })) {
+            if !model.waitingDevices.isEmpty {        // one of your devices waiting to be let in (N3)
+                DeviceWaitingCards().listRowSeparator(.hidden).selectionDisabled()
+            }
             ForEach(items) { item in
                 NeedsYouRow(item: item).themedRow(item.id, selection: selection)
                     .onAppear { if item.id == items.first?.id { Perf.end("needs-you", "\(items.count) items") } }

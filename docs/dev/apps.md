@@ -293,9 +293,7 @@ takes font points at 96 dpi on iOS and 72 on the Mac, so the phone's 10 pt is th
   - "See it in the session" opens the agent's session.
   - Owners answer. Everyone else sees "Waiting on a workspace owner".
 - **Opening a terminal** (`AppModel.openTerminal`). Owners only (`canOpenTerminals`). In order:
-  1. Face ID, Touch ID or the passcode (`TerminalGate`; debug builds skip it with `-MBSkipUnlock YES`).
-     When the device key needs biometry and it's off for now (a Mac's lid closed, a Touch ID keyboard
-     away, a lockout), the gate says so rather than take a passcode the key would refuse (MB-303).
+  1. No prompt: the device key signs while the device is unlocked (N3).
   2. The machine's approved key (`key` on `GET …/machines`).
   3. The stream (`StreamSocket`: `/v1/stream`, `hello` as an app).
   4. `POST …/terminals` with a fresh key. It's sealed with the vault's v1 construction in a domain
@@ -346,22 +344,30 @@ takes font points at 96 dpi on iOS and 72 on the Mac, so the phone's 10 pt is th
   launch.
 - **This device's key** (MB-271, signing step S1 of [terminals-signing.md](terminals-signing.md);
   `Support/DeviceKey.swift`):
-  - A P-256 key made in the Secure Enclave. It signs only after Face ID or Touch ID
-    (`.biometryCurrentSet`; `.userPresence` where there's no biometry). A Mac's is `.userPresence`
-    always: Touch ID, the password or a Watch, as unlocking the Mac (MB-303). A Mac's key from before
-    that (Touch ID only) is replaced once at launch, and the old one is removed from core. The
-    enclave's handle to it is in the Keychain, this device only, with what it asks for ("biometry" or
-    "presence") as the item's description.
+  - A P-256 key made in the Secure Enclave. It signs with no prompt while the device is unlocked (N3,
+    "No prompt per request" in terminals-signing.md): `.privateKeyUsage` only,
+    `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`. The enclave's handle to it is in the Keychain, this
+    device only, with "none" as the item's description. A key kept as asking for something ("biometry",
+    "presence", or nothing written down) is replaced the first time it's asked for, before it can sign;
+    the new one registers, the old one is removed from core, and it waits to be let in.
   - At launch an owner's app sends its public half (X9.63, base64) to `POST /v1/me/devices`, once per
     key.
-  - Settings › This device shows its fingerprint, the first 16 hex of SHA-256 over the 65 bytes.
-    It also shows the command to trust it on a machine, `pointman devices add <fingerprint>`.
-  - Settings › Devices ([terminals-signing.md](terminals-signing.md), "One check per device", N3) lists
-    your devices (`GET /v1/me/devices`), each `root`, `joined` or `waiting`. On a device that's in,
-    **Let in** signs `device.join` for a waiting one (`POST /v1/me/devices/{id}/join`) and **Remove**
-    signs `device.leave` (`POST …/leave`); `device.updated` events keep the list current.
+  - Settings › This device shows its fingerprint, the first 16 hex of SHA-256 over the 65 bytes, and
+    whether it's in. While it isn't, it shows `pointman devices add <fingerprint>`, to pin it on a
+    machine at that machine's own terminal, or says which of your devices can let it in.
+  - Settings › Devices (N3 of "One check per device" in [terminals-signing.md](terminals-signing.md);
+    `Support/TrustedDevices.swift`) lists your devices (`GET /v1/me/devices`), each with its `state`
+    (`root`, `joined` or `waiting`), `roots_on` and `approved_by`. While this device is in, your others
+    with no join yet get **Let in** (roots elsewhere included), signing `device.join` (`device`, its
+    `key`, `name`, with no `machine`) to `POST /v1/me/devices/{id}/join {signed}`, and any that's in gets
+    **Remove**, signing `device.leave` to `…/leave`: it and what it let in leave every machine within a
+    minute. A waiting one can come off the list (`DELETE /v1/me/devices/{id}`), nothing signed. The list
+    is read again on `device.updated`.
+  - **A card** on Today and Needs you, on each of your devices that's in, while one of yours waits
+    (`DeviceWaitingCards`): Let in right there, or Not mine.
   - A signature covers `pointman-sig-v1\n` + the payload: JSON with sorted keys and no spaces
-    (`SignedPayload`), with `ws`, `machine`, `ts` and a 32-hex `nonce`. It's raw r ‖ s, base64.
+    (`SignedPayload`), with `ws`, `machine` (none for a join or a leave), `ts` and a 32-hex `nonce`.
+    It's raw r ‖ s, base64.
   - The simulator has no usable enclave (it says it has one, then refuses), so debug builds there use
     a software key kept in its Keychain.
 - **Signed terminals** (MB-274, step S4; `Support/TerminalSigning.swift`):
@@ -371,8 +377,7 @@ takes font points at 96 dpi on iOS and 72 on the Mac, so the phone's 10 pt is th
     the key core holds, and must match the one the person compared. Otherwise
     the first open asks: "On studio, run `pointman machine fingerprint`. Trust this key only if it
     shows …". So a core handing out a key of its own can't sit in the middle.
-  - **Opens:** after Face ID, the open is signed in the same go with the context Face ID was just
-    done in. The payload is `op: "terminal.open"`, `kind`, `handle`, `thread`, `folder`, an
+  - **Opens:** the open is signed with no prompt. The payload is `op: "terminal.open"`, `kind`, `handle`, `thread`, `folder`, an
     `open_id` the app picks, and `sealed_key_sha256` over the key's 92 bytes. The body carries
     `open_id` and `signed: {device, payload, signature}`, which core passes to the node.
   - **Answers:** a question card's answer is signed the same way: `op: "session.answer"`,

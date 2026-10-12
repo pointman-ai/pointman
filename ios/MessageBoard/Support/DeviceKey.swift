@@ -1,15 +1,14 @@
 import CryptoKit
 import Foundation
-import LocalAuthentication
 import Security
 import SwiftUI
 
 // This install's device key (MB-271, signing step S1: docs/dev/terminals-signing.md; the review's B3):
-// a P-256 key made in the Secure Enclave that signs only after Face ID or Touch ID (a Mac's, whenever
-// the Mac is unlocked: thread 4841 [4941]), so the private half never leaves the chip. Its public half goes to core
-// (`POST /v1/me/devices`), and the person pins it on each machine by its fingerprint
-// (`pointman devices add …`, S6), never through core. A node then does what a request signed
-// by it asks (a shell, the keys, an answer), and nothing core asks on its own. Shared with the Mac.
+// a P-256 key made in the Secure Enclave, so the private half never leaves the chip. It signs with no
+// prompt while the device is unlocked: the device's own lock is the check, checked once when the device
+// joins (N3, "No prompt per request"; James, 1018 [7320]). Its public half goes to core (`POST
+// /v1/me/devices`); a machine pins one device itself (`pointman init`), and a device that's in lets the
+// others in with a signed join (Support/TrustedDevices.swift), never through core alone. Shared with the Mac.
 
 /// What signs: the Secure Enclave's key, or (debug builds on a simulator, which has no enclave) a
 /// key kept in the Keychain.
@@ -39,14 +38,12 @@ enum DeviceKey {
     static let domain = "pointman-sig-v1\n"
 
     enum Problem: LocalizedError, Equatable {
-        case noEnclave, keychain(OSStatus), cancelled, biometryOff(String)
+        case noEnclave, keychain(OSStatus)
 
         var errorDescription: String? {
             switch self {
             case .noEnclave: return "This device has no Secure Enclave, so it can't sign what it opens."
             case .keychain(let status): return "The device key couldn't be kept in the Keychain (\(status))."
-            case .cancelled: return "Not signed: \(TerminalGate.name) was cancelled."
-            case .biometryOff(let why): return why
             }
         }
     }
@@ -58,7 +55,7 @@ enum DeviceKey {
         return false
         #else
         #if DEBUG
-        if UserDefaults.standard.bool(forKey: "MBNoDeviceKey") { return false }   // renders and harnesses: no Touch ID asked
+        if UserDefaults.standard.bool(forKey: "MBNoDeviceKey") { return false }   // renders and harnesses: no key made
         #endif
         return SecureEnclave.isAvailable
         #endif
@@ -73,82 +70,41 @@ enum DeviceKey {
         #endif
     }
 
-    /// What a key asks for before each signature, by what's kept beside it: "biometry", Face ID or
-    /// Touch ID (enrolling a new face or finger voids the key); "presence", the passcode on a phone or
-    /// iPad without either set up; "none", nothing: a Mac's, which signs whenever the Mac is unlocked
-    /// (James dropped its password, thread 4841 [4941]). Still this device's chip alone, so only it can
-    /// sign, and the nodes still take only devices pinned on them.
-    static func accessControl(needs: String) -> SecAccessControl? {
-        let flags: SecAccessControlCreateFlags
-        switch needs {
-        case "biometry": flags = [.privateKeyUsage, .biometryCurrentSet]
-        case "none": flags = [.privateKeyUsage]
-        default: flags = [.privateKeyUsage, .userPresence]
+    /// What a key is made with: only this device's chip uses it, while the device is unlocked, with no
+    /// Face ID, Touch ID or passcode asked for each signature (N3).
+    static func accessControl() -> SecAccessControl? {
+        SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage], nil)
+    }
+
+    /// What a key made now is kept as asking for: nothing. A key kept as anything else (or as nothing, made
+    /// before that was kept) asked for Face ID, Touch ID or the passcode, and is replaced (`key()`).
+    static let signsUnasked = "none"
+
+    /// The key, made the first time it's asked for. Neither making it nor signing with it asks for anything.
+    /// A kept key that asks before it signs (Face ID, Touch ID or the passcode: made before N3) is
+    /// forgotten here, before it's ever used, and a new one made in its place: registering it removes the
+    /// old one from core, and it waits to be let in from another of your devices, like any new device.
+    static func key() throws -> DeviceSigner {
+        var kept = try stored()
+        if let k = kept, retires(kept: k.needs) {
+            SecItemDelete(query() as CFDictionary)
+            kept = nil
         }
-        return SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, flags, nil)
-    }
-
-    /// What a new key asks for: nothing on a Mac, Face ID or Touch ID where one's set up, else the passcode.
-    static var newKeyNeeds: String {
-        #if os(macOS)
-        return "none"
-        #else
-        return LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) ? "biometry" : "presence"
-        #endif
-    }
-
-    /// The key asks for something before it signs (the one kept, or the one the next use makes), so
-    /// TerminalGate asks first; a Mac's doesn't.
-    static var asks: Bool {
-        if let asked { return asked }
-        let kept = try? stored()
-        let now = asks(kept: kept?.needs, new: newKeyNeeds, hasKey: kept != nil)
-        asked = now
-        return now
-    }
-
-    /// `asks`, read once per key: every terminal button's hint reads it as it's drawn (1018 [4611])
-    nonisolated(unsafe) private static var asked: Bool?
-
-    static func asks(kept: String?, new: String, hasKey: Bool) -> Bool {
-        hasKey ? kept != "none" : new != "none"
-    }
-
-    /// The key signs only after Face ID or Touch ID, so the passcode won't do (MB-303: a Mac with its
-    /// lid closed took the password, then its key refused). What a key was made to ask for is kept
-    /// beside it in the Keychain, "biometry" or "presence"; one made before that (8 Oct) took biometry
-    /// wherever the device has it.
-    static var needsBiometry: Bool {
-        let context = LAContext()
-        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
-        return needsBiometry(kept: (try? stored())?.needs, biometryType: context.biometryType)
-    }
-
-    static func needsBiometry(kept: String?, biometryType: LABiometryType) -> Bool {
-        if let kept { return kept == "biometry" }
-        return biometryType != .none
-    }
-
-    /// The key, made the first time it's asked for. Making it asks for nothing; signing does. With
-    /// `context` (one that has just been through Face ID), signing doesn't ask again.
-    static func key(context: LAContext? = nil) throws -> DeviceSigner {
         #if DEBUG && targetEnvironment(simulator)
         if !enclave {                                    // the simulator: a stand-in, kept in its Keychain
-            if let raw = try stored()?.blob { return try P256.Signing.PrivateKey(rawRepresentation: raw) }
+            if let raw = kept?.blob { return try P256.Signing.PrivateKey(rawRepresentation: raw) }
             let key = P256.Signing.PrivateKey()
-            try store(key.rawRepresentation, needs: nil)
+            try store(key.rawRepresentation, needs: signsUnasked)
             return key
         }
         #endif
         guard enclave else { throw Problem.noEnclave }
-        if let blob = try stored()?.blob {
-            return try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob, authenticationContext: context)
+        if let blob = kept?.blob {
+            return try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob)
         }
-        let needs = newKeyNeeds
-        guard let access = accessControl(needs: needs) else { throw Problem.keychain(errSecParam) }
-        let key = try SecureEnclave.P256.Signing.PrivateKey(compactRepresentable: false, accessControl: access,
-                                                            authenticationContext: context)
-        try store(key.dataRepresentation, needs: needs)
+        guard let access = accessControl() else { throw Problem.keychain(errSecParam) }
+        let key = try SecureEnclave.P256.Signing.PrivateKey(compactRepresentable: false, accessControl: access)
+        try store(key.dataRepresentation, needs: signsUnasked)
         return key
     }
 
@@ -164,31 +120,18 @@ enum DeviceKey {
 
     static func fingerprint() throws -> String { fingerprint(of: try key().publicKeyX963) }
 
-    /// Signs `pointman-sig-v1\n` + payload, raw r ‖ s, base64. Asks for Face ID or Touch ID unless
-    /// `context` has just been through it.
-    static func sign(_ payload: String, context: LAContext? = nil) throws -> String {
-        do {
-            return try key(context: context).sign(Data((domain + payload).utf8)).base64EncodedString()
-        } catch let e as LAError where [.userCancel, .appCancel, .systemCancel].contains(e.code) {
-            throw TerminalGate.biometryOff.map(Problem.biometryOff) ?? Problem.cancelled   // a Mac's lid closed: say so
-        }
+    /// Signs `pointman-sig-v1\n` + payload, raw r ‖ s, base64, asking for nothing.
+    static func sign(_ payload: String) throws -> String {
+        try key().sign(Data((domain + payload).utf8)).base64EncodedString()
     }
 
-    /// A Mac's key that still asks (Touch ID only, or Touch ID or the password: made before 8 Oct's
-    /// evening) is forgotten once, so the next use makes one that asks for nothing; registering it
-    /// removes the old one from core. Each machine then needs the new fingerprint pinned.
-    static func retireAskingMacKey() {
-        #if os(macOS)
-        guard enclave, let kept = try? stored(), kept.needs != "none" else { return }
-        SecItemDelete(query() as CFDictionary)
-        asked = nil
-        #endif
-    }
+    /// whether a key kept as asking for `kept` is replaced: anything but nothing, and one kept before
+    /// that was written down
+    static func retires(kept: String?) -> Bool { kept != signsUnasked }
 
     /// Forgets the key (a reset, or one the enclave voided): the next use makes a new one.
     static func forget() {
         SecItemDelete(query() as CFDictionary)
-        asked = nil
         UserDefaults.standard.removeObject(forKey: DeviceRegistration.registeredKey)
     }
 
@@ -220,7 +163,6 @@ enum DeviceKey {
         q[kSecAttrDescription as String] = needs
         q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         let status = SecItemAdd(q as CFDictionary, nil)
-        asked = nil
         guard status == errSecSuccess || status == errSecDuplicateItem else { throw Problem.keychain(status) }
     }
 }
@@ -228,13 +170,13 @@ enum DeviceKey {
 /// A payload as core and the nodes check it: JSON with sorted keys and no spaces (thread 2800 [4002]).
 enum SignedPayload {
     /// `fields` plus `ws`, `machine`, `ts` (whole seconds) and a fresh 32-hex `nonce`. A nil field
-    /// goes as JSON null.
-    static func make(ws: String, machine: String, _ fields: [String: Any?], now: Date = Date(),
+    /// goes as JSON null. With no `machine` (a join or a leave, which hold on every machine) it's left out.
+    static func make(ws: String, machine: String?, _ fields: [String: Any?], now: Date = Date(),
                      nonce: String = SignedPayload.nonce()) throws -> String {
         var all: [String: Any] = [:]
         for (k, v) in fields { all[k] = v ?? NSNull() }
         all["ws"] = ws
-        all["machine"] = machine
+        if let machine { all["machine"] = machine }
         all["ts"] = Int(now.timeIntervalSince1970)
         all["nonce"] = nonce
         let data = try JSONSerialization.data(withJSONObject: all, options: [.sortedKeys, .withoutEscapingSlashes])
@@ -341,13 +283,14 @@ extension AppModel {
     func registerDevice() async {
         guard NSClassFromString("XCTestCase") == nil else { return }
         guard let api, (try? await workspaceID(BoardV1(api))) != nil, canOpenTerminals else { return }
-        DeviceKey.retireAskingMacKey()
         await DeviceRegistration.ensure(api)
+        await refreshDevices()
     }
 }
 
-/// Settings › This device: its fingerprint, and the one command that lets a machine take what it
-/// signs. Pinned on the machine itself, never through the board, so the board can't add a device.
+/// Settings › This device: its fingerprint, whether it's in, and how it gets in: let in from another of
+/// your devices that is, or pinned on a machine at its own terminal (`pointman devices add`), never by
+/// the board alone (N3).
 struct ThisDeviceSection: View {
     @Environment(AppModel.self) private var model
     @State private var fingerprint: String?
@@ -359,17 +302,20 @@ struct ThisDeviceSection: View {
 
     var body: some View {
         if model.canOpenTerminals && DeviceKey.available {
+            let net = DeviceNetwork(devices: model.myDevices ?? [])
             Section {
                 if let fingerprint {
                     LabeledContent("Fingerprint") {
                         Text(fingerprint).font(.body.monospaced()).textSelection(.enabled)
                     }
                     .accessibilityIdentifier("device-fingerprint")
-                    LabeledContent("On the board", value: registered ? "Registered" : "Not yet")
-                    HStack(spacing: Space.s) {
-                        Text(command).font(.caption.monospaced()).textSelection(.enabled).lineLimit(2)
-                        Spacer(minLength: Space.s)
-                        Button(copied ? "Copied" : "Copy") { copy() }.buttonStyle(.bordered).clickable()
+                    LabeledContent("On the board", value: !registered ? "Not yet" : net.this.map { net.stateLine($0) }.flatMap { $0.isEmpty ? nil : $0 } ?? "Registered")
+                    if !net.thisIsIn {
+                        HStack(spacing: Space.s) {
+                            Text(command).font(.caption.monospaced()).textSelection(.enabled).lineLimit(2)
+                            Spacer(minLength: Space.s)
+                            Button(copied ? "Copied" : "Copy") { copy() }.buttonStyle(.bordered).clickable()
+                        }
                     }
                 } else if let problem {
                     Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Tone.needsYou)
@@ -379,10 +325,17 @@ struct ThisDeviceSection: View {
             } header: {
                 Text("This device")
             } footer: {
-                Text("Shells, the keys to a session and answers to its questions are signed here\(DeviceKey.asks ? ", behind \(TerminalGate.name)" : ""). Run the command on each machine you'll use, at its own terminal, so it takes what this device signs.")
+                Text(Self.footer(net))
             }
             .task { await load() }
         }
+    }
+
+    static func footer(_ net: DeviceNetwork) -> String {
+        let signs = "Shells, the keys to a session, answers and rules are signed here, with no prompt while this device is unlocked."
+        if net.thisIsIn { return signs + " It's in, so every machine that trusts your devices takes what it signs." }
+        if let from = net.letInFrom { return signs + " Machines take them once it's in: let it in from \(from.name) (Settings › Devices)." }
+        return signs + " Machines take them once it's in: run the command at a machine's own terminal to pin it there, then let your other devices in from here."
     }
 
     private func load() async {
@@ -396,6 +349,7 @@ struct ThisDeviceSection: View {
             await DeviceRegistration.ensure(api)
             registered = DeviceRegistration.registered
         }
+        await model.refreshDevices()
     }
 
     private func copy() {
