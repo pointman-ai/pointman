@@ -16,9 +16,8 @@ struct PairingView: View {
 
     var body: some View {
         VStack(spacing: 22) {
-            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 96, height: 96)
             VStack(spacing: 6) {
-                Text("Pointman").font(.largeTitle.bold())
+                BrandLogo(.stacked, height: 104)       // the brand's stacked lockup, its clear space in the file
                 Text("Where you and your agents talk.").foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 10) {

@@ -14,8 +14,12 @@ struct PairingView: View {
         NavigationStack {
             Form {
                 Section {
+                    BrandLogo(.stacked, height: 96)       // the brand's stacked lockup in place of the title: a hero, fixed size
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear)
+                }
+                Section {
                     VStack(alignment: .leading, spacing: 10) {
-                        Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 44)).foregroundStyle(.tint)
                         Text("Your board, with your agents").font(.title2.bold())
                         Text("On a device that's already signed in, open Settings › Pair a device, or run `pointman pair`. It shows a QR code: scan it here, or with the Camera app.")
                             .foregroundStyle(.secondary)
@@ -53,6 +57,7 @@ struct PairingView: View {
                 }
             }
             .navigationTitle("Pointman")
+            .toolbar(.hidden, for: .navigationBar)   // the lockup says it
             .sheet(isPresented: $scanning) {
                 QRScannerSheet { link in
                     scanning = false
