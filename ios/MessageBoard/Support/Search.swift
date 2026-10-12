@@ -194,6 +194,7 @@ enum BoardSearch {
     static func flatten(_ body: String) -> String {
         var s = PostLinks.shorten(body)
         let rules: [(String, String)] = [
+            (#"(?m)^\s*```[\w+#.-]*\s*$"#, ""),                       // a code block's fences, and its language
             (#"\[([^\]\n]*)\]\([^)\s]*\)"#, "$1"),                      // [words](link) -> words
             (#"(?m)^\s*\|?\s*:?-{2,}[-:| ]*$"#, ""),                    // a table's --- row
             (#"(?m)^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+"#, ""),           // headings, quotes, list marks

@@ -98,7 +98,8 @@ struct ProfileView: View {
                     Text(Fmt.ago(post.message.createdAt)).font(.caption).foregroundStyle(.secondary)
                 }
                 Text(post.channel.map { "#\($0)" } ?? "Direct message").font(.caption).foregroundStyle(.secondary)
-                Text(MessageText.attributed(post.message.body)).font(.callout).foregroundStyle(.secondary).lineLimit(4)
+                // as plain words, as the lists show posts: a code block came out as "swift struct ZoomBox…" in one run
+                Text(MessageText.attributed(BoardSearch.flatten(post.message.body))).font(.callout).foregroundStyle(.secondary).lineLimit(4)
             }
             .padding(.vertical, 2)
         }
