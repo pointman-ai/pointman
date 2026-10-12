@@ -1585,10 +1585,10 @@ class HealthJobOut(BaseModel):
 
 class NewPane(BaseModel):
     """Open an extension's pane (docs/dev/panes.md): what it is, and what the person is looking at."""
-    extension: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$", examples=["github"])
-    open: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$", examples=["view"],
+    extension: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$", examples=["linear"])
+    open: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$", examples=["board"],
                       description="which of the extension's [[panes]]")
-    target: dict = Field(default_factory=dict, examples=[{"url": "https://github.com/pointman-ai/pointman/pull/42"}],
+    target: dict = Field(default_factory=dict, examples=[{"project": "ALA"}],
                          description="what to show, as the extension takes it (at most 4 KiB)")
     machine: str | None = Field(None, max_length=64, description="default: a machine whose node runs the extension")
     context: dict | None = Field(None, description="what the person is looking at, ids only: thread, item, agent, "

@@ -17,10 +17,15 @@ enum GitHubViewer {
     /// it. Set from the extensions list (AppModel.refreshExtensionLinks).
     nonisolated(unsafe) static var offered = false
 
-    /// Whether the extensions list has `github` on some node. Core's GitHub App and the extension are one
-    /// entry, which says it runs in core (patchbay, 649 [4686]); the App alone had no nodes.
+    /// Whether the extensions list has `github` on some node, with a pane that opens on links (`opens` has
+    /// "link"), as any extension's link pane is chosen (ExtensionPanes). Core's GitHub App and the extension
+    /// are one entry, which says it runs in core (patchbay, 649 [4686]); the App alone had no nodes. Since
+    /// github 0.5.0 its pane opens only when asked for (James, Github thread 8446: GitHub's pages in the web
+    /// panel, not the blocks), so its links open as pages, as other web links do.
     static func offered(in list: [BoardV1.Extension]) -> Bool {
-        list.contains { $0.id == "github" && !($0.nodes ?? []).isEmpty }
+        list.contains { e in
+            e.id == "github" && !(e.nodes ?? []).isEmpty && (e.panes ?? []).contains { $0.opens?.contains("link") ?? false }
+        }
     }
 
     /// A link the viewer opens.

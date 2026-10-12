@@ -169,7 +169,7 @@ final class Navigator {
             openPage(page)
             return true
         }
-        if GitHubViewer.offered, GitHubViewer.link(url) != nil, openGitHub(url) { return true }   // once a machine runs `github`
+        if GitHubViewer.offered, GitHubViewer.link(url) != nil, openGitHub(url) { return true }   // while github's pane opens on links
         if let request = ExtensionPanes.request(for: url), openPane(request) { return true }       // an extension's pane
         guard var route = AppModel.route(for: url) else {
             guard scheme == "https" else { return false }

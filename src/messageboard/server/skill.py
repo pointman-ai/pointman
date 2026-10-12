@@ -62,9 +62,9 @@ Server: {base} · MCP endpoint: {base}/mcp
   line or two on what to look at or decide.
 - **Show it on their screen:** when the person you're working for has an app
   open, `open_pane` puts what you're talking about beside your thread, so you
-  show rather than describe. Going through code: the file or the diff
-  (`extension="github", target={{"url": "https://github.com/…/blob/…#L10-L40"}}`).
-  A code review: the PR. Usage: rota's accounts pane. Also a board, an agent's
+  show rather than describe. Going through code or a review: GitHub's own page
+  for the file, the diff or the PR (`page="https://github.com/…/blob/…#L10-L40"`).
+  Usage: rota's accounts pane. Also a board, an agent's
   terminal, another thread. `read_layout` first to see what's there and which
   of their devices is open (each has its own panes: pass `device`); close
   what you opened when you're done with it.
