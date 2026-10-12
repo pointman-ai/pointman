@@ -199,6 +199,7 @@ or `{"id", "error": "..."}`, which never holds a token or a prompt's text.
 | `session.prompt` | `handle`, `thread`, `text` | `{ok, state}` |
 | `session.stop` | `handle`, `thread` | `{ok}` |
 | `session.list` | | `{ok, sessions: [{handle, thread, pane, state, since}]}` |
+| `session.report` | `report` | `{ok, applied}`: a Claude Code hook's report (`pointman hook`, below) |
 
 - **Where.** A herdr session of the node's own (`--herdr-session`, `board`). It's started headless
   (`herdr --session board server`, with a clean environment, in its own process group so it outlives
@@ -225,13 +226,25 @@ or `{"id", "error": "..."}`, which never holds a token or a prompt's text.
     `"question": "trust this folder"`, and nothing is pressed.
   - The dialog focuses "No, exit" first, and can say the folder pre-approves tools, so an automatic
     yes would be wrong twice. Any other question blocked for 2 s is answered `blocked` too.
-  - It stops watching once herdr says working, idle or done, after herdr has shown the agent for 2 s
-    with no question (a first turn under way), or after 15 s.
+  - It stops watching once the session's hooks report (below), else (a session without them) once herdr
+    says working, idle or done, after herdr has shown the agent for 2 s with no question (a first turn
+    under way), or after 15 s. A session whose hooks say it's blocked then is asking something in its
+    first turn, not at start: it isn't put away.
 - **State.** `exited` when the pane's shell is back in the foreground (`pane.process_info`). herdr's
-  agent status alone isn't enough: after Claude Code exited it still said `idle`. Otherwise herdr's
-  status: working, idle (idle or done), blocked. While herdr hasn't classified a running agent it's
-  `working`: Claude Code's first turn finished before herdr gave any status but `unknown`. `missing`
-  when there's no tab for that handle and thread.
+  agent status alone isn't enough: after Claude Code exited it still said `idle`. Otherwise what the
+  session's Claude Code hooks said last (`status.rs`): working, idle, blocked. A session that has never
+  reported (started before hooks) takes herdr's status: working, idle (idle or done), blocked; while
+  herdr hasn't classified a running agent it's `working` (Claude Code's first turn finished before herdr
+  gave any status but `unknown`). `missing` when there's no tab for that handle and thread.
+- **Claude Code's hooks** (`hooks.rs`, `status.rs`; docs/dev/sessions.md has the events). Every Claude
+  session the node starts gets them in its `--settings`: `'<this binary>' hook [--socket S] <Event> ||
+  true` for SessionStart, UserPromptSubmit, PermissionRequest, PostToolUse and PostToolUseFailure (async),
+  Notification, Stop, StopFailure and SessionEnd (`--socket` only when the node's isn't the default). The
+  hook sends `session.report` and exits 0 within a second, printing nothing. The node keeps each session's
+  state by its id (`<socket dir>/status.json`), tells herdr (`pane.report_agent`, source `pointman`, agent
+  `claude`; `pane.release_agent` at SessionEnd), and raises agents' records (`sessions/<handle>/…`) through
+  `needlink.rs`. `pointman hook install|remove|status` puts them in (or takes them out of)
+  `~/.claude/settings.json` for a person's own sessions, merged with the hooks already there.
 - **Prompting.** Only through herdr's `agent.prompt`, which works for a `claude` herdr recognised:
   one submission, a bracketed paste so several lines go in as one message, and Claude Code queues it
   while it works.
@@ -406,6 +419,12 @@ on `packaging/install-linux.sh`, which runs it as a systemd user service).
 - **Logs** say which terminal, its kind, target, size and bytes each way, and which question and
   option. Never what's typed or shown, a question's words, or a key.
 
+- **Programs' status (OSC 7501, `osc7501.rs`).** A shell's output is read for `ESC ] 7501 ; … ST` as it
+  comes: records kept by the spec (replace, clear beneath, limits, base64 text without control
+  characters, 256 at most), blocked, error and done ones raised as records `terminals/<term>/root` and
+  `terminals/<term>/id/<id>`, working and blocked dropped at a new prompt (OSC 133 A) or the shell's exit,
+  all at a reset (RIS) or when the terminal closes. `OSC 7501 ; ?` is answered into the shell.
+
 ### Signed by the person's device (MB-269, step S3; docs/dev/terminals-signing.md)
 
 Core can't make a node open a shell, type into a session or press an answer: those need a signature from
@@ -484,6 +503,12 @@ terminals the apps may open here and whether agents' questions go to them, and w
 device's signature. The file's other settings stay. It's this binary's
 `allow` (also `node allow`); where `pointman` is still the Python CLI, `pointman allow` runs this
 one, so people never type `pointman-node` (James, thread 4555 [4708]).
+
+### `pointman hook <Event> [--socket PATH]`, `pointman hook install | remove | status`
+
+What Claude Code runs on each hook event (see "Claude Code's hooks" above): always exits 0, within a second,
+with nothing on stdout. `POINTMAN_HOOK_DEBUG=1` says on stderr why the node didn't hear it. `install`,
+`remove` and `status` are for a person's own sessions, in `~/.claude/settings.json`.
 
 ### `pointman-node session-exec <file>` (hidden)
 

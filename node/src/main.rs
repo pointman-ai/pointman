@@ -19,6 +19,7 @@ mod files;
 mod footprint;
 mod gc;
 mod health;
+mod hooks;
 mod irohpaths;
 mod joined;
 mod jobs;
@@ -27,6 +28,8 @@ mod lookups;
 mod mcp_bridge;
 mod media;
 mod moves;
+mod needlink;
+mod osc7501;
 mod permissions;
 mod proto;
 mod questions;
@@ -40,6 +43,7 @@ mod settings_doc;
 mod signed;
 mod socket;
 mod spawns;
+mod status;
 mod stream;
 mod terminals;
 mod termkeep;
@@ -82,6 +86,15 @@ enum Cmd {
     Member(MemberArgs),
     /// A stdio MCP server for one Claude Code session, relaying to the node's socket.
     Mcp(McpArgs),
+    /// Claude Code's hooks, which say what each session is doing (blocked, a usage limit …): install | remove |
+    /// status in ~/.claude/settings.json for your own sessions (the node's have them). Claude Code runs `hook <Event>`
+    Hook {
+        /// install, remove or status; or, as Claude Code runs it, the event (SessionStart, Stop, …)
+        what: String,
+        /// The node's socket [default: ~/.local/state/message-board/node.sock]
+        #[arg(long)]
+        socket: Option<PathBuf>,
+    },
     /// Time requests through the node's socket (or `pointman mcp`'s start-up, with --startup).
     #[command(hide = true)]
     Bench(BenchArgs),
@@ -819,6 +832,14 @@ fn main() -> Result<()> {
             runtime()?.block_on(update(socket, cli::setup::expand_kinds(a.kinds)))
         }
         Cmd::SessionExec { file } => std::process::exit(sessions::exec_launch(&file)),
+        Cmd::Hook { what, socket } => {
+            let socket = socket.map(|p| config::expand(&p)).unwrap_or_else(config::default_socket);
+            match what.as_str() {
+                "install" | "remove" | "status" => hooks::cli(&what, &permissions::settings_file(), &socket),
+                // what Claude Code runs: always 0, at once, nothing on stdout
+                event => std::process::exit(hooks::run(event, &socket)),
+            }
+        }
         Cmd::RunKeep { logs, run, argv } => std::process::exit(runs::keep(&logs, run, &argv)),
         Cmd::TermKeep {
             dir,
@@ -935,6 +956,7 @@ async fn run(a: RunArgs) -> Result<()> {
     }
 
     let state_dir = socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home);
+    let status_file = state_dir.join("status.json");
     let sessions = sessions::Sessions::new(sessions::Options {
         session: a.herdr_session,
         herdr_bin: a.herdr_bin.map(|p| config::expand(&p)).unwrap_or_else(sessions::default_herdr_bin),
@@ -944,6 +966,18 @@ async fn run(a: RunArgs) -> Result<()> {
         settle: Duration::from_secs(15),
     })
     .map_err(anyhow::Error::msg)?;
+    // what sessions' Claude Code hooks say they're doing (hooks.rs): the word on their state, told to herdr, and
+    // agents' records ("Needs you") from it
+    let status = status::Status::new(status::Options {
+        herdr: status::HerdrSocket::start(),
+        board_socket: sessions.herdr_socket().map(|p| p.to_string_lossy().into_owned()),
+        file: Some(status_file),
+    });
+    let needs = needlink::wire();
+    if let Some(sink) = &needs {
+        status.set_needs(sink.clone());
+    }
+    sessions.set_status(status.clone());
 
     let stream = stream::Stream::new(offer);
     let (shutdown_tx, shutdown) = watch::channel(false);
@@ -990,6 +1024,7 @@ async fn run(a: RunArgs) -> Result<()> {
         sessions.clone(),
         stream.clone(),
     );
+    waker.set_status(status.clone());
     tokio::spawn(waker.clone().monitor());
     // a despawn closes the agent's session through the waker
     let spawns = spawns::Spawns::new(
@@ -1126,6 +1161,9 @@ async fn run(a: RunArgs) -> Result<()> {
         sessions.clone(),
         vault.clone(),
     );
+    if let Some(sink) = &needs {
+        terminals.set_needs(sink.clone());
+    }
     terminals.start();
     let terminals_stop = terminals.clone();
     // the person's app settings, kept in step with ~/.config/pointman/app.toml and each group's and device's
@@ -1152,6 +1190,7 @@ async fn run(a: RunArgs) -> Result<()> {
         joined.clone(),
         Duration::from_millis(700),
     );
+    questions.set_status(status.clone());
     tokio::spawn(questions.clone().watch());
     let permissions = permissions::Permissions::new(permissions::Options {
         allow_file: allow_file.clone(),
@@ -1193,6 +1232,7 @@ async fn run(a: RunArgs) -> Result<()> {
         extensions: extensions.clone(),
         added_kinds,
         moves: Some(moves),
+        status,
     });
     tokio::spawn(socket::serve(listener, socket_path.clone(), ctx));
 

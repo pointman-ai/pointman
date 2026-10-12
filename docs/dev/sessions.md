@@ -48,6 +48,7 @@ The node's Unix socket (docs/dev/stream.md) already carries sessions' MCP calls 
 | `session.prompt` | `handle`, `thread`, `text` | `{ok, state}`: `text` typed in and submitted (queued by Claude Code if it's working) |
 | `session.stop` | `handle`, `thread` | `{ok}`: the session is closed (its conversation stays resumable); `stopped: true` when there was one |
 | `session.list` | | `{ok, sessions: [{handle, thread, pane, state, since}]}` |
+| `session.report` | `report` (a hook's, below) | `{ok, applied}`: `applied` false for a report older than the session's last |
 | (any) | | on failure `{error: "…"}`, never a token or a prompt's text |
 
 - **Where:** a herdr session of the node's own, named `board` (never the default one people use),
@@ -56,10 +57,50 @@ The node's Unix socket (docs/dev/stream.md) already carries sessions' MCP calls 
   the display name).
 - **Starting:** `argv` runs in `folder` with `env` added. Anything Claude Code asks once at start
   (trusting a new folder, say) the node answers itself, so the session never waits on a person.
-- **State** comes from herdr (its Claude integration's hooks and screen detection): `working` while
-  it's on a turn, `idle` when it's waiting for input, `blocked` when it's asking a question.
+- **State** comes from the session itself: every Claude Code session the node starts has the node's
+  hooks (below), so it says when it's `working` (a turn), `idle` (waiting for input) or `blocked` (on a
+  permission, a question or a sign-in). herdr's state (its screen detection) counts only for a session
+  that has never reported, one started before hooks were.
 - **The prompt** that woke it is the first argument of `argv` (`claude "<prompt>"` starts an
   interactive session with that first message).
+
+## Sessions say what they're doing: Claude Code's hooks (boardsmith, #board-eng [7940])
+
+"Needs you" must hear that a session is waiting on a person, or stopped by a usage limit, from the
+session, not from a guess at its screen. So the node gives every Claude session it starts (resident or
+a `claude -p` run) Claude Code hooks in its `--settings`, each running `pointman hook <Event>`:
+
+| Event | Says |
+|---|---|
+| SessionStart | idle (a compaction mid-turn changes nothing) |
+| UserPromptSubmit | working |
+| PermissionRequest | blocked, the moment Claude Code asks: `permission` (`question` for AskUserQuestion) |
+| Notification | `permission_prompt`: blocked (permission); `elicitation_dialog`, `agent_needs_input`: blocked (question); `elicitation_url_dialog`: blocked (auth); `idle_prompt`: idle (a denial at the machine ends a turn without a Stop); `auth_success`, `quota_auto_resume_*` |
+| PostToolUse, PostToolUseFailure | a tool ran, so what it asked was answered: working (async: never slows a tool) |
+| Stop | idle; a usage limit or failure is over |
+| StopFailure | idle, and `rate_limit` is a usage limit; `authentication_failed`, `oauth_org_not_allowed`, `cloud_credential_error`, `account_on_hold`, `billing_error`, `model_not_found` a failure for a person |
+| SessionEnd | gone |
+
+- **The hook** reads the event's JSON, sends the node one `session.report` line on its socket
+  (`{op, report: {event, session_id, seq, cwd, source, reason, notification, message, error,
+  error_text, tool, subagent, pane, herdr_socket, pid}}`: never a prompt, a tool's input or output, or the
+  transcript) and exits 0 within a second, printing nothing. Each command ends `|| true`, so it never
+  blocks a prompt or a stop, even from a `pointman` without `hook`.
+- **The node** (node/src/status.rs) keys reports by session id and applies them in the order the hooks
+  started. A session is an agent's when the waker started it as that session id (a `/clear` or
+  `/resume` in its pane carries it on). A blocked agent session is a record
+  `sessions/<handle>/permission|question|auth`; a usage limit `sessions/<handle>/limit` (state `error`,
+  Claude Code's own words, its reset time included when it says one); a failure
+  `sessions/<handle>/error`. A limit or failure outlives the session, until one of the agent's sessions
+  works again. A card answered from the apps carries the session on (or, answered no, back to its prompt).
+- **herdr** hears it too: a session in a herdr pane (`HERDR_PANE_ID`) has its state reported there
+  (`pane.report_agent`, source `pointman`, agent `claude`, with why it's blocked or stopped), and the pane
+  released when it ends, so herdr shows what the session said. Only the session holding the pane reports
+  for it (the first there, until it ends or its process is gone; an agent's always).
+- **People's own sessions** report too once they choose: `pointman hook install` merges the same hooks
+  into `~/.claude/settings.json` (others' hooks, herdr's included, stay), `pointman hook remove` takes
+  only them out. Theirs raise no records; they tell herdr. Until then their herdr state is herdr's guess.
+- **Kept** in `status.json` beside the socket, so a restarted node knows what its sessions last said.
 
 ## The waker's side
 
@@ -90,8 +131,8 @@ throwaway agent (`@restest`), its board tools reaching the local core through th
 
 ## Questions and terminals from the apps (MB-259)
 
-A resident session that's `blocked` on a Claude Code dialog (a permission prompt, a question) becomes
-a card in the thread of the agent's running run (else its latest), answered with a tap, which the node chooses on screen. The apps can also watch a
+A resident session that's `blocked` on a Claude Code dialog (a permission prompt, a question: its hooks
+say so, then the node reads the dialog's options off the screen) becomes a card in the thread of the agent's running run (else its latest), answered with a tap, which the node chooses on screen. The apps can also watch a
 session (read-only until "Take the keys") or open a shell on the machine. The interface is in
 docs/dev/terminals.md, and the node's side in node/README.md.
 

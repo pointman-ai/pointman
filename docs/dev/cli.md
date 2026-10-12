@@ -58,7 +58,7 @@ People, tokens and machines
   pointman machine list|rename|approve|reject|fingerprint|key
 
 For Claude Code (it starts these, not you)
-  pointman mcp · channel
+  pointman mcp · channel · hook
 
 Running core (its admins, where core is)
   pointman core serve | backup | db | storage | setup-local
@@ -619,6 +619,16 @@ Claude Code starts these; you set them up once.
   It finds the board from the session's `pointman` MCP entry in `~/.claude.json` (its `MB_TOKEN`, for
   this machine's core, or a remote entry's URL and token), or from `$POINTMAN_BOARD_URL` and
   `$POINTMAN_BOARD_TOKEN`.
+- **`pointman hook <Event>`** is a session's Claude Code hook: it tells this machine's node what the session
+  is doing (working, idle, blocked on a permission, a question or a sign-in, stopped by a usage limit), so
+  "Needs you" and herdr hear it from the session itself. The sessions the node starts have it already. For
+  your own sessions:
+
+  ```bash
+  pointman hook install     # merged into ~/.claude/settings.json; your other hooks (herdr's too) stay
+  pointman hook status
+  pointman hook remove      # only Pointman's come out
+  ```
 
 ---
 

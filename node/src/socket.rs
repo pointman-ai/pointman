@@ -1,7 +1,9 @@
 //! The local socket: sessions' MCP servers reach core through the node (stream.md, "Sessions
 //! reach core through the node"). One JSON line in, `{"id", "headers", "body"}`, goes up the
 //! stream as a `call` to `POST /mcp`; one line back, `{"id", "status", "body"}`. A connection can
-//! have many lines in flight; each is answered when it finishes.
+//! have many lines in flight; each is answered when it finishes. Lines with an `op` are for the node
+//! itself: the resident sessions' ops, node health, and `session.report`, what a Claude Code session's
+//! hook says it's doing (hooks.rs, status.rs).
 
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -33,6 +35,8 @@ pub struct Ctx {
     pub added_kinds: Vec<String>,
     /// Sessions moved into the node (`pointman agents move`, MB-418).
     pub moves: Option<Arc<crate::moves::Moves>>,
+    /// What sessions' hooks say (`session.report`).
+    pub status: Arc<crate::status::Status>,
 }
 
 /// Binds the socket: its directory made if needed (0700), a stale file from an earlier run removed,
@@ -164,6 +168,17 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
                 Some(m) => m.answer(op, line).await,
                 None => Err("this node doesn't move sessions in".into()),
             },
+            // a Claude Code session's hook: what it's doing now (status.rs)
+            "session.report" => {
+                #[derive(serde::Deserialize)]
+                struct Line {
+                    report: crate::hooks::Report,
+                }
+                match serde_json::from_str::<Line>(line) {
+                    Ok(l) => ctx.status.report(l.report),
+                    Err(e) => Err(format!("not a report: {e}")),
+                }
+            }
             _ => match serde_json::from_str::<sessions::Request>(line) {
                 Ok(req) => ctx.sessions.handle(req).await,
                 Err(e) => Err(format!("not an op line: {e}")),
@@ -257,6 +272,11 @@ mod tests {
             settle: Duration::from_secs(1),
         })
         .unwrap();
+        let status = crate::status::Status::new(crate::status::Options {
+            herdr: std::sync::Arc::new(NoHerdr),
+            board_socket: None,
+            file: None,
+        });
         let ctx = Ctx {
             stream: s.clone(),
             vault,
@@ -265,6 +285,7 @@ mod tests {
             extensions: None,
             added_kinds: vec!["health.check".into()],
             moves: None,
+            status,
         };
         let v: Value = serde_json::from_str(&answer("nope", &ctx).await).unwrap();
         assert_eq!((v["status"].as_u64(), v["id"].is_null()), (Some(400), true));
@@ -318,6 +339,18 @@ mod tests {
         let fix = r#"{"id": 14, "op": "node.fix", "part": "herdr", "action": "restart"}"#;
         let v: Value = serde_json::from_str(&answer(fix, &ctx).await).unwrap();
         assert!(v["error"].as_str().unwrap().contains("herdr keeps the resident sessions on studio"));
+        // a hook's report (status.rs takes it), and one that isn't
+        let report = r#"{"id": 15, "op": "session.report", "report": {"event": "Stop", "session_id": "s1", "seq": 5}}"#;
+        let v: Value = serde_json::from_str(&answer(report, &ctx).await).unwrap();
+        assert_eq!(v, serde_json::json!({"id": 15, "ok": true, "applied": true}));
+        let v: Value = serde_json::from_str(&answer(r#"{"id": 16, "op": "session.report"}"#, &ctx).await).unwrap();
+        assert!(v["error"].as_str().unwrap().starts_with("not a report"));
+    }
+
+    struct NoHerdr;
+
+    impl crate::status::Herdr for NoHerdr {
+        fn send(&self, _: crate::status::HerdrCall) {}
     }
 
     #[test]

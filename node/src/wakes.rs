@@ -15,6 +15,10 @@
 //!   handle. A wake's `thread` is only the post that woke it, for the run's record; `agent.prompt`
 //!   (`{run_id, handle, text}`) goes into the agent's session or run whatever the thread, and
 //!   `agent.stop` is `{handle}`.
+//! - **Claude Code's hooks:** every Claude session the node starts, resident or a run, has the node's hooks in its
+//!   `--settings` (hooks.rs), so it says itself what it's doing: working, idle, blocked on a permission, a
+//!   question or a sign-in, stopped by a usage limit (status.rs, which knows which agent each session id is from
+//!   here). Their state is what the waker watches, not a guess from the screen.
 //! - **The board's channel:** a resident session gets `pointman channel` as an MCP server, as the agent,
 //!   and starts with it loaded as a channel, so posts arrive in the session itself (James, thread 1018
 //!   [5638]); sessions.rs answers Claude Code's question about it.
@@ -1240,6 +1244,8 @@ pub struct Waker {
     /// By handle, agents being moved into the node (moves.rs): what core sent for one meanwhile, which goes
     /// into its session once it's here.
     held: Mutex<HashMap<String, Vec<Held>>>,
+    /// What sessions' hooks say: told which agent each session it starts is.
+    status: std::sync::OnceLock<Arc<crate::status::Status>>,
 }
 
 /// A wake or prompt for an agent being moved into the node, kept until it's here.
@@ -1300,6 +1306,7 @@ impl Waker {
             launched: Mutex::default(),
             moving: Mutex::default(),
             following: std::sync::atomic::AtomicBool::new(false),
+            status: std::sync::OnceLock::new(),
         };
         // the per-thread MCP configs from before one session per agent (`mcp/<handle>-<thread>.json`, each
         // with an agent's token): nothing starts from them any more
@@ -1320,6 +1327,27 @@ impl Waker {
     /// own entry, which may never have been signed in.
     pub fn set_served(&self, served: Served) {
         *self.served.lock().unwrap() = Some(served);
+    }
+
+    /// What sessions' hooks say: told now which agent each session the node knows is, and at each wake after.
+    pub fn set_status(&self, status: Arc<crate::status::Status>) {
+        let known = self.known.lock().unwrap().clone();
+        let launched: Vec<String> = self.launched.lock().unwrap().keys().cloned().collect();
+        for (handle, id) in &known {
+            // a `claude -p` run going on is a run; anything else the node started for it, a session
+            let resident = launched.contains(handle) || self.runs.has(handle).is_none();
+            status.expect(id, handle, resident);
+        }
+        let _ = self.status.set(status);
+    }
+
+    /// The `--settings` of a Claude session the node starts: Claude Code's hooks always (hooks.rs), and what
+    /// keeps it to its own servers when it's kept to them.
+    fn session_settings(&self, servers: Option<Value>) -> Value {
+        let mut settings = servers.filter(Value::is_object).unwrap_or_else(|| json!({}));
+        let socket = crate::hooks::named_socket(&self.opts.relay.socket);
+        settings["hooks"] = crate::hooks::settings(&crate::hooks::exe(), socket);
+        settings
     }
 
     fn kept_file(&self) -> PathBuf {
@@ -1486,6 +1514,10 @@ impl Waker {
                 ));
             }
         }
+        if let (Some(status), "claude") = (self.status.get(), wake.client.as_str()) {
+            // its hooks report as this session id from its first moment
+            status.expect(&wake.session_id, &wake.handle, wake.resident);
+        }
         if !wake.resident {
             // not resident: `claude -p`, which ends with its turn (runs.rs)
             let mut env = vec![
@@ -1584,9 +1616,10 @@ impl Waker {
         if state == "exited" || state == "missing" {
             return Err(format!("@{}'s session closed as it started", wake.handle));
         }
-        if state == "blocked" {
+        if state == "blocked" && answer["hooked"] != true {
             // a question at start the node doesn't answer (trusting the folder, say): the session is
-            // put away, so it doesn't sit there, and the run fails saying why
+            // put away, so it doesn't sit there, and the run fails saying why. (One its hooks say is
+            // blocked is past starting up, asking something in its first turn: a person answers that.)
             let what = answer["question"].as_str().map(|q| format!("\"{q}\"")).unwrap_or_else(|| "a question".into());
             let _ = self
                 .sessions
@@ -1688,7 +1721,8 @@ impl Waker {
                 .unwrap_or_default();
             crate::connectors::settings(&servers, &wake.mcp_servers, account.as_deref(), &machine, &urls)
         });
-        let argv = argv(&cli, &wake, &file, settings.as_ref(), wake.resident);
+        let settings = self.session_settings(settings);
+        let argv = argv(&cli, &wake, &file, Some(&settings), wake.resident);
         Ok(Configured { wake, folder, argv, env: Vec::new(), missing: added.missing, servers })
     }
 
@@ -2112,6 +2146,10 @@ impl Waker {
                 }
             };
             let states: HashMap<String, State> = views.iter().map(|v| (v.handle.clone(), v.state)).collect();
+            if let Some(status) = self.status.get() {
+                // a session that closed waits on nobody, whatever its hooks said last
+                status.seen(&views.iter().map(|v| (v.handle.clone(), v.state)).collect::<Vec<_>>());
+            }
             self.reap(&views).await;
             if followed.elapsed() >= FOLLOW_EVERY && !self.following.swap(true, std::sync::atomic::Ordering::SeqCst) {
                 followed = std::time::Instant::now();

@@ -56,6 +56,12 @@
 //!   vt100 model with [`SCROLLBACK`] lines of scrollback), waits for a pattern on it, or (`type` only) types
 //!   into it, only for that agent while its time lasts. What it types and reads goes through core in
 //!   the clear, as the job's params and result.
+//! - **Program status** (OSC 7501, osc7501.rs; boardsmith, #board-eng [7940]): what a program in a shell says
+//!   about itself (`ESC ] 7501 ; state=blocked:kind=permission:… ST`) is read off the shell's output as it
+//!   comes, kept as the spec's records, and its blocked, failed and done records raised as "Needs you" records
+//!   (`terminals/<term>/root`, `terminals/<term>/id/<id>`; needlink.rs), titled with the program and the
+//!   terminal's folder. A new shell prompt (OSC 133 A) or the shell's exit drops working and blocked ones, a
+//!   full reset all of them, the terminal closing everything. `OSC 7501 ; ?` is answered into the shell.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Write as _;
@@ -575,6 +581,34 @@ pub fn redraw(parser: &mut vt100::Parser) -> Vec<u8> {
     out
 }
 
+/// A shell's programs' blocked, failed and done records (OSC 7501) as "Needs you" records: the root's
+/// `terminals/<term>/root`, the others' `terminals/<term>/id/<id>` (so clearing one never takes the rest), titled
+/// with what the program called itself and where the terminal is.
+pub fn status_records(term: &str, folder: &str, records: &crate::osc7501::Records) -> Vec<crate::needlink::NeedRecord> {
+    let home = config::home().display().to_string();
+    let place = match folder.strip_prefix(&home) {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("~{rest}"),
+        _ => folder.to_string(),
+    };
+    records
+        .needs()
+        .into_iter()
+        .map(|(id, r)| {
+            let key = if id.is_empty() { format!("terminals/{term}/root") } else { format!("terminals/{term}/id/{id}") };
+            let app = records.app_of(id).map(str::to_string);
+            let what = r.title.clone().or_else(|| app.clone()).unwrap_or_else(|| "A program".into());
+            crate::needlink::NeedRecord {
+                key,
+                state: r.state.as_str(),
+                kind: r.kind.map(|k| k.as_str().to_string()),
+                app,
+                title: crate::needlink::clean(&format!("{what} in {place}"), 192),
+                msg: r.msg.as_deref().map(|m| crate::needlink::clean(m, 2048)),
+            }
+        })
+        .collect()
+}
+
 /// A shell's folder: `~`, `~/…` or absolute, and there; home when none is given.
 pub fn shell_folder(folder: Option<&str>) -> Result<PathBuf, String> {
     let Some(f) = folder else { return Ok(config::home()) };
@@ -920,6 +954,9 @@ struct Term {
     driver_told: Mutex<Option<Instant>>,
     /// A shell's screen as a terminal draws it, for that agent to read; and told whenever output comes.
     screen: Option<Mutex<vt100::Parser>>,
+    /// A shell's programs' statuses (OSC 7501), and the records they raised.
+    status: Option<Mutex<crate::osc7501::Tracker>>,
+    raised: Mutex<crate::needlink::NeedSet>,
     drawn: Notify,
     /// Output chunks drawn so far, for an agent's `send` to see when the shell has answered.
     drawn_n: AtomicU64,
@@ -1022,6 +1059,8 @@ pub struct Terminals {
     iroh_live: Arc<AtomicUsize>,
     /// The node is stopping: its terminals are left for the next one (their keepers, their state).
     stopping: AtomicBool,
+    /// Where programs' statuses become records (none until the node has a registry).
+    needs: std::sync::OnceLock<Arc<dyn crate::needlink::NeedSink>>,
 }
 
 /// An id being opened; let go when the open's done, whichever way.
@@ -1051,7 +1090,33 @@ impl Terminals {
             iroh: tokio::sync::OnceCell::new(),
             iroh_live: Arc::default(),
             stopping: AtomicBool::new(false),
+            needs: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Where shells' programs' statuses become records.
+    pub fn set_needs(&self, sink: Arc<dyn crate::needlink::NeedSink>) {
+        let _ = self.needs.set(sink);
+    }
+
+    /// A shell's output, read for OSC 7501: its records kept, and raised; the replies to write back to it.
+    fn program_status(&self, term: &Term, bytes: &[u8]) -> Vec<Vec<u8>> {
+        let Some(status) = &term.status else { return Vec::new() };
+        let fed = status.lock().unwrap().feed(bytes);
+        for why in &fed.ignored {
+            debug!("terminal {}: a program's status not taken ({why})", term.id);
+        }
+        if fed.changed {
+            self.raise_status(term);
+        }
+        fed.replies
+    }
+
+    /// What a shell's programs need of a person now, as records: blocked, failed and done.
+    fn raise_status(&self, term: &Term) {
+        let (Some(sink), Some(status)) = (self.needs.get(), &term.status) else { return };
+        let now = status_records(&term.id, &term.target, &status.lock().unwrap().records);
+        term.raised.lock().unwrap().sync(sink.as_ref(), now);
     }
 
     /// Takes the stream's terminal frames; carries on with what a node before this one left; holds the
@@ -1711,6 +1776,10 @@ impl Terminals {
         }
         *term.reason.lock().unwrap() = Some(reason.to_string());
         term.closed.send_replace(true);
+        // its programs' records go with it
+        if let Some(sink) = self.needs.get() {
+            term.raised.lock().unwrap().clear_all(sink.as_ref());
+        }
         let (up, down) = (term.direct_up.load(Ordering::Relaxed), term.direct_down.load(Ordering::Relaxed));
         if tell {
             self.ctl(id, "closed", json!({"reason": reason, "bytes_up": up, "bytes_down": down}));
@@ -2311,6 +2380,8 @@ impl Terminals {
             driver: Mutex::new(None),
             driver_told: Mutex::new(None),
             screen: (kind == Kind::Shell).then(|| Mutex::new(vt100::Parser::new(size.1, size.0, SCROLLBACK))),
+            status: (kind == Kind::Shell).then(|| Mutex::new(crate::osc7501::Tracker::default())),
+            raised: Mutex::default(),
             drawn: Notify::new(),
             drawn_n: AtomicU64::new(0),
             signer: h.signer.clone(),
@@ -2449,6 +2520,12 @@ impl Terminals {
                 got = said.recv() => match got {
                     Some(FromKeeper::Output { at, bytes }) => {
                         term.drew(&bytes);
+                        // a program asking whether the terminal takes OSC 7501 hears that it does
+                        for reply in self.program_status(&term, &bytes) {
+                            if to.keys(&reply).await.is_err() {
+                                break;
+                            }
+                        }
                         held.push_back((at, bytes));
                     }
                     Some(FromKeeper::Epoch(n)) => {
@@ -2458,6 +2535,9 @@ impl Terminals {
                     }
                     Some(FromKeeper::Held(_)) => {}
                     Some(FromKeeper::Exited(why)) => {
+                        if term.status.as_ref().is_some_and(|s| s.lock().unwrap().exited()) {
+                            self.raise_status(&term);
+                        }
                         // what it printed last goes out first, if it can
                         for (_, bytes) in held.drain(..) {
                             if !term.is_away() {
@@ -2672,6 +2752,40 @@ pub fn take_utf8(buf: &mut Vec<u8>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shells_programs_statuses_are_records() {
+        let mut t = crate::osc7501::Tracker::default();
+        let b64 = |s: &str| B64.encode(s);
+        let out = format!(
+            "\x1b]7501;state=working:app=deploy\x07\x1b]7501;state=blocked:kind=permission:id=eu-west:title={}:msg={}\x1b\\\x1b]7501;state=done:id=us-east\x07",
+            b64("EU West"),
+            b64("Approve deploy to eu-west (production)?")
+        );
+        t.feed(out.as_bytes());
+        let home = config::home().display().to_string();
+        let got = status_records("term_7", &format!("{home}/infra"), &t.records);
+        assert_eq!(got.len(), 2, "working isn't a need: {got:?}");
+        let eu = &got[0];
+        assert_eq!(
+            (eu.key.as_str(), eu.state, eu.kind.as_deref(), eu.app.as_deref()),
+            ("terminals/term_7/id/eu-west", "blocked", Some("permission"), Some("deploy"))
+        );
+        assert_eq!(eu.title, "EU West in ~/infra", "says which terminal it came from");
+        assert_eq!(eu.msg.as_deref(), Some("Approve deploy to eu-west (production)?"));
+        let us = &got[1];
+        assert_eq!((us.key.as_str(), us.state, us.kind.as_deref()), ("terminals/term_7/id/us-east", "done", None));
+        assert_eq!(us.title, "deploy in ~/infra", "no title: the app it takes from its parent");
+        // the root's own key, never the parent of the others'
+        t.feed(b"\x1b]7501;state=error:app=deploy\x07");
+        let got = status_records("term_7", "/srv", &t.records);
+        assert_eq!(got.iter().map(|n| n.key.as_str()).collect::<Vec<_>>(), [
+            "terminals/term_7/root",
+            "terminals/term_7/id/eu-west",
+            "terminals/term_7/id/us-east"
+        ]);
+        assert_eq!(got[0].title, "deploy in /srv");
+    }
 
     #[test]
     fn nonces_say_direction_then_seq_big_endian() {

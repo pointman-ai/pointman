@@ -8,6 +8,11 @@
 //! MB_NODE_REAL_CLAUDE=1 cargo test --test sessions_live real_claude -- --ignored --nocapture
 //! ```
 //!
+//! The node's config folder is the test's scratch one (XDG_CONFIG_HOME), and herdr keeps its sockets under it
+//! too, so the test and the node must agree on it: run these with a short `XDG_CONFIG_HOME` of their own
+//! (`XDG_CONFIG_HOME=/tmp/pmx cargo test …`), which the node is given as well; without one the node's is the
+//! scratch folder's, whose herdr socket path can be too long for a Unix socket under macOS's `$TMPDIR`.
+//!
 //! The first two run a stand-in (tests/fixtures/standin_claude.rs, compiled here into a file named
 //! `claude`, since herdr prompts only a process it recognises) instead of claude. The last starts a
 //! real `claude` once, in a fresh temporary folder, with no MCP servers at all (no board, no
@@ -66,6 +71,15 @@ fn herdr_bin() -> Option<PathBuf> {
     }
     let local = PathBuf::from(std::env::var_os("HOME")?).join(".local/bin/herdr");
     local.exists().then_some(local)
+}
+
+/// The test's own XDG_CONFIG_HOME, for the node too, when it has one (above).
+fn xdg() -> Vec<(&'static str, &'static Path)> {
+    static XDG: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    XDG.get_or_init(|| std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from))
+        .as_deref()
+        .map(|p| vec![("XDG_CONFIG_HOME", p)])
+        .unwrap_or_default()
 }
 
 fn on_path(name: &str) -> Option<PathBuf> {
@@ -201,7 +215,7 @@ async fn resident_sessions_with_a_stand_in() {
         "--agents-dir",
         agents.as_str(),
     ];
-    let node = Node::start(&dir, &core.url(), TOKEN, &extra);
+    let node = Node::start_with_env(&dir, &core.url(), TOKEN, &extra, &xdg());
     core.hello(5.0).await.unwrap();
     node.socket_ready().await;
     let sock = node.socket.clone();
@@ -296,6 +310,63 @@ async fn resident_sessions_with_a_stand_in() {
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert!(!screen(&herdr, &pane).await.contains("prompt 3:"), "a refused prompt went in");
 
+    // 5b. the session's Claude Code hooks say what it's doing (hooks.rs, status.rs): that's its state, herdr
+    // hears it (its agent still named @scout, still prompted), and a session that ends gives the pane back
+    let hook = |event: &str, more: Value| {
+        let mut input = json!({"session_id": "live-s1", "hook_event_name": event, "cwd": work});
+        for (k, v) in more.as_object().unwrap() {
+            input[k] = v.clone();
+        }
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
+            .args(["hook", event, "--socket"])
+            .arg(&sock)
+            .env("HERDR_ENV", "1")
+            .env("HERDR_PANE_ID", &pane)
+            .env("HERDR_SOCKET_PATH", test_socket())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success() && out.stdout.is_empty(), "a hook exits 0 and says nothing: {out:?}");
+    };
+    let herdr_says = |want: pointman_herdr::AgentStatus| {
+        let herdr = herdr.clone();
+        let pane = pane.clone();
+        async move {
+            for _ in 0..50 {
+                let a = herdr.agent_get(&pane).await.unwrap();
+                if a.agent_status == want {
+                    return a;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            panic!("herdr never said {want:?}: {:?}", herdr.agent_get(&pane).await.unwrap());
+        }
+    };
+    hook("SessionStart", json!({"source": "startup"}));
+    hook("UserPromptSubmit", json!({"prompt": "never sent"}));
+    assert_eq!(status(&sock, "scout").await["state"], "working");
+    hook("PermissionRequest", json!({"tool_name": "Bash", "tool_input": {"command": "rm -rf build"}}));
+    assert_eq!(status(&sock, "scout").await["state"], "blocked", "as its hook said, not its screen");
+    let a = herdr_says(pointman_herdr::AgentStatus::Blocked).await;
+    assert_eq!(a.name.as_deref(), Some("scout"), "herdr's name for it stays: {a:?}");
+    let refused = op(&sock, json!({"id": 3, "op": "session.prompt", "handle": "scout", "text": "while blocked"})).await;
+    assert!(refused["error"].as_str().unwrap().contains("blocked"), "{refused}");
+    hook("PostToolUse", json!({"tool_name": "Bash"}));
+    assert_eq!(status(&sock, "scout").await["state"], "working");
+    hook("Stop", json!({}));
+    assert_eq!(status(&sock, "scout").await["state"], "idle");
+    herdr_says(pointman_herdr::AgentStatus::Idle).await;
+    let prompted = op(&sock, json!({"id": 3, "op": "session.prompt", "handle": "scout", "text": "after the hooks"})).await;
+    assert_eq!(prompted["ok"], true, "herdr still prompts it: {prompted}");
+    screen_shows(&herdr, &pane, "standin: prompt 3: 15 chars, 1 lines").await;
+    hook("SessionEnd", json!({"reason": "other"}));
+    wait_state(&sock, "scout", &["idle"], 10).await;
+    let log = node.log_text();
+    assert!(!log.contains("never sent") && !log.contains("rm -rf build"), "a prompt or a tool's input in the log");
+
     // a session from before one session per agent (a tab per thread), as a node then left it
     let old = herdr
         .workspace_create(&pointman_herdr::WorkspaceCreate {
@@ -311,7 +382,7 @@ async fn resident_sessions_with_a_stand_in() {
     // 6. a restarted node finds them all, in the same panes, and puts the per-thread one away
     let log_before = node.log_text();
     drop(node);
-    let node = Node::start(&dir, &core.url(), TOKEN, &extra);
+    let node = Node::start_with_env(&dir, &core.url(), TOKEN, &extra, &xdg());
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     node.socket_ready().await;
     for _ in 0..100 {
@@ -547,7 +618,7 @@ async fn core_wakes_resident_agents_through_the_node() {
         "--wake-poll-ms",
         "150",
     ];
-    let node = Node::start(&dir, &core.url(), TOKEN, &extra);
+    let node = Node::start_with_env(&dir, &core.url(), TOKEN, &extra, &xdg());
     let (_, hello, _, ctl) = core.hello(5.0).await.unwrap();
     assert_eq!(hello["kinds"], json!(["node_ping", "agent.wake", "agent.prompt", "agent.stop"]));
     node.socket_ready().await;

@@ -1,5 +1,6 @@
-//! Agents' questions as cards (MB-259): when herdr says a resident session is `blocked`, the node
-//! reads the question on its screen and sends it to core (`POST /v1/node/questions`, naming the
+//! Agents' questions as cards (MB-259): when a resident session is `blocked` (its Claude Code hooks say so,
+//! status.rs; herdr only for a session that has never reported), the node reads the question on its screen
+//! (for the card's options: what it asks and its answers) and sends it to core (`POST /v1/node/questions`, naming the
 //! agent: it has one session), which posts it in the thread the agent is at work in, with a button
 //! per option. A tap comes back as `session.answer`, and
 //! the node chooses that option on screen. When the session stops asking, the node tells core the
@@ -316,6 +317,8 @@ pub struct Questions {
     /// By handle: an agent has one session.
     sent: Mutex<HashMap<String, Sent>>,
     serial: AtomicU64,
+    /// What sessions' hooks say: told when an answer's typed (the session carries on, or stops at no).
+    status: std::sync::OnceLock<Arc<crate::status::Status>>,
 }
 
 impl Questions {
@@ -338,7 +341,12 @@ impl Questions {
             poll,
             sent: Mutex::default(),
             serial: AtomicU64::new(0),
+            status: std::sync::OnceLock::new(),
         })
+    }
+
+    pub fn set_status(&self, status: Arc<crate::status::Status>) {
+        let _ = self.status.set(status);
     }
 
     /// Whether this machine sends questions to the apps now (the file's read every time).
@@ -583,6 +591,10 @@ impl Questions {
         }
         typed?;
         let label = asked.options.iter().find(|c| c.key == key).map(|c| c.label.clone()).unwrap_or_default();
+        if let Some(status) = self.status.get() {
+            // no hook says the dialog went: a yes carries on, a no ends the turn at the prompt
+            status.answered(&handle, label.trim_start().to_lowercase().starts_with("no"));
+        }
         let by = signer.map(|f| format!(", signed by {f}")).unwrap_or_default();
         info!("question {id}: option {key} chosen for @{handle} (pane {pane}){by}");
         Ok((

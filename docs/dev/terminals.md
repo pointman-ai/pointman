@@ -25,8 +25,8 @@ The interface below is MB-259's. Change it there first, and tell core, the node 
 5. The node types the key and reports the job `done`. If it reports `failed`, the card opens again.
 6. Once the pane moves on, the node sends `PATCH /v1/node/questions/q_12` `{state: "gone"}`.
 
-**From the node.** When herdr says a resident pane is `blocked`, the node reads the question there and
-sends it. It's a `call` on the stream, or plain HTTPS with the node's token:
+**From the node.** When a resident session is `blocked` (its Claude Code hooks say so, docs/dev/sessions.md;
+herdr only for a session that has never reported), the node reads the question there and sends it. It's a `call` on the stream, or plain HTTPS with the node's token:
 
 ```json
 POST /v1/node/questions
@@ -188,6 +188,34 @@ same shape:
 - On close, core records `closed_at`, the reason and the bytes each way, finishes the job, and drops
   the sealed key from it. It audits `terminal.closed` with who, machine, kind, target, seconds,
   `bytes_up` (app→node), `bytes_down` and the reason.
+
+## Programs' status in a shell: OSC 7501 (boardsmith, #board-eng [7940])
+
+A program in a shell the apps opened can say what it's doing with the [program status
+protocol](https://www.superlogical.com/rex/docs/build/program-status) (OSC 7501, revision 0.4; Mitchell
+Hashimoto's [post](https://mitchellh.com/writing/program-status-osc7501)), as Terraform waiting for an
+apply's approval does here:
+
+```text
+ESC ] 7501 ; state=blocked:kind=permission:app=terraform:msg=QXBwbHkgMyB0byBhZGQsIDEgdG8gY2hhbmdlLCAwIHRvIGRlc3Ryb3k/ ESC \
+```
+
+- **Read off the output** as it comes from the shell's keeper (node/src/osc7501.rs), sequences split across
+  reads included; other OSCs aren't kept. The node keeps the spec's records, one per `id`: each report
+  replaces its record whole, `clear` removes it and everything under it, at most 256 (the least recently
+  updated goes). A report breaking a limit (4096 bytes, `msg` 2048 decoded, `title` 192, …), with bad base64
+  or a control character in its text, or an `id` outside the grammar, is dropped whole.
+- **Needs you:** blocked, error and done records are raised as records
+  `terminals/<term>/root` and `terminals/<term>/id/<id>` (kind `permission`, `question`, `auth` with
+  blocked), titled with the program and the terminal's folder (`terraform in ~/infra`), its `msg` as the
+  message, never markup.
+- **Lifetimes:** a new shell prompt (OSC 133 A) or the shell's exit drops working and blocked records; a
+  full reset (RIS) drops every one; done and error stay until replaced or cleared; the terminal closing
+  takes them all.
+- **Feature detection:** `OSC 7501 ; ?` is answered `OSC 7501 ; ? ST` into the shell (the standard states
+  and kinds). Nothing from a report is ever written back.
+- An agent's session terminal (a herdr pane) has no raw output to read: its session reports through Claude
+  Code's hooks instead.
 
 ## Direct paths (James, thread 6216 [6616], [6650])
 
