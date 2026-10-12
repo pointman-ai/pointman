@@ -5,7 +5,9 @@ or written.
 The machine's key is approved by james, so its node keeps james's app settings in
 ~/.config/pointman/app.toml: written when it connects, rewritten when the app changes one (core's
 `config` frame), and a hand edit of the file sent to core. Then the CLI: list, list --defaults, set, get,
-unset, edit (with an editor that changes the file), and a wrong key or value refused.
+unset, edit (with an editor that changes the file), and a wrong key or value refused. Then settings per device
+and per group (thread 7945): a group's file written and an edit of it sent on its layer, [groups] in order,
+`--on`, a file for no group or device left alone, and an emptied layer's file taken away.
 
     cargo build && PYTHONDONTWRITEBYTECODE=1 ../.venv/bin/python scripts/e2e_config.py --bin <target>/debug/pointman
 """
@@ -108,12 +110,56 @@ def main() -> None:
         out = cli("get", "app.panes.bar")
         say(out.stdout.strip() == "always", f"get prints the value bare ({out.stdout.strip()})")
         out = cli("unset", "app.panes.bar")
-        say(out.returncode == 0 and c.get("/v1/me/config", headers=james).json()["values"]["app.panes.bar"] == "hover"
+        say(out.returncode == 0 and "app.panes.bar" not in c.get("/v1/me/config", headers=james).json()["values"]
             and '# bar = "hover"' in text(), "unset puts it back to its default")
         bad = cli("set", "app.panes.terminal.on_exit", "quit")
         say(bad.returncode != 0 and "close, retry" in bad.stderr, "a bad value is refused")
         bad = cli("set", "app.panes.bars", "always")
         say(bad.returncode != 0 and "no setting" in bad.stderr, "an unknown key is refused")
+
+        # settings per device and per group (thread 7945): james's phone and Mac, each with its kind
+        with core.db() as db:
+            jid = db.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+            for i, (name, kind) in enumerate([("iPhone", "mobile"), ("macbook-pro", "desktop")]):
+                db.execute("""INSERT INTO devices (member_id, name, public_key, fingerprint, created_at, kind)
+                              VALUES (%s, %s, 'k', %s, %s, %s)""", (jid, name, f"e2e-{i}", time.time(), kind))
+        folder = home / ".config/pointman"
+        layer = lambda f: (folder / f).read_text() if (folder / f).exists() else ""  # noqa: E731
+        version = lambda: c.get("/v1/me/config", headers=james).json()["version"]  # noqa: E731
+        seen = lambda on: c.get(f"/v1/me/config?on={on}", headers=james).json()  # noqa: E731
+        r = c.put("/v1/me/config", headers=james,
+                  json={"version": version(), "values": {"app.panes.bar": "always"}, "on": "mobile"})
+        say(r.status_code == 200, f"the app sets bar on mobile ({r.status_code} {r.text[:200]})")
+        wait_until(lambda: '\nbar = "always"\n' in layer("app.mobile.toml"), 10, "app.mobile.toml")
+        say("[panes.terminal]" not in layer("app.mobile.toml"), "app.mobile.toml holds only its own keys")
+        say("# Your devices: iphone (mobile), macbook-pro (desktop)" in text(), "app.toml names the devices for [groups]")
+        (folder / "app.mobile.toml").write_text(layer("app.mobile.toml").replace('bar = "always"', 'bar = "hidden"'))
+        wait_until(lambda: seen("iphone")["values"].get("app.panes.bar") == "hidden", 10, "the phones' edit in core")
+        say(seen("iphone")["from"]["app.panes.bar"] == "app.mobile.toml" and seen("macbook-pro")["values"].get(
+            "app.panes.bar") is None, "an edit of app.mobile.toml goes to core on mobile only")
+        app_toml.write_text(text().replace('# work = ["macbook-pro-3", "nixos"]\n',
+                                           'work = ["macbook-pro"]\nhome = ["iphone", "macbook-pro"]\n'))
+        wait_until(lambda: c.get("/v1/me/config", headers=james).json()["groups"] ==
+                   [{"name": "work", "devices": ["macbook-pro"]}, {"name": "home", "devices": ["iphone", "macbook-pro"]}],
+                   10, "app.toml's [groups] in core, in order")
+        say(True, "[groups] goes to core in the order written")
+        out = cli("set", "--on", "home", "app.compose.vim", "false")
+        say(out.returncode == 0 and out.stdout == "app.compose.vim = false  (app.home.toml)\n"
+            and "\n[compose]\nvim = false\n" in layer("app.home.toml"), f"set --on a group ({out.stdout.strip() or out.stderr})")
+        out = cli("get", "--on", "macbook-pro", "app.compose.vim")
+        say(out.stdout == "false  (app.home.toml)\n", f"get --on a device says the file ({out.stdout.strip() or out.stderr})")
+        out = cli("list", "--on", "iphone", "app.panes.bar")
+        say(out.stdout == 'app.panes.bar = "hidden"  (app.mobile.toml)\n', f"list --on ({out.stdout.strip() or out.stderr})")
+        out = cli("set", "--on", "nope", "app.compose.vim", "false")
+        say(out.returncode != 0 and "no group or device called nope" in out.stderr, "--on a name that's nothing is refused")
+        before = version()
+        (folder / "app.nope.toml").write_text("[compose]\nvim = true\n")
+        time.sleep(5)
+        say(version() == before and layer("app.nope.toml") == "[compose]\nvim = true\n",
+            "a file for no group or device is left alone, nothing sent")
+        (folder / "app.nope.toml").unlink()
+        out = cli("unset", "--on", "home", "app.compose.vim")
+        say(out.returncode == 0 and not (folder / "app.home.toml").exists(), f"an emptied layer's file goes ({out.stderr})")
 
         # edit: an "editor" that turns agents off
         editor = scratch / "editor.sh"

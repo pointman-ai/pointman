@@ -88,7 +88,7 @@ enum Cmd {
     Allow(AllowArgs),
     /// Claude Code permission rules in ~/.claude/settings.json: request one, add (approved in the app), remove, list
     Permissions(cli::permissions::PermissionsArgs),
-    /// Your app settings, which follow you to every device: list (--defaults), get, set, unset, edit app.toml
+    /// Your app settings, which follow you to every device (--on: a group's or a device's): list (--defaults), get, set, unset, edit app.toml
     Config(cli::settings::ConfigArgs),
     /// Themes: list the built-in ones and yours, make one of yours from another, check a file
     Themes(cli::themes::ThemesArgs),
@@ -1030,11 +1030,12 @@ async fn run(a: RunArgs) -> Result<()> {
     );
     terminals.start();
     let terminals_stop = terminals.clone();
-    // the person's app settings, kept in step with ~/.config/pointman/app.toml (MB-366)
+    // the person's app settings, kept in step with ~/.config/pointman/app.toml and each group's and device's
+    // app.<on>.toml (MB-366; thread 7945)
     appconfig::follow(
         stream.clone(),
-        appconfig::app_file(),
-        appconfig::synced_file(&socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home)),
+        appconfig::folder(),
+        socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home),
         config_stop,
     );
     // the person's own themes, kept in step with ~/.config/pointman/themes/ (MB-382)

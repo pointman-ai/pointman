@@ -108,7 +108,8 @@ its own. The devices from before this got theirs once from their names.
 ### Who writes where
 
 - **The node** writes every file from core's layers, and sends an edit of any file back to core with that
-  file's `on`.
+  file's `on`. A group's or device's file holds only its layer's keys; it's taken away when its layer has gone
+  from core, and a file named for no group or device is left alone (node/src/appconfig.rs; cli.md has the rest).
 - **The CLI:**
   - `pointman config set <key> <value> --on <device|group>` writes to that layer (left out: every device);
   - `pointman config get <key> --on <device>` prints the value that device ends up with and the file it came from;
