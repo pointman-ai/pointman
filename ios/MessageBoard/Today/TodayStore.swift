@@ -132,7 +132,9 @@ final class TodayStore {
 
     /// Core says these sections moved (`today.updated`): read just those again, soon (one read for a burst),
     /// if Today's on screen; else when it's back.
-    func changed(_ sections: [String]?, _ model: AppModel) {
+    func changed(_ sections: [String]?, version: Int? = nil, _ model: AppModel) {
+        // the event's version is its own number: a page read since has it already (todaycore, [7990])
+        if let version, let base, version <= base.version { return }
         if let sections { stale.formUnion(sections) } else { staleAll = true }
         guard showing > 0 else { return }
         soon?.cancel()

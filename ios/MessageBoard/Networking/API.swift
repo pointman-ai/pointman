@@ -103,6 +103,7 @@ struct API {
                 (try? JSONEncoder().encode(p)).flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }.flatMap(ConnectedProject.init)
             } },
             closed: got.closed?.items,
+            today: got.today.flatMap { (try? JSONEncoder().encode($0)).flatMap { try? JSONDecoder().decode(TodayPage.self, from: $0) } },
             errors: got.errors?.additionalProperties ?? [:])
     }
 

@@ -39,7 +39,7 @@ final class KeysTests: XCTestCase {
             XCTAssertTrue(a.defaults.allSatisfy(a.takes), a.id)
         }
         XCTAssertEqual(keys.groups(on: "mac").map(\.name),
-                       ["New", "Thread", "View", "Terminal", "Go", "Focus", "In the Sidebar", "In the Thread List", "On a Selected Post",
+                       ["New", "Thread", "View", "Today", "Terminal", "Go", "Focus", "In the Sidebar", "In the Thread List", "On a Selected Post",
                         "A File Open Full Size", "Panels"])
         XCTAssertEqual(keys.groups(on: "ipad").map(\.name), ["Panels"])
     }
@@ -103,6 +103,8 @@ final class KeysTests: XCTestCase {
             "panels.resize_up": ["ctrl+cmd+up", "ctrl+w>-"], "panels.resize_down": ["ctrl+cmd+down", "ctrl+w>shift+="],
             "panels.swap_left": ["ctrl+shift+cmd+left", "ctrl+w>shift+h"], "panels.swap_right": ["ctrl+shift+cmd+right", "ctrl+w>shift+l"],
             "panels.swap_up": ["ctrl+shift+cmd+up", "ctrl+w>shift+k"], "panels.swap_down": ["ctrl+shift+cmd+down", "ctrl+w>shift+j"],
+            // Today's (docs/dev/today.md): ⌃⌘N beside ⌘N's new thread, ⇧⌘E to edit it, ⇧⌘Y a browser's history
+            "today.add_todo": ["ctrl+cmd+n"], "today.edit": ["shift+cmd+e"], "today.history": ["shift+cmd+y"],
         ]
         XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
         for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }

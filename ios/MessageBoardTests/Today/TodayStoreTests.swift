@@ -132,6 +132,39 @@ final class TodayStoreTests: XCTestCase {
         XCTAssertEqual(core.reads.last, ["rings"])
     }
 
+    /// An event says its own version (todaycore, [7990]): one the page has already isn't read again.
+    func testAnEventThePageHasAlreadyIsntReadAgain() async throws {
+        let core = FakeTodayCore(page: page())
+        core.page.version = 40
+        let (store, model) = store(core)
+        await store.load(model)
+        store.appeared(model)
+        store.changed(["todos"], version: 40, model)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(core.reads.count, 1, "version 40 is the page's")
+        store.changed(["todos"], version: 41, model)
+        for _ in 0..<100 where core.reads.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(core.reads.last, ["todos"])
+    }
+
+    /// The launch's `today` (core's TodayOut) is the page as GET …/today has it.
+    func testTheLaunchsTodayIsThePage() throws {
+        let json = #"""
+        {"day": "2026-10-12", "version": 7, "sections": [
+          {"id": "rings", "title": null, "pane": null, "blocks": [{"id": "rings", "type": "stack", "axis": "h", "children": []}]},
+          {"id": "ext:rota/accounts", "title": "Claude accounts", "blocks": null,
+           "pane": {"extension": "rota", "pane": "accounts", "target": {}}}]}
+        """#
+        let core = try JSONDecoder().decode(Components.Schemas.TodayOut.self, from: Data(json.utf8))
+        let page = try JSONDecoder().decode(TodayPage.self, from: JSONEncoder().encode(core))
+        XCTAssertEqual(page.day, "2026-10-12")
+        XCTAssertEqual(page.version, 7)
+        XCTAssertEqual(page.sections.map(\.id), ["rings", "ext:rota/accounts"])
+        XCTAssertTrue(page.sections[0].isCore)
+        XCTAssertEqual(page.sections[1].pane, TodayPane(ext: "rota", pane: "accounts", target: .object([:])))
+        XCTAssertFalse(page.sections[1].isCore)
+    }
+
     /// Yesterday's page, kept: what needs you and the machines stay, and the todos still open; no one's at
     /// work yet and nothing's done.
     func testAKeptPageOnANewDayKeepsOnlyWhatIsntTheDays() throws {

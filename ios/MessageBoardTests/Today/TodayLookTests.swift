@@ -192,6 +192,39 @@ final class TodayLookTests: XCTestCase {
         }
     }
 
+    #if os(iOS)
+    /// Today as the screen draws it, in a window (ImageRenderer can't draw the todos' add field): its title,
+    /// its menu, the page read from a core, light and dark, on the simulator it runs on. For the thread.
+    func testTodayOnScreen() async throws {
+        let model = try model()
+        let todos = [TodayFake.todo(1, "Reply to Patchbay about the GitHub pane"), TodayFake.todo(2, "Book the dentist"),
+                     TodayFake.todo(3, "Read today.md", done: true)]
+        let core = FakeTodayCore(page: TodayFake.page(try busy(), todos: todos))
+        model.todayStore.core = { _ in core }
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        do {
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                let window = UIWindow(windowScene: scene)
+                window.windowLevel = .alert + 1
+                window.overrideUserInterfaceStyle = style
+                window.rootViewController = UIHostingController(rootView: NavigationStack {
+                    TodayView(open: { _ in }, go: { _ in })
+                }.environment(model).lookScheme())
+                window.makeKeyAndVisible()
+                try await Task.sleep(for: .seconds(1.5))
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                window.isHidden = true
+                let url = Self.folder.appending(path: "screen-\(device)-\(style == .dark ? "dark" : "light").png")
+                try XCTUnwrap(image.pngData()).write(to: url)
+            }
+        }
+        XCTAssertFalse(core.reads.isEmpty, "Today read its page from core")
+    }
+    #endif
+
     /// Today with todos (new, so there's no before): drawn for the thread.
     func testTodayWithTodos() throws {
         let model = try model()

@@ -739,7 +739,7 @@ final class AppModel {
                 continue
             }
             if e._type == "today.updated" {                 // the sections it names moved: Today reads just those
-                todayStore.changed(nil, self)
+                todayStore.changed(e.today?.sections, version: e.today?.version, self)
                 continue
             }
             if e._type == "run.updated", let r = e.run, let run = V1Models.run(r) {
