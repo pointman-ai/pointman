@@ -492,16 +492,119 @@ final class KeysTests: XCTestCase {
         XCTAssertTrue((core.sent.last?["values"] as? [String: Any])?["app.keys.panels.split_right"] is NSNull)
         XCTAssertEqual(Keys.shared.symbols("panels.split_right"), "⌘D ⌃W v")
     }
+
+    /// A core here with an iPhone's files (docs/dev/config.md, "Per device and per group"): app.toml, then
+    /// app.mobile.toml, app.work.toml and app.iphone.toml, each holding some of the settings Settings changes.
+    private func layeredCore() async throws -> (ConfigCore, AppModel) {
+        let core: ConfigCore
+        do { core = try await ConfigCore.start() } catch let error as NWError where error == .posix(.EPERM) {
+            throw XCTSkip("This test host can't listen on 127.0.0.1.")
+        }
+        core.seed(device: "iphone", reads: ["mobile", "work", "iphone"], layers: [
+            "": [AppConfig.barKey: "always", "app.keys.panels.split_right": ["cmd+e"], "app.keys.new.thread": ["cmd+y"]],
+            "mobile": [AppConfig.opacityKey: 0.6, AppConfig.terminalThemeKey: "miami", AppConfig.barKey: "hidden"],
+            "work": [AppConfig.onExitKey: "retry"],
+            "iphone": [AppConfig.agentsKey: false, "app.keys.new.thread": ["cmd+t"]],
+        ])
+        let model = AppModel(api: API(baseURL: URL(string: "http://127.0.0.1:\(core.port)")!, token: "t"))
+        await model.refreshConfig(force: true)
+        return (core, model)
+    }
+
+    /// The app reads its own settings, each with the file it comes from, and each setter in Settings (Panes'
+    /// and its looks, Keys) saves to that file, so the change is what this device sees; one at its default or
+    /// from app.toml goes to every device (no `on`).
+    func testEachSettingSavesToTheFileItComesFrom() async throws {
+        let (core, model) = try await layeredCore()
+        defer { core.stop() }
+        let read = try XCTUnwrap(model.config)
+        XCTAssertEqual(read.device, "iphone")
+        XCTAssertEqual(read.panesBar, .hidden, "app.mobile.toml's over app.toml's")
+        XCTAssertEqual(read.from[AppConfig.barKey], "app.mobile.toml")
+        XCTAssertEqual(read.from["app.keys.panels.split_right"], "app.toml")
+        XCTAssertEqual(Keys.shared.symbols("new.thread"), "⌘T", "app.iphone.toml's")
+
+        // Settings › Panes: what each row sends, and the layer it goes to
+        let panes: [(String, JSONValue, String?)] = [
+            (AppConfig.agentsKey, .bool(true), "iphone"),
+            (AppConfig.opacityKey, .number(0.8), "mobile"),
+            (AppConfig.terminalThemeKey, .string("outrun"), "mobile"),
+            (AppConfig.barKey, .string("always"), "mobile"),
+            (AppConfig.onExitKey, .string("close"), "work"),
+            (AppConfig.terminalOpacityKey, .number(0.5), nil),           // at its default
+            (AppConfig.blockedKey, .array([.string("thumbs")]), nil),
+        ]
+        for (key, value, on) in panes {
+            let said = await model.setConfig { _ in [key: value] }
+            XCTAssertNil(said, key)
+            XCTAssertEqual(core.sent.last?["on"] as? String, on, key)
+            XCTAssertEqual(model.config?.values[key], value, "\(key): this device has it now")
+        }
+        XCTAssertEqual(model.config?.from[AppConfig.terminalOpacityKey], "app.toml", "one at its default went to every device")
+
+        // Settings › Keys, its clash check on this device's keys (app.iphone.toml's ⌘T is new.thread's here)
+        let split = await model.setKeys("panels.split_right", [try XCTUnwrap(KeyTrigger("cmd+i"))])
+        XCTAssertNil(split)
+        XCTAssertNil(core.sent.last?["on"], "app.toml's")
+        let new = await model.setKeys("new.thread", [try XCTUnwrap(KeyTrigger("cmd+o"))])
+        XCTAssertNil(new)
+        XCTAssertEqual(core.sent.last?["on"] as? String, "iphone")
+        XCTAssertEqual(Keys.shared.symbols("new.thread"), "⌘O")
+        let sent = core.sent.count
+        let clash = await model.setKeys("panels.split_right", [try XCTUnwrap(KeyTrigger("cmd+o"))])
+        XCTAssertEqual(clash?.hasPrefix("cmd+o would be the key of both"), true, clash ?? "no clash")
+        XCTAssertEqual(core.sent.count, sent, "nothing sent")
+
+        // back to its own: off app.iphone.toml, so app.toml's shows again
+        let back = await model.setKeys("new.thread", nil)
+        XCTAssertNil(back)
+        XCTAssertEqual(core.sent.last?["on"] as? String, "iphone")
+        XCTAssertEqual(Keys.shared.symbols("new.thread"), "⌘Y")
+        XCTAssertEqual(model.config?.from["app.keys.new.thread"], "app.toml")
+    }
+
+    /// A change of keys from several files goes as one PUT each, every device's first, each with the version
+    /// the one before left.
+    func testAChangeAcrossFilesIsOnePutEach() async throws {
+        let (core, model) = try await layeredCore()
+        defer { core.stop() }
+        let version = try XCTUnwrap(model.config?.version)
+        let said = await model.setConfig { _ in
+            [AppConfig.opacityKey: .number(0.9), AppConfig.agentsKey: .bool(true), AppConfig.vimKey: .bool(true)]
+        }
+        XCTAssertNil(said)
+        XCTAssertEqual(core.sent.map { $0["on"] as? String }, [nil, "iphone", "mobile"])
+        XCTAssertEqual(core.sent.map { ($0["values"] as? [String: Any]).map { Set($0.keys) } },
+                       [[AppConfig.vimKey], [AppConfig.agentsKey], [AppConfig.opacityKey]])
+        XCTAssertEqual(core.sent.map { $0["version"] as? Int }, [version, version + 1, version + 2])
+        XCTAssertEqual(model.config?.version, version + 3)
+        XCTAssertEqual(model.config?.panesOpacity, 0.9)
+        XCTAssertEqual(model.config?.composeVim, true)
+    }
 }
 
-/// A core on 127.0.0.1 for PUT /v1/me/config: it keeps each request's body and saves it as it comes, sending
-/// back only the keys set, as core does (James, thread 649 [7053]).
+/// A core on 127.0.0.1 for PUT /v1/me/config: it keeps each request's body and saves it as it comes on the
+/// layer it names, sending back only the keys set, as core does (James, thread 649 [7053]), as `device` ends
+/// up with them, each with its file (docs/dev/config.md, "Per device and per group").
 final class ConfigCore: @unchecked Sendable {
     private let listener: NWListener
     private let lock = NSLock()
     private var bodies: [[String: Any]] = []
-    private var values: [String: Any] = [:]
+    /// each layer's keys, by its `on` ("" for app.toml's)
+    private var layers: [String: [String: Any]] = [:]
+    /// the layers the asking device reads after app.toml, a later one winning: its kind's group, its groups, itself
+    private var reads: [String] = []
+    private var device: String?
     private var version = 3
+
+    /// The asking device: its name, the layers it reads after app.toml's and what each holds ("" for app.toml).
+    func seed(device: String, reads: [String], layers: [String: [String: Any]]) {
+        lock.withLock {
+            self.device = device
+            self.reads = reads
+            self.layers = layers
+        }
+    }
 
     var port: UInt16 { listener.port?.rawValue ?? 0 }
     var sent: [[String: Any]] { lock.withLock { bodies } }
@@ -551,7 +654,7 @@ final class ConfigCore: @unchecked Sendable {
                 if !finished, error == nil { read(c, all) }
                 return
             }
-            let json = (try? JSONSerialization.data(withJSONObject: answer(Data(body.prefix(length))))) ?? Data()
+            let json = (try? JSONSerialization.data(withJSONObject: answer(Data(body.prefix(length)), get: headers.hasPrefix("get ")))) ?? Data()
             var reply = Data(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
                               + "Content-Length: \(json.count)\r\nConnection: close\r\n\r\n").utf8)
             reply.append(json)
@@ -559,14 +662,25 @@ final class ConfigCore: @unchecked Sendable {
         }
     }
 
-    private func answer(_ body: Data) -> [String: Any] {
+    /// `get`: GET's answer, nothing changed
+    private func answer(_ body: Data, get: Bool) -> [String: Any] {
         lock.withLock {
-            let request = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
-            bodies.append(request)
-            let change = request["values"] as? [String: Any] ?? [:]
-            for (k, v) in change { values[k] = v is NSNull ? nil : v }
-            version += 1
-            return ["version": version, "values": values]
+            if !get {
+                let request = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
+                bodies.append(request)
+                let change = request["values"] as? [String: Any] ?? [:]
+                let on = request["on"] as? String ?? ""
+                for (k, v) in change { layers[on, default: [:]][k] = v is NSNull ? nil : v }
+                version += 1
+            }
+            var values: [String: Any] = [:], from: [String: String] = [:]
+            for layer in [""] + reads {
+                for (k, v) in layers[layer] ?? [:] {
+                    values[k] = v
+                    from[k] = layer.isEmpty ? "app.toml" : "app.\(layer).toml"
+                }
+            }
+            return ["version": version, "values": values, "from": from, "device": device ?? NSNull(), "groups": [Any]()]
         }
     }
 }

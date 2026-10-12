@@ -90,7 +90,7 @@ def launch(request: Request,
         "nodes": lambda: people.list_nodes(request, w, c),
         "status": lambda: people.status(request, w, c),
         "machine_keys": lambda: people.list_machines(w, person(p), c),
-        "config": lambda: config.get_config(person(p), c),
+        "config": lambda: config.get_config(person(p), c, on=None, layers=False),   # a direct call: every argument
         "themes": lambda: ThemesVersion(version=person_themes.version(c, person(p).member_id)),
         "layout": lambda: panes.get_layout(w, person(p), c),
         "docs": lambda: list_docs(w, c),

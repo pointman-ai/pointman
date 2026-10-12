@@ -566,11 +566,19 @@ fn answer(
 
 /// A person's app settings as core keeps them (MB-366, docs/dev/config.md): the config of the machine's
 /// person, versioned, values as they come and without defaults (thread 649 [7053]); a PUT changes only the
-/// keys it gives, null takes one out.
+/// keys it gives, null takes one out. Each value is on a layer (thread 7945, core's person_config): app.toml's
+/// in `values`, a group's or a device's in `layers` (`[{on, values}]`, an empty one left out), with `groups`
+/// and `devices` beside them; `?layers=1` gives them all, `?on=` a device's or a group's view.
 pub fn config_answer(call: &Value, config: &Mutex<Value>) -> Option<(Duration, u16, Value)> {
-    let (method, path) = (call["method"].as_str()?, call["path"].as_str()?);
+    let (method, full) = (call["method"].as_str()?, call["path"].as_str()?);
+    let (path, asked) = full.split_once('?').unwrap_or((full, ""));
     if !matches!((method, path), ("GET", "/v1/node/config") | ("PUT", "/v1/node/config")) {
         return None;
+    }
+    let mut query = call["query"].as_object().cloned().unwrap_or_default();
+    for pair in asked.split('&').filter(|p| !p.is_empty()) {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        query.insert(k.to_string(), json!(v));
     }
     let mut c = config.lock().unwrap();
     if c.is_null() {
@@ -580,39 +588,115 @@ pub fn config_answer(call: &Value, config: &Mutex<Value>) -> Option<(Duration, u
             json!({"error": {"code": "not_found", "message": "no person for this machine"}}),
         ));
     }
+    let refused = |m: String| Some((Duration::ZERO, 400, json!({"error": {"code": "invalid_request", "message": m}})));
     if method == "GET" {
-        return Some((Duration::ZERO, 200, c.clone()));
+        let on = query.get("on").and_then(Value::as_str);
+        if let Some(on) = on.filter(|on| !config_known(&c, on)) {
+            return refused(format!("on: there's no group or device called {on:?}"));
+        }
+        return Some((Duration::ZERO, 200, config_view(&c, on, query.contains_key("layers"))));
     }
     let body = &call["body"];
     if body["version"] != c["version"] {
-        let current = c.clone();
+        let current = config_view(&c, None, false);
         return Some((
             Duration::ZERO,
             409,
             json!({"error": {"code": "conflict", "message": "stale", "current": current}}),
         ));
     }
-    for (k, v) in body["values"].as_object().cloned().unwrap_or_default() {
+    let on = body["on"].as_str();
+    let values = body["values"].as_object().cloned().unwrap_or_default();
+    if let Some(groups) = values.get("groups") {
+        if on.is_some() {
+            return refused("groups are listed in app.toml only: leave out `on`".into());
+        }
+        c["groups"] = if groups.is_null() { json!([]) } else { groups.clone() };
+    }
+    if let Some(on) = on.filter(|on| !config_known(&c, on)) {
+        return refused(format!("on: there's no group or device called {on:?}"));
+    }
+    for (k, v) in values.iter().filter(|(k, _)| *k != "groups") {
         if !k.starts_with("app.") {
-            return Some((
-                Duration::ZERO,
-                400,
-                json!({"error": {"code": "invalid_request", "message": format!("no key {k}")}}),
-            ));
+            return refused(format!("no key {k}"));
         }
-        let own = c["values"].as_object_mut().unwrap();
+        let own = match on {
+            None => c["values"].as_object_mut().unwrap(),
+            Some(on) => {
+                if !c["layers"].is_array() {
+                    c["layers"] = json!([]);
+                }
+                let layers = c["layers"].as_array_mut().unwrap();
+                if !layers.iter().any(|l| l["on"] == on) {
+                    layers.push(json!({"on": on, "values": {}}));
+                }
+                layers.iter_mut().find(|l| l["on"] == on).unwrap()["values"].as_object_mut().unwrap()
+            }
+        };
         if v.is_null() {
-            own.remove(&k);
+            own.remove(k);
         } else {
-            own.insert(k, v);
+            own.insert(k.clone(), v.clone());
         }
+    }
+    if let Some(layers) = c["layers"].as_array_mut() {
+        layers.retain(|l| l["values"].as_object().is_some_and(|v| !v.is_empty()));
     }
     let mut set: Vec<String> = c["values"].as_object().unwrap().keys().cloned().collect();
     set.sort();
     c["set"] = json!(set);
     let n = c["version"].as_i64().unwrap_or(0) + 1;
     c["version"] = json!(n);
-    Some((Duration::ZERO, 200, c.clone()))
+    Some((Duration::ZERO, 200, config_view(&c, None, false)))
+}
+
+/// Whether `on` is a layer of the mock's person: a built-in group, one of theirs, or a device.
+fn config_known(c: &Value, on: &str) -> bool {
+    let named = |list: &str, field: &str| c[list].as_array().into_iter().flatten().any(|x| x[field] == on);
+    ["mobile", "desktop"].contains(&on) || named("groups", "name") || named("devices", "name")
+}
+
+/// What core answers for a view: app.toml's (`on` none), a device's (app.toml, its kind's group, the groups
+/// that hold it in order, its own) or a group's (app.toml, then it), each key with its file; `layers`, all of
+/// them too.
+fn config_view(c: &Value, on: Option<&str>, layers: bool) -> Value {
+    let groups = c["groups"].as_array().cloned().unwrap_or_default();
+    let devices = c["devices"].as_array().cloned().unwrap_or_default();
+    let mut chain: Vec<Option<String>> = vec![None];
+    if let Some(on) = on {
+        if let Some(d) = devices.iter().find(|d| d["name"] == on) {
+            chain.push(d["kind"].as_str().map(String::from));
+            chain.extend(groups.iter().filter(|g| g["devices"].as_array().is_some_and(|ds| ds.iter().any(|x| x == on)))
+                .map(|g| g["name"].as_str().map(String::from)));
+        }
+        chain.push(Some(on.to_string()));
+    }
+    let own = |layer: &Option<String>| -> Value {
+        match layer {
+            None => c["values"].clone(),
+            Some(on) => c["layers"].as_array().into_iter().flatten().find(|l| l["on"] == on.as_str())
+                .map(|l| l["values"].clone()).unwrap_or(json!({})),
+        }
+    };
+    let (mut values, mut from) = (serde_json::Map::new(), serde_json::Map::new());
+    for layer in &chain {
+        let file = layer.as_ref().map_or("app.toml".to_string(), |on| format!("app.{on}.toml"));
+        for (k, v) in own(layer).as_object().cloned().unwrap_or_default() {
+            values.insert(k.clone(), v);
+            from.insert(k, json!(file));
+        }
+    }
+    let mut set: Vec<&String> = values.keys().collect();
+    set.sort();
+    let mut out = json!({"version": c["version"], "device": null, "values": values, "from": from, "groups": groups,
+                         "set": set, "updated_at": null, "updated_by": null});
+    if layers {
+        let mut all = vec![json!({"on": null, "values": c["values"]})];
+        all.extend(c["layers"].as_array().cloned().unwrap_or_default());
+        out["layers"] = json!(all);
+        out["devices"] = json!(devices);
+    }
+    out
 }
 
 /// A person's own themes as core keeps them (MB-382, docs/dev/themes.md § Sync): one version for all of

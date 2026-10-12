@@ -15,7 +15,7 @@ REFUSED = f"the folder {FOLDER} isn't inside a folder this node allows: allow it
 
 def a_device(core):
     k, public = device_key()
-    fp = core["c"].post("/v1/me/devices", headers=core["james"], json={"name": "iPhone", "key": public}).json()
+    fp = core["c"].post("/v1/me/devices", headers=core["james"], json={"name": "iPhone", "key": public, "kind": "mobile"}).json()
     return k, fp["fingerprint"]
 
 

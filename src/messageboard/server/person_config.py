@@ -5,7 +5,13 @@ they approved, which keep ~/.config/pointman/app.toml in step (pm-cli's MB-366).
 Core stores `app.*` values as they come (James, thread 649 [7053]): it checks a key's shape and a value's size,
 never a list of settings, so a new setting needs no core deploy. What each setting takes, its default and what
 it does ship with the clients that use them: settings/app.toml and keys/keys.toml, read by the apps, the CLI and
-node, and the Settings page, which check every value before they send it."""
+node, and the Settings page, which check every value before they send it.
+
+A setting can differ by device (James, thread 7945 [8125], [8128], [8129]; docs/dev/config.md, "Per device and
+per group"): each value is kept with its `on`, a layer: none (every device, app.toml), a built-in group
+(`mobile`, `desktop`, by each device's kind), a group of the person's own (`groups`, in order), or one device
+(by its name in pane addresses, pane_agents.devices_of). A device reads app.toml, its kind's group, the groups
+that hold it in their order, then its own; a later layer wins, key by key."""
 
 from __future__ import annotations
 
@@ -22,6 +28,9 @@ MOST_LIST = 64              # strings in a list value
 MOST_ITEM = 200             # characters in each of them
 MOST_KEYS = 1000            # settings a person has
 MOST_BYTES = 64 << 10       # all of them, as JSON
+BUILT_IN = ("mobile", "desktop")
+GROUP = re.compile(r"[a-z0-9-]{1,32}")
+MOST_GROUPS = 32
 
 
 class Refused(Exception):
@@ -51,49 +60,151 @@ def check(key: str, value):
     raise Refused(400, f"{key}: a setting is true or false, a number, a string or a list of strings")
 
 
-def get(conn, member_id: int) -> dict:
-    """{version, values (the keys they set: the clients know the defaults), set (the same keys), updated_at,
-    updated_by}."""
-    row = conn.execute("SELECT * FROM person_config WHERE member_id = ?", (member_id,)).fetchone()
-    values = (db.loads(row["config"], {}) or {}) if row else {}
+def devices(conn, member_id: int) -> list[dict]:
+    """The person's devices as settings know them: [{name (as in pane addresses), kind, token_id}]."""
+    from . import pane_agents
+
+    return [{"name": d["slug"], "kind": d["kind"], "token_id": d["token_id"]}
+            for d in pane_agents.devices_of(conn, member_id)]
+
+
+def device_of(conn, member_id: int, token_id: int | None) -> str | None:
+    """The name of the device a token is (an app's), or None (the CLI's, a node's)."""
+    if token_id is None:
+        return None
+    return next((d["name"] for d in reversed(devices(conn, member_id)) if d["token_id"] == token_id), None)
+
+
+def file_of(on: str | None) -> str:
+    return "app.toml" if on is None else f"app.{on}.toml"
+
+
+def chain(on: str | None, groups: list[dict], known: list[dict]) -> list[str | None]:
+    """The layers a device or group reads, first to last: app.toml, then for a device its kind's group, the
+    groups that hold it in their order and its own; for a group, that group."""
+    if on is None:
+        return [None]
+    device = next((d for d in known if d["name"] == on), None)
+    if device is None:
+        return [None, on]
+    return [None, device["kind"], *[g["name"] for g in groups if on in g["devices"]], on]
+
+
+def _row(conn, member_id: int, lock: bool = False):
+    return conn.execute(f"SELECT * FROM person_config WHERE member_id = ?{' FOR UPDATE' if lock else ''}",
+                        (member_id,)).fetchone()
+
+
+def _layers(row) -> dict:
+    """{on: {key: value}}, app.toml's under None."""
+    if row is None:
+        return {None: {}}
+    return {None: db.loads(row["config"], {}) or {}, **(db.loads(row["layers"], {}) or {})}
+
+
+def check_on(on, groups: list[dict], known: list[dict]) -> str | None:
+    if on is None:
+        return None
+    if not isinstance(on, str) or not (on in BUILT_IN or any(g["name"] == on for g in groups)
+                                       or any(d["name"] == on for d in known)):
+        names = [*BUILT_IN, *[g["name"] for g in groups], *[d["name"] for d in known]]
+        raise Refused(400, f"on: there's no group or device called {on!r} (yours: {', '.join(names)})")
+    return on
+
+
+def check_groups(value, known: list[dict]) -> list[dict]:
+    """[groups] as app.toml lists them: [{name, devices}], in order."""
+    if not isinstance(value, list) or len(value) > MOST_GROUPS:
+        raise Refused(400, f"groups: a list of at most {MOST_GROUPS}, like [{{\"name\": \"work\", \"devices\": [\"ipad\"]}}]")
+    out, taken = [], {d["name"] for d in known}
+    for g in value:
+        if not isinstance(g, dict) or set(g) != {"name", "devices"}:
+            raise Refused(400, "groups: each one is {name, devices}")
+        name, members = g["name"], g["devices"]
+        if not isinstance(name, str) or not GROUP.fullmatch(name):
+            raise Refused(400, f"groups: {name!r} isn't a group's name (1–32 lowercase letters, digits and -)")
+        if name in BUILT_IN or name in taken:
+            raise Refused(400, f"groups: {name} is {'a built-in group' if name in BUILT_IN else 'a device or another group'}"
+                               " already")
+        if not isinstance(members, list) or len(members) > MOST_LIST or \
+                not all(isinstance(m, str) and GROUP.fullmatch(m) for m in members):
+            raise Refused(400, f"groups: {name}'s devices are a list of device names, like [\"ipad\"]")
+        taken.add(name)
+        out.append({"name": name, "devices": list(dict.fromkeys(members))})
+    return out
+
+
+def get(conn, member_id: int, *, device: str | None = None, on: str | None = None, layers: bool = False) -> dict:
+    """The person's settings as `device` (or the group or device `on`) ends up with them: {version, device, values
+    (only the keys set in its layers: the clients know the defaults), from (each key's file), groups, set,
+    updated_at, updated_by}; with `layers`, every layer as kept ({on, values}) and their devices too."""
+    row = _row(conn, member_id)
+    stored, groups, known = _layers(row), (db.loads(row["groups"], []) if row else []) or [], devices(conn, member_id)
+    view = check_on(on, groups, known) if on is not None else device
+    values, came = {}, {}
+    for layer in chain(view, groups, known):
+        for k, v in stored.get(layer, {}).items():
+            values[k], came[k] = v, file_of(layer)
     by = None
     if row and row["updated_by"]:
         m = conn.execute("SELECT handle FROM members WHERE id = ?", (row["updated_by"],)).fetchone()
         by = m["handle"] if m else None
-    return {"version": row["version"] if row else 0, "values": values,
-            "set": sorted(values),
-            "updated_at": row["updated_at"] if row else None, "updated_by": by}
+    out = {"version": row["version"] if row else 0, "device": device, "values": values, "from": came,
+           "groups": groups, "set": sorted(values),
+           "updated_at": row["updated_at"] if row else None, "updated_by": by}
+    if layers:
+        out["layers"] = [{"on": k, "values": v} for k, v in stored.items() if k is None or v]
+        out["devices"] = [{"name": d["name"], "kind": d["kind"]} for d in known]
+    return out
 
 
-def save(conn, member_id: int, version: int, changes: dict, by: int) -> dict:
-    """Set these keys (None: back to the default), if `version` is the one they read (0 for none yet). A
-    `config.updated` event goes to their apps (pg.SCHEMA's trigger); an audit row says what changed."""
+def save(conn, member_id: int, version: int, changes: dict, by: int, *, on: str | None = None,
+         device: str | None = None) -> dict:
+    """Set these keys on the layer `on` (None: every device; None as a value takes a key off that layer), if
+    `version` is the one they read (0 for none yet); `groups` is app.toml's [groups]. A `config.updated` event
+    goes to their apps (pg.SCHEMA's trigger); an audit row says what changed. The answer is `device`'s view."""
     if not isinstance(changes, dict) or not changes:
         raise Refused(400, "values: the settings to change, like {\"app.panes.terminal.on_exit\": \"close\"}")
-    checked = {k: check(k, v) for k, v in changes.items()}
+    known = devices(conn, member_id)
     t = db.now()
     with db.transaction(conn):
-        row = conn.execute("SELECT version, config FROM person_config WHERE member_id = ? FOR UPDATE",
-                           (member_id,)).fetchone()
+        row = _row(conn, member_id, lock=True)
         if (row["version"] if row else 0) != version:
             raise Refused(409, f"your settings are at version {row['version'] if row else 0} now: read them again")
-        own = (db.loads(row["config"], {}) or {}) if row else {}
+        stored = _layers(row)
+        groups = (db.loads(row["groups"], []) if row else []) or []
+        if "groups" in changes:
+            if on is not None:
+                raise Refused(400, "groups are listed in app.toml only: leave out `on`")
+            groups = check_groups(changes["groups"] if changes["groups"] is not None else [], known)
+        on = check_on(on, groups, known)
+        checked = {k: check(k, v) for k, v in changes.items() if k != "groups"}
+        layer = stored.setdefault(on, {})
         for k, v in checked.items():
             if v is None:
-                own.pop(k, None)
+                layer.pop(k, None)
             else:
-                own[k] = v
-        if len(own) > MOST_KEYS or len(json.dumps(own)) > MOST_BYTES:
+                layer[k] = v
+        everything = {"layers": {str(k): v for k, v in stored.items()}, "groups": groups}
+        if sum(len(v) for v in stored.values()) > MOST_KEYS or len(json.dumps(everything)) > MOST_BYTES:
             raise Refused(400, f"your settings would be more than core keeps ({MOST_KEYS} settings, "
                                f"{MOST_BYTES >> 10} KiB): unset some first")
+        base = stored.pop(None)
+        # a layer no device reads any more (its group taken out of [groups], its device removed) goes with it
+        alive = {*BUILT_IN, *[g["name"] for g in groups], *[d["name"] for d in known]}
+        others = {k: v for k, v in stored.items() if v and k in alive}
         if row is None:
-            conn.execute("""INSERT INTO person_config (member_id, version, config, updated_at, updated_by)
-                            VALUES (?, 1, ?, ?, ?)""", (member_id, db.dumps(own), t, by))
+            conn.execute("""INSERT INTO person_config (member_id, version, config, layers, groups, updated_at, updated_by)
+                            VALUES (?, 1, ?, ?, ?, ?, ?)""",
+                         (member_id, db.dumps(base), db.dumps(others), db.dumps(groups), t, by))
         else:
-            conn.execute("""UPDATE person_config SET version = version + 1, config = ?, updated_at = ?,
-                            updated_by = ? WHERE member_id = ?""", (db.dumps(own), t, by, member_id))
-        audit.record(conn, by, "config.set", f"member:{member_id}", {"changed": checked})
-    return get(conn, member_id)
+            conn.execute("""UPDATE person_config SET version = version + 1, config = ?, layers = ?, groups = ?,
+                            updated_at = ?, updated_by = ? WHERE member_id = ?""",
+                         (db.dumps(base), db.dumps(others), db.dumps(groups), t, by, member_id))
+        audit.record(conn, by, "config.set", f"member:{member_id}",
+                     {"changed": checked, **({"on": on} if on else {}),
+                      **({"groups": groups} if "groups" in changes else {})})
+    return get(conn, member_id, device=device)
 
 
 def speaker(conn, machine: str | None) -> str | None:

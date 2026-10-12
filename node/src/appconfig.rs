@@ -17,6 +17,13 @@
 //! written goes to core (only those keys, so a change made in the app meanwhile stays); then the file is
 //! written again from core. A file with no record of being written (made by hand) sends only the keys it
 //! sets that differ from core, never takes one back to its default.
+//!
+//! A setting can differ by device (James, thread 7945 [8125], [8128], [8129]; docs/dev/config.md, "Per device
+//! and per group"): core keeps each value on a layer, and the node writes each layer's file beside app.toml,
+//! `app.<on>.toml` for a built-in group (`mobile`, `desktop`), one of yours (app.toml's `[groups]`) or a
+//! device, holding only the keys set on it. Each is kept in step as app.toml is, and an edit of one goes to
+//! core with its `on`. A device reads app.toml, its kind's group, the groups that hold it in their order, then
+//! its own file; a later one wins, key by key.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -42,14 +49,24 @@ pub const LIST: &str = include_str!("../../settings/app.toml");
 /// Every action of the apps' you can bind, and its keys by default (keys/keys.toml).
 pub const KEYS: &str = include_str!("../../keys/keys.toml");
 
-/// `$XDG_CONFIG_HOME/pointman/app.toml`, else `~/.config/pointman/app.toml`.
-pub fn app_file() -> PathBuf {
-    config::config_dir().join("app.toml")
+/// What `[groups]` is kept as in core: the setting `groups`, a list of `{name, devices}` in app.toml's order.
+pub const GROUPS: &str = "groups";
+/// The groups every device is in, by its kind.
+pub const BUILT_IN: [&str; 2] = ["mobile", "desktop"];
+
+/// The settings files' folder: `$XDG_CONFIG_HOME/pointman`, else `~/.config/pointman`.
+pub fn folder() -> PathBuf {
+    config::config_dir()
 }
 
-/// What was last written to `file`, kept with the node's state: the merge's base.
-pub fn synced_file(state_dir: &Path) -> PathBuf {
-    state_dir.join("app.toml.synced")
+/// A layer's file: app.toml for every device (`None`), else `app.<on>.toml`, a group's or a device's.
+pub fn file_name(on: Option<&str>) -> String {
+    on.map_or_else(|| "app.toml".to_string(), |on| format!("app.{on}.toml"))
+}
+
+/// What was last written to a layer's file, kept with the node's state: the merge's base.
+pub fn synced_file(state_dir: &Path, on: Option<&str>) -> PathBuf {
+    state_dir.join(format!("{}.synced", file_name(on)))
 }
 
 /// One setting of the list.
@@ -350,31 +367,47 @@ pub fn known_theme(id: &str) -> bool {
     themes::builtin(id).is_some() || themes::folder().join(format!("{id}.toml")).is_file()
 }
 
-/// Every change checked before any goes to core: each key is on the list and its value one it takes
-/// ([`check`]), and with these changes no two of the apps' keys clash ([`clash`]). The changes as core
-/// keeps them, by their full keys.
-pub fn checked(edits: &Map<String, Value>, config: &Value) -> Result<Map<String, Value>, String> {
+/// Every change to the layer `on` checked before any goes to core: each key is on the list and its value one
+/// it takes ([`check`]), `[groups]`' names ([`group_name`], app.toml only), and with these changes no two of
+/// the apps' keys clash ([`clash`]) on app.toml's view or any group's or device's the layer reaches (on all of
+/// them when the groups change). The changes as core keeps them, by their full keys.
+pub fn checked(edits: &Map<String, Value>, layers: &Layers, on: Option<&str>) -> Result<Map<String, Value>, String> {
     let all = all();
     let mut out = Map::new();
+    let mut regrouped = None;
     for (typed, v) in edits {
+        if typed == GROUPS {
+            if on.is_some() {
+                return Err("[groups] goes in app.toml only".into());
+            }
+            let (value, groups) = checked_groups(v, layers)?;
+            out.insert(GROUPS.into(), value);
+            regrouped = Some(Layers { groups, ..layers.clone() });
+            continue;
+        }
         let k = find(all, typed)?;
         out.insert(k.key.clone(), check(k, v)?);
     }
-    if out.keys().any(|k| k.starts_with(KEYS_SCOPE)) {
-        // one key does one thing: what these say together with the ones kept
-        let mut bound: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for k in all.iter().filter(|k| k.key.starts_with(KEYS_SCOPE)) {
-            let v = match out.get(&k.key) {
-                Some(v) => v,
-                None if is_set(config, &k.key) => &config["values"][&k.key],
-                None => continue,
-            };
-            if let Some(keys) = strings(v) {
-                bound.insert(k.key[KEYS_SCOPE.len()..].to_string(), keys.into_iter().map(String::from).collect());
+    if regrouped.is_some() || out.keys().any(|k| k.starts_with(KEYS_SCOPE)) {
+        // one key does one thing: what these say together with the ones kept, wherever they land
+        let views = match &regrouped {
+            Some(after) => after.readers(None),
+            None => layers.readers(on),
+        };
+        let layers = regrouped.as_ref().unwrap_or(layers);
+        for view in views {
+            let mut bound: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            for (key, v) in layers.resolve(view, on, &out).iter().filter(|(k, _)| k.starts_with(KEYS_SCOPE)) {
+                if let Some(keys) = strings(v) {
+                    bound.insert(key[KEYS_SCOPE.len()..].to_string(), keys.into_iter().map(String::from).collect());
+                }
             }
-        }
-        if let Some(problem) = clash(&bound) {
-            return Err(problem);
+            if let Some(problem) = clash(&bound) {
+                return Err(match view {
+                    None => problem,
+                    Some(v) => format!("on {v}: {problem}"),
+                });
+            }
         }
     }
     Ok(out)
@@ -588,11 +621,227 @@ pub fn render_key(out: &mut String, doc: &str, about: &str, leaf: &str, value: O
     }
 }
 
-/// The keys a file sets (dotted, with `app.`), and their values. A value that is itself a table is taken
-/// whole when its key is one of `known` (an object-valued setting); otherwise its keys are read as
-/// deeper settings.
-pub fn parse(text: &str, known: &[Key]) -> Result<Map<String, Value>, String> {
-    let table: toml::Table = toml::from_str(text).map_err(|e| format!("app.toml isn't valid TOML: {e}"))?;
+/// app.toml's `[groups]`: each group's name and its devices, in order.
+pub type Groups = Vec<(String, Vec<String>)>;
+
+/// Your settings as core keeps them, layer by layer (`GET …/config?layers=1`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Layers {
+    pub version: i64,
+    /// Each layer's own values: app.toml's (`None`) first, then the groups' and devices' that have any.
+    pub layers: Vec<(Option<String>, Map<String, Value>)>,
+    /// app.toml's `[groups]`, in its order (a later group wins).
+    pub groups: Groups,
+    /// Your devices, each with its kind (`mobile` or `desktop`).
+    pub devices: Vec<(String, String)>,
+}
+
+impl Layers {
+    /// From core's answer to `?layers=1`.
+    pub fn of(config: &Value) -> Result<Layers, String> {
+        let Some(list) = config["layers"].as_array() else {
+            return Err("core's settings came without their layers (`?layers=1`): core is older than this node".into());
+        };
+        let mut layers = vec![(None, Map::new())];
+        for l in list {
+            let values = l["values"].as_object().cloned().unwrap_or_default();
+            match l["on"].as_str() {
+                None => layers[0].1 = values,
+                Some(on) => layers.push((Some(on.to_string()), values)),
+            }
+        }
+        let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+        let name = |v: &Value| v["name"].as_str().map(String::from);
+        let names = |v: &Value| list(v).iter().filter_map(Value::as_str).map(String::from).collect();
+        Ok(Layers {
+            version: version(config),
+            layers,
+            groups: list(&config[GROUPS]).iter().filter_map(|g| Some((name(g)?, names(&g["devices"])))).collect(),
+            devices: list(&config["devices"])
+                .iter()
+                .filter_map(|d| Some((name(d)?, d["kind"].as_str().unwrap_or("desktop").to_string())))
+                .collect(),
+        })
+    }
+
+    /// A layer's own values, if it has any (app.toml's always).
+    pub fn layer(&self, on: Option<&str>) -> Option<&Map<String, Value>> {
+        self.layers.iter().find(|(o, v)| o.as_deref() == on && (on.is_none() || !v.is_empty())).map(|(_, v)| v)
+    }
+
+    /// `groups` as core keeps it.
+    pub fn groups_value(&self) -> Value {
+        Value::Array(self.groups.iter().map(|(name, devices)| json!({"name": name, "devices": devices})).collect())
+    }
+
+    fn kind(&self, device: &str) -> Option<&str> {
+        self.devices.iter().find(|(d, _)| d == device).map(|(_, k)| k.as_str())
+    }
+
+    /// Whether `on` is a layer you can set: a built-in group, one of yours, or one of your devices.
+    pub fn known(&self, on: &str) -> bool {
+        BUILT_IN.contains(&on) || self.groups.iter().any(|(g, _)| g == on) || self.kind(on).is_some()
+    }
+
+    /// Every name `on` can be, for a message: the built-in groups, yours, then your devices.
+    pub fn names(&self) -> String {
+        let groups = BUILT_IN.iter().map(|g| g.to_string()).chain(self.groups.iter().map(|(g, _)| g.clone()));
+        groups.chain(self.devices.iter().map(|(d, _)| d.clone())).collect::<Vec<_>>().join(", ")
+    }
+
+    /// The layers a device or a group reads, first to last (core's person_config.chain): app.toml, then for a
+    /// device its kind's group, the groups that hold it in their order and its own; for a group, that group.
+    pub fn chain<'a>(&'a self, view: Option<&'a str>) -> Vec<Option<&'a str>> {
+        let Some(v) = view else { return vec![None] };
+        let Some(kind) = self.kind(v) else { return vec![None, Some(v)] };
+        let mut out = vec![None, Some(kind)];
+        out.extend(self.groups.iter().filter(|(_, ds)| ds.iter().any(|d| d == v)).map(|(g, _)| Some(g.as_str())));
+        out.push(Some(v));
+        out
+    }
+
+    /// Every view a change on the layer `on` lands in: app.toml's, a group's or a device's that reads it.
+    pub fn readers<'a>(&'a self, on: Option<&'a str>) -> Vec<Option<&'a str>> {
+        let mut views: Vec<Option<&str>> = vec![None];
+        views.extend(BUILT_IN.iter().map(|g| Some(*g)));
+        views.extend(self.groups.iter().map(|(g, _)| Some(g.as_str())));
+        views.extend(self.devices.iter().map(|(d, _)| Some(d.as_str())));
+        views.into_iter().filter(|v| self.chain(*v).contains(&on)).collect()
+    }
+
+    /// What `view` ends up with, key by key, once `edits` are made on the layer `on` (null takes a key off it).
+    pub fn resolve(&self, view: Option<&str>, on: Option<&str>, edits: &Map<String, Value>) -> Map<String, Value> {
+        let mut out = Map::new();
+        for layer in self.chain(view) {
+            let mut own = self.layer(layer).cloned().unwrap_or_default();
+            if layer == on {
+                for (k, v) in edits.iter().filter(|(k, _)| k.starts_with(SCOPE)) {
+                    if v.is_null() {
+                        own.remove(k);
+                    } else {
+                        own.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+            out.extend(own);
+        }
+        out
+    }
+}
+
+/// A group's name of yours: 1 to 32 lowercase letters, digits and `-`, and not a built-in group's or a device's.
+pub fn group_name(name: &str, layers: &Layers) -> Result<(), String> {
+    if !a_name(name) {
+        return Err(format!("[groups]: {name:?} isn't a group's name: 1 to 32 lowercase letters, digits and -"));
+    }
+    if BUILT_IN.contains(&name) {
+        return Err(format!("[groups]: {name} is built in (your {}): give your group another name", kinds(name)));
+    }
+    if layers.kind(name).is_some() {
+        return Err(format!("[groups]: {name} is one of your devices: give the group another name"));
+    }
+    Ok(())
+}
+
+/// A group's or a device's name as core takes it: 1 to 32 lowercase letters, digits and `-`.
+fn a_name(name: &str) -> bool {
+    (1..=32).contains(&name.len()) && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+fn kinds(group: &str) -> &'static str {
+    if group == "mobile" { "iPhones and iPads" } else { "Macs and Linux machines" }
+}
+
+/// `[groups]` as core keeps it (null: none), each name checked ([`group_name`]); and the groups it makes.
+fn checked_groups(v: &Value, layers: &Layers) -> Result<(Value, Groups), String> {
+    let mut out = vec![];
+    for g in v.as_array().into_iter().flatten() {
+        let name = g["name"].as_str().unwrap_or_default();
+        group_name(name, layers)?;
+        let devices: Option<Vec<String>> =
+            g["devices"].as_array().and_then(|ds| ds.iter().map(|d| d.as_str().map(String::from)).collect());
+        let Some(devices) = devices else { return Err(not_devices(name)) };
+        if let Some(bad) = devices.iter().find(|d| !a_name(d)) {
+            return Err(format!("[groups]: {bad:?} in {name} isn't a device's name (as in pane addresses: macbook-pro-3)"));
+        }
+        out.push((name.to_string(), devices));
+    }
+    let value = match out.is_empty() {
+        true => Value::Null,
+        false => Layers { groups: out.clone(), ..Layers::default() }.groups_value(),
+    };
+    Ok((value, out))
+}
+
+fn not_devices(group: &str) -> String {
+    format!("[groups]: {group} is a list of your devices' names, like [\"macbook-pro-3\", \"nixos\"]")
+}
+
+/// app.toml: the layer for every device, as [`render`] writes it, then your groups.
+pub fn render_app(layers: &Layers) -> String {
+    let own = layers.layer(None).cloned().unwrap_or_default();
+    let set: Vec<&String> = own.keys().collect();
+    let mut out = render(all(), &json!({"version": layers.version, "values": own, "set": set}));
+    out.push_str(
+        "\n# Your own groups of devices: each one's file, app.<group>.toml, is read after app.mobile.toml or\n\
+         # app.desktop.toml and before a device's own, a later group winning. A name is 1 to 32 lowercase letters,\n\
+         # digits and -.\n",
+    );
+    if !layers.devices.is_empty() {
+        let devices: Vec<String> = layers.devices.iter().map(|(d, kind)| format!("{d} ({kind})")).collect();
+        out.push_str(&format!("# Your devices: {}\n", devices.join(", ")));
+    }
+    out.push_str("[groups]\n");
+    if layers.groups.is_empty() {
+        out.push_str("# work = [\"macbook-pro-3\", \"nixos\"]\n");
+    }
+    for (name, devices) in &layers.groups {
+        out.push_str(&format!("{} = {}\n", toml_key(name), toml_value(&json!(devices))));
+    }
+    out
+}
+
+/// A group's or a device's file: only the keys its layer sets (of the list), under a short header.
+pub fn render_layer(layers: &Layers, on: &str) -> String {
+    let who = match on {
+        "mobile" | "desktop" => format!("your {} ({on})", kinds(on)),
+        _ => match layers.groups.iter().find(|(g, _)| g == on) {
+            Some((_, devices)) => format!("your group {on} ({})", devices.join(", ")),
+            None if layers.kind(on).is_some() => format!("your device {on}"),
+            None => on.to_string(),
+        },
+    };
+    let mut out = format!(
+        "# Your Pointman app settings for {who}, read on top of app.toml (config.md, \"Per device and per\n\
+         # group\"). Only the keys set here: take a line out to go back to what's under it. `pointman config\n\
+         # list --on {on}` shows what it ends up with. Every key: pointman config list --defaults\n\
+         # version {} (core's: leave this line)\n",
+        layers.version
+    );
+    let mut tables: BTreeMap<&str, Vec<(&str, &Value)>> = BTreeMap::new();
+    for (k, v) in layers.layer(Some(on)).into_iter().flatten().filter(|(k, _)| all().iter().any(|x| &x.key == *k)) {
+        let (table, leaf) = place(k);
+        tables.entry(table).or_default().push((leaf, v));
+    }
+    for (table, keys) in tables {
+        out.push('\n');
+        if !table.is_empty() {
+            out.push_str(&format!("[{table}]\n"));
+        }
+        for (leaf, v) in keys {
+            out.push_str(&format!("{leaf} = {}\n", toml_value(v)));
+        }
+    }
+    out
+}
+
+/// What a layer's file sets: its keys (dotted, with `app.`) and, in app.toml, `[groups]` as core keeps it
+/// ([`GROUPS`], in the order it's written); `[groups]` anywhere else is a mistake. A value that is itself a
+/// table is taken whole when its key is one of `known` (an object-valued setting); otherwise its keys are read
+/// as deeper settings.
+pub fn parse(text: &str, known: &[Key], on: Option<&str>) -> Result<Map<String, Value>, String> {
+    let mut table: toml::Table = toml::from_str(text).map_err(|e| format!("isn't valid TOML: {e}"))?;
+    let groups = table.remove(GROUPS);
     let mut out = Map::new();
     fn walk(prefix: &str, t: &toml::Table, known: &[Key], out: &mut Map<String, Value>) {
         for (k, v) in t {
@@ -608,13 +857,41 @@ pub fn parse(text: &str, known: &[Key]) -> Result<Map<String, Value>, String> {
         }
     }
     walk(SCOPE, &table, known, &mut out);
+    if groups.is_some() {
+        if on.is_some() {
+            return Err("[groups] goes in app.toml only".into());
+        }
+        out.insert(GROUPS.into(), groups_written(text)?);
+    }
     Ok(out)
 }
 
-/// What to send core for a file: each key whose value changed since `base` (what was last written), and
-/// `null` for each key the file stopped setting. With no base (a file made by hand), the keys it sets
-/// whose value isn't core's (or the default, for one not set), and nothing put back to its default.
-pub fn changes(now: &Map<String, Value>, base: Option<&Map<String, Value>>, core: &Value) -> Map<String, Value> {
+/// app.toml's `[groups]` in the order it's written (toml's tables are sorted; toml_edit's keep their order).
+fn groups_written(text: &str) -> Result<Value, String> {
+    let doc: toml_edit::DocumentMut =
+        text.parse().map_err(|e: toml_edit::TomlError| format!("isn't valid TOML: {e}"))?;
+    let Some(table) = doc.get(GROUPS).and_then(toml_edit::Item::as_table_like) else {
+        return Err("[groups] is a table: each group's name = its devices, like work = [\"nixos\"]".into());
+    };
+    let mut out = vec![];
+    for (name, item) in table.iter() {
+        let devices: Option<Vec<&str>> = item.as_array().and_then(|a| a.iter().map(toml_edit::Value::as_str).collect());
+        let Some(devices) = devices else { return Err(not_devices(name)) };
+        out.push(json!({"name": name, "devices": devices}));
+    }
+    Ok(Value::Array(out))
+}
+
+/// What to send core for a layer's file: each key whose value changed since `base` (what was last written),
+/// and `null` for each key the file stopped setting. With no base (a file made by hand), the keys it sets
+/// whose value isn't the layer's (or, with `defaults`, app.toml's, the default for one not set), and nothing
+/// taken off.
+pub fn changes(
+    now: &Map<String, Value>,
+    base: Option<&Map<String, Value>>,
+    layer: &Map<String, Value>,
+    defaults: bool,
+) -> Map<String, Value> {
     let mut out = Map::new();
     match base {
         Some(base) => {
@@ -631,8 +908,10 @@ pub fn changes(now: &Map<String, Value>, base: Option<&Map<String, Value>>, core
         }
         None => {
             for (k, v) in now {
-                let known = all().iter().find(|x| &x.key == k);
-                let current = known.map(|x| value(core, x)).or_else(|| core["values"].get(k));
+                let current = match all().iter().find(|x| &x.key == k) {
+                    Some(x) if defaults => Some(layer.get(k).unwrap_or(&x.default)),
+                    _ => layer.get(k),
+                };
                 if current != Some(v) {
                     out.insert(k.clone(), v.clone());
                 }
@@ -643,84 +922,171 @@ pub fn changes(now: &Map<String, Value>, base: Option<&Map<String, Value>>, core
 }
 
 /// Where a person's config is kept: core, as the CLI or the node reaches it.
-pub trait Store {
-    fn get(&self) -> Result<Value, String>;
-    /// `PUT` the changed keys at a version: the new config, or a conflict with core's current one.
-    fn put(&self, version: i64, values: &Map<String, Value>) -> Result<Put, String>;
+pub(crate) trait Store {
+    /// `GET` the config: app.toml's view, or with a query (`layers=1`, `on=<device or group>`).
+    async fn get(&self, query: Option<(&str, &str)>) -> Result<Value, String>;
+    /// `PUT` the changed keys on the layer `on` at a version.
+    async fn put(&self, version: i64, values: &Map<String, Value>, on: Option<&str>) -> Result<Put, String>;
 }
 
 pub enum Put {
-    Done(Value),
+    Done,
+    /// Another change got there first: core's config now.
     Stale(Value),
+    /// Core's 400, in its words (a name that's no group or device of yours, …).
+    Refused(String),
 }
 
-/// Sends `values` at core's version, again once at the current one when another change got there first.
-pub fn put(store: &dyn Store, config: &Value, values: &Map<String, Value>) -> Result<Value, String> {
-    match store.put(version(config), values)? {
-        Put::Done(c) => Ok(c),
-        Put::Stale(current) => match store.put(version(&current), values)? {
-            Put::Done(c) => Ok(c),
+/// Core's layers, each as it's kept.
+pub(crate) async fn layers(store: &impl Store) -> Result<Layers, String> {
+    Layers::of(&store.get(Some(("layers", "1"))).await?)
+}
+
+/// Sends `values` on the layer `on` at `version`, again once at the current one when another change got there
+/// first.
+pub(crate) async fn put(
+    store: &impl Store,
+    version: i64,
+    values: &Map<String, Value>,
+    on: Option<&str>,
+) -> Result<Put, String> {
+    match store.put(version, values, on).await? {
+        Put::Stale(current) => match store.put(self::version(&current), values, on).await? {
             Put::Stale(_) => Err("core's config kept changing while this was sent: try again".into()),
+            done => Ok(done),
         },
+        done => Ok(done),
     }
 }
 
-/// What a sync did.
+/// What a sync did, file by file (each by its name: app.toml, app.mobile.toml, …).
 #[derive(Debug, Default, PartialEq)]
 pub struct Synced {
-    /// The keys sent from the file, and what to.
-    pub sent: Map<String, Value>,
-    /// Whether the file was (re)written from core.
-    pub wrote: bool,
-    /// Whether the file has changes that weren't sent (`send` false), so it was left as it is.
-    pub kept: bool,
+    /// The keys sent from each file, and what to.
+    pub sent: Vec<(String, Map<String, Value>)>,
+    /// The files (re)written from core.
+    pub wrote: Vec<String>,
+    /// The files taken away, their layer gone from core.
+    pub removed: Vec<String>,
+    /// The files with changes that weren't sent (`send` false), left as they are.
+    pub kept: Vec<String>,
+    /// The files whose changes were refused, here or by core, left as they are: and why.
+    pub refused: Vec<(String, String)>,
 }
 
-/// What the file says against core's config: the changes to send, and the file and its record as they are.
+/// The layers to keep a file for, app.toml's first: every one core has, and every one with a file (or a record
+/// of one), so a file made by hand is sent and one whose layer has gone is taken away. The built-in groups,
+/// yours and your devices in that order, then any others.
+pub fn ons(layers: &Layers, dir: &Path, state: &Path) -> Vec<Option<String>> {
+    fn named(dir: &Path, suffix: &str) -> Vec<String> {
+        let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+        entries
+            .filter_map(|e| {
+                let name = e.file_name().into_string().ok()?;
+                let on = name.strip_prefix("app.")?.strip_suffix(suffix)?;
+                (!on.is_empty()).then(|| on.to_string())
+            })
+            .collect()
+    }
+    let mut found: std::collections::BTreeSet<String> =
+        layers.layers.iter().filter_map(|(on, _)| on.clone()).collect();
+    found.extend(named(dir, ".toml"));
+    found.extend(named(state, ".toml.synced"));
+    let order = BUILT_IN.iter().copied().chain(layers.groups.iter().map(|(g, _)| g.as_str()));
+    let order: Vec<String> = order.chain(layers.devices.iter().map(|(d, _)| d.as_str())).map(String::from).collect();
+    let mut out = vec![None];
+    out.extend(order.into_iter().filter(|on| found.remove(on)).map(Some));
+    out.extend(found.into_iter().map(Some));
+    out
+}
+
+/// One layer's file against core: the changes to send, and the file and its record as they are.
 pub struct Plan {
+    pub on: Option<String>,
+    pub file: PathBuf,
+    synced: PathBuf,
     pub edits: Map<String, Value>,
     text: Option<String>,
     base_text: Option<String>,
 }
 
-/// Reads the file and what was last written to it, and works out what changed in it (no calls).
-pub fn plan(config: &Value, file: &Path, synced: &Path) -> Result<Plan, String> {
-    let text = std::fs::read_to_string(file).ok();
-    let base_text = std::fs::read_to_string(synced).ok();
+/// What [`Plan::finish`] did to the file.
+#[derive(Debug, PartialEq)]
+pub enum Finished {
+    Same,
+    Wrote,
+    Removed,
+}
+
+/// Reads a layer's file and what was last written to it, and works out what changed in it (no calls).
+pub fn plan(layers: &Layers, dir: &Path, state: &Path, on: Option<&str>) -> Result<Plan, String> {
+    let (file, synced) = (dir.join(file_name(on)), synced_file(state, on));
+    let text = std::fs::read_to_string(&file).ok();
+    let base_text = std::fs::read_to_string(&synced).ok();
     let mut edits = Map::new();
     if let Some(text) = &text {
-        let now = parse(text, all())?;
-        let base = match &base_text {
-            Some(b) => Some(parse(b, all())?),
-            None => None,
-        };
-        edits = changes(&now, base.as_ref(), config);
+        let now = parse(text, all(), on).map_err(|e| format!("{}: {e}", file.display()))?;
+        // a record that doesn't parse is as good as none
+        let base = base_text.as_deref().and_then(|b| parse(b, all(), on).ok());
+        let mut current = layers.layer(on).cloned().unwrap_or_default();
+        if on.is_none() {
+            current.insert(GROUPS.into(), layers.groups_value());
+        }
+        edits = changes(&now, base.as_ref(), &current, on.is_none());
     }
-    Ok(Plan { edits, text, base_text })
+    Ok(Plan { on: on.map(String::from), file, synced, edits, text, base_text })
 }
 
 impl Plan {
-    /// What the file changed, [`checked`] before anything is sent (core keeps what it's given): the
-    /// changes to send.
-    pub fn check(&self, file: &Path, config: &Value) -> Result<Map<String, Value>, String> {
-        checked(&self.edits, config).map_err(|e| format!("{}: {e}", file.display()))
+    /// What the file changed, [`checked`] before anything is sent (core keeps what it's given), its name a
+    /// group's or a device's: the changes to send.
+    pub fn check(&self, layers: &Layers) -> Result<Map<String, Value>, String> {
+        let on = self.on.as_deref();
+        if let Some(on) = on.filter(|on| !layers.known(on)) {
+            return Err(format!(
+                "{}: there's no group or device called {on} (yours: {}); a group is named in app.toml's [groups]",
+                self.file.display(),
+                layers.names()
+            ));
+        }
+        checked(&self.edits, layers, on).map_err(|e| format!("{}: {e}", self.file.display()))
     }
 
-    /// The file and its record written from core's config, unless `keep` (changes not sent stay in
-    /// it). Whether the file was written.
-    pub fn finish(&self, config: &Value, file: &Path, synced: &Path, keep: bool) -> Result<bool, String> {
+    /// The file and its record written from core's layers, unless `keep` (changes not sent stay in it). A
+    /// group's or a device's file whose layer core no longer has is taken away with its record, if it was
+    /// written here (one made by hand stays).
+    pub fn finish(&self, layers: &Layers, keep: bool) -> Result<Finished, String> {
         if keep {
-            return Ok(false);
+            return Ok(Finished::Same);
         }
-        let fresh = render(all(), config);
+        let fresh = match self.on.as_deref() {
+            None => render_app(layers),
+            Some(on) if layers.layer(Some(on)).is_some() => render_layer(layers, on),
+            Some(_) if self.base_text.is_none() => return Ok(Finished::Same),
+            Some(_) => {
+                remove(&self.synced)?;
+                if self.text.is_none() {
+                    return Ok(Finished::Same);
+                }
+                remove(&self.file)?;
+                return Ok(Finished::Removed);
+            }
+        };
         let wrote = self.text.as_deref() != Some(fresh.as_str());
         if wrote {
-            write(file, &fresh)?;
+            write(&self.file, &fresh)?;
         }
         if self.base_text.as_deref() != Some(fresh.as_str()) {
-            write(synced, &fresh)?;
+            write(&self.synced, &fresh)?;
         }
-        Ok(wrote)
+        Ok(if wrote { Finished::Wrote } else { Finished::Same })
+    }
+}
+
+fn remove(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("removing {}: {e}", path.display())),
+        _ => Ok(()),
     }
 }
 
@@ -728,27 +1094,69 @@ fn version(config: &Value) -> i64 {
     config["version"].as_i64().unwrap_or(0)
 }
 
-/// Keeps `file` in step with core: what changed in it since it was last written is checked and goes to
-/// core first, then it's written again from core's config. Returns core's config, and what happened. With
-/// `send` false, the file's changes stay in it and it's rewritten only if it has none.
-pub fn sync(store: &dyn Store, file: &Path, synced: &Path, send: bool) -> Result<(Value, Synced), String> {
-    let mut config = store.get()?;
-    let p = plan(&config, file, synced)?;
+/// Keeps every layer's file in `dir` in step with core: what changed in each since it was last written is
+/// checked and goes to core with its `on` (app.toml's first, as it names the groups), then each is written
+/// again from core, and a group's or a device's whose layer has gone is taken away. A file whose changes are
+/// refused (a mistake in it, a name that's no group or device of yours) is left as it is, and the rest go on.
+/// With `send` false, a file's changes stay in it, and it's rewritten only if it has none. Returns core's
+/// layers, and what happened.
+pub(crate) async fn sync(
+    store: &impl Store,
+    dir: &Path,
+    state: &Path,
+    send: bool,
+) -> Result<(Layers, Synced), String> {
+    let mut now = layers(store).await?;
     let mut did = Synced::default();
-    if !p.edits.is_empty() {
-        if send {
-            let edits = p.check(file, &config)?;
-            config = put(store, &config, &edits)?;
-            did.sent = edits;
+    let mut plans = vec![];
+    for on in ons(&now, dir, state) {
+        let name = file_name(on.as_deref());
+        let p = match plan(&now, dir, state, on.as_deref()) {
+            Ok(p) => p,
+            Err(e) => {
+                did.refused.push((name, e));
+                continue;
+            }
+        };
+        let keep = if p.edits.is_empty() {
+            false
+        } else if !send {
+            did.kept.push(name);
+            true
         } else {
-            did.kept = true;
+            match p.check(&now) {
+                Err(e) => {
+                    did.refused.push((name, e));
+                    true
+                }
+                Ok(edits) => match put(store, now.version, &edits, on.as_deref()).await? {
+                    Put::Refused(e) => {
+                        did.refused.push((name, format!("{}: {e}", p.file.display())));
+                        true
+                    }
+                    _ => {
+                        now = layers(store).await?;
+                        did.sent.push((name, edits));
+                        false
+                    }
+                },
+            }
+        };
+        plans.push((p, keep));
+    }
+    for (p, keep) in plans {
+        match p.finish(&now, keep)? {
+            Finished::Wrote => did.wrote.push(file_name(p.on.as_deref())),
+            Finished::Removed => did.removed.push(file_name(p.on.as_deref())),
+            Finished::Same => {}
         }
     }
-    did.wrote = p.finish(&config, file, synced, did.kept)?;
-    Ok((config, did))
+    Ok((now, did))
 }
 
 // ------------------------------------------------------------------------------- the node's half
+
+const NODE_CONFIG: &str = "/v1/node/config";
 
 /// Core as the node reaches it, over its stream: `/v1/node/config` is the config of the person who
 /// approved this machine (404 until someone has). Async all through, so nothing of it outlives the node.
@@ -758,54 +1166,50 @@ pub(crate) struct Node {
 
 impl Node {
     pub(crate) async fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Value), String> {
+        self.call_with(method, path, &Map::new(), body).await
+    }
+
+    async fn call_with(
+        &self,
+        method: &str,
+        path: &str,
+        query: &Map<String, Value>,
+        body: Option<&Value>,
+    ) -> Result<(u16, Value), String> {
         let raw = body.map(serde_json::value::to_raw_value).transpose().map_err(|e| e.to_string())?;
         let reply = self
             .stream
-            .call(method, path, &Map::new(), &BTreeMap::new(), raw.as_deref())
+            .call(method, path, query, &BTreeMap::new(), raw.as_deref())
             .await
             .map_err(|e| format!("{method} {path}: {e}"))?;
         let v: Value = reply.body.as_deref().and_then(|b| serde_json::from_str(b.get()).ok()).unwrap_or(Value::Null);
         Ok((reply.status, v))
     }
+}
 
-    async fn get(&self, path: &str) -> Result<Value, String> {
-        match self.call("GET", path, None).await? {
+impl Store for Node {
+    async fn get(&self, query: Option<(&str, &str)>) -> Result<Value, String> {
+        let query: Map<String, Value> = query.into_iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
+        match self.call_with("GET", NODE_CONFIG, &query, None).await? {
             (200..=299, v) => Ok(v),
-            (status, v) => Err(format!("GET {path}: {status} {}", message(&v))),
+            (status, v) => Err(format!("GET {NODE_CONFIG}: {status} {}", message(&v))),
         }
     }
 
-    async fn put(&self, version: i64, values: &Map<String, Value>) -> Result<Put, String> {
-        match self.call("PUT", "/v1/node/config", Some(&json!({"version": version, "values": values}))).await? {
-            (200..=299, v) if v.is_object() => Ok(Put::Done(v)),
-            (200..=299, _) => Ok(Put::Done(self.get("/v1/node/config").await?)),
+    async fn put(&self, version: i64, values: &Map<String, Value>, on: Option<&str>) -> Result<Put, String> {
+        let mut body = json!({"version": version, "values": values});
+        if let Some(on) = on {
+            body["on"] = json!(on);
+        }
+        match self.call("PUT", NODE_CONFIG, Some(&body)).await? {
+            (200..=299, _) => Ok(Put::Done),
             (409, v) => match v.pointer("/error/current").or_else(|| v.get("current")).filter(|c| c.is_object()) {
                 Some(c) => Ok(Put::Stale(c.clone())),
-                None => Ok(Put::Stale(self.get("/v1/node/config").await?)),
+                None => Ok(Put::Stale(self.get(None).await?)),
             },
-            (status, v) => Err(format!("PUT /v1/node/config: {status} {}", message(&v))),
+            (400, v) => Ok(Put::Refused(message(&v))),
+            (status, v) => Err(format!("PUT {NODE_CONFIG}: {status} {}", message(&v))),
         }
-    }
-
-    /// [`sync`], as the node does it: what was saved in the file is checked and goes to core, then the
-    /// file follows core.
-    async fn sync(&self, file: &Path, synced: &Path) -> Result<(Value, Synced), String> {
-        let mut config = self.get("/v1/node/config").await?;
-        let p = plan(&config, file, synced)?;
-        let mut did = Synced::default();
-        if !p.edits.is_empty() {
-            let edits = p.check(file, &config)?;
-            config = match self.put(version(&config), &edits).await? {
-                Put::Done(c) => c,
-                Put::Stale(current) => match self.put(version(&current), &edits).await? {
-                    Put::Done(c) => c,
-                    Put::Stale(_) => return Err("core's config kept changing while app.toml was sent".into()),
-                },
-            };
-            did.sent = edits;
-        }
-        did.wrote = p.finish(&config, file, synced, false)?;
-        Ok((config, did))
     }
 }
 
@@ -814,20 +1218,33 @@ pub(crate) fn message(v: &Value) -> String {
     v.pointer("/error/message").or_else(|| v.get("message")).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
-/// How often the node looks at app.toml for an edit, and the first wait after a sync that failed.
+/// How often the node looks at the files for an edit, and the first wait after a sync that failed.
 pub const LOOK_EVERY: Duration = Duration::from_secs(2);
 /// The longest wait between syncs that fail (doubling from [`LOOK_EVERY`]), and the wait while core has
 /// no person for this machine (404).
 pub const BACK_OFF_MAX: Duration = Duration::from_secs(60);
 
-fn stamp(file: &Path) -> Option<(SystemTime, u64)> {
-    std::fs::metadata(file).ok().map(|m| (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len()))
+/// Each layer's file in `dir` as it is now (its name, when it was saved, its size): one saved, made or taken
+/// away changes it.
+fn stamps(dir: &Path) -> Vec<(String, SystemTime, u64)> {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut out: Vec<_> = entries
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let layer = name == "app.toml" || name.strip_prefix("app.").is_some_and(|n| n.ends_with(".toml"));
+            let m = e.metadata().ok().filter(|_| layer)?;
+            Some((name, m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len()))
+        })
+        .collect();
+    out.sort();
+    out
 }
 
-/// The node keeps `file` in step (MB-366): when core says the person's settings changed (a `config`
-/// frame), when the stream comes up, and when the file is saved, whose changes then go to core. It ends
-/// when `stop` turns true (the node's shutdown), and waits longer after each sync that fails.
-pub fn follow(stream: Arc<Stream>, file: PathBuf, synced: PathBuf, mut stop: watch::Receiver<bool>) {
+/// The node keeps every layer's file in `dir` in step (MB-366; thread 7945): when core says the person's
+/// settings changed (a `config` frame), when the stream comes up, and when a file is saved, whose changes
+/// then go to core. It ends when `stop` turns true (the node's shutdown), and waits longer after each sync
+/// that fails. A file whose changes are refused is said once, and left as it is until it's fixed.
+pub fn follow(stream: Arc<Stream>, dir: PathBuf, state: PathBuf, mut stop: watch::Receiver<bool>) {
     let (tx, mut frames) = mpsc::unbounded_channel();
     stream.take_config_frames(tx);
     tokio::spawn(async move {
@@ -837,8 +1254,10 @@ pub fn follow(stream: Arc<Stream>, file: PathBuf, synced: PathBuf, mut stop: wat
         up.mark_changed();
         let mut tick = tokio::time::interval(LOOK_EVERY);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut seen = stamp(&file);
+        let mut seen = stamps(&dir);
         let mut said: Option<String> = None;
+        // each file's refusal, said once
+        let mut refused: BTreeMap<String, String> = BTreeMap::new();
         let mut wait = Duration::ZERO;
         // after a sync that failed and its wait: try again at once, not only on the next frame, connection or
         // save (a 403 just after a new token sent its key would wait for one) (MB-382's review, [6400])
@@ -858,8 +1277,8 @@ pub fn follow(stream: Arc<Stream>, file: PathBuf, synced: PathBuf, mut stop: wat
                         "connected"
                     }
                     _ = tick.tick() => {
-                        let now = stamp(&file);
-                        if now == seen || now.is_none() {
+                        let now = stamps(&dir);
+                        if now == seen {
                             continue;
                         }
                         seen = now;
@@ -872,24 +1291,34 @@ pub fn follow(stream: Arc<Stream>, file: PathBuf, synced: PathBuf, mut stop: wat
             }
             let done = tokio::select! {
                 _ = stop.wait_for(|s| *s) => break,
-                done = node.sync(&file, &synced) => done,
+                done = sync(&node, &dir, &state, true) => done,
             };
-            seen = stamp(&file);
+            seen = stamps(&dir);
             match done {
-                Ok((config, did)) => {
+                Ok((now, did)) => {
                     said = None;
                     wait = Duration::ZERO;
-                    if !did.sent.is_empty() {
-                        info!("app.toml: sent {} change(s) to core ({why})", did.sent.len());
+                    for (file, sent) in &did.sent {
+                        info!("{file}: sent {} change(s) to core ({why})", sent.len());
                     }
-                    if did.wrote {
-                        info!("app.toml: written for version {} ({why})", config["version"]);
+                    for file in &did.wrote {
+                        info!("{file}: written for version {} ({why})", now.version);
+                    }
+                    for file in &did.removed {
+                        info!("{file}: taken away, as core has no settings on it now ({why})");
+                    }
+                    refused.retain(|file, _| did.refused.iter().any(|(f, _)| f == file));
+                    for (file, e) in did.refused {
+                        if refused.get(&file) != Some(&e) {
+                            warn!("{e} (left as it is until it's fixed)");
+                            refused.insert(file, e);
+                        }
                     }
                 }
                 Err(e) => {
                     let nobody = e.contains(" 404 ");
                     wait = if nobody { BACK_OFF_MAX } else { (wait * 2).clamp(LOOK_EVERY, BACK_OFF_MAX) };
-                    // said once, not on every try: a file with a mistake in it stays until it's fixed
+                    // said once, not on every try
                     if said.as_deref() != Some(e.as_str()) {
                         if nobody {
                             debug!("app.toml: core has no settings for this machine's person yet ({e})");
@@ -927,11 +1356,15 @@ pub mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    /// A core in memory, as /v1/me/config answers since it keeps the values as they come (thread 649
-    /// [7053]): `values` only what's set, null takes a key out.
+    /// A core in memory, as /v1/node/config answers since it keeps each value on its layer (thread 7945;
+    /// core's person_config): `values` only what's set, null takes a key off its layer, an empty layer is left
+    /// out, and `on` is a built-in group, one of yours or a device, else a 400.
+    type Sent = (Option<String>, Map<String, Value>);
+
     pub struct Fake {
-        pub config: RefCell<Value>,
-        pub puts: RefCell<Vec<Map<String, Value>>>,
+        pub layers: RefCell<Layers>,
+        /// each PUT's `on` and values
+        pub puts: RefCell<Vec<Sent>>,
         /// a change made elsewhere just before the next PUT
         pub race: RefCell<Option<(String, Value)>>,
     }
@@ -939,44 +1372,78 @@ pub mod tests {
     impl Fake {
         pub fn new() -> Fake {
             Fake {
-                config: RefCell::new(json!({"version": 1, "values": {}, "set": []})),
+                layers: RefCell::new(Layers { version: 1, layers: vec![(None, Map::new())], ..Layers::default() }),
                 puts: RefCell::default(),
                 race: RefCell::default(),
             }
         }
 
-        fn apply(&self, values: &Map<String, Value>) {
-            let mut c = self.config.borrow_mut();
-            let own = c["values"].as_object_mut().unwrap();
-            for (k, v) in values {
+        fn devices(self, devices: &[(&str, &str)]) -> Fake {
+            self.layers.borrow_mut().devices = devices.iter().map(|(d, k)| (d.to_string(), k.to_string())).collect();
+            self
+        }
+
+        fn apply(&self, on: Option<&str>, values: &Map<String, Value>) {
+            let mut l = self.layers.borrow_mut();
+            if let Some(g) = values.get(GROUPS) {
+                l.groups = Layers::of(&json!({"layers": [], GROUPS: g})).unwrap().groups;
+            }
+            if !l.layers.iter().any(|(o, _)| o.as_deref() == on) {
+                l.layers.push((on.map(String::from), Map::new()));
+            }
+            let own = &mut l.layers.iter_mut().find(|(o, _)| o.as_deref() == on).unwrap().1;
+            for (k, v) in values.iter().filter(|(k, _)| k.starts_with(SCOPE)) {
                 if v.is_null() {
                     own.remove(k);
                 } else {
                     own.insert(k.clone(), v.clone());
                 }
             }
-            let mut set: Vec<String> = own.keys().cloned().collect();
-            set.sort();
-            c["set"] = json!(set);
-            c["version"] = json!(c["version"].as_i64().unwrap() + 1);
+            l.layers.retain(|(o, v)| o.is_none() || !v.is_empty());
+            l.version += 1;
+        }
+
+        /// What `GET …?layers=1` answers.
+        fn answer(&self) -> Value {
+            let l = self.layers.borrow();
+            let layers: Vec<Value> = l.layers.iter().map(|(on, v)| json!({"on": on, "values": v})).collect();
+            let devices: Vec<Value> = l.devices.iter().map(|(d, k)| json!({"name": d, "kind": k})).collect();
+            json!({"version": l.version, "values": l.layer(None), GROUPS: l.groups_value(), "layers": layers, "devices": devices})
+        }
+
+        fn values(&self, on: Option<&str>) -> Value {
+            json!(self.layers.borrow().layer(on))
         }
     }
 
     impl Store for Fake {
-        fn get(&self) -> Result<Value, String> {
-            Ok(self.config.borrow().clone())
+        async fn get(&self, _query: Option<(&str, &str)>) -> Result<Value, String> {
+            Ok(self.answer())
         }
-        fn put(&self, version: i64, values: &Map<String, Value>) -> Result<Put, String> {
+        async fn put(&self, version: i64, values: &Map<String, Value>, on: Option<&str>) -> Result<Put, String> {
             if let Some((k, v)) = self.race.borrow_mut().take() {
-                self.apply(&Map::from_iter([(k, v)]));
+                self.apply(None, &Map::from_iter([(k, v)]));
             }
-            if version != self.config.borrow()["version"].as_i64().unwrap() {
-                return Ok(Put::Stale(self.config.borrow().clone()));
+            if version != self.layers.borrow().version {
+                return Ok(Put::Stale(self.answer()));
             }
-            self.puts.borrow_mut().push(values.clone());
-            self.apply(values);
-            Ok(Put::Done(self.config.borrow().clone()))
+            if on.is_some_and(|on| !self.layers.borrow().known(on)) {
+                return Ok(Put::Refused(format!("on: there's no group or device called {on:?}")));
+            }
+            self.puts.borrow_mut().push((on.map(String::from), values.clone()));
+            self.apply(on, values);
+            Ok(Put::Done)
         }
+    }
+
+    /// [`sync`], run here.
+    fn sync_now(core: &Fake, dir: &Path, state: &Path, send: bool) -> Result<(Layers, Synced), String> {
+        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(sync(core, dir, state, send))
+    }
+
+    /// Layers with only app.toml's, from a config as `GET` answers it.
+    fn flat(config: &Value) -> Layers {
+        Layers::of(&json!({"version": config["version"], "layers": [{"on": null, "values": config["values"]}]})).unwrap()
     }
 
     fn tmp(name: &str) -> PathBuf {
@@ -1033,7 +1500,7 @@ pub mod tests {
         assert!(text.contains("# agents = true\n") && text.contains("# opacity = 1.0\n"), "{text}");
         assert!(text.contains("[keys.panels]\n") && text.contains("# split_right = [\"cmd+d\", \"ctrl+w>v\"]\n"), "{text}");
         assert!(text.contains("# version 3 "), "{text}");
-        let back = parse(&text, all()).unwrap();
+        let back = parse(&text, all(), None).unwrap();
         assert_eq!(Value::Object(back), json!({"app.panes.terminal.on_exit": "retry"}));
         assert_eq!(value(&config, key("app.panes.terminal.on_exit")), &json!("retry"));
         assert_eq!(value(&config, key("app.panes.agents")), &json!(true));
@@ -1115,98 +1582,100 @@ pub mod tests {
 
     #[test]
     fn a_clash_is_refused_in_core_s_words() {
-        let none = json!({"version": 1, "values": {}, "set": []});
+        let none = flat(&json!({"version": 1, "values": {}}));
         let one = |k: &str, v: Value| Map::from_iter([(k.to_string(), v)]);
         // two actions, one key
         assert_eq!(
-            checked(&one("app.keys.new.thread", json!(["cmd+0"])), &none).unwrap_err(),
+            checked(&one("app.keys.new.thread", json!(["cmd+0"])), &none, None).unwrap_err(),
             "cmd+0 would be the key of both new.thread and go.inbox: a key does one thing, so give one of them \
              another (both can change at once)"
         );
         // one starts the other
         assert_eq!(
-            checked(&one("app.keys.list.next", json!(["g"])), &none).unwrap_err(),
+            checked(&one("app.keys.list.next", json!(["g"])), &none, None).unwrap_err(),
             "g for list.next and g>g for list.first would overlap: one starts the other, so the longer could never \
              be pressed; give one of them another (both can change at once)"
         );
         // a place's key and one that works anywhere
-        assert!(checked(&one("app.keys.list.next", json!(["cmd+n"])), &none).unwrap_err().contains("both new.thread and list.next"));
+        assert!(checked(&one("app.keys.list.next", json!(["cmd+n"])), &none, None).unwrap_err().contains("both new.thread and list.next"));
         // two places, as e is Done in the list and Edit on a post; several panels and one, as ⌥⌘↑
-        assert!(checked(&one("app.keys.sidebar.next", json!(["e"])), &none).is_ok());
-        assert!(checked(&one("app.keys.panels.focus_down", json!(["opt+cmd+up", "ctrl+w>j"])), &none).is_err(), "focus_up's");
-        assert!(checked(&one("app.keys.go.inbox", json!(["ctrl+w>k"])), &none).is_ok(), "focus_up's, with several panels");
+        assert!(checked(&one("app.keys.sidebar.next", json!(["e"])), &none, None).is_ok());
+        assert!(checked(&one("app.keys.panels.focus_down", json!(["opt+cmd+up", "ctrl+w>j"])), &none, None).is_err(), "focus_up's");
+        assert!(checked(&one("app.keys.go.inbox", json!(["ctrl+w>k"])), &none, None).is_ok(), "focus_up's, with several panels");
         // both changed at once
         let swap = Map::from_iter([("app.keys.list.next".to_string(), json!(["n"])), ("app.keys.list.done".to_string(), json!(["j"]))]);
-        assert_eq!(checked(&swap, &none).unwrap()["app.keys.list.next"], json!(["n"]));
+        assert_eq!(checked(&swap, &none, None).unwrap()["app.keys.list.next"], json!(["n"]));
         // with the keys kept: list.next is n, so list.done may be j, until list.next goes back to j
-        let kept = json!({"version": 2, "values": {"app.keys.list.next": ["n"]}, "set": ["app.keys.list.next"]});
-        assert!(checked(&one("app.keys.list.done", json!(["j"])), &kept).is_ok());
-        let both = json!({"version": 3, "values": {"app.keys.list.next": ["n"], "app.keys.list.done": ["j"]},
-                          "set": ["app.keys.list.done", "app.keys.list.next"]});
-        assert!(checked(&one("app.keys.list.next", Value::Null), &both).unwrap_err().contains("j would be the key of both list.next and list.done"));
+        let kept = flat(&json!({"version": 2, "values": {"app.keys.list.next": ["n"]}}));
+        assert!(checked(&one("app.keys.list.done", json!(["j"])), &kept, None).is_ok());
+        let both = flat(&json!({"version": 3, "values": {"app.keys.list.next": ["n"], "app.keys.list.done": ["j"]}}));
+        assert!(checked(&one("app.keys.list.next", Value::Null), &both, None).unwrap_err().contains("j would be the key of both list.next and list.done"));
         // and none of it for other keys
-        assert!(checked(&one("app.panes.agents", json!(false)), &both).is_ok());
+        assert!(checked(&one("app.panes.agents", json!(false)), &both, None).is_ok());
     }
 
     #[test]
     fn an_edit_goes_to_core_and_a_change_elsewhere_stays() {
         let d = tmp("sync");
-        let (file, synced) = (d.join("pointman/app.toml"), d.join("state/app.toml.synced"));
+        let (dir, state) = (d.join("pointman"), d.join("state"));
+        let file = dir.join("app.toml");
         let core = Fake::new();
         // first sync: the file is made from the list
-        let (_, did) = sync(&core, &file, &synced, true).unwrap();
-        assert!(did.wrote && did.sent.is_empty());
+        let (_, did) = sync_now(&core, &dir, &state, true).unwrap();
+        assert!(did.wrote == ["app.toml"] && did.sent.is_empty(), "{did:?}");
+        assert!(state.join("app.toml.synced").is_file());
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains("# on_exit = \"close\""));
+        assert!(text.contains("\n[groups]\n# work = [\"macbook-pro-3\", \"nixos\"]\n"), "{text}");
         // the person uncomments and changes a line; meanwhile the app turns agents off
         std::fs::write(&file, text.replace("# on_exit = \"close\"", "on_exit = \"retry\"")).unwrap();
         *core.race.borrow_mut() = Some(("app.panes.agents".into(), json!(false)));
-        let (config, did) = sync(&core, &file, &synced, true).unwrap();
-        assert_eq!(Value::Object(did.sent), json!({"app.panes.terminal.on_exit": "retry"}));
-        assert_eq!(config["values"], json!({"app.panes.agents": false, "app.panes.terminal.on_exit": "retry"}));
+        let (_, did) = sync_now(&core, &dir, &state, true).unwrap();
+        assert_eq!(did.sent, vec![("app.toml".to_string(), Map::from_iter([("app.panes.terminal.on_exit".to_string(), json!("retry"))]))]);
+        assert_eq!(core.values(None), json!({"app.panes.agents": false, "app.panes.terminal.on_exit": "retry"}));
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains("\non_exit = \"retry\"\n") && text.contains("\nagents = false\n"), "{text}");
         // taking the line out puts it back to its default
         std::fs::write(&file, text.replace("\non_exit = \"retry\"\n", "\n")).unwrap();
-        let (config, did) = sync(&core, &file, &synced, true).unwrap();
-        assert_eq!(Value::Object(did.sent), json!({"app.panes.terminal.on_exit": null}));
-        assert_eq!(value(&config, key("app.panes.terminal.on_exit")), &json!("close"));
+        let (_, did) = sync_now(&core, &dir, &state, true).unwrap();
+        assert_eq!(Value::Object(did.sent[0].1.clone()), json!({"app.panes.terminal.on_exit": null}));
+        assert_eq!(core.values(None), json!({"app.panes.agents": false}));
         assert!(std::fs::read_to_string(&file).unwrap().contains("\n# on_exit = \"close\"\n"));
         // nothing changed: nothing sent, nothing written
-        let (_, did) = sync(&core, &file, &synced, true).unwrap();
+        let (_, did) = sync_now(&core, &dir, &state, true).unwrap();
         assert_eq!(did, Synced::default());
         // a value written as core keeps it: sent so, and the file shows it so
         let text = std::fs::read_to_string(&file).unwrap();
         std::fs::write(&file, text.replace("# blocked = []", "blocked = [\"@Scene\"]")).unwrap();
-        let (_, did) = sync(&core, &file, &synced, true).unwrap();
-        assert_eq!(Value::Object(did.sent), json!({"app.panes.blocked": ["scene"]}));
+        let (_, did) = sync_now(&core, &dir, &state, true).unwrap();
+        assert_eq!(Value::Object(did.sent[0].1.clone()), json!({"app.panes.blocked": ["scene"]}));
         assert!(std::fs::read_to_string(&file).unwrap().contains("\nblocked = [\"scene\"]\n"));
+        assert!(core.puts.borrow().iter().all(|(on, _)| on.is_none()), "app.toml's go with no on");
     }
 
     #[test]
     fn a_file_made_by_hand_sets_only_what_it_says() {
         let d = tmp("hand");
-        let (file, synced) = (d.join("app.toml"), d.join("app.toml.synced"));
         let core = Fake::new();
-        core.apply(&Map::from_iter([("app.panes.agents".to_string(), json!(false))]));
+        core.apply(None, &Map::from_iter([("app.panes.agents".to_string(), json!(false))]));
         // on_exit at its default isn't sent: it's what core has, as nothing's set
-        std::fs::write(&file, "[panes]\nbar = \"always\"\n[panes.terminal]\non_exit = \"close\"\n").unwrap();
-        let (config, did) = sync(&core, &file, &synced, true).unwrap();
-        assert_eq!(Value::Object(did.sent), json!({"app.panes.bar": "always"}));
-        assert_eq!(config["values"]["app.panes.agents"], json!(false), "not put back to its default");
+        std::fs::write(d.join("app.toml"), "[panes]\nbar = \"always\"\n[panes.terminal]\non_exit = \"close\"\n").unwrap();
+        let (_, did) = sync_now(&core, &d, &d, true).unwrap();
+        assert_eq!(Value::Object(did.sent[0].1.clone()), json!({"app.panes.bar": "always"}));
+        assert_eq!(core.values(None)["app.panes.agents"], json!(false), "not put back to its default");
     }
 
     #[test]
     fn a_read_leaves_unsent_edits_alone_and_bad_ones_are_refused_with_nothing_sent() {
         let d = tmp("read");
-        let (file, synced) = (d.join("app.toml"), d.join("app.toml.synced"));
+        let file = d.join("app.toml");
         let core = Fake::new();
-        sync(&core, &file, &synced, true).unwrap();
+        sync_now(&core, &d, &d, true).unwrap();
         let fresh = std::fs::read_to_string(&file).unwrap();
         let edited = fresh.replace("# on_exit = \"close\"", "on_exit = \"retry\"");
         std::fs::write(&file, &edited).unwrap();
-        let (_, did) = sync(&core, &file, &synced, false).unwrap();
-        assert!(!did.wrote && did.sent.is_empty() && did.kept);
+        let (_, did) = sync_now(&core, &d, &d, false).unwrap();
+        assert!(did.wrote.is_empty() && did.sent.is_empty() && did.kept == ["app.toml"], "{did:?}");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), edited, "the edit is still there");
         for (from, to, says) in [
             ("[panes.terminal]", "[panes.terminal]\nbogus = 1", "no setting app.panes.terminal.bogus"),
@@ -1215,17 +1684,169 @@ pub mod tests {
             ("# theme = \"auto\"", "theme = \"nosuch-theme\"", "there's no theme called nosuch-theme"),
             ("# thread = [\"cmd+n\"]", "thread = [\"cmd+0\"]", "cmd+0 would be the key of both new.thread and go.inbox"),
             ("# split_right = [\"cmd+d\", \"ctrl+w>v\"]", "split_right = [\"d\"]", "starts with ctrl, opt or cmd"),
+            ("# work = [\"macbook-pro-3\", \"nixos\"]", "Work = [\"nixos\"]", "\"Work\" isn't a group's name"),
+            ("# work = [\"macbook-pro-3\", \"nixos\"]", "mobile = [\"nixos\"]", "mobile is built in"),
+            ("# work = [\"macbook-pro-3\", \"nixos\"]", "work = \"nixos\"", "work is a list of your devices' names"),
         ] {
             assert!(edited.contains(from), "{from}");
-            std::fs::write(&file, edited.replace(from, to)).unwrap();
-            let e = sync(&core, &file, &synced, true).unwrap_err();
-            assert!(e.contains(says) && e.contains(&file.display().to_string()), "{to}: {e}");
+            let bad = edited.replace(from, to);
+            std::fs::write(&file, &bad).unwrap();
+            let (_, did) = sync_now(&core, &d, &d, true).unwrap();
+            let (name, e) = &did.refused[0];
+            assert!(name == "app.toml" && e.contains(says) && e.contains(&file.display().to_string()), "{to}: {e}");
             assert!(core.puts.borrow().is_empty(), "{to}: nothing sent, not even the good edit");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), bad, "left as it was saved");
         }
         std::fs::write(&file, "on_exit = ").unwrap();
-        assert!(sync(&core, &file, &synced, true).unwrap_err().contains("isn't valid TOML"));
+        assert!(sync_now(&core, &d, &d, true).unwrap().1.refused[0].1.contains("isn't valid TOML"));
         assert!(core.puts.borrow().is_empty());
     }
+
+    /// thread 7945: a device reads app.toml, its kind's group, the groups that hold it in their order, then its
+    /// own, a later one winning; a group reads app.toml then itself (core's person_config.chain).
+    #[test]
+    fn a_device_reads_its_layers_in_order() {
+        let l = Layers::of(&json!({"version": 4, "layers": [
+            {"on": null, "values": {"app.panes.bar": "hover", "app.compose.vim": true}},
+            {"on": "mobile", "values": {"app.panes.bar": "always"}},
+            {"on": "work", "values": {"app.panes.bar": "hidden", "app.panes.agents": false}},
+            {"on": "studio", "values": {"app.panes.agents": true}},
+            {"on": "ipad", "values": {"app.compose.vim": false}}],
+            "groups": [{"name": "work", "devices": ["ipad", "nixos"]}, {"name": "studio", "devices": ["ipad"]}],
+            "devices": [{"name": "iphone", "kind": "mobile"}, {"name": "ipad", "kind": "mobile"}, {"name": "nixos", "kind": "desktop"}]}))
+        .unwrap();
+        assert_eq!(l.chain(Some("ipad")), vec![None, Some("mobile"), Some("work"), Some("studio"), Some("ipad")]);
+        assert_eq!(l.chain(Some("work")), vec![None, Some("work")]);
+        let none = Map::new();
+        assert_eq!(Value::Object(l.resolve(Some("ipad"), None, &none)), json!({"app.panes.bar": "hidden", "app.compose.vim": false, "app.panes.agents": true}));
+        assert_eq!(Value::Object(l.resolve(Some("iphone"), None, &none)), json!({"app.panes.bar": "always", "app.compose.vim": true}));
+        // an edit taking a key off a layer shows what's under it
+        let off = Map::from_iter([("app.panes.bar".to_string(), Value::Null)]);
+        assert_eq!(l.resolve(Some("ipad"), Some("work"), &off)["app.panes.bar"], json!("always"));
+        assert_eq!(l.readers(Some("work")), vec![Some("work"), Some("ipad"), Some("nixos")]);
+        assert_eq!(l.readers(Some("mobile")), vec![Some("mobile"), Some("iphone"), Some("ipad")]);
+        assert_eq!(l.readers(None).len(), 1 + 2 + 2 + 3, "every view");
+        assert!(l.known("studio") && l.known("desktop") && l.known("nixos") && !l.known("macbook"));
+        assert_eq!(l.names(), "mobile, desktop, work, studio, iphone, ipad, nixos");
+    }
+
+    /// thread 7945: the node writes each layer's file (only its keys), sends an edit of one with its `on`, and
+    /// takes one away when its layer has gone; a file named for no group or device is left alone.
+    #[test]
+    fn each_layer_has_its_file_and_an_edit_goes_back_on_it() {
+        let d = tmp("layers");
+        let (dir, state) = (d.join("pointman"), d.join("state"));
+        let core = Fake::new().devices(&[("iphone", "mobile"), ("macbook-pro-3", "desktop"), ("nixos", "desktop")]);
+        core.apply(Some("mobile"), &Map::from_iter([("app.panes.bar".to_string(), json!("always"))]));
+        let (_, did) = sync_now(&core, &dir, &state, true).unwrap();
+        assert_eq!(did.wrote, ["app.toml", "app.mobile.toml"]);
+        let mobile = std::fs::read_to_string(dir.join("app.mobile.toml")).unwrap();
+        assert!(mobile.starts_with("# Your Pointman app settings for your iPhones and iPads (mobile), read on top of app.toml"), "{mobile}");
+        assert!(mobile.ends_with("# version 2 (core's: leave this line)\n\n[panes]\nbar = \"always\"\n"), "{mobile}");
+        let app = std::fs::read_to_string(dir.join("app.toml")).unwrap();
+        assert!(app.contains("# bar = \"hover\""), "app.toml has app.toml's layer only");
+        assert!(app.contains("# Your devices: iphone (mobile), macbook-pro-3 (desktop), nixos (desktop)\n[groups]\n"), "{app}");
+
+        // an edit of the group's file goes on its layer; a key added by hand too
+        std::fs::write(dir.join("app.mobile.toml"), mobile.replace("bar = \"always\"", "bar = \"hidden\"\nagents = false")).unwrap();
+        let (_, did) = sync_now(&core, &dir, &state, true).unwrap();
+        assert_eq!(did.sent[0].0, "app.mobile.toml");
+        assert_eq!(core.puts.borrow().last().unwrap().0.as_deref(), Some("mobile"));
+        assert_eq!(core.values(Some("mobile")), json!({"app.panes.bar": "hidden", "app.panes.agents": false}));
+        assert_eq!(core.values(None), json!({}), "app.toml's layer untouched");
+
+        // groups in app.toml, in their order; then a file of the new group's, made by hand
+        let app = std::fs::read_to_string(dir.join("app.toml")).unwrap();
+        let grouped = app.replace("# work = [\"macbook-pro-3\", \"nixos\"]\n", "work = [\"macbook-pro-3\", \"nixos\"]\nstudio = [\"macbook-pro-3\"]\n");
+        std::fs::write(dir.join("app.toml"), grouped).unwrap();
+        std::fs::write(dir.join("app.work.toml"), "[panes]\nagents = false\n").unwrap();
+        let (now, did) = sync_now(&core, &dir, &state, true).unwrap();
+        assert_eq!(did.sent.iter().map(|(f, _)| f.as_str()).collect::<Vec<_>>(), ["app.toml", "app.work.toml"]);
+        assert_eq!(did.sent[0].1[GROUPS], json!([{"name": "work", "devices": ["macbook-pro-3", "nixos"]}, {"name": "studio", "devices": ["macbook-pro-3"]}]));
+        assert_eq!(now.groups[0].0, "work", "in the order written, not sorted");
+        assert!(std::fs::read_to_string(dir.join("app.toml")).unwrap().contains("[groups]\nwork = [\"macbook-pro-3\", \"nixos\"]\nstudio = [\"macbook-pro-3\"]\n"));
+        assert!(std::fs::read_to_string(dir.join("app.work.toml")).unwrap().contains("for your group work (macbook-pro-3, nixos)"));
+
+        // a file for no group or device: said, and left as it is; nothing sent
+        std::fs::write(dir.join("app.home.toml"), "[compose]\nvim = false\n").unwrap();
+        let puts = core.puts.borrow().len();
+        let (_, did) = sync_now(&core, &dir, &state, true).unwrap();
+        assert_eq!(did.refused.len(), 1, "{did:?}");
+        assert!(did.refused[0].1.contains("there's no group or device called home (yours: mobile, desktop, work, studio, iphone"), "{did:?}");
+        assert_eq!(core.puts.borrow().len(), puts);
+        assert_eq!(std::fs::read_to_string(dir.join("app.home.toml")).unwrap(), "[compose]\nvim = false\n");
+        // [groups] only in app.toml
+        std::fs::remove_file(dir.join("app.home.toml")).unwrap();
+        std::fs::write(dir.join("app.iphone.toml"), "[groups]\nx = []\n").unwrap();
+        let (_, did) = sync_now(&core, &dir, &state, true).unwrap();
+        assert!(did.refused[0].1.contains("[groups] goes in app.toml only"), "{did:?}");
+        std::fs::remove_file(dir.join("app.iphone.toml")).unwrap();
+
+        // the layer emptied in an app: its file goes, and so does its record
+        core.apply(Some("mobile"), &Map::from_iter([("app.panes.bar".to_string(), Value::Null), ("app.panes.agents".to_string(), Value::Null)]));
+        let (_, did) = sync_now(&core, &dir, &state, true).unwrap();
+        assert_eq!(did.removed, ["app.mobile.toml"]);
+        assert!(!dir.join("app.mobile.toml").exists() && !state.join("app.mobile.toml.synced").exists());
+        // emptied in the file: sent, then the file goes
+        let work = std::fs::read_to_string(dir.join("app.work.toml")).unwrap();
+        std::fs::write(dir.join("app.work.toml"), work.replace("agents = false\n", "")).unwrap();
+        let (_, did) = sync_now(&core, &dir, &state, true).unwrap();
+        assert_eq!(Value::Object(did.sent[0].1.clone()), json!({"app.panes.agents": null}));
+        assert_eq!(did.removed, ["app.work.toml"]);
+        // a file of a device's that's taken away by hand is written again, as app.toml is
+        core.apply(Some("iphone"), &Map::from_iter([("app.compose.vim".to_string(), json!(false))]));
+        sync_now(&core, &dir, &state, true).unwrap();
+        std::fs::remove_file(dir.join("app.iphone.toml")).unwrap();
+        let (_, did) = sync_now(&core, &dir, &state, true).unwrap();
+        assert!(did.wrote == ["app.iphone.toml"] && did.sent.is_empty(), "{did:?}");
+    }
+
+    /// thread 7945: keys are checked for a clash wherever a change lands: a group's keys against each device
+    /// that reads it, with what that device's own file says.
+    #[test]
+    fn a_clash_is_checked_on_each_device_a_change_reaches() {
+        let l = Layers::of(&json!({"version": 3, "layers": [
+            {"on": null, "values": {}},
+            {"on": "iphone", "values": {"app.keys.go.inbox": ["ctrl+opt+cmd+i"]}}],
+            "groups": [{"name": "work", "devices": ["macbook-pro-3"]}],
+            "devices": [{"name": "iphone", "kind": "mobile"}, {"name": "macbook-pro-3", "kind": "desktop"}]}))
+        .unwrap();
+        let one = |k: &str, v: Value| Map::from_iter([(k.to_string(), v)]);
+        // ctrl+opt+cmd+i is go.inbox's on the iPhone only
+        assert!(checked(&one("app.keys.new.thread", json!(["ctrl+opt+cmd+i"])), &l, Some("desktop")).is_ok());
+        assert_eq!(
+            checked(&one("app.keys.new.thread", json!(["ctrl+opt+cmd+i"])), &l, Some("mobile")).unwrap_err(),
+            "on iphone: ctrl+opt+cmd+i would be the key of both new.thread and go.inbox: a key does one thing, so give one of \
+             them another (both can change at once)"
+        );
+        assert!(checked(&one("app.keys.new.thread", json!(["ctrl+opt+cmd+i"])), &l, None).unwrap_err().starts_with("on iphone: "));
+        assert!(checked(&one("app.keys.new.thread", json!(["cmd+0"])), &l, Some("work")).unwrap_err().starts_with("on work: "));
+        // [groups]: names checked, and only in app.toml
+        let groups = |g: Value| Map::from_iter([(GROUPS.to_string(), g)]);
+        assert!(checked(&groups(json!([{"name": "iphone", "devices": []}])), &l, None).unwrap_err().contains("iphone is one of your devices"));
+        assert!(checked(&groups(json!([{"name": "desktop", "devices": []}])), &l, None).unwrap_err().contains("desktop is built in"));
+        assert!(checked(&groups(json!([{"name": "x".repeat(33), "devices": []}])), &l, None).unwrap_err().contains("isn't a group's name"));
+        assert!(checked(&groups(json!([{"name": "home", "devices": ["iPad"]}])), &l, None).unwrap_err().contains("\"iPad\" in home isn't a device's name"));
+        assert!(checked(&groups(json!([])), &l, Some("work")).unwrap_err().contains("app.toml only"));
+        assert_eq!(checked(&groups(json!([])), &l, None).unwrap()[GROUPS], Value::Null, "no groups: the key taken off");
+    }
+
+    #[test]
+    fn layers_come_from_core_or_its_too_old() {
+        assert!(Layers::of(&json!({"version": 3, "values": {}})).unwrap_err().contains("core is older than this node"));
+        let d = tmp("ons");
+        for f in ["app.toml", "app.ipad.toml", "app.mobile.toml", "app.toml.bak", ".app.x.toml.1.tmp", "app.zed.toml"] {
+            std::fs::write(d.join(f), "").unwrap();
+        }
+        std::fs::write(d.join("app.gone.toml.synced"), "").unwrap();
+        let l = Layers::of(&json!({"version": 1, "layers": [{"on": null, "values": {}}, {"on": "nixos", "values": {"app.compose.vim": false}}],
+                                   "devices": [{"name": "ipad", "kind": "mobile"}, {"name": "nixos", "kind": "desktop"}]}))
+        .unwrap();
+        let found = ons(&l, &d, &d);
+        let found: Vec<Option<&str>> = found.iter().map(|o| o.as_deref()).collect();
+        assert_eq!(found, vec![None, Some("mobile"), Some("ipad"), Some("nixos"), Some("gone"), Some("zed")]);
+    }
+
     /// MB-382's review, 10: a stream that's up before the follower starts still gets a sync at once (it
     /// subscribed after the connection was made, so never saw it come up).
     #[tokio::test(flavor = "multi_thread")]
@@ -1234,7 +1855,7 @@ pub mod tests {
         let stream = Stream::new(crate::proto::Offer::default());
         let mut frames = stream.connect_for_test();
         let (_tx, stop) = watch::channel(false);
-        follow(stream.clone(), d.join("app.toml"), d.join("app.toml.synced"), stop);
+        follow(stream.clone(), d.clone(), d.clone(), stop);
         let call = tokio::time::timeout(Duration::from_millis(1500), async {
             loop {
                 let f: Value = serde_json::from_str(&frames.recv().await.unwrap()).unwrap();
@@ -1256,7 +1877,7 @@ pub mod tests {
         let stream = Stream::new(crate::proto::Offer::default());
         let mut frames = stream.connect_for_test();
         let (_tx, stop) = watch::channel(false);
-        follow(stream.clone(), d.join("app.toml"), d.join("app.toml.synced"), stop);
+        follow(stream.clone(), d.clone(), d.clone(), stop);
         let mut gets = 0;
         let until = tokio::time::Instant::now() + Duration::from_secs(5);
         while gets < 2 {

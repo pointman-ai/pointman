@@ -142,7 +142,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
         from .. import person_config
         from .config import config_out
 
-        config = config_out(person_config.get(c, member_id))
+        config = config_out(person_config.get(c, member_id, device=person_config.device_of(c, member_id, token_id)))
     from .people import members_by_id, nodes_out
 
     channels = {}       # (workspace, channel) -> the channel as the reader's list has it, for a channel.updated

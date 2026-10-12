@@ -1892,6 +1892,10 @@ CREATE TABLE IF NOT EXISTS person_config (
     updated_at double precision NOT NULL,
     updated_by bigint REFERENCES members(id)
 );
+-- settings per device and per group (person_config.py; James, thread 7945 [8125]): `config` is app.toml's layer,
+-- `layers` the others by their `on` ({"mobile": {...}, "iphone": {...}}), `groups` app.toml's [groups] in order
+ALTER TABLE person_config ADD COLUMN IF NOT EXISTS layers text NOT NULL DEFAULT '{}';
+ALTER TABLE person_config ADD COLUMN IF NOT EXISTS groups text NOT NULL DEFAULT '[]';
 CREATE OR REPLACE FUNCTION events_config() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO events (at, workspace_id, member_id, kind, subject)
@@ -1969,6 +1973,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS devices_fingerprint ON devices(member_id, fing
 -- panes per device (panes.py, thread 7235): a device that doesn't share uses its own layout, and none share
 -- until their person says so
 ALTER TABLE devices ADD COLUMN IF NOT EXISTS share_panes boolean NOT NULL DEFAULT false;
+-- a device's kind, the built-in settings group it reads (person_config.py, thread 7945; loupe [8152]): each app says
+-- it when it registers; the ones from before get theirs once from their names
+ALTER TABLE devices ADD COLUMN IF NOT EXISTS kind text;
+UPDATE devices SET kind = CASE WHEN name ~* '(^|[^a-z])ip(hone|ad)([^a-z]|$)' THEN 'mobile' ELSE 'desktop' END
+WHERE kind IS NULL;
+ALTER TABLE devices ALTER COLUMN kind SET NOT NULL;
 ALTER TABLE layouts ADD COLUMN IF NOT EXISTS device_id bigint REFERENCES devices(id) ON DELETE CASCADE;
 ALTER TABLE layouts DROP CONSTRAINT IF EXISTS layouts_pkey;
 CREATE UNIQUE INDEX IF NOT EXISTS layouts_device ON layouts(member_id, workspace_id, COALESCE(device_id, 0));
