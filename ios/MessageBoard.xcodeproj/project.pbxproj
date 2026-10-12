@@ -287,6 +287,7 @@
 		3247CBA87F80FF088E3BE54F /* Today.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Today.swift; sourceTree = "<group>"; };
 		33DBF6B618B4A9790023ECE7 /* FolderCardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderCardTests.swift; sourceTree = "<group>"; };
 		35765EBF765E722B695DF7C6 /* ScreenCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenCache.swift; sourceTree = "<group>"; };
+		38705D925AC501C0C5CB0BD4 /* MessageBoard.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MessageBoard.entitlements; sourceTree = "<group>"; };
 		39DF7557A271CEC48746A28F /* KeyPickerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyPickerTests.swift; sourceTree = "<group>"; };
 		3A1053F1D8BB7672440CEC59 /* ExtensionForms.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionForms.swift; sourceTree = "<group>"; };
 		3B1559D0C8511D067501AA3B /* Types.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Types.swift; sourceTree = "<group>"; };
@@ -637,6 +638,7 @@
 			children = (
 				4068AD7812B7BDC77A6F20D7 /* Assets.xcassets */,
 				96914B9EF5268854597957FB /* Info.plist */,
+				38705D925AC501C0C5CB0BD4 /* MessageBoard.entitlements */,
 				88EBB112C8ED27533B1BDF03 /* App */,
 				A2898C44FC43D7B0D0C266F1 /* Charts */,
 				E00F490A190B3FDD598E3D7C /* Models */,
@@ -923,16 +925,16 @@
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
 					48D9A16B8D2B9961496C78E2 = {
-						DevelopmentTeam = 73UM3JNDJ3;
+						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 						TestTargetID = 9A3D90628CC99D8DE0A0ECA1;
 					};
 					5A2428CF6A55DFB7E1A900C3 = {
-						DevelopmentTeam = 73UM3JNDJ3;
+						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 					};
 					9A3D90628CC99D8DE0A0ECA1 = {
-						DevelopmentTeam = 73UM3JNDJ3;
+						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -1261,7 +1263,7 @@
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				DEVELOPMENT_TEAM = 73UM3JNDJ3;
+				DEVELOPMENT_TEAM = "";
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
@@ -1302,7 +1304,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = ai.aurelio.dailies.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = ai.pointman.ios.tests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MessageBoard.app/MessageBoard";
@@ -1319,7 +1321,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = ai.aurelio.dailies.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = ai.pointman.ios.tests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MessageBoard.app/MessageBoard";
@@ -1336,7 +1338,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = ai.aurelio.dailies.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = ai.pointman.ios.uitests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_TARGET_NAME = MessageBoard;
@@ -1348,6 +1350,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = MessageBoard/MessageBoard.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MessageBoard/Info.plist;
@@ -1355,7 +1358,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = ai.aurelio.dailies;
+				PRODUCT_BUNDLE_IDENTIFIER = ai.pointman.ios;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -1371,7 +1374,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = ai.aurelio.dailies.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = ai.pointman.ios.uitests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_TARGET_NAME = MessageBoard;
@@ -1383,6 +1386,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = MessageBoard/MessageBoard.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MessageBoard/Info.plist;
@@ -1390,7 +1394,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = ai.aurelio.dailies;
+				PRODUCT_BUNDLE_IDENTIFIER = ai.pointman.ios;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -1433,7 +1437,7 @@
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				DEVELOPMENT_TEAM = 73UM3JNDJ3;
+				DEVELOPMENT_TEAM = "";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;

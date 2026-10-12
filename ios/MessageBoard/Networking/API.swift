@@ -572,7 +572,9 @@ struct API {
     func setDescription(_ text: String) async throws { _ = try await v1.editMe(.init(description: text)) }
 
     func registerPush(token: String, deviceName: String, environment: String) async throws {
-        _ = try await v1.registerPush(.init(deviceName: deviceName, environment: environment, token: token))
+        // the app's own bundle id, which core sends its pushes to (MB-119)
+        _ = try await v1.registerPush(.init(deviceName: deviceName, environment: environment, token: token,
+                                            topic: Bundle.main.bundleIdentifier))
     }
 
     // MARK: reading

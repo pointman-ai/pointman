@@ -70,9 +70,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         return true
     }
 
-    // Push only works once the app is signed with a paid team and the Push
-    // Notifications capability; until then this is never called and background
-    // refresh posts local notifications instead.
+    // Push comes with Aurelio Inc.'s team and the push entitlement (MB-119); the token goes to core with
+    // the app's bundle id, which core sends to. Until a push key is on core, background refresh posts
+    // local notifications instead.
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         let token = deviceToken.map { String(format: "%02x", $0) }.joined()
         Task { @MainActor in
@@ -119,7 +119,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 /// Without APNs, iOS still wakes the app now and then; check the feed and post a
 /// local notification for anything new.
 enum BackgroundRefresh {
-    static let identifier = "ai.aurelio.dailies.refresh"
+    static let identifier = "ai.pointman.ios.refresh"
 
     static func schedule() {
         let request = BGAppRefreshTaskRequest(identifier: identifier)

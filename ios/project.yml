@@ -1,14 +1,16 @@
 # Generate the Xcode project with:  cd ios && xcodegen
 name: MessageBoard
 options:
-  bundleIdPrefix: ai.aurelio
+  bundleIdPrefix: ai.pointman
   deploymentTarget:
     iOS: "18.0"
   createIntermediateGroups: true
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    DEVELOPMENT_TEAM: 73UM3JNDJ3
+    # Aurelio Inc.'s team (MB-119): empty until its ID is in, so no build registers ai.pointman.ios on
+    # another team (an App ID belongs to the first team that registers it). Simulator builds don't need it.
+    DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
@@ -59,8 +61,10 @@ targets:
       - sdk: SystemConfiguration.framework      # iroh's network watching
     settings:
       base:
-        # kept from v1 (Dailies) so the app updates in place and stays paired
-        PRODUCT_BUNDLE_IDENTIFIER: ai.aurelio.dailies
+        # Pointman's own id on Aurelio Inc.'s team, for TestFlight (MB-119). A new app to iOS: each device
+        # pairs once more and is let in once
+        PRODUCT_BUNDLE_IDENTIFIER: ai.pointman.ios
+        CODE_SIGN_ENTITLEMENTS: MessageBoard/MessageBoard.entitlements     # push
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -92,10 +96,10 @@ targets:
         NSCameraUsageDescription: Scan the pairing QR code that `pointman pair` shows on your Mac.
         NSFaceIDUsageDescription: Pointman asks for Face ID when you let a device in or remove one, and once when it replaces this device's old key.
         CFBundleURLTypes:
-          - CFBundleURLName: ai.aurelio.dailies
+          - CFBundleURLName: ai.pointman.ios
             CFBundleURLSchemes: [pointman, messageboard, dailies]
         UIBackgroundModes: [fetch, audio]
-        BGTaskSchedulerPermittedIdentifiers: [ai.aurelio.dailies.refresh]
+        BGTaskSchedulerPermittedIdentifiers: [ai.pointman.ios.refresh]
         ITSAppUsesNonExemptEncryption: false
         # where the board lives if the saved server can't be reached (it moved there from the Mac)
         MBFallbackServer: https://board.aurelio.ai
@@ -108,7 +112,7 @@ targets:
       - target: MessageBoard
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: ai.aurelio.dailies.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: ai.pointman.ios.uitests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: MessageBoard
   MessageBoardTests:
@@ -121,7 +125,7 @@ targets:
       - target: MessageBoard
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: ai.aurelio.dailies.tests
+        PRODUCT_BUNDLE_IDENTIFIER: ai.pointman.ios.tests
         GENERATE_INFOPLIST_FILE: YES
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/MessageBoard.app/MessageBoard
         BUNDLE_LOADER: $(TEST_HOST)
