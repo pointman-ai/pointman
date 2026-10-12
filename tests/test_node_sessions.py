@@ -337,3 +337,51 @@ def test_a_moved_session_is_its_agent_over_the_stream_and_on_its_channel(core, m
     assert conn.execute("SELECT channel_until FROM members WHERE id = ?", (mid,)).fetchone()[0] > time.time()
     assert members(conn) == before                               # no member of its own, nor any other
     assert conn.execute("SELECT COUNT(*) FROM session_lookups").fetchone()[0] == 0     # never looked up
+
+
+@pytest.mark.parametrize("registered_with_session", [True, False])
+def test_a_moved_agent_put_away_before_any_post_resumes_its_own_conversation(tmp_path, monkeypatch,
+                                                                            registered_with_session):
+    """Core resumes a closed resident agent's one session (agent_sessions). A moved one has no run, so it's kept
+    from the registration's session_id, else from its node's resident report: put away idle before any post, its
+    next wake resumes that conversation, not a new one. A report from another machine doesn't change it."""
+    monkeypatch.setenv("MB_STORAGE", "local")
+    monkeypatch.setenv("MB_STREAM", "1")
+    monkeypatch.setenv("MB_CORE_WAKES", "1")
+    hello = {**HELLO, "kinds": ["agent.wake", "agent.prompt", "agent.stop"]}
+    with TestClient(create_app(tmp_path)) as c:
+        mac = make_token(tmp_path, "mac", "agent")
+        james = make_token(tmp_path, "james", "member", "human")
+        make_token(tmp_path, "movetest", "member", "agent")
+        conn = db.connect(tmp_path / "board.db")
+        body = {"machine": "studio", "folder": "/Users/j/movetest", "client": "claude", "resident": True}
+        if registered_with_session:
+            body["session_id"] = "S-move"
+        assert c.put("/v1/workspaces/ws_1/agents/movetest/registration", headers=james, json=body).status_code == 200
+        kept = lambda: [tuple(r) for r in conn.execute("SELECT handle, session_id FROM agent_sessions")]  # noqa: E731
+        assert kept() == ([("movetest", "S-move")] if registered_with_session else [])
+        general = channel_id(c, james, "general")
+        with c.websocket_connect("/v1/stream", headers=mac) as ws:
+            ws.send_json(hello)
+            assert ws.receive_json()["t"] == "welcome"
+            # the node resumed it and reports it open, then puts it away idle, before anyone posts for it
+            c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": [
+                {"handle": "movetest", "state": "idle", "session_id": "S-move"}]})
+            assert kept() == [("movetest", "S-move")]
+            c.post("/api/agent/resident", headers=mac, json={"machine": "laptop", "sessions": [
+                {"handle": "movetest", "state": "idle", "session_id": "S-elsewhere"}]})
+            assert kept() == [("movetest", "S-move")]            # not its machine
+            c.post("/api/agent/resident", headers=mac, json={"machine": "laptop", "sessions": []})
+            c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": []})
+            c.post(f"/api/channels/{general}/messages", headers=james, json={"body": "warming up"})
+            time.sleep(0.3)
+            c.post(f"/api/channels/{general}/messages", headers=james, json={"body": "@movetest still there?"})
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                m = ws.receive_json()
+                if m["t"] == "command":
+                    break
+            assert m["t"] == "command" and m["kind"] == "agent.wake", m
+            assert m["params"]["handle"] == "movetest"
+            assert m["params"]["session"] == {"id": "S-move", "how": "resume"}
+        conn.close()
