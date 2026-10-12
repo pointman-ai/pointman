@@ -217,6 +217,18 @@ Task { @MainActor in
     let after = textView(window)?.string ?? ""
     check("⌃W then x: the ⌃W drops and x is typed", after.hasSuffix("?x") && nav.panels.count == panes && Keys.shared.pending == nil,
           "text ends \(String(after.suffix(3)).debugDescription), panels \(nav.panels.count)")
+    // ⇧↩ and ⌥↩ break the line where the caret is, not at the end (James, thread 1018 [9077])
+    textView(window)?.string = ""
+    await press("a", "b", window: window)
+    let typedAB = textView(window)?.string ?? "-"
+    if let box = textView(window) { box.setSelectedRange(NSRange(location: 1, length: 0)) }
+    await press("shift+enter", window: window)
+    let afterShift = textView(window)?.string ?? "-"
+    if let box = textView(window) { box.setSelectedRange(NSRange(location: 0, length: 0)) }
+    await press("opt+enter", window: window)
+    let broken = textView(window)?.string ?? ""
+    check("⇧↩ and ⌥↩ break the line at the caret, on any line", broken == "\na\nb",
+          "typed \(typedAB.debugDescription), after ⇧↩ \(afterShift.debugDescription), after ⌥↩ \(broken.debugDescription), editor \(String(describing: textView(window).map { type(of: $0) }))")
     textView(window)?.string = before
 
     // 1b. vim keys in the reply box (James, thread 649 [6925]): off, Esc leaves the box as it always did; on, Esc

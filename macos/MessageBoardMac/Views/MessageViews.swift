@@ -635,6 +635,8 @@ struct Composer: View {
     @State private var picker = MentionPicker()
     /// vim keys, while `app.compose.vim` is on (James, thread 649 [6925])
     @State private var vim = VimKeys()
+    /// the window the box is in, whose field editor ⇧↩ and ⌥↩ break the line in
+    @State private var home = WindowHome()
     @FocusState private var focused: Bool
 
     private var vimOn: Bool { model.config?.composeVim ?? false }
@@ -671,13 +673,18 @@ struct Composer: View {
                     .textFieldStyle(.plain)
                     .lineLimit(1...10)
                     .focused($focused)
+                    .background(WindowProbe { home.window = $0 })
                     .onSubmit(submit)
                     .mentionKeys(picker, text: $text) {
                         picker.suggestions(for: text, members: model.members, me: model.me?.id)
                     }
                     .onKeyPress(.return, phases: .down) { press in
-                        guard press.modifiers.contains(.shift) || press.modifiers.contains(.option) else { return .ignored }
-                        text += "\n"
+                        guard press.modifiers.contains(.shift) || press.modifiers.contains(.option),
+                              let editor = home.window?.firstResponder as? NSTextView, editor.isFieldEditor
+                        else { return .ignored }
+                        // the line breaks where the caret is: appended to the text, it only worked on the last
+                        // line (James, thread 1018 [9077])
+                        editor.insertNewlineIgnoringFieldEditor(nil)
                         return .handled
                     }
                     .onKeyPress(.upArrow) {            // after the @ list, which takes ↑ while it shows
@@ -1367,4 +1374,9 @@ struct WorkingRow: View {
         if let steps = run.steps, steps > 0 { bits.append(steps == 1 ? "1 step" : "\(steps) steps") }
         return bits.joined(separator: " · ")
     }
+}
+
+/// A view's window, kept without redrawing it (WindowProbe fills it in).
+final class WindowHome {
+    weak var window: NSWindow?
 }
