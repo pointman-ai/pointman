@@ -85,6 +85,7 @@
 		63998BA0911D1536C47640B9 /* Syntax.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9A5BB5EA4451E04AB0D42B9 /* Syntax.swift */; };
 		64FCC23C687060F172E7A7CF /* ThreadPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A6CBE6BB8D108FBAECE1FBB /* ThreadPages.swift */; };
 		653A33CF61CE664E3B3A996E /* Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 327391CDACEE5E116FE730AF /* Extensions.swift */; };
+		663F66D90A9DF15DF7C9DD61 /* TodayPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36B04D19827DBCB6101BBC6E /* TodayPage.swift */; };
 		67F58AFAF42BB0684D5B2C59 /* TerminalDirectTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA7066DAC110F1161A6A9B3F /* TerminalDirectTests.swift */; };
 		6A85388CAA7C7B6830327718 /* Timings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B45A70FC27010A67AF0EC401 /* Timings.swift */; };
 		6AE9B0427860DBA7321A73C8 /* Backdrops.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFB84C68601C5846A2D4D22B /* Backdrops.swift */; };
@@ -272,6 +273,7 @@
 		338377E10D8BC0FFF0D44A71 /* Projects.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Projects.swift; path = ../ios/MessageBoard/Support/Projects.swift; sourceTree = "<group>"; };
 		3434A0D3F7DD23C24FF9A15F /* Uploader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Uploader.swift; sourceTree = "<group>"; };
 		34FCAAD04AA15940FAA608B0 /* KeyPickerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyPickerTests.swift; sourceTree = "<group>"; };
+		36B04D19827DBCB6101BBC6E /* TodayPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayPage.swift; sourceTree = "<group>"; };
 		36B5B53CF73C2DAE62D94CD5 /* PaneBoard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneBoard.swift; sourceTree = "<group>"; };
 		374376CFD720B2E2F12F157D /* Panels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Panels.swift; sourceTree = "<group>"; };
 		38DBC6733F036726B55284F6 /* ReadPlace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReadPlace.swift; path = ../ios/MessageBoard/Support/ReadPlace.swift; sourceTree = "<group>"; };
@@ -614,6 +616,7 @@
 				C2823E6CACC28CE2F4FD7628 /* Models */,
 				76BF69A89C9BDFDFF932DE44 /* Panes */,
 				B6D92A9F2C712CFF02C6AA88 /* Profiles */,
+				DF35356F61BD7F29CFA4D66D /* Today */,
 				419190B16B5D2718E43657C8 /* V1 */,
 			);
 			name = Shared;
@@ -809,6 +812,15 @@
 				F1FCDD831F940CE988CE4E5F /* TerminalPanel.swift */,
 			);
 			path = Panels;
+			sourceTree = "<group>";
+		};
+		DF35356F61BD7F29CFA4D66D /* Today */ = {
+			isa = PBXGroup;
+			children = (
+				36B04D19827DBCB6101BBC6E /* TodayPage.swift */,
+			);
+			name = Today;
+			path = ../ios/MessageBoard/Today;
 			sourceTree = "<group>";
 		};
 		E182C173C88D503AB4660947 /* Frameworks */ = {
@@ -1143,6 +1155,7 @@
 				A96ABC435384ED053555263F /* TimelineStrip.swift in Sources */,
 				6A85388CAA7C7B6830327718 /* Timings.swift in Sources */,
 				E4E21EE692C71DED55215E52 /* Today.swift in Sources */,
+				663F66D90A9DF15DF7C9DD61 /* TodayPage.swift in Sources */,
 				DB7DA1B75D1B74F60D5AE726 /* Tokens.swift in Sources */,
 				FB995E73CBF3F5CAA6DAE001 /* TouchTiles.swift in Sources */,
 				6EEE38BE8F8909CF0A82B36E /* TrustedDevices.swift in Sources */,
