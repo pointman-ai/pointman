@@ -165,8 +165,9 @@ struct TodayView: View {
     /// Edit Today, and your todos' history (Today/EditToday.swift, Today/TodoHistory.swift)
     @State private var editing = false
     @State private var history = false
-    /// moves to put the typing in the todos' add field (New Todo)
+    /// moves to put the typing in the todos' add field (New Todo), once they're drawn
     @State private var addTodo = 0
+    @State private var addPending = false
     /// the day shown (its midnight): a new day reads it whole
     @State private var day = Calendar.current.startOfDay(for: .now).timeIntervalSince1970
 
@@ -231,11 +232,14 @@ struct TodayView: View {
             guard let ask else { return }
             store.asked = nil
             switch ask {
-            case .addTodo: addTodo += 1
+            case .addTodo:
+                addPending = true
+                focusAdd()
             case .edit: editing = true
             case .history: history = true
             }
         }
+        .onChange(of: todosDrawn) { _, _ in focusAdd() }
         .sheet(isPresented: $editing) { EditTodayView() }
         .sheet(isPresented: $history) { TodoHistoryView() }
         .sheet(isPresented: $showWorking) {
@@ -245,6 +249,18 @@ struct TodayView: View {
             }
         }
         .sheet(item: $opened) { section in TodayPaneSheet(section: section) }
+    }
+
+    private var todosDrawn: Bool { order.contains("todos") && store.shown?.sections.contains { $0.id == "todos" } == true }
+
+    /// New Todo, once the todos are on the page (Today may have just come to the front, its page still on its way).
+    private func focusAdd() {
+        guard addPending, todosDrawn else { return }
+        addPending = false
+        Task {
+            try? await Task.sleep(for: .milliseconds(50))         // the checklist is drawn by then, and takes it
+            addTodo += 1
+        }
     }
 
     /// A link from Today: Inbox, who's working and Machines are Today's to show; a thread, post or task
