@@ -61,19 +61,38 @@ Each change sends the event `today.updated` `{sections: ["todos"]}` to your apps
   plus the additions below).
 - **An extension's section** comes with `pane` instead: the app opens it as it opens a blocks pane (PaneHub, the
   node draws it) and puts it in Today. Its title is the extension's.
-- **`version`** moves with any change to what Today shows; `today.updated` names the sections that changed, and
-  the app reads Today again.
+- **`version`** moves with any change to what Today shows. `today.updated` `{sections, version}` names the
+  sections that changed, and the app reads just those again: `GET …/today?tz=…&sections=rings,todos`. Core sends it
+  for todos, for what needs you, for what's done, and for runs and machines too (the rings move with them).
 - **In the launch:** `GET …/launch` includes `today` as above (it takes `tz` too), so the first screen is still
   one request.
 
 ### Core's sections
 
-| id | Blocks | What it shows (as Today does now) |
-|---|---|---|
-| `rings` | a `stack` (h) of three `ring` | Needs you (count, decisions/requests/questions; link `messageboard://inbox`), Agents at work (busy of today's; link `messageboard://working`), Machines (online of all; link `messageboard://machines`) |
-| `needs_you` | a `list` | What's waiting on you, first 3: each opens its post, swipes to Done; `empty` when none |
-| `todos` | a `checklist` | Your todos for today (above), with Add |
-| `done` | a `list` with `limit: 5` | Today's ✅ results to you and tasks closed today, newest first |
+As todayapps draws them ([7970]), each exactly as Today shows it now:
+
+```
+rings: stack (h), id "rings", three ring:
+  {id: "ring.needs_you", value: n, fill: min(1, n/3), tone: "bad", title: "Needs you",
+   detail: "decision, question" | "2 decisions, 1 request" | "nothing", link: "messageboard://inbox"}
+  {id: "ring.working", value: busy, of: agents today (left out at 0), fill: busy/of, tone: "info",
+   title: "Agents at work", detail: "none right now" | "N busy", link: "messageboard://working"}
+  {id: "ring.machines", value: online, of: all (left out at 0), fill: online/all, tone: "good",
+   title: "Machines", detail: "none yet" | "X of Y online", link: "messageboard://machines"}
+needs_you: list, id "needs_you", style "cards", the first 3, or one `empty` when there are none:
+  {id: "post_812", title: the thread's title, subtitle: the post's text, avatar: its author, at, icon, tone,
+   badge: "Decision" | "Request" | "Question", context: "#board-eng" | "DM", note: a decision's options,
+   link: "messageboard://thread/40?post=812", swipe: [{id: "done", title: "Done", tone: "good"}]}
+  icon and tone: a decision hand.point.up.left.fill and warn; a request hand.raised.fill and bad;
+  a question questionmark.bubble.fill and bad
+todos: checklist, id "todos", add {placeholder: "Add a todo"}, reorder true
+done: list, id "done", style "lines", limit 5, all of today's, newest first:
+  a result {id: "post_901", title: the post's first line as written, avatar, at, link}
+  a task {id, title: "MB-12 · its title", icon: "checkmark.circle.fill", tone: "good", avatar: its owner,
+   at: closed_at, link: "messageboard://item/MB-12"}
+```
+
+The app shortens a line's title itself, as now (no ✅, @mentions or markdown).
 
 The header (the date) is the app's own, above the sections. When every core section is empty, the app shows
 "Nothing's waiting on you." as now.
@@ -90,7 +109,9 @@ and those of the extensions on your machines.
 What you do on a section goes to core as a block input (panes.md's input shapes), never a section of its own:
 
 `POST /v1/workspaces/{ws}/today/input` `{section, block, input}` → 200 with that section again (its blocks), or
-422 with `refused` (as panes.md's `refused`) when core says no.
+422 with `{"refused": {"reason"}}` when core says no. `input` is `{kind, …}`: `{kind: "check" | "uncheck" | "delete",
+item}`, `{kind: "add", text, after?}`, `{kind: "edit", item, text}`, `{kind: "move", item, before? | after?}` or
+`{kind: "swipe", item, action}`.
 
 | Section | Input | Does |
 |---|---|---|
@@ -113,9 +134,12 @@ Any extension's pane can use these too.
 - **`checklist`** `{items: [{id, text, done, link?}], add: {placeholder} | null, reorder: bool}`: rows with a tick.
   Inputs: `check`, `uncheck`, `add`, `edit`, `move`, `delete` (as in the table above). With `add`, a field at the
   end adds one; with `reorder`, rows drag. A row's `link` opens with a tap on its text.
-- **`list`**, more for each item: `link` (opens it), `avatar` (a handle, drawn as their face), `swipe: [{id, title,
-  tone}]` (at most 2; a swipe or the context menu sends `swipe {item, action}`). And on the list, `limit`: the
-  first `limit` items, then "Show all N" (the app's, no input).
+- **`list`**, more for each item: `link` (opens it), `avatar` (a handle, drawn as their face), `at` (an ISO time:
+  a card says how long ago, a line the time of day), `context` (`#board-eng`, `DM`: after the badge on a card),
+  `note` (a quieter last line, such as a decision's options), and `swipe: [{id, title, tone}]` (at most 2; a swipe
+  or the context menu sends `swipe {item, action}`). And on the list: `limit`, the first `limit` items, then "Show
+  all N" (the app's, no input); and `style`: `rows` (the default, as lists are now), `cards` (Today's Waiting on
+  you) or `lines` (Today's Done today).
 
 **Links:** `messageboard://thread/<id>?post=<id>`, `…/message/<id>`, `…/item/<id>`, and three new places:
 `messageboard://inbox`, `…/working` (who's working now) and `…/machines`. `https://` links open as
