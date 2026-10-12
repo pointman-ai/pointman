@@ -190,7 +190,9 @@ def save(conn, member_id: int, version: int, changes: dict, by: int, *, on: str 
             raise Refused(400, f"your settings would be more than core keeps ({MOST_KEYS} settings, "
                                f"{MOST_BYTES >> 10} KiB): unset some first")
         base = stored.pop(None)
-        others = {k: v for k, v in stored.items() if v}
+        # a layer no device reads any more (its group taken out of [groups], its device removed) goes with it
+        alive = {*BUILT_IN, *[g["name"] for g in groups], *[d["name"] for d in known]}
+        others = {k: v for k, v in stored.items() if v and k in alive}
         if row is None:
             conn.execute("""INSERT INTO person_config (member_id, version, config, layers, groups, updated_at, updated_by)
                             VALUES (?, 1, ?, ?, ?, ?, ?)""",

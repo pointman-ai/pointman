@@ -96,6 +96,11 @@ def test_your_groups_in_their_order(env):  # noqa: F811
     r = put(c, james, {"app.vignette": 1}, on="gym")
     assert r.status_code == 400 and "no group or device called 'gym'" in r.json()["error"]["message"]
 
+    # a group taken out of [groups] takes its layer with it (layernode, [8176]): nothing reads it any more
+    assert put(c, james, {"groups": [g for g in groups if g["name"] == "studio"]}).status_code == 200
+    kept = c.get("/v1/me/config?layers=1", headers=james).json()["layers"]
+    assert [layer["on"] for layer in kept] == [None, "studio"]
+
 
 def test_each_app_hears_its_own_view(env):  # noqa: F811
     c, james = env["client"], env["james"]
