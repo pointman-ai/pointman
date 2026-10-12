@@ -711,6 +711,7 @@ struct GanttAxis: View, Animatable {
                 func x(_ d: Date) -> CGFloat { nameWidth + CGFloat(GanttDay.between(start, d)) * dw - left }
                 let first = max(0, Int(((left - nameWidth) / dw).rounded(.down)) - 1)
                 let count = Int((canvas.width / dw).rounded(.up)) + 3
+                var labelEnd = -CGFloat.infinity             // where the last Monday's label ended
                 for i in first..<(first + count) {
                     let day = GanttDay.adding(i, to: start)
                     let c = GanttDay.calendar.dateComponents([.weekday, .day], from: day)
@@ -723,9 +724,18 @@ struct GanttAxis: View, Animatable {
                         context.draw(Text("\(c.day ?? 0)").font(.caption.weight(isToday ? .bold : .regular)).monospacedDigit().foregroundStyle(isToday ? Tone.working : .primary),
                                      at: CGPoint(x: mid, y: 22))
                     } else if dw >= 3.2, c.weekday == 2 {
-                        let label = (c.day ?? 0) <= 7 ? day.formatted(.dateTime.day().month(.abbreviated)) : "\(c.day ?? 0)"
-                        context.draw(Text(label).font(.caption).monospacedDigit().foregroundStyle(.secondary),
-                                     at: CGPoint(x: x(day) + 3, y: 16), anchor: .leading)
+                        // a month's first Monday says its month; a day's number gives way to it, and to the label before
+                        // it, where they'd touch (zoomed out, "5 Oct" ran into "12": "5 Oct12")
+                        let opens = (c.day ?? 0) <= 7
+                        let label = context.resolve(Text(opens ? day.formatted(.dateTime.day().month(.abbreviated)) : "\(c.day ?? 0)")
+                            .font(.caption).monospacedDigit().foregroundStyle(.secondary))
+                        let at = x(day) + 3, width = label.measure(in: canvas).width
+                        let next = GanttDay.adding(7, to: day)
+                        let nextOpens = GanttDay.calendar.component(.day, from: next) <= 7
+                        if opens || (at >= labelEnd + 4 && (!nextOpens || at + width + 4 <= x(next) + 3)) {
+                            context.draw(label, at: CGPoint(x: at, y: 16), anchor: .leading)
+                            labelEnd = at + width
+                        }
                     } else if dw < 3.2, c.day == 1 {
                         let month = GanttDay.calendar.component(.month, from: day) == 1
                             ? day.formatted(.dateTime.month(.abbreviated).year()) : day.formatted(.dateTime.month(.abbreviated))
