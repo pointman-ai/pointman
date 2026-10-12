@@ -111,10 +111,15 @@ struct TodayRing: View {
                         .minimumScaleFactor(0.5).lineLimit(1).padding(Space.m + Self.line / 2)
                 }
             }
+            // the name on one line, a little smaller where a ring's cell is narrow (the Mac's middle column beside the
+            // sidebar): wrapped, "Agents / at work" sat a line lower than its neighbours. Its line keeps its words, on two
+            // lines if it must
             VStack(spacing: 2) {
                 Text(title).font(.subheadline.weight(.semibold)).multilineTextAlignment(.center)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.75)
                 if !detail.isEmpty {
                     Text(detail).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        .minimumScaleFactor(0.85)
                 }
             }
         }
