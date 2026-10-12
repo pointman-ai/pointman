@@ -157,6 +157,15 @@ enum DeviceKey {
     /// that was written down
     static func retires(kept: String?) -> Bool { kept != signsUnasked }
 
+    #if DEBUG && targetEnvironment(simulator)
+    /// Tests on the simulator: `raw`, a stand-in key, kept as this device's, as made to ask for `needs` (nil:
+    /// one made before that was written down), so a replacement can be run.
+    static func keepForTests(_ raw: Data, needs: String?) throws {
+        SecItemDelete(query() as CFDictionary)
+        try store(raw, needs: needs)
+    }
+    #endif
+
     /// Forgets the key (a reset, or one the enclave voided): the next use makes a new one.
     static func forget() {
         SecItemDelete(query() as CFDictionary)

@@ -216,3 +216,66 @@ final class TrustedDevicesTests: XCTestCase {
     }
     #endif
 }
+
+#if os(iOS) && targetEnvironment(simulator)
+/// Let in, Remove and a key's replacement against a real core (devjoin/core, N2; thread 8284): run with
+/// TEST_RUNNER_DEVCORE_URL, TEST_RUNNER_DEVCORE_TOKEN (an app's, paired) and TEST_RUNNER_DEVCORE_TOKEN2 (another
+/// of the same person's), on a throwaway local core whose first device a watcher makes a root on a machine, as
+/// a node's heartbeat would. Skipped otherwise. The keys are the simulator's stand-ins, in the tests' Keychain.
+final class DevicesLiveTests: XCTestCase {
+    @MainActor func testAgainstACore() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let url = env["DEVCORE_URL"].flatMap(URL.init(string:)), let token = env["DEVCORE_TOKEN"],
+              let token2 = env["DEVCORE_TOKEN2"] else { throw XCTSkip("no DEVCORE_URL: run against a local core") }
+        let api = API(baseURL: url, token: token), ipad = API(baseURL: url, token: token2)
+        let ws = try await BoardV1(api).workspace().id
+        func mine() async throws -> [MyDevice] { try await DeviceRegistration.mine(api: api) }
+        func find(_ fp: String, in all: [MyDevice]) -> MyDevice? { all.first { DeviceJoin.same($0.fingerprint, fp) } }
+
+        // this device's key from before N3, one that asked, registered and made a root on studio
+        DeviceKey.forget()
+        defer { DeviceKey.forget() }
+        try DeviceKey.keepForTests(P256.Signing.PrivateKey().rawRepresentation, needs: nil)
+        await DeviceRegistration.ensure(api)
+        let old = try DeviceKey.fingerprint()
+        var all: [MyDevice] = []
+        for _ in 0..<80 {
+            all = try await mine()
+            if find(old, in: all)?.state == .root { break }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        XCTAssertEqual(find(old, in: all)?.state, .root, "the watcher pinned it on studio")
+
+        // replaced at launch: the old key lets the new one in, and the old one stays, unused
+        await DeviceRegistration.replaceAskingKey(api: api, ws: ws)
+        let new = try DeviceKey.fingerprint()
+        XCTAssertNotEqual(new, old)
+        all = try await mine()
+        let replaced = try XCTUnwrap(find(new, in: all), "\(all)")
+        XCTAssertTrue(replaced.isIn)
+        XCTAssertEqual(replaced.approvedBy.map(DeviceJoin.plain), DeviceJoin.plain(old))
+        XCTAssertEqual(find(old, in: all)?.state, .root, "the old one stays on the board")
+        XCTAssertNil(try DeviceKey.askingKey(), "the new key asks for nothing")
+
+        // another of James's devices (its own sign-in), waiting; this one lets it in, then removes it
+        let other = P256.Signing.PrivateKey()
+        let added: DeviceRegistration.Device = try await DeviceRegistration.send(
+            "POST", "v1/me/devices", ["name": "e2e iPad", "key": other.publicKey.x963Representation.base64EncodedString(), "kind": "mobile"], api: ipad)
+        all = try await mine()
+        let waiting = try XCTUnwrap(all.first { $0.id == added.id })
+        XCTAssertEqual(waiting.state, .waiting)
+        XCTAssertTrue(DeviceNetwork(devices: all).canLetIn(waiting))
+        try await DeviceRegistration.letIn(waiting, ws: ws, api: api)
+        all = try await mine()
+        let joined = try XCTUnwrap(all.first { $0.id == added.id })
+        XCTAssertEqual(joined.state, .joined)
+        XCTAssertEqual(joined.approvedBy.map(DeviceJoin.plain), DeviceJoin.plain(new), "let in by the new key")
+        try await DeviceRegistration.leave(joined, ws: ws, api: api)
+        all = try await mine()
+        XCTAssertEqual(all.first { $0.id == added.id }?.state, .waiting, "out again")
+        try await DeviceRegistration.forget(try XCTUnwrap(all.first { $0.id == added.id }), api: api)
+        let after = try await mine()
+        XCTAssertNil(after.first { $0.id == added.id }, "off the list")
+    }
+}
+#endif
