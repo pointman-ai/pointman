@@ -1597,8 +1597,13 @@ impl Waker {
         allow.check_client(&wake.client)?;
         allow.apply_to(&mut wake)?;
         // behaviours (MB-93): core says which, the node adds those it has and allows
-        let added =
-            crate::behaviors::add(&wake.prompt, &wake.behaviors, &wake.client, &self.opts.extensions_dir, &allow.extensions);
+        let added = crate::behaviors::add(
+            &wake.prompt,
+            &wake.behaviors,
+            &wake.client,
+            &self.opts.extensions_dir,
+            &allow.extensions,
+        );
         wake.prompt = added.prompt;
         wake.add_dirs = added.folders;
         let cli = if wake.client == "codex" {
@@ -1631,7 +1636,8 @@ impl Waker {
                 m.insert(CHANNEL.into(), channel_server(&self.opts.relay.exe, &self.opts.board_url, &token));
             }
         }
-        let servers: Vec<String> = config["mcpServers"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
+        let servers: Vec<String> =
+            config["mcpServers"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
         if wake.client == "codex" {
             let (argv, env) = crate::codex::setup(&self.opts.state_dir, &wake, &config["mcpServers"])?;
             return Ok(Configured { wake, folder, argv, env, missing: added.missing, servers });

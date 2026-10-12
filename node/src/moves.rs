@@ -105,7 +105,8 @@ pub fn resume_folder(transcript: &Path, pane_cwd: Option<&str>) -> Result<String
         if !line.contains("\"cwd\"") {
             continue;
         }
-        if let Some(cwd) = serde_json::from_str::<Value>(&line).ok().and_then(|v| v["cwd"].as_str().map(str::to_string)) {
+        if let Some(cwd) = serde_json::from_str::<Value>(&line).ok().and_then(|v| v["cwd"].as_str().map(str::to_string))
+        {
             if project_dir_name(&cwd) == project {
                 return Ok(cwd);
             }
@@ -310,7 +311,10 @@ impl Moves {
         {
             let moves = self.moves.lock().unwrap();
             if let Some(m) = moves.get(&ask.handle).filter(|m| matches!(m.state, "waiting" | "moving")) {
-                return Err(format!("@{} is being moved already ({}): agent.move.status says how far", ask.handle, m.state));
+                return Err(format!(
+                    "@{} is being moved already ({}): agent.move.status says how far",
+                    ask.handle, m.state
+                ));
             }
         }
         let found = self.find(&ask).await?;
@@ -419,7 +423,10 @@ impl Moves {
                         ready = 0;
                         if !said_typing {
                             said_typing = true;
-                            self.step(handle, "there's text in its prompt box: waiting until it's sent or cleared".into());
+                            self.step(
+                                handle,
+                                "there's text in its prompt box: waiting until it's sent or cleared".into(),
+                            );
                         }
                     }
                     None => ready = 0,
@@ -447,7 +454,8 @@ impl Moves {
             return Err(("cancelled", "cancelled while it waited: nothing was moved".into()));
         }
         self.step(handle, format!("it's idle: ending it in pane {pane} with /exit"));
-        if let Err(e) = herdr.agent_prompt(&AgentPrompt { target: pane.into(), text: "/exit".into(), wait: None }).await {
+        if let Err(e) = herdr.agent_prompt(&AgentPrompt { target: pane.into(), text: "/exit".into(), wait: None }).await
+        {
             return Err(failed(format!("herdr wouldn't send it /exit ({}): nothing was moved", herr(&e))));
         }
         let ended = Instant::now() + EXIT_WAIT;
@@ -583,7 +591,9 @@ mod tests {
     #[test]
     fn the_prompt_box_says_whether_anyone_is_typing() {
         let rule = "─".repeat(40);
-        let screen = |boxed: &str| format!("❯ Reply with just the word: ok\n⏺ ok\n\n{rule}\n{boxed}\n{rule}\n  -- INSERT -- ⏵⏵ auto mode on\n");
+        let screen = |boxed: &str| {
+            format!("❯ Reply with just the word: ok\n⏺ ok\n\n{rule}\n{boxed}\n{rule}\n  -- INSERT -- ⏵⏵ auto mode on\n")
+        };
         assert_eq!(prompt_box(&screen("❯ ")).as_deref(), Some(""));
         assert_eq!(prompt_box(&screen("❯")).as_deref(), Some(""));
         assert_eq!(prompt_box(&screen("❯ draft words")).as_deref(), Some("draft words"));
@@ -604,7 +614,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!((a.handle.as_str(), a.herdr_session.as_str(), a.pane.as_str()), ("spark-triage", "nvim", "w9:p5"));
-        assert_eq!((a.mcp.as_deref(), a.mcp_servers.clone(), a.model.clone()), (Some("board"), vec!["linear".into()], None));
+        assert_eq!(
+            (a.mcp.as_deref(), a.mcp_servers.clone(), a.model.clone()),
+            (Some("board"), vec!["linear".into()], None)
+        );
         assert_eq!(a.wait_secs, None);
     }
 }

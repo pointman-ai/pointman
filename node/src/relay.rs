@@ -565,7 +565,8 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let mut live = Live { registry: d.clone(), pid: 4242, looked: None };
         assert_eq!(live.now(), None, "no registry entry: the id it was started with stays");
-        let entry = |id: &str| std::fs::write(d.join("4242.json"), format!(r#"{{"pid":4242,"sessionId":"{id}"}}"#)).unwrap();
+        let entry =
+            |id: &str| std::fs::write(d.join("4242.json"), format!(r#"{{"pid":4242,"sessionId":"{id}"}}"#)).unwrap();
         entry("old-id");
         assert_eq!(live.now(), None, "looked a moment ago");
         live.looked = None;
