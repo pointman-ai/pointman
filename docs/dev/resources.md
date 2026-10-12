@@ -42,29 +42,33 @@ Core keeps the numbers with the session (`machine_sessions`) and lists them on e
 
 **Next for the apps:** the Machines page shows each machine's `usage`, and an agent's page shows its own.
 
-## 2. Garbage collection (next)
+## 2. Garbage collection (on)
 
-**Report only for now** (`node/src/gc.rs`): 5 minutes after it starts and every 6 hours, the node logs what
-it would stop and remove, and why (`gc (report only): would remove …`), and touches nothing. On mac-m4 on
-11 October it found 80 build folders untouched for a day, about 63 GB, all helpers' Rust builds from 8–9
-October, and no processes to stop. What it looks for now:
+`node/src/gc.rs`: 5 minutes after it starts and every 6 hours, the node works out what agents left behind,
+checks each thing again just before, and stops or removes it. It logs each one with why (`gc: removed …`,
+`gc: stopped …`) and a total. It reported only, for a day first: on mac-m4 on 12 October that was 7 test
+Postgres servers left by sessions that had ended, and 153 folders (21.1 GB), the biggest an 8.4 GB Rust build.
+What it collects:
 
 - a gone session's processes, under launchd or init and working in its scratch folder (gone: not open, and
-  not one of the node's agents', whose sessions resume with the same id);
+  not one of the node's agents', whose sessions resume with the same id): TERM, then KILL after 10 s, and
+  only while it's still that process (same pid, name and parent);
 - a gone session's scratch folder, untouched for 3 days;
 - build output (`CACHEDIR.TAG`: Cargo's `target`, uv's `.venv`) untouched for a day, in the scratch folders
   and /tmp, unless a process works in it.
 
-Once the reports look right, it does what it says. The rest of the plan:
+A folder goes only while it's a real one (never a link) inside the scratch folders or /tmp, and never one of
+those itself. Source, git folders and live worktrees aren't touched.
+
+Still to come:
 
 - **An agent is despawned:** its processes stop (TERM, then KILL after 10 s), and its scratch folder goes to
   a trash folder that's emptied after a day.
 - **A session's leftover processes:** a process attributed to a session that has gone, or one with no
   terminal whose parent is launchd or init and that has used no CPU for an hour, is stopped. An agent can
   keep one for longer (`pointman keep <pid> 2h`).
-- **Build output** (a folder marked with `CACHEDIR.TAG`, as Cargo's are, Xcode's DerivedData, a `.venv`)
-  untouched for a day is deleted, in scratch folders and /tmp alike. Source and git folders are never
-  touched; a worktree goes only with its agent.
+- **Xcode's DerivedData** (it has no `CACHEDIR.TAG`) untouched for a day, as build output is. A worktree goes
+  only with its agent.
 - **Simulators** not booted for a day are erased (they keep their names), and booted ones with no
   `xcodebuild` or `simctl` using them for 30 minutes are shut down.
 - **Disk low** (under 10% or 50 GB free): the oldest build output goes first, then caches untouched for a

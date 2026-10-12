@@ -87,3 +87,10 @@ key = "app.compose.vim"
 type = "bool"
 default = false
 doc = "Vim keys in the Mac's reply box: Esc goes to normal mode (motions, operators, counts, visual), i back to typing, Return sends in either."
+
+# James, thread 7945 [7946]: Today built from sections you choose and order, extensions' among them (docs/dev/today.md)
+[[setting]]
+key = "app.today.sections"
+type = "sections"
+default = ["rings", "needs_you", "todos", "done"]
+doc = "Today's sections, in the order shown: core's `rings`, `needs_you` (waiting on you), `todos` and `done` (done today), and an extension's as `ext:<extension>/<id>`. One that isn't listed isn't shown. Set it in app.toml (`[today] sections = [...]`) or with `pointman config set app.today.sections todos,needs_you,done`; `GET …/today?available=1` lists the ids you can use."

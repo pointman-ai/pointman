@@ -127,6 +127,9 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Today.swift
         group: Shared
+      # Today's sections, your todos and their history (docs/dev/today.md)
+      - path: ../ios/MessageBoard/Today
+        group: Shared
       - path: ../ios/MessageBoard/Support/Pairing.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/MachineHealth.swift
@@ -284,6 +287,8 @@ targets:
       - path: ../ios/MessageBoardTests/GitHubViewerTests.swift
       # panes' frames, patches and blocks (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/Panes
+      # Today's sections, store and look (shared with the iOS tests)
+      - path: ../ios/MessageBoardTests/Today
       # theme files: the TOML reader, the schema's checks, the built-ins, yours (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/ThemeTests.swift
       # keys.toml, triggers and yours over the defaults (shared with the iOS tests)

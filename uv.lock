@@ -714,6 +714,7 @@ dependencies = [
     { name = "pyjwt", extra = ["crypto"] },
     { name = "qrcode" },
     { name = "tomlkit" },
+    { name = "tzdata" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -755,6 +756,7 @@ requires-dist = [
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.0" },
     { name = "qrcode", specifier = ">=8.2" },
     { name = "tomlkit", specifier = ">=0.15.1" },
+    { name = "tzdata", specifier = ">=2024.1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.54.0" },
 ]
 provides-extras = ["s3", "postgres", "local"]

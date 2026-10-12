@@ -637,6 +637,9 @@ impl Extensions {
         if manifest.id() != id || !manifest.runs_here() {
             return None; // a behaviour, or a service
         }
+        for why in manifest.today().1 {
+            warn!("extension {id}: {why}; left out of Today");
+        }
         let mut roots: Vec<PathBuf> = manifest.permissions.folders.iter().map(|f| expand(f)).collect();
         if let Some(dailies) = self.agent_toml().get("root").and_then(|r| r.as_str()) {
             roots.push(expand(dailies));
@@ -919,12 +922,17 @@ impl Extensions {
     }
 
     fn offered(&self) -> Vec<Extension> {
-        self.hosts
-            .lock()
-            .unwrap()
-            .values()
-            .map(|h| Extension { id: h.id.clone(), version: h.manifest.version().into(), state: h.state().into() })
-            .collect()
+        self.hosts.lock().unwrap().values().map(|h| Self::reported(h, h.state())).collect()
+    }
+
+    /// One extension as hello and `update` carry it: its state, and its sections for Today that check.
+    fn reported(h: &Host, state: &str) -> Extension {
+        Extension {
+            id: h.id.clone(),
+            version: h.manifest.version().into(),
+            state: state.into(),
+            today: h.manifest.today().0,
+        }
     }
 
     /// The kinds these running extensions take now (a command with `ready_when` while its status says
@@ -966,10 +974,7 @@ impl Extensions {
         let states: Vec<(Arc<Host>, String)> =
             self.hosts.lock().unwrap().values().map(|h| (h.clone(), h.state().to_string())).collect();
         let running: Vec<Arc<Host>> = states.iter().filter(|(_, s)| s == "running").map(|(h, _)| h.clone()).collect();
-        let extensions = states
-            .iter()
-            .map(|(h, s)| Extension { id: h.id.clone(), version: h.manifest.version().into(), state: s.clone() })
-            .collect();
+        let extensions = states.iter().map(|(h, s)| Self::reported(h, s)).collect();
         let mut kinds = self.base_kinds.lock().unwrap().clone();
         let manages = self.manages();
         if manages {
@@ -2069,6 +2074,34 @@ for line in sys.stdin:
         assert!(!restart.is_finished());
         drop(moving);
         assert_eq!(restart.await.unwrap(), ["started demo 0.2.0 again"]);
+        x.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Today (docs/dev/today.md): hello and `update` carry each extension's `[[today]]` sections that check,
+    /// and leave out the ones that don't, without keeping the extension from starting.
+    #[tokio::test]
+    async fn the_offer_carries_todays_sections() {
+        let Some(py) = python3() else { return };
+        let dir = std::env::temp_dir().join(format!("mbn-today-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        install_demo(&dir, "0.1.0", 10);
+        let toml = dir.join("ext/demo/0.1.0/extension.toml");
+        let mut text = std::fs::read_to_string(&toml).unwrap();
+        text.push_str(
+            "[[panes]]\nid = \"counter\"\ntitle = \"Counter\"\nformat = \"blocks\"\nopens = [\"menu\"]\n\
+             [[today]]\nid = \"count\"\ntitle = \"Count\"\npane = \"counter\"\n\
+             [[today]]\nid = \"lost\"\ntitle = \"Lost\"\npane = \"nope\"\n",
+        );
+        std::fs::write(&toml, text).unwrap();
+        let x = demo_node(&dir, py);
+        assert_eq!(x.follow().await, ["started demo 0.1.0"]);
+        let (offer, _) = x.offer();
+        let demo = offer.extensions.iter().find(|e| e.id == "demo").unwrap();
+        assert_eq!(
+            serde_json::to_value(&demo.today).unwrap(),
+            json!([{"id": "count", "title": "Count", "pane": "counter", "target": {}}])
+        );
         x.stop();
         let _ = std::fs::remove_dir_all(&dir);
     }

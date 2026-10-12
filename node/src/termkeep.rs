@@ -1465,6 +1465,8 @@ mod tests {
         assert!(log_path(&dir.0, "term_2").exists(), "a log says why: it stays");
         let accepted = tokio::time::timeout(Duration::from_millis(100), live.accept()).await;
         assert!(accepted.is_err(), "found connected to a keeper");
+        // unlocked, not just closed: a child another test is forking shares the lock until it execs
+        assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_UN) }, 0);
         drop(lock);
         assert!(found(&dir.0).await.is_empty());
         assert!(found(&dir.0.join("nothing")).await.is_empty());

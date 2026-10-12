@@ -170,7 +170,9 @@ that's unique in the pane; containers have `children`.
 | `stat` | `label`, `value`, `delta`, `tone` | A tile |
 | `meter` | `label`, `value`, `max`, `tone`, `note` | A bar, such as an account's 5 hours |
 | `table` | `columns`, `rows` (each with an `id`), `tap` (bool) | A table. A tapped row sends `tap` |
-| `list` | `items: [{id, title, subtitle, badge, icon, tone}]`, `tap`, `more` (bool) | Rows. `more` sends `scroll_end` |
+| `list` | `items: [{id, title, subtitle, badge, icon, tone, link, avatar, at, context, note, swipe}]`, `tap`, `more` (bool), `limit`, `style` (`rows`, `cards`, `lines`) | Rows in a box (`rows`), each a card as Today's Waiting on you (`cards`), or a line each as its Done today (`lines`). A row opens its `link`, else sends `tap`; `swipe: [{id, title, tone}]` (at most 2) sends `swipe {item, action}`; `limit` shows that many, then "Show all N"; `more` sends `scroll_end` ([today.md](today.md#blocks-added-panesmd-blocks-version-2)) |
+| `ring` | `value`, `of`, `fill` (0–1), `tone`, `title`, `detail`, `link` | A number in a ring, as Today's; a `stack` (h) of them is Today's row of rings. A tap opens `link` |
+| `checklist` | `items: [{id, text, done, link}]`, `add: {placeholder}` or null, `reorder` (bool) | Rows with a tick, as Today's todos. Sends `check`, `uncheck`, `add`, `edit`, `move` and `delete` ([today.md](today.md#inputs)) |
 | `chart` | `spec` (chart/v1) | As in posts |
 | `code` | `text`, `language`, `path`, `lines: [from, to]`, `start` (first line's number) | Highlighted code, scrolled to `lines` |
 | `diff` | `files: [{path, previous_path, status, additions, deletions, patch}]`, `lines` | Unified diffs, one file after another (GitHub's `patch` as it is) |
@@ -181,7 +183,7 @@ that's unique in the pane; containers have `children`.
 | `credential` | `form` (one of the extension's `[[credentials]]`), `title`, `label` | The extension's credentials form, opened in place in the pane: Sign in where the form can (MB-216), or paste a value, sealed on the device as `/rota add` is. Once it's in the vault the pane gets `tap` with the block's id and `"added"`. No secret ever passes through the pane |
 | `empty` | `title`, `note` | A placeholder: nothing here yet, or what went wrong |
 
-- **`tone`** (stat, meter, list items, actions' buttons) is one of five (loupe, 5179 [5288]): `good`
+- **`tone`** (stat, meter, ring, list items and their swipes, actions' buttons) is one of five (loupe, 5179 [5288]): `good`
   (green: done or healthy), `warn` (orange: close to a limit), `bad` (red: needs you), `info` (blue: new
   or working) and `neutral` (grey, the default). The apps read a few synonyms (`ok`, `error`, `accent`)
   as the nearest of these, but extensions send these five.
@@ -461,6 +463,9 @@ JSON-RPC over the extension's stdio (`extensions/host`), as its commands are:
   so a file goes back only to the app that asked; nothing is stored or served over HTTP. The page can
   reach nothing outside that scheme, and `postMessage({kind, block, value})` from it becomes `input`.
 - SDKs (Python and Rust) get `Pane` helpers: `open`, `set`, `patch`, `on_input`.
+- **In Today:** a `blocks` pane can also be a section of Today, with `[[today]]` naming it
+  ([today.md](today.md#extensions-sections)). It opens as any pane does, on the section's `target`, and
+  Today shows its first screen.
 
 ## Safety
 

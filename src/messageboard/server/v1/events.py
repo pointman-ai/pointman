@@ -22,7 +22,7 @@ from .. import board, decisions
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, workspace
 from .conversations import actor, list_channels, needs_you_items, posts_out, present_out, status_out
-from .models import EventCounts, EventOut, EventPage, ThemesVersion
+from .models import EventCounts, EventOut, EventPage, ThemesVersion, TodayUpdated
 
 router = APIRouter()
 GAP_AFTER = 5000      # (runs' progress makes many events: an hour away mustn't mean a reload)
@@ -31,6 +31,7 @@ POSTS = {"thread.created", "post.created", "post.edited", "reaction.changed", "q
          "permission.updated", "folder.updated"}
 COUNTED = {"thread.created", "post.created", "post.deleted", "thread.read"}       # they change your badges
 MEMBERS = ("member.created", "member.updated")
+TODAY_BITS = {"rings": 1, "needs_you": 2, "todos": 4, "done": 8}     # a today.updated's subject (v1/today.py)
 
 
 def cursor_of(value: str | None) -> int | None:
@@ -189,7 +190,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                                                           "run.updated", "agent.updated", "job.updated",
                                                           "work.updated", "layout.updated", "config.updated",
                                                           "themes.updated", "project.updated", "channel.updated",
-                                                          "node.updated", "needs_you.changed", "device.updated", *MEMBERS)
+                                                          "node.updated", "needs_you.changed", "device.updated",
+                                                          "today.updated", *MEMBERS)
                             or r["kind"].startswith("item.")
                             else encode("post", r["subject"]),
                             run=run, agent=agents.get(r["subject"]) if r["kind"] == "agent.updated" else None,
@@ -215,7 +217,9 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                             if r["kind"] == "channel.updated" else None,
                             member=members.get((r["workspace_id"], r["subject"])) if r["kind"] in MEMBERS else None,
                             node=nodes.get((r["workspace_id"], r["subject"])) if r["kind"] == "node.updated" else None,
-                            needs_you=needs.get(r["workspace_id"]) if r["kind"] == "needs_you.changed" else None))
+                            needs_you=needs.get(r["workspace_id"]) if r["kind"] == "needs_you.changed" else None,
+                            today=TodayUpdated(sections=[s for s, bit in TODAY_BITS.items() if r["subject"] & bit],
+                                               version=r["id"]) if r["kind"] == "today.updated" else None))
     return out
 
 

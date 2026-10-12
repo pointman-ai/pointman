@@ -139,9 +139,10 @@ struct BoardV1 {
 
     /// Everything the first screen needs, in one request (GET …/launch): each part the model of the route
     /// it stands for, nil with its reason in `errors` if that part failed. `since` (the app's local
-    /// midnight): the runs at work, the inbox and the tasks closed since then.
+    /// midnight): the runs at work, the inbox and the tasks closed since then; `tz` (your zone): Today for your day.
     func launch(in ws: String, since: Date) async throws -> Launch {
-        switch try await client.launch(path: .init(ws: ws), query: .init(since: BoardV1.fractional.string(from: since))) {
+        switch try await client.launch(path: .init(ws: ws), query: .init(since: BoardV1.fractional.string(from: since),
+                                                                         tz: TimeZone.current.identifier)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't read `since`.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)

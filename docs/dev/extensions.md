@@ -131,6 +131,8 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | | `clients` | no | Whose runs it hears about: any of `claude` (the default), `codex`, `gemini` |
 | `credentials[]` | `id`, `title`, `item` | for what it needs from a person | A form the apps draw (MB-154): `help` (where to get the value), `item` (the vault item it's stored as: `rota.{label}` asks for a label too; `permissions.secrets` must cover it), `value` (a regular expression a pasted value must match), `placeholder`, `needed` (default 1). The node reports each form with how many items this machine holds (`have`), and health asks for one (a `credential` part, needing `auth`) until there are `needed`. The apps offer an Add button on that part, and the form for a slash command that names it (`form`); `pointman add` says what's needed. `sign_in = true`: the extension can sign the person in itself (MB-216), so the apps offer **Sign in** too: core queues `credential.sign_in` for the machine, the extension's `credentials.sign_in` gives a link the person opens anywhere, the code that page shows goes back through core (kept in memory, given to the node once) as `credential.code`, the extension's `credentials.code` turns it into the value, and the node seals that to every machine core names and stores it as the form's item (agent/sign_in.py). Rota does it with `claude setup-token`. The form opens in place on the Mac, in the panel it was asked from, never as a sheet over the window; an extension's own pane can hold it too, as a `credential` block ([panes.md](panes.md#blocks-version-2)) |
 | `panels[]` | `id`, `title`, `description`, `command` | for the telemetry board | A panel people can add to the telemetry board (James, thread 649 [3962]): `command` answers as a slash command does, and its first chart block is the panel. `size` (`small`, `medium` (default), `full`) and `refresh` (its events that make the panel stale) are optional. See [Slash commands and blocks](#slash-commands-and-blocks) |
+| `panes[]` | `id`, `title`, `format` | no | A pane it fills: `blocks`, `board` or `page`, and `opens` (what can open it). See [panes.md](panes.md#on-the-node-the-extensions-side) |
+| `today[]` | `id`, `title`, `pane` | no | A section it adds to Today (James, thread 7945; [today.md](today.md#extensions-sections)): one of its own `blocks` `[[panes]]`, opened on `target` (a table, `{}` when left out). `id` as a pane's, once each, and the section is `ext:<extension id>/<id>`; `title` 1–60 characters; at most 8. The node reports them in `hello` and `update` (below); one that doesn't check is left out there, in the node's log with why, and never keeps the extension from running. People add the section in Edit Today |
 | `links[]` | `kind`, `match`, `show` | yes | How a link to the service shows in a post: a pill with the parts in `show`, in that order (James, thread 868 [1948]). `kind` is the service's name for it (`pull`), `match` what such a link looks like (`https://github.com/{owner}/{repo}/pull/{number}`). Parts: `state` (an icon, as the service draws it), `number`, `sha`, `title`, `checks` (CI: passing, failing, in progress), `lines` (+added −removed), `repo`. As with outputs, a new part is a change to the apps; an app skips a part it doesn't know |
 
 ### Outputs: the viewing half is data
@@ -450,7 +452,7 @@ How the node passes the process's life on to core ([`stream.md`](stream.md)):
 
 | Stream message | Direction | What the node does |
 |---|---|---|
-| `hello` | node → core | Carries `extensions: [{id, version, state}]`, and `kinds` includes each running extension's command kinds |
+| `hello` | node → core | Carries `extensions: [{id, version, state, today}]`, and `kinds` includes each running extension's command kinds. `today` is its `[[today]]` sections that check, as `[{id, title, pane, target}]`, left out when none |
 | `command` | core → node | Starts it in the extension that has the kind, as `command.start` |
 | `cancel` | core → node | Passes it on as `command.cancel` |
 | `update` | node → core | Sent when an extension starts, stops or fails: the new `kinds` and `extensions`, without reconnecting. Core sends the new kinds' jobs at once |
@@ -463,6 +465,8 @@ shipwright's part; what it needs from the manifest:
 - **Per node:** each extension installed, its version, state (`installing`, `running`, `failed`,
   `off`), settings, and its latest events. The node reports these in `hello`, then in `update`
   when one changes; `/api/nodes` shows them.
+- **Today:** each extension's `today` in `hello` and `update` is what core lists in Today's `available`
+  ([today.md](today.md#extensions-sections)).
 - **Routing:** the stream's `hello` gains `extensions: [{id, version, state}]`, and its `kinds` include
   each running extension's command kinds. Core sends a command only to a node that has it running,
   is on the machine the request names (if it names one), and meets `ready_when`. The stream already

@@ -20,7 +20,7 @@ final class AppSettingsTests: XCTestCase {
         let max: Double?
     }
 
-    static let types: Set<String> = ["enum", "bool", "number", "handles", "theme"]
+    static let types: Set<String> = ["enum", "bool", "number", "handles", "theme", "sections"]
 
     private func load() throws -> [Setting] {
         let folder = try XCTUnwrap(Bundle.main.url(forResource: "settings", withExtension: nil), "no settings/ in the app")
@@ -79,7 +79,7 @@ final class AppSettingsTests: XCTestCase {
                 let (lo, hi, d) = (try XCTUnwrap(s.min, s.key), try XCTUnwrap(s.max, s.key), try XCTUnwrap(s.value.double, s.key))
                 XCTAssertTrue(lo <= d && d <= hi, "\(s.key): \(d) from \(lo) to \(hi)")
             case "bool": XCTAssertNotNil(s.value.bool, s.key)
-            case "handles": if case .array = s.value {} else { XCTFail("\(s.key): a list") }
+            case "handles", "sections": if case .array = s.value {} else { XCTFail("\(s.key): a list") }
             default: XCTAssertNotNil(s.value.string, s.key)
             }
         }
@@ -114,6 +114,11 @@ final class AppSettingsTests: XCTestCase {
                 for b in [true, false] { XCTAssertEqual(try read(s.key, .bool(b)), .bool(b), s.key) }
             case "handles":
                 XCTAssertEqual(try read(s.key, .array([.string("scene"), .string("cairn")])), .array([.string("scene"), .string("cairn")]))
+            case "sections":
+                // in the order written, never sorted; each once
+                XCTAssertEqual(try read(s.key, .array([.string("todos"), .string("ext:github/reviews"), .string("rings"), .string("todos")])),
+                               .array([.string("todos"), .string("ext:github/reviews"), .string("rings")]), s.key)
+                XCTAssertEqual(try read(s.key, .array([])), .array([]), "\(s.key): none shown is a choice")
             default:
                 XCTAssertEqual(try read(s.key, .string("miami")), .string("miami"), s.key)
             }

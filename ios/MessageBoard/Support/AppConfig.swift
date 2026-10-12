@@ -161,6 +161,15 @@ struct AppConfig: Codable, Equatable {
         return min(1, max(0, v))
     }
 
+    /// Today's sections in your order (docs/dev/today.md): core's (`rings`, `needs_you`, `todos`, `done`) and
+    /// extensions' (`ext:<extension>/<id>`). One not listed isn't shown; each once, in the order written.
+    static let todayKey = "app.today.sections"
+    var todaySections: [String] {
+        guard case .array(let list)? = values[Self.todayKey] else { return TodayPage.defaultOrder }
+        var seen = Set<String>()
+        return list.compactMap(\.string).filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
     /// Every setting read above and what it reads as (with nothing set: its default). settings/app.toml lists
     /// the same ones with the same defaults and ranges (AppSettingsTests): a new setting goes in all three.
     static let reads: [String: @Sendable (AppConfig) -> JSONValue] = [
@@ -174,6 +183,7 @@ struct AppConfig: Codable, Equatable {
         terminalThemeKey: { .string($0.terminalTheme) },
         vignetteKey: { .number($0.vignette) },
         vimKey: { .bool($0.composeVim) },
+        todayKey: { .array($0.todaySections.map(JSONValue.string)) },
     ]
 }
 

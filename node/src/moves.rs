@@ -130,6 +130,11 @@ pub fn resume_folder(transcript: &Path, pane_cwd: Option<&str>) -> Result<String
     ))
 }
 
+/// Claude Code's own folder: `$CLAUDE_CONFIG_DIR`, else `~/.claude`.
+pub fn claude_dir() -> PathBuf {
+    std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| crate::config::home().join(".claude"))
+}
+
 /// The process that has a conversation open, if one does: Claude Code's session registry
 /// (`<claude dir>/sessions/<pid>.json`, `sessionId`), for a process that's still there.
 pub fn running(claude_dir: &Path, session_id: &str) -> Option<i64> {
@@ -320,13 +325,10 @@ impl Moves {
             let own = self.sessions.herdr_session().to_string();
             return match self.locate(&id).await {
                 Some((s, _)) if s == own => {
-                    Err(format!("conversation {id} runs in the node's own herdr session already"))
+                    Err(format!("its conversation runs in the node's own herdr session ({own})"))
                 }
                 Some((s, p)) => self.find_in_pane(ask, &s, &p).await,
-                None => Err(format!(
-                    "conversation {id} runs outside herdr (pid {pid}), where the node can't end it: end it there, then \
-                     move it again"
-                )),
+                None => Err(format!("it runs outside herdr (pid {pid}): end it there, then move it again")),
             };
         }
         let folder = crate::runs::off_runtime(|| {
@@ -420,8 +422,21 @@ impl Moves {
         }
     }
 
-    /// Whether it would move, changing nothing: what's there, and that it can start here.
+    /// The pane of the agent's session in the node's own herdr session, if it has one open there.
+    async fn in_node(&self, handle: &str) -> Option<String> {
+        let req = sessions::Request { op: "session.status".into(), handle: Some(handle.into()), ..Default::default() };
+        let status = self.sessions.handle(req).await.ok()?;
+        status["state"].as_str().filter(|s| !matches!(*s, "missing" | "exited"))?;
+        Some(status["pane"].as_str().unwrap_or_default().to_string())
+    }
+
+    /// Whether it would move, changing nothing: what's there, and that it can start here. `state` is `in_node`
+    /// when the agent's session is open in the node already: nothing to move.
     async fn check(&self, ask: &Ask) -> Answer {
+        if let Some(pane) = self.in_node(&ask.handle).await {
+            return Ok(json!({"ok": true, "machine": self.machine, "herdr_session": self.sessions.herdr_session(),
+                             "state": "in_node", "pane": pane}));
+        }
         let found = self.find(ask).await?;
         let plan = self.waker.plan_move(&Self::spec(ask, &found)).await?;
         let state = match found.status {
@@ -489,12 +504,15 @@ impl Moves {
         );
         let me = self.clone();
         let first = self.status(&handle);
+        // core's wakes and prompts for it wait until it's moved (its session elsewhere is open until then)
+        self.waker.hold(&handle);
         tokio::spawn(async move {
             let wait = ask.wait_secs.map(Duration::from_secs).unwrap_or(IDLE_WAIT);
             let out = match found.herdr.is_some() {
                 true => me.clone().run(&ask, found, spec, cancel, wait).await,
                 false => me.clone().run_closed(&ask, spec).await,
             };
+            me.waker.release(&ask.handle, out.is_ok()).await;
             match out {
                 Ok(()) => me.end(&ask.handle, "done", None),
                 Err((state, why)) => {

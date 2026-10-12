@@ -52,6 +52,19 @@ pub struct Extension {
     pub version: String,
     #[serde(default)]
     pub state: String,
+    /// Its sections for Today, from its manifest's `[[today]]` (docs/dev/today.md); left out when none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub today: Vec<TodaySection>,
+}
+
+/// A section an extension adds to Today: one of its blocks panes (`pane`), opened on `target`. Core
+/// calls it `ext:<extension>/<id>`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct TodaySection {
+    pub id: String,
+    pub title: String,
+    pub pane: String,
+    pub target: Value,
 }
 
 /// What the node takes: sent in `hello`, and in `update` when it changes.
@@ -239,13 +252,38 @@ mod tests {
         );
         let offer = Offer {
             kinds: vec!["node_ping".into(), "resolve_render".into()],
-            extensions: vec![Extension { id: "resolve".into(), version: "1.0.0".into(), state: "running".into() }],
+            extensions: vec![Extension {
+                id: "resolve".into(),
+                version: "1.0.0".into(),
+                state: "running".into(),
+                today: vec![],
+            }],
         };
         let v: Value = serde_json::to_value(Update::new(&offer)).unwrap();
         assert_eq!(
             v,
             serde_json::json!({"t": "update", "kinds": ["node_ping", "resolve_render"],
                                "extensions": [{"id": "resolve", "version": "1.0.0", "state": "running"}]})
+        );
+        let section = TodaySection {
+            id: "accounts".into(),
+            title: "Accounts".into(),
+            pane: "accounts".into(),
+            target: serde_json::json!({}),
+        };
+        let offer = Offer {
+            kinds: vec![],
+            extensions: vec![Extension {
+                id: "rota".into(),
+                version: "0.9.1".into(),
+                state: "running".into(),
+                today: vec![section],
+            }],
+        };
+        let v: Value = serde_json::to_value(Update::new(&offer)).unwrap();
+        assert_eq!(
+            v["extensions"][0]["today"],
+            serde_json::json!([{"id": "accounts", "title": "Accounts", "pane": "accounts", "target": {}}])
         );
     }
 

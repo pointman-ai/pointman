@@ -8,6 +8,8 @@ use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::proto::TodaySection;
+
 #[derive(Deserialize, Debug, Clone)]
 pub struct Manifest {
     pub extension: Ext,
@@ -23,6 +25,10 @@ pub struct Manifest {
     pub credentials: Vec<Credential>,
     #[serde(default)]
     pub panes: Vec<PaneDecl>,
+    /// Its sections for Today (`[[today]]`), as written: [`Manifest::today`] checks them, so one that
+    /// doesn't check is left out and never keeps the extension from running.
+    #[serde(default)]
+    pub today: Option<toml::Value>,
     #[serde(default)]
     pub mcp: Option<toml::Value>,
     #[serde(default)]
@@ -86,6 +92,11 @@ pub struct PaneDecl {
     pub format: String,
 }
 
+/// At most this many Today sections per extension; core keeps no more either.
+pub const MAX_TODAY: usize = 8;
+/// A section's `target` as JSON, at most: what core's `POST …/panes` takes.
+const MAX_TARGET: usize = 4096;
+
 fn claude_only() -> Vec<String> {
     vec!["claude".into()]
 }
@@ -107,6 +118,14 @@ pub struct Credential {
     pub needed: u32,
     #[serde(default)]
     pub sign_in: bool,
+}
+
+/// A pane's id, as manifest.py's: `^[a-z0-9][a-z0-9_-]{0,63}$`.
+fn pane_id(id: &str) -> bool {
+    let mut chars = id.chars();
+    chars.next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && id.len() <= 64
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
 }
 
 fn any_value() -> String {
@@ -168,6 +187,61 @@ impl Manifest {
         self.panes.iter().find(|p| p.id == id)
     }
 
+    /// Its `[[today]]` sections that check (docs/dev/today.md, "Extensions' sections"), as the node reports
+    /// them to core, and why each other one was left out. Core's manifest.py has the same rules: an `id`
+    /// as a pane's, once each; a `title` of 1–60 characters; `pane` one of its own `[[panes]]`, of format
+    /// `blocks` (Today opens it as a blocks pane); `target` a table (`{}` when left out) of at most 4096
+    /// bytes as JSON; at most [`MAX_TODAY`].
+    pub fn today(&self) -> (Vec<TodaySection>, Vec<String>) {
+        let (mut ok, mut problems): (Vec<TodaySection>, Vec<String>) = (vec![], vec![]);
+        let entries = match &self.today {
+            None => return (ok, problems),
+            Some(toml::Value::Array(a)) => a.as_slice(),
+            Some(_) => return (ok, vec!["today: a list of tables, as [[today]]".into()]),
+        };
+        for (n, entry) in entries.iter().enumerate() {
+            match self.today_section(entry) {
+                Ok(s) if ok.iter().any(|o| o.id == s.id) => {
+                    problems.push(format!("today {}: there's one already", s.id))
+                }
+                Ok(s) if ok.len() == MAX_TODAY => problems.push(format!("today {}: at most {MAX_TODAY}", s.id)),
+                Ok(s) => ok.push(s),
+                Err(why) => problems.push(format!("today #{}: {why}", n + 1)),
+            }
+        }
+        (ok, problems)
+    }
+
+    fn today_section(&self, entry: &toml::Value) -> Result<TodaySection, String> {
+        let t = entry.as_table().ok_or("a table")?;
+        let text = |key: &str| t.get(key).and_then(toml::Value::as_str).ok_or(format!("{key}: a string"));
+        let id = text("id")?;
+        if !pane_id(id) {
+            return Err(format!("id {id:?}: as a pane's, lowercase letters, digits, _ and -"));
+        }
+        let title = text("title")?;
+        if !(1..=60).contains(&title.chars().count()) {
+            return Err(format!("{id}: title: 1–60 characters"));
+        }
+        let pane = text("pane")?;
+        match self.pane(pane) {
+            None => return Err(format!("{id}: pane {pane:?} isn't one of its [[panes]]")),
+            Some(p) if p.format != "blocks" => {
+                return Err(format!("{id}: pane {pane:?} is a {} pane; Today opens blocks panes", p.format))
+            }
+            Some(_) => {}
+        }
+        let target = match t.get("target") {
+            None => Value::Object(Default::default()),
+            Some(v @ toml::Value::Table(_)) => serde_json::to_value(v).map_err(|e| format!("{id}: target: {e}"))?,
+            Some(_) => return Err(format!("{id}: target: a table, as {{}} or {{url = \"…\"}}")),
+        };
+        if target.to_string().len() > MAX_TARGET {
+            return Err(format!("{id}: target: at most {MAX_TARGET} bytes as JSON"));
+        }
+        Ok(TodaySection { id: id.into(), title: title.into(), pane: pane.into(), target })
+    }
+
     /// Whether it may open the vault item `name`: listed, or under a listed `prefix.*` (manifest.py's
     /// Permissions.allows_secret).
     pub fn allows_secret(&self, name: &str) -> bool {
@@ -222,6 +296,62 @@ mod tests {
         assert_eq!((view.title.as_str(), view.format.as_str()), ("GitHub", "blocks"));
         assert_eq!(m.pane("board").unwrap().format, "board");
         assert!(m.pane("page").is_none() && manifest("").panes.is_empty());
+    }
+
+    #[test]
+    fn todays_sections_that_check_are_kept_and_the_rest_left_out() {
+        let panes = "[[panes]]\nid = \"accounts\"\ntitle = \"Accounts\"\nformat = \"blocks\"\n\
+                     [[panes]]\nid = \"board\"\ntitle = \"Board\"\nformat = \"board\"\n";
+        let m = manifest(&format!(
+            "{panes}[[today]]\nid = \"accounts\"\ntitle = \"Accounts\"\npane = \"accounts\"\n\
+             [[today]]\nid = \"one-repo\"\ntitle = \"Reviews\"\npane = \"accounts\"\ntarget = {{repo = \"a/b\", n = 2}}\n\
+             something_new = true\n\
+             [[today]]\nid = \"accounts\"\ntitle = \"Again\"\npane = \"accounts\"\n\
+             [[today]]\nid = \"board\"\ntitle = \"Board\"\npane = \"board\"\n\
+             [[today]]\nid = \"gone\"\ntitle = \"Gone\"\npane = \"nope\"\n\
+             [[today]]\nid = \"Caps\"\ntitle = \"Caps\"\npane = \"accounts\"\n\
+             [[today]]\nid = \"untitled\"\ntitle = \"\"\npane = \"accounts\"\n\
+             [[today]]\nid = \"aimed\"\ntitle = \"Aimed\"\npane = \"accounts\"\ntarget = \"x\"\n\
+             [[today]]\ntitle = \"No id\"\npane = \"accounts\"\n"
+        ));
+        let (ok, problems) = m.today();
+        let got: Vec<Value> = ok.iter().map(|s| serde_json::to_value(s).unwrap()).collect();
+        assert_eq!(
+            got,
+            [
+                serde_json::json!({"id": "accounts", "title": "Accounts", "pane": "accounts", "target": {}}),
+                serde_json::json!({"id": "one-repo", "title": "Reviews", "pane": "accounts", "target": {"repo": "a/b", "n": 2}}),
+            ]
+        );
+        let says = |bit: &str| problems.iter().any(|p| p.contains(bit));
+        assert!(says("today accounts: there's one already"), "{problems:?}");
+        assert!(says("board: pane \"board\" is a board pane; Today opens blocks panes"), "{problems:?}");
+        assert!(says("gone: pane \"nope\" isn't one of its [[panes]]"), "{problems:?}");
+        assert!(says("id \"Caps\""), "{problems:?}");
+        assert!(says("untitled: title: 1–60 characters"), "{problems:?}");
+        assert!(says("aimed: target: a table"), "{problems:?}");
+        assert!(says("today #9: id: a string"), "{problems:?}");
+        assert_eq!(problems.len(), 7, "{problems:?}");
+        assert_eq!(manifest(panes).today(), (vec![], vec![]));
+        // not a list of tables: none kept, and the extension still loads
+        let m: Manifest = toml::from_str("today = 3\n[extension]\nid = \"rota\"\nversion = \"0.9.1\"\n").unwrap();
+        let (ok, problems) = m.today();
+        assert!(ok.is_empty() && problems == ["today: a list of tables, as [[today]]"]);
+    }
+
+    #[test]
+    fn at_most_eight_sections_and_a_small_target() {
+        let mut text = "[[panes]]\nid = \"p\"\ntitle = \"P\"\nformat = \"blocks\"\n".to_string();
+        for n in 0..9 {
+            text.push_str(&format!("[[today]]\nid = \"s{n}\"\ntitle = \"S\"\npane = \"p\"\n"));
+        }
+        text.push_str(&format!(
+            "[[today]]\nid = \"big\"\ntitle = \"B\"\npane = \"p\"\ntarget = {{x = \"{}\"}}\n",
+            "a".repeat(5000)
+        ));
+        let (ok, problems) = manifest(&text).today();
+        assert_eq!(ok.len(), MAX_TODAY);
+        assert_eq!(problems, ["today s8: at most 8", "today #10: big: target: at most 4096 bytes as JSON"]);
     }
 
     #[test]

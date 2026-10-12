@@ -232,13 +232,13 @@ final class RenderTests: XCTestCase {
         let working = try [run(1, "shipwright", "Shipwright", "running", ago: 840), run(2, "boardsmith", "Boardsmith", "running", ago: 300)]
         let today = try working + [run(3, "loupe", "Loupe", "done", ago: 5000), run(4, "patchbay", "Patchbay", "done", ago: 7000),
                                    run(5, "scene", "Scene", "done", ago: 9000)]
-        let state = TodayState(needs: needs, working: working, today: today, machinesOnline: 2, machines: 2,
-                               done: TodayState.results(events, since: now - 86_400))
+        let state = TodayStateBefore(needs: needs, working: working, today: today, machinesOnline: 2, machines: 2,
+                               done: TodayStateBefore.results(events, since: now - 86_400))
         XCTAssertEqual(state.done.count, 2, "only ✅ results, not the decision")
-        try render("today", TodayContent(state: state, loaded: true, open: { _ in }).background { SkyBackground() },
+        try render("today", TodayContent(page: TodayFake.page(state), order: TodayFake.lookOrder, loaded: true).background { SkyBackground() },
                    looks: [(.light, .large), (.dark, .large), (.dark, .accessibility3)])
         for theme in ["dusk", "aurora", "loft"] {          // the themes you unlock, as designed
-            try render("today-\(theme)", TodayContent(state: state, loaded: true, open: { _ in })
+            try render("today-\(theme)", TodayContent(page: TodayFake.page(state), order: TodayFake.lookOrder, loaded: true)
                 .background { SkyBackground() }.environment(\.look, Look(theme)), looks: [(.dark, .large)])
         }
     }
@@ -250,12 +250,12 @@ final class RenderTests: XCTestCase {
         XCTAssertEqual(flavours.map(\.id), ["catppuccin-latte", "catppuccin-frappe", "catppuccin-macchiato", "catppuccin-mocha"])
         defer { for theme in flavours { defaults.removeObject(forKey: Backdrop.key(theme.id)) } }
         for theme in flavours { defaults.set(true, forKey: Backdrop.key(theme.id)) }
-        let state = TodayState(machinesOnline: 2, machines: 2)
+        let state = TodayStateBefore(machinesOnline: 2, machines: 2)
         for theme in flavours {
             try showing(theme) {
                 let page = VStack(alignment: .leading, spacing: 0) {
                     Text("Today").font(.largeTitle.bold()).padding(.horizontal, Space.l).padding(.top, 62)
-                    TodayContent(state: state, loaded: true, open: { _ in })
+                    TodayContent(page: TodayFake.page(state), order: TodayFake.lookOrder, loaded: true)
                 }
                     .frame(maxHeight: .infinity, alignment: .top).frame(height: 852)
                     .background { TodayBackdrop() }.background { SkyBackground() }
@@ -294,7 +294,7 @@ final class RenderTests: XCTestCase {
                                                    "thread": ["id": 649, "title": "UI/UX"],
                                                    "channel": ["id": 3, "name": "board-eng", "kind": "channel"]])]
         let working = try [run(1, "shipwright", "running"), run(2, "palette", "running")]
-        let state = TodayState(needs: needs, working: working, today: working + [try run(3, "loupe", "done")],
+        let state = TodayStateBefore(needs: needs, working: working, today: working + [try run(3, "loupe", "done")],
                                machinesOnline: 1, machines: 2)
         var picks = ThemeRegistry.shared.builtIns.map { ($0, false) }
         picks += try ["dawn", "pulse", "catppuccin-latte", "hackerman"].map { (try builtIn($0), true) }
@@ -325,7 +325,7 @@ final class RenderTests: XCTestCase {
                                                    "thread": ["id": 649, "title": "UI/UX"],
                                                    "channel": ["id": 3, "name": "board-eng", "kind": "channel"]])]
         let working = try [run(1, "shipwright", "running"), run(2, "palette", "running")]
-        let state = TodayState(needs: needs, working: working, today: working + [try run(3, "loupe", "done")],
+        let state = TodayStateBefore(needs: needs, working: working, today: working + [try run(3, "loupe", "done")],
                                machinesOnline: 1, machines: 2)
         func png<V: View>(_ view: V, _ scheme: ColorScheme, _ name: String) throws {
             let content = view.frame(width: 390, alignment: .topLeading)
@@ -343,7 +343,7 @@ final class RenderTests: XCTestCase {
                 try png(ThemeScene(theme: theme).frame(height: 360), theme.scheme, "scene-\(theme.id)")
                 try png(VStack(alignment: .leading, spacing: 0) {
                     Text("Today").font(.largeTitle.bold()).padding(.horizontal, Space.l).padding(.top, 62)
-                    TodayContent(state: state, loaded: true, open: { _ in })
+                    TodayContent(page: TodayFake.page(state), order: TodayFake.lookOrder, loaded: true)
                 }
                     .frame(maxHeight: .infinity, alignment: .top).frame(height: 852)
                     .background { TodayBackdrop() }.background { SkyBackground() }
@@ -372,11 +372,11 @@ final class RenderTests: XCTestCase {
         let themes = ThemeRegistry.shared.builtIns
         defer { for theme in themes { defaults.removeObject(forKey: Backdrop.key(theme.id)) } }
         for theme in themes { defaults.set(true, forKey: Backdrop.key(theme.id)) }
-        let state = TodayState(machinesOnline: 2, machines: 2)
+        let state = TodayStateBefore(machinesOnline: 2, machines: 2)
         for theme in themes {
             let page = VStack(alignment: .leading, spacing: 0) {    // the large title the screen has above it
                 Text("Today").font(.largeTitle.bold()).padding(.horizontal, Space.l).padding(.top, 62)
-                TodayContent(state: state, loaded: true, open: { _ in })
+                TodayContent(page: TodayFake.page(state), order: TodayFake.lookOrder, loaded: true)
             }
                 .frame(maxHeight: .infinity, alignment: .top).frame(height: 852)
                 .background { TodayBackdrop() }.background { SkyBackground() }
@@ -820,13 +820,13 @@ private struct Pills: View {
 /// One theme's palette on a page (testRenderPalettes).
 private struct PaletteSheet: View {
     let title: String
-    let state: TodayState
+    let state: TodayStateBefore
     let charts: [ChartSpec]
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.m) {
             Text(title).font(.title2.bold()).padding(.horizontal, Space.l).padding(.top, Space.l)
-            TodayContent(state: state, loaded: true, open: { _ in }).frame(height: 230, alignment: .top).clipped()
+            TodayContent(page: TodayFake.page(state), order: TodayFake.lookOrder, loaded: true).frame(height: 230, alignment: .top).clipped()
             VStack(alignment: .leading, spacing: Space.m) {
                 VStack(spacing: 0) {
                     row("UI/UX", open: true, badge: CountBadge(unread: 0, mentions: 2))

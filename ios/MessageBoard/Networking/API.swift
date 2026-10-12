@@ -103,6 +103,7 @@ struct API {
                 (try? JSONEncoder().encode(p)).flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }.flatMap(ConnectedProject.init)
             } },
             closed: got.closed?.items,
+            today: got.today.flatMap { (try? JSONEncoder().encode($0)).flatMap { try? JSONDecoder().decode(TodayPage.self, from: $0) } },
             errors: got.errors?.additionalProperties ?? [:])
     }
 
@@ -130,6 +131,8 @@ struct API {
         var projects: [ConnectedProject]?
         /// tasks done since `since`
         var closed: [BoardV1.Item]?
+        /// Today's sections in your order, for your day (docs/dev/today.md)
+        var today: TodayPage?
         /// the parts core couldn't make, and why
         var errors: [String: String]
     }
@@ -798,6 +801,42 @@ struct API {
     /// unless one is given; `url` is the page to open once the node has made it.
     func startSignIn(_ ext: String, machine: String? = nil) async throws -> Components.Schemas.ExtensionSignInOut {
         try await BoardV1.following(self).signIn(ext, machine: machine, in: try await ws())
+    }
+
+    // MARK: Today and your todos (docs/dev/today.md)
+
+    /// Today in your order, for this device's day: every section, or just `sections` (a `today.updated`'s);
+    /// `available` adds what you could add (Edit Today).
+    func today(sections: [String]? = nil, available: Bool = false) async throws -> TodayPage {
+        let ws = try await ws()
+        return try await v1Call(request("GET", "/v1/workspaces/\(ws)/today", query: [
+            "tz": TimeZone.current.identifier, "sections": sections?.joined(separator: ","), "available": available ? "1" : nil]))
+    }
+
+    /// Something done on one of core's sections (a tick, a swipe): the section as core has it now, or its
+    /// reason for saying no (a 422's `refused`).
+    func todayInput(section: String, block: String, input: JSONValue) async throws -> TodayAnswer {
+        let body = try JSONEncoder().encode(JSONValue.object(["section": .string(section), "block": .string(block), "input": input]))
+        let ws = try await ws()
+        let (data, response) = try await Wire.shared.data(for: request("POST", "/v1/workspaces/\(ws)/today/input",
+                                                                       query: ["tz": TimeZone.current.identifier], body: body))
+        if (response as? HTTPURLResponse)?.statusCode == 422,
+           let error = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? [String: Any],
+           let reason = (error["refused"] as? [String: Any])?["reason"] as? String ?? error["message"] as? String {
+            return .refused(reason)
+        }
+        return .took(try JSONDecoder().decode(TodaySection.self, from: try checked(data, response)))
+    }
+
+    /// Your todos on a day (`2026-10-11`; nil: today): done that day, and open at its end.
+    func todos(day: String? = nil) async throws -> TodoDay {
+        try await v1Call(request("GET", "/v1/me/todos", query: ["day": day, "tz": TimeZone.current.identifier]))
+    }
+
+    /// The days you had todos, newest first, before `before` (a day), with how many were done and left open.
+    func todoDays(before: String? = nil, limit: Int = 30) async throws -> [TodoDayCount] {
+        try await v1Call(request("GET", "/v1/me/todos/days", query: [
+            "tz": TimeZone.current.identifier, "before": before, "limit": String(limit)]))
     }
 
     // MARK: requests

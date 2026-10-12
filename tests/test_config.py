@@ -170,7 +170,7 @@ def test_the_list_of_app_settings_is_sound():
     assert len(names) == len(set(names)) and "app.vignette" in names
     for s in listed:
         assert person_config.KEY.fullmatch(s["key"]) and not s["key"].startswith("app.keys."), s
-        assert s["type"] in {"enum", "bool", "number", "handles", "theme"} and s["doc"], s
+        assert s["type"] in {"enum", "bool", "number", "handles", "theme", "sections"} and s["doc"], s
         d = s["default"]
         if s["type"] == "enum":
             assert d in s["values"], s
@@ -180,6 +180,8 @@ def test_the_list_of_app_settings_is_sound():
             assert s["min"] <= d <= s["max"], s
         elif s["type"] == "handles":
             assert d == [], s
+        elif s["type"] == "sections":
+            assert d == ["rings", "needs_you", "todos", "done"], s
         else:
             assert d == "auto", s
         person_config.check(s["key"], d)                                     # core keeps every default as it is
