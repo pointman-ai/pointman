@@ -401,7 +401,7 @@ private struct PaneMeter: View {
                 Spacer(minLength: Space.s)
                 Text("\(Int((part * 100).rounded()))%").font(.caption.monospacedDigit().weight(.medium)).foregroundStyle(color)
             }
-            DotProgress(value: part, tone: color)                 // dots, not a bar (brand v1)
+            DotProgress(value: part, tone: color, meter: true)    // dots, not a bar (brand v1): a level
             if let note {
                 Text(note).font(.caption).foregroundStyle(.secondary)
             }

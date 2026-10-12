@@ -167,6 +167,19 @@ final class BrandRenderTests: XCTestCase {
         try render("brand-dots", sheet, width: 560, looks: [(.light, .large), (.dark, .large)])
     }
 
+    /// A pane's meters (rota's usage) as levels: only their share lit, in their tone, at 0, 58 and 100% (thread 1018 [9112]).
+    func testRenderMeters() throws {
+        let sheet = VStack(alignment: .leading, spacing: Space.m) {
+            ForEach([(0, Tone.done), (0.58, Tone.warm), (1, Tone.needsYou)] as [(Double, Color)], id: \.0) { level, tone in
+                HStack {
+                    Text("\(Int(level * 100))%").font(.caption.monospacedDigit()).frame(width: 40, alignment: .leading)
+                    DotProgress(value: level, tone: tone, meter: true)
+                }
+            }
+        }.padding(Space.l)
+        try render("meters", sheet, width: 420, looks: [(.dark, .large)])
+    }
+
     /// The loader's loop at 30 frames a second, by night and by day, for its GIF.
     func testRenderBrandLoaderFrames() throws {
         for scheme in [ColorScheme.dark, .light] {

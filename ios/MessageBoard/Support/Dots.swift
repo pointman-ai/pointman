@@ -219,6 +219,10 @@ struct DotProgress: View {
     var tone: Color? = nil
     /// a dot's diameter, and so the row's height
     var dot: CGFloat = 6
+    /// a level, not work moving forward (a pane's meter: rota's usage): only its share lights, all in its tone, with
+    /// no frontier and no green "done" at the end. A meter at 0% lit its first dot, and at 100% turned its last one
+    /// green (James, thread 1018 [9112])
+    var meter = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -265,6 +269,14 @@ struct DotProgress: View {
                 return
             }
             let part = min(max(value.isFinite ? value : 0, 0), 1)
+            if meter {
+                let lit = Int((part * Double(n)).rounded())
+                for i in 0..<n {
+                    DotPaint.dot(context, at: at(i), radius: r,
+                                 i < lit ? follower.opacity(0.55 + 0.45 * Double(i + 1) / Double(lit)) : track)
+                }
+                return
+            }
             let done = part >= 1 ? n : min(n - 1, Int(part * Double(n)))
             for i in 0..<n {
                 if i < done {
