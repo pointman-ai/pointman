@@ -354,6 +354,13 @@ Uncommenting a line sets it; taking a line out puts the key back to its default.
 - `pointman config edit` opens app.toml in `$VISUAL` or `$EDITOR`, and sends what you changed when you close
   it. A mistake (an unknown key, a bad value, a clash, broken TOML) sends nothing and leaves the file as you
   saved it; the node does the same with a save it sees.
+- `--on <device|group>` (thread 7945; [config.md](config.md#per-device-and-per-group)): `mobile`, `desktop`, a
+  group of yours from app.toml's `[groups]`, or a device's name as in pane addresses. `set` and `unset` change
+  that layer, `app.<on>.toml` (`unset` takes the key off it, so what's under it shows); `get` and `list` show
+  what that device or group ends up with, each value followed by the file it comes from (`(app.mobile.toml)`,
+  `(default)`); `edit` opens its file. A clash of `app.keys.*` is checked on every device and group the change
+  reaches, and says which (`on iphone: …`). A name that's no group or device of yours is an error that lists
+  yours.
 
 Keeping the file in step is a three-way merge (node/src/appconfig.rs): the file, what was last written to
 it (`~/.local/state/message-board/app.toml.synced`), and core. Only the keys changed in the file since it
@@ -362,6 +369,13 @@ the keys it sets. `set` and `edit` send what's waiting in the file first; `list`
 and leave a file with unsent changes as it is. The Rust node does the same by itself: it writes the file
 when it connects and when core's `{"t": "config"}` frame says the settings changed (`GET /v1/node/config`,
 the person who approved the machine), and sends what you save in it (looked at every 2 s).
+
+Each group's and device's file is kept in step the same way, from `GET …/config?layers=1`, with its own record
+(`app.<on>.toml.synced`), and an edit of it goes to core with its `on`; app.toml's own go first, as they hold
+`[groups]`. Such a file holds only the keys its layer sets. When a layer has gone from core (its last key taken
+off, in a file or an app), its file is taken away, unless it was made by hand; a file taken away by hand is
+written again, as app.toml is, so empty a file to drop its layer. A file named for no group or device of yours,
+or with a mistake in it, is said once (the node's log; the CLI's stderr) and left as it is, and the others go on.
 
 Your token ("Your token"): `--token`, `$POINTMAN_TOKEN`, else agent.toml's `projects_token`.
 

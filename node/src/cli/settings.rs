@@ -4,10 +4,15 @@
 //! does, `set` checks the key and value, and an unknown key is an error. The list is built in (settings/
 //! app.toml, keys/keys.toml) and everything is checked here: core keeps what it's sent (thread 649 [7053]).
 //!
+//! `--on <device|group>` (thread 7945; config.md, "Per device and per group"): `set` and `unset` change that
+//! layer (app.<on>.toml), `get` and `list` show what that device or group ends up with and the file each value
+//! comes from, and `edit` opens its file.
+//!
 //! `node.extensions.<id>.<key>` are this machine's: each extension's settings, in
 //! `~/.config/pointman/extensions/<id>/config.toml` (MB-383, extensions/settings.rs). They're read and
 //! written here, without core, and the node starts the extension again when its file changes.
 
+use std::future::Future;
 use std::process::Command;
 
 use anyhow::{anyhow, bail, Result};
@@ -15,21 +20,26 @@ use clap::{Args, Subcommand};
 use serde_json::{json, Map, Value};
 
 use super::api::Core;
-use crate::appconfig::{self, Key, Put, Store, SCOPE};
+use crate::appconfig::{self, Key, Layers, Put, Store, Synced, SCOPE};
 use crate::config;
 use crate::extensions::manifest::Manifest;
 use crate::extensions::settings as ext;
 
 #[derive(Args)]
 #[command(after_help = "Settings are dotted keys: app.panes.terminal.on_exit. Your app settings follow you to every \
-                        device; ~/.config/pointman/app.toml is a copy you can edit. node.extensions.<id>.<key> are \
-                        this machine's, in ~/.config/pointman/extensions/<id>/config.toml.")]
+                        device; ~/.config/pointman/app.toml is a copy you can edit, and app.<on>.toml each group's \
+                        and device's (--on). node.extensions.<id>.<key> are this machine's, in \
+                        ~/.config/pointman/extensions/<id>/config.toml.")]
 pub struct ConfigArgs {
     #[command(subcommand)]
     pub cmd: Option<ConfigCmd>,
     /// An app token of yours (default $POINTMAN_TOKEN; else this machine's own, as the person who approved it)
     #[arg(long, global = true)]
     pub token: Option<String>,
+    /// A group's or a device's settings (app.<on>.toml): mobile, desktop, a group of yours (app.toml's [groups])
+    /// or a device's name (as in pane addresses); left out, every device's (app.toml)
+    #[arg(long, global = true, value_name = "DEVICE|GROUP")]
+    pub on: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -45,14 +55,14 @@ pub enum ConfigCmd {
         #[arg(long, conflicts_with = "defaults")]
         json: bool,
     },
-    /// One setting's value
+    /// One setting's value (with --on, and the file it comes from)
     Get { key: String },
     /// Set one: the key and its value are checked
     Set { key: String, value: String },
-    /// Put one back to its default
+    /// Put one back to its default (with --on, to what's under that layer)
     Unset { key: String },
-    /// Open app.toml in $VISUAL or $EDITOR, and send what you change when you close it; or an extension's
-    /// file here (node.extensions.<id>), checked when you close it
+    /// Open app.toml (with --on, app.<on>.toml) in $VISUAL or $EDITOR, and send what you change when you close
+    /// it; or an extension's file here (node.extensions.<id>), checked when you close it
     Edit { key: Option<String> },
 }
 
@@ -64,25 +74,36 @@ struct Me {
 }
 
 impl Store for Me {
-    fn get(&self) -> Result<Value, String> {
-        self.core.get(self.path).map_err(|e| format!("{e:#}"))
+    async fn get(&self, query: Option<(&str, &str)>) -> Result<Value, String> {
+        let path = match query {
+            Some((k, v)) => format!("{}?{k}={v}", self.path),
+            None => self.path.to_string(),
+        };
+        self.core.get(&path).map_err(|e| format!("{e:#}"))
     }
 
-    fn put(&self, version: i64, values: &Map<String, Value>) -> Result<Put, String> {
-        let body = json!({"version": version, "values": values});
+    async fn put(&self, version: i64, values: &Map<String, Value>, on: Option<&str>) -> Result<Put, String> {
+        let mut body = json!({"version": version, "values": values});
+        if let Some(on) = on {
+            body["on"] = json!(on);
+        }
         let (status, v) = self.core.request("PUT", self.path, Some(&body), &[]).map_err(|e| format!("{e:#}"))?;
+        let said = || v["message"].as_str().map(str::to_string).unwrap_or_else(|| format!("core answered {status}"));
         match status {
-            200..=299 => Ok(Put::Done(if v.is_null() { self.get()? } else { v })),
-            409 => {
-                let current = v.get("current").filter(|c| c.is_object()).cloned();
-                Ok(Put::Stale(match current {
-                    Some(c) => c,
-                    None => self.get()?,
-                }))
-            }
-            _ => Err(v["message"].as_str().map(str::to_string).unwrap_or_else(|| format!("core answered {status}"))),
+            200..=299 => Ok(Put::Done),
+            409 => Ok(Put::Stale(match v.get("current").filter(|c| c.is_object()) {
+                Some(c) => c.clone(),
+                None => self.get(None).await?,
+            })),
+            400 => Ok(Put::Refused(said())),
+            _ => Err(said()),
         }
     }
+}
+
+/// Runs one of [`Store`]'s calls here, where nothing else is waiting (`Me`'s calls block).
+fn block<T>(f: impl Future<Output = T>) -> T {
+    tokio::runtime::Builder::new_current_thread().build().expect("a runtime for the call").block_on(f)
 }
 
 /// An app token given (`--token`, `$POINTMAN_TOKEN`) is yours; with none, this machine's own (agent.toml's
@@ -103,23 +124,59 @@ fn state_dir() -> std::path::PathBuf {
     config::default_socket().parent().map(std::path::PathBuf::from).unwrap_or_else(config::home)
 }
 
-/// Brings app.toml in step: with `send`, what you changed in it goes to core first.
-fn sync(me: &Me, send: bool) -> Result<Value> {
-    let file = appconfig::app_file();
-    let (cfg, did) =
-        appconfig::sync(me, &file, &appconfig::synced_file(&state_dir()), send).map_err(anyhow::Error::msg)?;
-    for (k, v) in &did.sent {
-        let shown = if v.is_null() { "back to its default".to_string() } else { appconfig::toml_value(v) };
-        eprintln!("sent from {}: {k} = {shown}", file.display());
+/// `--on`'s flag for a file's layer (app.mobile.toml: ` --on mobile`; app.toml: none).
+fn flag(file: &str) -> String {
+    file.strip_prefix("app.").and_then(|f| f.strip_suffix(".toml")).map(|on| format!(" --on {on}")).unwrap_or_default()
+}
+
+/// Brings every file in step (app.toml and each group's and device's): with `send`, what you changed in them
+/// goes to core first. What it did is said on stderr.
+fn sync(me: &Me, send: bool) -> Result<(Layers, Synced)> {
+    let dir = appconfig::folder();
+    let (layers, did) = block(appconfig::sync(me, &dir, &state_dir(), send)).map_err(anyhow::Error::msg)?;
+    for (file, sent) in &did.sent {
+        for (k, v) in sent {
+            let shown = match v {
+                Value::Null if file == "app.toml" => "back to its default".to_string(),
+                Value::Null => "back to what's under it".to_string(),
+                _ => appconfig::toml_value(v),
+            };
+            eprintln!("sent from {}: {k} = {shown}", dir.join(file).display());
+        }
     }
-    if did.kept {
-        eprintln!("{} has changes not sent yet: `pointman config edit` sends them", file.display());
+    for file in &did.kept {
+        let path = dir.join(file);
+        eprintln!("{} has changes not sent yet: `pointman config edit{}` sends them", path.display(), flag(file));
     }
-    Ok(cfg)
+    for (_, why) in &did.refused {
+        eprintln!("{why}: not sent, so it's as you saved it");
+    }
+    Ok((layers, did))
+}
+
+/// `--on`'s name, if it's a group or a device of yours.
+fn known(layers: &Layers, on: &str) -> Result<()> {
+    if !layers.known(on) {
+        bail!(
+            "there's no group or device called {on} (yours: {}); a group of your own is named in app.toml's [groups]",
+            layers.names()
+        );
+    }
+    Ok(())
+}
+
+/// What a device or a group ends up with (`?on=`), each key with the file it comes from; with none, this
+/// token's own (app.toml's, for the CLI's and a node's).
+fn view(me: &Me, layers: &Layers, on: Option<&str>) -> Result<Value> {
+    if let Some(on) = on {
+        known(layers, on)?;
+    }
+    block(me.get(on.map(|on| ("on", on)))).map_err(anyhow::Error::msg)
 }
 
 pub fn run(a: ConfigArgs) -> Result<()> {
     let cmd = a.cmd.unwrap_or(ConfigCmd::List { key: None, defaults: false, json: false });
+    let on = a.on.as_deref().map(str::trim).filter(|o| !o.is_empty());
     // this machine's extensions' keys: their files, not core
     let typed = match &cmd {
         ConfigCmd::List { key, .. } | ConfigCmd::Edit { key } => key.as_deref(),
@@ -128,10 +185,16 @@ pub fn run(a: ConfigArgs) -> Result<()> {
     // `node` is this machine's settings: so far, its extensions' (node.extensions)
     let typed = typed.map(|t| if t.trim().trim_end_matches('.') == "node" { "node.extensions" } else { t });
     if let Some((id, key)) = typed.and_then(ext::split) {
+        if on.is_some() {
+            bail!("--on is for your app settings: node.extensions.* are this machine's own");
+        }
         return local(&cmd, id, key);
     }
     // every key and its default: the list built in, no core
     if let ConfigCmd::List { defaults: true, key, .. } = &cmd {
+        if on.is_some() {
+            bail!("a key's default is the same on every device: list --defaults takes no --on");
+        }
         let mut all = appconfig::all().to_vec();
         all.extend(installed().iter().flat_map(ext::keys));
         print!("{}", found(describe(&only(all, key.as_deref())), key.as_deref())?);
@@ -140,30 +203,43 @@ pub fn run(a: ConfigArgs) -> Result<()> {
     let me = connect(a.token.as_deref())?;
     match cmd {
         ConfigCmd::List { json: true, .. } => {
-            let cfg = sync(&me, false)?;
-            println!("{}", serde_json::to_string_pretty(&cfg)?);
+            let (layers, _) = sync(&me, false)?;
+            println!("{}", serde_json::to_string_pretty(&view(&me, &layers, on)?)?);
         }
         ConfigCmd::List { key, .. } => {
-            let cfg = sync(&me, false)?;
-            let app = values(&only(appconfig::all().to_vec(), key.as_deref()), &cfg);
+            let (layers, _) = sync(&me, false)?;
+            let cfg = view(&me, &layers, on)?;
+            let app = values(&only(appconfig::all().to_vec(), key.as_deref()), &cfg, on.is_some());
             print!("{}", found(app, key.as_deref())?);
-            if key.is_none() {
+            if key.is_none() && on.is_none() {
                 every_local_value();
             }
         }
         ConfigCmd::Get { key } => {
-            let cfg = sync(&me, false)?;
             let k = appconfig::find(appconfig::all(), &key).map_err(anyhow::Error::msg)?;
-            println!("{}", plain(appconfig::value(&cfg, k)));
+            let (layers, _) = sync(&me, false)?;
+            let cfg = view(&me, &layers, on)?;
+            match on {
+                Some(_) => println!("{}  ({})", plain(appconfig::value(&cfg, k)), from(&cfg, k)),
+                None => println!("{}", plain(appconfig::value(&cfg, k))),
+            }
         }
-        ConfigCmd::Set { key, value } => change(&me, &key, Some(&value))?,
-        ConfigCmd::Unset { key } => change(&me, &key, None)?,
-        ConfigCmd::Edit { key: None } => edit(&me)?,
+        ConfigCmd::Set { key, value } => change(&me, &key, Some(&value), on)?,
+        ConfigCmd::Unset { key } => change(&me, &key, None, on)?,
+        ConfigCmd::Edit { key: None } => edit(&me, on)?,
         ConfigCmd::Edit { key: Some(k) } => {
             bail!("edit takes node.extensions.<id> (this machine's), or nothing for your app settings, not {k}")
         }
     }
     Ok(())
+}
+
+/// The file a key's value comes from in a view (`app.mobile.toml`), or `default`.
+fn from(cfg: &Value, k: &Key) -> String {
+    match cfg["from"][&k.key].as_str() {
+        Some(file) if appconfig::is_set(cfg, &k.key) => file.to_string(),
+        _ => "default".to_string(),
+    }
 }
 
 /// What a list shows, or, for a path nothing is under, an error that says so.
@@ -318,38 +394,63 @@ fn local_values(m: &Manifest) -> Result<String> {
         .collect())
 }
 
-/// `set` or `unset`: anything waiting in app.toml goes first, then this key, checked (with the keys kept,
-/// for a clash); app.toml follows.
-fn change(me: &Me, key: &str, value: Option<&str>) -> Result<()> {
+/// `set` or `unset` on the layer `on` (none: every device's): anything waiting in the files goes first, then
+/// this key, checked (with the keys kept wherever the change lands, for a clash); the files follow.
+fn change(me: &Me, key: &str, value: Option<&str>, on: Option<&str>) -> Result<()> {
     let k = appconfig::find(appconfig::all(), key).map_err(anyhow::Error::msg)?;
     let v = match value {
         Some(t) => appconfig::coerce(k, t).map_err(anyhow::Error::msg)?,
         None => Value::Null,
     };
-    let cfg = sync(me, true)?;
-    let edits = appconfig::checked(&Map::from_iter([(k.key.clone(), v)]), &cfg).map_err(anyhow::Error::msg)?;
-    let cfg = appconfig::put(me, &cfg, &edits).map_err(anyhow::Error::msg)?;
-    sync(me, false)?;
-    let now = appconfig::value(&cfg, k);
-    match value {
-        Some(_) => println!("{} = {}", k.key, appconfig::toml_value(now)),
-        None => println!("{} = {} (the default)", k.key, appconfig::toml_value(now)),
+    let (layers, _) = sync(me, true)?;
+    if let Some(on) = on {
+        known(&layers, on)?;
+    }
+    let edits = appconfig::checked(&Map::from_iter([(k.key.clone(), v)]), &layers, on).map_err(anyhow::Error::msg)?;
+    if let Put::Refused(e) = block(appconfig::put(me, layers.version, &edits, on)).map_err(anyhow::Error::msg)? {
+        bail!("{e}");
+    }
+    let (layers, _) = sync(me, false)?;
+    let cfg = view(me, &layers, on)?;
+    let now = appconfig::toml_value(appconfig::value(&cfg, k));
+    match (value, on) {
+        (_, Some(_)) => println!("{} = {now}  ({})", k.key, from(&cfg, k)),
+        (Some(_), None) => println!("{} = {now}", k.key),
+        (None, None) => println!("{} = {now} (the default)", k.key),
     }
     Ok(())
 }
 
-/// `edit`: app.toml in step, then your editor, then what you changed goes to core.
-fn edit(me: &Me) -> Result<()> {
-    sync(me, true)?;
-    let file = appconfig::app_file();
+/// `edit`: the files in step, then app.toml (or app.<on>.toml) in your editor, then what you changed goes to
+/// core.
+fn edit(me: &Me, on: Option<&str>) -> Result<()> {
+    let (layers, _) = sync(me, true)?;
+    let name = appconfig::file_name(on);
+    let file = appconfig::folder().join(&name);
+    // a group or a device with nothing set yet: its file, to fill in (taken away again if it's left so)
+    let blank = match on {
+        Some(on) if !file.exists() => {
+            known(&layers, on)?;
+            let blank = appconfig::render_layer(&layers, on);
+            appconfig::write(&file, &blank).map_err(anyhow::Error::msg)?;
+            Some(blank)
+        }
+        _ => None,
+    };
     open_in_editor(&file)?;
-    match sync(me, true) {
-        Ok(_) => Ok(()),
-        Err(e) => bail!(
-            "{e:#}\nNothing was sent; {} is as you saved it. `pointman config edit` again to fix it.",
-            file.display()
-        ),
+    if blank.is_some() && std::fs::read_to_string(&file).ok() == blank {
+        let _ = std::fs::remove_file(&file);
+        return Ok(());
     }
+    let (_, did) = sync(me, true)?;
+    if did.refused.iter().any(|(f, _)| *f == name) {
+        bail!(
+            "Nothing was sent from {}: it's as you saved it. `pointman config edit{}` again to fix it.",
+            file.display(),
+            flag(&name)
+        );
+    }
+    Ok(())
 }
 
 /// `file` in $VISUAL or $EDITOR (else vi), until it's closed.
@@ -372,15 +473,16 @@ fn open_in_editor(file: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-/// `list`: each key and its value, those left at their default saying so (core gives only what's set).
-fn values(keys: &[Key], cfg: &Value) -> String {
+/// `list`: each key and its value, those left at their default saying so (core gives only what's set); with
+/// `from` (`--on`), the others with the file they come from.
+fn values(keys: &[Key], cfg: &Value, from: bool) -> String {
     keys.iter()
         .map(|k| {
             let line = format!("{} = {}", k.key, appconfig::toml_value(appconfig::value(cfg, k)));
-            if appconfig::is_set(cfg, &k.key) {
-                format!("{line}\n")
-            } else {
-                format!("{line}  (default)\n")
+            match appconfig::is_set(cfg, &k.key) {
+                true if from => format!("{line}  ({})\n", self::from(cfg, k)),
+                true => format!("{line}\n"),
+                false => format!("{line}  (default)\n"),
             }
         })
         .collect()
@@ -423,7 +525,7 @@ mod tests {
         // core gives only what's set (thread 649 [7053]): the rest are the list's defaults
         let cfg = json!({"version": 2, "values": {"app.panes.terminal.on_exit": "retry", "app.panes.blocked": ["scene"]},
                          "set": ["app.panes.blocked", "app.panes.terminal.on_exit"]});
-        let panes = values(&only(appconfig::all().to_vec(), Some("app.panes")), &cfg);
+        let panes = values(&only(appconfig::all().to_vec(), Some("app.panes")), &cfg, false);
         assert!(
             panes.starts_with("app.panes.agents = true  (default)\napp.panes.bar = \"hover\"  (default)\napp.panes.blocked = [\"scene\"]\n"),
             "{panes}"
