@@ -96,7 +96,7 @@ enum Cmd {
     Config(cli::settings::ConfigArgs),
     /// Themes: list the built-in ones and yours, make one of yours from another, check a file
     Themes(cli::themes::ThemesArgs),
-    /// Your phones and Macs, and which of them this machine trusts to open terminals and answer questions: list, add, remove
+    /// Your phones and Macs that are in, and the roots this machine pinned: list, add, remove
     Devices(cli::devices::DevicesArgs),
     /// A terminal the Pointman app opened, here in your own terminal app (the app runs this: Settings › Terminals)
     #[command(hide = true)]
@@ -230,8 +230,8 @@ struct InitArgs {
     /// Only write agent.toml
     #[arg(long)]
     no_service: bool,
-    /// Trust this device of yours to open terminals here, without asking (repeatable; its fingerprint is
-    /// under Settings › This device)
+    /// Pin this device of yours as a root here, without asking (repeatable; its fingerprint is under
+    /// Settings › This device). Your other devices join from one that's in
     #[arg(long, value_name = "FINGERPRINT")]
     trust_device: Vec<String>,
 }

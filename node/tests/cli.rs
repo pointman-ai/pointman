@@ -265,7 +265,7 @@ fn a_device_is_pinned_by_its_own_fingerprint() {
     let out = pointman(&dir, &["devices", "add", &fp.to_lowercase().replace('-', ""), "--allow-file", a]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     let said = text(&out.stdout);
-    assert!(said.contains(&format!("trusted James's iPhone (@james, {fp}) here, for workspace ws_1")), "{said}");
+    assert!(said.contains(&format!("James's iPhone (@james, {fp}) is a root here, for workspace ws_1")), "{said}");
     let file = std::fs::read_to_string(&allow).unwrap();
     assert!(file.contains(&phone) && !file.contains(&other) && file.contains("workspace = \"ws_1\""), "{file}");
     let got = core.got();
@@ -276,11 +276,11 @@ fn a_device_is_pinned_by_its_own_fingerprint() {
     assert!(!out.status.success() && text(&out.stderr).contains("no device 1111-2222-3333-4444"));
     // and unpinned again
     let out = pointman(&dir, &["devices", "remove", &fp, "--allow-file", a]);
-    assert!(text(&out.stdout).contains("(0 device(s) left)"), "{}", text(&out.stdout));
+    assert!(text(&out.stdout).contains("is no longer a root here (0 left)"), "{}", text(&out.stdout));
 }
 
-/// James, thread 4551 [5364]: `pointman devices add | list | remove`, and `list` shows core's devices
-/// beside the ones trusted here.
+/// James, thread 4551 [5364]: `pointman devices add | list | remove`, and `list` shows core's devices, with
+/// which are in (thread 8284), beside the roots here.
 #[test]
 fn devices_add_list_and_remove() {
     use base64::Engine;
@@ -292,21 +292,23 @@ fn devices_add_list_and_remove() {
     let (mac, phone) = (key_of(7), key_of(8));
     let fp_of = |k: &str| pointman_fingerprint(k);
     let listed = json!({"ws": "ws_1", "devices": [
-        {"fingerprint": "", "key": mac, "name": "Mac", "handle": "james"},
-        {"fingerprint": "", "key": phone, "name": "iPhone", "handle": "james"}]});
+        {"fingerprint": "", "key": mac, "name": "Mac", "handle": "james", "state": "root", "approved_by": null,
+         "roots_on": ["studio"]},
+        {"fingerprint": "", "key": phone, "name": "iPhone", "handle": "james", "state": "joined",
+         "approved_by": fp_of(&mac), "roots_on": []}]});
     let core = Core::start(vec![(200, listed.clone()), (200, listed)]);
     let dir = scratch("devices", &core);
     let allow = dir.join("allow.toml");
     let a = allow.to_str().unwrap();
     let out = pointman(&dir, &["devices", "add", &fp_of(&mac), "--allow-file", a]);
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert!(text(&out.stdout).contains("1 device(s) trusted here"), "{}", text(&out.stdout));
+    assert!(text(&out.stdout).contains("(1 root(s) here)"), "{}", text(&out.stdout));
     let out = pointman(&dir, &["devices", "--allow-file", a]);
     let said = text(&out.stdout);
-    assert!(said.contains(&format!("{}  Mac (@james)  trusted here", fp_of(&mac))), "{said}");
-    assert!(said.contains(&format!("not here: pointman devices add {}", fp_of(&phone))), "{said}");
+    assert!(said.contains(&format!("{}  Mac (@james)  in: a root here", fp_of(&mac))), "{said}");
+    assert!(said.contains(&format!("{}  iPhone (@james)  in: let in by Mac", fp_of(&phone))), "{said}");
     let out = pointman(&dir, &["devices", "remove", &fp_of(&mac), "--allow-file", a]);
-    assert!(text(&out.stdout).contains("0 device(s) left"), "{}", text(&out.stdout));
+    assert!(text(&out.stdout).contains("(0 left)"), "{}", text(&out.stdout));
     let out = pointman(&dir, &["devices", "remove", &fp_of(&mac), "--allow-file", a]);
     assert!(!out.status.success() && text(&out.stderr).contains("no device"));
 }
