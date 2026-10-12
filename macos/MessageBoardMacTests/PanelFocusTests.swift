@@ -20,6 +20,20 @@ final class PanelFocusTests: XCTestCase {
         XCTAssertEqual(panels.focusedPanel?.content?.url, "https://example.com/b")
     }
 
+    /// A sign-in's page closes once its value is stored (James, Rota thread 8028), and only that one.
+    func testASignInsPageClosesOnceItsDone() throws {
+        let panels = Panels()
+        panels.show(thread: 1)
+        let link = "https://claude.ai/oauth/authorize?code=true&client_id=x&state=y"
+        panels.openPage(try XCTUnwrap(URL(string: link)), from: 1)
+        XCTAssertEqual(panels.count, 2)
+        panels.closePages(showing: "https://example.com/other")
+        XCTAssertEqual(panels.count, 2, "another page stays")
+        panels.closePages(showing: try XCTUnwrap(URL(string: link)).absoluteString)
+        XCTAssertEqual(panels.count, 1)
+        XCTAssertEqual(panels.focusedPanel?.content?.kind, .thread, "back on the thread")
+    }
+
     func testADiffAndAPaneTakeTheFocus() throws {
         let panels = Panels()
         panels.show(thread: 1)

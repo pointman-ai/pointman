@@ -58,6 +58,7 @@ enum PaneFixture {
         {"id": "plan", "kind": "select", "label": "Plan", "choices": ["pro", {"value": "max", "title": "Max"}], "value": "max"},
         {"id": "on", "kind": "toggle", "label": "On", "value": true},
         {"id": "limit", "kind": "number", "label": "Limit", "value": 5}]},
+      {"type": "credential", "id": "acct", "form": "account", "title": "Add a Claude account", "label": "work"},
       {"type": "empty", "id": "nothing", "title": "No reviews yet", "note": "Ask someone to look"},
       {"type": "sparkle", "id": "future", "glitter": 11}
     ]
@@ -88,7 +89,7 @@ final class PaneBlocksTests: XCTestCase {
         let byID = Dictionary(uniqueKeysWithValues: all(blocks).map { ($0.id, $0) })
         XCTAssertEqual(Set(byID.values.map(\.type)),
                        ["stack", "tabs", "text", "heading", "stat", "meter", "table", "list", "chart", "code", "diff",
-                        "image", "timeline", "actions", "form", "empty", "sparkle"])
+                        "image", "timeline", "actions", "form", "credential", "empty", "sparkle"])
 
         XCTAssertEqual(byID["title"]?.kind, .heading(text: "PR 42 · Fix the keeper", level: 1, subtitle: "pointman-ai/pointman"))
         guard case .stack(let stats, .h, let gap)? = byID["stats"]?.kind else { return XCTFail("stack") }
@@ -135,6 +136,8 @@ final class PaneBlocksTests: XCTestCase {
         XCTAssertEqual(fields.map(\.kind), [.text, .secretRef, .select, .toggle, .number])
         XCTAssertEqual(fields[1].value, .string("rota.work"), "a secret-ref is a vault item's name")
         XCTAssertEqual(fields[2].choices, [.init(value: "pro", title: "pro"), .init(value: "max", title: "Max")])
+        XCTAssertEqual(byID["acct"]?.kind, .credential(form: "account", title: "Add a Claude account", label: "work"),
+                       "an extension's credentials form, opened in place")
         XCTAssertEqual(byID["nothing"]?.kind, .empty(title: "No reviews yet", note: "Ask someone to look"))
     }
 
@@ -159,6 +162,7 @@ final class PaneBlocksTests: XCTestCase {
             {"id": "4", "title": "d"}, {"id": "5", "title": "e"}, {"id": "6", "title": "f"}, {"id": "7", "title": "g"}]},
           {"type": "form", "id": "f", "fields": [{"id": "pw", "kind": "password"}]},
           {"type": "form", "id": "f2", "fields": [{"id": "s", "kind": "secret-ref", "value": {"plain": "sk-123"}}]},
+          {"type": "credential", "id": "cr", "title": "Add one"},
           {"type": "table", "id": "t", "columns": ["a"], "rows": [{"a": 1}]},
           {"type": "list", "id": "l", "items": [{"id": "x", "title": "a"}, {"id": "x", "title": "b"}]},
           {"type": "chart", "id": "c", "spec": {"type": "line"}},
@@ -179,6 +183,7 @@ final class PaneBlocksTests: XCTestCase {
             "many (actions): 7 buttons: at most 6",
             "f (form): fields[0]: kind password isn't text, secret-ref, select, toggle or number",
             "f2 (form): fields[0]: a secret-ref's value is a vault item's name",
+            "cr (credential): no form",
             "t (table): rows[0]: no id",
             "l (list): item id x used twice",
             "c (chart): spec isn't a chart/v1 spec",

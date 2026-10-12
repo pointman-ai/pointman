@@ -372,7 +372,7 @@ struct UpkeepRow: View {
         }
         .padding(.vertical, Space.xs)
         .accessibilityElement(children: .contain)
-        .sheet(item: $form) { d in SecretSheet(draft: d) }
+        .secretForm($form)
     }
 
     private func fix() {
