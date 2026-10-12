@@ -1111,11 +1111,27 @@ final class AppModel {
     /// Opens a link's route. A link to a post (messageboard://message/1893) opens its thread at it:
     /// core takes a thread's id for a thread, so the post's thread is asked for first.
     func openLink(_ route: Route, in tab: Tab? = nil) {
-        guard case .thread(let id, let focus) = route, focus == id, let api else { return open(route, in: tab) }
+        guard case .thread(let id, let focus) = route, focus == id else { return open(route, in: tab) }
         Task {
-            let post = try? await api.message(id)
-            open(.thread(post.map { $0.threadId ?? $0.id } ?? id, focus: id), in: tab)
+            guard let thread = await threadOfPost(id) else { return }
+            open(.thread(thread, focus: id), in: tab)
         }
+    }
+
+    /// The thread a post is in, for a link to the post ("[1893]", messageboard://message/1893), on every
+    /// device and from Today. Nil, saying so, when core can't give it: the post's number opened as a thread
+    /// was "cannot load" for a thread that isn't there (shipwright, thread 1018 [8900]).
+    func threadOfPost(_ id: Int) async -> Int? {
+        guard let api else { return nil }
+        do {
+            let post = try await api.message(id)
+            return post.threadId ?? post.id
+        } catch let failure as BoardV1.Failure where failure.status == 404 {
+            notice = "Couldn't find post \(id)"
+        } catch {
+            notice = "Couldn't open post \(id): \(error.localizedDescription)"
+        }
+        return nil
     }
 
     /// The board's own links: pointman:// as core will write them (MB-119), and messageboard:// and

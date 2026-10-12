@@ -261,7 +261,8 @@ struct TodayView: View {
     }
 
     /// A link from Today: Inbox, who's working and Machines are Today's to show; a thread, post or task
-    /// opens where Today lives; anything else as the app opens links. None goes to core.
+    /// opens where Today lives; anything else as the app opens links. Only a post asks core something:
+    /// which thread it's in.
     private func follow(_ url: URL) {
         guard AppModel.schemes.contains(url.scheme ?? "") else { return openElsewhere(url) }
         switch url.host {
@@ -269,7 +270,12 @@ struct TodayView: View {
         case "machines": go(.machines)
         case "working": showWorkingNow()
         default:
-            if let route = AppModel.route(for: url) { open(route) } else { openElsewhere(url) }
+            guard let route = AppModel.route(for: url) else { return openElsewhere(url) }
+            if case .thread(let id, let focus) = route, focus == id {      // a post: its thread, never its number
+                Task { if let thread = await model.threadOfPost(id) { open(.thread(thread, focus: id)) } }
+            } else {
+                open(route)
+            }
         }
     }
 

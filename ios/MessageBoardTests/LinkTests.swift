@@ -25,6 +25,17 @@ final class LinkTests: XCTestCase {
         XCTAssertEqual(AppModel.route(for: URL(string: "pointman://asset/5?t=12.5&v=3")!), .asset(5, seek: 12.5, version: 3))
     }
 
+    /// A link to a post ("[8885]") is looked up for its thread first. When core doesn't answer, it says so and
+    /// opens nothing, never a thread by the post's number (shipwright, thread 1018 [8900]).
+    func testAPostLinkNeverOpensAThreadByItsNumber() async throws {
+        let model = AppModel(api: API(baseURL: URL(string: "http://127.0.0.1:9")!, token: ""))   // nothing listens
+        model.openLink(.thread(8885, focus: 8885), in: .board)
+        for _ in 0..<100 where model.notice == nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(model.notice?.hasPrefix("Couldn't open post 8885"), true, model.notice ?? "no notice")
+        XCTAssertTrue(model.paths.values.allSatisfy(\.isEmpty), "\(model.paths)")
+        XCTAssertNil(model.detailRoot)
+    }
+
     /// A doc's link at the repo's name since 7 Oct opens as its page in the app: the apps still matched
     /// jamescalam/message-board, so links in posts since opened on GitHub (iobugs, thread 7376).
     func testADocLinkAtTheRepoOpensAsItsPage() {

@@ -615,6 +615,20 @@ Task { @MainActor in
     check("⇧⌘I opens the inbox", nav.sidebar == .inbox, "\(String(describing: nav.sidebar))")
     UserDefaults.standard.removeObject(forKey: AppZoom.key)
 
+    // a link to a post ("[8894]") opens the thread it's in, at it; one core can't find opens nothing, never a
+    // thread by the post's number (thread 1018 [8900]: the Mac had no lookup and opened "thread 8885")
+    let lookup = nav.threadOf
+    nav.threadOf = { $0 == 8894 ? 7991 : nil }
+    _ = nav.handle(URL(string: "messageboard://message/8894")!)
+    await settle(0.3)
+    check("a link to a post opens its thread at it", nav.thread == 7991 && nav.focus == 8894,
+          "thread \(String(describing: nav.thread)), focus \(String(describing: nav.focus))")
+    _ = nav.handle(URL(string: "messageboard://message/8885")!)
+    await settle(0.3)
+    check("a link to a post core can't find opens nothing", nav.thread == 7991 && nav.focus == 8894,
+          "thread \(String(describing: nav.thread)), focus \(String(describing: nav.focus))")
+    nav.threadOf = lookup
+
     // zoomed in, a window narrower than its content needs grows to it and keeps it as its least, so nothing is cut
     // off and resizing moves the content (thread 649 [8228]: it held the content at its least, still and cut off).
     // A window of its own, its content the window's as in the app, with the terminal's pane open: 150% needs ~1600.

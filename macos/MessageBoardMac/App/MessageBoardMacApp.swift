@@ -27,6 +27,7 @@ struct MessageBoardMacApp: App {
             .onAppear {
                 delegate.model = model
                 delegate.nav = nav
+                nav.threadOf = { [weak model] in await model?.threadOfPost($0) }   // a link to a post finds its thread
             }
         }
         .defaultSize(width: 1280, height: 820)
