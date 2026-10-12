@@ -24,14 +24,13 @@ same device keys, pinned the same way, later sign machine approvals and seals to
 - Its **fingerprint** (the first 16 hex of SHA-256 over the raw key, grouped XXXX-XXXX-XXXX-XXXX, as machine
   keys are shown today) appears in the app under Settings › This device.
 
-### 2. Each node pins the devices allowed to drive it
-- A node trusts a device only after the person approves it **on the machine itself**, never through core:
-  `pointman devices add <fingerprint>` at the machine's terminal. The node fetches the person's devices
-  from core, finds the one with that fingerprint, and pins its key. Core can't add a device to a node: it
-  could list a key of its own, but the person would have to type its fingerprint on the machine.
-- Pinned devices live in node-allow.toml, the node's own file (owner-only):
-  `devices = [{name = "James's iPhone", key = "…", fingerprint = "…", added = …}]`.
-  `pointman devices remove <fingerprint>` unpins one, and `pointman devices` lists them beside core's.
+### 2. Each node trusts the network through one device it pins
+- A node trusts the network through the one device `pointman init` pins: the network's first device, after
+  the person checks its fingerprint at the machine. Core can't change that: it could list a key of its own,
+  but the person checks the fingerprint there. Every other device is trusted through its signed joins back to
+  that one ("One check per device", below); there's no pinning a device on one machine.
+- The pinned device lives in node-allow.toml, the node's own file (owner-only):
+  `devices = [{name = "James's MacBook Pro", key = "…", fingerprint = "…", added = …}]`.
 
 ### 3. What gets signed
 Each signature is over a canonical byte string: JSON with sorted keys and no spaces, prefixed with
@@ -57,7 +56,7 @@ For a terminal open and for an answer, the node refuses unless every one of thes
 5. The kind is allowed in node-allow.toml (as today).
 
 Refusals are logged with the reason and the device fingerprint (never content) and answered to core as an
-error, so the app says why ("this Mac doesn't know this iPhone: run `pointman devices add …` on it").
+error, so the app says why ("this device hasn't joined: let it in from James's Mac").
 
 ### 5. Turning it on
 - node-allow.toml gets `require_signed = ["shell", "keys", "answer", "session"]`. Once the node has a pinned
