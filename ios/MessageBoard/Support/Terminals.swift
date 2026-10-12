@@ -1675,7 +1675,8 @@ struct OpenTerminalRow: View {
         if model.canOpenTerminals && TerminalTyping.allowed {
             VStack(alignment: .leading, spacing: Space.s) {
                 HStack(spacing: Space.s) {
-                    TextField("Folder (home if empty)", text: $folder)
+                    // short enough to show whole beside the button in the Mac's middle column ("Folder (home if…")
+                    TextField("~ or a folder", text: $folder)
                         .font(.callout.monospaced())
                         .autocorrectionDisabled()
                         #if os(iOS)
