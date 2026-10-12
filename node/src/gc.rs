@@ -1,7 +1,6 @@
 //! Garbage collection of what agents leave behind (docs/dev/resources.md, step 2; James, thread 6216
-//! [7324]). For now it only **reports**: every few hours, and when the disk is low, the node logs what it
-//! would stop and remove, and why, so the rules can be checked against a real machine before it deletes
-//! anything.
+//! [7324]). Every 6 hours the node works out what to collect ([`plan`]), checks each thing again just
+//! before, and stops or removes it ([`act`]), saying what it did and why in its log.
 //!
 //! - **A gone session's leftover processes:** under launchd or init, working in the scratch folder of a
 //!   session that isn't open and isn't one of the node's agents' (an agent's session is resumed with the
@@ -14,9 +13,14 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
+
+use tracing::{info, warn};
 
 use crate::footprint::Proc;
+
+/// How long a process has after TERM before it's sent KILL.
+pub const STOP_GRACE: Duration = Duration::from_secs(10);
 
 /// A gone session's scratch folder is collected after this many days untouched.
 pub const GONE_DAYS: u64 = 3;
@@ -129,6 +133,93 @@ pub fn plan(procs: &[Proc], scratch_root: &Path, tmp: &[PathBuf], keep: &HashSet
     out
 }
 
+/// What [`act`] did.
+#[derive(Debug, Default, PartialEq)]
+pub struct Done {
+    pub stopped: usize,
+    pub stopped_mb: f64,
+    pub removed: usize,
+    pub removed_mb: f64,
+}
+
+/// Stops and removes what `plan` names, checking each again first: a process only while it's still that
+/// one (the same pid, name and working folder, under launchd or init, among `now`, the processes read just
+/// before); a folder only while it's a real one (not a link) inside one of `roots`, not a root itself.
+/// Each is logged, done or not.
+pub fn act(plan: &[Collect], now: &[Proc], roots: &[PathBuf]) -> Done {
+    let mut done = Done::default();
+    for c in plan {
+        match c {
+            Collect::Stop { pid, name, mb, why } => {
+                let same = now.iter().any(|p| p.pid == *pid && p.name == *name && p.ppid == 1);
+                if !same {
+                    info!("gc: {name} ({pid}) has gone or changed, so it's left");
+                    continue;
+                }
+                match stop(*pid) {
+                    Ok(()) => {
+                        (done.stopped, done.stopped_mb) = (done.stopped + 1, done.stopped_mb + mb);
+                        info!("gc: stopped {name} ({pid}, {mb} MB): {why}");
+                    }
+                    Err(e) => warn!("gc: couldn't stop {name} ({pid}): {e}"),
+                }
+            }
+            Collect::Remove { path, why } => match remove(path, roots) {
+                Ok(mb) => {
+                    (done.removed, done.removed_mb) = (done.removed + 1, done.removed_mb + mb);
+                    info!("gc: removed {} ({mb} MB): {why}", path.display());
+                }
+                Err(e) => warn!("gc: left {}: {e}", path.display()),
+            },
+        }
+    }
+    done
+}
+
+fn alive(pid: i32) -> bool {
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+/// TERM, and KILL if it's still there after [`STOP_GRACE`].
+fn stop(pid: i32) -> Result<(), String> {
+    if pid <= 1 {
+        return Err("not a process to stop".into());
+    }
+    for (signal, wait) in [(libc::SIGTERM, STOP_GRACE), (libc::SIGKILL, Duration::from_secs(2))] {
+        if unsafe { libc::kill(pid, signal) } != 0 {
+            return if alive(pid) { Err(std::io::Error::last_os_error().to_string()) } else { Ok(()) };
+        }
+        let since = Instant::now();
+        while since.elapsed() < wait {
+            if !alive(pid) {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    Err("still running after KILL".into())
+}
+
+/// Removes a folder only while it's a real one (never a link), inside one of `roots` and not a root itself;
+/// returns its size in MB.
+fn remove(path: &Path, roots: &[PathBuf]) -> Result<f64, String> {
+    let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err("not a folder of its own (a link, or a file)".into());
+    }
+    let real = path.canonicalize().map_err(|e| e.to_string())?;
+    let inside = roots.iter().any(|r| {
+        let r = r.canonicalize().unwrap_or_else(|_| r.clone());
+        real != r && real.starts_with(&r)
+    });
+    if !inside {
+        return Err("outside the folders collected from".into());
+    }
+    let (mb, _) = crate::footprint::size_mb(&real, crate::footprint::SIZE_CAP);
+    std::fs::remove_dir_all(&real).map_err(|e| e.to_string())?;
+    Ok(mb)
+}
+
 /// Claude Code's session ids are UUIDs: anything else in a project's folder is someone's own.
 fn looks_like_session(id: &str) -> bool {
     id.len() == 36 && id.chars().enumerate().all(|(i, c)| if [8, 13, 18, 23].contains(&i) { c == '-' } else { c.is_ascii_hexdigit() })
@@ -195,6 +286,38 @@ mod tests {
         let got = plan(&procs[2..], &root, std::slice::from_ref(&tmp), &keep, SystemTime::now());
         assert!(got.contains(&Collect::Remove { path: gone.clone(), why: "a gone session's, untouched 3 days".into() }), "{got:?}");
         assert!(!got.iter().any(|c| matches!(c, Collect::Remove { path, .. } if path.starts_with(&gone) && path != &gone)));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn act_removes_only_real_folders_inside_its_roots_and_stops_only_the_same_process() {
+        let d = std::env::temp_dir().join(format!("mbn-gc-act-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (root, outside) = (d.join("root"), d.join("outside"));
+        std::fs::create_dir_all(root.join("build/target")).unwrap();
+        std::fs::write(root.join("build/target/big"), vec![1u8; 1024 * 1024]).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+        let rm = |p: PathBuf| Collect::Remove { path: p, why: "test".into() };
+        let roots = [root.clone()];
+        let done = act(&[rm(root.join("build/target")), rm(root.join("link")), rm(outside.clone()), rm(root.clone())], &[], &roots);
+        assert_eq!(done.removed, 1, "{done:?}");
+        assert!(done.removed_mb >= 1.0);
+        assert!(!root.join("build/target").exists() && root.join("build").exists());
+        assert!(outside.exists() && root.join("link").exists() && root.exists(), "a link, a folder outside and the root stay");
+
+        // a process: stopped only while it's the one named, under launchd or init (here: its parent is us, so
+        // it's checked as given)
+        let mut child = std::process::Command::new("sleep").arg("300").spawn().unwrap();
+        let pid = child.id() as i32;
+        let reaper = std::thread::spawn(move || child.wait().unwrap());
+        let me = |ppid: i32, name: &str| Proc { pid, ppid, kb: 1024, name: name.into(), cwd: None };
+        let stop_it = Collect::Stop { pid, name: "sleep".into(), mb: 1.0, why: "test".into() };
+        assert_eq!(act(std::slice::from_ref(&stop_it), &[me(1, "other")], &roots).stopped, 0, "another name: left");
+        assert_eq!(act(std::slice::from_ref(&stop_it), &[me(77, "sleep")], &roots).stopped, 0, "a parent: left");
+        assert!(alive(pid));
+        assert_eq!(act(&[stop_it], &[me(1, "sleep")], &roots).stopped, 1);
+        assert!(!reaper.join().unwrap().success(), "it was stopped by a signal");
         std::fs::remove_dir_all(&d).unwrap();
     }
 
