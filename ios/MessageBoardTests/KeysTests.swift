@@ -409,6 +409,151 @@ final class KeysTests: XCTestCase {
         guard case .keep = KeyRecord.keys(cmdE, adding: true, to: four) else { return XCTFail("four at most") }
     }
 
+    #if os(iOS)
+    // MARK: Settings › Keys on the iPad
+
+    /// The iPad's page lists the actions its Panels menu has, in keys.toml's order, each with a key of one
+    /// press by default (the iPad runs no sequences; ⌃W then v is the Mac's).
+    func testTheIPadsKeysPage() throws {
+        let groups = Keys.shared.groups()
+        XCTAssertEqual(groups.map(\.name), ["Panels"])
+        XCTAssertEqual(groups[0].actions.map(\.id), [
+            "panels.split_right", "panels.split_down", "panels.close", "panels.reopen", "panels.even",
+            "panels.focus_left", "panels.focus_right", "panels.focus_up", "panels.focus_down",
+            "panels.resize_left", "panels.resize_right", "panels.resize_up", "panels.resize_down",
+            "panels.swap_left", "panels.swap_right", "panels.swap_up", "panels.swap_down",
+        ])
+        for a in groups[0].actions {
+            XCTAssertNotNil(Keys.shared.menuKey(a.id), "\(a.id): a key the iPad runs")
+            XCTAssertTrue(a.defaults.filter { $0.single == nil }.allSatisfy { $0.first.description == "ctrl+w" }, "\(a.id): the Mac's ⌃W ones")
+        }
+        XCTAssertEqual(Keys.shared.keys("panels.split_right").map(\.symbol), ["⌘D", "⌃W v"])
+    }
+
+    /// A key the page's responder sees is a key as keys.toml writes it: modifiers in their order, a letter in
+    /// lowercase, what shift typed put back, arrows and the rest by name.
+    func testAKeyPressIsAKeyStroke() {
+        func stroke(_ key: KeyEquivalent, _ characters: String = "", _ modifiers: EventModifiers = []) -> String? {
+            KeyStroke(KeyPressed(key: key, characters: characters, modifiers: modifiers))?.description
+        }
+        XCTAssertEqual(stroke("d", "d", .command), "cmd+d")
+        XCTAssertEqual(stroke("D", "D", [.command, .shift]), "shift+cmd+d")
+        XCTAssertEqual(stroke("d", "D", [.shift, .command]), "shift+cmd+d")
+        XCTAssertEqual(stroke("=", "=", [.command, .control]), "ctrl+cmd+=")
+        XCTAssertEqual(stroke("+", "+", .shift), "shift+=", "shift's + is shift and =")
+        XCTAssertEqual(stroke("<", "<", [.control, .shift]), "ctrl+shift+,")
+        XCTAssertEqual(stroke("[", "[", .command), "cmd+[")
+        XCTAssertEqual(stroke("1", "1", .command), "cmd+1")
+        XCTAssertEqual(stroke(.upArrow, "", [.option, .command]), "opt+cmd+up")
+        XCTAssertEqual(stroke(.leftArrow, "", [.control, .shift, .command]), "ctrl+shift+cmd+left")
+        XCTAssertEqual(stroke(.return, "\r"), "enter")
+        XCTAssertEqual(stroke(.escape), "escape")
+        XCTAssertEqual(stroke(.delete), "delete")
+        XCTAssertEqual(stroke(.tab, "\t", .control), "ctrl+tab")
+        XCTAssertEqual(stroke(.space, " ", .option), "opt+space")
+        XCTAssertEqual(stroke(.pageDown), "pagedown")
+        XCTAssertEqual(stroke(KeyEquivalent(Character(Unicode.Scalar(0xF704)!))), "f1")
+        XCTAssertEqual(stroke(KeyEquivalent(Character(Unicode.Scalar(0xF70F)!)), "", .shift), "shift+f12")
+        XCTAssertNil(stroke(.deleteForward), "no name for it in keys.toml")
+        XCTAssertNil(stroke("é", "é"))
+        XCTAssertEqual(KeyStroke(KeyPressed(key: "d", modifiers: .command))?.symbol, "⌘D", "shown as the menus show it")
+
+        // UIKit's key: the named ones by code, the rest by their character with no modifiers
+        func code(_ code: UIKeyboardHIDUsage, _ plain: String = "", _ flags: UIKeyModifierFlags = []) -> String? {
+            KeyPressed.equivalent(code, plain: plain).flatMap {
+                KeyStroke(KeyPressed(key: $0, modifiers: KeyPressed.modifiers(flags)))?.description
+            }
+        }
+        XCTAssertEqual(code(.keyboardUpArrow, "UIKeyInputUpArrow", [.alternate, .command]), "opt+cmd+up")
+        XCTAssertEqual(code(.keyboardReturnOrEnter, "\r"), "enter")
+        XCTAssertEqual(code(.keypadEnter, "\u{3}"), "enter")
+        XCTAssertEqual(code(.keyboardEscape, "UIKeyInputEscape"), "escape")
+        XCTAssertEqual(code(.keyboardDeleteOrBackspace, "\u{8}"), "delete")
+        XCTAssertEqual(code(.keyboardF1, "UIKeyInputF1"), "f1")
+        XCTAssertEqual(code(.keyboardF12, "UIKeyInputF12", .control), "ctrl+f12")
+        XCTAssertEqual(code(.keyboardD, "d", .command), "cmd+d")
+        XCTAssertEqual(code(.keyboardD, "D", [.shift, .command]), "shift+cmd+d")
+        XCTAssertEqual(code(.keyboardEqualSign, "+", .shift), "shift+=")
+        XCTAssertEqual(code(.keyboardEqualSign, "=", [.control, .command]), "ctrl+cmd+=")
+        XCTAssertNil(code(.keyboardLeftShift), "a modifier on its own")
+    }
+
+    /// The page's own keys, the Mac's, while nothing's being recorded; keys with ⌘, ⌥ or ⌃ go on to the menus.
+    func testTheKeysPagesOwnKeys() {
+        func command(_ key: KeyEquivalent, _ characters: String = "", _ modifiers: EventModifiers = []) -> KeySettings.Command? {
+            KeySettings.command(KeyPressed(key: key, characters: characters, modifiers: modifiers))
+        }
+        XCTAssertEqual(command(.downArrow), .move(1))
+        XCTAssertEqual(command(.upArrow), .move(-1))
+        XCTAssertEqual(command(.return, "\r"), .record)
+        XCTAssertEqual(command("+", "+", .shift), .add)
+        XCTAssertEqual(command("=", "+", .shift), .add)
+        XCTAssertEqual(command(.delete), .noKeys)
+        XCTAssertEqual(command(.deleteForward), .noKeys)
+        XCTAssertEqual(command("d", "d"), .defaults)
+        XCTAssertEqual(command("D", "D", .shift), .defaults)
+        XCTAssertNil(command("d", "d", .command), "⌘D is Split Right's")
+        XCTAssertNil(command(.downArrow, "", [.option, .command]))
+        XCTAssertNil(command("=", "=", [.shift, .command]))
+        XCTAssertNil(command("j", "j"))
+        XCTAssertNil(command(.escape), "Esc only stops recording")
+    }
+
+    /// Recording on the iPad takes one press; in place of the keys, it keeps the Mac's sequences after it.
+    func testRecordingOnTheIPad() throws {
+        let split = try XCTUnwrap(Keys.shared.action("panels.split_right"))
+        let cmdE = try XCTUnwrap(KeyTrigger("cmd+e")), macs = try XCTUnwrap(KeyTrigger("ctrl+w>v"))
+        let press = { (key: KeyEquivalent, modifiers: EventModifiers) in KeyStroke(KeyPressed(key: key, modifiers: modifiers)) }
+        XCTAssertEqual(KeyRecord.pressed(press("e", .command), after: [], for: split), .more(cmdE.steps))
+        XCTAssertEqual(KeyRecord.pressed(press(.escape, []), after: [], for: split), .stop)
+        guard case .keep = KeyRecord.pressed(press("j", []), after: [], for: split) else { return XCTFail("on its own it types") }
+        guard case .keep = KeyRecord.pressed(press(.deleteForward, []), after: [], for: split) else { return XCTFail("not a key") }
+
+        XCTAssertEqual(KeySettings.keys(cmdE, adding: false, to: split.defaults), .save([cmdE, macs]))
+        XCTAssertEqual(KeySettings.keys(cmdE, adding: true, to: split.defaults), .save(split.defaults + [cmdE]))
+        XCTAssertEqual(KeySettings.keys(cmdE, adding: false, to: []), .save([cmdE]))
+        XCTAssertEqual(KeySettings.keys(cmdE, adding: true, to: [cmdE]), .save([cmdE]))
+        let four = ["ctrl+w>a", "ctrl+w>b", "ctrl+w>c", "ctrl+w>d"].compactMap { KeyTrigger($0) }
+        guard case .keep = KeySettings.keys(cmdE, adding: false, to: four) else { return XCTFail("four at most, none dropped") }
+    }
+
+    /// Renders of the iPad's page (KEYS_RENDER_DIR, as TEST_RUNNER_KEYS_RENDER_DIR): light and dark with one
+    /// action changed and one focused, then one recording with a press it can't take and a clash under another.
+    func testRenderTheIPadsKeysPage() async throws {
+        guard let path = ProcessInfo.processInfo.environment["KEYS_RENDER_DIR"] else { throw XCTSkip("KEYS_RENDER_DIR not set") }
+        let dir = URL(fileURLWithPath: path)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let model = AppModel()
+        model.config = AppConfig(version: 1, values: ["app.keys.panels.even": .array([.string("opt+cmd+=")])])
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        func shoot(_ name: String, _ page: KeySettings) async throws {
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                window.overrideUserInterfaceStyle = style
+                window.rootViewController = UIHostingController(rootView: NavigationStack {
+                    Form { page }.navigationTitle("Keys")
+                }.environment(model))
+                try await Task.sleep(for: .seconds(1.2))
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                let url = dir.appendingPathComponent("\(name)-\(style == .dark ? "dark" : "light").png")
+                try XCTUnwrap(image.pngData()).write(to: url)
+                print("render:", url.path)
+            }
+        }
+        try await shoot("ipad-keys", KeySettings(recording: nil, selected: "panels.split_down"))
+        try await shoot("ipad-keys-recording", KeySettings(
+            recording: "panels.split_down", hint: "Start it with ⌘, ⌥ or ⌃, or an F key: on its own it types",
+            problems: ["panels.reopen": "shift+cmd+n would be the key of both new.dm and panels.reopen: a key does one thing, "
+                       + "so give one of them another (both can change at once)"]))
+    }
+    #endif
+
     // MARK: following your settings
 
     /// A menu item's key is read from Keys.shared, which follows the app's settings as they come in.
