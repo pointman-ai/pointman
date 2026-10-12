@@ -8,7 +8,7 @@ import threading
 import time
 
 from tests.test_board import call
-from tests.test_terminals import APP, NODE, core, next_of, rows, sealed_key, stream  # noqa: F401  (core: a fixture)
+from tests.test_terminals import APP, NODE, core, next_of, pair_from, rows, sealed_key, stream  # noqa: F401  (core: a fixture)
 
 DRIVER_NODE = {**NODE, "kinds": [*NODE["kinds"], "terminal.drive"]}
 
@@ -80,9 +80,10 @@ def test_an_agent_opens_a_shell_and_types_in_it_while_the_person_watches(core):
 
         text, err = call(core["c"], core["scene"], "read_layout")
         assert not err and "shell on studio in ~/x · @scene may type in it" in text, text
-        # the same pane on another device sharing the layout: the first to open it holds it
+        # the same pane on another device sharing the layout: the first to open it holds it (the same app
+        # opening it again closes its own first: test_terminals, ttyapp in thread 6653 [7836])
         key, _ = sealed_key()
-        r = core["c"].post("/v1/workspaces/ws_1/terminals", headers=core["james"], json={
+        r = core["c"].post("/v1/workspaces/ws_1/terminals", headers=pair_from(core["c"], core["james"], "Mac app"), json={
             "machine": "studio", "kind": "shell", "cols": 80, "rows": 24, "sealed_key": key, "driver": "scene",
             "pane_ref": layout_pane(core)["ref"]})
         assert r.status_code == 409 and "another of your devices" in r.text
