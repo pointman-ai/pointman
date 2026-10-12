@@ -16,7 +16,8 @@ same device keys, pinned the same way, later sign machine approvals and seals to
   Apple-silicon Mac), with an access control that needs Face ID or Touch ID for every signature
   (`.biometryCurrentSet`; `.userPresence` where neither is set up). A Mac's key is `.userPresence` always,
   so whatever unlocks the Mac signs: Touch ID, its password or an Apple Watch. Touch ID is off while the lid
-  is closed (MB-303; James, thread 649 [4543]). The private key never leaves the chip.
+  is closed (MB-303; James, thread 649 [4543]). The private key never leaves the chip. **Since N3** a key
+  signs with no prompt while the device is unlocked ("No prompt per request", below).
 - The app registers its public key with core: `POST /v1/me/devices {name, key}` (person's paired-app token
   only). Core keeps device keys per person and shows them in Settings › Devices. Core stores and relays them;
   it can't sign with them.
@@ -48,7 +49,8 @@ frames with their own seq. Core-sent plaintext controls are then refused, except
 
 ### 4. What the node checks
 For a terminal open and for an answer, the node refuses unless every one of these holds:
-1. The signature verifies against a pinned device key.
+1. The signature verifies against a pinned device key, or one that joined with a chain back to a pinned one
+   ("How a node decides", below).
 2. `machine` is this node's own name, and `ws` is its workspace.
 3. `ts` is within 60 s of the node's clock, and the `nonce` hasn't been seen in the last 10 minutes.
 4. The rest matches the job exactly: `kind`, `target`, `sha256(sealed_key)`, `open_id`; or `question`, `pane`, `key`.
@@ -88,79 +90,79 @@ the one the machine printed) and refuses to seal to a key whose fingerprint isn'
 
 About a day and a half across the three, the apps being the longest.
 
-## Approving a device from one the machine trusts (D1–D5)
+## One check per device: joining the network (N1–N5)
 
-James, thread 4555 [4708]/[4716]: on a remote machine, someone who isn't technical can't be asked to type
-`pointman devices add …` at its terminal. So a device the machine already trusts approves the next
-one, in the app, behind Face ID or Touch ID. The machine still decides by itself. Core can't make the
-approval, because it needs a pinned device's signature. Only the first device is pinned at the machine,
-by `pointman init` while it's set up, which needs the machine anyway.
+James, thread 1018 [7320], [7321]: a device is checked once, when it joins. After that every machine in the
+network trusts it, with no Face ID or other prompt for each terminal, answer or permission. He picked
+signed approvals over trusting core's list ([7707], [7802]), so a core that's broken into still can't add a
+device. This replaces approving a device on each machine (D1–D3: the `device.allow` and `device.remove`
+jobs and `POST`/`DELETE …/machines/{machine}/devices`), which are removed.
 
-### What's signed
-The same envelope as §3 (`signed: {device, payload, signature}`, `pointman-sig-v1\n` + sorted JSON, with
-`ws`, `machine`, `ts`, `nonce`), signed by a device pinned on that machine:
+### Roots and joins
+- **Roots:** each machine still pins devices itself, as in §2: node-allow.toml's `devices`, from `pointman
+  init` or `pointman devices add`. One per machine is enough. Each node's heartbeat lists its roots'
+  fingerprints, so core knows which machines pinned which device.
+- **A join** is one device letting another in. It's signed by a device that's in already (a root on some
+  machine, or joined itself) and kept by core:
 
-| Request | Signed fields, beyond those |
-|---|---|
-| Trust a device here | `op: "device.allow"`, `device`: the new device's fingerprint (XXXX-XXXX-XXXX-XXXX) |
-| Stop trusting one | `op: "device.remove"`, `device`: its fingerprint |
+  ```json
+  {"op": "device.join", "ws": "ws_1", "device": "D8B2-3032-8BB5-B46F", "key": "<its public key, base64>",
+   "name": "James's iPhone", "ts": 1791800000, "nonce": "<16 random bytes, base64>"}
+  ```
 
-Only the fingerprint is signed, not the key. The node takes the key from core's list
-(`GET /v1/node/devices`, as `pointman devices add` does) and pins it only if its fingerprint is the
-signed one. A key core swapped in fails that check.
+  It's signed in the envelope of §3 (`pointman-sig-v1\n` + sorted JSON), but it has no `machine`: it holds
+  on every machine. Unlike a request, it doesn't expire: `ts` and `nonce` are checked once, by core, when
+  it's made.
+- **A leave** takes a device out everywhere: `{"op": "device.leave", "ws", "device", "ts", "nonce"}`,
+  signed by any of the same person's devices that's in, the leaving one included. Whatever it let in leaves
+  with it, so a stolen phone can't keep in a device its thief added. The person lets their own back in.
+
+### How a node decides
+A signed request from device X (§4, check 1):
+1. **X is a root here:** checked as before.
+2. **Otherwise** the node asks core for X's chain: `GET /v1/node/devices/{fingerprint}/chain`. That's X's
+   join, then its approver's join, and so on, until a join signed by one of this machine's roots (core
+   knows them from its heartbeats). Core answers 404 when X isn't in, or no chain ends at this machine.
+3. **The node checks every link:** the payload's `op` is `device.join`, its `ws` is this workspace, its
+   `device` is the link's fingerprint, and its `key` hashes to that fingerprint. Its signature verifies
+   under the approver's key: the next link's key, or for the last link, the root's pinned key. At most 8
+   links, and no device twice.
+4. **X is trusted** with its join's key for 60 s, then checked again. So a leave reaches every machine
+   within a minute.
+
+Core's word alone can't add a device: every link needs a signature from a device that's in, back to one
+the machine pinned itself. What a broken-into core can do is hide a leave, so a lost device that's a root
+somewhere should also be unpinned there (`pointman devices remove`).
 
 ### How it travels
-1. **App** (D3): Settings › Devices lists your devices, and for each one the machines that trust it. On
-   a device that's trusted on studio, the others get **Trust on studio**. That signs `device.allow` for
-   studio with this device's key, behind Face ID or Touch ID, and sends it:
-   `POST /v1/workspaces/{ws}/machines/{machine}/devices {signed}`. **Remove from studio** does the same
-   with `device.remove` (`DELETE …/machines/{machine}/devices/{fingerprint}` with `{signed}`). The answer
-   is the job, followed as any job is.
-2. **Core** (D2): only a paired app's token, as for terminals (B2), and only for the signer's own person.
-   It queues a `device.allow` or `device.remove` job to that machine's node with `signed` unchanged, and
-   audits it. Core never reads more than the routing fields. The answer is 202 with the job; 409 while the
-   machine's node isn't on the stream taking that kind, since a signature is good for only 60 s
-   (terminals.md has every answer).
-3. **Node** (D1): takes the kinds `device.allow` and `device.remove`. It checks the envelope as §4 does
-   (pinned signer, signature, machine, workspace, `ts`, nonce). For an allow, it fetches the key by
-   fingerprint, checks it, and pins it with `added_by` set to the signer's fingerprint. For a remove,
-   it unpins. A remove that would leave no device is refused ("pin another first"). The job's result
-   says what happened ("studio trusts James's iPhone now") or why not.
-4. **Where each device is trusted** (D1, D2): the node's heartbeat carries its pinned fingerprints
-   (`devices: ["293E-…", …]`, fingerprints only). Core keeps the last one, and `GET …/machines` gives
-   each machine's `devices`. That's how the app knows where to offer **Trust on …**.
+1. A new device registers its key, as §1. Your other devices show it as waiting: `GET /v1/me/devices`
+   gives each one `state` (`root`, `joined` or `waiting`), `approved_by` and `roots_on` (the machines that
+   pinned it), and a change is a `device.updated` event.
+2. On any device that's in, **Let in** signs `device.join` for the waiting one, with no prompt: `POST
+   /v1/me/devices/{device}/join {signed}`. Core checks that the signer is one of the same person's devices
+   that's in, that the signature verifies, and the `ts` and nonce, then keeps it and audits it.
+3. **Remove** signs `device.leave`: `POST /v1/me/devices/{device}/leave {signed}`. Core takes out that
+   device and every join that hangs from it, and audits it.
 
-### What a device that isn't trusted yet is told
-The node knows which devices it has pinned, so its refusal names them: "studio doesn't trust this device
-(XXXX-…) yet: approve it from James's Mac in the app (Settings › Devices), or run `pointman devices
-add XXXX-…` on studio". With no device pinned at all: "run `pointman init` or `pointman devices add
-XXXX-…` on studio".
+### No prompt per request
+§1's keys asked for Face ID or Touch ID for every signature. Now a key signs without asking while the device
+is unlocked (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, no biometry flag): the device's own lock is the
+check. An app whose key needs biometry makes a new one when it updates. That key registers and waits to be
+let in, like any new device.
 
-### The first device: `pointman init` (D4)
-After its other steps, `pointman init` lists the workspace owners' devices from core, with names and
-fingerprints. It asks, one at a time, whether to trust each, after you've compared the fingerprint with
-Settings › This device. Each yes is a `pointman devices add`. `--trust-device FP` (repeatable) does the
-same without asking, for scripted installs. A machine that was set up before this uses `pointman devices
-add`.
-
-### What it doesn't change
-- A pinned device already opens shells on that machine, so letting it vouch for another gives it no new
-  power. A lost one is removed from any other trusted device (**Remove from …**), or at the machine
-  (`pointman devices remove`).
-- Agents still can't pin: `pointman devices` isn't in the commands agents' runs may use without asking. The
-  `pointman node` entry there is narrowed so `pointman node allow` isn't either (D1).
-- Install scripts' `--with-terminals` adds the kinds `device.allow,device.remove` with `terminal.open` and
-  `session.answer`.
+### What a device that isn't in is told
+"James's iPhone (D8B2-…) hasn't joined: let it in from James's Mac (Settings › Devices)". On a machine with
+no root yet: "run `pointman init` on studio".
 
 ### Tasks
 
 | # | Task | Who | Size |
 |---|---|---|---|
-| D1 | Node: `device.allow` / `device.remove` jobs (verify, fetch key by fingerprint, pin or unpin, refuse removing the last), refusals that name the pinned devices, pinned fingerprints in the heartbeat, `--with-terminals` kinds, narrow agents' `pointman node` rule | shipwright | ½ day |
-| D2 | Core: `POST`/`DELETE …/machines/{machine}/devices` → job with `signed` passed through (paired-app token, own person, audited); each machine's `devices` from its heartbeat in `GET …/machines` | shipwright | 2–3 h |
-| D3 | Apps: Settings › Devices shows where each device is trusted; **Trust on …** and **Remove from …** signed behind Face ID or Touch ID; the job's result shown | ttyapp | ½ day |
-| D4 | CLI: `pointman init` offers to trust the owners' devices, `--trust-device FP` | pm-cli | 1 h |
-| D5 | Tests: unsigned, signer not pinned, replayed nonce, stale `ts`, other machine or workspace, a key whose fingerprint isn't the signed one, removing the last device, an agent's `pointman node allow` asks | each builder | with each task |
+| N1 | Node: the chain asked for and checked (signed.rs) for terminals, answers and permissions, kept 60 s; refusals that name a device that's in; `device.allow` and `device.remove` removed | shipwright | ½ day |
+| N2 | Core: joins and leaves on `devices`, `POST …/join` and `…/leave`, the chain route for nodes, `state`/`approved_by`/`roots_on` in `GET /v1/me/devices`, `device.updated`; D2's routes removed | a helper | ½ day |
+| N3 | Apps: Settings › Devices with **Let in** and **Remove**, a card when one of yours is waiting, keys that sign with no prompt; **Trust on …** removed | ttyapp | ½ day |
+| N4 | CLI: `pointman devices` shows who's in and the roots here; `pointman init` pins one device | pm-cli | 1 h |
+| N5 | Tests: chains of 1–3 links pass; a wrong `ws`, a key that isn't the fingerprint's, a bad signature, a chain that doesn't end at a root, a loop, or 9 links fail; a leave takes its joins with it; core refuses a join signed by another person's device or by one that's waiting | each | with each |
 
 ## Not in this plan
 - **The admin token agents can read.** `agent.toml`'s `admin_token` is James's; agents run as the same user and
