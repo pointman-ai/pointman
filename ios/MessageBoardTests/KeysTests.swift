@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 103)
+        XCTAssertEqual(keys.actions.count, 102)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -103,8 +103,8 @@ final class KeysTests: XCTestCase {
             "panels.resize_up": ["ctrl+cmd+up", "ctrl+w>-"], "panels.resize_down": ["ctrl+cmd+down", "ctrl+w>shift+="],
             "panels.swap_left": ["ctrl+shift+cmd+left", "ctrl+w>shift+h"], "panels.swap_right": ["ctrl+shift+cmd+right", "ctrl+w>shift+l"],
             "panels.swap_up": ["ctrl+shift+cmd+up", "ctrl+w>shift+k"], "panels.swap_down": ["ctrl+shift+cmd+down", "ctrl+w>shift+j"],
-            // Today's (docs/dev/today.md): ⌃⌘N beside ⌘N's new thread, ⇧⌘E to edit it, ⇧⌘Y a browser's history
-            "today.add_todo": ["ctrl+cmd+n"], "today.edit": ["shift+cmd+e"], "today.history": ["shift+cmd+y"],
+            // Today's (docs/dev/today.md): ⌃⌘N beside ⌘N's new thread, ⇧⌘Y a browser's history
+            "today.add_todo": ["ctrl+cmd+n"], "today.history": ["shift+cmd+y"],
         ]
         XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
         for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }

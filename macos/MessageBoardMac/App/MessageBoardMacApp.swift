@@ -143,7 +143,6 @@ struct BoardCommands: Commands {
         }
         CommandMenu("Today") {
             item("New Todo", "today.add_todo", act)
-            item("Edit Today…", "today.edit", act)
             item("Todo History", "today.history", act)
         }
     }

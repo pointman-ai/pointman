@@ -2,21 +2,13 @@ import SwiftUI
 import XCTest
 @testable import MessageBoard
 
-/// Core's Today as a test says it is (core isn't asked): the offers, the days in pages, each day's todos; and
+/// Your todos' history as a test says core has it (core isn't asked): the days in pages, each day's todos; and
 /// what was asked for.
 final class FakeTodaySource: TodaySource {
-    var offers: [TodayOffer] = []
     var days: [TodoDayCount] = []
     var todos: [String: TodoDay] = [:]
     var fails = false
     private(set) var asked: [String] = []
-
-    func today(sections: [String]?, available: Bool) async throws -> TodayPage {
-        asked.append("today available=\(available)")
-        if fails { throw URLError(.notConnectedToInternet) }
-        return TodayPage(day: "2026-10-12", version: 1, sections: [TodaySection(id: "rings", title: nil, blocks: .array([]))],
-                         available: available ? offers : nil)
-    }
 
     func todos(day: String?) async throws -> TodoDay {
         asked.append("todos \(day ?? "today")")
@@ -28,148 +20,6 @@ final class FakeTodaySource: TodaySource {
         asked.append("days before=\(before ?? "-") limit=\(limit)")
         if fails { throw URLError(.notConnectedToInternet) }
         return Array(days.filter { before == nil || $0.day < before! }.sorted { $0.day > $1.day }.prefix(limit))
-    }
-}
-
-/// Edit Today's order (Today/TodayOrder.swift): shown in order, the rest to add, moves, hides and shows.
-final class TodayOrderTests: XCTestCase {
-    private let reviews = TodayOffer(id: "ext:github/reviews", title: "Reviews", from: "github")
-    private let standup = TodayOffer(id: "ext:dailies/standup", title: "", from: "dailies")
-
-    func testShownInYourOrderAndTheRestToAdd() {
-        let order = TodayOrder(order: ["todos", "rings", "todos", ""])
-        XCTAssertEqual(order.ids, ["todos", "rings"], "each once, none empty")
-        XCTAssertEqual(order.shown.map(\.title), ["Todos", "Rings"])
-        XCTAssertEqual(order.hidden.map(\.id), ["needs_you", "done"], "core's own are always there to add")
-        XCTAssertEqual(order.rows.map(\.id), ["todos", "rings", "needs_you", "done"])
-        XCTAssertFalse(order.changed)
-    }
-
-    func testOffersJoinTheHiddenWithTheirTitles() {
-        var order = TodayOrder(order: TodayPage.defaultOrder)
-        order.offer([TodayOffer(id: "rings", title: "Rings", from: "core"), reviews, standup])
-        XCTAssertEqual(order.hidden.map(\.id), ["ext:github/reviews", "ext:dailies/standup"])
-        XCTAssertEqual(order.hidden.map(\.title), ["Reviews", "Standup"], "an empty title is made from the id")
-        XCTAssertEqual(order.hidden.map(\.detail), ["From github", "From dailies"])
-        XCTAssertEqual(order.shown.first?.detail, "Needs you, agents at work, machines", "core's keep saying what they show")
-        XCTAssertFalse(order.changed, "offers alone change nothing saved")
-    }
-
-    func testAnExtensionNoLongerOfferedSaysSo() {
-        var order = TodayOrder(order: ["rings", "ext:linear/cycle"])
-        XCTAssertEqual(order.shown.last?.title, "Cycle")
-        XCTAssertEqual(order.shown.last?.detail, "From linear")
-        XCTAssertFalse(order.shown.last?.gone ?? true, "not known to be gone before the offers come")
-        order.offer([reviews])
-        let cycle = order.shown.last
-        XCTAssertEqual(cycle?.id, "ext:linear/cycle", "still shown until you hide it")
-        XCTAssertEqual(cycle?.gone, true)
-        XCTAssertEqual(cycle?.detail, "No machine runs it now")
-        order.hide("ext:linear/cycle")
-        XCTAssertTrue(order.hidden.contains { $0.id == "ext:linear/cycle" }, "and there to show again while you're here")
-        XCTAssertEqual(order.ids, ["rings"])
-    }
-
-    func testSectionTitlesFromCore() {
-        let order = TodayOrder(order: ["needs_you", "ext:github/reviews"],
-                               sections: [TodaySection(id: "ext:github/reviews", title: "PRs to review", pane: nil)])
-        XCTAssertEqual(order.shown.map(\.title), ["Waiting on you", "PRs to review"])
-    }
-
-    func testMovesStopAtTheEnds() {
-        var order = TodayOrder(order: TodayPage.defaultOrder)
-        XCTAssertFalse(order.move("rings", by: -1))
-        XCTAssertTrue(order.move("rings", by: 1))
-        XCTAssertEqual(order.ids, ["needs_you", "rings", "todos", "done"])
-        XCTAssertFalse(order.move("done", by: 1))
-        XCTAssertTrue(order.changed)
-        XCTAssertTrue(order.move("rings", by: -1))
-        XCTAssertFalse(order.changed, "back as it was")
-        order.hide("todos")
-        XCTAssertFalse(order.move("todos", by: -1), "a hidden one doesn't move")
-    }
-
-    func testDragsAsAListMovesThem() {
-        var order = TodayOrder(order: ["a", "b", "c", "d"])
-        order.move(fromOffsets: IndexSet(integer: 0), toOffset: 2)
-        XCTAssertEqual(order.ids, ["b", "a", "c", "d"])
-        order.move(fromOffsets: IndexSet(integer: 3), toOffset: 0)
-        XCTAssertEqual(order.ids, ["d", "b", "a", "c"])
-        order.move(fromOffsets: IndexSet([0, 2]), toOffset: 4)
-        XCTAssertEqual(order.ids, ["b", "c", "d", "a"])
-        var array = ["d", "b", "a", "c"]
-        array.move(fromOffsets: IndexSet([0, 2]), toOffset: 4)
-        XCTAssertEqual(array, order.ids, "as SwiftUI's own move does")
-    }
-
-    func testHidingAndShowingAgainPutsItBack() {
-        var order = TodayOrder(order: TodayPage.defaultOrder)
-        order.toggle("needs_you")
-        XCTAssertEqual(order.ids, ["rings", "todos", "done"])
-        XCTAssertEqual(order.hidden.map(\.id), ["needs_you"])
-        order.toggle("needs_you")
-        XCTAssertEqual(order.ids, TodayPage.defaultOrder, "where it was")
-        XCTAssertFalse(order.changed)
-
-        order.offer([reviews])
-        order.show("ext:github/reviews")
-        XCTAssertEqual(order.ids.last, "ext:github/reviews", "a new one goes last")
-        order.show("nothing-offered")
-        XCTAssertFalse(order.isShown("nothing-offered"), "only what's known can be shown")
-        XCTAssertEqual(order.ids, TodayPage.defaultOrder + ["ext:github/reviews"])
-    }
-
-    /// app.toml edited (or another device saved) while Edit Today is open (James, 7945 [8039]).
-    func testAnEditElsewhereIsShownWhenNothingsChangedHere() {
-        var order = TodayOrder(order: TodayPage.defaultOrder)
-        order.offer([reviews])
-        order.hide("needs_you")
-        order.show("needs_you")
-        order.follow(["todos", "rings", "todos", "ext:linear/cycle"])
-        XCTAssertEqual(order.ids, ["todos", "rings", "ext:linear/cycle"], "as the file has it, each once")
-        XCTAssertEqual(order.saved, order.ids)
-        XCTAssertFalse(order.changed)
-        XCTAssertFalse(order.overtaken)
-        XCTAssertEqual(order.shown.last?.title, "Cycle", "a section only the file named")
-        XCTAssertEqual(order.shown.last?.gone, true, "and no machine runs it")
-        XCTAssertTrue(order.hidden.contains { $0.id == "ext:github/reviews" })
-        order.show("needs_you")
-        XCTAssertEqual(order.ids.last, "needs_you", "where it was before isn't where it was in the file")
-    }
-
-    func testAnEditElsewhereDoesntUndoYours() {
-        var order = TodayOrder(order: TodayPage.defaultOrder)
-        order.move("todos", by: -1)
-        order.follow(["rings", "done"])
-        XCTAssertEqual(order.ids, ["rings", "todos", "needs_you", "done"], "yours stays")
-        XCTAssertTrue(order.overtaken)
-        XCTAssertTrue(order.changed, "so saving puts it in the file's place")
-        XCTAssertEqual(order.saved, ["rings", "done"])
-        order.follow(order.ids)
-        XCTAssertFalse(order.overtaken, "saved as it is here (this one's own save)")
-        XCTAssertFalse(order.changed)
-    }
-
-    func testTheSameOrderAgainChangesNothing() {
-        var order = TodayOrder(order: ["rings", "todos"])
-        order.move("todos", by: -1)
-        let before = order
-        order.follow(["rings", "todos", "rings"])
-        XCTAssertEqual(order, before)
-    }
-
-    func testEverythingHidden() {
-        var order = TodayOrder(order: TodayPage.defaultOrder)
-        for id in TodayPage.defaultOrder { order.hide(id) }
-        XCTAssertEqual(order.ids, [])
-        XCTAssertEqual(order.rows.map(\.id), TodayPage.defaultOrder)
-    }
-
-    func testExtensionIds() {
-        XCTAssertEqual(TodayOrder.parts("ext:github/reviews").ext, "github")
-        XCTAssertEqual(TodayOrder.parts("ext:github/reviews").name, "reviews")
-        XCTAssertNil(TodayOrder.parts("todos").ext)
-        XCTAssertEqual(TodayOrder.row("ext:gh/open_prs").title, "Open prs")
     }
 }
 
@@ -281,7 +131,7 @@ final class TodoHistoryTests: XCTestCase {
     }
 }
 
-/// Edit Today and the todos' history in a window, as PNGs in TODAY_SCREENS_DIR (TEST_RUNNER_TODAY_SCREENS_DIR),
+/// The todos' history in a window, as PNGs in TODAY_SCREENS_DIR (TEST_RUNNER_TODAY_SCREENS_DIR),
 /// light and dark. Skipped without it.
 @MainActor
 final class TodayScreensRenderTests: XCTestCase {
@@ -290,10 +140,6 @@ final class TodayScreensRenderTests: XCTestCase {
             throw XCTSkip("TODAY_SCREENS_DIR not set")
         }
         let core = FakeTodaySource()
-        core.offers = [TodayOffer(id: "rings", title: "Rings", from: "core"), TodayOffer(id: "needs_you", title: "Waiting on you", from: "core"),
-                       TodayOffer(id: "todos", title: "Todos", from: "core"), TodayOffer(id: "done", title: "Done today", from: "core"),
-                       TodayOffer(id: "ext:github/reviews", title: "Reviews", from: "github"),
-                       TodayOffer(id: "ext:linear/cycle", title: "This cycle", from: "linear")]
         let today = TodayDay.name(.now)
         let day = { (back: Int) in TodayDay.name(Calendar.current.date(byAdding: .day, value: -back, to: .now)!) }
         core.days = [TodoDayCount(day: today, done: 2, open: 3), TodoDayCount(day: day(1), done: 4, open: 1),
@@ -331,7 +177,6 @@ final class TodayScreensRenderTests: XCTestCase {
                 print("render:", url.path)
             }
         }
-        try await shoot("edit-today", EditTodayView(source: core))
         try await shoot("todo-history", TodoHistoryView(source: core))
         let history = TodoHistory()
         await history.start(core, pick: false)

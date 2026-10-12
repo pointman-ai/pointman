@@ -28,7 +28,7 @@ struct TodayInput: Codable, Equatable, Identifiable {
 
 /// What Today can be asked to do from elsewhere: a key, a menu.
 enum TodayAsk: Equatable {
-    case addTodo, edit, history
+    case addTodo, history
 }
 
 /// Core's reason for refusing the last input that it refused, and where; `n` moves with each.

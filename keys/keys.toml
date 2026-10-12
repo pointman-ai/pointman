@@ -166,13 +166,6 @@ doc = "Go to Today and type a new todo"
 on = ["mac"]
 
 [[action]]
-id = "today.edit"
-name = "Edit Today…"
-keys = ["shift+cmd+e"]
-doc = "Choose which sections Today shows, and in what order"
-on = ["mac"]
-
-[[action]]
 id = "today.history"
 name = "Todo History"
 keys = ["shift+cmd+y"]

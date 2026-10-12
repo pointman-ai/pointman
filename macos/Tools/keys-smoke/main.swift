@@ -459,8 +459,8 @@ Task { @MainActor in
           "browser handled \(inBrowser), pane handled \(inPane), pages \(pagesBefore) → \(pages())")
     check("a mailto: link stays the system's", !nav.handle(URL(string: "mailto:a@b.c")!, links: .pane))
 
-    // 10. Today by keys (docs/dev/today.md; James, 5179 [5994]): ⌃⌘N goes to Today and types a todo, ⇧⌘E opens Edit
-    // Today and ⇧⌘Y the todos' history, Esc closes each
+    // 10. Today by keys (docs/dev/today.md; James, 5179 [5994]): ⌃⌘N goes to Today and types a todo, ⇧⌘Y opens the
+    // todos' history and Esc closes it
     let today = SmokeToday()
     model.todayStore.core = { _ in today }
     window.makeFirstResponder(nil)
@@ -474,13 +474,6 @@ Task { @MainActor in
     check("typed and Return: the todo goes to core", today.inputs == [.object(["kind": .string("add"), "text": .string("milk")])],
           "\(today.inputs)")
     window.makeFirstResponder(nil)
-    await press("shift+cmd+e", window: window)
-    await settle(0.8)
-    let editing = window.attachedSheet != nil
-    await press("escape", window: window)
-    await settle(0.8)
-    check("⇧⌘E opens Edit Today, Esc closes it", editing && window.attachedSheet == nil,
-          "open \(editing), after Esc \(window.attachedSheet != nil)")
     await press("shift+cmd+y", window: window)
     await settle(0.8)
     let history = window.attachedSheet != nil

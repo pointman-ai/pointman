@@ -162,8 +162,7 @@ struct TodayView: View {
     @State private var working: [AgentRun] = []
     /// an extension's section opened whole
     @State private var opened: TodaySection?
-    /// Edit Today, and your todos' history (Today/EditToday.swift, Today/TodoHistory.swift)
-    @State private var editing = false
+    /// your todos' history (Today/TodoHistory.swift); what Today shows is your config's (app.today.sections; James, [8110])
     @State private var history = false
     /// moves to put the typing in the todos' add field (New Todo), once they're drawn
     @State private var addTodo = 0
@@ -194,14 +193,9 @@ struct TodayView: View {
         #if os(iOS)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button { editing = true } label: { Label("Edit Today", systemImage: "slider.horizontal.3") }
-                    Button { history = true } label: { Label("Todo History", systemImage: "clock.arrow.circlepath") }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-                .accessibilityLabel("Today's options")
-                .accessibilityIdentifier("today-menu")
+                Button { history = true } label: { Image(systemName: "clock.arrow.circlepath") }
+                    .accessibilityLabel("Todo History")
+                    .accessibilityIdentifier("today-history")
             }
             if !model.columns { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }   // the iPad's sidebar has it
         }
@@ -235,12 +229,10 @@ struct TodayView: View {
             case .addTodo:
                 addPending = true
                 focusAdd()
-            case .edit: editing = true
             case .history: history = true
             }
         }
         .onChange(of: todosDrawn) { _, _ in focusAdd() }
-        .sheet(isPresented: $editing) { EditTodayView() }
         .sheet(isPresented: $history) { TodoHistoryView() }
         .sheet(isPresented: $showWorking) {
             WorkingNowSheet(runs: working) { route in
