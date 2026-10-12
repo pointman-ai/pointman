@@ -317,7 +317,7 @@ def test_a_key_replaced_on_the_same_sign_in_keeps_its_devices_panes_and_settings
     assert c.get(layout, headers=new.headers).json()["version"] == 0      # the newest key is the sign-in's: nothing yet
     assert c.put(layout, headers=new.headers, json={"version": 0, "windows": windows(core["thread"])}).status_code == 200
 
-    r = join(c, new.headers, new, old)
+    r = join(c, new.headers, new, old, replaces=old.fp)
     assert r.status_code == 200, r.text
     got = c.get(layout, headers=new.headers).json()
     assert threads_in(got) == [core["thread"]] * 2 and got["version"] >= 2 and got["device"]["id"] == new.id
@@ -335,9 +335,14 @@ def test_a_key_replaced_on_the_same_sign_in_keeps_its_devices_panes_and_settings
     # replaced again, while it shares its panes: the next one shares them too, and reads the same layout
     assert c.put(f"/v1/me/devices/{new.id}", headers=new.headers, json={"share_panes": True}).status_code == 200
     newer = register(c, james, "James's iPhone", signed_in=old)
-    assert join(c, new.headers, newer, new).status_code == 200
+    assert join(c, new.headers, newer, new, replaces=new.fp).status_code == 200
     got = c.get(layout, headers=newer.headers).json()
     assert got["device"]["shares"] is True and threads_in(got) == [core["thread"]] * 2
+    # on the same sign-in but not saying it replaces the signer (James's Mac and iPhone share one): nothing moves
+    mac = register(c, james, "James's Mac", "desktop", signed_in=newer)
+    assert join(c, newer.headers, mac, newer).status_code == 200
+    assert "replaces" not in json.loads(rows(core, "SELECT detail FROM audit WHERE action = 'device.joined' ORDER BY id")[-1]["detail"])
+    assert rows(core, "SELECT replaced_by FROM devices WHERE id = ?", (int(newer.id[4:]),))[0]["replaced_by"] is None
     # a join from another sign-in replaces nothing
     ipad = register(c, james, "James's iPad")
     assert join(c, james, ipad, old).status_code == 200

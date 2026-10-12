@@ -307,7 +307,9 @@ def join(conn, member_id: int, target: dict, signed, ws: str, ws_id: int) -> tup
         raise Refused(f"{target['name']} has joined already", 409)          # (another join, just now)
     old = dict(conn.execute("SELECT * FROM devices WHERE member_id = ? AND fingerprint = ?", (member_id, signer)
                             ).fetchone())
-    if target["token_id"] is None or old["token_id"] != target["token_id"]:
+    # a key replacement only when the join says so (`replaces`: the signer's own fingerprint) and both are on the
+    # same sign-in: James's Mac and iPhone share one, and the Mac letting the iPhone in isn't one (ttyapp, 8284 [8683])
+    if target["token_id"] is None or old["token_id"] != target["token_id"] or data.get("replaces") != signer:
         return signer, None
     replace(conn, member_id, old, target)
     return signer, old

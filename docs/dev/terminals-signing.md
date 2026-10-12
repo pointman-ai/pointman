@@ -181,7 +181,9 @@ Any device **or machine** that's in can let a new device in (James, 1018 [8588])
 §1's keys asked for Face ID or Touch ID for every signature. Now a key signs without asking while the device
 is unlocked (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, no biometry flag): the device's own lock is the
 check. An app whose key needs biometry makes a new one when it updates, and the old key lets the new one in
-(`device.join`, one last prompt), so a device that was in stays in. That matters most for a root: if every
+(`device.join` with `"replaces": "<the old key's fingerprint>"`, one last prompt), so a device that was in stays
+in. Core moves the old record's panes and settings to the new one only for such a join, on the same sign-in:
+two devices can share a sign-in (James's Mac and iPhone do), and one letting the other in replaces nothing. That matters most for a root: if every
 device's key were replaced and left waiting, none would be in to let the others in. The old key isn't
 removed (a leave would take its joins with it); it's never used again.
 
