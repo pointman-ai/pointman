@@ -35,7 +35,8 @@ struct MarkDot {
 /// The mark as the loader, in place of a spinner: the lead lights, then a wave of light runs back along
 /// the V, a rank every 160 ms, each glow coming in fast and fading slowly, every 1.6 s. Every loader on
 /// screen keeps the same time. With Reduce Motion it's the mark lit and still. As tall as a spinner of
-/// the control size, unless given a height; below 24 pt it's mark-small.
+/// the control size, growing with the text size as one does, unless given a height; below 24 pt it's
+/// mark-small.
 struct MarkLoader: View {
     var height: CGFloat? = nil
     /// its own scheme where the ground isn't the theme's (on a photo or a terminal: `.dark`)
@@ -46,9 +47,11 @@ struct MarkLoader: View {
     @Environment(\.controlSize) private var controlSize
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// a spinner grows with the text size, so the mark does too (up to twice)
+    @ScaledMetric(relativeTo: .body) private var grow: CGFloat = 1
 
     var body: some View {
-        let h = height ?? Self.height(controlSize)
+        let h = height ?? Self.height(controlSize) * min(grow, 2)
         let mark = MarkLight(height: h, scheme: scheme ?? colorScheme)
         Group {
             if let moment {
