@@ -292,13 +292,14 @@ struct ThreadRow: View {
         .padding(.vertical, 4)
     }
 
-    /// The latest post ("James: looks good"), else how the thread starts.
+    /// The latest post ("James: looks good"), else how the thread starts, as plain words: a heading's #s and a
+    /// quote's > showed as typed
     private var line: String {
         if let last = thread.lastPost {
             let who = last.author == model.me?.handle ? "You" : last.authorName
-            return "\(who): \(PostLinks.shorten(last.body))"
+            return "\(who): \(BoardSearch.flatten(last.body))"
         }
-        return PostLinks.shorten(thread.preview)
+        return BoardSearch.flatten(thread.preview)
     }
 
     /// The face beside that line is whoever wrote it: the last poster, else who started the thread.
@@ -601,7 +602,7 @@ struct InboxRow: View {
                         .fontWeight(.semibold).lineLimit(1)
                 }
                 (Text(m.author?.name ?? "Someone").fontWeight(.medium).foregroundStyle(.primary)
-                 + Text(m.body.isEmpty ? "" : "  ") + Text(MessageText.attributed(m.body)).foregroundStyle(.secondary))
+                 + Text(m.body.isEmpty ? "" : "  ") + Text(MessageText.attributed(BoardSearch.flatten(m.body))).foregroundStyle(.secondary))
                     .font(.callout).lineLimit(2)
                 if m.attachmentCount > 0 {
                     Label("\(m.attachmentCount) attachment\(m.attachmentCount == 1 ? "" : "s")", systemImage: "paperclip")
