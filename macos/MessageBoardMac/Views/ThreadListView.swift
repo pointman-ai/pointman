@@ -433,17 +433,22 @@ struct MachinesListView: View {
                     Text("No machine has checked in yet.").foregroundStyle(.secondary)
                 }
                 ForEach(model.machines) { m in
-                    MachineNodesRow(machine: m)
-                    MachineUsageRows(machine: m)                 // what its agents use (resources.md §1)
-                    OpenTerminalRow(machine: m)                  // MB-265: a shell there, owners only
-                    DisclosureGroup("What it runs") {             // MB-32: the node, clients, extensions, MCP servers
-                        MachinePartsList(machine: m.machine)
+                    // each row's line from its own leading edge: left to AppKit, the terminal row's started under
+                    // its button's title, halfway across
+                    Group {
+                        MachineNodesRow(machine: m)
+                        MachineUsageRows(machine: m)                 // what its agents use (resources.md §1)
+                        OpenTerminalRow(machine: m)                  // MB-265: a shell there, owners only
+                        DisclosureGroup("What it runs") {             // MB-32: the node, clients, extensions, MCP servers
+                            MachinePartsList(machine: m.machine)
+                        }
+                        .font(.callout)
+                        DisclosureGroup("Permissions") {              // MB-337: its settings.json rules
+                            MachinePermissionsList(machine: m.machine)
+                        }
+                        .font(.callout)
                     }
-                    .font(.callout)
-                    DisclosureGroup("Permissions") {              // MB-337: its settings.json rules
-                        MachinePermissionsList(machine: m.machine)
-                    }
-                    .font(.callout)
+                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                 }
             }
             NewAgentsSection { nav.show(thread: $0) }
