@@ -73,8 +73,6 @@ struct BoardSplitView: View {
     var body: some View {
         @Bindable var nav = nav
         split
-        // a terminal that's open with its pane hidden (or a project's board has the window): its live banner
-        .safeAreaInset(edge: .top, spacing: 0) { MacTerminalBanner(always: onBoard, inPanel: nav.panels.hasTerminal) }
         .animation(.snappy(duration: 0.25), value: model.terminalShown)
         // the toolbar over the panes' sky (MB-214): with no buttons of its own in the middle column
         // (Today, Telemetry), macOS 26 joins the middle and right toolbars into one with an opaque grey
@@ -202,6 +200,7 @@ struct BoardSplitView: View {
                     }
                 }
                 .navigationDestination(for: Route.self) { route in RouteView(route: route) }
+                .modifier(TerminalBannerInset(always: true, inPanel: false))
             }
         }
     }
@@ -239,6 +238,7 @@ struct BoardSplitView: View {
                 .modifier(DetailToolbarSection())
                 .navigationDestination(for: Route.self) { route in RouteView(route: route) }
                 .terminalPane(model, inPanel: nav.panels.hasTerminal)   // MB-265: a terminal on the thread's right, unless a panel has it
+                .modifier(TerminalBannerInset(always: false, inPanel: nav.panels.hasTerminal))
             }
             .paneBackdrop(.sky)                       // MB-178: the thread on the theme's sky, as on the iPhone
             .navigationSplitViewColumnWidth(min: 400, ideal: 640)
@@ -445,6 +445,23 @@ struct RouteView: View {
         case .roadmap: ProjectBoardView(roadmap: { nav.detailPath.append(.item($0)) })
         case .item(let id): ProjectItemView(id: id)
         case .channel, .folder, .requests, .myWork: Color.clear      // not pushed here: the sky alone
+        }
+    }
+}
+
+/// A terminal that's open with its pane hidden (or a project's board has the window): its live banner, at the top of
+/// the column it's for, which makes room for it. Over the whole split view, where it was, the columns (each hosted on
+/// its own) never took its inset, so it sat across the list and the thread, over the thread's title.
+struct TerminalBannerInset: ViewModifier {
+    let always: Bool
+    let inPanel: Bool
+
+    func body(content: Content) -> some View {
+        // above the column's content in its own place, not as a safe-area inset (the thread's title bar kept its place
+        // under that, and the banner sat on it)
+        VStack(spacing: 0) {
+            MacTerminalBanner(always: always, inPanel: inPanel)
+            content
         }
     }
 }
