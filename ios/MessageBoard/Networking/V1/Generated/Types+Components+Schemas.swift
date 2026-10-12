@@ -267,6 +267,116 @@ extension Components {
                 case wakes
             }
         }
+        /// Where core wakes an agent from now on: its machine and folder (the machine's node still checks the folder
+        /// against its own allowlist at every wake).
+        ///
+        /// - Remark: Generated from `#/components/schemas/AgentRegistration`.
+        internal struct AgentRegistration: Codable, Hashable, Sendable {
+            /// claude | codex | gemini [default: as it was, else claude]
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentRegistration/client`.
+            internal var client: Swift.String?
+            /// an absolute path there, or ~/…
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentRegistration/folder`.
+            internal var folder: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AgentRegistration/machine`.
+            internal var machine: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AgentRegistration/model`.
+            internal var model: Swift.String?
+            /// lives in an open session (herdr) instead of a run per wake
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentRegistration/resident`.
+            internal var resident: Swift.Bool?
+            /// the Claude session it is (`pointman agents move`): 409 when the handle is another session's member; kept as the agent's one session, which core resumes when it wakes it
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentRegistration/session_id`.
+            internal var sessionId: Swift.String?
+            /// Creates a new `AgentRegistration`.
+            ///
+            /// - Parameters:
+            ///   - client: claude | codex | gemini [default: as it was, else claude]
+            ///   - folder: an absolute path there, or ~/…
+            ///   - machine:
+            ///   - model:
+            ///   - resident: lives in an open session (herdr) instead of a run per wake
+            ///   - sessionId: the Claude session it is (`pointman agents move`): 409 when the handle is another session's member; kept as the agent's one session, which core resumes when it wakes it
+            internal init(
+                client: Swift.String? = nil,
+                folder: Swift.String,
+                machine: Swift.String,
+                model: Swift.String? = nil,
+                resident: Swift.Bool? = nil,
+                sessionId: Swift.String? = nil
+            ) {
+                self.client = client
+                self.folder = folder
+                self.machine = machine
+                self.model = model
+                self.resident = resident
+                self.sessionId = sessionId
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case client
+                case folder
+                case machine
+                case model
+                case resident
+                case sessionId = "session_id"
+            }
+        }
+        /// An agent's conversation as core knows it (`pointman agents move`, MB-418): each part null when core
+        /// doesn't know it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AgentSessionOut`.
+        internal struct AgentSessionOut: Codable, Hashable, Sendable {
+            /// the registry's, else its member's, else that session's as its machine reports it
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentSessionOut/folder`.
+            internal var folder: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentSessionOut/handle`.
+            internal var handle: Swift.String
+            /// the registry's, else its member's, else where that session's machine reports it
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentSessionOut/machine`.
+            internal var machine: Swift.String?
+            /// that session is open now: its machine reports it open, or its node as a resident session (null with no session)
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentSessionOut/open`.
+            internal var open: Swift.Bool?
+            /// its session member's own, else the one core keeps for it (the session its wakes resume), else its newest run's
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentSessionOut/session_id`.
+            internal var sessionId: Swift.String?
+            /// Creates a new `AgentSessionOut`.
+            ///
+            /// - Parameters:
+            ///   - folder: the registry's, else its member's, else that session's as its machine reports it
+            ///   - handle:
+            ///   - machine: the registry's, else its member's, else where that session's machine reports it
+            ///   - open: that session is open now: its machine reports it open, or its node as a resident session (null with no session)
+            ///   - sessionId: its session member's own, else the one core keeps for it (the session its wakes resume), else its newest run's
+            internal init(
+                folder: Swift.String? = nil,
+                handle: Swift.String,
+                machine: Swift.String? = nil,
+                open: Swift.Bool? = nil,
+                sessionId: Swift.String? = nil
+            ) {
+                self.folder = folder
+                self.handle = handle
+                self.machine = machine
+                self.open = open
+                self.sessionId = sessionId
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case folder
+                case handle
+                case machine
+                case open
+                case sessionId = "session_id"
+            }
+        }
         /// Choose an option (from 1), or answer in your own words.
         ///
         /// - Remark: Generated from `#/components/schemas/Answer`.
@@ -893,7 +1003,11 @@ extension Components {
             internal var machine: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AvailableOut/member`.
             internal var member: Components.Schemas.AuthorOut
-            /// working (on something now) | live (using the board) | wakes (a node starts it when mentioned) | none: away
+            /// an agent: in the registry with a machine and folder, so a mention can wake it; false: nothing wakes it (null: a person)
+            ///
+            /// - Remark: Generated from `#/components/schemas/AvailableOut/registered`.
+            internal var registered: Swift.Bool?
+            /// working (on something now) | live (using the board) | wakes (core wakes it when mentioned) | none: away
             ///
             /// - Remark: Generated from `#/components/schemas/AvailableOut/status`.
             internal var status: Swift.String?
@@ -908,7 +1022,8 @@ extension Components {
             ///   - lastPost: where they last posted in a channel
             ///   - machine: an agent session's machine
             ///   - member:
-            ///   - status: working (on something now) | live (using the board) | wakes (a node starts it when mentioned) | none: away
+            ///   - registered: an agent: in the registry with a machine and folder, so a mention can wake it; false: nothing wakes it (null: a person)
+            ///   - status: working (on something now) | live (using the board) | wakes (core wakes it when mentioned) | none: away
             internal init(
                 activity: Swift.String? = nil,
                 description: Swift.String? = nil,
@@ -918,6 +1033,7 @@ extension Components {
                 lastPost: Components.Schemas.LastSeenOut? = nil,
                 machine: Swift.String? = nil,
                 member: Components.Schemas.AuthorOut,
+                registered: Swift.Bool? = nil,
                 status: Swift.String? = nil
             ) {
                 self.activity = activity
@@ -928,6 +1044,7 @@ extension Components {
                 self.lastPost = lastPost
                 self.machine = machine
                 self.member = member
+                self.registered = registered
                 self.status = status
             }
             internal enum CodingKeys: String, CodingKey {
@@ -939,6 +1056,7 @@ extension Components {
                 case lastPost = "last_post"
                 case machine
                 case member
+                case registered
                 case status
             }
         }
@@ -6797,6 +6915,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NodeOut/sessions`.
             internal var sessions: [Components.Schemas.ResidentSessionOut]?
+            /// what each Claude Code session open on it uses, the most memory first (James, thread 6216: measure first)
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeOut/usage`.
+            internal var usage: [Components.Schemas.SessionUsageOut]?
             /// - Remark: Generated from `#/components/schemas/NodeOut/version`.
             internal var version: Swift.String?
             /// how it's connected: stream (the node stream) | http (today's daemon)
@@ -6818,6 +6940,7 @@ extension Components {
             ///   - platform:
             ///   - publishing: what its folder-watching is doing (the Python node's heartbeat)
             ///   - sessions: its resident agents' sessions (herdr)
+            ///   - usage: what each Claude Code session open on it uses, the most memory first (James, thread 6216: measure first)
             ///   - version:
             ///   - via: how it's connected: stream (the node stream) | http (today's daemon)
             internal init(
@@ -6833,6 +6956,7 @@ extension Components {
                 platform: Swift.String? = nil,
                 publishing: Components.Schemas.NodePublishingOut? = nil,
                 sessions: [Components.Schemas.ResidentSessionOut]? = nil,
+                usage: [Components.Schemas.SessionUsageOut]? = nil,
                 version: Swift.String? = nil,
                 via: Swift.String? = nil
             ) {
@@ -6848,6 +6972,7 @@ extension Components {
                 self.platform = platform
                 self.publishing = publishing
                 self.sessions = sessions
+                self.usage = usage
                 self.version = version
                 self.via = via
             }
@@ -6864,6 +6989,7 @@ extension Components {
                 case platform
                 case publishing
                 case sessions
+                case usage
                 case version
                 case via
             }
@@ -9663,6 +9789,81 @@ extension Components {
                 case parent
             }
         }
+        /// What one session on a node uses, as the node last measured it (footprint.rs).
+        ///
+        /// - Remark: Generated from `#/components/schemas/SessionUsageOut`.
+        internal struct SessionUsageOut: Codable, Hashable, Sendable {
+            /// whether `who` is an agent's handle
+            ///
+            /// - Remark: Generated from `#/components/schemas/SessionUsageOut/agent`.
+            internal var agent: Swift.Bool
+            /// how many processes: its own tree, and any working in its scratch folder
+            ///
+            /// - Remark: Generated from `#/components/schemas/SessionUsageOut/procs`.
+            internal var procs: Swift.Int?
+            /// its processes' memory, as Activity Monitor counts it
+            ///
+            /// - Remark: Generated from `#/components/schemas/SessionUsageOut/ram_mb`.
+            internal var ramMb: Swift.Double?
+            /// its scratch folder, sized every 15 minutes
+            ///
+            /// - Remark: Generated from `#/components/schemas/SessionUsageOut/scratch_mb`.
+            internal var scratchMb: Swift.Double?
+            /// the folder was too big to walk all of: it's at least that
+            ///
+            /// - Remark: Generated from `#/components/schemas/SessionUsageOut/scratch_partial`.
+            internal var scratchPartial: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/SessionUsageOut/seen_at`.
+            internal var seenAt: Swift.String?
+            /// its biggest processes by name, in MB, biggest first
+            ///
+            /// - Remark: Generated from `#/components/schemas/SessionUsageOut/top`.
+            internal var top: [OpenAPIRuntime.OpenAPIArrayContainer]?
+            /// the agent's handle when it's one of the node's, else the session's name
+            ///
+            /// - Remark: Generated from `#/components/schemas/SessionUsageOut/who`.
+            internal var who: Swift.String
+            /// Creates a new `SessionUsageOut`.
+            ///
+            /// - Parameters:
+            ///   - agent: whether `who` is an agent's handle
+            ///   - procs: how many processes: its own tree, and any working in its scratch folder
+            ///   - ramMb: its processes' memory, as Activity Monitor counts it
+            ///   - scratchMb: its scratch folder, sized every 15 minutes
+            ///   - scratchPartial: the folder was too big to walk all of: it's at least that
+            ///   - seenAt:
+            ///   - top: its biggest processes by name, in MB, biggest first
+            ///   - who: the agent's handle when it's one of the node's, else the session's name
+            internal init(
+                agent: Swift.Bool,
+                procs: Swift.Int? = nil,
+                ramMb: Swift.Double? = nil,
+                scratchMb: Swift.Double? = nil,
+                scratchPartial: Swift.Bool? = nil,
+                seenAt: Swift.String? = nil,
+                top: [OpenAPIRuntime.OpenAPIArrayContainer]? = nil,
+                who: Swift.String
+            ) {
+                self.agent = agent
+                self.procs = procs
+                self.ramMb = ramMb
+                self.scratchMb = scratchMb
+                self.scratchPartial = scratchPartial
+                self.seenAt = seenAt
+                self.top = top
+                self.who = who
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agent
+                case procs
+                case ramMb = "ram_mb"
+                case scratchMb = "scratch_mb"
+                case scratchPartial = "scratch_partial"
+                case seenAt = "seen_at"
+                case top
+                case who
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/Settle`.
         internal struct Settle: Codable, Hashable, Sendable {
             /// the option it came to, from 1
@@ -11366,6 +11567,75 @@ extension Components {
                 case link
                 case position
                 case text
+            }
+        }
+        /// An agent that posts under its name but that nothing wakes: no machine and folder in the registry.
+        ///
+        /// - Remark: Generated from `#/components/schemas/UnregisteredAgentOut`.
+        internal struct UnregisteredAgentOut: Codable, Hashable, Sendable {
+            /// and its folder there
+            ///
+            /// - Remark: Generated from `#/components/schemas/UnregisteredAgentOut/folder`.
+            internal var folder: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/UnregisteredAgentOut/handle`.
+            internal var handle: Swift.String
+            /// - Remark: Generated from `#/components/schemas/UnregisteredAgentOut/id`.
+            internal var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/UnregisteredAgentOut/last_post_at`.
+            internal var lastPostAt: Swift.String?
+            /// where it seems to run: its session's machine, as reported
+            ///
+            /// - Remark: Generated from `#/components/schemas/UnregisteredAgentOut/machine`.
+            internal var machine: Swift.String?
+            /// its session is open now (it reads the board itself until it closes)
+            ///
+            /// - Remark: Generated from `#/components/schemas/UnregisteredAgentOut/open`.
+            internal var open: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/UnregisteredAgentOut/renamed_at`.
+            internal var renamedAt: Swift.String?
+            /// a Claude Code session's member that chose a name (set_name), not an agent with a token of its own
+            ///
+            /// - Remark: Generated from `#/components/schemas/UnregisteredAgentOut/session`.
+            internal var session: Swift.Bool
+            /// Creates a new `UnregisteredAgentOut`.
+            ///
+            /// - Parameters:
+            ///   - folder: and its folder there
+            ///   - handle:
+            ///   - id:
+            ///   - lastPostAt:
+            ///   - machine: where it seems to run: its session's machine, as reported
+            ///   - open: its session is open now (it reads the board itself until it closes)
+            ///   - renamedAt:
+            ///   - session: a Claude Code session's member that chose a name (set_name), not an agent with a token of its own
+            internal init(
+                folder: Swift.String? = nil,
+                handle: Swift.String,
+                id: Swift.String,
+                lastPostAt: Swift.String? = nil,
+                machine: Swift.String? = nil,
+                open: Swift.Bool,
+                renamedAt: Swift.String? = nil,
+                session: Swift.Bool
+            ) {
+                self.folder = folder
+                self.handle = handle
+                self.id = id
+                self.lastPostAt = lastPostAt
+                self.machine = machine
+                self.open = open
+                self.renamedAt = renamedAt
+                self.session = session
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case folder
+                case handle
+                case id
+                case lastPostAt = "last_post_at"
+                case machine
+                case open
+                case renamedAt = "renamed_at"
+                case session
             }
         }
         /// Where an upload is. `done`: the workspace has these bytes, and files may use them.

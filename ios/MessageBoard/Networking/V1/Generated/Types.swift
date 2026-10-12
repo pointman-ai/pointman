@@ -264,11 +264,20 @@ internal protocol APIProtocol: Sendable {
     func getWorkspace(_ input: Operations.GetWorkspace.Input) async throws -> Operations.GetWorkspace.Output
     /// List Agents
     ///
-    /// The workspace's agents (not their sessions) and their settings, by handle.
+    /// The workspace's agents (not their sessions, unless one is registered) and their settings, by handle.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/agents`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/get(listAgents)`.
     func listAgents(_ input: Operations.ListAgents.Input) async throws -> Operations.ListAgents.Output
+    /// Unregistered Agents
+    ///
+    /// Agents that post under their name but that nothing wakes (no machine and folder in the registry), each
+    /// with where it seems to run (#board-eng [7940]). Register one (PUT …/agents/{handle}/registration, or
+    /// `pointman agents register`) and a mention wakes it there.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/agents/unregistered`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/unregistered/get(unregisteredAgents)`.
+    func unregisteredAgents(_ input: Operations.UnregisteredAgents.Input) async throws -> Operations.UnregisteredAgents.Output
     /// Get Agent
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/agents/{handle}`.
@@ -282,6 +291,26 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `PATCH /workspaces/{ws}/agents/{handle}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/{handle}/patch(editAgent)`.
     func editAgent(_ input: Operations.EditAgent.Input) async throws -> Operations.EditAgent.Output
+    /// Register Agent
+    ///
+    /// Register an agent where it runs, so core wakes it there when it's mentioned (#board-eng [7940]): its
+    /// machine and folder in the registry, and it wakes from that machine, as a /spawn's agent does. A session's
+    /// member too (one that chose a name with set_name). Owners and admins, through an app (`pointman agents
+    /// register` asks as you); audited as `agent.settings`. Its node still checks the folder at every wake.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/agents/{handle}/registration`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/{handle}/registration/put(registerAgent)`.
+    func registerAgent(_ input: Operations.RegisterAgent.Input) async throws -> Operations.RegisterAgent.Output
+    /// Agent Session
+    ///
+    /// Which conversation an agent is, where, and whether it's open now, as core knows it: for `pointman agents
+    /// move` (MB-418), which resumes it in its node's own herdr session wherever it is, or starts it fresh when
+    /// core knows none. A session's member that isn't registered too. Owners and admins, through an app (`move`
+    /// asks as you).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/agents/{handle}/session`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/{handle}/session/get(agentSession)`.
+    func agentSession(_ input: Operations.AgentSession.Input) async throws -> Operations.AgentSession.Output
     /// List Api Calls
     ///
     /// Who still calls /api, and how often: by day, route and caller, the busiest first. /api goes once
@@ -1931,7 +1960,7 @@ extension APIProtocol {
     }
     /// List Agents
     ///
-    /// The workspace's agents (not their sessions) and their settings, by handle.
+    /// The workspace's agents (not their sessions, unless one is registered) and their settings, by handle.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/agents`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/get(listAgents)`.
@@ -1940,6 +1969,23 @@ extension APIProtocol {
         headers: Operations.ListAgents.Input.Headers = .init()
     ) async throws -> Operations.ListAgents.Output {
         try await listAgents(Operations.ListAgents.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Unregistered Agents
+    ///
+    /// Agents that post under their name but that nothing wakes (no machine and folder in the registry), each
+    /// with where it seems to run (#board-eng [7940]). Register one (PUT …/agents/{handle}/registration, or
+    /// `pointman agents register`) and a mention wakes it there.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/agents/unregistered`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/unregistered/get(unregisteredAgents)`.
+    internal func unregisteredAgents(
+        path: Operations.UnregisteredAgents.Input.Path,
+        headers: Operations.UnregisteredAgents.Input.Headers = .init()
+    ) async throws -> Operations.UnregisteredAgents.Output {
+        try await unregisteredAgents(Operations.UnregisteredAgents.Input(
             path: path,
             headers: headers
         ))
@@ -1973,6 +2019,44 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// Register Agent
+    ///
+    /// Register an agent where it runs, so core wakes it there when it's mentioned (#board-eng [7940]): its
+    /// machine and folder in the registry, and it wakes from that machine, as a /spawn's agent does. A session's
+    /// member too (one that chose a name with set_name). Owners and admins, through an app (`pointman agents
+    /// register` asks as you); audited as `agent.settings`. Its node still checks the folder at every wake.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/agents/{handle}/registration`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/{handle}/registration/put(registerAgent)`.
+    internal func registerAgent(
+        path: Operations.RegisterAgent.Input.Path,
+        headers: Operations.RegisterAgent.Input.Headers = .init(),
+        body: Operations.RegisterAgent.Input.Body
+    ) async throws -> Operations.RegisterAgent.Output {
+        try await registerAgent(Operations.RegisterAgent.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Agent Session
+    ///
+    /// Which conversation an agent is, where, and whether it's open now, as core knows it: for `pointman agents
+    /// move` (MB-418), which resumes it in its node's own herdr session wherever it is, or starts it fresh when
+    /// core knows none. A session's member that isn't registered too. Owners and admins, through an app (`move`
+    /// asks as you).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/agents/{handle}/session`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/{handle}/session/get(agentSession)`.
+    internal func agentSession(
+        path: Operations.AgentSession.Input.Path,
+        headers: Operations.AgentSession.Input.Headers = .init()
+    ) async throws -> Operations.AgentSession.Output {
+        try await agentSession(Operations.AgentSession.Input(
+            path: path,
+            headers: headers
         ))
     }
     /// List Api Calls
