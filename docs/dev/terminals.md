@@ -375,6 +375,11 @@ through a drop only when it says so, and closes them at once otherwise.
 a run's keeper does (run-keep). An agent's session already lives in herdr or tmux, and survives the same
 way. The node started next adopts the keepers it finds.
 
+- **Started with posix_spawn, never fork()** (loupe, thread 9175 [9191]). A fork() from the node, which has
+  many threads, runs libSystem's fork handlers in the child, and one aborted there when another thread was
+  in a once-init. So a keeper (a shell's or a run's) makes its own session first thing (`setsid`), and the
+  node starts it with no `pre_exec`, which std does with posix_spawn.
+
 - **The keeper is the one place the key and epoch live** while the node is gone, in its memory and never
   on disk. Nothing the node saves holds the key, sealed or not: the machine's key is a plain file that any
   process of the same user can read. The keeper also holds up to 1 MiB of output the node hasn't
