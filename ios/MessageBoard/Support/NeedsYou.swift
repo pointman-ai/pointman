@@ -63,7 +63,9 @@ struct NeedsYouRow: View {
                             .foregroundStyle(.secondary)
                         Text(where_).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         Spacer(minLength: 4)
-                        if let at { Text(Fmt.ago(at)).font(.caption).foregroundStyle(.secondary) }
+                        // whole, on one line: in a narrow card (Today beside a hidden sidebar) it broke into "55 min" over
+                        // "ago" while the channel kept its room
+                        if let at { Text(Fmt.ago(at)).font(.caption).foregroundStyle(.secondary).lineLimit(1).fixedSize() }
                     }
                 }
                 Text(title).fontWeight(.semibold)
