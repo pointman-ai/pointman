@@ -194,14 +194,11 @@ final class AppModel {
     /// The same, for every run in the workspace (a thread's or not): Today's agents at work move with
     /// them rather than every 30 s.
     var liveRunsAll: [AgentRun] = []
-    /// Projects' items as their events last said (item.created, item.updated, item.moved): Today's tasks
-    /// done move with them rather than being asked for again.
-    var liveItems: [BoardV1.Item] = []
     /// goes up when Needs you's list changes (keepNeedsYou), for the screens that show it
     var needsYouRev = 0
-    /// goes up when someone posts a result (✅): Today's done list asks for the inbox's newest then, not
-    /// each time the inbox moves (agents' every post was a request)
-    var resultsRev = 0
+    /// Today's page, kept on this device, and what you've done on it that core hasn't answered yet
+    /// (Today/TodayStore.swift): `today.updated` moves it
+    let todayStore = TodayStore()
     /// how many times events fell too far behind to follow: open screens load again
     var gaps = 0
     @ObservationIgnored private var eventCursor: String?
@@ -741,11 +738,9 @@ final class AppModel {
                 Task { await refreshThemes(force: true) }
                 continue
             }
-            if e._type.hasPrefix("item."), let item = e.item {
-                var all = liveItems
-                all.removeAll { $0.id == item.id }
-                all.append(item)
-                liveItems = Array(all.suffix(50))
+            if e._type == "today.updated" {                 // the sections it names moved: Today reads just those
+                todayStore.changed(e.today?.sections, version: e.today?.version, self)
+                continue
             }
             if e._type == "run.updated", let r = e.run, let run = V1Models.run(r) {
                 var all = liveRunsAll
@@ -765,7 +760,6 @@ final class AppModel {
                 if threadPresent[thread] != here { threadPresent[thread] = here }
             case "thread.created", "post.created":
                 threadRevs[thread] = e.cursor
-                if let post = e.post, post.author.handle != me?.handle, TodayState.isResult(post.text) { resultsRev += 1 }
             case "post.edited", "reaction.changed", "question.updated", "permission.updated", "folder.updated":   // cards follow their pane, or their node
                 guard let post = e.post, var m = V1Models.message(post) else { break }
                 if let q = e.question { m.question = V1Models.question(q) }
@@ -975,6 +969,7 @@ final class AppModel {
 
     func unpair() {
         disk?.clear()                                    // what this device kept of the board goes too
+        todayStore.reset()
         UserDefaults.standard.removeObject(forKey: "serverURL")
         Keychain.delete("token")
         api = nil

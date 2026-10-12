@@ -191,6 +191,22 @@ keys = ["cmd+/"]
 doc = "Show every key and what it does"
 on = ["mac"]
 
+# Today (docs/dev/today.md)
+
+[[action]]
+id = "today.add_todo"
+name = "New Todo"
+keys = ["ctrl+cmd+n"]
+doc = "Go to Today and type a new todo"
+on = ["mac"]
+
+[[action]]
+id = "today.history"
+name = "Todo History"
+keys = ["shift+cmd+y"]
+doc = "Your todos day by day: what you did, and what was left open"
+on = ["mac"]
+
 # Go
 
 [[action]]

@@ -21,22 +21,6 @@ final class SpeedTests: XCTestCase {
         XCTAssertEqual(Requests.averages(count: 2, wait: 500, timed: 0, timedWait: 0, core: 0), "250 ms")
     }
 
-    /// Today's reloads read only what's newer than they had (thread 2800 [5067]): each post once, the newer copy.
-    func testTodayMergesTheNewerOverWhatItHad() throws {
-        func item(_ id: Int, _ at: Double, _ body: String) throws -> InboxItem {
-            let m: [String: Any] = ["id": id, "channel_id": 1, "thread_id": 1, "body": body, "kind": "message", "meta": [:],
-                                    "created_at": at, "deleted": false, "reply_count": 0, "attachments": [],
-                                    "attachment_count": 0, "reactions": [], "mentions": []]
-            return InboxItem(why: "mention", message: try API.decoder.decode(Message.self, from: JSONSerialization.data(withJSONObject: m)),
-                             unread: false)
-        }
-        let had = [try item(2, 200, "✅ two"), try item(1, 100, "✅ one")]
-        let merged = TodayState.merged([try item(3, 300, "✅ three"), try item(2, 200, "✅ two, edited")], into: had)
-        XCTAssertEqual(merged.map(\.message.id), [3, 2, 1])
-        XCTAssertEqual(merged[1].message.body, "✅ two, edited")
-        XCTAssertEqual(TodayState.results(merged, since: 150).map(\.message.id), [3, 2])
-    }
-
     func testRoutesFoldTheirIds() {
         let route = { (s: String) in Requests.route(URL(string: "https://board.example" + s)) }
         XCTAssertEqual(route("/v1/workspaces/ws_1/threads/thr_649/posts?after=3"), "/v1/workspaces/{id}/threads/{id}/posts")
@@ -185,25 +169,6 @@ final class CachedOpenTests: XCTestCase {
         Perf.onEnd = nil
         print("OPEN cached thread \(detail.thread.id): " + times.map { String(format: "%.0f", $0) }.joined(separator: ", ") + " ms")
         XCTAssertFalse(times.isEmpty)
-    }
-}
-
-/// Today draws as it was last loaded, at once, while it loads again (sprint, thread 6216).
-final class KeptTodayTests: XCTestCase {
-    func testTodayIsKeptAndAnotherDaysLendsOnlyWhatIsntTheDays() throws {
-        let run = AgentRun(id: 1, handle: "scene", name: "Scene", channelId: 3, threadId: 9, triggerMessageId: nil, status: "running",
-                           sessionId: nil, startedAt: 100, finishedAt: nil, costUsd: nil, error: nil, summary: nil, activity: nil, steps: nil)
-        var state = TodayState()
-        state.working = [run]
-        state.today = [run]
-        state.machines = 3
-        state.machinesOnline = 2
-        let kept = try JSONDecoder().decode(KeptToday.self, from: JSONEncoder().encode(KeptToday(day: 1000, state: state)))
-        XCTAssertEqual(kept.shown(on: 1000), state, "the same day: all of it")
-        let tomorrow = kept.shown(on: 1000 + 86_400)
-        XCTAssertTrue(tomorrow.working.isEmpty && tomorrow.today.isEmpty, "yesterday's runs aren't today's")
-        XCTAssertEqual(tomorrow.machines, 3)
-        XCTAssertEqual(tomorrow.machinesOnline, 2)
     }
 }
 

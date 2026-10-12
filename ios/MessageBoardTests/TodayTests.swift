@@ -3,65 +3,40 @@ import XCTest
 
 /// Today's words (Support/Today.swift): what needs you, who's working, and each line of the day so far.
 final class TodayTests: XCTestCase {
-    func testRingsCountWhatTheySay() {
-        var day = TodayState()
-        XCTAssertEqual(day.needsDetail, "nothing")
-        XCTAssertEqual(day.busy, 0)
-        day.machines = 2
-        day.machinesOnline = 1
-        XCTAssertEqual(day.machinesOnline, 1)
-    }
-
-    /// Requests (MB-73) count on their own.
-    func testNeedsSaysWhatKind() throws {
-        func need(_ kind: String, _ id: Int) throws -> NeedsYouItem {
-            let m: [String: Any] = ["id": id, "channel_id": 1, "thread_id": 1, "body": "?", "kind": "message", "meta": [:],
-                                    "created_at": 0, "deleted": false, "reply_count": 0, "attachments": [],
-                                    "attachment_count": 0, "reactions": [], "mentions": []]
-            return NeedsYouItem(kind: kind, message: try API.decoder.decode(Message.self, from: JSONSerialization.data(withJSONObject: m)),
-                                thread: ThreadRef(id: 1, title: nil), channel: ChannelBrief(id: 1, name: "general", kind: "channel"))
-        }
-        var day = TodayState()
-        day.needs = [try need("decision", 1), try need("request", 2)]
-        XCTAssertEqual(day.needsDetail, "decision, request")
-        day.needs += [try need("request", 3), try need("question", 4)]
-        XCTAssertEqual(day.needsDetail, "1 decision, 2 requests, 1 question")
-        XCTAssertEqual(try need("request", 5).label, "Request")
+    /// The Needs you ring's line, from what's waiting (the app moves it at once when you swipe one Done).
+    func testNeedsSaysWhatKind() {
+        XCTAssertEqual(TodayText.needsDetail([]), "nothing")
+        XCTAssertEqual(TodayText.needsDetail(["Decision", "Request"]), "decision, request")
+        XCTAssertEqual(TodayText.needsDetail(["Decision", "Request", "Request", "Question"]), "1 decision, 2 requests, 1 question")
+        XCTAssertEqual(TodayText.needsDetail(["Question", "Question"]), "2 questions")
     }
 
     func testHeadlinesArePlain() {
-        XCTAssertEqual(TodayState.headline("✅ **Inbox keeps Needs you on top** (abc123)\nmore"), "Inbox keeps Needs you on top (abc123)")
-        XCTAssertEqual(TodayState.headline("@james which image generator for avatars?"), "which image generator for avatars?")
-        XCTAssertEqual(TodayState.headline("@loupe, @patchbay: on it."), "on it.")
-        XCTAssertEqual(TodayState.headline("The apps doc: https://github.com/jamescalam/message-board/blob/main/docs/dev/apps.md"),
+        XCTAssertEqual(TodayText.headline("✅ **Inbox keeps Needs you on top** (abc123)\nmore"), "Inbox keeps Needs you on top (abc123)")
+        XCTAssertEqual(TodayText.headline("@james which image generator for avatars?"), "which image generator for avatars?")
+        XCTAssertEqual(TodayText.headline("@loupe, @patchbay: on it."), "on it.")
+        XCTAssertEqual(TodayText.headline("The apps doc: https://github.com/jamescalam/message-board/blob/main/docs/dev/apps.md"),
                        "The apps doc: apps.md · message-board")
     }
 
     /// MB-27: a result can lead with @mentions or bold before its ✅; other posts aren't results.
     func testResultsAreFoundHoweverTheyStart() {
-        XCTAssertTrue(TodayState.isResult("✅ Fixed: the box"))
-        XCTAssertTrue(TodayState.isResult("@james ✅ the Mac's node is on main"))
-        XCTAssertTrue(TodayState.isResult("**✅ Fixed:** a sent reply"))
-        XCTAssertTrue(TodayState.isResult("@james, @pm: ✅ done"))
-        XCTAssertFalse(TodayState.isResult("On it (loupe): ✅ later"), "a ✅ further along isn't a result")
-        XCTAssertFalse(TodayState.isResult("@james which one? ✅"))
-        XCTAssertFalse(TodayState.isResult(""))
+        XCTAssertTrue(TodayText.isResult("✅ Fixed: the box"))
+        XCTAssertTrue(TodayText.isResult("@james ✅ the Mac's node is on main"))
+        XCTAssertTrue(TodayText.isResult("**✅ Fixed:** a sent reply"))
+        XCTAssertTrue(TodayText.isResult("@james, @pm: ✅ done"))
+        XCTAssertFalse(TodayText.isResult("On it (loupe): ✅ later"), "a ✅ further along isn't a result")
+        XCTAssertFalse(TodayText.isResult("@james which one? ✅"))
+        XCTAssertFalse(TodayText.isResult(""))
     }
 
-    /// MB-27: tasks closed since midnight count, newest first; dropped ones and older ones don't.
-    func testClosedTasksSinceMidnight() throws {
-        let midnight = Calendar.current.startOfDay(for: .now).timeIntervalSince1970
-        func task(_ ref: String, _ category: String, closed: Double?) throws -> BoardV1.Item {
-            let at = closed.map { ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: $0)) }
-            let json: [String: Any] = ["id": "item_\(ref)", "ref": ref, "level": "task", "kind": "task", "title": ref,
-                                       "state": category == "done" ? "Done" : "Canceled", "category": category,
-                                       "rank": "a", "ready": false, "revision": 1, "created_at": "2026-10-01T00:00:00Z",
-                                       "updated_at": "2026-10-01T00:00:00Z", "closed_at": at as Any]
-            return try JSONDecoder().decode(BoardV1.Item.self, from: JSONSerialization.data(withJSONObject: json.compactMapValues { $0 is NSNull ? nil : $0 }))
-        }
-        let items = [try task("MB-1", "done", closed: midnight + 60), try task("MB-2", "done", closed: midnight + 600),
-                     try task("MB-3", "dropped", closed: midnight + 120), try task("MB-4", "done", closed: midnight - 60)]
-        XCTAssertEqual(TodayState.closedToday(items, since: midnight).map(\.ref), ["MB-2", "MB-1"])
+    /// Core's times: Python's six digits of a second too, with Z or an offset.
+    func testCoresTimesRead() throws {
+        let at = try XCTUnwrap(TodayText.date("2026-10-12T02:14:00.123456+00:00"))
+        XCTAssertEqual(at.timeIntervalSince1970, 1_791_771_240.123, accuracy: 0.001)
+        XCTAssertEqual(TodayText.date("2026-10-12T02:14:00Z")?.timeIntervalSince1970, 1_791_771_240)
+        XCTAssertEqual(TodayText.date("2026-10-12T02:14:00.5Z")?.timeIntervalSince1970, 1_791_771_240.5)
+        XCTAssertNil(TodayText.date("yesterday"))
     }
 
     func testThemesUnlockAndStay() throws {

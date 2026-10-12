@@ -102,6 +102,27 @@ func decode<T: Decodable>(_ type: T.Type, _ json: [String: Any]) -> T {
 
 func textView(_ window: NSWindow) -> NSTextView? { window.firstResponder as? NSTextView }
 
+/// Today's core for the smoke (docs/dev/today.md): the rings and your todos; an input is taken and noted.
+@MainActor final class SmokeToday: TodayCore {
+    var inputs: [JSONValue] = []
+    var page: TodayPage {
+        let rings: JSONValue = .array([.object(["id": .string("rings"), "type": .string("stack"), "axis": .string("h"), "children": .array([
+            .object(["id": .string("ring.needs_you"), "type": .string("ring"), "value": .number(0), "fill": .number(0), "tone": .string("bad"),
+                     "title": .string("Needs you"), "detail": .string("nothing"), "link": .string("messageboard://inbox")])])])])
+        let todos: JSONValue = .array([.object(["id": .string("todos"), "type": .string("checklist"), "reorder": .bool(true),
+                                                "add": .object(["placeholder": .string("Add a todo")]),
+                                                "items": .array([.object(["id": .string("todo_1"), "text": .string("Book the dentist"),
+                                                                          "done": .bool(false)])])])])
+        return TodayPage(day: TodayDay.name(.now), version: 1, sections: [TodaySection(id: "rings", title: nil, blocks: rings),
+                                                                            TodaySection(id: "todos", title: "Todos", blocks: todos)])
+    }
+    func today(sections: [String]?, available: Bool) async throws -> TodayPage { page }
+    func todayInput(section: String, block: String, input: JSONValue) async throws -> TodayAnswer {
+        inputs.append(input)
+        return .took(page.sections[1])
+    }
+}
+
 @MainActor func splitItems(_ view: NSView) -> [NSSplitView] {
     (view as? NSSplitView).map { [$0] } ?? [] + view.subviews.flatMap(splitItems)
 }
@@ -440,7 +461,30 @@ Task { @MainActor in
           "browser handled \(inBrowser), pane handled \(inPane), pages \(pagesBefore) → \(pages())")
     check("a mailto: link stays the system's", !nav.handle(URL(string: "mailto:a@b.c")!, links: .pane))
 
-    // 10. the View menu as a browser's (James, thread 649 [8140]): its items in order, each with its key, and the keys
+    // 10. Today by keys (docs/dev/today.md; James, 5179 [5994]): ⌃⌘N goes to Today and types a todo, ⇧⌘Y opens the
+    // todos' history and Esc closes it
+    let today = SmokeToday()
+    model.todayStore.core = { _ in today }
+    window.makeFirstResponder(nil)
+    await press("ctrl+cmd+n", window: window)
+    await settle(1.0)
+    let addTyping = textView(window) != nil
+    check("⌃⌘N goes to Today and puts the typing in Add a todo", nav.sidebar == .today && addTyping,
+          "sidebar \(String(describing: nav.sidebar)), first responder \(window.firstResponder.map { "\(type(of: $0))" } ?? "nil")")
+    await press("m", "i", "l", "k", "enter", window: window)
+    await settle(0.6)
+    check("typed and Return: the todo goes to core", today.inputs == [.object(["kind": .string("add"), "text": .string("milk")])],
+          "\(today.inputs)")
+    window.makeFirstResponder(nil)
+    await press("shift+cmd+y", window: window)
+    await settle(0.8)
+    let history = window.attachedSheet != nil
+    await press("escape", window: window)
+    await settle(0.8)
+    check("⇧⌘Y opens the todos' history, Esc closes it", history && window.attachedSheet == nil,
+          "open \(history), after Esc \(window.attachedSheet != nil)")
+
+    // 11. the View menu as a browser's (James, thread 649 [8140]): its items in order, each with its key, and the keys
     // that made room for them
     let items = BoardCommands.viewMenu.flatMap { $0 }
     check("the View menu: Reload, Force Reload | Full Screen | Actual Size, Zoom In, Zoom Out | the terminal's, the sidebar",

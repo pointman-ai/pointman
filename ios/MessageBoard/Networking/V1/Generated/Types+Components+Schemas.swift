@@ -1973,7 +1973,11 @@ extension Components {
             internal var themes: Components.Schemas.ThemesVersion?
             /// - Remark: Generated from `#/components/schemas/EventOut/thread`.
             internal var thread: Swift.String?
-            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`)
+            /// today.updated: which of Today's sections changed, and its version now
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/today`.
+            internal var today: Components.Schemas.TodayUpdated?
+            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | today.updated (Today's sections changed: `today` names them)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/type`.
             internal var _type: Swift.String
@@ -2012,7 +2016,8 @@ extension Components {
             ///   - status: thread.status: what's going on in the thread now
             ///   - themes: themes.updated (yours): your themes' version now; GET /v1/me/themes has them
             ///   - thread:
-            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`)
+            ///   - today: today.updated: which of Today's sections changed, and its version now
+            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | today.updated (Today's sections changed: `today` names them)
             ///   - work: work.updated: that agent at work now, as GET …/at-work shows it (empty: it's stopped)
             ///   - workspace:
             internal init(
@@ -2042,6 +2047,7 @@ extension Components {
                 status: [Components.Schemas.StatusLineOut]? = nil,
                 themes: Components.Schemas.ThemesVersion? = nil,
                 thread: Swift.String? = nil,
+                today: Components.Schemas.TodayUpdated? = nil,
                 _type: Swift.String,
                 work: [Components.Schemas.AtWorkOut]? = nil,
                 workspace: Swift.String
@@ -2072,6 +2078,7 @@ extension Components {
                 self.status = status
                 self.themes = themes
                 self.thread = thread
+                self.today = today
                 self._type = _type
                 self.work = work
                 self.workspace = workspace
@@ -2103,6 +2110,7 @@ extension Components {
                 case status
                 case themes
                 case thread
+                case today
                 case _type = "type"
                 case work
                 case workspace
@@ -4581,6 +4589,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/LaunchOut/themes`.
             internal var themes: Components.Schemas.ThemesVersion?
+            /// …/today, in your time zone: null without `tz`
+            ///
+            /// - Remark: Generated from `#/components/schemas/LaunchOut/today`.
+            internal var today: Components.Schemas.TodayOut?
             /// Creates a new `LaunchOut`.
             ///
             /// - Parameters:
@@ -4603,6 +4615,7 @@ extension Components {
             ///   - runs: …/runs: those at work at any time since `since` (the running ones too, up to 100), else the running ones
             ///   - status: …/status: core's version and the workspace's counts
             ///   - themes: your themes' version: GET /v1/me/themes once it moved
+            ///   - today: …/today, in your time zone: null without `tz`
             internal init(
                 agents: [Components.Schemas.AgentOut]? = nil,
                 channels: [Components.Schemas.ChannelOut]? = nil,
@@ -4622,7 +4635,8 @@ extension Components {
                 projects: [Components.Schemas.ConnectedProject]? = nil,
                 runs: Components.Schemas.PageRunOut? = nil,
                 status: Components.Schemas.StatusOut? = nil,
-                themes: Components.Schemas.ThemesVersion? = nil
+                themes: Components.Schemas.ThemesVersion? = nil,
+                today: Components.Schemas.TodayOut? = nil
             ) {
                 self.agents = agents
                 self.channels = channels
@@ -4643,6 +4657,7 @@ extension Components {
                 self.runs = runs
                 self.status = status
                 self.themes = themes
+                self.today = today
             }
             internal enum CodingKeys: String, CodingKey {
                 case agents
@@ -4664,6 +4679,7 @@ extension Components {
                 case runs
                 case status
                 case themes
+                case today
             }
         }
         /// - Remark: Generated from `#/components/schemas/Layout`.
@@ -6614,6 +6630,41 @@ extension Components {
                 case files
                 case text
                 case title
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/NewTodo`.
+        internal struct NewTodo: Codable, Hashable, Sendable {
+            /// put it after this todo of yours (else after the last)
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewTodo/after`.
+            internal var after: Swift.String?
+            /// messageboard://… or https://…
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewTodo/link`.
+            internal var link: Swift.String?
+            /// one line
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewTodo/text`.
+            internal var text: Swift.String
+            /// Creates a new `NewTodo`.
+            ///
+            /// - Parameters:
+            ///   - after: put it after this todo of yours (else after the last)
+            ///   - link: messageboard://… or https://…
+            ///   - text: one line
+            internal init(
+                after: Swift.String? = nil,
+                link: Swift.String? = nil,
+                text: Swift.String
+            ) {
+                self.after = after
+                self.link = link
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case after
+                case link
+                case text
             }
         }
         /// - Remark: Generated from `#/components/schemas/NewVersion`.
@@ -10831,6 +10882,490 @@ extension Components {
                 case build
                 case device
                 case items
+            }
+        }
+        /// A section you could put in Today.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TodayAvailable`.
+        internal struct TodayAvailable: Codable, Hashable, Sendable {
+            /// core, or the extension it comes from
+            ///
+            /// - Remark: Generated from `#/components/schemas/TodayAvailable/from`.
+            internal var from: Swift.String
+            /// - Remark: Generated from `#/components/schemas/TodayAvailable/id`.
+            internal var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/TodayAvailable/title`.
+            internal var title: Swift.String?
+            /// Creates a new `TodayAvailable`.
+            ///
+            /// - Parameters:
+            ///   - from: core, or the extension it comes from
+            ///   - id:
+            ///   - title:
+            internal init(
+                from: Swift.String,
+                id: Swift.String,
+                title: Swift.String? = nil
+            ) {
+                self.from = from
+                self.id = id
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case from
+                case id
+                case title
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/TodayInput`.
+        internal struct TodayInput: Codable, Hashable, Sendable {
+            /// the block's id in the section
+            ///
+            /// - Remark: Generated from `#/components/schemas/TodayInput/block`.
+            internal var block: Swift.String
+            /// - Remark: Generated from `#/components/schemas/TodayInput/input`.
+            internal var input: Components.Schemas.TodayInputEvent
+            /// - Remark: Generated from `#/components/schemas/TodayInput/section`.
+            internal var section: Swift.String
+            /// Creates a new `TodayInput`.
+            ///
+            /// - Parameters:
+            ///   - block: the block's id in the section
+            ///   - input:
+            ///   - section:
+            internal init(
+                block: Swift.String,
+                input: Components.Schemas.TodayInputEvent,
+                section: Swift.String
+            ) {
+                self.block = block
+                self.input = input
+                self.section = section
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case block
+                case input
+                case section
+            }
+        }
+        /// What you did on a section's block, as panes.md's inputs: check, uncheck, delete {item}; add {text, after?};
+        /// edit {item, text}; move {item, before? | after?}; swipe {item, action}.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TodayInputEvent`.
+        internal struct TodayInputEvent: Codable, Hashable, Sendable {
+            /// swipe: the swipe's id (done)
+            ///
+            /// - Remark: Generated from `#/components/schemas/TodayInputEvent/action`.
+            internal var action: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TodayInputEvent/after`.
+            internal var after: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TodayInputEvent/before`.
+            internal var before: Swift.String?
+            /// the row's id (todo_12, post_812)
+            ///
+            /// - Remark: Generated from `#/components/schemas/TodayInputEvent/item`.
+            internal var item: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TodayInputEvent/kind`.
+            internal enum KindPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case check = "check"
+                case uncheck = "uncheck"
+                case add = "add"
+                case edit = "edit"
+                case move = "move"
+                case delete = "delete"
+                case swipe = "swipe"
+            }
+            /// - Remark: Generated from `#/components/schemas/TodayInputEvent/kind`.
+            internal var kind: Components.Schemas.TodayInputEvent.KindPayload
+            /// - Remark: Generated from `#/components/schemas/TodayInputEvent/text`.
+            internal var text: Swift.String?
+            /// Creates a new `TodayInputEvent`.
+            ///
+            /// - Parameters:
+            ///   - action: swipe: the swipe's id (done)
+            ///   - after:
+            ///   - before:
+            ///   - item: the row's id (todo_12, post_812)
+            ///   - kind:
+            ///   - text:
+            internal init(
+                action: Swift.String? = nil,
+                after: Swift.String? = nil,
+                before: Swift.String? = nil,
+                item: Swift.String? = nil,
+                kind: Components.Schemas.TodayInputEvent.KindPayload,
+                text: Swift.String? = nil
+            ) {
+                self.action = action
+                self.after = after
+                self.before = before
+                self.item = item
+                self.kind = kind
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case action
+                case after
+                case before
+                case item
+                case kind
+                case text
+            }
+        }
+        /// Today as sections, in your order (app.today.sections).
+        ///
+        /// - Remark: Generated from `#/components/schemas/TodayOut`.
+        internal struct TodayOut: Codable, Hashable, Sendable {
+            /// with available=1: every section you could add, core's and your machines' extensions'
+            ///
+            /// - Remark: Generated from `#/components/schemas/TodayOut/available`.
+            internal var available: [Components.Schemas.TodayAvailable]?
+            /// today where you are (`tz`)
+            ///
+            /// - Remark: Generated from `#/components/schemas/TodayOut/day`.
+            internal var day: Swift.String
+            /// - Remark: Generated from `#/components/schemas/TodayOut/sections`.
+            internal var sections: [Components.Schemas.TodaySection]
+            /// moves with any change to what Today shows: the newest today.updated you can see, read before the sections were
+            ///
+            /// - Remark: Generated from `#/components/schemas/TodayOut/version`.
+            internal var version: Swift.Int
+            /// Creates a new `TodayOut`.
+            ///
+            /// - Parameters:
+            ///   - available: with available=1: every section you could add, core's and your machines' extensions'
+            ///   - day: today where you are (`tz`)
+            ///   - sections:
+            ///   - version: moves with any change to what Today shows: the newest today.updated you can see, read before the sections were
+            internal init(
+                available: [Components.Schemas.TodayAvailable]? = nil,
+                day: Swift.String,
+                sections: [Components.Schemas.TodaySection],
+                version: Swift.Int
+            ) {
+                self.available = available
+                self.day = day
+                self.sections = sections
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case available
+                case day
+                case sections
+                case version
+            }
+        }
+        /// An extension's section: the blocks pane the app opens for it (POST …/panes), drawn short in Today.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TodayPane`.
+        internal struct TodayPane: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TodayPane/extension`.
+            internal var _extension: Swift.String
+            /// one of its [[panes]]
+            ///
+            /// - Remark: Generated from `#/components/schemas/TodayPane/pane`.
+            internal var pane: Swift.String
+            /// what that pane is opened on
+            ///
+            /// - Remark: Generated from `#/components/schemas/TodayPane/target`.
+            internal struct TargetPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `TargetPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// what that pane is opened on
+            ///
+            /// - Remark: Generated from `#/components/schemas/TodayPane/target`.
+            internal var target: Components.Schemas.TodayPane.TargetPayload?
+            /// Creates a new `TodayPane`.
+            ///
+            /// - Parameters:
+            ///   - _extension:
+            ///   - pane: one of its [[panes]]
+            ///   - target: what that pane is opened on
+            internal init(
+                _extension: Swift.String,
+                pane: Swift.String,
+                target: Components.Schemas.TodayPane.TargetPayload? = nil
+            ) {
+                self._extension = _extension
+                self.pane = pane
+                self.target = target
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case _extension = "extension"
+                case pane
+                case target
+            }
+        }
+        /// One of Today's sections (docs/dev/today.md): core's come with their `blocks` (blocks v2, docs/dev/panes.md,
+        /// with today.md's additions); an extension's with `pane`.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TodaySection`.
+        internal struct TodaySection: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TodaySection/BlocksPayload`.
+            internal struct BlocksPayloadPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `BlocksPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/TodaySection/blocks`.
+            internal typealias BlocksPayload = [Components.Schemas.TodaySection.BlocksPayloadPayload]
+            /// - Remark: Generated from `#/components/schemas/TodaySection/blocks`.
+            internal var blocks: Components.Schemas.TodaySection.BlocksPayload?
+            /// rings | needs_you | todos | done, or ext:<extension>/<id>
+            ///
+            /// - Remark: Generated from `#/components/schemas/TodaySection/id`.
+            internal var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/TodaySection/pane`.
+            internal var pane: Components.Schemas.TodayPane?
+            /// its headline (none for the rings)
+            ///
+            /// - Remark: Generated from `#/components/schemas/TodaySection/title`.
+            internal var title: Swift.String?
+            /// Creates a new `TodaySection`.
+            ///
+            /// - Parameters:
+            ///   - blocks:
+            ///   - id: rings | needs_you | todos | done, or ext:<extension>/<id>
+            ///   - pane:
+            ///   - title: its headline (none for the rings)
+            internal init(
+                blocks: Components.Schemas.TodaySection.BlocksPayload? = nil,
+                id: Swift.String,
+                pane: Components.Schemas.TodayPane? = nil,
+                title: Swift.String? = nil
+            ) {
+                self.blocks = blocks
+                self.id = id
+                self.pane = pane
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case blocks
+                case id
+                case pane
+                case title
+            }
+        }
+        /// Which of Today's sections changed: read just those again (GET …/today?sections=).
+        ///
+        /// - Remark: Generated from `#/components/schemas/TodayUpdated`.
+        internal struct TodayUpdated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TodayUpdated/sections`.
+            internal var sections: [Swift.String]
+            /// Today's version now (this event's own number)
+            ///
+            /// - Remark: Generated from `#/components/schemas/TodayUpdated/version`.
+            internal var version: Swift.Int
+            /// Creates a new `TodayUpdated`.
+            ///
+            /// - Parameters:
+            ///   - sections:
+            ///   - version: Today's version now (this event's own number)
+            internal init(
+                sections: [Swift.String],
+                version: Swift.Int
+            ) {
+                self.sections = sections
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case sections
+                case version
+            }
+        }
+        /// Only what's given changes.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TodoChanges`.
+        internal struct TodoChanges: Codable, Hashable, Sendable {
+            /// move it after this todo of yours
+            ///
+            /// - Remark: Generated from `#/components/schemas/TodoChanges/after`.
+            internal var after: Swift.String?
+            /// move it before this todo of yours
+            ///
+            /// - Remark: Generated from `#/components/schemas/TodoChanges/before`.
+            internal var before: Swift.String?
+            /// true ticks it, false unticks it
+            ///
+            /// - Remark: Generated from `#/components/schemas/TodoChanges/done`.
+            internal var done: Swift.Bool?
+            /// null clears it
+            ///
+            /// - Remark: Generated from `#/components/schemas/TodoChanges/link`.
+            internal var link: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TodoChanges/text`.
+            internal var text: Swift.String?
+            /// Creates a new `TodoChanges`.
+            ///
+            /// - Parameters:
+            ///   - after: move it after this todo of yours
+            ///   - before: move it before this todo of yours
+            ///   - done: true ticks it, false unticks it
+            ///   - link: null clears it
+            ///   - text:
+            internal init(
+                after: Swift.String? = nil,
+                before: Swift.String? = nil,
+                done: Swift.Bool? = nil,
+                link: Swift.String? = nil,
+                text: Swift.String? = nil
+            ) {
+                self.after = after
+                self.before = before
+                self.done = done
+                self.link = link
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case after
+                case before
+                case done
+                case link
+                case text
+            }
+        }
+        /// A day in your todos' history: how many were done that day, and how many were open at its end.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TodoDayCount`.
+        internal struct TodoDayCount: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TodoDayCount/day`.
+            internal var day: Swift.String
+            /// - Remark: Generated from `#/components/schemas/TodoDayCount/done`.
+            internal var done: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/TodoDayCount/open`.
+            internal var open: Swift.Int
+            /// Creates a new `TodoDayCount`.
+            ///
+            /// - Parameters:
+            ///   - day:
+            ///   - done:
+            ///   - open:
+            internal init(
+                day: Swift.String,
+                done: Swift.Int,
+                open: Swift.Int
+            ) {
+                self.day = day
+                self.done = done
+                self.open = open
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case day
+                case done
+                case open
+            }
+        }
+        /// Your todos on a day: today, every open one (whenever it was made) and those done today; a past day, those
+        /// open at its end and those done in it. Each in your order.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TodoDayOut`.
+        internal struct TodoDayOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TodoDayOut/day`.
+            internal var day: Swift.String
+            /// - Remark: Generated from `#/components/schemas/TodoDayOut/done`.
+            internal var done: [Components.Schemas.TodoOut]
+            /// - Remark: Generated from `#/components/schemas/TodoDayOut/open`.
+            internal var open: [Components.Schemas.TodoOut]
+            /// Creates a new `TodoDayOut`.
+            ///
+            /// - Parameters:
+            ///   - day:
+            ///   - done:
+            ///   - open:
+            internal init(
+                day: Swift.String,
+                done: [Components.Schemas.TodoOut],
+                open: [Components.Schemas.TodoOut]
+            ) {
+                self.day = day
+                self.done = done
+                self.open = open
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case day
+                case done
+                case open
+            }
+        }
+        /// One of your todos (docs/dev/today.md): open until it's ticked.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TodoOut`.
+        internal struct TodoOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TodoOut/created_at`.
+            internal var createdAt: Swift.String
+            /// when it was ticked; null while it's open
+            ///
+            /// - Remark: Generated from `#/components/schemas/TodoOut/done_at`.
+            internal var doneAt: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TodoOut/id`.
+            internal var id: Swift.String
+            /// what it's about: a messageboard:// link (a thread, post or task) or an https:// one
+            ///
+            /// - Remark: Generated from `#/components/schemas/TodoOut/link`.
+            internal var link: Swift.String?
+            /// its place in your list, lowest first
+            ///
+            /// - Remark: Generated from `#/components/schemas/TodoOut/position`.
+            internal var position: Swift.Double
+            /// - Remark: Generated from `#/components/schemas/TodoOut/text`.
+            internal var text: Swift.String
+            /// Creates a new `TodoOut`.
+            ///
+            /// - Parameters:
+            ///   - createdAt:
+            ///   - doneAt: when it was ticked; null while it's open
+            ///   - id:
+            ///   - link: what it's about: a messageboard:// link (a thread, post or task) or an https:// one
+            ///   - position: its place in your list, lowest first
+            ///   - text:
+            internal init(
+                createdAt: Swift.String,
+                doneAt: Swift.String? = nil,
+                id: Swift.String,
+                link: Swift.String? = nil,
+                position: Swift.Double,
+                text: Swift.String
+            ) {
+                self.createdAt = createdAt
+                self.doneAt = doneAt
+                self.id = id
+                self.link = link
+                self.position = position
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case createdAt = "created_at"
+                case doneAt = "done_at"
+                case id
+                case link
+                case position
+                case text
             }
         }
         /// Where an upload is. `done`: the workspace has these bytes, and files may use them.

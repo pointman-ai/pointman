@@ -207,6 +207,43 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /me/themes/{theme_id}`.
     /// - Remark: Generated from `#/paths//me/themes/{theme_id}/delete(deleteTheme)`.
     func deleteTheme(_ input: Operations.DeleteTheme.Input) async throws -> Operations.DeleteTheme.Output
+    /// List Todos
+    ///
+    /// Your todos on a day. Today: every open one, whenever it was made, then those done today. A past day:
+    /// those open at its end, then those done in it. Each in your order.
+    ///
+    /// - Remark: HTTP `GET /me/todos`.
+    /// - Remark: Generated from `#/paths//me/todos/get(listTodos)`.
+    func listTodos(_ input: Operations.ListTodos.Input) async throws -> Operations.ListTodos.Output
+    /// New Todo
+    ///
+    /// A todo, after the last of yours (or after `after`). Your apps get `today.updated`.
+    ///
+    /// - Remark: HTTP `POST /me/todos`.
+    /// - Remark: Generated from `#/paths//me/todos/post(newTodo)`.
+    func newTodo(_ input: Operations.NewTodo.Input) async throws -> Operations.NewTodo.Output
+    /// List Todo Days
+    ///
+    /// The days in your todos' history, newest first, for the day picker: how many were done each day and how
+    /// many were open at its end. Days with neither are left out.
+    ///
+    /// - Remark: HTTP `GET /me/todos/days`.
+    /// - Remark: Generated from `#/paths//me/todos/days/get(listTodoDays)`.
+    func listTodoDays(_ input: Operations.ListTodoDays.Input) async throws -> Operations.ListTodoDays.Output
+    /// Edit Todo
+    ///
+    /// Change its text or link, tick or untick it (`done`), or move it before or after another of yours.
+    ///
+    /// - Remark: HTTP `PATCH /me/todos/{todo}`.
+    /// - Remark: Generated from `#/paths//me/todos/{todo}/patch(editTodo)`.
+    func editTodo(_ input: Operations.EditTodo.Input) async throws -> Operations.EditTodo.Output
+    /// Delete Todo
+    ///
+    /// Gone, from history too.
+    ///
+    /// - Remark: HTTP `DELETE /me/todos/{todo}`.
+    /// - Remark: Generated from `#/paths//me/todos/{todo}/delete(deleteTodo)`.
+    func deleteTodo(_ input: Operations.DeleteTodo.Input) async throws -> Operations.DeleteTodo.Output
     /// Pair
     ///
     /// A new device trades a pairing code (from `POST /v1/me/pairings`) for its own app token. No
@@ -1383,6 +1420,23 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/timings`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/timings/post(addTimings)`.
     func addTimings(_ input: Operations.AddTimings.Input) async throws -> Operations.AddTimings.Output
+    /// Get Today
+    ///
+    /// Today as sections, in your order (app.today.sections): core's with their blocks, an extension's with
+    /// the pane the app opens for it. `version` is read first: what changes while this is built comes as a
+    /// `today.updated` after it.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/today`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/today/get(getToday)`.
+    func getToday(_ input: Operations.GetToday.Input) async throws -> Operations.GetToday.Output
+    /// Today Input
+    ///
+    /// What you did on one of core's sections, as a block's input: on `todos` check, uncheck, add, edit, move
+    /// and delete; on `needs_you` swipe (done). Answers that section again, or 422 with `refused` and why.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/today/input`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/today/input/post(todayInput)`.
+    func todayInput(_ input: Operations.TodayInput.Input) async throws -> Operations.TodayInput.Output
     /// Start Upload
     ///
     /// Start sending bytes (or resume): `done` if the workspace has them already. See `via` for how
@@ -1758,6 +1812,85 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// List Todos
+    ///
+    /// Your todos on a day. Today: every open one, whenever it was made, then those done today. A past day:
+    /// those open at its end, then those done in it. Each in your order.
+    ///
+    /// - Remark: HTTP `GET /me/todos`.
+    /// - Remark: Generated from `#/paths//me/todos/get(listTodos)`.
+    internal func listTodos(
+        query: Operations.ListTodos.Input.Query,
+        headers: Operations.ListTodos.Input.Headers = .init()
+    ) async throws -> Operations.ListTodos.Output {
+        try await listTodos(Operations.ListTodos.Input(
+            query: query,
+            headers: headers
+        ))
+    }
+    /// New Todo
+    ///
+    /// A todo, after the last of yours (or after `after`). Your apps get `today.updated`.
+    ///
+    /// - Remark: HTTP `POST /me/todos`.
+    /// - Remark: Generated from `#/paths//me/todos/post(newTodo)`.
+    internal func newTodo(
+        headers: Operations.NewTodo.Input.Headers = .init(),
+        body: Operations.NewTodo.Input.Body
+    ) async throws -> Operations.NewTodo.Output {
+        try await newTodo(Operations.NewTodo.Input(
+            headers: headers,
+            body: body
+        ))
+    }
+    /// List Todo Days
+    ///
+    /// The days in your todos' history, newest first, for the day picker: how many were done each day and how
+    /// many were open at its end. Days with neither are left out.
+    ///
+    /// - Remark: HTTP `GET /me/todos/days`.
+    /// - Remark: Generated from `#/paths//me/todos/days/get(listTodoDays)`.
+    internal func listTodoDays(
+        query: Operations.ListTodoDays.Input.Query,
+        headers: Operations.ListTodoDays.Input.Headers = .init()
+    ) async throws -> Operations.ListTodoDays.Output {
+        try await listTodoDays(Operations.ListTodoDays.Input(
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Edit Todo
+    ///
+    /// Change its text or link, tick or untick it (`done`), or move it before or after another of yours.
+    ///
+    /// - Remark: HTTP `PATCH /me/todos/{todo}`.
+    /// - Remark: Generated from `#/paths//me/todos/{todo}/patch(editTodo)`.
+    internal func editTodo(
+        path: Operations.EditTodo.Input.Path,
+        headers: Operations.EditTodo.Input.Headers = .init(),
+        body: Operations.EditTodo.Input.Body
+    ) async throws -> Operations.EditTodo.Output {
+        try await editTodo(Operations.EditTodo.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Delete Todo
+    ///
+    /// Gone, from history too.
+    ///
+    /// - Remark: HTTP `DELETE /me/todos/{todo}`.
+    /// - Remark: Generated from `#/paths//me/todos/{todo}/delete(deleteTodo)`.
+    internal func deleteTodo(
+        path: Operations.DeleteTodo.Input.Path,
+        headers: Operations.DeleteTodo.Input.Headers = .init()
+    ) async throws -> Operations.DeleteTodo.Output {
+        try await deleteTodo(Operations.DeleteTodo.Input(
+            path: path,
+            headers: headers
         ))
     }
     /// Pair
@@ -4300,6 +4433,45 @@ extension APIProtocol {
     ) async throws -> Operations.AddTimings.Output {
         try await addTimings(Operations.AddTimings.Input(
             path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Get Today
+    ///
+    /// Today as sections, in your order (app.today.sections): core's with their blocks, an extension's with
+    /// the pane the app opens for it. `version` is read first: what changes while this is built comes as a
+    /// `today.updated` after it.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/today`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/today/get(getToday)`.
+    internal func getToday(
+        path: Operations.GetToday.Input.Path,
+        query: Operations.GetToday.Input.Query,
+        headers: Operations.GetToday.Input.Headers = .init()
+    ) async throws -> Operations.GetToday.Output {
+        try await getToday(Operations.GetToday.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Today Input
+    ///
+    /// What you did on one of core's sections, as a block's input: on `todos` check, uncheck, add, edit, move
+    /// and delete; on `needs_you` swipe (done). Answers that section again, or 422 with `refused` and why.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/today/input`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/today/input/post(todayInput)`.
+    internal func todayInput(
+        path: Operations.TodayInput.Input.Path,
+        query: Operations.TodayInput.Input.Query,
+        headers: Operations.TodayInput.Input.Headers = .init(),
+        body: Operations.TodayInput.Input.Body
+    ) async throws -> Operations.TodayInput.Output {
+        try await todayInput(Operations.TodayInput.Input(
+            path: path,
+            query: query,
             headers: headers,
             body: body
         ))

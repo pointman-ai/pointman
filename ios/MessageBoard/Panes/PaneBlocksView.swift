@@ -6,7 +6,9 @@ import SwiftUI
 // through `send`. What's shown early (a tab picked, a form being filled) is local to its block,
 // kept until the node's content for that block changes; a `refused` snaps a picked tab back and says
 // why under the block that sent it. With the node away (`enabled` false) it all greys and takes no
-// input. Shared with the Mac, iPhone and iPad.
+// input. Rings, checklists and the lists' cards and lines are Today's own looks (Today/TodayBlocks.swift),
+// in panes too. In Today (`paneScrolls` false) a pane's blocks sit in Today's page, which scrolls.
+// Shared with the Mac, iPhone and iPad.
 
 struct PaneBlocksView: View {
     let blocks: [PaneBlock]
@@ -28,17 +30,15 @@ struct PaneBlocksView: View {
     @State private var answers = 0
     @State private var answered: PaneRefusal?
 
+    @Environment(\.paneScrolls) private var scrolls
+
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: Space.m) {
-                ForEach(blocks) { PaneBlockView(block: $0) }
-                if !problems.isEmpty { PaneProblems(problems: problems) }
+        Group {
+            if scrolls {
+                ScrollView { content }
+            } else {
+                content
             }
-            .padding(Space.m)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .disabled(!enabled)                                   // inside the scroll view: it still scrolls
-            .saturation(enabled ? 1 : 0)
-            .opacity(enabled ? 1 : 0.6)
         }
         .animation(.snappy(duration: 0.2), value: enabled)
         .environment(\.paneSend, sending)
@@ -55,6 +55,18 @@ struct PaneBlocksView: View {
             waiting = nil
         }
         .accessibilityIdentifier("pane-blocks")
+    }
+
+    private var content: some View {
+        LazyVStack(alignment: .leading, spacing: Space.m) {
+            ForEach(blocks) { PaneBlockView(block: $0) }
+            if !problems.isEmpty { PaneProblems(problems: problems) }
+        }
+        .padding(scrolls ? Space.m : 0)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .disabled(!enabled)                                   // inside the scroll view: it still scrolls
+        .saturation(enabled ? 1 : 0)
+        .opacity(enabled ? 1 : 0.6)
     }
 
     /// Inputs go out only while the node is here, each noting its block for a refusal.
@@ -81,6 +93,10 @@ extension EnvironmentValues {
     @Entry var paneRefused: PaneRefusal? = nil
     /// the node took a block's last input (its content moved with no refusal): `reason` is empty
     @Entry var paneAnswered: PaneRefusal? = nil
+    /// a pane's blocks scroll by themselves; in Today they're part of its page
+    @Entry var paneScrolls = true
+    /// moves to put the typing in a checklist's add field (Today's New Todo)
+    @Entry var checklistAdd = 0
     /// the extension and machine whose pane this is: a `credential` block opens that extension's form there
     @Entry var paneSource: PaneSource? = nil
 }
@@ -155,7 +171,11 @@ struct PaneBlockView: View {
     @ViewBuilder private var content: some View {
         switch block.kind {
         case .stack(let children, let axis, let gap):
-            PaneStack(children: children, axis: axis, gap: gap.map { CGFloat($0) } ?? Space.m)
+            if block.isRingRow {
+                PaneRingRow(rings: children, gap: gap.map { CGFloat($0) } ?? Space.l)    // Today's rings
+            } else {
+                PaneStack(children: children, axis: axis, gap: gap.map { CGFloat($0) } ?? Space.m)
+            }
         case .tabs(let tabs, let selected):
             PaneTabs(id: block.id, tabs: tabs, selected: selected)
         case .text(let markdown):
@@ -169,8 +189,16 @@ struct PaneBlockView: View {
         case .table(let columns, let rows, let tap):
             PostTable(table: MarkdownTable(header: columns.map(\.title), align: columns.map(\.cellAlign), rows: rows.map(\.cells)),
                       tap: tap ? { send(.tap(block: block.id, value: .string(rows[$0].id))) } : nil)
-        case .list(let items, let tap, let more):
-            PaneList(id: block.id, items: items, tap: tap, more: more)
+        case .list(let items, let tap, let more, let limit, let style):
+            switch style {
+            case .rows: PaneList(id: block.id, items: items, tap: tap, more: more, limit: limit)
+            case .cards: PaneCardList(id: block.id, items: items, tap: tap, limit: limit)       // Today's Waiting on you
+            case .lines: PaneLines(id: block.id, items: items, tap: tap, limit: limit)       // Today's Done today
+            }
+        case .ring(let ring):
+            PaneRing(ring: ring)
+        case .checklist(let checklist):
+            PaneChecklist(id: block.id, checklist: checklist)
         case .chart(let spec):
             ChartCard(spec: spec)
         case .code(let code):
@@ -391,57 +419,87 @@ private struct PaneMeter: View {
 
 // MARK: - rows
 
-/// Rows: an icon, a title and subtitle, a badge. With `tap` a row sends `tap`; with `more`, reaching
-/// the end sends `scroll_end`, once for each length the list has.
+/// Rows: an icon or a face, a title and subtitle, a badge (or how long ago). A tap opens a row's `link`,
+/// else with `tap` sends `tap`; what a row offers (`swipe`) is in its context menu, and its first is a
+/// swipe on iOS. With `limit`, the first so many and "Show all N"; with `more`, reaching the end sends
+/// `scroll_end`, once for each length the list has.
 private struct PaneList: View {
     let id: String
     let items: [PaneBlock.Item]
     let tap: Bool
     let more: Bool
+    var limit: Int? = nil
     @Environment(\.paneSend) private var send
+    @Environment(\.openURL) private var openURL
     @Environment(\.isEnabled) private var enabled
     /// how many items there were when it last asked for more
     @State private var askedAt: Int?
+    @State private var all = false
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(items) { item in
-                Group {
-                    if tap {
-                        Button { send(.tap(block: id, value: .string(item.id))) } label: { row(item) }
-                            .buttonStyle(.plain).clickable()
-                    } else {
-                        row(item)
+        let shown = all || more ? items : Array(items.prefix(limit ?? items.count))
+        VStack(alignment: .leading, spacing: Space.s) {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(shown) { item in
+                    Group {
+                        if item.link != nil || tap {
+                            Button { open(item) } label: { row(item) }
+                                .buttonStyle(.plain).clickable()
+                        } else {
+                            row(item)
+                        }
                     }
+                    .overlay(alignment: .bottom) { if item.id != shown.last?.id || more { Divider().padding(.leading, Space.m) } }
+                    .contextMenu {
+                        ForEach(enabled ? item.swipe : []) { a in
+                            Button { send(.swipe(block: id, item: item.id, action: a.id)) } label: { Label(a.title, systemImage: TodayText.symbol(a.id)) }
+                        }
+                    }
+                    #if os(iOS)
+                    .modifier(SwipeToDone(on: enabled && !item.swipe.isEmpty, tint: item.swipe.first?.tone?.color ?? Tone.done,
+                                          symbol: TodayText.symbol(item.swipe.first?.id ?? "")) {
+                        if let first = item.swipe.first { send(.swipe(block: id, item: item.id, action: first.id)) }
+                    })
+                    #endif
+                    .accessibilityIdentifier("pane-row-\(id)-\(item.id)")
                 }
-                .overlay(alignment: .bottom) { if item.id != items.last?.id || more { Divider().padding(.leading, Space.m) } }
-                .accessibilityIdentifier("pane-row-\(id)-\(item.id)")
+                if more {
+                    ProgressView().controlSize(.small)
+                        .frame(maxWidth: .infinity).padding(Space.s)
+                        .onAppear {
+                            guard enabled, askedAt != items.count else { return }
+                            askedAt = items.count
+                            send(.scrollEnd(block: id))
+                        }
+                }
+                if items.isEmpty && !more {
+                    Text("Nothing here.").font(.callout).foregroundStyle(.secondary).padding(Space.m)
+                }
             }
-            if more {
-                ProgressView().controlSize(.small)
-                    .frame(maxWidth: .infinity).padding(Space.s)
-                    .onAppear {
-                        guard enabled, askedAt != items.count else { return }
-                        askedAt = items.count
-                        send(.scrollEnd(block: id))
-                    }
-            }
-            if items.isEmpty && !more {
-                Text("Nothing here.").font(.callout).foregroundStyle(.secondary).padding(Space.m)
-            }
+            .modifier(PaneCard())
+            if let limit, !more, items.count > limit { ShowAll(count: items.count, all: $all) }
         }
-        .modifier(PaneCard())
+    }
+
+    private func open(_ item: PaneBlock.Item) {
+        if let link = item.link.flatMap(URL.init(string:)) { openURL(link) }
+        else if tap { send(.tap(block: id, value: .string(item.id))) }
     }
 
     private func row(_ item: PaneBlock.Item) -> some View {
         HStack(spacing: Space.m) {
             if let icon = item.icon {
                 Image(systemName: icon).foregroundStyle(item.tone?.color ?? .secondary).frame(width: 20)
+            } else if let face = item.avatar {
+                HandleAvatar(handle: face, size: 28)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title).font(.body).lineLimit(2)
                 if let subtitle = item.subtitle {
                     Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+                if let note = item.note {
+                    Text(note).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
                 }
             }
             Spacer(minLength: Space.s)
@@ -450,6 +508,8 @@ private struct PaneList: View {
                 Text(badge).font(.caption2.weight(.semibold).monospacedDigit()).foregroundStyle(color)
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(color.opacity(Fill.chip), in: Capsule())
+            } else if let at = TodayText.date(item.at) {
+                Text(Fmt.ago(at.timeIntervalSince1970)).font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal, Space.m).padding(.vertical, Space.s)
@@ -820,7 +880,7 @@ private struct PaneEmpty: View {
 }
 
 /// "2 blocks couldn't be shown", and why on a tap: for the extension's author.
-private struct PaneProblems: View {
+struct PaneProblems: View {
     let problems: [String]
     @State private var open = false
 

@@ -4,40 +4,75 @@ import SwiftUI
 // you, and agents' questions that @mention you and you haven't answered. They stay until you answer
 // or mark them Done. Shared with the Mac (SwiftUI only).
 
-/// One thing waiting on you: a decision (the warm hand) or a question, where, who asked and what.
+/// One thing waiting on you: a decision (the warm hand) or a question, where, who asked and what. Drawn from
+/// Needs you's own items (the Inbox) and from a `cards` list's items (Today's Waiting on you, any pane's),
+/// the same either way.
 struct NeedsYouRow: View {
-    @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
-    let item: NeedsYouItem
+    /// who asked: their face, and their name before what they said
+    let face: Member?
+    let icon: String
+    let tint: Color
+    /// "Decision", "Request" or "Question"
+    let label: String
+    /// where it is: "#board-eng" or "DM"
+    let context: String?
+    let at: Double?
+    let title: String
+    /// what they said (markdown)
+    let text: String
+    /// the decision's options, on a line
+    let note: String?
+
+    init(face: Member?, icon: String, tint: Color, label: String, context: String?, at: Double?, title: String, text: String,
+         note: String?) {
+        self.face = face
+        self.icon = icon
+        self.tint = tint
+        self.label = label
+        self.context = context
+        self.at = at
+        self.title = title
+        self.text = text
+        self.note = note
+    }
+
+    init(item: NeedsYouItem) {
+        let m = item.message
+        self.init(face: m.author, icon: item.isDecision ? "hand.point.up.left.fill" : item.isRequest ? "hand.raised.fill" : "questionmark.bubble.fill",
+                  tint: item.isDecision ? Tone.warm : Tone.needsYou, label: item.label,
+                  context: item.channel.kind == "dm" ? "DM" : item.channel.name.map { "#\($0)" }, at: m.createdAt,
+                  title: item.thread.title ?? "Thread \(item.thread.id)", text: m.body,
+                  note: m.decision.map { d in d.options.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "   ") })
+    }
 
     var body: some View {
-        let m = item.message
         HStack(alignment: .top, spacing: 10) {
-            Avatar(member: m.author, size: avatarSize)
+            Avatar(member: face, size: avatarSize)
             VStack(alignment: .leading, spacing: Space.xs) {
                 if typeSize.isAccessibilitySize {     // the largest sizes: what and where, then when
                     (Text(Image(systemName: icon)).foregroundStyle(tint)
-                     + Text(" " + item.label).fontWeight(.semibold)
+                     + Text(" " + label).fontWeight(.semibold)
                      + Text(" " + where_))
                         .font(.caption).foregroundStyle(.secondary)
-                    Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary)
+                    if let at { Text(Fmt.ago(at)).font(.caption).foregroundStyle(.secondary) }
                 } else {
                     HStack(spacing: 5) {
                         Image(systemName: icon).font(.caption2).foregroundStyle(tint)
-                        Text(item.label).font(.caption.weight(.semibold))
+                        Text(label).font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
                         Text(where_).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         Spacer(minLength: 4)
-                        Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary)
+                        if let at { Text(Fmt.ago(at)).font(.caption).foregroundStyle(.secondary) }
                     }
                 }
-                Text(item.thread.title ?? "Thread \(item.thread.id)").fontWeight(.semibold)
+                Text(title).fontWeight(.semibold)
                     .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                (Text(m.author?.name ?? "Someone").fontWeight(.medium)
-                 + Text("  ") + Text(MessageText.attributed(PostLinks.shorten(m.body))).foregroundStyle(.secondary))
+                (Text(face?.name ?? "Someone").fontWeight(.medium)
+                 + Text("  ") + Text(MessageText.attributed(PostLinks.shorten(text))).foregroundStyle(.secondary))
                     .font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
-                if let d = m.decision {
-                    Text(d.options.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "   "))
+                if let note {
+                    Text(note)
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
@@ -52,11 +87,5 @@ struct NeedsYouRow: View {
     private let avatarSize: CGFloat = 34               // the Inbox's rows, so the columns line up
     #endif
 
-    private var icon: String { item.isDecision ? "hand.point.up.left.fill" : item.isRequest ? "hand.raised.fill" : "questionmark.bubble.fill" }
-    private var tint: Color { item.isDecision ? Tone.warm : Tone.needsYou }
-
-    private var where_: String {
-        if item.channel.kind == "dm" { return "· DM" }
-        return item.channel.name.map { "· #\($0)" } ?? ""
-    }
+    private var where_: String { context.map { "· \($0)" } ?? "" }
 }
