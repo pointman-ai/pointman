@@ -481,3 +481,52 @@ def test_a_channels_poll_takes_nothing_once_its_client_has_gone(core):
     assert body["items"] == [], body
     assert time.monotonic() - started < 8
     not_taken(core, scene_id, dm["id"])
+
+
+def test_an_agents_session_says_which_conversation_it_is_and_where(core):
+    """`pointman agents move <name>` asks core which conversation the agent is (GET …/agents/{handle}/session):
+    a session's member's own, else the one core keeps for it, else its newest run's; its folder and machine from
+    the registry, else the member, else where that session's machine reports it; and whether it's open now. Each
+    is null when core doesn't know it; 404 only for a handle that isn't an agent of the workspace."""
+    c, conn, james, mac, cid = core["c"], core["conn"], core["james"], core["mac"], core["claude_id"]
+    url = "/v1/workspaces/ws_1/agents/{}/session"
+    session = lambda handle: c.get(url.format(handle), headers=james)    # noqa: E731
+
+    # owners and admins, through an app
+    olive = make_token(core["data"], "olive", "member", "human")
+    for who in (core["scene"], mac, olive):
+        assert c.get(url.format("scene"), headers=who).status_code == 403
+    assert session("nobody").status_code == 404
+    assert session("james").status_code == 404                       # a person, not an agent
+
+    # an agent core knows nothing of yet: just its handle
+    assert session("scene").json() == {"handle": "scene", "session_id": None, "folder": None, "machine": None,
+                                       "open": None}
+    # spark-triage: a session's member (not registered) is its own session, in its own folder, closed now
+    named_session(conn, cid)
+    assert session("spark-triage").json() == {"handle": "spark-triage", "session_id": "S-spark",
+                                              "folder": "/Users/j/spark", "machine": "studio", "open": False}
+    # open while its machine reports it open; the registry's folder and machine first, once registered
+    c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
+        {"session_id": "S-spark", "name": "nvim-5", "cwd": "/Users/j/spark", "status": "busy"}]})
+    assert session("spark-triage").json()["open"] is True
+    assert c.put(url.format("spark-triage").replace("/session", "/registration"), headers=james,
+                 json={"machine": "mini", "folder": "~/spark"}).status_code == 200
+    got = session("spark-triage").json()
+    assert (got["session_id"], got["folder"], got["machine"], got["open"]) == ("S-spark", "~/spark", "mini", True)
+
+    # an agent with a token of its own: its newest run's session, else the one core keeps for it
+    general = channel_id(c, james, "general")
+    for n, sid in enumerate(("R-old", "R-new")):
+        post = c.post(f"/api/channels/{general}/messages", headers=james, json={"body": f"@scene {n}"}).json()
+        open_run(core["data"], "scene", post["id"], sid)
+    assert session("scene").json()["session_id"] == "R-new"
+    conn.execute("INSERT INTO agent_sessions (handle, session_id, created_at) VALUES ('scene', 'S-kept', 0)")
+    # where it runs, as its machine reports that session; open as its node's resident session too
+    c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
+        {"session_id": "S-kept", "name": "scene", "cwd": "/Users/j/scene", "status": "closed"}]})
+    assert session("scene").json() == {"handle": "scene", "session_id": "S-kept", "folder": "/Users/j/scene",
+                                       "machine": "studio", "open": False}
+    c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": [
+        {"handle": "scene", "state": "idle", "session_id": "S-kept"}]})
+    assert session("scene").json()["open"] is True

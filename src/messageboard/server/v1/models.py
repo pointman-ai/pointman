@@ -885,6 +885,20 @@ class AgentRegistration(BaseModel):
                                                "session, which core resumes when it wakes it")
 
 
+class AgentSessionOut(BaseModel):
+    """An agent's conversation as core knows it (`pointman agents move`, MB-418): each part null when core
+    doesn't know it."""
+    handle: str
+    session_id: str | None = Field(None, description="its session member's own, else the one core keeps for it "
+                                                     "(the session its wakes resume), else its newest run's")
+    folder: str | None = Field(None, description="the registry's, else its member's, else that session's as its "
+                                                 "machine reports it")
+    machine: str | None = Field(None, description="the registry's, else its member's, else where that session's "
+                                                  "machine reports it")
+    open: bool | None = Field(None, description="that session is open now: its machine reports it open, or its "
+                                                "node as a resident session (null with no session)")
+
+
 class NodeAgentRegistration(AgentRegistration):
     """A node registering an agent for a person's tap (the `agents.register` job it's doing)."""
     job: int = Field(description="the agents.register job, running on this node")
