@@ -356,18 +356,27 @@ takes font points at 96 dpi on iOS and 72 on the Mac, so the phone's 10 pt is th
   - At launch an owner's app sends its public half (X9.63, base64) to `POST /v1/me/devices`, once per
     key.
   - Settings › This device shows its fingerprint, the first 16 hex of SHA-256 over the 65 bytes, and
-    whether it's in. While it isn't, it shows `pointman devices add <fingerprint>`, to pin it on a
-    machine at that machine's own terminal, or says which of your devices can let it in.
+    whether it's in. While it isn't, it says which of your devices can let it in, or, while none of
+    yours is in, to make it the first with `pointman init` at a machine's own terminal, checking its
+    fingerprint there.
   - Settings › Devices (N3 of "One check per device" in [terminals-signing.md](terminals-signing.md);
-    `Support/TrustedDevices.swift`) lists your devices (`GET /v1/me/devices`), each with its `state`
-    (`root`, `joined` or `waiting`), `roots_on` and `approved_by`. While this device is in, your others
-    with no join yet get **Let in** (roots elsewhere included), signing `device.join` (`device`, its
-    `key`, `name`, with no `machine`) to `POST /v1/me/devices/{id}/join {signed}`, and any that's in gets
-    **Remove**, signing `device.leave` to `…/leave`: it and what it let in leave every machine within a
-    minute. A waiting one can come off the list (`DELETE /v1/me/devices/{id}`), nothing signed. The list
-    is read again on `device.updated`.
+    `Support/TrustedDevices.swift`) lists your devices (`GET /v1/me/devices`), machines among them (`kind`
+    `machine`, with a machine icon), each **In** (`state` `root` or `joined`, and who let it in) or
+    **Waiting**: one network, never a machine's name (James, 1018 [8579], [8580]). While this device is
+    in, a waiting one gets **Let in**, signing `device.join` (`device`, its `key`, `name`, with no
+    `machine`) to `POST /v1/me/devices/{id}/join {signed}`, and any that's in gets **Remove**, signing
+    `device.leave` to `…/leave`: it and what it let in leave every machine within a minute. A waiting
+    one can come off the list (`DELETE /v1/me/devices/{id}`), nothing signed. Let in and Remove ask
+    Face ID, Touch ID or the passcode first (`OwnerCheck`, LocalAuthentication's device-owner check;
+    [8603]); nothing else asks. The list is read again on `device.updated`.
+  - **Devices pinned by hand before the network was one** (roots on only some machines with no join,
+    like James's iPhone on mac-m4): the first device (a root with no join whose `roots_on` names every
+    machine any of yours is pinned on) lets them in at launch, with no prompt and no card
+    (`DeviceNetwork.pinnedByHand`; shipwright, 8284 [8585], [8587]). A device pinned everywhere is never
+    let in by another, so two of them can't let each other in.
   - **A card** on Today and Needs you, on each of your devices that's in, while one of yours waits
-    (`DeviceWaitingCards`): Let in right there, or Not mine.
+    (`DeviceWaitingCards`): Let in right there, or Not mine. Core's push for it ("Let James's iPad in?",
+    `{"device": "dev_N"}`) opens that card in a sheet (`LetInSheet`).
   - A signature covers `pointman-sig-v1\n` + the payload: JSON with sorted keys and no spaces
     (`SignedPayload`), with `ws`, `machine` (none for a join or a leave), `ts` and a 32-hex `nonce`.
     It's raw r ‖ s, base64.

@@ -1,12 +1,15 @@
+import LocalAuthentication
 import SwiftUI
 
 // Settings › Devices (N3 of "One check per device: joining the network" in docs/dev/terminals-signing.md;
-// James, 1018 [7320], [7321], signed approvals [7802]): your devices, and whether each is in. A device is
-// checked once, when it joins. One that's in (a root, which a machine pinned itself, or one let in since)
-// signs **Let in** for one that's waiting, and every machine trusts a chain of joins back to a device it
-// pinned, so the board can't add a device on its own. **Remove** signs a leave: the device, and whatever
-// it let in, are out everywhere within a minute. A device that's waiting shows as a card on your others
-// (DeviceWaitingCards), with Let in right there. Shared with the Mac.
+// James, 1018 [7320], [7321], signed approvals [7802], one network [8579], [8580]): your devices, each
+// **In** or **Waiting**, never per machine; your machines among them (kind `machine`; [8588]). A device is
+// checked once, when it joins. One that's in signs **Let in** for one that's waiting, and every machine
+// trusts a chain of joins back to the network's first device, so the board can't add a device on its own.
+// **Remove** signs a leave: the device, and whatever it let in, are out everywhere within a minute. Both ask
+// Face ID, Touch ID or the passcode first ([8603]); nothing else asks. A device that's waiting shows as a
+// card on your others (DeviceWaitingCards), with Let in right there, and its push opens Let in
+// (LetInSheet). Shared with the Mac.
 
 /// One of your devices as core has it (`GET /v1/me/devices`): its key, and whether it's in.
 struct MyDevice: Decodable, Identifiable, Equatable {
@@ -23,18 +26,31 @@ struct MyDevice: Decodable, Identifiable, Equatable {
     var state: State?
     /// the fingerprint of the device that let it in
     var approvedBy: String?
-    /// the machines that pinned it themselves
+    /// the machines that pinned it themselves: read to find the first device, never shown
     var rootsOn: [String] = []
+    /// "mobile", "desktop", or "machine" for a machine's own key
+    var kind: String?
 
     var isIn: Bool { state == .root || state == .joined }
+    var isMachine: Bool { kind == "machine" }
+
+    /// what it is, by its kind
+    var symbol: String {
+        switch kind {
+        case "machine": "server.rack"
+        case "desktop": "laptopcomputer"
+        case "mobile": "iphone"
+        default: "lock.shield"
+        }
+    }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, key, fingerprint, current, state
+        case id, name, key, fingerprint, current, state, kind
         case approvedBy = "approved_by", rootsOn = "roots_on"
     }
 
     init(id: String, name: String, key: String, fingerprint: String, current: Bool = false, state: State? = nil,
-         approvedBy: String? = nil, rootsOn: [String] = []) {
+         approvedBy: String? = nil, rootsOn: [String] = [], kind: String? = nil) {
         self.id = id
         self.name = name
         self.key = key
@@ -43,6 +59,7 @@ struct MyDevice: Decodable, Identifiable, Equatable {
         self.state = state
         self.approvedBy = approvedBy
         self.rootsOn = rootsOn
+        self.kind = kind
     }
 
     init(from decoder: Decoder) throws {
@@ -55,6 +72,7 @@ struct MyDevice: Decodable, Identifiable, Equatable {
         state = try? c.decodeIfPresent(State.self, forKey: .state)
         approvedBy = try c.decodeIfPresent(String.self, forKey: .approvedBy)
         rootsOn = try c.decodeIfPresent([String].self, forKey: .rootsOn) ?? []
+        kind = try c.decodeIfPresent(String.self, forKey: .kind)
     }
 }
 
@@ -87,7 +105,8 @@ enum DeviceJoin {
 }
 
 /// What this device can do about your others, from your devices as core has them: Let in a waiting one
-/// and Remove any, while this one is in itself.
+/// and Remove any, while this one is in itself; and, on the first device, let in once the ones pinned by
+/// hand before the network was one.
 struct DeviceNetwork: Equatable {
     let devices: [MyDevice]
 
@@ -100,9 +119,8 @@ struct DeviceNetwork: Equatable {
     /// The ones waiting that this device can let in: none while it isn't in itself.
     var waitingForMe: [MyDevice] { thisIsIn ? devices.filter { $0.state == .waiting && !$0.current } : [] }
 
-    /// Let in: any other device of yours with no join yet, a root elsewhere included, so two devices let
-    /// each other in once and either can be the one a new machine pins (shipwright, 8284 [8315])
-    func canLetIn(_ d: MyDevice) -> Bool { thisIsIn && d.state != nil && d.approvedBy == nil && !d.current }
+    /// Let in: a waiting device, from one that's in (shipwright, 8284 [8585])
+    func canLetIn(_ d: MyDevice) -> Bool { thisIsIn && d.state == .waiting && !d.current }
     /// a signed leave: for a device that's in, this one included
     func canLeave(_ d: MyDevice) -> Bool { thisIsIn && d.isIn }
     /// a waiting device off the list: it was never in, so nothing's signed
@@ -130,30 +148,32 @@ struct DeviceNetwork: Equatable {
     /// Another of your devices that's in: where to let this one in from.
     var letInFrom: MyDevice? { devices.first { $0.isIn && !$0.current } }
 
-    /// "In on mac-m4 only, until it's let in", "In · let in by James's MacBook Pro", both for a root that was let in
-    /// too, or "Waiting to be let in"
+    /// "In", "In · let in by James's MacBook Pro" or "Waiting to be let in": a root and a joined device
+    /// alike, with no machines (James, 1018 [8579], [8580])
     func stateLine(_ d: MyDevice) -> String {
         let by = d.approvedBy.map { fp in "let in by " + (devices.first { DeviceJoin.same($0.fingerprint, fp) }?.name ?? DeviceJoin.plain(fp)) }
         switch d.state {
-        case .root:
-            let on = d.rootsOn.isEmpty ? "the machine that pinned it" : Self.list(d.rootsOn)
-            // pinned there, but trusted nowhere else until it's let in: never read as everywhere (as the
-            // CLI says it; shipwright, 1018 [8557])
-            guard let by else { return "In on \(on) only, until it's let in" }
-            return "In · root on \(on) · \(by)"
-        case .joined: return (["In"] + [by].compactMap { $0 }).joined(separator: " · ")
+        case .root, .joined: return (["In"] + [by].compactMap { $0 }).joined(separator: " · ")
         case .waiting: return "Waiting to be let in"
         case nil: return ""
         }
     }
 
-    /// A root with no join: in only where it's pinned, until another device lets it in.
-    func inOnlyWherePinned(_ d: MyDevice) -> Bool { d.state == .root && d.approvedBy == nil }
+    /// Every machine that pinned one of your devices.
+    var pinning: Set<String> { Set(devices.flatMap(\.rootsOn)) }
 
-    /// "mac-m4", "mac-m4 and nixos", "mac-m4, nixos and studio"
-    static func list(_ names: [String]) -> String {
-        guard names.count > 1 else { return names.first ?? "" }
-        return names.dropLast().joined(separator: ", ") + " and " + names.last!
+    /// The network's first device: pinned on every machine, with no join (James's Mac).
+    func isFirst(_ d: MyDevice) -> Bool {
+        d.state == .root && d.approvedBy == nil && !d.rootsOn.isEmpty && Set(d.rootsOn) == pinning
+    }
+
+    /// What the first device lets in by itself at launch (shipwright, 8284 [8585], [8587]): devices pinned
+    /// by hand on only some machines before the network was one, never let in (James's iPhone on mac-m4).
+    /// One pinned everywhere is never let in by another, so two of them can't let each other in. Empty
+    /// on any other device, and once these are in.
+    var pinnedByHand: [MyDevice] {
+        guard let this, isFirst(this) else { return [] }
+        return devices.filter { $0.state == .root && $0.approvedBy == nil && !$0.current && !isFirst($0) }
     }
 
     /// This device first, then those that are in, then the waiting ones, each by name.
@@ -259,18 +279,30 @@ extension AppModel {
         if let all = try? await DeviceRegistration.mine(api: api), all != myDevices { myDevices = all }
     }
 
+    /// On the first device, at launch: lets in the devices pinned by hand before the network was one,
+    /// with no prompt and no card. One that fails is tried again next launch.
+    func letInPinnedByHand(ws: String) async {
+        guard let api else { return }
+        let pinned = DeviceNetwork(devices: myDevices ?? []).pinnedByHand
+        for d in pinned { try? await DeviceRegistration.letIn(d, ws: ws, api: api) }
+        if !pinned.isEmpty { await refreshDevices() }
+    }
+
     /// Your devices waiting to be let in, when this one can let them in.
     var waitingDevices: [MyDevice] { DeviceNetwork(devices: myDevices ?? []).waitingForMe }
 
-    /// Let in, Remove and Not mine, as both Settings and the card do them; then the list again.
+    /// Let in, Remove and Not mine, as Settings, the card and the push do them: the owner's check first,
+    /// then the list again.
     func letIn(_ device: MyDevice) async throws {
         guard let api, let ws = try await workspaceID(BoardV1(api)) else { return }
+        try await OwnerCheck.ask("let \(device.name) in")
         try await DeviceRegistration.letIn(device, ws: ws, api: api)
         await refreshDevices()
     }
 
     func remove(_ device: MyDevice) async throws {
         guard let api else { return }
+        try await OwnerCheck.ask("remove \(device.name)")
         if device.isIn {
             guard let ws = try await workspaceID(BoardV1(api)) else { return }
             try await DeviceRegistration.leave(device, ws: ws, api: api)
@@ -278,6 +310,26 @@ extension AppModel {
             try await DeviceRegistration.forget(device, api: api)
         }
         await refreshDevices()
+    }
+}
+
+/// Face ID, Touch ID or the device's passcode (LocalAuthentication's device-owner check) before Let in and
+/// Remove (James, 1018 [8603]): the one thing on a phone or Mac that asks. Signing after it doesn't.
+enum OwnerCheck {
+    /// Throws when it's cancelled or fails, or the device has no passcode to check.
+    static func ask(_ reason: String) async throws {
+        let context = LAContext()
+        var why: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &why) else {
+            throw VaultWrite.Problem(why?.code == LAError.passcodeNotSet.rawValue
+                                     ? "Set a passcode on this device first: letting a device in asks for it."
+                                     : why?.localizedDescription ?? "This device can't check it's you.")
+        }
+        do {
+            try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+        } catch let e as LAError where e.code == .userCancel || e.code == .systemCancel || e.code == .appCancel {
+            throw VaultWrite.Problem("Cancelled.")
+        }
     }
 }
 
@@ -327,10 +379,10 @@ struct DevicesSection: View {
     static func footer(_ net: DeviceNetwork) -> String {
         guard net.told else { return "This board doesn't say yet which of your devices are in." }
         if net.thisIsIn {
-            return "A device you let in is trusted on every machine that trusts this one, with no prompt for each terminal. Remove takes a device, and any it let in, out everywhere within a minute."
+            return "A device you let in can open terminals on all your machines, with no prompt for each one. Remove takes a device, and any it let in, out everywhere within a minute."
         }
         if let from = net.letInFrom { return "This device is waiting: let it in from \(from.name) (Settings › Devices)." }
-        return "None of your devices is in yet. Pin this one on a machine with `pointman devices add \(net.this.map { DeviceJoin.plain($0.fingerprint) } ?? "…")` at its terminal, then let your others in from here."
+        return "None of your devices is in yet. Make this one the first: run `pointman init` at a machine's own terminal and check its fingerprint, \(net.this.map { DeviceJoin.plain($0.fingerprint) } ?? "…"), there. Then let your others in from here."
     }
 
     /// What Remove says it does, before it's done, naming each device that leaves with it.
@@ -341,8 +393,8 @@ struct DevicesSection: View {
         if !with.isEmpty {
             words += " So do the devices it let in: " + with.map { $0.current ? "\($0.name) (this device)" : $0.name }.joined(separator: ", ") + "."
         }
-        if d.state == .root, !d.rootsOn.isEmpty {
-            words += " It stays pinned on \(d.rootsOn.joined(separator: ", ")): run `pointman devices remove \(DeviceJoin.plain(d.fingerprint))` there too."
+        if d.state == .root {
+            words += " A machine that pinned it keeps it, though: run `pointman devices remove \(DeviceJoin.plain(d.fingerprint))` at each too."
         }
         if d.current || with.contains(where: \.current) {
             words += " This device then opens nothing until another of yours lets it in again."
@@ -384,16 +436,15 @@ struct DeviceRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
-                Text(device.name).fontWeight(.medium)
+                Label(device.name, systemImage: device.symbol).fontWeight(.medium)
                 Spacer()
                 if device.current { Text("This device").font(.caption).foregroundStyle(.secondary) }
             }
             .font(.callout)
             Text(DeviceJoin.plain(device.fingerprint)).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
             if device.state != nil {
-                let partly = net.inOnlyWherePinned(device)
-                Label(net.stateLine(device), systemImage: partly ? "shield.lefthalf.filled" : device.isIn ? "checkmark.shield" : "hourglass")
-                    .font(.caption).foregroundStyle(device.isIn && !partly ? Tone.done : Tone.needsYou)
+                Label(net.stateLine(device), systemImage: device.isIn ? "checkmark.shield" : "hourglass")
+                    .font(.caption).foregroundStyle(device.isIn ? Tone.done : Tone.needsYou)
             }
             if net.isOldKeyOfThis(device) {
                 Text("This device's old key: it let the new one in, and isn't used any more. Removing it takes this device out too.")
@@ -456,9 +507,9 @@ struct DeviceWaitingCard: View {
             Label {
                 Text("\(device.name) wants in").font(.headline)
             } icon: {
-                Image(systemName: "lock.shield").foregroundStyle(Tone.needsYou)
+                Image(systemName: device.isMachine ? device.symbol : "lock.shield").foregroundStyle(Tone.needsYou)
             }
-            Text("A new device of yours is waiting. If it's yours, let it in: every machine that trusts this one will trust it too. Its fingerprint: \(DeviceJoin.plain(device.fingerprint))")
+            Text(Self.words(device))
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: Space.s) {
@@ -489,6 +540,14 @@ struct DeviceWaitingCard: View {
         }
     }
 
+    static func words(_ device: MyDevice) -> String {
+        let fp = "Its fingerprint: \(DeviceJoin.plain(device.fingerprint))"
+        if device.isMachine {
+            return "A new machine of yours is waiting. If it's yours, let it in: your devices can then open terminals on it, and it can let others in too. " + fp
+        }
+        return "A new device of yours is waiting. If it's yours, let it in: it can then open terminals on all your machines, like this one. " + fp
+    }
+
     private func act(_ what: () async throws -> Void) async {
         progress = DeviceProgress(words: "", running: true)
         do {
@@ -498,4 +557,59 @@ struct DeviceWaitingCard: View {
             progress = DeviceProgress(words: LoadFailure(error).message, running: false, failed: true)
         }
     }
+}
+
+// MARK: - the push
+
+/// "Let James's iPad in?" (core's push for a new device, `{"device": "dev_N"}`; shipwright, 8284 [8608]):
+/// that device's card, with Let in and Not mine, once your devices are read again. Says so when it's in
+/// already, gone, or this device can't let it in.
+struct LetInSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let id: String
+    @State private var loaded = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.m) {
+                    let net = DeviceNetwork(devices: model.myDevices ?? [])
+                    if let words = Self.words(id, net: net, loaded: loaded) {
+                        Text(words).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    } else if let device = net.devices.first(where: { $0.id == id }) {
+                        DeviceWaitingCard(device: device)
+                    }
+                }
+                .padding(Space.m)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .navigationTitle("Let in")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .task {
+            await model.refreshDevices()
+            loaded = true
+        }
+    }
+
+    /// What it says in place of the card, if anything.
+    static func words(_ id: String, net: DeviceNetwork, loaded: Bool) -> String? {
+        guard let device = net.devices.first(where: { $0.id == id }) else {
+            return loaded ? "That device isn't on your list any more." : "…"
+        }
+        if device.isIn { return "\(device.name) is in." }
+        if !net.thisIsIn {
+            return "This device isn't in itself, so it can't let \(device.name) in. Let it in from another of yours that is."
+        }
+        return nil
+    }
+}
+
+/// The device a push asked to let in, for `.sheet(item:)`.
+struct LetInAsked: Identifiable, Equatable {
+    let id: String
 }

@@ -82,9 +82,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let info = response.notification.request.content.userInfo
         func int(_ key: String) -> Int? { (info[key] as? Int) ?? (info[key] as? NSNumber)?.intValue }
         let thread = int("thread_id"), message = int("message_id")
+        let device = info["device"] as? String          // "Let James's iPad in?" (8284 [8608])
         await MainActor.run {
             NSApp.activate()
-            if let thread { nav?.open(.thread(thread, focus: message)) } else { nav?.sidebar = .inbox }
+            if let device { model?.letInAsked = LetInAsked(id: device) }
+            else if let thread { nav?.open(.thread(thread, focus: message)) } else { nav?.sidebar = .inbox }
         }
     }
 }
