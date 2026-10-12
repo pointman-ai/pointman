@@ -2834,13 +2834,36 @@ final class GitHubPanelTests: XCTestCase {
 
     override func tearDown() { GitHubViewer.offered = false }
 
-    func testUntilAMachineRunsGitHubItsLinksOpenOnGitHub() {
+    /// Until a machine runs GitHub's pane, its links are web links: the browser where links open there,
+    /// else a page beside the thread (app.links.open; James, thread 5404 [7152]).
+    func testUntilAMachineRunsGitHubItsLinksAreWebLinks() {
         GitHubViewer.offered = false
         let nav = Navigator()
         nav.sidebar = .channel(1)
         nav.show(thread: 40)
-        XCTAssertFalse(nav.handle(pr))                             // the browser, at once, as before
+        nav.panels.show(thread: 40)
+        XCTAssertFalse(nav.handle(pr, links: .browser))            // the browser, at once
         XCTAssertEqual(nav.panels.count, 1)
+        XCTAssertTrue(nav.handle(pr))
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.kind, .page)
+    }
+
+    /// github 0.5.0's pane opens only when asked for (James, Github thread 8446): its links open as pages.
+    func testGitHubsLinksGoToItsPaneOnlyWhileItsPaneOpensOnLinks() throws {
+        func list(_ opens: String) throws -> [BoardV1.Extension] {
+            let json = #"[{"id": "github", "name": "GitHub", "version": "0.5.0", "settings": {}, "summary": "", "state": "ready", "nodes": [{"node": "mac", "machine": "studio", "via": "stream", "state": "running"}], "panes": [{"id": "view", "title": "GitHub", "format": "blocks", "opens": "# + opens + #"}]}]"#
+            return try JSONDecoder().decode([BoardV1.Extension].self, from: Data(json.utf8))
+        }
+        XCTAssertTrue(GitHubViewer.offered(in: try list(#"["link", "command"]"#)))
+        XCTAssertFalse(GitHubViewer.offered(in: try list(#"["command"]"#)))
+        GitHubViewer.offered = false
+        let nav = Navigator()
+        nav.sidebar = .channel(1)
+        nav.show(thread: 40)
+        nav.panels.show(thread: 40)
+        XCTAssertTrue(nav.handle(pr))
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.kind, .page, "in the web panel beside the thread")
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.url, pr.absoluteString)
     }
 
     func testAGitHubLinkOpensItsDiffBesideTheThread() {
@@ -2871,16 +2894,26 @@ final class GitHubPanelTests: XCTestCase {
         XCTAssertTrue(nav.panels.isSingle)
     }
 
-    func testWithNoThreadOrAnotherLinkItOpensOnGitHub() {
+    /// With no thread to put the pane beside, or a link the pane doesn't show, it's a web link: the browser
+    /// where links open there, else a page (on its own with no thread).
+    func testWithNoThreadOrAnotherLinkItsAWebLink() {
         let nav = Navigator()
         nav.sidebar = .today
-        XCTAssertFalse(nav.handle(pr))                            // nothing to put it beside: the browser
+        XCTAssertFalse(nav.handle(pr, links: .browser))
+        XCTAssertTrue(nav.handle(pr))                             // nothing to put it beside: the page on its own
+        XCTAssertEqual(nav.detailPath.last, .doc(pr))
         nav.sidebar = .channel(1)
         nav.show(thread: 40)
         nav.panels.show(thread: 40)
-        XCTAssertFalse(nav.handle(URL(string: "https://github.com/pointman-ai/pointman/tree/main/ios")!))
-        XCTAssertFalse(nav.handle(URL(string: "https://github.com/pointman-ai/pointman/blob/main/README.md#L5")!))
-        XCTAssertTrue(nav.panels.isSingle)
+        for link in ["https://github.com/pointman-ai/pointman/tree/main/ios",
+                     "https://github.com/pointman-ai/pointman/blob/main/README.md#L5"] {
+            let url = URL(string: link)!
+            XCTAssertFalse(nav.handle(url, links: .browser), link)
+            XCTAssertTrue(nav.handle(url), link)
+            XCTAssertEqual(nav.panels.focusedPanel?.content?.kind, .page, link)
+            XCTAssertEqual(nav.panels.focusedPanel?.content?.url, url.absoluteString, link)
+        }
+        XCTAssertFalse(nav.panels.tree.leaves.contains { $0.content?.kind == .github }, "never the GitHub pane")
     }
 }
 
