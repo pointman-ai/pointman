@@ -1972,6 +1972,12 @@ class NewDevice(BaseModel):
                           "device says it; one registering again without it keeps its own")
 
 
+class NewMachineKey(BaseModel):
+    """A machine's own key, from its node (POST /v1/node/devices; not in the apps' spec)."""
+    name: str = Field(min_length=1, max_length=64, description="the machine this node's token speaks for")
+    key: str = Field(max_length=200, description="the P-256 public key, base64 of its 65-byte X9.63 form (04‖X‖Y)")
+
+
 class DeviceOut(BaseModel):
     """An app's own key, made in its Secure Enclave: every machine trusts it once it's in, pinned on a machine
     (`pointman init`) or let in by one of your devices that's in (docs/dev/terminals-signing.md)."""
@@ -1991,4 +1997,7 @@ class DeviceOut(BaseModel):
                                     description="joined: the fingerprint of the device that let it in")
     roots_on: list[str] = Field(default_factory=list, examples=[["studio"]],
                                 description="the machines that pinned it, as their heartbeats say")
+    kind: Literal["mobile", "desktop", "machine"] = Field(
+        description="mobile (iOS, iPadOS) or desktop (the Mac), an app's; or machine, a machine's own key that its "
+                    "node registered (`sudo pointman machine key`), let in and removed as any device is")
 

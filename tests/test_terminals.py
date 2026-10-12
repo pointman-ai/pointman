@@ -795,9 +795,9 @@ def test_a_device_registers_its_key_and_nodes_list_them(core):
     assert c.post("/v1/me/devices", headers=admin, json={"name": "x", "key": device_key()[1], "kind": "desktop"}).status_code == 403
     assert [x["id"] for x in c.get("/v1/me/devices", headers=james).json()] == [d["id"]]
     listed = c.get("/v1/node/devices", headers=core["mac"]).json()
-    assert listed == {"ws": "ws_1", "devices": [{"fingerprint": d["fingerprint"], "key": public,
-                                                  "name": "James's iPhone", "handle": "james", "state": "waiting",
-                                                  "approved_by": None, "roots_on": []}]}
+    assert listed == {"ws": "ws_1", "devices": [{"id": d["id"], "fingerprint": d["fingerprint"], "key": public,
+                                                  "name": "James's iPhone", "handle": "james", "kind": "mobile",
+                                                  "state": "waiting", "approved_by": None, "roots_on": []}]}
     assert c.get("/v1/node/devices", headers=james).status_code == 403
     assert c.delete(f"/v1/me/devices/{d['id']}", headers=james).status_code == 204
     assert c.get("/v1/me/devices", headers=james).json() == []

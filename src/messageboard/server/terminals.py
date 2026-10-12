@@ -229,8 +229,9 @@ def queue(conn, kind: str, params: dict, machine: str, p, workspace_id: int) -> 
 
 
 def owners(conn, workspace_id: int) -> list[int]:
-    return [r[0] for r in conn.execute("SELECT member_id FROM workspace_members WHERE workspace_id = ? AND role = 'owner'",
-                                       (workspace_id,))]
+    """The workspace's owners, the first first."""
+    return [r[0] for r in conn.execute("""SELECT member_id FROM workspace_members WHERE workspace_id = ? AND role = 'owner'
+                                          ORDER BY joined_at, member_id""", (workspace_id,))]
 
 
 # ---------------------------------------------------------------- terminals

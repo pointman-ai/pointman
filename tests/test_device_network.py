@@ -395,3 +395,162 @@ def test_a_new_device_that_waits_is_a_push_and_a_key_replaced_on_its_sign_in_isn
     sent.clear()
     register(c, james, "James's iPhone", signed_in=phone)
     assert sent == []
+
+
+# ---------------------------------------------------------------- machines in the network (James, 1018 [8588])
+
+
+def register_machine(c, node, name):
+    """A machine's own key, as `sudo pointman machine key` makes it, registered by its node."""
+    k, public = device_key()
+    r = c.post("/v1/node/devices", headers=node, json={"name": name, "key": public})
+    assert r.status_code == 201, r.text
+    d = r.json()
+    return SimpleNamespace(k=k, key=public, fp=d["fingerprint"], id=d["id"], name=name, headers=node)
+
+
+def let_in_from(c, node, target, by, **over):
+    """`sudo pointman devices add` on a machine: a join signed by `by` (its machine key), sent by its node."""
+    fields = {"op": "device.join", "ws": "ws_1", "device": target.fp, "key": target.key, "name": target.name, **over}
+    return c.post(f"/v1/node/devices/{target.id}/join", headers=node, json={"signed": sign(by.k, by.fp, **fields)})
+
+
+def error(r) -> str:
+    return r.json()["error"]["message"]
+
+
+def test_a_machine_registers_its_key_and_waits_and_its_owner_gets_a_push(core, monkeypatch):
+    c, james, studio = core["c"], core["james"], core["mac"]
+    sent = []
+    monkeypatch.setattr(c.app.state.ctx.notifier, "send_async", lambda **kw: sent.append(kw))
+    # a second owner, who joined after James: the machine is still the first owner's
+    ada = make_token(core["data"], "ada", "member", "human")
+    write(core, "UPDATE workspace_members SET role = 'owner' WHERE member_id = (SELECT id FROM members WHERE handle = 'ada')")
+    m = register_machine(c, studio, "studio")
+
+    mine = {d["name"]: d for d in c.get("/v1/me/devices", headers=james).json()}
+    assert (mine["studio"]["kind"], mine["studio"]["state"], mine["studio"]["current"]) == ("machine", "waiting", False)
+    assert c.get("/v1/me/devices", headers=ada).json() == []
+    listed = c.get("/v1/node/devices", headers=studio).json()["devices"]
+    assert listed == [{"id": m.id, "fingerprint": m.fp, "key": m.key, "name": "studio", "handle": "james",
+                       "kind": "machine", "state": "waiting", "approved_by": None, "roots_on": []}]
+    # on the node's own token, so core knows which node's key it is
+    kept = rows(core, "SELECT token_id, kind FROM devices WHERE fingerprint = ?", (m.fp,))[0]
+    bound = rows(core, "SELECT token_id FROM node_machines WHERE machine = 'studio'")[0]["token_id"]
+    assert (kept["token_id"], kept["kind"]) == (bound, "machine")
+    james_id = rows(core, "SELECT id FROM members WHERE handle = 'james'")[0]["id"]
+    assert [(s["title"], s["data"], s["member_id"]) for s in sent] == [("Let studio in?", {"device": m.id}, james_id)]
+    audited = rows(core, "SELECT target, detail, token_kind FROM audit WHERE action = 'device.added'")
+    assert [(a["target"], json.loads(a["detail"])["kind"], a["token_kind"]) for a in audited] == [(m.id, "machine", "node")]
+    # a machine has no app: no panes go to it, and settings don't list it
+    cx = db.connect(core["data"] / "board.db")
+    try:
+        assert pane_agents.devices_of(cx, james_id) == []
+    finally:
+        cx.close()
+
+    # the same key again is the same device, and no push
+    sent.clear()
+    r = c.post("/v1/node/devices", headers=studio, json={"name": "studio", "key": m.key})
+    assert r.status_code == 200 and r.json()["id"] == m.id and sent == []
+    assert len(c.get("/v1/me/devices", headers=james).json()) == 1
+
+    # refused: a name that isn't this node's machine, an app's key, another machine's, a key that isn't one,
+    # and a token that isn't a node's
+    phone = register(c, james, "James's iPhone")
+    nixos = second_machine(core)
+    for who, body, status, why in (
+            (studio, {"name": "James's iPhone", "key": device_key()[1]}, 403, "speaks for studio"),
+            (studio, {"name": "studio", "key": phone.key}, 409, "an app's"),
+            (nixos, {"name": "nixos", "key": m.key}, 409, "registered by its node"),
+            (studio, {"name": "studio", "key": base64.b64encode(b"\x04" + b"1" * 64).decode()}, 400, "P-256"),
+            (studio, {"name": " ", "key": device_key()[1]}, 400, "name")):
+        r = c.post("/v1/node/devices", headers=who, json=body)
+        assert r.status_code == status and why in error(r), (body, r.text)
+    assert c.post("/v1/node/devices", headers=james, json={"name": "studio", "key": device_key()[1]}).status_code == 403
+    # nor is a machine's key an app's
+    r = c.post("/v1/me/devices", headers=phone.headers, json={"name": "x", "key": m.key, "kind": "mobile"})
+    assert r.status_code == 409 and "a machine's" in error(r)
+    assert {d["name"]: d["kind"] for d in c.get("/v1/me/devices", headers=james).json()} == {
+        "studio": "machine", "James's iPhone": "mobile"}
+    assert rows(core, "SELECT token_id FROM devices WHERE fingerprint = ?", (m.fp,))[0]["token_id"] == bound
+
+
+def test_a_phone_lets_a_machine_in_and_the_machine_lets_a_new_ipad_in(core):
+    """Any device or machine that's in lets a new device in, and chains run through machines as through
+    devices: a node checks keys, not kinds."""
+    c, james, studio = core["c"], core["james"], core["mac"]
+    mac = register(c, james, "James's Mac", "desktop")
+    pin(c, studio, mac.fp)                                         # the network's first device
+    phone = register(c, james, "James's iPhone")
+    assert join(c, james, phone, mac).status_code == 200
+    nixos = second_machine(core)
+    machine = register_machine(c, nixos, "nixos")
+
+    # the phone lets nixos in, from Settings › Devices, as any device
+    r = join(c, james, machine, phone)
+    assert r.status_code == 200, r.text
+    assert (r.json()["kind"], r.json()["state"], r.json()["approved_by"]) == ("machine", "joined", phone.fp)
+
+    # `sudo pointman devices add` on nixos lets a new iPad in
+    ipad = register(c, james, "James's iPad")
+    r = let_in_from(c, nixos, ipad, machine)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"id": ipad.id, "fingerprint": ipad.fp, "key": ipad.key, "name": ipad.name, "handle": "james",
+                        "kind": "mobile", "state": "joined", "approved_by": machine.fp, "roots_on": []}
+    audited = rows(core, "SELECT target, detail, token_kind FROM audit WHERE action = 'device.joined' ORDER BY id")
+    assert (audited[-1]["target"], json.loads(audited[-1]["detail"])["by"], audited[-1]["token_kind"]) == (
+        ipad.id, machine.fp, "node")
+
+    # the iPad's chain, for studio: iPad → nixos → phone → studio's root
+    got = chain(c, studio, ipad.fp).json()["chain"]
+    assert [x["device"] for x in got] == [ipad.fp, machine.fp, phone.fp]
+    assert all(verifies(k, x["join"]) for k, x in zip([machine.key, phone.key, mac.key], got))
+    assert [x["name"] for x in got] == ["James's iPad", "nixos", "James's iPhone"]
+
+    # the machine taken out (Remove, as for any device): what it let in leaves with it
+    assert leave(c, james, machine, phone).status_code == 200
+    assert states(c, james)["James's iPad"] == ("waiting", None, [])
+    assert chain(c, studio, ipad.fp).status_code == 404
+
+
+def test_a_machine_lets_in_only_with_its_own_key_and_once_its_in(core):
+    c, james, studio = core["c"], core["james"], core["mac"]
+    mac = register(c, james, "Mac", "desktop")
+    pin(c, studio, mac.fp)
+    nixos = second_machine(core)
+    here, there = register_machine(c, studio, "studio"), register_machine(c, nixos, "nixos")
+    ipad = register(c, james, "iPad")
+
+    # a machine that's waiting
+    r = let_in_from(c, studio, ipad, here)
+    assert r.status_code == 403 and "isn't in" in error(r), r.text
+    assert join(c, james, here, mac).status_code == 200 and join(c, james, there, mac).status_code == 200
+    # another node's machine key, though it's in
+    r = let_in_from(c, studio, ipad, there)
+    assert r.status_code == 403 and "this machine's own key" in error(r), r.text
+    # a phone's (here the Mac's) key on the node route, though it's in
+    r = let_in_from(c, studio, ipad, mac)
+    assert r.status_code == 403 and "this machine's own key" in error(r), r.text
+    # a person's token on the node route
+    assert let_in_from(c, james, ipad, here).status_code == 403
+    # checked as the apps' route checks it: exactly the waiting device, in this node's workspace, signed now
+    for over, status, why in (({"key": device_key()[1]}, 400, "key"), ({"op": "device.leave"}, 400, "op"),
+                              ({"ts": int(time.time()) - 300}, 400, "ts"), ({"ws": "ws_2"}, 403, "owners")):
+        r = let_in_from(c, studio, ipad, here, **over)
+        assert r.status_code == status and why in error(r), (over, r.text)
+    sig = sign(here.k, here.fp, op="device.join", ws="ws_1", device=ipad.fp, key=ipad.key, name=ipad.name)
+    r = c.post(f"/v1/node/devices/{ipad.id}/join", headers=studio, json={"signed": {**sig, "payload": sig["payload"] + " "}})
+    assert r.status_code == 400 and "doesn't verify" in error(r)
+    # only the machine's owner's devices: another owner's is no device here
+    ada = make_token(core["data"], "ada", "member", "human")
+    write(core, "UPDATE workspace_members SET role = 'owner' WHERE member_id = (SELECT id FROM members WHERE handle = 'ada')")
+    device(core["data"], "ada")
+    hers = register(c, ada, "Ada's iPhone")
+    assert let_in_from(c, studio, hers, here).status_code == 404
+    # nor itself, once it's in
+    r = let_in_from(c, studio, here, here)
+    assert r.status_code == 409 and "joined already" in error(r)
+    assert states(c, james)["iPad"] == ("waiting", None, [])
+    assert c.post(f"/v1/node/devices/{ipad.id}/join", headers=studio, json={"signed": sig}).status_code == 200
+    assert states(c, james)["iPad"] == ("joined", here.fp, [])

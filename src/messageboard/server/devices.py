@@ -11,6 +11,11 @@ one of the workspace's machines or joined, signs `device.join` for another of it
 that join. A node asks for a device's chain of joins back to one of its own roots and checks every
 signature, so core alone can't let a device in. A `device.leave` takes a device's join out, and every join
 that hangs from it.
+
+A machine joins the same way ("Machines in the network"): its node registers the machine's own key (made by
+`sudo pointman machine key`, kept where only root reads it) as one of its owner's devices, kind `machine`, and
+once it's in, `sudo pointman devices add` signs joins with it. Chains run through machines as through
+devices.
 """
 
 from __future__ import annotations
@@ -64,6 +69,7 @@ def fingerprint(key: str) -> str:
 
 
 KINDS = ("mobile", "desktop")
+MACHINE = "machine"                 # a machine's own key, registered by its node (add_machine)
 
 
 def add(conn, member_id: int, token_id: int | None, name: str, key: str, kind: str | None = None) -> tuple[dict, bool]:
@@ -77,6 +83,8 @@ def add(conn, member_id: int, token_id: int | None, name: str, key: str, kind: s
         raise Refused("kind: mobile or desktop")
     row = conn.execute("SELECT * FROM devices WHERE member_id = ? AND fingerprint = ?", (member_id, fp)).fetchone()
     if row is not None:
+        if row["kind"] == MACHINE:
+            raise Refused(f"key: {row['name']}'s own key, a machine's, not an app's", 409)
         if row["token_id"] != token_id or (kind is not None and row["kind"] != kind):
             row = conn.execute("UPDATE devices SET token_id = ?, kind = COALESCE(?, kind) WHERE id = ? RETURNING *",
                                (token_id, kind, row["id"])).fetchone()
@@ -89,6 +97,40 @@ def add(conn, member_id: int, token_id: int | None, name: str, key: str, kind: s
                           VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *""",
                        (member_id, token_id, name, key, fp, db.now(), kind)).fetchone()
     return dict(row), True
+
+
+def add_machine(conn, member_id: int, token_id: int, machine: str, key: str) -> tuple[dict, bool]:
+    """A machine's own key, registered by its node: one of its owner's devices, kind machine, named after the
+    machine and on the node's token, so core knows which node's key it is ((it, whether it's new); it waits until
+    a device that's in lets it in). The same key again is the same device, named as the machine is now. An app's
+    key isn't a machine's, and another machine's key stays that machine's: a node can read every key core
+    lists."""
+    public_key(key)
+    fp = fingerprint(key)
+    row = conn.execute("SELECT * FROM devices WHERE member_id = ? AND fingerprint = ?", (member_id, fp)).fetchone()
+    if row is not None:
+        if row["kind"] != MACHINE:
+            raise Refused(f"key: {row['name']}'s, an app's, not a machine's", 409)
+        if row["token_id"] != token_id and node_binding.machine_of(conn, row["token_id"]) not in (None, machine):
+            raise Refused(f"key: {row['name']}'s own key, registered by its node", 409)
+        if row["token_id"] != token_id or row["name"] != machine:
+            row = conn.execute("UPDATE devices SET token_id = ?, name = ? WHERE id = ? RETURNING *",
+                               (token_id, machine, row["id"])).fetchone()
+        return dict(row), False
+    if conn.execute("SELECT COUNT(*) FROM devices WHERE member_id = ?", (member_id,)).fetchone()[0] >= MAX_DEVICES:
+        raise Refused(f"at most {MAX_DEVICES} devices: remove one first", 409)
+    row = conn.execute("""INSERT INTO devices (member_id, token_id, name, public_key, fingerprint, created_at, kind)
+                          VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *""",
+                       (member_id, token_id, machine, key, fp, db.now(), MACHINE)).fetchone()
+    return dict(row), True
+
+
+def machine_key(conn, token_id: int, fp) -> dict | None:
+    """This node's own machine key with that fingerprint (a node may have registered more than one, its
+    machine's key made again), or None."""
+    row = conn.execute("SELECT * FROM devices WHERE token_id = ? AND kind = ? AND fingerprint = ?",
+                       (token_id, MACHINE, normalized(fp))).fetchone()
+    return dict(row) if row is not None else None
 
 
 def of(conn, member_ids: list[int]) -> list[dict]:

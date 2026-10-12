@@ -1311,6 +1311,16 @@
       "title": "Key",
       "type": "string"
      },
+     "kind": {
+      "description": "mobile (iOS, iPadOS) or desktop (the Mac), an app's; or machine, a machine's own key that its node registered (`sudo pointman machine key`), let in and removed as any device is",
+      "enum": [
+       "mobile",
+       "desktop",
+       "machine"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
      "name": {
       "title": "Name",
       "type": "string"
@@ -1351,7 +1361,8 @@
      "name",
      "key",
      "fingerprint",
-     "created_at"
+     "created_at",
+     "kind"
     ],
     "title": "DeviceOut",
     "type": "object"

@@ -16,8 +16,9 @@ from .. import audit, devices, node_binding, pairing, panes, sessions, terminals
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, person, workspace
 from .panes import device_out as pane_device
-from .models import (DeviceOut, DeviceSettings, DeviceSigned, NewDevice, NewQuestion, NewTerminal, PaneDevice,
-                     QuestionAnswer, QuestionMade, QuestionOption, QuestionOut, QuestionPatch, Signed, TerminalOut)
+from .models import (DeviceOut, DeviceSettings, DeviceSigned, NewDevice, NewMachineKey, NewQuestion, NewTerminal,
+                     PaneDevice, QuestionAnswer, QuestionMade, QuestionOption, QuestionOut, QuestionPatch, Signed,
+                     TerminalOut)
 
 router = APIRouter()
 
@@ -245,7 +246,21 @@ def open_terminal(body: NewTerminal, request: Request, w: Workspace = Depends(wo
 def device_out(d: dict, token_id: int | None, roots: dict[str, list[str]]) -> DeviceOut:
     return DeviceOut(id=encode("device", d["id"]), name=d["name"], key=d["public_key"], fingerprint=d["fingerprint"],
                      created_at=iso(d["created_at"]), current=d["token_id"] == token_id, shares=d["share_panes"],
-                     state=devices.state(d, roots), approved_by=d["approved_by"], roots_on=roots.get(d["fingerprint"], []))
+                     state=devices.state(d, roots), approved_by=d["approved_by"], roots_on=roots.get(d["fingerprint"], []),
+                     kind=d["kind"])
+
+
+def node_device(d: dict, roots: dict[str, list[str]]) -> dict:
+    """A device as a node sees it (devices.of's, with its person's handle), whether it's in as GET /v1/me/devices
+    has it."""
+    return {"id": encode("device", d["id"]), "fingerprint": d["fingerprint"], "key": d["public_key"], "name": d["name"],
+            "handle": d["handle"], "kind": d["kind"], "state": devices.state(d, roots), "approved_by": d["approved_by"],
+            "roots_on": roots.get(d["fingerprint"], [])}
+
+
+def listed(c: sqlite3.Connection, d: dict, ws: int) -> dict:
+    """One device as GET /v1/node/devices lists it."""
+    return node_device(next(x for x in devices.of(c, [d["member_id"]]) if x["id"] == d["id"]), devices.roots(c, {ws}))
 
 
 def a_device(c: sqlite3.Connection, p) -> None:
@@ -323,32 +338,65 @@ def set_device(device: str, body: DeviceSettings, p=Depends(person), c: sqlite3.
 
 @router.get("/node/devices", include_in_schema=False)
 def node_devices(p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> dict:
-    """The workspace owners' device keys, for `pointman devices add <fingerprint>` to pin the one
-    the person names on the machine (core can't pin one: the person types its fingerprint there), each with
-    whether it's in, as GET /v1/me/devices has it."""
+    """The workspace owners' device keys, machines' among them, for `pointman init` to pin the network's first
+    device (core can't pin one: the person checks its fingerprint there) and `sudo pointman devices add` to
+    name one, each with whether it's in, as GET /v1/me/devices has it."""
     ws = audit.workspace_of(c, p.member_id)
     roots = devices.roots(c, {ws})
     return {"ws": encode("workspace", ws),
-            "devices": [{"fingerprint": d["fingerprint"], "key": d["public_key"], "name": d["name"],
-                         "handle": d["handle"], "state": devices.state(d, roots), "approved_by": d["approved_by"],
-                         "roots_on": roots.get(d["fingerprint"], [])} for d in devices.of(c, terminals.owners(c, ws))]}
+            "devices": [node_device(d, roots) for d in devices.of(c, terminals.owners(c, ws))]}
+
+
+@router.post("/node/devices", include_in_schema=False)
+def register_machine(body: NewMachineKey, request: Request, response: Response, p=Depends(node),
+                     c: sqlite3.Connection = Depends(conn)) -> dict:
+    """This machine's own key, made by `sudo pointman machine key` (only its public half comes here): one of the
+    workspace owner's devices (the first owner's, when there are several), kind machine, named after the machine
+    this node's token speaks for (so a node can't ask to join under another device's name). It waits until a
+    device that's in lets it in, and a new one is a push to the owner's devices ("Let studio in?"). The same key
+    again is the same device (200). The device as GET /v1/node/devices lists it; audited."""
+    machine = sessions.clean_machine(body.name)
+    if machine is None:
+        raise ApiError(400, "invalid_request", "name: the machine's name")
+    speaks_for(c, p, machine)
+    ws = audit.workspace_of(c, p.member_id)
+    owners = terminals.owners(c, ws)
+    if not owners:
+        raise ApiError(409, "conflict", "the workspace has no owner for the machine to join")
+    try:
+        with core_db.transaction(c):
+            d, new = devices.add_machine(c, owners[0], p.token_id, machine, body.key)
+            if new:
+                audit.by(c, p, "device.added", encode("device", d["id"]),
+                         {"name": machine, "fingerprint": d["fingerprint"], "kind": devices.MACHINE}, ws)
+    except devices.Refused as e:
+        raise refused_device(e) from None
+    if new:
+        # the name only: a push goes through Apple
+        ctx = request.app.state.ctx
+        ctx.notifier.send_async(conn_factory=lambda: core_db.connect(ctx.db_path), title=f"Let {machine} in?",
+                                body="A new machine wants to join. Let it in from one of your devices (Settings › Devices).",
+                                member_id=owners[0], data={"device": encode("device", d["id"])})
+    response.status_code = 201 if new else 200
+    return listed(c, d, ws)
 
 
 # ---------------------------------------------------------------- one check per device: joins and leaves (N2)
 
 
-def own_device(c: sqlite3.Connection, p, device: str) -> dict:
-    row = c.execute("SELECT * FROM devices WHERE id = ? AND member_id = ?", (decode("device", device), p.member_id)
+def own_device(c: sqlite3.Connection, member_id: int, device: str) -> dict:
+    row = c.execute("SELECT * FROM devices WHERE id = ? AND member_id = ?", (decode("device", device), member_id)
                     ).fetchone()
     if row is None:
         raise not_found("device")
     return dict(row)
 
 
-def owner_of(c: sqlite3.Connection, p, ws: str) -> int:
-    """The workspace a join or leave is for, by its payload's `ws`: the caller must be one of its owners."""
+def owner_of(c: sqlite3.Connection, member_id: int, ws: str) -> int:
+    """The workspace a join or leave is for, by its payload's `ws`: the person whose devices they are must be one
+    of its owners."""
     row = c.execute("SELECT role FROM workspace_members WHERE workspace_id = ? AND member_id = ?",
-                    (wid := decode("workspace", ws), p.member_id)).fetchone()
+                    (wid := decode("workspace", ws), member_id)).fetchone()
     if row is None or row["role"] != "owner":
         raise ApiError(403, "forbidden", "only the workspace's owners let devices in, or take them out")
     return wid
@@ -371,17 +419,41 @@ def join_device(device: str, body: DeviceSigned, p=Depends(person), c: sqlite3.C
     name in pane addresses and settings, and the old one stays, unused. Owners only, through a device's app;
     audited."""
     a_device(c, p)
-    target = own_device(c, p, device)
+    target = own_device(c, p.member_id, device)
+    let_in(c, p, p.member_id, target, body.signed)
+    return device_out(own_device(c, p.member_id, device), p.token_id, devices.roots_of(c, p.member_id))
+
+
+def let_in(c: sqlite3.Connection, p, member_id: int, target: dict, signed: Signed, ws_id: int | None = None) -> None:
+    """A join for one of this person's devices, checked and kept (devices.join) and audited, from a device's app
+    or a machine's node (whose workspace, `ws_id`, it must be for)."""
     try:
-        ws = devices.payload_ws(body.signed)
-        wid = owner_of(c, p, ws)
+        ws = devices.payload_ws(signed)
+        wid = owner_of(c, member_id, ws)
+        if ws_id is not None and wid != ws_id:
+            raise ApiError(403, "forbidden", "signed.payload: ws: this node's workspace")
         with core_db.transaction(c):
-            signer, old = devices.join(c, p.member_id, target, body.signed, ws, wid)
-            audit.by(c, p, "device.joined", device, {"name": target["name"], "fingerprint": target["fingerprint"],
-                                                     "by": signer, **({"replaces": signer} if old else {})}, wid)
+            signer, old = devices.join(c, member_id, target, signed, ws, wid)
+            audit.by(c, p, "device.joined", encode("device", target["id"]),
+                     {"name": target["name"], "fingerprint": target["fingerprint"], "by": signer,
+                      **({"replaces": signer} if old else {})}, wid)
     except devices.Refused as e:
         raise refused_device(e) from None
-    return device_out(own_device(c, p, device), p.token_id, devices.roots_of(c, p.member_id))
+
+
+@router.post("/node/devices/{device}/join", include_in_schema=False)
+def machine_lets_in(device: str, body: DeviceSigned, p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> dict:
+    """`sudo pointman devices add`: let one of the machine's owner's devices with no join yet in, with
+    `device.join` signed by this node's own machine key (POST /v1/node/devices), which must be in. Otherwise
+    checked and kept as POST /v1/me/devices/{device}/join is, and chains run through the machine as through any
+    device. The device as GET /v1/node/devices lists it; audited."""
+    key = devices.machine_key(c, p.token_id, body.signed.device)
+    if key is None:
+        raise ApiError(403, "forbidden", "signed.device: not this machine's own key (POST /v1/node/devices registers it)")
+    target = own_device(c, key["member_id"], device)
+    ws = audit.workspace_of(c, p.member_id)
+    let_in(c, p, key["member_id"], target, body.signed, ws)
+    return listed(c, target, ws)
 
 
 @router.post("/me/devices/{device}/leave", response_model=DeviceOut, tags=["you"])
@@ -392,17 +464,17 @@ def leave_device(device: str, body: DeviceSigned, p=Depends(person), c: sqlite3.
     a root there until it's unpinned (`pointman devices remove`). 409 when there's nothing to take out. Owners
     only, through a device's app; audited."""
     a_device(c, p)
-    target = own_device(c, p, device)
+    target = own_device(c, p.member_id, device)
     try:
         ws = devices.payload_ws(body.signed)
-        wid = owner_of(c, p, ws)
+        wid = owner_of(c, p.member_id, ws)
         with core_db.transaction(c):
             signer, gone = devices.leave(c, p.member_id, target, body.signed, ws, wid)
             audit.by(c, p, "device.left", device, {"name": target["name"], "fingerprint": target["fingerprint"],
                                                    "by": signer, "left": [d["fingerprint"] for d in gone]}, wid)
     except devices.Refused as e:
         raise refused_device(e) from None
-    return device_out(own_device(c, p, device), p.token_id, devices.roots_of(c, p.member_id))
+    return device_out(own_device(c, p.member_id, device), p.token_id, devices.roots_of(c, p.member_id))
 
 
 @router.get("/node/devices/{fingerprint}/chain", include_in_schema=False)
