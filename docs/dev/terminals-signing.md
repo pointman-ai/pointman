@@ -107,7 +107,7 @@ jobs and `POST`/`DELETE …/machines/{machine}/devices`), which are removed.
 
   ```json
   {"op": "device.join", "ws": "ws_1", "device": "D8B2-3032-8BB5-B46F", "key": "<its public key, base64>",
-   "name": "James's iPhone", "ts": 1791800000, "nonce": "<16 random bytes, base64>"}
+   "name": "James's iPhone", "ts": 1791800000, "nonce": "<16 random bytes, as 32 hex>"}
   ```
 
   It's signed in the envelope of §3 (`pointman-sig-v1\n` + sorted JSON), but it has no `machine`: it holds
@@ -150,8 +150,10 @@ somewhere should also be unpinned there (`pointman devices remove`).
 ### No prompt per request
 §1's keys asked for Face ID or Touch ID for every signature. Now a key signs without asking while the device
 is unlocked (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, no biometry flag): the device's own lock is the
-check. An app whose key needs biometry makes a new one when it updates. That key registers and waits to be
-let in, like any new device.
+check. An app whose key needs biometry makes a new one when it updates, and the old key lets the new one in
+(`device.join`, one last prompt), so a device that was in stays in. That matters most for a root: if every
+device's key were replaced and left waiting, none would be in to let the others in. The old key isn't
+removed (a leave would take its joins with it); it's never used again.
 
 ### What a device that isn't in is told
 "James's iPhone (D8B2-…) hasn't joined: let it in from James's Mac (Settings › Devices)". On a machine with
