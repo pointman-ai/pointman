@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import LocalAuthentication
 import Security
 import SwiftUI
 
@@ -77,19 +78,14 @@ enum DeviceKey {
     }
 
     /// What a key made now is kept as asking for: nothing. A key kept as anything else (or as nothing, made
-    /// before that was kept) asked for Face ID, Touch ID or the passcode, and is replaced (`key()`).
+    /// before that was kept) asked for Face ID, Touch ID or the passcode, and is replaced once, let in by
+    /// itself (DeviceRegistration.replaceAskingKey).
     static let signsUnasked = "none"
 
-    /// The key, made the first time it's asked for. Neither making it nor signing with it asks for anything.
-    /// A kept key that asks before it signs (Face ID, Touch ID or the passcode: made before N3) is
-    /// forgotten here, before it's ever used, and a new one made in its place: registering it removes the
-    /// old one from core, and it waits to be let in from another of your devices, like any new device.
+    /// The key, made the first time it's asked for, asking for nothing. A kept key that still asks (made
+    /// before N3) goes on signing, with its prompt, until it's replaced at launch.
     static func key() throws -> DeviceSigner {
-        var kept = try stored()
-        if let k = kept, retires(kept: k.needs) {
-            SecItemDelete(query() as CFDictionary)
-            kept = nil
-        }
+        let kept = try stored()
         #if DEBUG && targetEnvironment(simulator)
         if !enclave {                                    // the simulator: a stand-in, kept in its Keychain
             if let raw = kept?.blob { return try P256.Signing.PrivateKey(rawRepresentation: raw) }
@@ -102,10 +98,42 @@ enum DeviceKey {
         if let blob = kept?.blob {
             return try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob)
         }
+        let made = try makeUnasked()
+        try store(made.blob, needs: signsUnasked)
+        return made.key
+    }
+
+    /// The kept key, when it still asks before it signs: what's replaced, after it signs its successor in
+    /// (the one last prompt, which says so).
+    static func askingKey() throws -> DeviceSigner? {
+        guard let kept = try stored(), retires(kept: kept.needs) else { return nil }
+        #if DEBUG && targetEnvironment(simulator)
+        if !enclave { return try P256.Signing.PrivateKey(rawRepresentation: kept.blob) }
+        #endif
+        guard enclave else { return nil }
+        let context = LAContext()
+        context.localizedReason = "let this device's new key in, so it signs with no prompt from now on"
+        return try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: kept.blob, authenticationContext: context)
+    }
+
+    /// A new key that asks for nothing, not kept yet: its signer and what the Keychain keeps of it.
+    static func makeUnasked() throws -> (key: DeviceSigner, blob: Data) {
+        #if DEBUG && targetEnvironment(simulator)
+        if !enclave {
+            let key = P256.Signing.PrivateKey()
+            return (key, key.rawRepresentation)
+        }
+        #endif
+        guard enclave else { throw Problem.noEnclave }
         guard let access = accessControl() else { throw Problem.keychain(errSecParam) }
         let key = try SecureEnclave.P256.Signing.PrivateKey(compactRepresentable: false, accessControl: access)
-        try store(key.dataRepresentation, needs: signsUnasked)
-        return key
+        return (key, key.dataRepresentation)
+    }
+
+    /// `blob` is this device's key from now on, in the old one's place.
+    static func adopt(_ blob: Data) throws {
+        SecItemDelete(query() as CFDictionary)
+        try store(blob, needs: signsUnasked)
     }
 
     /// The public half as core and the nodes take it: X9.63, base64.
@@ -282,7 +310,8 @@ extension AppModel {
     /// Never under XCTest: the Mac's test host is a Debug Pointman with the app's own defaults.
     func registerDevice() async {
         guard NSClassFromString("XCTestCase") == nil else { return }
-        guard let api, (try? await workspaceID(BoardV1(api))) != nil, canOpenTerminals else { return }
+        guard let api, let ws = (try? await workspaceID(BoardV1(api))) ?? nil, canOpenTerminals else { return }
+        await DeviceRegistration.replaceAskingKey(api: api, ws: ws)
         await DeviceRegistration.ensure(api)
         await refreshDevices()
     }

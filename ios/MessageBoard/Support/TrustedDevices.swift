@@ -108,6 +108,25 @@ struct DeviceNetwork: Equatable {
     /// a waiting device off the list: it was never in, so nothing's signed
     func canForget(_ d: MyDevice) -> Bool { d.state == .waiting && !d.current }
 
+    /// The devices a leave of `d` takes out with it: every one it let in, and every one those let in.
+    func leavingWith(_ d: MyDevice) -> [MyDevice] {
+        var out: [MyDevice] = []
+        var next = [d.fingerprint]
+        while let fp = next.popLast() {
+            for x in devices where x.approvedBy.map({ DeviceJoin.same($0, fp) }) == true && !out.contains(x) && x != d {
+                out.append(x)
+                next.append(x.fingerprint)
+            }
+        }
+        return out
+    }
+
+    /// This device's old key (it let this one in, under the same name), kept on the board unused.
+    func isOldKeyOfThis(_ d: MyDevice) -> Bool {
+        guard let this, !d.current, d.name == this.name, let by = this.approvedBy else { return false }
+        return DeviceJoin.same(by, d.fingerprint)
+    }
+
     /// Another of your devices that's in: where to let this one in from.
     var letInFrom: MyDevice? { devices.first { $0.isIn && !$0.current } }
 
@@ -154,6 +173,44 @@ extension DeviceRegistration {
     /// A waiting device off your list: it was never in, so there's nothing to sign.
     static func forget(_ device: MyDevice, api: API) async throws {
         try await call(request("DELETE", "v1/me/devices/\(device.id)", nil, api: api))
+    }
+
+    /// A kept key that still asks (made before N3) is replaced once, at launch, without leaving the device
+    /// waiting (shipwright, 8284 [8334]): a root like James's iPhone would otherwise have nobody in to let it
+    /// back, short of pinning it again at each machine. A new key that asks for nothing is made and
+    /// registered; the old key, if it's in, signs its join (the one last prompt); only then does the new key
+    /// take its place. The old one stays on the board, unused: removing it would take the new one out with
+    /// it. One that isn't in comes off, and the new one waits like any new device. Should any step fail, the
+    /// new one comes off the board and the old one goes on, to try again next launch.
+    static func replaceAskingKey(api: API, ws: String) async {
+        guard let old = try? DeviceKey.askingKey() else { return }
+        var made: Device?
+        do {
+            let next = try DeviceKey.makeUnasked()
+            let key = next.key.publicKeyX963.base64EncodedString()
+            let added: Device = try await send("POST", "v1/me/devices", ["name": name, "key": key, "kind": kind], api: api)
+            made = added
+            let oldFingerprint = DeviceKey.fingerprint(of: old.publicKeyX963)
+            let was = try await mine(api: api).first { DeviceJoin.same($0.fingerprint, oldFingerprint) }
+            if was?.isIn == true {
+                let device = MyDevice(id: added.id, name: added.name ?? name, key: key, fingerprint: added.fingerprint)
+                try await call(request("POST", "v1/me/devices/\(added.id)/join",
+                                       ["signed": envelope(try joinSigned(device, by: old, ws: ws))], api: api))
+            }
+            try DeviceKey.adopt(next.blob)
+            UserDefaults.standard.set("\(added.fingerprint) \(signIn(api.token)) \(kind)", forKey: registeredKey)
+            if let was, !was.isIn { try? await forget(was, api: api) }
+        } catch {
+            if let made { try? await call(request("DELETE", "v1/me/devices/\(made.id)", nil, api: api)) }
+        }
+    }
+
+    /// `device`'s join, signed by `signer` (the key it replaces, or any key that's in).
+    static func joinSigned(_ device: MyDevice, by signer: DeviceSigner, ws: String, now: Date = Date(),
+                           nonce: String = SignedPayload.nonce()) throws -> SignedRequest {
+        let payload = try DeviceJoin.joinPayload(device, ws: ws, now: now, nonce: nonce)
+        return SignedRequest(device: DeviceKey.fingerprint(of: signer.publicKeyX963), payload: payload,
+                             signature: try signer.sign(Data((DeviceKey.domain + payload).utf8)).base64EncodedString())
     }
 
     static func envelope(_ s: SignedRequest) -> [String: String] {
@@ -250,7 +307,7 @@ struct DevicesSection: View {
                 Button("Remove", role: .destructive) { Task { await act(d) { try await model.remove(d) } } }
                 Button("Cancel", role: .cancel) {}
             } message: { d in
-                Text(Self.removing(d))
+                Text(Self.removing(d, net: DeviceNetwork(devices: model.myDevices ?? [])))
             }
         }
     }
@@ -264,14 +321,20 @@ struct DevicesSection: View {
         return "None of your devices is in yet. Pin this one on a machine with `pointman devices add \(net.this.map { DeviceJoin.plain($0.fingerprint) } ?? "…")` at its terminal, then let your others in from here."
     }
 
-    /// What Remove says it does, before it's done.
-    static func removing(_ d: MyDevice) -> String {
+    /// What Remove says it does, before it's done, naming each device that leaves with it.
+    static func removing(_ d: MyDevice, net: DeviceNetwork) -> String {
         guard d.isIn else { return "\(d.name) comes off your list. If it's yours, it shows again when its app next starts." }
-        var words = "\(d.name) leaves every machine within a minute, and so does any device it let in."
+        var words = "\(d.name) leaves every machine within a minute."
+        let with = net.leavingWith(d)
+        if !with.isEmpty {
+            words += " So do the devices it let in: " + with.map { $0.current ? "\($0.name) (this device)" : $0.name }.joined(separator: ", ") + "."
+        }
         if d.state == .root, !d.rootsOn.isEmpty {
             words += " It stays pinned on \(d.rootsOn.joined(separator: ", ")): run `pointman devices remove \(DeviceJoin.plain(d.fingerprint))` there too."
         }
-        if d.current { words += " This device then opens nothing until another of yours lets it in again." }
+        if d.current || with.contains(where: \.current) {
+            words += " This device then opens nothing until another of yours lets it in again."
+        }
         return words
     }
 
@@ -318,6 +381,10 @@ struct DeviceRow: View {
             if device.state != nil {
                 Label(net.stateLine(device), systemImage: device.isIn ? "checkmark.shield" : "hourglass")
                     .font(.caption).foregroundStyle(device.isIn ? Tone.done : Tone.needsYou)
+            }
+            if net.isOldKeyOfThis(device) {
+                Text("This device's old key: it let the new one in, and isn't used any more. Removing it takes this device out too.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             let canRemove = net.canLeave(device) || net.canForget(device)
             if net.canLetIn(device) || canRemove {
@@ -405,7 +472,7 @@ struct DeviceWaitingCard: View {
             Button("Remove", role: .destructive) { Task { await act { try await model.remove(device) } } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(DevicesSection.removing(device))
+            Text(DevicesSection.removing(device, net: DeviceNetwork(devices: model.myDevices ?? [])))
         }
     }
 

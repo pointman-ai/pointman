@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 import XCTest
 #if os(macOS)
@@ -74,8 +75,8 @@ final class TrustedDevicesTests: XCTestCase {
         XCTAssertTrue(DevicesSection.footer(net).hasPrefix("A device you let in is trusted on every machine"))
         XCTAssertEqual(DevicesSection.footer(DeviceNetwork(devices: [MyDevice(id: "dev_1", name: "Mac", key: "k", fingerprint: "AAAA-BBBB-CCCC-DDDD", current: true)])),
                        "This board doesn't say yet which of your devices are in.")
-        XCTAssertTrue(DevicesSection.removing(Self.mac).contains("run `pointman devices remove CA7B-1CD5-F5D4-94AD` there too"))
-        XCTAssertTrue(DevicesSection.removing(Self.phone).contains("comes off your list"))
+        XCTAssertTrue(DevicesSection.removing(Self.mac, net: net).contains("run `pointman devices remove CA7B-1CD5-F5D4-94AD` there too"))
+        XCTAssertTrue(DevicesSection.removing(Self.phone, net: net).contains("comes off your list"))
     }
 
     /// This device first, then those that are in, then the waiting ones, each by name.
@@ -112,6 +113,47 @@ final class TrustedDevicesTests: XCTestCase {
                        #"{"signed":{"device":"CA7B-1CD5-F5D4-94AD","payload":"{}","signature":"sig"}}"#)
         let forget = try DeviceRegistration.request("DELETE", "v1/me/devices/dev_3", nil, api: api)
         XCTAssertNil(forget.httpBody)
+    }
+
+    /// A leave takes out everything a device let in, all the way down: Remove says which, this device too.
+    func testWhatLeavesWithIt() {
+        var phone = Self.phone
+        phone.state = .joined
+        phone.approvedBy = Self.ipad.fingerprint
+        let net = DeviceNetwork(devices: [Self.mac, Self.ipad, phone])
+        XCTAssertEqual(net.leavingWith(Self.mac).map(\.name), ["James's iPad", "James's iPhone"])
+        XCTAssertEqual(net.leavingWith(Self.ipad).map(\.name), ["James's iPhone"])
+        XCTAssertEqual(net.leavingWith(phone), [])
+        let words = DevicesSection.removing(Self.mac, net: net)
+        XCTAssertTrue(words.contains("So do the devices it let in: James's iPad, James's iPhone."), words)
+        XCTAssertTrue(words.contains("This device then opens nothing"), "the Mac is this device")
+    }
+
+    /// A key that asked is replaced without leaving the device waiting (8284 [8334]): the old key signs the
+    /// new one's join, its fingerprint, key and name, which checks against the old key, and the new one
+    /// shows as this device's, the old one as its old key.
+    func testAReplacedKeyIsLetInByTheOldOne() throws {
+        let old = P256.Signing.PrivateKey(), next = P256.Signing.PrivateKey()
+        let oldFP = DeviceKey.fingerprint(of: old.publicKey.x963Representation)
+        let device = MyDevice(id: "dev_9", name: "James's iPhone", key: next.publicKey.x963Representation.base64EncodedString(),
+                              fingerprint: DeviceKey.fingerprint(of: next.publicKey.x963Representation))
+        let signed = try DeviceRegistration.joinSigned(device, by: old, ws: "ws_1", now: Date(timeIntervalSince1970: 1791800000),
+                                                       nonce: "00112233445566778899aabbccddeeff")
+        XCTAssertEqual(signed.device, oldFP, "signed by the old key")
+        XCTAssertTrue(signed.payload.contains(#""device":"\#(device.fingerprint)""#))
+        XCTAssertTrue(signed.payload.contains(#""op":"device.join""#))
+        let sig = try P256.Signing.ECDSASignature(rawRepresentation: XCTUnwrap(Data(base64Encoded: signed.signature)))
+        XCTAssertTrue(old.publicKey.isValidSignature(sig, for: Data((DeviceKey.domain + signed.payload).utf8)))
+
+        let was = MyDevice(id: "dev_3", name: "James's iPhone", key: "k", fingerprint: oldFP, state: .root, rootsOn: ["mac-m4"])
+        var now = device
+        now.current = true
+        now.state = .joined
+        now.approvedBy = oldFP
+        let net = DeviceNetwork(devices: [now, was, Self.ipad])
+        XCTAssertTrue(net.isOldKeyOfThis(was))
+        XCTAssertFalse(net.isOldKeyOfThis(Self.ipad))
+        XCTAssertTrue(DevicesSection.removing(was, net: net).contains("James's iPhone (this device)"), "removing the old key takes this one too")
     }
 
     func testFingerprintsMatchHoweverTheyreWritten() {

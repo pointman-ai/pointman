@@ -348,8 +348,11 @@ takes font points at 96 dpi on iOS and 72 on the Mac, so the phone's 10 pt is th
     "No prompt per request" in terminals-signing.md): `.privateKeyUsage` only,
     `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`. The enclave's handle to it is in the Keychain, this
     device only, with "none" as the item's description. A key kept as asking for something ("biometry",
-    "presence", or nothing written down) is replaced the first time it's asked for, before it can sign;
-    the new one registers, the old one is removed from core, and it waits to be let in.
+    "presence", or nothing written down) goes on signing, with its prompt, until it's replaced at launch
+    (`DeviceRegistration.replaceAskingKey`; shipwright, 8284 [8334]): a new key is made and registered,
+    the old key signs its `device.join` if the old one is in (the one last prompt), and only then does
+    the new key take its place. The old one stays on the board, unused (a leave would take the new one
+    with it); one that wasn't in comes off. Any failure takes the new one off and keeps the old.
   - At launch an owner's app sends its public half (X9.63, base64) to `POST /v1/me/devices`, once per
     key.
   - Settings › This device shows its fingerprint, the first 16 hex of SHA-256 over the 65 bytes, and
