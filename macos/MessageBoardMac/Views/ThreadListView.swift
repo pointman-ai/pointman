@@ -595,9 +595,16 @@ struct InboxRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     Image(systemName: icon).font(.caption2).foregroundStyle(.tint)
-                    Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
-                    Spacer()
-                    Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary)
+                    // what it is, whole, with its channel where that fits too: cut as one, a narrow list read
+                    // "New in your threa…"
+                    ViewThatFits(in: .horizontal) {
+                        Text(item.why == "dm" ? kind : "\(kind) in \(channel)").fixedSize()
+                        Text(kind).fixedSize()
+                        Text(kind).lineLimit(1)
+                    }
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary).fixedSize()
                     if item.unread { UnreadDot() }
                 }
                 if let title = item.threadTitle {
@@ -624,11 +631,11 @@ struct InboxRow: View {
         }
     }
 
-    private var label: String {
+    private var kind: String {
         switch item.why {
-        case "mention": return "Mentioned you in \(channel)"
+        case "mention": return "Mentioned you"
         case "dm": return "Direct message"
-        default: return "New in your thread in \(channel)"
+        default: return "New in your thread"
         }
     }
 }
