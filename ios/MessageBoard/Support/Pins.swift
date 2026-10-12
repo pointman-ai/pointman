@@ -11,6 +11,15 @@ struct PinnedLinks: View {
         if !pins.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 PinChips(pins: pins, onUnpin: onUnpin)
+                    .padding(.trailing, 20)                // the last chip can scroll clear of the fade
+            }
+            // fading out at the end, so a row longer than the bar reads as one that scrolls, not as a chip cut
+            // mid-word ("Settings proposal with a lo")
+            .mask {
+                HStack(spacing: 0) {
+                    Rectangle()
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 20)
+                }
             }
             .accessibilityIdentifier("thread-pins")
         }
@@ -34,7 +43,7 @@ struct PinChips: View {
             if let url = URL(string: pin.url) { openURL(url) }
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.orange)
+                Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Tone.warm)   // the theme's orange, not the system's
                 Text(pin.title).font(.caption.weight(.medium)).lineLimit(1)
             }
             .padding(.horizontal, 9).padding(.vertical, 4)
