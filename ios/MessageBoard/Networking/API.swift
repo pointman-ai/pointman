@@ -755,7 +755,8 @@ struct API {
         }
     }
 
-    /// Your settings, every key with its default filled in where you set none (Support/AppConfig.swift).
+    /// Your settings as this device ends up with them, each with the file it comes from; a key not there is
+    /// at its default (Support/AppConfig.swift).
     func config() async throws -> AppConfig {
         try JSONDecoder().decode(AppConfig.self, from: try await fetch(request("GET", "/v1/me/config")))
     }
@@ -776,10 +777,12 @@ struct API {
         case newer(AppConfig)
     }
 
-    /// Changes only the keys given (`.null` puts one back to its default), with the version they were read at.
-    func saveConfig(_ values: [String: JSONValue], version: Int) async throws -> ConfigSave {
-        struct Change: Encodable { let version: Int; let values: [String: JSONValue] }
-        let body = try JSONEncoder().encode(Change(version: version, values: values))
+    /// Changes only the keys given (`.null` takes one off), with the version they were read at, on the layer
+    /// `on`: nil for every device (app.toml), else a group or a device (app.<on>.toml). Either answer is this
+    /// device's view.
+    func saveConfig(_ values: [String: JSONValue], version: Int, on: String? = nil) async throws -> ConfigSave {
+        struct Change: Encodable { let version: Int; let values: [String: JSONValue]; let on: String? }
+        let body = try JSONEncoder().encode(Change(version: version, values: values, on: on))
         let (data, response) = try await Wire.shared.data(for: request("PUT", "/v1/me/config", body: body))
         // core's 409 carries the newer settings in its error: {"error": {code, message, current}}
         if (response as? HTTPURLResponse)?.statusCode == 409,
