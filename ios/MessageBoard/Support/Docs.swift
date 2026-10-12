@@ -356,21 +356,44 @@ class KeptViewHost: NSView {
         guard let kept, kept.superview !== self else { return }
         if !force, let other = kept.superview, other.window != nil { return }      // a host on screen has it
         for view in subviews { view.removeFromSuperview() }
+        unzoom()
         kept.frame = bounds
         kept.autoresizingMask = [.width, .height]
         addSubview(kept)
     }
 
+    /// The window's zoom (View › Zoom In, AppZoom) undone here: its bounds over its frame, 1 when it isn't zoomed.
+    var zoom: CGFloat { bounds.width > 0 && frame.width > 0 ? bounds.width / frame.width : 1 }
+
+    /// Its view 1:1 on the screen in a zoomed window: its bounds the zoom's times its frame, so a terminal's
+    /// and a page's own text isn't stretched but sharp, and each zooms on its own (its font, its page zoom).
+    private func unzoom() {
+        let scale = superview.map { abs($0.convert(NSSize(width: 1, height: 1), to: nil).width) } ?? 1
+        let size = NSSize(width: frame.width * scale, height: frame.height * scale)
+        if abs(bounds.width - size.width) > 0.01 || abs(bounds.height - size.height) > 0.01 { setBoundsSize(size) }
+        if let kept, kept.superview === self, kept.frame != bounds { kept.frame = bounds }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        unzoom()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        unzoom()                                                                 // the zoom changed (ZoomBox)
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil { take(force: false); return }
+        if window != nil { unzoom(); take(force: false); return }
         guard let kept, kept.superview === self else { return }                 // leaving: to a host still on screen
         Self.hosts.allObjects.first { $0 !== self && $0.window != nil && $0.kept === kept }?.take(force: true)
     }
 
     override func layout() {
         super.layout()
-        if window != nil { take(force: false) }
+        if window != nil { unzoom(); take(force: false) }
     }
 }
 
@@ -384,8 +407,8 @@ final class PageHost: KeptViewHost {
     func round(bottom radius: CGFloat) {
         if radius == 0 && !wantsLayer { return }
         if !wantsLayer { wantsLayer = true }
-        guard let layer, layer.cornerRadius != radius || layer.masksToBounds != (radius > 0) else { return }
-        layer.cornerRadius = radius
+        guard let layer, layer.cornerRadius != radius * zoom || layer.masksToBounds != (radius > 0) else { return }
+        layer.cornerRadius = radius * zoom                // its bounds are the screen's points (unzoom)
         layer.cornerCurve = .continuous
         layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]      // the bottom two: an NSView's layer counts y up
         layer.masksToBounds = radius > 0

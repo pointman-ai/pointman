@@ -1,0 +1,244 @@
+import AppKit
+import SwiftUI
+
+// View › Actual Size, Zoom In and Zoom Out (James, thread 649 [8140]): the whole app bigger or smaller, as a
+// browser zooms its page, 50% to 200%, kept on this Mac. macOS's SwiftUI text keeps its size at every
+// dynamicTypeSize, so the window's content is laid out at its width over the zoom and drawn that much bigger by
+// AppKit (ZoomBox's bounds), which takes clicks, drags and keys where they show: the content reflows, as a page
+// does, and the toolbar stays as it is, as a browser's. A terminal's or a web page's own text isn't zoomed
+// (KeptViewHost undoes it): the same keys change its font or its page zoom while it has the focus (MacActions).
+
+enum AppZoom {
+    /// a browser's steps
+    static let steps: [Double] = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]
+    /// this Mac's zoom (ios/settings.toml)
+    static let key = "appZoom"
+
+    /// The zoom as kept, in 50%…200% (`defaults write` can give any number).
+    static var current: Double { clamped(UserDefaults.standard.object(forKey: key) as? Double ?? 1) }
+
+    static func clamped(_ zoom: Double) -> Double { zoom.isFinite ? min(max(zoom, steps[0]), steps[steps.count - 1]) : 1 }
+
+    /// The step after `zoom` up (1) or down (-1), nil past the last; from between two steps, the next one that way.
+    static func step(_ by: Int, from zoom: Double) -> Double? {
+        by > 0 ? steps.first { $0 > zoom + 0.001 } : steps.last { $0 < zoom - 0.001 }
+    }
+
+    /// Zooms the app in (1), out (-1) or back to 100% (0): false when it's there already.
+    @MainActor @discardableResult static func zoom(_ by: Int) -> Bool {
+        let now = current
+        guard let next = by == 0 ? (now == 1 ? nil : 1) : step(by, from: now) else { return false }
+        UserDefaults.standard.set(next, forKey: key)
+        return true
+    }
+
+    /// The zoomed content of each window, while it's there: the views that turn a point in the window into one in
+    /// the content (PanelKeys) ask it.
+    @MainActor static func content(in window: NSWindow?) -> NSView? {
+        boxes.allObjects.first { $0.window === window && window != nil }?.host
+    }
+
+    @MainActor fileprivate static let boxes = NSHashTable<ZoomBox>.weakObjects()
+}
+
+/// The main window's content at this Mac's zoom (AppZoom).
+struct Zoomed<Content: View>: View {
+    @AppStorage(AppZoom.key) private var zoom = 1.0
+    let content: Content
+
+    init(@ViewBuilder content: () -> Content) { self.content = content() }
+
+    var body: some View {
+        let zoom = CGFloat(AppZoom.clamped(zoom))
+        ZoomedHost(zoom: zoom, content: content.environment(\.appZoom, zoom))
+            .ignoresSafeArea()                   // under the toolbar, as the window's own content is (ZoomHost's safe area)
+    }
+}
+
+extension EnvironmentValues {
+    /// the window's zoom, for what sizes itself in the screen's own points (a session's terminal, KeptViewHost's)
+    @Entry var appZoom: CGFloat = 1
+}
+
+/// Hosts the content in a view of its own, inside the box that zooms it.
+private struct ZoomedHost<Content: View>: NSViewRepresentable {
+    let zoom: CGFloat
+    let content: Content
+
+    final class Coordinator {
+        var host: ZoomHost<Content>?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> ZoomBox {
+        let host = ZoomHost(rootView: content)
+        host.sceneBridgingOptions = .all             // its toolbar and title are the window's
+        context.coordinator.host = host
+        let box = ZoomBox(host: host)
+        box.zoom = zoom
+        return box
+    }
+
+    func updateNSView(_ box: ZoomBox, context: Context) {
+        context.coordinator.host?.rootView = content
+        box.zoom = zoom
+    }
+}
+
+/// The content's host: its safe area (under the toolbar) in its own, zoomed, points.
+private final class ZoomHost<Content: View>: NSHostingView<Content> {
+    override var safeAreaInsets: NSEdgeInsets {
+        let insets = super.safeAreaInsets, zoom = (superview as? ZoomBox)?.zoom ?? 1
+        guard zoom != 1 else { return insets }
+        return NSEdgeInsets(top: insets.top / zoom, left: insets.left / zoom, bottom: insets.bottom / zoom, right: insets.right / zoom)
+    }
+}
+
+/// Lays its host out at its own size over the zoom, and draws it that much bigger: its bounds are its frame over the
+/// zoom, so AppKit scales what's in it, its clicks and keys too, and draws AppKit's own text at the screen's
+/// pixels. SwiftUI's is drawn sharp by ZoomScale.
+final class ZoomBox: NSView {
+    fileprivate let host: NSView
+
+    var zoom: CGFloat = 1 {
+        didSet {
+            guard zoom != oldValue else { return }
+            ZoomScale.zoom(window, zoom)
+            place()
+            redraw(self)
+        }
+    }
+
+    fileprivate init(host: NSView) {
+        self.host = host
+        super.init(frame: .zero)
+        addSubview(host)
+        AppZoom.boxes.add(self)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+    override var isFlipped: Bool { true }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        place()
+    }
+
+    override func layout() {
+        super.layout()
+        place()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        ZoomScale.zoom(window, zoom)
+    }
+
+    private func place() {
+        let size = NSSize(width: frame.width / zoom, height: frame.height / zoom)
+        if bounds.size != size { setBoundsSize(size) }
+        if host.frame != bounds { host.frame = bounds }
+    }
+
+    /// Every view in it draws again at its new scale, as when the window moves to another screen: SwiftUI's at
+    /// ZoomScale's, AppKit's at the bounds', a terminal's and a page's back at 1:1 (KeptViewHost).
+    private func redraw(_ view: NSView) {
+        view.viewDidChangeBackingProperties()
+        view.needsLayout = true
+        view.needsDisplay = true
+        for sub in view.subviews { redraw(sub) }
+    }
+}
+
+/// SwiftUI draws its text at its window's backingScaleFactor, which knows nothing of the zoom: at 150% its text
+/// was drawn at 2x and stretched, soft (AppKit's own views take the bounds' scale, and were sharp). So the main
+/// window answers SwiftUI's own ask (NSHostingView.updateRenderContext, straight from SwiftUI's code) with the
+/// screen's scale times the zoom while it's zoomed in, and everyone else (AppKit, which scales by the bounds
+/// itself, Ghostty and WebKit, 1:1 in KeptViewHost) with the screen's. Zoomed out, all take the screen's: drawn
+/// at 2x and made smaller, text stays sharp, and the toolbar, drawn at the window's scale, isn't made blurry.
+/// Were SwiftUI to ask another way one day, its text would be soft while zoomed in, and nothing more.
+enum ZoomScale {
+    // the zoomed window and its zoom (only the main window zooms); read by the getter on the main thread only
+    private nonisolated(unsafe) static weak var window: NSWindow?
+    private nonisolated(unsafe) static var scale: CGFloat = 1
+    private nonisolated(unsafe) static var original: IMP?
+    /// SwiftUI's and SwiftUICore's code in memory, to tell their own asks from AppKit's
+    private nonisolated(unsafe) static var swiftUI: [Range<UInt>] = []
+    /// how many frames up from the getter's own its caller is: 1, or more where the build puts thunks between;
+    /// 0 until it's known (calibrate)
+    private nonisolated(unsafe) static var depth = 0
+    /// while calibrate asks: each ask's frames
+    private nonisolated(unsafe) static var probes: [[UInt]]?
+    /// room for the getter's frames, made once (the getter runs on the main thread)
+    private nonisolated(unsafe) static let frames = UnsafeMutablePointer<UnsafeMutableRawPointer?>.allocate(capacity: 8)
+
+    @MainActor static func zoom(_ window: NSWindow?, _ zoom: CGFloat) {
+        guard let window else { return }
+        _ = install
+        if depth == 0 { calibrate(window) }
+        Self.window = window
+        scale = zoom
+    }
+
+    private typealias Getter = @convention(c) (NSWindow, Selector) -> CGFloat
+
+    /// NSWindow's backingScaleFactor, answered as above, from the first zoom on.
+    @MainActor private static let install: Void = {
+        swiftUI = codeRanges(of: ["/SwiftUI.framework/Versions/A/SwiftUI", "/SwiftUICore.framework/Versions/A/SwiftUICore"])
+        let sel = #selector(getter: NSWindow.backingScaleFactor)
+        guard !swiftUI.isEmpty, let method = class_getInstanceMethod(NSWindow.self, sel) else { return }
+        original = method_getImplementation(method)
+        let getter: Getter = { window, sel in
+            let real = unsafeBitCast(ZoomScale.original, to: Getter.self)(window, sel)
+            guard Thread.isMainThread else { return real }
+            if ZoomScale.probes != nil {                           // calibrate's asks: their frames
+                let n = Int(backtrace(ZoomScale.frames, 8))
+                ZoomScale.probes?.append((0..<n).map { UInt(bitPattern: ZoomScale.frames[$0]) })
+                return real
+            }
+            let depth = ZoomScale.depth
+            guard depth > 0, ZoomScale.scale > 1, window === ZoomScale.window,
+                  Int(backtrace(ZoomScale.frames, Int32(depth + 1))) == depth + 1, let caller = ZoomScale.frames[depth] else { return real }
+            let at = UInt(bitPattern: caller)
+            return ZoomScale.swiftUI.contains { $0.contains(at) } ? real * ZoomScale.scale : real
+        }
+        method_setImplementation(method, unsafeBitCast(getter, to: IMP.self))
+    }()
+
+    /// Asks the getter from two places, so it learns how far up its caller is in this build: the frames the two
+    /// asks share are the getter's own (and its thunks'), and the first that differs is the caller's.
+    @MainActor @inline(never) private static func calibrate(_ window: NSWindow) {
+        guard original != nil else { return }
+        probes = []
+        _ = window.backingScaleFactor
+        askAgain(window)
+        let asked = probes ?? []
+        probes = nil
+        guard asked.count == 2 else { return }
+        let (a, b) = (asked[0], asked[1])
+        depth = (1..<min(a.count, b.count)).first { a[$0] != b[$0] } ?? 0
+    }
+
+    @MainActor @inline(never) private static func askAgain(_ window: NSWindow) { _ = window.backingScaleFactor }
+
+    /// The __TEXT segments of the loaded images whose paths end so.
+    private static func codeRanges(of names: [String]) -> [Range<UInt>] {
+        var out: [Range<UInt>] = []
+        for i in 0..<_dyld_image_count() {
+            guard let path = _dyld_get_image_name(i).map({ String(cString: $0) }), names.contains(where: path.hasSuffix),
+                  let header = _dyld_get_image_header(i) else { continue }
+            var size: UInt = 0
+            let header64 = UnsafeRawPointer(header).assumingMemoryBound(to: mach_header_64.self)
+            guard let text = getsegmentdata(header64, "__TEXT", &size) else { continue }
+            let start = UInt(bitPattern: text)
+            out.append(start..<start + size)
+        }
+        return out
+    }
+
+    /// how far up the getter found its caller (keys-smoke checks it's found)
+    static var callerDepth: Int { depth }
+}

@@ -140,27 +140,32 @@ struct MacTerminalCanvas: View {
                                              style: .continuous)
     static let font = CGFloat(TerminalEngine.fontSize)
     static let inset: CGFloat = Space.s
+    /// the window's zoom: the terminal itself is drawn 1:1 (KeptViewHost), so its cells are the screen's points
+    @Environment(\.appZoom) private var zoom
 
     var body: some View {
         // your settings' colours and opacity, followed live (config.updated, the theme)
         let look = TerminalLook.of(model.config, scheme)
         let dark = Color(nsColor: MacTerminalScreen.background(look))
+        let own = TerminalFonts.shared.size(session.id)            // View › Zoom In with it focused
         GeometryReader { geo in
             if session.target.kind == .session, let pane = session.paneSize {
                 let bytes = MacTerminalViewCache.view(for: session).bytes
-                let size = fontSize(CGSize(width: geo.size.width - 2 * Self.inset, height: geo.size.height - 2 * Self.inset), bytes)
+                let size = own ?? fontSize(CGSize(width: (geo.size.width - 2 * Self.inset) * zoom,
+                                                  height: (geo.size.height - 2 * Self.inset) * zoom), bytes)
                 let cell = bytes.cell(at: Float(size))
                 ScrollView([.horizontal, .vertical]) {
                     // Ghostty counts the whole cells in its frame: half a cell more each way, so none goes short
                     MacTerminalScreen(session: session, fontSize: size, look: look)
-                        .frame(width: (CGFloat(pane.cols) + 0.5) * cell.width, height: (CGFloat(pane.rows) + 0.5) * cell.height)
+                        .frame(width: (CGFloat(pane.cols) + 0.5) * cell.width / zoom,
+                               height: (CGFloat(pane.rows) + 0.5) * cell.height / zoom)
                         .padding(Self.inset)
                         .terminalBackground(dark, look, in: shape, inset: Self.inset)
                         .frame(minWidth: geo.size.width, minHeight: geo.size.height, alignment: .top)   // at the top, not mid-pane
                 }
                 .scrollBounceBehavior(.basedOnSize)
             } else {
-                MacTerminalScreen(session: session, fontSize: Self.font, look: look)
+                MacTerminalScreen(session: session, fontSize: own ?? Self.font, look: look)
                     .padding(Self.inset)
                     .terminalBackground(dark, look, in: shape, inset: Self.inset)
             }
@@ -194,7 +199,10 @@ enum MacTerminalViewCache {
     }
 
     /// Its terminal is done with (AppModel.dismissTerminal).
-    static func forget(_ session: UUID) { kept[session] = nil }
+    static func forget(_ session: UUID) {
+        kept[session] = nil
+        TerminalFonts.shared.zoom(session, 0, from: 0)
+    }
 
     /// Its terminal takes the keys (⌥⌘→ into its panel).
     static func focus(_ session: UUID) {
@@ -202,12 +210,38 @@ enum MacTerminalViewCache {
     }
 }
 
+/// Each terminal's own font size, from View › Zoom In and Zoom Out while it has the keys, a point a step as
+/// Ghostty's own keys, until Actual Size (James, thread 649 [8140]). The app's zoom leaves terminals 1:1
+/// (KeptViewHost), so their text stays sharp.
+@MainActor @Observable
+final class TerminalFonts {
+    static let shared = TerminalFonts()
+    static let sizes: ClosedRange<CGFloat> = 6...48
+    private var own: [UUID: CGFloat] = [:]
+
+    /// its size, nil for the terminal's own
+    func size(_ session: UUID) -> CGFloat? { own[session] }
+
+    /// A point bigger (1) or smaller (-1) than its size (`now`, the terminal's, until it has its own), or back to its own (0).
+    func zoom(_ session: UUID, _ by: Int, from now: CGFloat) {
+        guard by != 0 else {
+            if own[session] != nil { own[session] = nil }
+            return
+        }
+        let next = min(max((own[session] ?? now) + CGFloat(by), Self.sizes.lowerBound), Self.sizes.upperBound)
+        if own[session] != next { own[session] = next }
+    }
+}
+
 /// Ghostty's view for one terminal, and its bytes: the node's in, what's typed out to the session.
 final class MacTerminalView: AppTerminalView {
     let bytes: TerminalBytes
+    /// its terminal's id
+    let session: UUID
 
     init(_ session: TerminalSession) {
         bytes = TerminalBytes(session)
+        self.session = session.id
         super.init(frame: .zero)
         controller = TerminalEngine.controller
         configuration = TerminalSurfaceOptions(backend: .inMemory(bytes.memory), fontSize: TerminalEngine.fontSize)

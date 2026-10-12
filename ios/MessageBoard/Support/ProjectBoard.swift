@@ -175,6 +175,12 @@ struct ProjectBoardView: View {
                 Button { zoom(by: 1 / GanttZoom.step) } label: { Label("Zoom In", systemImage: "plus.magnifyingglass") }
                     .keyboardShortcut("=", modifiers: .command)
                     .help("Zoom in (⌘+)")
+                    // the View menu's Zoom In and Out (⌘+ ⌘−) zoom the timeline while it shows (MacActions)
+                    .onAppear { TimelineZoom.showing += 1 }
+                    .onDisappear { TimelineZoom.showing -= 1 }
+                    .onReceive(NotificationCenter.default.publisher(for: .timelineZoom)) { note in
+                        zoom(by: (note.object as? Int ?? 0) > 0 ? 1 / GanttZoom.step : GanttZoom.step)
+                    }
                 #endif
             }
         }

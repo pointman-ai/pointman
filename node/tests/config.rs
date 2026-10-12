@@ -65,7 +65,7 @@ async fn app_toml_follows_core_and_sends_what_is_saved() {
 
     // saved with a key that clashes and a theme there's none of: refused here, nothing sent, the file as saved
     let bad = synced
-        .replace("# thread = [\"cmd+n\"]", "thread = [\"cmd+0\"]")
+        .replace("# thread = [\"cmd+n\"]", "thread = [\"shift+cmd+i\"]")
         .replace("# theme = \"auto\"", "theme = \"nosuch-theme\"");
     std::fs::write(&file, &bad).unwrap();
     tokio::time::sleep(Duration::from_secs(4)).await;
@@ -273,7 +273,7 @@ fn config_set_is_checked_here_and_nothing_wrong_is_sent() {
         (["set", "app.panes.agents", "maybe"], "app.panes.agents: true or false"),
         (["set", "app.panes.opacity", "2"], "app.panes.opacity: a number from 0.1 to 1, not 2"),
         (["set", "app.keys.panels.split_right", "d"], "starts with ctrl, opt or cmd"),
-        (["set", "app.keys.new.thread", "cmd+0"], "cmd+0 would be the key of both new.thread and go.inbox"),
+        (["set", "app.keys.new.thread", "shift+cmd+i"], "shift+cmd+i would be the key of both new.thread and go.inbox"),
         (["set", "app.keys.list.next", "g"], "g for list.next and g>g for list.first would overlap"),
         (["set", "app.panes.terminal.theme", "nosuch-theme"], "there's no theme called nosuch-theme"),
     ] {

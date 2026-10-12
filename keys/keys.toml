@@ -66,7 +66,7 @@ on = ["mac"]
 [[action]]
 id = "thread.reply"
 name = "Reply"
-keys = ["shift+cmd+r"]
+keys = ["opt+cmd+r"]
 doc = "Put the cursor in the open thread's reply box"
 on = ["mac"]
 
@@ -130,9 +130,44 @@ on = ["mac"]
 
 [[action]]
 id = "view.refresh"
-name = "Refresh"
+name = "Reload"
 keys = ["cmd+r"]
 doc = "Load the board again"
+on = ["mac"]
+
+[[action]]
+id = "view.force_reload"
+name = "Force Reload"
+keys = ["shift+cmd+r"]
+doc = "Drop what the app keeps of the board (its cache on this Mac, Today, images) and load it all again, as at a launch, still signed in"
+on = ["mac"]
+
+[[action]]
+id = "view.full_screen"
+name = "Toggle Full Screen"
+keys = ["ctrl+cmd+f"]
+doc = "Put the window in full screen, or back"
+on = ["mac"]
+
+[[action]]
+id = "view.actual_size"
+name = "Actual Size"
+keys = ["cmd+0"]
+doc = "The app back at 100%; with a terminal or a web page focused, its own text back at its size"
+on = ["mac"]
+
+[[action]]
+id = "view.zoom_in"
+name = "Zoom In"
+keys = ["cmd+=", "shift+cmd+="]
+doc = "The whole app bigger, as a browser zooms (up to 200%, kept on this Mac); with a terminal or a web page focused, only its text, and a project's timeline zooms itself. The menu shows ⌘+"
+on = ["mac"]
+
+[[action]]
+id = "view.zoom_out"
+name = "Zoom Out"
+keys = ["cmd+-"]
+doc = "The whole app smaller (down to 50%); with a terminal or a web page focused, only its text, and a project's timeline zooms itself"
 on = ["mac"]
 
 [[action]]
@@ -182,7 +217,7 @@ on = ["mac"]
 [[action]]
 id = "go.inbox"
 name = "Inbox"
-keys = ["cmd+0"]
+keys = ["shift+cmd+i"]
 doc = "Go to your inbox"
 on = ["mac"]
 

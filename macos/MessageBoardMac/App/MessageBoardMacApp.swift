@@ -16,14 +16,19 @@ struct MessageBoardMacApp: App {
 
     var body: some Scene {
         Window("Pointman", id: "main") {
-            MainWindow()
-                .environment(model)
-                .environment(nav)
-                .lookScheme()
-                .onAppear {
-                    delegate.model = model
-                    delegate.nav = nav
-                }
+            // at this Mac's zoom (View › Zoom In; AppZoom), the toolbar as it is
+            Zoomed {
+                MainWindow()
+                    .environment(model)
+                    .environment(nav)
+                    .lookScheme()
+            }
+            .frame(minWidth: 900, minHeight: 560)
+            .lookScheme()                                 // the window's own light or dark, around the zoomed content
+            .onAppear {
+                delegate.model = model
+                delegate.nav = nav
+            }
         }
         .defaultSize(width: 1280, height: 820)
         // the Mac's tests run inside this app: its window stays shut there, as it opened on James's screen for
@@ -55,6 +60,11 @@ struct MessageBoardMacApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     weak var model: AppModel?
     weak var nav: Navigator?
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // the View menu's Toggle Full Screen is ours (BoardCommands): AppKit's own Enter Full Screen stays out of it
+        UserDefaults.standard.register(defaults: ["NSFullScreenMenuItemEverywhere": false])
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
@@ -110,14 +120,15 @@ struct BoardCommands: Commands {
         CommandGroup(replacing: .help) {
             item("Keyboard Shortcuts", "view.shortcuts", act)
         }
-        CommandGroup(before: .toolbar) {
-            item("Refresh", "view.refresh", act)
-            item(model.terminalShown ? "Hide Terminal" : "Show Terminal", "view.terminal", act)
-            // the focused terminal handed to an agent, or taken back, by its keys (thread 7347)
-            item("Let an Agent into the Terminal…", "terminal.let_agent", act)
-            item("Take Back the Terminal", "terminal.take_back", act)
-            item("Show or Hide Sidebar", "view.sidebar", act)
-            Divider()
+        // the View menu, a browser's first (James, thread 649 [8140]), then the terminal and the sidebar; SwiftUI's own
+        // toolbar items, and AppKit's Enter Full Screen (AppDelegate), give way to them
+        CommandGroup(replacing: .toolbar) {
+            ForEach(Array(Self.viewMenu.enumerated()), id: \.offset) { i, part in
+                if i > 0 { Divider() }
+                ForEach(part, id: \.self) { id in
+                    if id == "view.zoom_in" { zoomIn(act) } else { item(Self.title(id, model), id, act) }
+                }
+            }
         }
         CommandMenu("Go") {
             item("Jump To…", "go.jump", act)
@@ -145,6 +156,34 @@ struct BoardCommands: Commands {
 
     private func item(_ title: String, _ id: String, _ act: MacActions) -> some View {
         Button(title) { act.run(id) }.keys(id).disabled(!act.can(id))
+    }
+
+    /// The View menu's items, each part between dividers.
+    static let viewMenu = [["view.refresh", "view.force_reload"], ["view.full_screen"],
+                           ["view.actual_size", "view.zoom_in", "view.zoom_out"],
+                           ["view.terminal", "terminal.let_agent", "terminal.take_back", "view.sidebar"]]
+
+    /// Its title in the View menu.
+    static func title(_ id: String, _ model: AppModel) -> String {
+        switch id {
+        case "view.terminal": model.terminalShown ? "Hide Terminal" : "Show Terminal"
+        // the focused terminal handed to an agent, or taken back, by its keys (thread 7347)
+        case "terminal.let_agent": "Let an Agent into the Terminal…"
+        case "terminal.take_back": "Take Back the Terminal"
+        case "view.sidebar": "Show or Hide Sidebar"
+        default: Keys.shared.action(id)?.name ?? id
+        }
+    }
+
+    /// Zoom In shows ⌘+ for its ⌘=, as every Mac app's does (the key monitor takes ⌘= and ⇧⌘= in the window).
+    private func zoomIn(_ act: MacActions) -> some View {
+        Button(Self.title("view.zoom_in", model)) { act.run("view.zoom_in") }
+            .keyboardShortcut(Self.zoomInShortcut)
+    }
+
+    static var zoomInShortcut: KeyboardShortcut? {
+        let key = Keys.shared.menuKey("view.zoom_in")
+        return key == KeyStroke("cmd+=") ? KeyboardShortcut("+", modifiers: .command) : key?.shortcut
     }
 }
 

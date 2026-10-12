@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 
 // What each of keys.toml's actions does on the Mac (James, thread 5827 [6735]): the menus' items and the
 // key monitor (PanelKeys) both do it from here, so every key of an action does the same, its first from
@@ -32,6 +33,7 @@ struct MacActions {
             if case .channel = nav.sidebar { return true }
             return false
         case "view.terminal": return model.terminal != nil
+        case "view.full_screen": return PanelKeys.window != nil
         case "terminal.take_back": return focusedTerminal?.driver != nil
         case "terminal.let_agent": return focusedTerminal?.canHandOver == true
         case "panels.reopen": return panels.canReopen
@@ -84,6 +86,17 @@ struct MacActions {
         case "thread.stop_agent": post(.threadCommand, ThreadCommand.stopAgent)
         case "thread.mark_channel_read": post(.threadCommand, ThreadCommand.markRead)
         case "view.refresh": Task { await model.refreshBoard(); post(.refresh) }
+        case "view.force_reload":
+            model.dropKept()                   // the board's screens are made again, and load as at a launch
+            Task {
+                await MediaCache.shared.clearImages()
+                await model.refreshBoard()
+                post(.refresh)
+            }
+        case "view.full_screen": PanelKeys.window?.toggleFullScreen(nil)
+        case "view.actual_size": zoom(0)
+        case "view.zoom_in": zoom(1)
+        case "view.zoom_out": zoom(-1)
         case "view.terminal": model.terminalShown.toggle()
         case "terminal.take_back": focusedTerminal?.takeBack()
         case "terminal.let_agent": if let s = focusedTerminal { post(.letAgent, s.id.uuidString) }
@@ -112,6 +125,23 @@ struct MacActions {
         default: return false
         }
         return true
+    }
+
+    /// Actual Size (0), Zoom In (1) and Zoom Out (-1): the focused terminal's font or the focused page's zoom, each
+    /// its own (James, thread 649 [8140]), or a project's timeline's days across, else the whole app's (AppZoom).
+    /// The key is spent either way, so a terminal at its biggest doesn't zoom itself with Ghostty's own ⌘=.
+    private func zoom(_ by: Int) {
+        let focused = PanelKeys.window?.firstResponder as? NSView
+        if let terminal = focused as? MacTerminalView {
+            TerminalFonts.shared.zoom(terminal.session, by, from: CGFloat(terminal.fontSize ?? TerminalEngine.fontSize))
+        } else if let web = focused?.enclosing(WKWebView.self) {
+            let now = Double(web.pageZoom)
+            if let next = by == 0 ? 1 : AppZoom.step(by, from: now) { web.pageZoom = next }
+        } else if by != 0, TimelineZoom.showing > 0 {
+            post(.timelineZoom, by)                // a project's timeline zooms itself, as its ⌘+ ⌘− did
+        } else {
+            AppZoom.zoom(by)
+        }
     }
 
     /// In a channel, its thread list picks the thread (it has the order and the counts). Anywhere
@@ -145,4 +175,24 @@ extension Notification.Name {
     static let keyAction = Notification.Name("mb.keyAction")
     /// object: the terminal's session id, for Let an Agent into the Terminal's picker
     static let letAgent = Notification.Name("mb.letAgent")
+    /// object: 1 to zoom a project's timeline in, -1 out (TimelineZoom)
+    static let timelineZoom = Notification.Name("mb.timelineZoom")
+}
+
+/// How many project timelines show now (ProjectBoard): while one does, Zoom In and Out are its.
+@MainActor
+enum TimelineZoom {
+    static var showing = 0
+}
+
+extension NSView {
+    /// This view, or the nearest one around it, that's a `T`.
+    func enclosing<T: NSView>(_ type: T.Type) -> T? {
+        var view: NSView? = self
+        while let v = view {
+            if let found = v as? T { return found }
+            view = v.superview
+        }
+        return nil
+    }
 }
