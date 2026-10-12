@@ -88,6 +88,8 @@ pub const PATHS: &[(&str, &str)] = &[
     ("GET", "/v1/workspaces/{ws}/agents/unregistered"),
     ("PUT", "/v1/workspaces/{ws}/agents/{handle}/registration"),
     ("PUT", "/v1/node/agents/{handle}/registration"),
+    // MB-418: `agents move` asks which conversation the agent is, and where
+    ("GET", "/v1/workspaces/{ws}/agents/{handle}/session"),
     // MB-366: your app settings (`pointman config`)
     ("GET", "/v1/me/config"),
     ("PUT", "/v1/me/config"),
