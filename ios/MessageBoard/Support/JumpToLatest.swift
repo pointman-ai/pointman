@@ -13,6 +13,74 @@ extension View {
     }
 }
 
+extension View {
+    /// Keeps a thread's newest post in view while `following` (James, thread 1018 [8977], [9028]): a lazy stack
+    /// places the posts it hasn't drawn by estimate, and as it draws them the content grows and shrinks by
+    /// thousands of points. SwiftUI's bottom anchor moved the view at each of those changes and lost its place:
+    /// above the posts (blank), at the thread's top or far back in it, and a send put it right. So the anchor
+    /// places only the first frame (`.initialOffset`), and after each change of size this goes back to the end
+    /// itself, until you scroll. Stopping within `slack` of the end (scrolling there, Jump to Latest, a send), or a
+    /// new post (`newest`) coming while it's there, follows again. Start it false for a thread that opens elsewhere
+    /// (a post you were sent to, the first unread).
+    func followsNewest(_ following: Binding<Bool>, newest: Int?, proxy: ScrollViewProxy, bottomID: String = "bottom") -> some View {
+        modifier(FollowsNewest(following: following, newest: newest, proxy: proxy, bottomID: bottomID))
+    }
+}
+
+private struct FollowsNewest: ViewModifier {
+    @Binding var following: Bool
+    let newest: Int?
+    let proxy: ScrollViewProxy
+    let bottomID: String
+    /// how far the end of the posts is below the view (less than 0: the view is past it), and whether you're scrolling it
+    @State private var below: CGFloat = 0
+    @State private var moving = false
+    /// going back to the end, and how many times in a row that ended short of it
+    @State private var settling: Task<Void, Never>?
+    @State private var misses = 0
+
+    /// Within this many points of the end counts as at it (as JumpToLatest's button counts it).
+    static var slack: CGFloat { 120 }
+
+    /// To the end, a few times over at growing gaps (1.5 s in all): a scroll asked for before the platform's scroll
+    /// view has the content's new size goes nowhere, and no change comes after it to try again (the harness: 480 pt
+    /// short, 1 open in 6). Never more than that per change of size: tries that started over at each change chased
+    /// the stack's own re-estimates (up to 110,000 pt) without end, the main thread busy and the posts not drawn.
+    /// Five settles in a row that end short of the end stop following, and leave it to Jump to Latest.
+    @MainActor private func settle() async {
+        defer { settling = nil }
+        for gap in [50, 100, 200, 400, 800] {
+            proxy.scrollTo(bottomID, anchor: .bottom)
+            try? await Task.sleep(for: .milliseconds(gap))
+            guard !Task.isCancelled, following, !moving else { return }
+            if abs(below) <= 1 { misses = 0; return }
+        }
+        misses += 1
+        if misses >= 5 { following = false; misses = 0 }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: CGFloat.self) { g in
+                let room = g.visibleRect.height - g.contentInsets.top - g.contentInsets.bottom
+                return g.contentSize.height <= room ? 0 : g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY   // posts that fit are at their end
+            } action: { _, now in
+                below = now
+                guard following, !moving, abs(now) > 1, settling == nil else { return }
+                settling = Task { @MainActor in await settle() }       // after this update: one made during it is lost
+            }
+            .onChange(of: newest) { old, _ in             // at the end, follow new posts down
+                if old != nil, !following, !moving, below < Self.slack { following = true }
+            }
+            .onDisappear { settling?.cancel() }
+            .onScrollPhaseChange { old, phase in
+                moving = phase != .idle
+                if [.tracking, .interacting, .decelerating].contains(phase) { following = false }   // you're scrolling
+                if phase == .idle, old != .idle, !following, below < Self.slack { following = true }
+            }
+    }
+}
+
 /// Slack's "jump to latest" for a thread: once you scroll up from the newest post, a button floats
 /// above the composer, counting the posts that arrived since you were last at the bottom, and one
 /// tap scrolls back down. Shared with the Mac (SwiftUI only).

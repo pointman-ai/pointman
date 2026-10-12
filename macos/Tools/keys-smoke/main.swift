@@ -708,6 +708,74 @@ Task { @MainActor in
     UserDefaults.standard.removeObject(forKey: AppZoom.key)
     await settle(0.8)
 
+    // a long thread of mixed posts opens at its newest post, and stays there when the window is resized or a post comes (James,
+    // thread 1018 [8977], [9028]): as the lazy stack drew its posts, SwiftUI's bottom anchor lost its place and left
+    // the thread blank, at its top or thousands of points above its newest post
+    var seed: UInt64 = 1018
+    func roll(_ n: Int) -> Int {
+        seed = seed &* 6364136223846793005 &+ 1442695040888963407
+        return Int((seed >> 33) % UInt64(n))
+    }
+    let words = "the thread opens on its newest post and the lazy stack estimates rows it hasn't drawn yet so it moves".split(separator: " ")
+    func sentence(_ n: Int) -> String { (0..<n).map { _ in String(words[roll(words.count)]) }.joined(separator: " ") + "." }
+    func mixed(_ i: Int) -> String {
+        switch roll(10) {
+        case 0...2: return "**Post \(i)** " + sentence(3 + roll(10))
+        case 3...4: return "**Post \(i)** " + (0..<(2 + roll(4))).map { _ in sentence(8 + roll(12)) }.joined(separator: " ")
+        case 5: return "**Post \(i)** " + (0..<(3 + roll(4))).map { _ in (0..<4).map { _ in sentence(10 + roll(12)) }.joined(separator: " ") }.joined(separator: "\n\n")
+        case 6...7: return "**Post \(i)** \(sentence(6))\n\n```swift\n" + (0..<(6 + roll(34))).map { "    let x\($0) = y\($0) + \($0)  // \(sentence(4))" }.joined(separator: "\n") + "\n```"
+        case 8: return "**Post \(i)** \(sentence(5))\n\n| name | n | note |\n|---|---|---|\n" + (0..<(3 + roll(11))).map { "| row \($0) | \(roll(999)) | \(sentence(3)) |" }.joined(separator: "\n")
+        default: return "**Post \(i)** \(sentence(5))\n\n" + (0..<(3 + roll(7))).map { _ in "- " + sentence(4 + roll(12)) }.joined(separator: "\n")
+        }
+    }
+    let long = decode(ForumThread.self, ["id": 300, "channel_id": 3, "title": "A long thread", "author": james, "created_at": now - 7200,
+                                         "kind": "thread", "last_post_at": now - 60, "reply_count": 159, "unread": 0, "mentions": 0,
+                                         "preview": "", "attachments": [], "attachment_count": 0])
+    let longPosts = (0..<160).map { i in
+        decode(Message.self, ["id": 300 + i, "channel_id": 3, "thread_id": 300, "author": i % 3 == 0 ? james : member(5, "configurate", "Configurate"),
+                              "body": mixed(i), "kind": "message", "meta": [:], "created_at": now - 7200 + Double(i * 40), "deleted": false,
+                              "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [], "mentions": []])
+    }
+    model.threadCache[300] = ThreadDetail(thread: long, posts: longPosts)
+    @MainActor func endNow() -> CGFloat {                       // how far the newest post's end is below the view
+        func scrolls(_ v: NSView) -> [NSScrollView] { ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap(scrolls) }
+        guard let sv = scrolls(window.contentView!).max(by: { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }),
+              let doc = sv.documentView else { return .infinity }
+        return doc.frame.height - sv.contentView.bounds.maxY + sv.contentInsets.bottom
+    }
+    @MainActor func endBelow() async -> CGFloat {              // once it's still for a second (a busy Mac lays a long thread out slowly), 10 s at most
+        var last = endNow(), still = 0
+        for _ in 0..<40 where still < 4 {
+            await settle(0.25)
+            let now = endNow()
+            still = abs(now - last) < 1 ? still + 1 : 0
+            last = now
+        }
+        return last
+    }
+    var ends: [(String, CGFloat)] = []
+    for open in ["opened", "again"] {
+        nav.show(thread: 100)
+        await settle(0.5)
+        nav.show(thread: 300)
+        await settle(2)
+        ends.append((open, await endBelow()))
+    }
+    window.setContentSize(NSSize(width: size.width - 300, height: size.height))
+    await settle(1.5)
+    ends.append(("narrower", await endBelow()))
+    window.setContentSize(size)
+    await settle(1.5)
+    ends.append(("wider", await endBelow()))
+    model.arrived[300] = [decode(Message.self, ["id": 460, "channel_id": 3, "thread_id": 300, "author": member(5, "configurate", "Configurate"),
+                                                "body": mixed(160) + "\n\n" + mixed(161), "kind": "message", "meta": [:], "created_at": now - 30,
+                                                "deleted": false, "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [],
+                                                "mentions": []])]
+    await settle(1.5)
+    ends.append(("a new post", await endBelow()))
+    check("a long thread of mixed posts opens at its newest post, twice, stays there as the window resizes, and a new post comes into view",
+          ends.allSatisfy { abs($0.1) <= 4 }, "points above the end: " + ends.map { "\($0.0) \(Int($0.1))" }.joined(separator: ", "))
+
     let failed = results.filter { !$0.1 }
     print("\(results.count - failed.count) of \(results.count) passed")
     window.orderOut(nil)
