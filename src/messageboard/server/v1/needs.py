@@ -1,0 +1,76 @@
+"""Needs you records over /v1 (needs.py, docs/dev/needs-you.md; MB-413): a node reports its whole set, a person reads
+theirs and marks a done one seen. A change is a needs_you.changed for the people it's for."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+
+from fastapi import APIRouter, Depends, Response
+
+from .. import audit, decisions, needs, node_binding
+from .. import db as core_db
+from .common import ApiError, Workspace, caller, conn, iso, person, workspace
+from .models import NeedRecordOut, NeedSeen, NeedsReport
+
+router = APIRouter()
+
+
+def a_node(p=Depends(caller)):
+    if not node_binding.is_node(p):
+        raise ApiError(403, "forbidden", "a node reports its records, with its node's token")
+    return p
+
+
+def refused(e: needs.Refused) -> ApiError:
+    return ApiError(e.status, "invalid_request" if e.status == 400 else "conflict", e.message)
+
+
+def record_out(r: dict) -> NeedRecordOut:
+    return NeedRecordOut(id=r["id"], state=r["state"], kind=r["kind"], app=r["app"], title=r["title"], msg=r["msg"],
+                         progress=r["progress"], action=json.loads(r["action"]) if r["action"] else None,
+                         version=r["version"], updated_at=iso(r["updated_at"]))
+
+
+@router.put("/node/needs", include_in_schema=False)
+def node_needs(body: NeedsReport, p=Depends(a_node), c: sqlite3.Connection = Depends(conn)) -> dict:
+    """This node's whole set of records, every id under its machine (`<machine>/…`): what it sends is kept, what it
+    leaves out is gone. `refused`: the records that weren't right, each with why; the rest are kept. A set that
+    isn't newer than the last, by (`incarnation`, `rev`), is ignored (`stale`)."""
+    machine = node_binding.machine_of(c, p.token_id)
+    if not machine:
+        raise ApiError(403, "forbidden", "this node's token speaks for no machine yet")
+    if machine in needs.RESERVED:
+        raise ApiError(403, "forbidden", f"a machine named {machine} can't report records: {machine}/ isn't a machine's")
+    ws = audit.workspace_of(c, p.member_id)
+    try:
+        with core_db.transaction(c):
+            if not needs.take_rev(c, ws, machine, body.incarnation, body.rev):
+                return {"refused": [], "stale": True}
+            records = needs.fill_for(c, ws, machine, body.records)
+            touched, refused_ = needs.replace_set(c, ws, machine, records, f"node:{machine}")
+            if touched:
+                decisions.refresh(c, sorted(touched))
+    except needs.Refused as e:
+        raise refused(e) from None
+    return {"refused": refused_, "stale": False}
+
+
+@router.get("/workspaces/{ws}/needs-you/records", response_model=list[NeedRecordOut], tags=["attention"])
+def my_records(w: Workspace = Depends(workspace), p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+    """Records waiting on you, newest first: blocked and error ones, and done ones you haven't seen since they
+    changed (docs/dev/needs-you.md). A change is a needs_you.changed."""
+    return [record_out(r) for r in needs.for_member(c, p.member_id, w.id)]
+
+
+@router.post("/workspaces/{ws}/needs-you/records/{rid:path}/seen", status_code=204, tags=["attention"])
+def record_seen(rid: str, body: NeedSeen, w: Workspace = Depends(workspace), p=Depends(person),
+                c: sqlite3.Connection = Depends(conn)):
+    """You've seen this version of a record: a done one leaves your Needs you until it changes."""
+    try:
+        if not needs.mark_seen(c, p.member_id, w.id, rid, body.version):
+            raise ApiError(404, "not_found", "no such record of yours")
+    except needs.Refused as e:
+        raise refused(e) from None
+    decisions.refresh(c, [p.member_id])          # needs_you.changed for their other apps, at once
+    return Response(status_code=204)

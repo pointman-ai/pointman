@@ -2216,6 +2216,44 @@ CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE ON node_status
     FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
 CREATE OR REPLACE TRIGGER events_node AFTER INSERT OR UPDATE ON node_status
     FOR EACH ROW EXECUTE FUNCTION events_node();
+-- Needs you records (needs.py, docs/dev/needs-you.md; MB-413): what waits on people, each reported by its source on
+-- OSC 7501's model. id is hierarchical; a source owns the ids under its prefix (a node's machine, core, an agent)
+CREATE TABLE IF NOT EXISTS needs_records (
+    workspace_id bigint NOT NULL,
+    id text NOT NULL,
+    source text NOT NULL,
+    state text NOT NULL,
+    kind text,
+    app text,
+    title text,
+    msg text,
+    progress integer,
+    members text NOT NULL,
+    action text,
+    version bigint NOT NULL,
+    updated_at double precision NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+);
+-- a done record a person has seen (at a version) leaves their Needs you until it changes
+CREATE TABLE IF NOT EXISTS needs_seen (
+    member_id bigint NOT NULL,
+    workspace_id bigint NOT NULL,
+    id text NOT NULL,
+    version bigint NOT NULL,
+    at double precision NOT NULL,
+    PRIMARY KEY (member_id, workspace_id, id)
+);
+-- each source's last set: a node's (incarnation, rev); an older one that comes late is ignored
+CREATE TABLE IF NOT EXISTS needs_sources (
+    workspace_id bigint NOT NULL,
+    prefix text NOT NULL,
+    incarnation bigint NOT NULL,
+    rev bigint NOT NULL,
+    updated_at double precision NOT NULL,
+    PRIMARY KEY (workspace_id, prefix)
+);
+-- records' versions, from one sequence: a record cleared and made again never has an old one's version
+CREATE SEQUENCE IF NOT EXISTS needs_versions;
 -- each person's Needs you in each workspace, as core last saw it (decisions.refresh): a change is a
 -- needs_you.changed for them alone, its subject how many there are now
 CREATE TABLE IF NOT EXISTS needs_you_status (

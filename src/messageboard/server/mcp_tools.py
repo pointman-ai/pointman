@@ -22,7 +22,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import audit, avatars, board, charts, db, decisions, design, ext_commands, ext_panels, github_app, github_watch, mcp_access, node_binding, pane_agents, panes, permissions, pins, secret_requests, sessions, spawning, splits, terminals, thread_status, vault
+from . import audit, avatars, board, charts, db, decisions, design, ext_commands, ext_panels, github_app, github_watch, mcp_access, needs, node_binding, pane_agents, panes, permissions, pins, secret_requests, sessions, spawning, splits, terminals, thread_status, vault
 from . import search as hybrid
 from .v1 import common as v1common
 from .v1 import items as v1items
@@ -2135,6 +2135,58 @@ def build(ctx) -> MCPServer:
             elif result:
                 out.append(f"result: {json.dumps(result)[:800]}")
             return "\n".join(out)
+
+    # ------------------------------------------------------------ Needs you records (docs/dev/needs-you.md)
+
+    def need_id(p, rid: str) -> tuple[str, str]:
+        prefix = f"agents/{p.handle}"
+        return prefix, f"{prefix}/{rid.strip('/')}" if rid else prefix
+
+    @mcp.tool()
+    async def raise_need(id: str, title: str, context: Context, state: str = "blocked", msg: str | None = None,
+                         kind: str | None = None, people: list[str] | None = None, link: str | None = None,
+                         label: str | None = None) -> str:
+        """Put something on people's Needs you that waits on them, beside their decisions and questions: you're
+        blocked on them, something failed, or something they asked for is done. `id` is yours to choose
+        (`deploy`, `deploy/creds`) and raising it again replaces it whole. state: blocked | error | done (done
+        shows until they've seen it). kind, with blocked: permission | question | auth | setup | decision.
+        people: handles (default: the workspace's owners). link: a https:// or pointman:// link for its button,
+        with label. clear_need(id) takes it off once it's dealt with; a post is still how you ask a question."""
+        async with session(context) as (conn, p, url):
+            if p.kind != "agent":
+                raise ToolError("raise_need is for agents: a person's own asks are posts")
+            ws = audit.workspace_of(conn, p.member_id)
+            prefix, rid = need_id(p, id)
+            if people is None:
+                handles = {v: k for k, v in needs.people_of(conn, ws).items()}
+                people = [handles[m] for m in terminals.owners(conn, ws) if m in handles]
+            raw = {"id": rid, "state": state, "kind": kind, "app": "pointman", "title": title, "msg": msg, "for": people}
+            if link:
+                raw["action"] = {"label": label or "Open", "open": link}
+            elif label:
+                raise ToolError("label goes with link, what its button opens")
+            try:
+                with db.transaction(conn):
+                    touched = needs.put_one(conn, ws, prefix, raw, f"agent:{p.handle}")
+                    decisions.refresh(conn, sorted(touched))
+            except needs.Refused as e:
+                raise ToolError(e.message) from None
+            return f"{rid}: {state} on Needs you for {', '.join('@' + h.removeprefix('@') for h in people)}. clear_need({id!r}) takes it off."
+
+    @mcp.tool()
+    async def clear_need(id: str, context: Context) -> str:
+        """Take one of your Needs you records off, and every one under its id (clear_need("deploy") takes
+        deploy/creds too). An empty id clears all of yours."""
+        async with session(context) as (conn, p, url):
+            ws = audit.workspace_of(conn, p.member_id)
+            prefix, rid = need_id(p, id)
+            try:
+                with db.transaction(conn):
+                    touched = needs.clear(conn, ws, rid, prefix)
+                    decisions.refresh(conn, sorted(touched))
+            except needs.Refused as e:
+                raise ToolError(e.message) from None
+            return f"{rid}: cleared" if touched else f"{rid}: nothing there"
 
     # ------------------------------------------------------------ projects (docs/dev/projects.md)
     # Thin over /v1's item routes (v1/items.py), so an agent and an app take the same path.

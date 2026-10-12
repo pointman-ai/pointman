@@ -11,20 +11,21 @@ blocked, done or failed, and Needs you shows it with a button that does somethin
 
 ```json
 {
-  "id": "mac-m4/terminals/term_42/build",
+  "id": "mac-m4/terminals/term_42/id/build",
   "state": "blocked",
   "kind": "permission",
   "app": "terraform",
   "title": "terraform apply",
   "msg": "Apply 3 to add, 1 to change, 0 to destroy?",
   "for": ["james"],
-  "action": {"label": "Open the terminal", "open": "pointman://terminal/term_42"}
+  "action": {"label": "Open the terminal", "open": "pointman://terminal/term_42"},
+  "version": 7
 }
 ```
 
 | Field | What | Rules |
 |---|---|---|
-| `id` | Stable, hierarchical: segments `[A-Za-z0-9_.+-]{1,32}` joined by `/` | At most 8 segments and 128 characters (OSC 7501's limits) |
+| `id` | Stable, hierarchical: segments `[A-Za-z0-9_.+-]{1,32}` joined by `/`, under its source's prefix | At most 12 segments and 256 bytes; no `.` or `..` segment. A program's own OSC 7501 id (128 bytes, 8 levels) fits under its terminal's prefix |
 | `state` | `idle`, `working`, `done`, `blocked` or `error` | OSC 7501's states |
 | `kind` | `permission`, `question`, `auth` (OSC 7501's), or `setup`, `decision` (ours) | Only with `blocked` |
 | `app` | Who's reporting: `claude-code`, `cargo`, `pointman` | `[A-Za-z0-9_.+-]{1,32}` |
@@ -33,13 +34,14 @@ blocked, done or failed, and Needs you shows it with a button that does somethin
 | `progress` | 0–100 | With `working` or `blocked` only; left out when it isn't known |
 | `for` | The people it's for, by handle | At least one; the people who can act on it |
 | `action` | One button, or none | `{"label", "open": <url>}` or `{"label", "command", "machine", "params"}` |
+| `version` | Core's, never a source's | Goes up each time the record changes, from one sequence, so a record cleared and made again never has an old version |
 
 - **Which states show in Needs you:** `blocked` and `error` always, and `done` until the person has seen
-  it. `idle` and `working` are kept, since a report can move a record between states, but the apps show
+  that version of it. `idle` and `working` are kept, since a report can move a record between states, but the apps show
   them only where they're asked for (a machine's page, a terminal's header).
 - **A report replaces its record whole,** as in OSC 7501: a field it leaves out is gone. **A clear**
-  removes the record and every record under its id (`clear` of `mac-m4/terminals/term_42` takes
-  `…/term_42/build` too).
+  removes the record and every record under its id (`clear` of `mac-m4/terminals/term_42/id/build` takes
+  `…/id/build/step` too).
 - **An action that's a command** runs on that machine's node as the person who tapped it, the way a post's
   commands do (MB-276). One that's `open` opens the link in the app (a terminal, a thread, a page).
 
@@ -49,38 +51,47 @@ Each source owns the ids under its own prefix, and nothing else can write there.
 
 | Source | Ids | How it reports |
 |---|---|---|
-| A node | `<machine>/…` | Its whole set, every time anything changes and at least each minute: `PUT /v1/node/needs`. A record it stops sending is gone. |
+| A node | `<machine>/…` | Its whole set, when it starts and whenever anything changes: `PUT /v1/node/needs`. A record it stops sending is gone. |
 | Core | `core/…` | Itself: decisions, `needs=` posts, stuck runs, a mention an agent can't hear |
 | An agent | `agents/<handle>/…` | `raise_need` and `clear_need` tools, for its own asks |
 
-**What a node reports:**
-- **Its terminals** (below): what programs in them say with OSC 7501.
-- **Its agents' sessions:** Claude Code's hooks tell the node when a session is blocked on a permission, a
-  question or a sign-in, hit a usage limit, or stopped. These are records `<machine>/agents/<handle>`.
+**What a node reports** (its registry, `node/src/needs.rs`, takes each reporter's records through
+`needlink.rs` and sends core the whole set):
+- **Its terminals** (below): what programs in them say with OSC 7501: `<machine>/terminals/<term>/root`
+  for a report with no id, `<machine>/terminals/<term>/id/<id>` for one with. Core makes them the terminal
+  opener's.
+- **Its agents' sessions:** Claude Code's hooks (`hooks.rs`, `status.rs`) tell the node when a session is
+  blocked on a permission, a question or a sign-in, hit a usage limit, or failed:
+  `<machine>/sessions/<handle>/permission|question|auth|limit|error`. Core makes them the person's who
+  spawned the agent, else the workspace owners'.
 - **Its checks:** account checks, unregistered agents, and extensions' health parts that need a person
-  (MB-414): `<machine>/health/…`.
+  (MB-414): `<machine>/health/…`, naming their people in `for`.
 
 ## OSC 7501 in the node's terminals
 
-The node reads every byte a terminal it hosts prints (`terminals.rs`), so it sees OSC 7501 as the
-terminal's own program wrote it.
+The node reads every byte a shell it hosts prints (`terminals.rs`), so it sees OSC 7501 as the shell's own
+programs wrote it. `node/src/osc7501.rs` (boardsmith's) reads it, to the spec:
 
 - **The framing:** `ESC ] 7501 ; <pairs> ST`, where ST is `ESC \` or `BEL`. Pairs are `key=value` joined
-  by `:`. A key is `[a-z]+`; a value is `[A-Za-z0-9_.,+/=-]*`, so it holds no `:` or `;`. `title` and `msg`
-  are base64 of UTF-8.
-- **What's kept:** `state` (required: `idle`, `working`, `done`, `blocked`, `error`, `clear`), `id`,
-  `kind`, `progress`, `app`, `title`, `msg`. Unknown keys and malformed pairs are skipped. A report over
-  the limits (4,096 bytes in all; a title over 192 bytes or a msg over 2,048 decoded; an id over 128;
-  invalid base64) is dropped whole.
-- **Its record:** id `<machine>/terminals/<terminal id>` plus the report's `id` if it has one. `for` is the
-  terminal's person. The action opens the terminal. At most 256 records per terminal, oldest dropped first.
-- **Lifetimes, as OSC 7501 has them:** `working` and `blocked` end when the program that wrote them exits
-  or the shell shows its prompt again. The node sees the shell's foreground process change. `done` and
-  `error` stay until they're replaced or cleared, or the terminal closes.
-- **The query:** `ESC ] 7501 ; ? ST` gets the reply `ESC ] 7501 ; ? : states=idle,working,done,blocked,error : kinds=permission,question,auth ST`,
-  written back into the terminal, so a program knows it's heard.
+  by `:`. A key is `[a-z]{1,16}`; a value is `[A-Za-z0-9_.,+/=-]*`. `title` and `msg` are base64 of UTF-8.
+- **What's kept:** `state` (`idle`, `working`, `done`, `blocked`, `error`, `clear`), `id`, `kind`,
+  `progress`, `app`, `title`, `msg`. A malformed pair is skipped and an unknown key ignored. A report with no
+  known state or a bad id is ignored; one over a limit (4,096 bytes whole; a title 256 encoded or 192
+  decoded, a msg 2,732 or 2,048; an id 128 bytes, 32 a segment, 8 deep), with bad base64 or a control
+  character, is discarded whole. Every other OSC is skipped without being kept.
+- **Lifetimes, as the spec has them:** a new prompt (OSC 133 `A`) or the program's exit drops `working`
+  and `blocked`; a full reset (`ESC c`) drops everything. `done` and `error` stay until replaced or
+  cleared, or the terminal closes. At most 256 records a terminal.
+- **The query:** `ESC ] 7501 ; ? ST` is answered `ESC ] 7501 ; ? ST`, ended as the query was.
 - **The frames are unchanged:** the app still gets every byte, sealed as before, so its own terminal view
   (libghostty) can show the status too.
+- **Agents' sessions** opened as terminals aren't read for OSC 7501: their hooks report instead.
+
+**The node's set** goes to core once when the node starts (empty: whatever a process before it left is
+gone), then whenever it changes, at most once a second, and again after 30 s if core didn't get it. Each
+set carries the process's `incarnation` (when it started, unix ms) and a `rev` that counts up from 1, so
+core can tell a late set from a newer one. A node that restarts loses its shells' records until their
+programs report again.
 
 **Claude Code sessions in herdr** aren't terminals the node hosts. Their hooks report to the node over
 its socket, and also write OSC 7501 to the session's terminal, so herdr, Ghostty and Rex show it as well.
@@ -89,19 +100,27 @@ its socket, and also write OSC 7501 to the session's terminal, so herdr, Ghostty
 
 | Route | Who | What |
 |---|---|---|
-| `PUT /v1/node/needs {records: [...]}` | a node | Its whole set, ids under its machine only. Anything else in the set is refused, and so is the whole report. |
-| `GET /v1/workspaces/{ws}/needs-you` | a person | What's waiting on you, as now: each item is a post (decisions, questions, requests, stuck, offline) or a `record` |
-| `POST /v1/workspaces/{ws}/needs-you/records/{id}/seen` | a person | A `done` record leaves your Needs you |
-| `raise_need`, `clear_need` | an agent | Its own records, under `agents/<handle>/` |
+| `PUT /v1/node/needs {incarnation, rev, records: [...]}` | a node | Its whole set, ids under its machine only. A set that isn't newer than the last one core took, by (`incarnation`, `rev`), is ignored and answered `stale`: a request that came late, or one from a process a newer one replaced, can't bring back what a newer set cleared. A record that isn't right (another prefix, an unknown person, a field out of bounds) is left out and listed in the answer's `refused` with why; the rest are kept, so one source's mistake doesn't hide the others'. A machine can't be called `core` or `agents`. |
+| `GET /v1/workspaces/{ws}/needs-you/records` | a person | The records waiting on you, newest first. `GET …/needs-you` is unchanged (posts only), so apps from before records keep working. |
+| `POST /v1/workspaces/{ws}/needs-you/records/{id}/seen {version}` | a person | You've seen that version: a `done` record leaves your Needs you until it changes. A late seen of an older version never hides a newer one |
+| `raise_need`, `clear_need` | an agent | Its own records, under `agents/<handle>/`. `for` is the workspace's owners unless it names people; the button only opens a link. |
 
-A change to anyone's records is a `needs_you.changed` event for them, as a decision is now.
+**While a node is offline** (not seen for 2 minutes, as thread status has it), its records are hidden, not
+deleted: what's still so comes back with it, and its next set says what isn't.
+
+A change to anyone's records is a `needs_you.changed` event for them, as a decision is now. The event
+carries `needs_records`, the list as `GET …/needs-you/records` has it, beside `needs_you`.
+
+`needs.py` keeps them (Postgres tables `needs_records`, `needs_seen`, `needs_sources` and the sequence
+`needs_versions`), and `decisions.refresh` counts them in each person's Needs you fingerprint. The badge
+count (`counts.needs_you`) is still posts only, until the apps draw records (MB-417).
 
 ## Who builds what
 
 | Part | Who |
 |---|---|
 | Core: the records table, the routes, `needs_you.changed`, the agent tools | shipwright |
-| Node: OSC 7501 in its terminals; reporting its set | shipwright |
-| Claude Code hooks: blocked, limits and the rest, to the node and as OSC 7501 | boardsmith |
+| Node: OSC 7501 in its terminals (`osc7501.rs`), Claude Code hooks (`hooks.rs`, `status.rs`) | boardsmith |
+| Node: its registry and set to core (`needs.rs`), wired through `needlink.rs` | shipwright |
 | Node checks as records (MB-414) | patchbay, pm-cli |
 | The apps draw records, with their actions (MB-417) | loupe |

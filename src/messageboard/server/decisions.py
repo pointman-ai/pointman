@@ -26,7 +26,7 @@ from __future__ import annotations
 import functools
 import re
 
-from . import board, db
+from . import board, db, needs
 
 MAX_OPTIONS = 4
 MAX_OPTION = 80
@@ -358,11 +358,14 @@ def refresh(conn, member_ids: list[int] | None = None) -> int:
         for ws in {r[0] for r in conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ?", (m,))}:
             items = found.get(ws, [])
             fp = ",".join(f"{r['id']}:{kind}" for r, kind in items)
-            if kept.get(ws, "" if not items else None) != fp:
+            # and their records (needs.py): a record that comes, goes or changes is a needs_you.changed too
+            rfp, rcount = needs.fingerprint(conn, m, ws)
+            fp = f"{fp}|{rfp}" if rfp else fp
+            if kept.get(ws, "" if not fp else None) != fp:
                 conn.execute("""INSERT INTO needs_you_status (member_id, workspace_id, fingerprint, count, updated_at)
                                 VALUES (?, ?, ?, ?, ?) ON CONFLICT (member_id, workspace_id) DO UPDATE SET
                                 fingerprint = excluded.fingerprint, count = excluded.count, updated_at = excluded.updated_at""",
-                             (m, ws, fp, len(items), db.now()))
+                             (m, ws, fp, len(items) + rcount, db.now()))
                 changed += 1
     return changed
 

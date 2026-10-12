@@ -460,6 +460,34 @@ class NeedsYouItem(BaseModel):
     thread: ThreadOut
 
 
+class NeedRecordOut(BaseModel):
+    """A record waiting on you (docs/dev/needs-you.md): a program, a node or an agent says it's blocked, done or
+    failed, with one button that does something about it."""
+    id: str = Field(description="stable and hierarchical: `<machine>/…` from a node, `core/…`, `agents/<handle>/…`",
+                    examples=["mac-m4/terminals/term_42/build"])
+    state: str = Field(description="blocked | error | done (a done one until you've seen it)")
+    kind: str | None = Field(None, description="with blocked: permission | question | auth | setup | decision")
+    app: str | None = Field(None, description="who reported it", examples=["claude-code"])
+    title: str | None = None
+    msg: str | None = None
+    progress: int | None = Field(None, description="0 to 100, when it's known")
+    action: dict | None = Field(None, description="one button: `{label, open}` opens a https:// or pointman:// link; "
+                                                  "`{label, command, machine, params}` runs a node command as you")
+    version: int = Field(description="goes up each time it changes: say it when you mark it seen")
+    updated_at: str
+
+
+class NeedSeen(BaseModel):
+    version: int = Field(description="the version you were shown: a newer one shows again")
+
+
+class NeedsReport(BaseModel):
+    incarnation: int = Field(ge=0, description="this node process's, when it started (unix ms): a newer one wins")
+    rev: int = Field(ge=0, description="goes up with each set this process sends: an older one that comes late is "
+                                       "ignored")
+    records: list[dict] = Field(description="the node's whole set: what it leaves out is gone")
+
+
 class ReadThrough(BaseModel):
     through: str | None = Field(None, description="read up to this post (default: the whole thread)")
 
@@ -715,6 +743,9 @@ class EventOut(BaseModel):
     node: "NodeOut | None" = Field(None, description="node.updated: the node as GET …/nodes lists it now")
     needs_you: "list[NeedsYouItem] | None" = Field(None, description="needs_you.changed (yours): what's waiting on "
                                                                     "you now, as GET …/needs-you lists it")
+    needs_records: "list[NeedRecordOut] | None" = Field(None, description="needs_you.changed (yours): the records "
+                                                                         "waiting on you now, as GET …/needs-you/records "
+                                                                         "lists them")
     today: "TodayUpdated | None" = Field(None, description="today.updated: which of Today's sections changed, and "
                                                          "its version now")
 

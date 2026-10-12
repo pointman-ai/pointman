@@ -19,10 +19,12 @@ from types import SimpleNamespace
 from fastapi import APIRouter, Depends, Query, Request
 
 from .. import board, decisions
+from .. import needs as needs_records
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, workspace
 from .conversations import actor, list_channels, needs_you_items, posts_out, present_out, status_out
 from .models import EventCounts, EventOut, EventPage, ThemesVersion, TodayUpdated
+from .needs import record_out
 
 router = APIRouter()
 GAP_AFTER = 5000      # (runs' progress makes many events: an hour away mustn't mean a reload)
@@ -156,6 +158,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
         members |= {(ws, i): m for i, m in members_by_id(c, ctx, ws, who).items()}
     needs = {ws: needs_you_items(c, ctx, member_id, ws)      # the reader's, for a needs_you.changed (only theirs reach them)
              for ws in {r["workspace_id"] for r in rows if r["kind"] == "needs_you.changed"}}
+    records = {ws: [record_out(n) for n in needs_records.for_member(c, member_id, ws)] for ws in needs}
     nodes = {}          # (workspace, node) -> it as the workspace's list has it, for a node.updated
     for ws in {r["workspace_id"] for r in rows if r["kind"] == "node.updated"}:
         nodes |= {(ws, decode("node", n.id)): n for n in nodes_out(c, ctx, ws)}
@@ -218,6 +221,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                             member=members.get((r["workspace_id"], r["subject"])) if r["kind"] in MEMBERS else None,
                             node=nodes.get((r["workspace_id"], r["subject"])) if r["kind"] == "node.updated" else None,
                             needs_you=needs.get(r["workspace_id"]) if r["kind"] == "needs_you.changed" else None,
+                            needs_records=records.get(r["workspace_id"]) if r["kind"] == "needs_you.changed" else None,
                             today=TodayUpdated(sections=[s for s, bit in TODAY_BITS.items() if r["subject"] & bit],
                                                version=r["id"]) if r["kind"] == "today.updated" else None))
     return out
