@@ -1749,4 +1749,59 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.tap()
     }
+
+    /// Settings › Appearance with Lava lamp picked and Motion on (James, 7777 [7779]: the theme list froze at the
+    /// same place every time; thread 9175): the strip swiped to its last theme and back, the page down to Motion
+    /// and back, then All 26 themes down to its last and back up to Automatic, twice. Each swipe and look must
+    /// come back within SCROLL_BUDGET seconds (8 by default), or the app has stopped answering.
+    func testAppearanceThemesScrollWithAMovingScene() throws {
+        let budget = env["SCROLL_BUDGET"].flatMap(Double.init) ?? 8
+        let app = try launch(["-look", "lava", "-backgroundOn.lava", "YES", "-themeMotion", "YES"])
+        XCTAssertTrue(app.staticTexts["Today"].firstMatch.waitForExistence(timeout: 30))
+        app.buttons["Settings"].firstMatch.tap()
+        let appearance = app.descendants(matching: .any)["settings-page-appearance"]
+        XCTAssertTrue(appearance.waitForExistence(timeout: 10), "Settings' pages")
+        appearance.tap()
+        var slowest = 0.0, steps: [String] = []
+        /// one swipe, then whether `end` is on screen: how long the two took
+        func step(_ name: String, _ swipe: () -> Void, until end: XCUIElement) -> Bool {
+            let started = Date()
+            swipe()
+            let there = end.exists && end.isHittable
+            let took = Date().timeIntervalSince(started)
+            slowest = max(slowest, took)
+            steps.append(String(format: "%@ %.1f s", name, took))
+            XCTAssertLessThan(took, budget, "\(name) took \(Int(took)) s: the app stopped answering")
+            return there
+        }
+        /// swipes until `end` shows, at most 24 times
+        func scroll(_ name: String, _ swipe: () -> Void, to end: XCUIElement) {
+            var n = 0
+            while n < 24, !step("\(name) \(n)", swipe, until: end) { n += 1 }
+            XCTAssertTrue(end.isHittable, "\(name): got there")
+        }
+        let strip = app.scrollViews["theme-strip"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 10), "the strip")
+        let first = app.buttons["theme-automatic"], last = app.buttons["theme-synthwave84"]
+        let motion = app.switches["motion-switch"], all = app.buttons["all-themes"]
+        for round in 1...2 {
+            scroll("round \(round) strip left", { strip.swipeLeft(velocity: .slow) }, to: last)
+            scroll("round \(round) strip right", { strip.swipeRight(velocity: .slow) }, to: first)
+            scroll("round \(round) page down", { app.swipeUp(velocity: .slow) }, to: motion)
+            scroll("round \(round) page up", { app.swipeDown(velocity: .slow) }, to: all)
+        }
+        all.tap()
+        let top = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Automatic'")).firstMatch
+        let bottom = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Synthwave'")).firstMatch
+        XCTAssertTrue(top.waitForExistence(timeout: 10), "All 26 themes")
+        for round in 1...2 {
+            scroll("round \(round) list down", { app.swipeUp(velocity: .slow) }, to: bottom)
+            scroll("round \(round) list up", { app.swipeDown(velocity: .slow) }, to: top)
+        }
+        let log = XCTAttachment(string: steps.joined(separator: "\n") + String(format: "\nslowest %.1f s", slowest))
+        log.name = "appearance-scroll-steps"
+        log.lifetime = .keepAlways
+        add(log)
+        print(String(format: "THEMESCROLL appearance slowest %.1f s over %d steps", slowest, steps.count))
+    }
 }
