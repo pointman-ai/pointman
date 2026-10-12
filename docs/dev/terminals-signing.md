@@ -99,9 +99,14 @@ device. This replaces approving a device on each machine (D1–D3: the `device.a
 jobs and `POST`/`DELETE …/machines/{machine}/devices`), which are removed.
 
 ### Roots and joins
-- **Roots:** each machine still pins devices itself, as in §2: node-allow.toml's `devices`, from `pointman
-  init` or `pointman devices add`. One per machine is enough. Each node's heartbeat lists its roots'
-  fingerprints, so core knows which machines pinned which device.
+- **One network, never per machine** (James, 1018 [8579], [8580]): a device that's in works on every
+  machine. Each machine trusts the network through its **first device**: the one device that's in without a
+  join, which every other device's chain of joins leads back to (James's Mac). `pointman init` pins that
+  device in node-allow.toml's `devices`; it's the only device a machine pins. `pointman devices add` takes
+  only a device that's in, and the apps never show machines beside a device: it's **In** or **Waiting**.
+- **Devices pinned by hand before this** (roots with no join, like James's iPhone on mac-m4) are let in once,
+  automatically: the first device's app signs their joins at its next launch. After that, nothing is a
+  root without a join except the first device, so this happens only once.
 - **A join** is one device letting another in. It's signed by a device that's in already (a root on some
   machine, or joined itself) and kept by core:
 
@@ -135,15 +140,13 @@ the machine pinned itself. What a broken-into core can do is hide a leave, so a 
 somewhere should also be unpinned there (`pointman devices remove`).
 
 ### How it travels
-1. A new device registers its key, as §1. Your other devices show it as waiting: `GET /v1/me/devices`
-   gives each one `state` (`root`, `joined` or `waiting`), `approved_by` and `roots_on` (the machines that
-   pinned it), and a change is a `device.updated` event.
-2. On any device that's in, **Let in** signs `device.join` for one that has no join yet, with no prompt:
-   `POST /v1/me/devices/{device}/join {signed}`. That's a waiting device, or a root on some machines that
-   was never let in (pm-cli, 8284 [8314]): without a join it's trusted only where it's pinned. Core checks
-   that the signer is one of the same person's devices that's in, that the signature verifies, and the `ts`
-   and nonce, then keeps it and audits it. Two roots may let each other in: a chain never takes a device
-   twice, so either one can be the root a new machine pins.
+1. A new device registers its key, as §1. Your other devices show it as **Waiting**: `GET /v1/me/devices`
+   gives each one `state` (`root`, `joined` or `waiting`; the apps show the first two as **In**) and
+   `approved_by`, and a change is a `device.updated` event.
+2. On any device that's in, **Let in** signs `device.join` for a waiting one, with no prompt: `POST
+   /v1/me/devices/{device}/join {signed}`. Core checks that the signer is one of the same person's devices
+   that's in, that the signature verifies, and the `ts` and nonce, then keeps it and audits it. (The same
+   call lets in a device pinned by hand before this; the first device's app does that by itself, above.)
 3. **Remove** signs `device.leave`: `POST /v1/me/devices/{device}/leave {signed}`. Core takes out that
    device and every join that hangs from it, and audits it.
 
