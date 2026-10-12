@@ -104,18 +104,23 @@ pub fn list(file: &Path, listed: Result<&Value, String>) -> Result<Vec<String>> 
                     .iter()
                     .filter_map(Value::as_str)
                     .collect();
-                let state = if pinned(fp) {
-                    "in: a root here".to_string()
-                } else {
-                    match d["state"].as_str() {
-                        Some("root") if roots_on.is_empty() => "in: a root on another machine".to_string(),
-                        Some("root") => format!("in: a root on {}", roots_on.join(", ")),
-                        Some("joined") => match d["approved_by"].as_str() {
-                            Some(by) => format!("in: let in by {}", name_of(by)),
-                            None => "in: joined".to_string(),
-                        },
-                        _ => "waiting: let it in from a device that's in (Settings › Devices)".to_string(),
+                // a root can be let in too: then it's trusted beyond where it's pinned (thread 8284 [8315])
+                let by = d["approved_by"].as_str().map(name_of);
+                let state = match (pinned(fp), d["state"].as_str(), &by) {
+                    (true, _, None) => "in: a root here".to_string(),
+                    (true, _, Some(by)) => format!("in: a root here, let in by {by}"),
+                    (false, Some("root"), _) => {
+                        let on = if roots_on.is_empty() { "another machine".to_string() } else { roots_on.join(", ") };
+                        match &by {
+                            Some(by) => format!("in: a root on {on}, let in by {by}"),
+                            None => format!(
+                                "in: a root on {on} only, until it's let in from another device (Settings › Devices)"
+                            ),
+                        }
                     }
+                    (false, Some("joined"), Some(by)) => format!("in: let in by {by}"),
+                    (false, Some("joined"), None) => "in: joined".to_string(),
+                    _ => "waiting: let it in from a device that's in (Settings › Devices)".to_string(),
                 };
                 lines.push(format!("  {fp}  {name} (@{handle})  {state}"));
                 known.push(fp.clone());
@@ -174,7 +179,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("allow.toml");
         let (mac, phone, ipad) = (device(1, "Mac"), device(2, "iPhone"), device(4, "iPad"));
-        let (laptop, old) = (device(5, "Laptop"), device(3, "Mac (old key)"));
+        let (laptop, studio, old) = (device(5, "Laptop"), device(6, "Studio"), device(3, "Mac (old key)"));
         let row = |d: &signed::Device, state: &str, by: Value, on: Value| {
             json!({"fingerprint": d.fingerprint, "key": d.key, "name": d.name, "handle": "james",
                    "state": state, "approved_by": by, "roots_on": on})
@@ -185,6 +190,8 @@ mod tests {
             // approved_by as core writes it, lower case: named by the key's fingerprint
             row(&phone, "joined", json!(mac.fingerprint.to_lowercase()), json!([])),
             row(&laptop, "root", Value::Null, json!(["studio", "nixos"])),
+            // two roots that let each other in
+            row(&studio, "root", json!(phone.fingerprint), json!(["studio"])),
             // core's fingerprint is never the one used: the key's is
             {"fingerprint": "0000-0000-0000-0000", "key": ipad.key, "name": "iPad", "handle": "james",
              "state": "waiting", "approved_by": null, "roots_on": []}]});
@@ -199,7 +206,7 @@ mod tests {
             )
         );
         assert_eq!(
-            lines[5],
+            lines[6],
             "No root here yet: pointman devices add <fingerprint> pins one, and the rest join from it"
         );
 
@@ -212,7 +219,12 @@ mod tests {
                 "Your devices:".to_string(),
                 format!("  {}  Mac (@james)  in: a root here", mac.fingerprint),
                 format!("  {}  iPhone (@james)  in: let in by Mac", phone.fingerprint),
-                format!("  {}  Laptop (@james)  in: a root on studio, nixos", laptop.fingerprint),
+                format!(
+                    "  {}  Laptop (@james)  in: a root on studio, nixos only, until it's let in from another device \
+                     (Settings › Devices)",
+                    laptop.fingerprint
+                ),
+                format!("  {}  Studio (@james)  in: a root on studio, let in by iPhone", studio.fingerprint),
                 format!("  {}  iPad (@james)  waiting: let it in from a device that's in (Settings › Devices)", ipad.fingerprint),
                 format!(
                     "  {0}  Mac (old key) (@james)  a root here, but core no longer has it: pointman devices remove {0}",
