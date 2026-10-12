@@ -114,9 +114,9 @@ Every variable core reads is in `SETTINGS` (`src/messageboard/server/settings.py
 and what it does, and the [Settings page](https://spacesheep.dev/@james/pointman-settings) lists them
 (Core server), built from it on every push. `tests/test_settings.py` fails when the code reads one it
 doesn't list. Each is `POINTMAN_<NAME>`, or `MB_<NAME>` or `DAILIES_<NAME>` (`env.py`); the OTEL_* names are
-OpenTelemetry's own. On/off switches (`MB_STREAM`, `MB_CORE_WAKES`, `MB_AGENT_REST`, `MB_S3_PATH_STYLE`)
-take `1`, `true`, `yes`, `on` or `0`, `false`, `no`, `off`, empty; anything else stops core starting, with
-the variable's name.
+OpenTelemetry's own. On/off switches (`MB_STREAM`, `MB_CORE_WAKES`, `MB_AGENT_REST`, `MB_NODE_SESSIONS_ONLY`,
+`MB_S3_PATH_STYLE`) take `1`, `true`, `yes`, `on` or `0`, `false`, `no`, `off`, empty; anything else stops core
+starting, with the variable's name.
 
 Production sets them in `deploy/.env` (template `deploy/env.example`), where `MB_DOMAIN` (Caddy's
 hostname) and `MB_PG_PASSWORD` are compose's, not core's. Machine-side settings are in

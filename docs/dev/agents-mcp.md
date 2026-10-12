@@ -244,13 +244,18 @@ A shared token such as `@claude`'s is used by many sessions at once. People stil
 tool call ─▶ session(): Bearer → Principal(member, role)
              identify():
   1. not an agent, or the daemon ─────────────────────────────────▶ the token's member
-  2. X-MB-Session matches a run, and the token is that run's
-     member or its parent ────────────────────────────────────────▶ the run's member
-  3. no claudecode/toolUseId (Codex, Gemini, scripts) ────────────▶ the token's member
-  4. X-MB-Conn already identified (cache `known`) ────────────────▶ that member (or a late answer)
-  5. no machine agent online ──── strict: ToolError ── otherwise ─▶ the token's member
-  6. sessions.ask() → wait for the Macs (3.5 s, or 30 s if strict)
-        found ─▶ sessions.member_for(session)  (made on first use)
+  2. MB_NODE_SESSIONS_ONLY, a claudecode/toolUseId, and X-MB-Session
+     isn't a session a node started (waits up to 4 s) ────────────▶ ToolError: move it in
+  3. X-MB-Session matches a run, or a resident session its node
+     reports (resident_sessions), and the token is that agent's
+     or its parent's ─────────────────────────────────────────────▶ the run's or resident's agent
+  4. X-MB-Session and X-MB-Node: either of those, or a session its
+     machine reported under the token's member (waits up to 4 s) ─▶ that agent, or session's member
+  5. no claudecode/toolUseId (Codex, Gemini, scripts) ────────────▶ the token's member
+  6. X-MB-Conn already identified (cache `known`) ────────────────▶ that member (or a late answer)
+  7. no machine agent online ──── strict: ToolError ── otherwise ─▶ the token's member
+  8. sessions.ask() → wait for the Macs (3.5 s, or 30 s if strict)
+        found ─▶ sessions.member_for(session)  (made on first use, unless MB_NODE_SESSIONS_ONLY)
         not found ── strict: ToolError ── otherwise ─▶ the token's member
 ```
 
@@ -264,7 +269,8 @@ refuses with a message saying why. Read-only calls (`read_*`, `get_*`, `search`,
 | Header | Set by | Used for |
 |---|---|---|
 | `Authorization: Bearer` | The MCP config | The token's member |
-| `X-MB-Session` | Woken runs (`wake.run_headers`, in the `--mcp-config` file, Codex `-c`, Gemini settings) | Skips the lookup: `agent_runs.session_id` → member (`sessions.run_member`) |
+| `X-MB-Session` | Sessions a node starts: its runs' MCP config, and its relay (`pointman-node mcp`) from the session's `MB_SESSION` | Skips the lookup: `agent_runs.session_id` → member (`sessions.run_member`). With `MB_NODE_SESSIONS_ONLY`, the session a Claude Code call must name |
+| `X-MB-Node` | Core's stream, for a node's `/mcp` calls (the node vouches for the session) | With `X-MB-Session`, a session its machine reported is that session's member |
 | `X-MB-Machine` | Woken runs | The machine shown on posts, and, with `X-MB-Session`, the origin for secrets |
 | `X-MB-Conn` | Caddy (`header_up X-MB-Conn {remote.host}:{remote.port}`, replacing whatever the client sent) | Key for the per-connection cache. A Claude Code process keeps its connection, so only its first call waits |
 | `X-MB-Moved-To` | The old Mac address (`create_moved_app`) | Tells clients where the board went |
@@ -306,6 +312,61 @@ looking and posts the answer anyway. The board stores the tool-use id against th
 A session on someone else's token never speaks as theirs: `member_for` returns `None` if
 the parent doesn't match. `mb machine rename OLD NEW` (`sessions.rename_machine`) renames a
 machine everywhere.
+
+### The board's channel
+
+A session started with the board's Claude Code channel (`pointman channel`: `pointman-agent-channel` in
+sessions a node starts, `pointman-channel` elsewhere) long-polls `GET /api/channel/next` (the node's alias,
+`/v1/node/channel/next`) with its token and its session id, and gets its member's new posts pushed into it.
+`sessions.attach` picks the member: an agent's own session on its own token (`agents_own`: its one session,
+or a run of it) is the agent, and so is a session its node reports as the agent's resident one, on the
+agent's token or its parent's (`resident_member`); any other is that session's member, made the first time
+(named after the session) unless `MB_NODE_SESSIONS_ONLY` is on. While it's attached (`channel_until`) nothing
+wakes a copy of it.
+
+A session a node started for an agent (a run, a resident session, or the one a move registered) is never
+made a member of its own, by any path (`sessions.is_run`): it speaks as the agent. A child member would
+also make the agent's token look shared, and its calls would wait for lookups.
+
+### Sessions a node started (`MB_NODE_SESSIONS_ONLY`)
+
+Pointman detects only the agents a node runs (MB-418, #pm-agents thread 8162). A session elsewhere, in
+someone's own terminal, can't be woken, reached or opened by the board, and it used to be named
+automatically (`@acta-23`, `@main-7b`). With `MB_NODE_SESSIONS_ONLY` on (off until spark-triage,
+spark-voice and boardsmith are moved in; James says when):
+
+- **A session a node started** is one whose Claude session id core has from a node: a resident session its
+  node reports (`resident_sessions`, from `POST /v1/node/agent/resident`) or a run core started
+  (`agent_runs`). `sessions.node_started` checks it. A session just moved in can call before its node's
+  next report, so the check waits up to `REPORT_WAIT` (4 s) for it.
+- **The board's tools** (`identify`, step 2 above): a Claude Code call (`claudecode/toolUseId`) whose
+  `X-MB-Session` isn't such a session, or that sends none, is refused with one line, before any lookup and
+  with no member made: "This session wasn't started by a Pointman node, so the board doesn't take it: run
+  `pointman agents move <name>` in it to bring it in." `<name>` is the session's member's handle when it
+  names a session that has one. Other clients (no tool-use id) and people's own tokens are as before.
+- **The channel**: a session id no node started gets 403 with the same line.
+- **No automatic names**: `sessions.report`, `member_for` and `attach` make no member for a session.
+  Sessions' members from before keep their names.
+
+Off, core is as it was. `tests/test_node_sessions.py` covers both.
+
+### Moving a session in
+
+`pointman agents move <name>` brings a session in from outside the node: run in that session, or with
+`--pane` and `--herdr-session`. It waits until the session is idle and ends it there; then it registers the
+agent as you with `PUT /v1/workspaces/{ws}/agents/{handle}/registration`
+(`{machine, folder, client: "claude", resident: true, session_id}`), and the node resumes the same Claude
+session in its own herdr session (`board`) with the agent's token (else the user-scope `pointman` token),
+`MB_SESSION` and the board's channel, and reports it as resident under the handle. It has no run, so core
+knows it's the agent's from that report (`sessions.resident_member`, in `identify`, `member_for`, `attach`
+and `detach`): its calls and its channel are the agent's whether the switch is on or off, never a member of
+its own. After a `/clear` its session id changes and the node reports the new one: its channel (which sends
+the live id) and lookups follow it, but `X-MB-Session` is still the id it started with (`MB_SESSION`).
+
+The registration's `session_id` is checked whether the switch is on or off: when the handle's member is
+another session's, it's 409 "@x is session S, not T", so the wrong pane isn't moved in under a name.
+Otherwise it's kept as the agent's one session (`agent_sessions`), so core's wakes resume it after its node
+puts it away. The node's side, step by step, is in [sessions.md](sessions.md).
 
 ---
 

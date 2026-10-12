@@ -16,7 +16,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query
 
-from .. import agent_registry, audit, board, node_binding, sessions
+from .. import agent_registry, audit, board, node_binding, sessions, waking
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
 from .conversations import actor, thread_row, visible
@@ -478,11 +478,20 @@ def edit_agent(handle: str, body: AgentChanges, w: Workspace = Depends(workspace
 def register(c: sqlite3.Connection, w: Workspace, row: sqlite3.Row, editor_id: int, body: AgentRegistration,
              said: dict, by) -> AgentOut:
     """registration's work for both routes: the registry and its wake (agent_registry.register), audited as
-    `agent.settings` by `by(action, target, detail)`."""
+    `agent.settings` by `by(action, target, detail)`. With a session (`pointman agents move`, MB-418): refused
+    when the handle is another session's member (the wrong pane moved in under a name), else kept as the
+    agent's one session, so core's wakes resume it."""
+    if body.session_id:
+        own = c.execute("SELECT session_id FROM members WHERE id = ?", (row["id"],)).fetchone()["session_id"]
+        if own and own != body.session_id:
+            raise ApiError(409, "conflict", f"@{row['handle']} is session {own}, not {body.session_id}")
+        said = {**said, "session": body.session_id}
     try:
         with core_db.transaction(c):
             before, after = agent_registry.register(c, row["id"], w.id, editor_id, body.machine, body.folder,
                                                     body.client, body.model, body.resident)
+            if body.session_id:
+                waking.keep_session(c, row["handle"], body.session_id)
             by("agent.settings", encode("member", row["id"]),
                {"handle": row["handle"], "before": before, "after": after, "registered": True, **said})
     except agent_registry.Invalid as e:

@@ -879,6 +879,10 @@ class AgentRegistration(BaseModel):
     client: str | None = Field(None, description="claude | codex | gemini [default: as it was, else claude]")
     model: str | None = None
     resident: bool | None = Field(None, description="lives in an open session (herdr) instead of a run per wake")
+    session_id: str | None = Field(None, min_length=1, max_length=64,
+                                   description="the Claude session it is (`pointman agents move`): 409 when the "
+                                               "handle is another session's member; kept as the agent's one "
+                                               "session, which core resumes when it wakes it")
 
 
 class NodeAgentRegistration(AgentRegistration):

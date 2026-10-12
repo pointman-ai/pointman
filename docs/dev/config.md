@@ -283,6 +283,6 @@ board, drafts, window frames) is listed in its source's `[unlisted]`, with why.
 puts it in its space, `spaces.json`'s `settings`). Its links point at the newest commit that changed one of the
 sources, so a push that changes no setting builds the same page and nothing is redeployed.
 
-Core's on/off switches (`MB_STREAM`, `MB_CORE_WAKES`, `MB_AGENT_REST`, `MB_S3_PATH_STYLE`) take `1`, `true`,
-`yes`, `on` or `0`, `false`, `no`, `off`, empty, read with `settings.on()`; core checks them all as it starts,
-and anything else stops it with the variable's name.
+Core's on/off switches (`MB_STREAM`, `MB_CORE_WAKES`, `MB_AGENT_REST`, `MB_NODE_SESSIONS_ONLY`,
+`MB_S3_PATH_STYLE`) take `1`, `true`, `yes`, `on` or `0`, `false`, `no`, `off`, empty, read with
+`settings.on()`; core checks them all as it starts, and anything else stops it with the variable's name.
