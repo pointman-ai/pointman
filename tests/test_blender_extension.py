@@ -1,6 +1,11 @@
-"""The Blender extension (extensions/blender), with the real Blender headless on a tiny scene.
-Skipped where Blender isn't installed."""
+"""The Blender extension (extensions/blender). What refuses before Blender starts, and its status, run against
+a stand-in Blender: a script that answers the extension's probe as Blender does, and renders nothing. What
+renders needs the real Blender headless, and runs only when MB_TEST_BLENDER names it: a full run used to launch
+it about 23 times, flashing it open on the Mac where people work (bugsweep T4, MB-327; Bug night thread 9175).
 
+    MB_TEST_BLENDER=/Applications/Blender.app/Contents/MacOS/Blender pytest tests/test_blender_extension.py"""
+
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -10,8 +15,14 @@ import pytest
 from messageboard.extensions.host import ExtensionError, ExtensionHost
 
 ROOT = Path(__file__).resolve().parents[1]
-BLENDER = "/Applications/Blender.app/Contents/MacOS/Blender"
-pytestmark = pytest.mark.skipif(not Path(BLENDER).exists(), reason="Blender isn't installed")
+REAL = os.environ.get("MB_TEST_BLENDER", "")
+real = pytest.mark.skipif(not (REAL and Path(REAL).is_file()),
+                          reason="renders with the real Blender: set MB_TEST_BLENDER to its path")
+
+# what the extension's probe reads from Blender (pointman_blender.__main__.PROBE), and nothing else
+STAND_IN = """#!/bin/sh
+echo 'MB {"version": "4.2.0 (stand-in)", "devices": []}'
+"""
 
 MAKE = """
 import bpy, sys
@@ -26,23 +37,48 @@ bpy.ops.wm.save_as_mainfile(filepath=sys.argv[-1])
 
 
 def make_blend(folder: Path, frames: int, output: str = "//frames/####") -> Path:
+    """A tiny scene, saved by the real Blender."""
     folder.mkdir(parents=True, exist_ok=True)
     blend = folder / "tiny.blend"
-    subprocess.run([BLENDER, "-b", "--factory-startup", "--python-expr", MAKE, "--", str(frames), output, str(blend)],
+    subprocess.run([REAL, "-b", "--factory-startup", "--python-expr", MAKE, "--", str(frames), output, str(blend)],
                    check=True, capture_output=True, timeout=120)
     return blend
 
 
+def fake_blend(folder: Path) -> Path:
+    """A file named like a scene, for what's refused before Blender reads it."""
+    folder.mkdir(parents=True, exist_ok=True)
+    blend = folder / "tiny.blend"
+    blend.write_bytes(b"BLENDER-v300")
+    return blend
+
+
+def host(tmp_path: Path, exe: str):
+    h = ExtensionHost(ROOT / "extensions" / "blender", node="studio", machine="studio",
+                      state_dir=tmp_path / "state", settings={"blender_path": exe}, roots=[tmp_path / "work"])
+    h.start()
+    assert h.wait_ready(), h.error
+    return h
+
+
+@pytest.fixture
+def stand_in(tmp_path):
+    exe = tmp_path / "blender"
+    exe.write_text(STAND_IN)
+    exe.chmod(0o755)
+    h = host(tmp_path, str(exe))
+    yield h
+    h.stop()
+
+
 @pytest.fixture
 def blender(tmp_path):
-    host = ExtensionHost(ROOT / "extensions" / "blender", node="studio", machine="studio",
-                         state_dir=tmp_path / "state", settings={"blender_path": BLENDER}, roots=[tmp_path / "work"])
-    host.start()
-    assert host.wait_ready(), host.error
-    yield host
-    host.stop()
+    h = host(tmp_path, REAL)
+    yield h
+    h.stop()
 
 
+@real
 def test_render_keeps_frames_already_there(blender, tmp_path):
     tmp_path = tmp_path / "work"
     blend = make_blend(tmp_path, 4)
@@ -63,6 +99,7 @@ def test_render_keeps_frames_already_there(blender, tmp_path):
     assert again["rendered"] == 1 and again["kept"] == 2 and again["claimed_elsewhere"] == [4]
 
 
+@real
 def test_render_into_a_folder_and_frames(blender, tmp_path):
     tmp_path = tmp_path / "work"
     blend = make_blend(tmp_path, 10)
@@ -72,6 +109,7 @@ def test_render_into_a_folder_and_frames(blender, tmp_path):
     assert res.result["device"] == "BLENDER_WORKBENCH"
 
 
+@real
 def test_cancel_clears_its_placeholder(blender, tmp_path):
     tmp_path = tmp_path / "work"
     blend = make_blend(tmp_path, 5000)
@@ -84,27 +122,30 @@ def test_cancel_clears_its_placeholder(blender, tmp_path):
     assert frames and all(p.stat().st_size > 0 for p in frames)      # no empty claim left behind
 
 
-def test_only_inside_the_folders_the_node_allows(blender, tmp_path):
-    outside = make_blend(tmp_path / "elsewhere", 2)
+def test_only_inside_the_folders_the_node_allows(stand_in, tmp_path):
+    outside = fake_blend(tmp_path / "elsewhere")
     with pytest.raises(ExtensionError, match="outside the folders"):
-        blender.run("blender.render", {"file": str(outside)})
+        stand_in.run("blender.render", {"file": str(outside)})
     with pytest.raises(ExtensionError, match="outside the folders"):
-        blender.run("blender.preview", {"file": "/etc/hosts"})
-    inside = make_blend(tmp_path / "work", 2)
+        stand_in.run("blender.preview", {"file": "/etc/hosts"})
+    inside = fake_blend(tmp_path / "work")
     with pytest.raises(ExtensionError, match="outside the folders"):
-        blender.run("blender.render", {"file": str(inside), "output": str(tmp_path / "elsewhere" / "out")})
-    # a .blend whose own output path leads outside them is stopped before it renders a frame
+        stand_in.run("blender.render", {"file": str(inside), "output": str(tmp_path / "elsewhere" / "out")})
+
+
+@real
+def test_a_blend_rendering_outside_them_is_stopped_before_a_frame(blender, tmp_path):
     sneaky = make_blend(tmp_path / "work" / "sneaky", 2, output=str(tmp_path / "elsewhere" / "frames" / "####"))
     with pytest.raises(ExtensionError, match="renders to .* outside the folders"):
         blender.run("blender.render", {"file": str(sneaky)}, timeout=120)
     assert not (tmp_path / "elsewhere" / "frames").exists()
 
 
-def test_status_and_mistakes(blender, tmp_path):
+def test_status_and_mistakes(stand_in, tmp_path):
     deadline = time.monotonic() + 60
-    while "blender.status" not in blender.events and time.monotonic() < deadline:
+    while "blender.status" not in stand_in.events and time.monotonic() < deadline:
         time.sleep(0.2)
-    st = blender.events["blender.status"]
-    assert st["installed"] and st["version"] and st["path"] == BLENDER
+    st = stand_in.events["blender.status"]
+    assert st["installed"] and st["version"] == "4.2.0 (stand-in)" and st["path"] == str(tmp_path / "blender")
     with pytest.raises(ExtensionError, match="no file"):
-        blender.run("blender.render", {"file": str(tmp_path / "work" / "missing.blend")})
+        stand_in.run("blender.render", {"file": str(tmp_path / "work" / "missing.blend")})
