@@ -703,6 +703,8 @@ struct ThemeSettings: View {
     @AppStorage(ThemeProgress.earnedKey) private var earnedList = ""
     @State private var progress: ThemeProgress?
     @FocusState private var focus: ThemeKeyStop?
+    /// on a Settings page, whose keys start in its sidebar: the themes don't take them as they show
+    @Environment(\.settingStops) private var stops
 
     var body: some View {
         let earned = ThemeProgress.earned(earnedList)
@@ -721,7 +723,7 @@ struct ThemeSettings: View {
         .task { await loadProgress() }
         .onAppear {
             #if os(macOS)
-            if let current = entries.first(where: { $0.holds(picked) }) { focus = .row(current.id) }   // the keys start on the theme in use
+            if stops == nil, let current = entries.first(where: { $0.holds(picked) }) { focus = .row(current.id) }   // the keys start on the theme in use
             #endif
         }
         Section {

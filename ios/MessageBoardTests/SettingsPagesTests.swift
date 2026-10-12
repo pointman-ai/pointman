@@ -86,7 +86,8 @@ final class SettingsPagesTests: XCTestCase {
             throw XCTSkip("SETTINGS_PROOF_DIR not set")
         }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let model = AppModel()
+        // a board that isn't there (.invalid never resolves): its pages show as when you're signed in, loading
+        let model = AppModel(api: API(baseURL: URL(string: "https://board.invalid")!, token: ""))
         model.me = try API.decoder.decode(Member.self, from: JSONSerialization.data(withJSONObject:
             ["id": 9, "handle": "james", "name": "James Briggs", "kind": "human"]))
         model.config = AppConfig(version: 3, values: [AppConfig.opacityKey: .number(0.9), AppConfig.vignetteKey: .number(0.2)],

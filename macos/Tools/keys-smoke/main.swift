@@ -730,7 +730,8 @@ Task { @MainActor in
         visited.append(settingsNav.page)
     }
     check("Settings: ↓ j k ↑ ↑ go Appearance, Keys, Appearance, General, Account & devices, showing each",
-          visited == [.appearance, .keys, .appearance, .general, .account], "\(visited.map(\.rawValue))")
+          visited == [.appearance, .keys, .appearance, .general, .account],
+          "\(visited.map(\.rawValue)), first responder \(String(describing: settingsWindow.firstResponder.map { type(of: $0) }))")
     await press("ctrl+tab", window: settingsWindow)
     await settle(0.2)
     let afterTab = settingsNav.page
@@ -739,29 +740,34 @@ Task { @MainActor in
     check("⌃Tab is the next page and ⌃⇧Tab the one before", afterTab == .general && settingsNav.page == .account,
           "\(afterTab.rawValue), then \(settingsNav.page.rawValue)")
     settingsNav.page = .general
-    await settle(0.4)
-    // General's rows: Open web links in, Today's sections, Zoom; then Notifications
-    await press("right", window: settingsWindow)
-    await settle(0.4)
-    await press("down", "down", "right", window: settingsWindow)
-    await settle(0.4)
+    await settle(0.8)
+    // General's rows: Open web links in, Today's sections, Zoom; then Notifications. One key at a time, each let land.
+    var at: [String] = []
+    for key in ["right", "down", "down"] {
+        await press(key, window: settingsWindow, gap: 0.6)
+        at.append(settingsNav.keysAt ?? "nowhere")
+    }
+    let zoomedFrom = AppZoom.current                                 // what the checks before left it at
+    await press("right", window: settingsWindow, gap: 0.6)
     let zoomedTo = AppZoom.current
-    await press("left", window: settingsWindow)
-    await settle(0.3)
+    await press("left", window: settingsWindow, gap: 0.6)
     let zoomedBack = AppZoom.current
-    await press("down", "space", window: settingsWindow)
-    await settle(0.4)
-    check("→ into General, ↓ ↓ to Zoom, → 110% and ← 100%, ↓ to Notifications and Space turns the banners off",
-          zoomedTo == 1.1 && zoomedBack == 1 && Notifier.enabled == !notify,
-          "zoom \(zoomedTo) then \(zoomedBack), banners \(notify) → \(Notifier.enabled)")
+    await press("down", window: settingsWindow, gap: 0.6)
+    at.append(settingsNav.keysAt ?? "nowhere")
+    await press("space", window: settingsWindow, gap: 0.6)
+    check("→ into General, ↓ ↓ to Zoom, → a step up and ← back, ↓ to Notifications and Space turns the banners off",
+          zoomedTo == AppZoom.step(1, from: zoomedFrom) && zoomedBack == zoomedFrom && Notifier.enabled == !notify
+          && at == [SettingsItem.links.id, SettingsItem.today.id, SettingsItem.zoom.id, SettingsItem.notifications.id],
+          "keys at \(at), zoom \(zoomedFrom) → \(zoomedTo) → \(zoomedBack), banners \(notify) → \(Notifier.enabled)")
     Notifier.enabled = notify
-    await press("escape", "down", window: settingsWindow)
-    await settle(0.4)
-    check("Esc goes back to the sidebar: ↓ is the next page again", settingsNav.page == .appearance, settingsNav.page.rawValue)
-    await press("/", window: settingsWindow)
-    await settle(0.3)
-    await press("v", "i", "g", window: settingsWindow)
-    await settle(0.3)
+    await press("escape", window: settingsWindow, gap: 0.6)
+    let escapedTo = settingsNav.keysAt ?? "nowhere"
+    await press("down", window: settingsWindow, gap: 0.6)
+    check("Esc goes back to the sidebar: ↓ is the next page again", settingsNav.page == .appearance,
+          "\(settingsNav.page.rawValue), keys at \(escapedTo)")
+    await press("/", window: settingsWindow, gap: 0.6)
+    await press("v", "i", "g", window: settingsWindow, gap: 0.3)
+    await settle(0.5)
     let typedIn = textView(settingsWindow)?.string ?? "nothing"
     settingsNav.page = .advanced
     await settle(0.3)
@@ -769,8 +775,8 @@ Task { @MainActor in
     await settle(1)
     check("/ searches: \"vig\" and Return land on Appearance, where Vignette is", typedIn == "vig" && settingsNav.page == .appearance,
           "typed \(typedIn.debugDescription), page \(settingsNav.page.rawValue)")
-    await press("escape", "escape", window: settingsWindow)
-    await settle(0.5)
+    await press("escape", window: settingsWindow, gap: 0.6)
+    await press("escape", window: settingsWindow, gap: 0.6)
     check("Esc from the row found, then Esc again, closes Settings", !settingsWindow.isVisible, "visible \(settingsWindow.isVisible)")
     settingsWindow.orderOut(nil)
     UserDefaults.standard.removeObject(forKey: AppZoom.key)

@@ -22,6 +22,9 @@ final class SettingsNav {
     var shown = false
     /// iOS: the pages pushed over the list
     var path: [SettingsPage] = []
+    /// The Mac: where the keys are, "search", "pages" or a row's stop (nil: nowhere of Settings'), for the hints
+    /// and keys-smoke
+    var keysAt: String?
 
     init() {
         page = UserDefaults.standard.string(forKey: Self.pageKey).flatMap(SettingsPage.init(rawValue:)) ?? .general

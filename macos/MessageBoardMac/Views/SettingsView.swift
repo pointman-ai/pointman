@@ -19,14 +19,20 @@ struct SettingsView: View {
     /// the search result the keys are on
     @State private var found = 0
     @FocusState private var side: SideStop?
-    @FocusState private var stop: String?
+    /// the page's row the keys are on (the page has the focus as one: .page)
+    @State private var stop: String?
     @State private var order = SettingStopOrder()
     /// the window it's in, for Esc to close (the key window may be another's while keys are posted to it)
     @State private var window: NSWindow?
+    /// the window's keys that work wherever the focus is: ⌃Tab and ⌘F
+    @State private var monitor: Any?
 
+    /// Where the keys are: the search field; the list of pages, as one (↑↓ change the page, not the focus, so the
+    /// keys never lose their place as a page comes in); or the page, as one, its row being `stop`.
     enum SideStop: Hashable {
         case search
-        case page(SettingsPage)
+        case pages
+        case page
     }
 
     var body: some View {
@@ -39,8 +45,16 @@ struct SettingsView: View {
                 ScrollViewReader { proxy in
                     Form { SettingsPageContent(page: nav.page) }
                         .formStyle(.grouped)
-                        .environment(\.settingStops, SettingStops(focus: $stop, order: order, back: { side = .page(nav.page) }))
+                        .environment(\.settingStops, SettingStops(current: $stop, order: order, back: back))
+                        .focusable()
+                        .focused($side, equals: .page)
+                        .focusEffectDisabled()
+                        .onKeyPress(phases: [.down, .repeat]) { order.press($0, current: $stop, back: back) }
                         .task(id: LandingKey(page: nav.page, target: nav.target)) { await land(proxy) }
+                        .onChange(of: stop) { _, now in
+                            if let now { withAnimation(.snappy) { proxy.scrollTo(now) } }
+                        }
+                        .accessibilityIdentifier("settings-page")
                 }
                 Rectangle().fill(.separator).frame(height: 1)
                 hints
@@ -52,8 +66,17 @@ struct SettingsView: View {
         .navigationTitle(nav.page.title)
         .background(WindowReader { window = $0 })
         .onKeyPress(phases: .down) { windowKey($0) }
-        .onAppear { if nav.target == nil { side = .page(nav.page) } }
-        .onChange(of: nav.page) { stop = nil }
+        .onAppear {
+            if nav.target == nil { side = .pages }
+            follow()
+            installKeys()
+        }
+        .onDisappear {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+        .onChange(of: side) { follow() }
+        .onChange(of: stop) { follow() }
         .accessibilityIdentifier("settings-window")
     }
 
@@ -76,6 +99,21 @@ struct SettingsView: View {
                     .padding(.leading, Space.xs)
                 }
                 .scrollIndicators(.never)
+                .focusable()
+                .focused($side, equals: .pages)
+                .focusEffectDisabled()
+                .onKeyPress(keys: [.downArrow, .upArrow, "j", "k"]) { press in
+                    let by = press.key == .downArrow || press.key == "j" ? 1 : -1
+                    let pages = SettingsPage.all
+                    if let i = pages.firstIndex(of: nav.page), pages.indices.contains(i + by) { nav.page = pages[i + by] }
+                    return .handled
+                }
+                .onKeyPress(keys: [.rightArrow, .return, .tab, "l"]) { press in
+                    guard press.key != .tab || press.modifiers.isEmpty else { return .ignored }
+                    enterPage()
+                    return .handled
+                }
+                .accessibilityIdentifier("settings-pages")
             } else {
                 results
             }
@@ -101,7 +139,7 @@ struct SettingsView: View {
                     return .handled
                 }
                 .onKeyPress(.escape) {
-                    if query.isEmpty { side = .page(nav.page) } else { query = "" }
+                    if query.isEmpty { side = .pages } else { query = "" }
                     return .handled
                 }
                 .accessibilityIdentifier("settings-search")
@@ -169,10 +207,10 @@ struct SettingsView: View {
     }
 
     /// A page in the sidebar: picked when you click it or the keys land on it; the page showing is marked by the
-    /// lead dot, First Light, and the keys' place by their highlight.
+    /// lead dot, First Light, and while the keys are in the list, by their highlight.
     private func sideRow<Label: View>(_ page: SettingsPage, @ViewBuilder label: () -> Label) -> some View {
         let picked = nav.page == page
-        let keyed = side == .page(page)
+        let keyed = picked && side == .pages
         return HStack(spacing: Space.s) {
             label()
             Spacer(minLength: 0)
@@ -197,20 +235,6 @@ struct SettingsView: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { show(page) }
-        .focusable()
-        .focused($side, equals: .page(page))
-        .focusEffectDisabled()
-        .onKeyPress(keys: [.downArrow, .upArrow, "j", "k"]) { press in
-            let by = press.key == .downArrow || press.key == "j" ? 1 : -1
-            let pages = SettingsPage.all
-            if let i = pages.firstIndex(of: page), pages.indices.contains(i + by) { show(pages[i + by]) }
-            return .handled
-        }
-        .onKeyPress(keys: [.rightArrow, .return, .tab, "l"]) { press in
-            guard press.key != .tab || press.modifiers.isEmpty else { return .ignored }
-            enterPage()
-            return .handled
-        }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(picked ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("settings-page-\(page.rawValue)")
@@ -242,9 +266,9 @@ struct SettingsView: View {
     }
 
     private var hints: some View {
-        let keys: [(String, String)] = switch (side, stop) {
-        case (.search, _): [("↑↓", "results"), ("Return", "go"), ("Esc", "clear")]
-        case (_, .some): [("↑↓", "rows"), ("Return", "do it"), ("←→", "change"), ("⌫", "remove"), ("Esc", "back"), ("⌃Tab", "next page")]
+        let keys: [(String, String)] = switch side {
+        case .search: [("↑↓", "results"), ("Return", "go"), ("Esc", "clear")]
+        case .page: [("↑↓", "rows"), ("Return", "do it"), ("←→", "change"), ("⌫", "remove"), ("Esc", "back"), ("⌃Tab", "next page")]
         default: [("↑↓", "pages"), ("→", "into the page"), ("/", "search"), ("⌃Tab", "next page"), ("Esc", "close")]
         }
         return HStack(spacing: Space.l) {
@@ -263,16 +287,34 @@ struct SettingsView: View {
 
     private func show(_ page: SettingsPage) {
         nav.page = page
-        side = .page(page)
+        stop = nil
+        side = .pages
+    }
+
+    /// Back to the sidebar from the page.
+    private func back() {
+        stop = nil
+        side = .pages
     }
 
     /// Into the page: its first stop, once it's drawn.
     private func enterPage() {
+        side = .page
         Task {
-            for _ in 0..<10 {
-                if let first = order.next(after: nil, by: 1) { side = nil; stop = first; return }
+            for _ in 0..<60 {
+                if let first = order.next(after: nil, by: 1) { stop = first; return }
                 try? await Task.sleep(for: .milliseconds(50))
             }
+        }
+    }
+
+    /// Where the keys are, for the hints and keys-smoke: "search", "pages", or the page's row.
+    private func follow() {
+        nav.keysAt = switch side {
+        case .search: "search"
+        case .pages: "pages"
+        case .page: stop ?? "page"
+        case nil: nil
         }
     }
 
@@ -293,24 +335,48 @@ struct SettingsView: View {
         withAnimation(.snappy) { proxy.scrollTo(target, anchor: .center) }
         nav.target = nil
         if order.ids.contains(target) {
-            side = nil
+            side = .page
             stop = target
         } else if let first = order.next(after: nil, by: 1) {
-            side = nil
+            side = .page
             stop = first
         } else {
-            side = .page(nav.page)
+            side = .pages
         }
+    }
+
+    /// Keys for this window that mustn't depend on where SwiftUI's focus is: ⌃Tab and ⌃⇧Tab (AppKit's own focus
+    /// keys, which a view may not be asked) and ⌘F. ⌃Tab also brings the keys back to the sidebar.
+    private func installKeys() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard let window, event.window === window, window.attachedSheet == nil else { return event }
+            let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+            if event.keyCode == 48, mods.contains(.control), !mods.contains(.command) {     // ⌃Tab, ⌃⇧Tab
+                step(mods.contains(.shift) ? -1 : 1)
+                return nil
+            }
+            if mods == .command, event.charactersIgnoringModifiers == "f" {
+                side = .search
+                return nil
+            }
+            return event
+        }
+    }
+
+    /// The page `by` along in the sidebar, round at the ends; with the keys in the sidebar unless `focus` is false.
+    private func step(_ by: Int, focus: Bool = true) {
+        let pages = SettingsPage.all
+        let i = pages.firstIndex(of: nav.page) ?? 0
+        let next = pages[(i + by + pages.count) % pages.count]
+        if focus { show(next) } else { nav.page = next }
     }
 
     private func windowKey(_ press: KeyPress) -> KeyPress.Result {
         let mods = press.modifiers.subtracting([.numericPad, .function, .capsLock])
-        // ⌃Tab, ⌃⇧Tab: the next page, the one before
+        // ⌃Tab, ⌃⇧Tab: the next page, the one before (the monitor's, when AppKit asks a view at all)
         if press.key == .tab, mods.contains(.control) {
-            let pages = SettingsPage.all
-            let by = mods.contains(.shift) ? -1 : 1
-            let i = pages.firstIndex(of: nav.page) ?? 0
-            show(pages[(i + by + pages.count) % pages.count])
+            step(mods.contains(.shift) ? -1 : 1)
             return .handled
         }
         // / or ⌘F: search (a / typed into a field on the page is the field's)
@@ -320,7 +386,7 @@ struct SettingsView: View {
             return .handled
         }
         if press.key == .escape {
-            if stop != nil { stop = nil; side = .page(nav.page) } else { (window ?? NSApp.keyWindow)?.performClose(nil) }
+            if side == .page { back() } else { (window ?? NSApp.keyWindow)?.performClose(nil) }
             return .handled
         }
         return .ignored
