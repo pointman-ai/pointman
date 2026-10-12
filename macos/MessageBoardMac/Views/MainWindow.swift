@@ -165,7 +165,7 @@ struct BoardSplitView: View {
     private var projectSplit: some View {
         @Bindable var nav = nav
         return NavigationSplitView(columnVisibility: $columns) {
-            Sidebar()
+            Sidebar(showsNew: columns != .detailOnly)
                 .navigationSplitViewColumnWidth(min: sidebarMin, ideal: 220 / unzoomed, max: 280 / unzoomed)
         } detail: {
             NavigationStack(path: $nav.detailPath) {
@@ -205,7 +205,7 @@ struct BoardSplitView: View {
     private var threeColumns: some View {
         @Bindable var nav = nav
         return NavigationSplitView(columnVisibility: $columns) {
-            Sidebar()
+            Sidebar(showsNew: columns == .all)
                 .navigationSplitViewColumnWidth(min: sidebarMin, ideal: 220 / unzoomed, max: 280 / unzoomed)
         } content: {
             Group {
@@ -454,6 +454,9 @@ struct Sidebar: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
     @FocusState private var focused: Bool
+    /// New (+) over the sidebar, while it shows: folded away, its item went into the toolbar's overflow, a lone »
+    /// at the window's right edge (⌘N, ⌥⌘N and ⇧⌘N, and the list's own New Thread, stay)
+    var showsNew = true
 
     private var channels: [Channel] { model.channels.filter { !$0.isDM } }
     private var dms: [Channel] { model.channels.filter(\.isDM) }
@@ -533,7 +536,7 @@ struct Sidebar: View {
         }
         .safeAreaInset(edge: .bottom) { MacStatusFooter() }
         .toolbar {
-            ToolbarItem {
+            if showsNew { ToolbarItem {
                 Menu {
                     Button("New Thread") { NotificationCenter.default.post(name: .newThread, object: nil) }
                     Button("New Channel…") { NotificationCenter.default.post(name: .newChannel, object: nil) }
@@ -541,7 +544,7 @@ struct Sidebar: View {
                 } label: { Label("New", systemImage: "plus") }      // the pen is New Thread's (MB-195)
                 .tint(.primary)                       // as the other toolbar buttons, not the theme's accent
                 .help("New thread, channel or direct message")
-            }
+            } }
         }
     }
 }
