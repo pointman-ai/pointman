@@ -49,7 +49,8 @@ it, rides on it.
   on the same machine stops being given those kinds (`/v1/node/requests/claim` leaves them out), so the two
   never race for a job; when it disconnects, they go back to the Python node.
 - `extensions`: the extensions it runs and their state (`docs/dev/extensions.md`); `kinds` includes
-  each running extension's command kinds.
+  each running extension's command kinds. An extension with sections for Today has `today: [{id, title,
+  pane, target}]` too, from its manifest's `[[today]]` ([today.md](today.md#extensions-sections)).
 - `machine`: the computer it runs on. Commands meant for a machine (`requests.machine`) go only to a
   node on it.
 
