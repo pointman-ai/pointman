@@ -1161,7 +1161,7 @@ def wake_item(conn, row, why: str, handle: str | None = None) -> dict | None:
             "title": (row["title"] if not row["thread_id"] else
                       conn.execute("SELECT title FROM messages WHERE id = ?", (root,)).fetchone()[0]),
             "context": thread_context(conn, root, row["id"]) if row["thread_id"] else [],
-            "traceparent": row["traceparent"]}
+            "traceparent": row["traceparent"], "posted": row["created_at"]}
 
 
 def pending_wakes(conn, only: set[str] | None = None,
@@ -1215,23 +1215,73 @@ def _maybe_inbox(conn, only: set[str] | None = None, after: dict[str, int] | Non
         (list(a), [int(v or 0) for v in a.values()], handles, handles))}
 
 
-def channel_take(conn, member_id: int, after: int) -> tuple[int, list[dict]]:
-    """For a session's channel: what's reached its inbox after message `after` that would wake
-    it (not thanks, nor the Mac's posts), taken from the inbox (👀 on each, as a woken run does),
-    and how far it has looked. Chosen by `after`, not the inbox cursor, so a poll that's retried
-    gets the same messages again."""
+# a post handed to a session's channel and not confirmed in this long goes back: core's waker delivers it
+OFFER_SECONDS = 90
+# confirmed offers are kept this long, for the channel watchdog (waking.py)
+OFFERS_KEPT = 86400
+
+
+def channel_offered(conn, member_id: int) -> dict[int, tuple[float, float | None]]:
+    """The member's posts its channel has had: {post id: (when it was offered, when it was confirmed or None
+    while it's only offered)}. Offers past OFFER_SECONDS that weren't confirmed aren't among them (they've
+    gone back)."""
+    return {r[0]: (r[1], r[2]) for r in conn.execute(
+        """SELECT message_id, offered_at, confirmed_at FROM channel_offers WHERE member_id = ?
+           AND (confirmed_at IS NOT NULL OR offered_at > ?)""", (member_id, db.now() - OFFER_SECONDS))}
+
+
+def channel_confirm(conn, member_id: int, after: int) -> list[int]:
+    """A channel's poll from `after` says it wrote everything it was handed up to there into its session
+    (it asks from past a post only once it has written it to Claude Code's stdin): those posts are taken
+    from the inbox now, 👀 on each, as a woken run does. Returns them."""
+    t = db.now()
+    pending = [r[0] for r in conn.execute(
+        """SELECT message_id FROM channel_offers WHERE member_id = ? AND message_id <= ? AND confirmed_at IS NULL
+           AND offered_at > ?""", (member_id, after, t - OFFER_SECONDS))]
+    if not pending:
+        return []           # (no write: every statement wakes core's long polls)
+    with db.transaction(conn):
+        conn.execute("UPDATE channel_offers SET confirmed_at = ? WHERE member_id = ? AND message_id = ANY(?)",
+                     (t, member_id, pending))
+        advance_inbox(conn, member_id, max(pending))
+        for mid in pending:
+            conn.execute("INSERT INTO reactions (message_id, member_id, emoji, created_at) "
+                         "VALUES (?, ?, '👀', ?) ON CONFLICT DO NOTHING", (mid, member_id, t))
+    return pending
+
+
+def channel_take(conn, member_id: int, after: int, session_id: str) -> tuple[int, list[dict]]:
+    """For a session's channel: what's reached its inbox after message `after` that would wake it (not
+    thanks, nor the Mac's posts), and how far it has looked. Chosen by `after`, so a poll that's retried
+    gets the same messages again; a post taken from its inbox some other way meanwhile (core's waker,
+    check_inbox) isn't handed over again. Each is only offered: it stays in the inbox until the channel's
+    next poll confirms it (channel_confirm), and one that isn't confirmed goes back after OFFER_SECONDS.
+    Taking them here, before the channel had written a line, lost posts whenever Claude Code dropped
+    them (#board-eng [7940])."""
     rows = inbox(conn, member_id, since=after, limit=50)
+    if not rows:
+        return after, []
+    me = member(conn, member_id)
+    offered = channel_offered(conn, member_id)
+
+    def still_its(mid: int) -> bool:        # in its inbox and not confirmed, or offered (a retried poll)
+        return offered[mid][1] is None if mid in offered else mid > me["inbox_cursor"]
+
     daemons = {r[0] for r in conn.execute("SELECT member_id FROM tokens WHERE role = 'daemon'")}
-    handle = member(conn, member_id)["handle"]
     items = [i for row, why in rows
-             if row["author_id"] not in daemons and (i := wake_item(conn, row, why, handle)) and not i["thanks"]]
+             if row["author_id"] not in daemons and still_its(row["id"])
+             and (i := wake_item(conn, row, why, me["handle"])) and not i["thanks"]]
     if items:
+        t = db.now()
         with db.transaction(conn):
-            advance_inbox(conn, member_id, max(i["id"] for i in items))
+            conn.execute("""DELETE FROM channel_offers WHERE member_id = ? AND (confirmed_at IS NULL AND offered_at < ?
+                            OR confirmed_at < ?)""", (member_id, t - OFFER_SECONDS, t - OFFERS_KEPT))
             for i in items:
-                conn.execute("INSERT INTO reactions (message_id, member_id, emoji, created_at) "
-                             "VALUES (?, ?, '👀', ?) ON CONFLICT DO NOTHING", (i["id"], member_id, db.now()))
-    return (rows[-1][0]["id"] if rows else after), items
+                conn.execute("""INSERT INTO channel_offers (member_id, message_id, session_id, offered_at)
+                                VALUES (?, ?, ?, ?) ON CONFLICT (member_id, message_id) DO UPDATE
+                                SET session_id = excluded.session_id, offered_at = excluded.offered_at
+                                WHERE channel_offers.confirmed_at IS NULL""", (member_id, i["id"], session_id, t))
+    return rows[-1][0]["id"], items
 
 
 def active_runs(conn, *, channel_id: int | None = None) -> list[sqlite3.Row]:

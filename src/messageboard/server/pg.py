@@ -1462,6 +1462,17 @@ CREATE TABLE IF NOT EXISTS agent_edges (
     PRIMARY KEY (workspace_id, src_member_id, dst_member_id, kind)
 );
 CREATE INDEX IF NOT EXISTS agent_edges_dst ON agent_edges (workspace_id, dst_member_id);
+-- what a session's channel was handed (board.channel_take), each post until the channel's next poll says it
+-- wrote it into Claude Code (confirmed_at: then it leaves the inbox, with 👀). One not confirmed within
+-- board.OFFER_SECONDS goes back: core's waker delivers it as usual (boardsmith, #board-eng [7940])
+CREATE TABLE IF NOT EXISTS channel_offers (
+    member_id bigint NOT NULL,
+    message_id bigint NOT NULL,
+    session_id text NOT NULL,
+    offered_at double precision NOT NULL,
+    confirmed_at double precision,
+    PRIMARY KEY (member_id, message_id)
+);
 
 -- the agent registry (agent_registry.py): each agent's settings, and an agent.updated event (a
 -- workspace's, in no channel) when they change

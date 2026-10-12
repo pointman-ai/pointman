@@ -22,6 +22,7 @@ import time
 import uuid
 
 from . import agent_moves, audit, board, db, mcp_servers, otel, settings, spawning
+from .sessions import end_leases
 
 log = logging.getLogger("messageboard.waking")
 
@@ -37,6 +38,8 @@ OPEN = ("working", "idle", "blocked")
 # for up to this many seconds whatever its node reports, and its agent's posts wait for it to go (one that went
 # into it would go to the session that's ending)
 RESTARTING = 120
+# seconds a new post waits for an agent's attached channel to offer it before the waker delivers it itself
+CHANNEL_GRACE = 10
 
 def resident_agents(conn, every: bool = False) -> list[dict]:
     """The registry's resident agents (agent_registry.py): {handle, machine, folder, client, model, mcp,
@@ -90,8 +93,13 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
              and not (was.get(k) == "stopping" and after.get(k) == "idle")}     # as below: still stopping
     changed = [r[0] for r in conn.execute(f"SELECT id FROM members WHERE handle IN ({','.join('?' * len(moved))})",
                                           list(moved))] if moved else []
+    # a session that's gone takes its channel with it: the lease ends now, not up to 80 s on (the waker
+    # delivers its posts as usual meanwhile; #board-eng [7940])
+    gone = [h for h in was if h not in after] + [h for h, s in after.items() if s in ("exited", "missing")]
     with db.transaction(conn):
         db.work_updated(conn, changed, lock_only=True)   # at work changed (MB-212): told after these writes
+        if gone:
+            end_leases(conn, "handle = ANY(?)", (gone,))
         conn.execute("DELETE FROM resident_sessions WHERE machine = ?", (machine,))
         for s in sessions[:500]:
             if not s.get("handle"):
@@ -242,9 +250,31 @@ def hold(conn, handle: str, woke: dict, since: float) -> None:
         conn.execute("UPDATE core_wakes SET held_at = ? WHERE handle = ?", (db.now(), handle))
 
 
-def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> list[tuple[str, str, int]]:
+def held(waiting: list[dict], offered: dict[int, tuple[float, float | None]], lease: bool,
+         now: float) -> tuple[int | None, float]:
+    """Where the waker stops for an agent whose session has a channel (sessions.attach, board.channel_take):
+    at the first post it would deliver that the channel has in hand (offered, not yet confirmed) or, while
+    the channel's lease is live, one too new for the channel to have offered yet (CHANNEL_GRACE). Posts after
+    it wait too, so the inbox never moves past one the channel may still lose. Returns where (an index into
+    `waiting`, or None) and when it can go. Before, a live lease skipped the agent outright, and every post
+    Claude Code dropped was lost (#board-eng [7940])."""
+    for n, i in enumerate(waiting):
+        if i.get("skip") or i.get("thanks"):
+            continue        # not delivered anyway
+        if i["id"] in offered:
+            offered_at, confirmed_at = offered[i["id"]]
+            if confirmed_at is None:
+                return n, offered_at + board.OFFER_SECONDS
+            continue        # confirmed: the channel delivered it
+        if lease and (i.get("posted") or 0) > now - CHANNEL_GRACE:
+            return n, i["posted"] + CHANNEL_GRACE
+    return None, 0.0
+
+
+def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
+         recheck: list[float] | None = None) -> list[tuple[str, str, int]]:
     """One look: for each agent core wakes, what's new for it, and what to send its node. Returns what
-    it queued: (handle, kind, request id)."""
+    it queued: (handle, kind, request id). `recheck` gets when a post held for a channel (held) can go."""
     from .wake_prompts import PROMPT_ITEMS, prompt_v4, resident_prompt
 
     done: list[tuple[str, str, int]] = []
@@ -254,12 +284,19 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
         m = board.member_by_handle(conn, handle)
         if m is None:
             continue
-        if (m["channel_until"] or 0) > now:
-            continue      # its session's channel is attached (sessions.attach): it takes its posts itself
         if handle in moving:
             continue      # it's being moved (agent_moves.py): its posts wait, so no copy starts at either end
         row = conn.execute("SELECT last_id, starts, given_back FROM core_wakes WHERE handle = ?", (handle,)).fetchone()
         waiting = pending.get(handle, [])
+        # through its session's channel: what that has in hand waits on it, and what it has confirmed is done
+        lease = (m["channel_until"] or 0) > now
+        offered = board.channel_offered(conn, m["id"]) if waiting else {}
+        cut, until = held(waiting, offered, lease, now)
+        if cut is not None:
+            waiting = waiting[:cut]
+            if recheck is not None:
+                recheck.append(until)
+        waiting = [{**i, "skip": True} if i["id"] in offered else i for i in waiting]    # (only confirmed are left)
         if row is None:
             # first sight: a backlog doesn't wake it, but what was posted for it since it was made does: a
             # /spawn's hello with its task is posted as it's set up, before core has seen it (MB-349: the
@@ -284,7 +321,8 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
             # of the prompt after what's new; older ones leave the inbox with it, still in their threads
             room = PROMPT_ITEMS - len(items)
             back = [i for r, why in board.inbox(conn, m["id"], since=row["given_back"] - 1, limit=200)
-                    if r["id"] <= row["last_id"] and (i := board.wake_item(conn, r, why, handle))
+                    if r["id"] <= row["last_id"] and r["id"] not in offered   # a channel's has had it
+                    and (i := board.wake_item(conn, r, why, handle))
                     and i["author"] not in daemons and not i.get("thanks") and not i.get("skip")] if room > 0 else []
             items = back[len(back) - room:] + items if back else items
         running = conn.execute("""SELECT id, status FROM agent_runs WHERE member_id = ?

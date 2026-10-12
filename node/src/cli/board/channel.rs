@@ -412,14 +412,16 @@ impl Channel {
                 return;
             }
         }
-        let (mut after, mut delay): (Option<String>, u64) = (None, 2);
+        let (mut after, mut delay, mut announced): (Option<String>, u64, Option<String>) = (None, 2, None);
         let wait = WAIT.to_string();
         while !self.stop.is_set() {
             let Some(s) = session(pid, &self.registry) else {
                 self.stop.wait(Duration::from_secs(5));
                 continue;
             };
-            let attached = self.attached.lock().unwrap().clone();
+            // the session's attached from this poll on (core marks it as it takes the poll), so a stop while
+            // the first poll is out still detaches it
+            let attached = self.attached.lock().unwrap().replace(s.session_id.clone());
             if let Some(old) = attached.as_ref().filter(|a| **a != s.session_id) {
                 detach(&url, &token, old);
             }
@@ -450,10 +452,10 @@ impl Channel {
                 Ok((_, d)) => d,
             };
             delay = 2;
-            if attached.as_deref() != Some(s.session_id.as_str()) {
+            if announced.as_deref() != Some(s.session_id.as_str()) {
                 log(&format!("delivering @{}'s board messages into session {}", text(&d["handle"]), s.session_id));
+                announced = Some(s.session_id.clone());
             }
-            *self.attached.lock().unwrap() = Some(s.session_id.clone());
             for item in d["items"].as_array().into_iter().flatten() {
                 if self.push(item).is_err() {
                     return;
@@ -466,7 +468,7 @@ impl Channel {
         }
     }
 
-    /// Stop relaying and detach from the board, once (stdin closed, or SIGTERM).
+    /// Stop relaying and detach from the board, once (stdin closed, or a stop signal).
     fn finish(&self) {
         self.stop.set();
         let attached = self.attached.lock().unwrap().take();
@@ -484,13 +486,20 @@ fn detach(url: &str, token: &str, session_id: &str) {
     }
 }
 
-/// SIGTERM ends it as closing stdin does (detached, exit 0): the signal is blocked here, before any
-/// other thread starts, and one thread waits for it.
-fn on_sigterm(channel: Arc<Channel>) {
+/// The signals that end it as closing stdin does: SIGTERM, and SIGINT and SIGHUP, which a session's
+/// end sends too (Ctrl-C, a closed terminal). Each used to kill it on the spot without detaching, so the
+/// session's lease ran on for up to 80 s with nobody taking its posts (#board-eng [7940]).
+pub const STOP_SIGNALS: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGINT, libc::SIGHUP];
+
+/// A stop signal ends it as closing stdin does (detached, exit 0): the signals are blocked here, before any
+/// other thread starts, and one thread waits for them.
+fn on_stop_signals(channel: Arc<Channel>) {
     unsafe {
         let mut set: libc::sigset_t = std::mem::zeroed();
         libc::sigemptyset(&mut set);
-        libc::sigaddset(&mut set, libc::SIGTERM);
+        for sig in STOP_SIGNALS {
+            libc::sigaddset(&mut set, sig);
+        }
         if libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut()) != 0 {
             return;
         }
@@ -507,7 +516,7 @@ fn on_sigterm(channel: Arc<Channel>) {
 /// `pointman channel`: what Claude Code starts. Stdout is the protocol, so logs go to stderr.
 pub fn run(name: &str) -> Result<()> {
     let channel = Arc::new(Channel::new(name, Box::new(std::io::stdout())));
-    on_sigterm(channel.clone());
+    on_stop_signals(channel.clone());
     let relay = channel.clone();
     std::thread::spawn(move || relay.start(None));
     channel.serve(std::io::stdin().lock());

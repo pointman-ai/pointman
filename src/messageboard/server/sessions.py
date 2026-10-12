@@ -155,6 +155,15 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
                 create(conn, s["session_id"], owner["member_id"], s.get("name"), s.get("cwd"), machine,
                        s.get("status") or "open")
     with db.transaction(conn):
+        live = {s["session_id"]: s for s in sessions}
+        ids = list(live)
+        # a session gone from the registry takes its channel with it (attach's lease ends now, not up to 80 s
+        # on): a session's own member, or the agent whose one session it was (#board-eng [7940])
+        gone = [r[0] for r in conn.execute("SELECT session_id FROM machine_sessions WHERE machine = ?", (machine,))
+                if r[0] not in live]
+        if gone:
+            end_leases(conn, "(session_id = ANY(?) OR handle IN (SELECT handle FROM agent_sessions "
+                             "WHERE session_id = ANY(?)))", (gone, gone))
         conn.execute("DELETE FROM machine_sessions WHERE machine = ?", (machine,))
         for s in sessions:
             u = usage(s)
@@ -170,8 +179,6 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
                                 scratch_partial = excluded.scratch_partial""",
                          (machine, s["session_id"], s.get("name"), s.get("cwd"), s.get("pid"), s.get("status"),
                           s.get("kind"), s.get("version"), s.get("started_at"), t, *u))
-        live = {s["session_id"]: s for s in sessions}
-        ids = list(live)
         # only the members this report touches: its live sessions, and those not closed yet. Every session a
         # machine ever had is a member (4,653 on mac-m4 by 9 Oct), and writing each of them on every report
         # held the writer lock for seconds (optimisation sprint, thread 6216)
@@ -354,10 +361,20 @@ def attached(conn, member_id: int) -> bool:
 def detach(conn, session_id: str, parent_id: int) -> None:
     """The session's channel closed: it's woken for mentions again."""
     if agents_own(conn, session_id, parent_id):
-        conn.execute("UPDATE members SET channel_until = NULL WHERE id = ?", (parent_id,))
+        end_leases(conn, "id = ?", (parent_id,))
         return
     if (mid := resident_member(conn, session_id, parent_id)) is not None:
-        conn.execute("UPDATE members SET channel_until = NULL WHERE id = ?", (mid,))
+        end_leases(conn, "id = ?", (mid,))
         return
-    conn.execute("UPDATE members SET channel_until = NULL WHERE session_id = ? AND parent_id = ?",
-                 (session_id, parent_id))
+    end_leases(conn, "session_id = ? AND parent_id = ?", (session_id, parent_id))
+
+
+def end_leases(conn, where: str, args: tuple) -> list[int]:
+    """Channels gone (detached, or their session is): the members `where` picks aren't attached any more, and
+    what their channels were offered and never confirmed goes back to core's waker now (board.channel_take),
+    not OFFER_SECONDS on. Returns whose lease ended."""
+    ids = [r[0] for r in conn.execute(f"UPDATE members SET channel_until = NULL WHERE channel_until IS NOT NULL "
+                                      f"AND {where} RETURNING id", args)]
+    if ids:
+        conn.execute("DELETE FROM channel_offers WHERE member_id = ANY(?) AND confirmed_at IS NULL", (ids,))
+    return ids
