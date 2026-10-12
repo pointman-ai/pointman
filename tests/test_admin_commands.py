@@ -51,7 +51,7 @@ def test_owners_run_them_privately_as_themselves(env):  # noqa: F811
     assert run(c, james, "/machine reject studio").json()["reply"].startswith("Turned down the key studio sent")
     # a pairing link for a new device
     pair = run(c, james, "/pair iPad").json()["reply"]
-    assert "dailies://pair?url=" in pair and "&code=" in pair
+    assert "pointman://pair?url=" in pair and "&code=" in pair
     # nothing was posted, and each change is James's in the audit
     # (the one post is the node's key asking to be approved, which names the command)
     new = [r["body"] for r in conn.execute("SELECT body FROM messages ORDER BY id OFFSET ?", (posts,)).fetchall()]
