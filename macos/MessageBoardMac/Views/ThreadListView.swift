@@ -44,6 +44,7 @@ struct ThreadListView: View {
         }
         .listStyle(.inset)
         .focused($listFocused)
+        .environment(\.listHasKeys, listFocused)
         .onKeyPress(phases: [.down, .repeat]) { ListKeys.press($0, nav, picked: nav.thread != nil, move: move) }   // ↑↓ are the list's own
         .onChange(of: nav.listFocus, initial: true) { _, back in   // Esc in the reply box, ⌥⌘2
             guard back else { return }
@@ -338,6 +339,7 @@ struct InboxListView: View {
         }
         .listStyle(.inset)
         .focused($listFocused)
+        .environment(\.listHasKeys, listFocused)
         .onKeyPress(phases: [.down, .repeat]) { ListKeys.press($0, nav, picked: selection != nil, move: move) }
         .onChange(of: nav.listFocus, initial: true) { _, back in
             guard back else { return }
@@ -502,6 +504,7 @@ struct NeedsYouListView: View {
         }
         .listStyle(.inset)
         .focused($listFocused)
+        .environment(\.listHasKeys, listFocused)
         .navigationTitle("Needs you")
         .navigationSubtitle(items.isEmpty ? "" : "\(items.count) waiting")
         .onChange(of: selection) { _, id in

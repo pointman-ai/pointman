@@ -553,6 +553,7 @@ struct Sidebar: View {
         }
         .listStyle(.sidebar)
         .focused($focused)
+        .environment(\.listHasKeys, focused)
         .onChange(of: nav.sidebarFocus, initial: true) { _, now in   // ⌥⌘1: ↑↓ open what they move to
             guard now else { return }
             nav.sidebarFocus = false
