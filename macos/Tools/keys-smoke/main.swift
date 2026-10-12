@@ -299,6 +299,78 @@ Task { @MainActor in
           "first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
     nav.replyFocus = true
     await settle(0.6)
+
+    // 1c. "Show more" (James, thread 1018 [6780]: a click on it did nothing while the thread changed around it, and
+    // worked once he'd left the thread and come back): a long post opened (as Show more opens it, OpenPosts) stays
+    // open with its decision answered (the post edited in place), the agent's status and next post arriving, and the
+    // thread opened again; Show less then folds it. Open, its last step shows (selectable text) and the thread's
+    // content is that much taller; folded again, the content is as short as before (the step's text view can linger). Opened as the button does it: accessibility sees nothing of SwiftUI's here to find
+    // the button by, and clicks felt for down the post land in its selectable text first
+    @MainActor func scrollViews(_ view: NSView) -> [NSScrollView] {
+        ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews)
+    }
+    @MainActor func threadHeight() -> CGFloat {                          // SwiftUI's own scroll view: the thread's
+        scrollViews(window.contentView!).filter { "\(type(of: $0))".contains("Hosting") }.compactMap { $0.documentView?.frame.height }
+            .max() ?? -1
+    }
+    @MainActor func texts(_ view: NSView) -> [String] {
+        ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(texts)
+    }
+    /// the post's last step shows, selectable: only past the fold
+    @MainActor func open() -> Bool { texts(window.contentView!).contains { $0.contains("Step 8:") } }
+    let agent = member(5, "configurate", "Configurate")
+    func post(_ id: Int, _ body: String, by who: [String: Any], at: Double) -> Message {
+        decode(Message.self, ["id": id, "channel_id": 4, "thread_id": 200, "author": who, "body": body, "kind": "message", "meta": [:],
+                              "created_at": at, "deleted": false, "reply_count": 0, "attachments": [], "attachment_count": 0,
+                              "reactions": [], "mentions": []])
+    }
+    let table = "| Provider | Models | Access | Time |\n|---|---|---|---|\n"
+        + (1...6).map { "| P\($0) | model-\($0)a, model-\($0)b | key exists | ~10–60 s |" }.joined(separator: "\n")
+    let planBody = "**Plan: Text to Image node**\n\nNote: two providers.\n\n" + table + "\n\n"
+        + (1...8).map { "Step \($0): a line about the plan, long enough to take a line of its own in the thread." }.joined(separator: "\n\n")
+    var plan = post(2001, planBody, by: agent, at: now - 300)
+    plan.decision = Decision(options: ["Qwen-Image", "Z-Image Turbo", "Skip RunPod for now"], pick: 1, for: [9], asker: "configurate", status: "open")
+    let planThread = decode(ForumThread.self, ["id": 200, "channel_id": 4, "title": "Text to Image", "author": james,
+                                               "created_at": now - 3_600, "kind": "thread", "last_post_at": now - 300, "reply_count": 1,
+                                               "unread": 0, "mentions": 0, "preview": "", "attachments": [], "attachment_count": 0])
+    model.threadCache[200] = ThreadDetail(thread: planThread, posts: [post(2000, "Can you plan the image node?", by: james, at: now - 900), plan])
+    window.makeFirstResponder(nil)
+    nav.show(thread: 200)
+    await settle(1.2)
+    let folded = threadHeight(), foldedShows = open()
+    withAnimation { OpenPosts.shared.toggle(plan.id) }
+    await settle(0.8)
+    let opened = threadHeight(), openShows = open()
+    var answered = plan
+    answered.decision = Decision(options: plan.decision!.options, pick: 1, for: [9], asker: "configurate", status: "answered",
+                                 answer: DecisionAnswer(memberId: 9, handle: "james", choice: 1, text: nil, at: now, messageId: nil))
+    answered.reactions = [Reaction(emoji: "👀", count: 1, handles: ["configurate"], mine: false)]
+    model.edited[200] = [answered]
+    await settle(0.8)
+    let afterEdit = threadHeight(), editShows = open()
+    model.threadStatus[200] = [StatusLine(handle: "configurate", name: "Configurate", state: "working", doing: "Reading", since: now)]
+    model.arrived[200] = [post(2002, "On it: Qwen-Image.", by: agent, at: now)]
+    await settle(0.8)
+    let afterPost = threadHeight(), postShows = open()
+    nav.show(thread: 100)
+    await settle(0.6)
+    nav.show(thread: 200)
+    await settle(1.2)
+    let afterReopen = threadHeight(), reopenShows = open()
+    withAnimation { OpenPosts.shared.toggle(plan.id) }
+    await settle(0.8)
+    let closed = threadHeight(), closedShows = open()
+    let steps = opened - folded                              // what opening it added
+    check("Show more opens a long post; it stays open as the post is edited, the agent posts and the thread opens again; Show less folds it",
+          [foldedShows, openShows, editShows, postShows, reopenShows] == [false, true, true, true, true]
+          && steps > 150 && afterEdit >= opened - 1 && afterPost >= afterEdit - 1 && abs(afterReopen - closed - steps) < 40,
+          "past the fold shows \([foldedShows, openShows, editShows, postShows, reopenShows, closedShows]); thread \(Int(folded)) pt → open "
+          + "\(Int(opened)) → edited \(Int(afterEdit)) → posted \(Int(afterPost)) → opened again \(Int(afterReopen)) → Show less \(Int(closed))")
+    model.threadStatus[200] = nil
+    nav.show(thread: 100)
+    await settle(0.6)
+    nav.replyFocus = true
+    await settle(0.6)
     refill(before)
 
     // 2. the thread list
