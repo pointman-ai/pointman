@@ -80,6 +80,13 @@ enum Fmt {
     }
 }
 
+/// What every link pass leaves alone: `code`, and text that's already a [link](…), whose label may hold escaped
+/// brackets (a board link's "↗ thread 7991 · \[8894\]"): skipping only to the first ], the thread pass linked
+/// "thread 7991" inside it again and the post showed the raw Markdown (James, thread 649 [9103]).
+enum LinkSkip {
+    static let pattern = #"(`+)[\s\S]*?\1|\[(?:\\.|[^\]\\\n])*\]\([^)\s]*\)"#
+}
+
 /// Agents cite threads and posts by number: "thread 217" in a post links to the thread
 /// (messageboard://thread/217), and "[2578]", the way read_thread shows a post, to that post
 /// (messageboard://message/2578), which opens its thread there.
@@ -88,7 +95,7 @@ enum ThreadRefs {
     // a number alone in brackets, not a [link](…), a reference link's [a][b], an escaped \[1\] or an index like rows[2]
     private static let post = try! NSRegularExpression(pattern: #"(?<![\w\\\[\]])\[([1-9]\d*)\](?![(\[\]])"#)
     // left alone: `code` and text that's already a [link](…)
-    private static let skip = try! NSRegularExpression(pattern: #"(`+)[\s\S]*?\1|\[[^\]\n]*\]\([^)\s]*\)"#)
+    private static let skip = try! NSRegularExpression(pattern: LinkSkip.pattern)
 
     static func linkify(_ text: String) -> String {
         let ns = text as NSString
@@ -123,7 +130,7 @@ enum TaskRefs {
 
     private static let ref = try! NSRegularExpression(pattern: #"(?<![\w/\[#=?&.:-])([A-Z][A-Z0-9]{0,9})-([1-9]\d{0,5})(?![\w-])"#)
     // left alone: `code` and text that's already a [link](…)
-    private static let skip = try! NSRegularExpression(pattern: #"(`+)[\s\S]*?\1|\[[^\]\n]*\]\([^)\s]*\)"#)
+    private static let skip = try! NSRegularExpression(pattern: LinkSkip.pattern)
 
     static func linkify(_ text: String, keys: Set<String> = TaskRefs.keys) -> String {
         guard !keys.isEmpty, text.contains("-") else { return text }
@@ -156,7 +163,7 @@ enum BoardLinks {
     private static let url = try! NSRegularExpression(
         pattern: #"(?<![\w(<\[/])(?:pointman|messageboard|dailies)://(?:thread|message|channel|member)/[^\s)\]>"'`]+"#)
     // left alone: `code` and text that's already a [link](…)
-    private static let skip = try! NSRegularExpression(pattern: #"(`+)[\s\S]*?\1|\[[^\]\n]*\]\([^)\s]*\)"#)
+    private static let skip = try! NSRegularExpression(pattern: LinkSkip.pattern)
 
     /// What a link reads as, or nil for one the apps don't open. `thread` gives a thread the app has
     /// loaded, `here` the channel of the post the link is in, and `channel` a channel's name.
@@ -229,7 +236,7 @@ enum GitHubLinks {
 
     private static let url = try! NSRegularExpression(pattern: #"(?<![(<\[])https?://github\.com/[^\s)\]>"']+"#)
     // left alone: `code` and text that's already a [link](…)
-    private static let skip = try! NSRegularExpression(pattern: #"(`+)[\s\S]*?\1|\[[^\]\n]*\]\([^)\s]*\)"#)
+    private static let skip = try! NSRegularExpression(pattern: LinkSkip.pattern)
 
     /// What a GitHub URL points at, or nil for anything else (profiles, settings, gists…).
     static func parse(_ s: String) -> Link? {
@@ -396,7 +403,7 @@ enum ExtensionLinks {
 
     private static let url = try! NSRegularExpression(pattern: #"(?<![(<\[])https://[^\s)\]>"'`]+"#)
     // left alone: `code` and text that's already a [link](…)
-    private static let skip = try! NSRegularExpression(pattern: #"(`+)[\s\S]*?\1|\[[^\]\n]*\]\([^)\s]*\)"#)
+    private static let skip = try! NSRegularExpression(pattern: LinkSkip.pattern)
 
     private static func replace(_ text: String, rules: [Rule], with make: (Link, String) -> String) -> String {
         guard !rules.isEmpty, text.contains("https://") else { return text }

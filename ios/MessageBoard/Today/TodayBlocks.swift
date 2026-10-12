@@ -212,6 +212,7 @@ private struct SwipeActions: ViewModifier {
 struct PaneChecklist: View {
     let id: String
     let checklist: PaneBlock.Checklist
+    @Environment(AppModel.self) private var model: AppModel?
     @Environment(\.paneSend) private var send
     @Environment(\.paneRefused) private var refused
     @Environment(\.openURL) private var openURL
@@ -261,13 +262,14 @@ struct PaneChecklist: View {
                     .onExitCommand { editing = nil; focus = .row(item.id) }
                     #endif
             } else {
-                Text(item.text).font(.subheadline)
+                let shown = TodoText.attributed(item.text, model: model)
+                Text(shown).font(.subheadline)
                     .foregroundStyle(item.done ? .secondary : .primary)
                     .strikethrough(item.done, color: .secondary)
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
-                    .onTapGesture { openOrEdit(item) }
+                    .onTapGesture { openOrEdit(item, shown) }
             }
         }
         .padding(.vertical, Space.xs)
@@ -331,8 +333,8 @@ struct PaneChecklist: View {
         focus = .add                                        // the next one
     }
 
-    private func openOrEdit(_ item: PaneBlock.Check) {
-        if let link = item.link.flatMap(URL.init(string:)) { openURL(link) } else { startEdit(item) }
+    private func openOrEdit(_ item: PaneBlock.Check, _ shown: AttributedString) {
+        if let link = TodoText.link(item.link, in: shown) { openURL(link) } else { startEdit(item) }
     }
 
     private func startEdit(_ item: PaneBlock.Check) {
@@ -448,5 +450,20 @@ extension PaneBlock.Checklist {
             return self
         }
         return PaneBlock.Checklist(items: items, add: add, reorder: reorder)
+    }
+}
+
+/// A todo's text drawn as a post's is (James, thread 649 [9103]): a thread's link as its title, a post's as [N], a
+/// file's short, and task refs and web links as links. A tap on the text opens the todo's own link, else the first
+/// in its text; Edit is in its menu.
+@MainActor
+enum TodoText {
+    static func attributed(_ text: String, model: AppModel?) -> AttributedString {
+        MessageText.attributed(text, thread: { model?.knownThread($0) }, links: model?.linkRules ?? ExtensionLinks.rules)
+    }
+
+    /// What a tap on the text opens: the todo's own link, else the first in its text.
+    static func link(_ own: String?, in text: AttributedString) -> URL? {
+        own.flatMap(URL.init(string:)) ?? text.runs.lazy.compactMap(\.link).first
     }
 }

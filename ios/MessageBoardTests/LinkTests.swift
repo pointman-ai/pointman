@@ -25,6 +25,19 @@ final class LinkTests: XCTestCase {
         XCTAssertEqual(AppModel.route(for: URL(string: "pointman://asset/5?t=12.5&v=3")!), .asset(5, seek: 12.5, version: 3))
     }
 
+    /// A todo's links read as a post's do (James, thread 649 [9103]): a thread's as its name and the post, a web
+    /// page's as a link, and a tap on the text opens the todo's own link, else the first in its text.
+    func testATodosLinksReadAsAPostsDo() {
+        let text = TodoText.attributed("reply to pointman://thread/7991?post=8894 and https://pointman.ai", model: nil)
+        let plain = String(text.characters)
+        XCTAssertEqual(plain, "reply to ↗ thread 7991\u{00A0}·\u{00A0}[8894] and https://pointman.ai", plain)
+        XCTAssertEqual(text.runs.compactMap(\.link).map(\.absoluteString),
+                       ["pointman://thread/7991?post=8894", "https://pointman.ai"])
+        XCTAssertEqual(TodoText.link(nil, in: text)?.absoluteString, "pointman://thread/7991?post=8894")
+        XCTAssertEqual(TodoText.link("pointman://item/MB-12", in: text)?.absoluteString, "pointman://item/MB-12")
+        XCTAssertNil(TodoText.link(nil, in: TodoText.attributed("buy milk", model: nil)))
+    }
+
     /// A link to a post ("[8885]") is looked up for its thread first. When core doesn't answer, it says so and
     /// opens nothing, never a thread by the post's number (shipwright, thread 1018 [8900]).
     func testAPostLinkNeverOpensAThreadByItsNumber() async throws {

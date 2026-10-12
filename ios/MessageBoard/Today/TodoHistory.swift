@@ -310,13 +310,14 @@ struct TodoDayPage: View {
 /// One todo as it was: a tick if it was done (and when), an empty ring if not. Not a button: history is read-only.
 struct TodoHistoryRow: View {
     let todo: Todo
+    @Environment(AppModel.self) private var model: AppModel?
 
     var body: some View {
         HStack(spacing: Space.m) {
             Image(systemName: todo.done ? "checkmark.circle.fill" : "circle")
                 .font(.system(size: 22)).foregroundStyle(todo.done ? AnyShapeStyle(Tone.done) : AnyShapeStyle(.tertiary))
                 .frame(width: 28, height: 28)
-            Text(todo.text).font(.subheadline).foregroundStyle(todo.done ? .secondary : .primary)
+            Text(TodoText.attributed(todo.text, model: model)).font(.subheadline).foregroundStyle(todo.done ? .secondary : .primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let at = TodayText.date(todo.doneAt) {
                 Text(at.formatted(date: .omitted, time: .shortened)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
