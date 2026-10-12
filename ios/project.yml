@@ -8,9 +8,9 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    # Aurelio Inc.'s team (MB-119): empty until its ID is in, so no build registers ai.pointman.ios on
-    # another team (an App ID belongs to the first team that registers it). Simulator builds don't need it.
-    DEVELOPMENT_TEAM: ""
+    # Aurelio Inc.'s team (MB-119; James, thread 8926 [8991]). Device builds sign with its account in Xcode,
+    # or with the App Store Connect key (ios/Tools/testflight)
+    DEVELOPMENT_TEAM: 23RJZS8Y6M
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
