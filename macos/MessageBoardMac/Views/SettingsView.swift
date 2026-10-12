@@ -77,7 +77,7 @@ struct SettingsView: View {
                 PairDeviceView()
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { pairDevice = false } } }
             }
-            .frame(width: 440)
+            .frame(width: 520)                      // the code at 380, for a phone to scan
         }
     }
 }

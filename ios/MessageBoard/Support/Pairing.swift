@@ -55,7 +55,7 @@ enum Pairing {
     static func qr(_ text: String) -> CGImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(text.utf8)
-        filter.correctionLevel = "M"
+        filter.correctionLevel = "L"     // read off a screen, not paper: fewer, bigger squares scan sooner (649 [9157])
         guard let image = filter.outputImage else { return nil }
         return CIContext().createCGImage(image, from: image.extent)
     }
@@ -95,6 +95,12 @@ extension AppModel {
 /// Settings › Pair a device: a QR another device scans to sign in as you, with how long it lasts,
 /// the link to copy (for a Mac, which has no camera to scan with), and a new code once it runs out.
 struct PairDeviceView: View {
+    /// big enough for a phone's camera across a desk: 260 was hard to scan from the Mac (James, thread 649 [9157])
+    #if os(macOS)
+    static let qrSize: CGFloat = 380
+    #else
+    static let qrSize: CGFloat = 340
+    #endif
     @Environment(AppModel.self) private var model
     @State private var code: BoardV1.PairingCode?
     @State private var expires: Double = 0
@@ -114,7 +120,7 @@ struct PairDeviceView: View {
                                 Image(decorative: image, scale: 1).interpolation(.none).resizable().scaledToFit()
                                     .padding(Space.m)
                                     .background(.white, in: RoundedRectangle(cornerRadius: Radius.card))
-                                    .frame(maxWidth: 260)
+                                    .frame(maxWidth: Self.qrSize)
                                     .accessibilityLabel("Pairing code")
                             }
                             Text("Works once, for \(left) more").font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
@@ -146,7 +152,7 @@ struct PairDeviceView: View {
             }
         }
         .padding(Space.xl)
-        .frame(maxWidth: 420)
+        .frame(maxWidth: Self.qrSize + 2 * Space.xl + 40)
         .frame(maxWidth: .infinity)
         .navigationTitle("Pair a device")
         .task { await make() }
