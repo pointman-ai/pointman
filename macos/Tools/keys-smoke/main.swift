@@ -123,6 +123,21 @@ func textView(_ window: NSWindow) -> NSTextView? { window.firstResponder as? NST
     }
 }
 
+/// How often the zoom box's host was asked its fitting size: SwiftUI's measure of an AppKit view, by Auto Layout over
+/// every view in it, which for the zoom box (AppZoom) is every view of the app's.
+var zoomMeasures = 0
+@MainActor func countMeasures(of host: NSView) {
+    let sel = #selector(getter: NSView.fittingSize)
+    guard let method = class_getInstanceMethod(type(of: host), sel) else { return }
+    typealias Getter = @convention(c) (NSView, Selector) -> NSSize
+    let original = unsafeBitCast(method_getImplementation(method), to: Getter.self)
+    let counting: @convention(block) (NSView) -> NSSize = { view in
+        if view.subviews.contains(where: { $0 is ZoomBox }) { zoomMeasures += 1 }
+        return original(view, sel)
+    }
+    method_setImplementation(method, imp_implementationWithBlock(counting))
+}
+
 @MainActor func splitItems(_ view: NSView) -> [NSSplitView] {
     (view as? NSSplitView).map { [$0] } ?? [] + view.subviews.flatMap(splitItems)
 }
@@ -595,6 +610,29 @@ Task { @MainActor in
               && abs(narrower - (size.width - 200) / zoom) < 2 && box.map { abs($0.bounds.width * zoom - $0.frame.width) < 0.5 } == true,
               "window \(Int(start)) → \(Int(dragged)) → \(Int(smaller.width))×\(Int(smaller.height)), content \(Int(wide)) → \(Int(wider)) → \(Int(narrower))")
     }
+    UserDefaults.standard.removeObject(forKey: AppZoom.key)
+    window.setContentSize(size)
+    await settle(0.8)
+
+    // SwiftUI never measures the zoomed content through Auto Layout (thread 1018: the Mac hung there on 12 Oct 07:34 UTC,
+    // and spent half its CPU there for hours): resized, zoomed and typed in, the zoom box's host isn't asked its fitting size
+    if let zoomHost = zoomBox(window.contentView!)?.superview { countMeasures(of: zoomHost) }
+    zoomMeasures = 0
+    for zoom in [1.5, 1] {
+        UserDefaults.standard.set(zoom, forKey: AppZoom.key)
+        for grow in [CGFloat(80), 0] {
+            window.setContentSize(NSSize(width: size.width - 200 + grow, height: size.height - 100 + grow))
+            await settle(0.3)
+        }
+    }
+    nav.replyFocus = true
+    await settle(0.4)
+    await press("a", "b", "c", window: window)
+    await settle(0.4)
+    check("resized, zoomed and typed in, the zoomed content isn't measured by Auto Layout", zoomMeasures == 0,
+          "the zoom box's host asked its fitting size \(zoomMeasures) times")
+    textView(window)?.string = ""
+    window.makeFirstResponder(nil)
     UserDefaults.standard.removeObject(forKey: AppZoom.key)
     window.setContentSize(size)
     await settle(0.8)

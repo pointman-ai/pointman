@@ -128,6 +128,16 @@ private struct ZoomedHost<Content: View>: NSViewRepresentable {
         context.coordinator.host?.rootView = content
         box.zoom = zoom
     }
+
+    /// What it's offered, as the window's content is, and where it's offered nothing, the content's own ideal size.
+    /// Left to SwiftUI, an AppKit view is measured by Auto Layout over every view in it, here every view of the app's,
+    /// each time the window's own SwiftUI updated: the Mac hung in that on 12 Oct and spent half its CPU there for
+    /// hours (thread 1018).
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView box: ZoomBox, context: Context) -> CGSize? {
+        guard proposal.width == nil || proposal.height == nil else { return proposal.replacingUnspecifiedDimensions() }
+        let ideal = box.host.intrinsicContentSize          // SwiftUI's own, in the content's points
+        return CGSize(width: proposal.width ?? max(0, ideal.width) * zoom, height: proposal.height ?? max(0, ideal.height) * zoom)
+    }
 }
 
 /// The content's host: its safe area (under the toolbar) in its own, zoomed, points.
