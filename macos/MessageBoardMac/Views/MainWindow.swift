@@ -182,6 +182,9 @@ struct BoardSplitView: View {
                         if let item = nav.item { ProjectItemView(id: item).id(item) }   // its card, then its thread as the comments
                     }
                     .paneBackdrop(.sky)
+                    // its edge: on the same sky as the board, the columns it covers ended mid-word ("In revie") with
+                    // nothing to show where the card began
+                    .overlay(alignment: .leading) { Rectangle().fill(.separator).frame(width: 1).ignoresSafeArea() }
                     .inspectorColumnWidth(min: 380, ideal: 500, max: 800)
                 }
                 .toolbar {
