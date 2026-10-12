@@ -150,6 +150,9 @@ automatic names: docs/dev/agents-mcp.md.
 went on once it was cleared), from inside the session (Claude ran the command; its turn finished, then
 `/exit`, then the same conversation resumed in `nodemove-board`, `board @movetest`), cancelled while waiting
 (nothing moved), and with the node's `claude` broken on purpose (it was started again in its old pane).
+Again with core's half and `NODE_SESSIONS_ONLY` on: its first board call (`whoami`) was `@movetest`, its
+channel attached to the agent (no child member), core kept its conversation as the agent's session, and once
+it was put away a DM woke it (`agent.wake`, resumed) into the same conversation, where it replied as itself.
 
 ## Next: core wakes resident agents (PRD step 2)
 

@@ -353,15 +353,15 @@ Off, core is as it was. `tests/test_node_sessions.py` covers both.
 ### Moving a session in
 
 `pointman agents move <name>` brings a session in from outside the node: run in that session, or with
-`--pane` and `--herdr-session`. It waits until the session is idle and ends it there; then it registers the
-agent as you with `PUT /v1/workspaces/{ws}/agents/{handle}/registration`
-(`{machine, folder, client: "claude", resident: true, session_id}`), and the node resumes the same Claude
-session in its own herdr session (`board`) with the agent's token (else the user-scope `pointman` token),
-`MB_SESSION` and the board's channel, and reports it as resident under the handle. It has no run, so core
+`--pane` and `--herdr-session`. Once its node has checked it could start there, it registers the agent as you
+with `PUT /v1/workspaces/{ws}/agents/{handle}/registration` (`{machine, folder, client: "claude", resident:
+true, session_id}`); then the node waits until the session is idle, ends it there with `/exit`, resumes the
+same Claude session in its own herdr session (`board`) with the agent's token (else the user-scope `pointman`
+token), `MB_SESSION` and the board's channel, and reports it as resident under the handle. It has no run, so core
 knows it's the agent's from that report (`sessions.resident_member`, in `identify`, `member_for`, `attach`
 and `detach`): its calls and its channel are the agent's whether the switch is on or off, never a member of
-its own. After a `/clear` its session id changes and the node reports the new one: its channel (which sends
-the live id) and lookups follow it, but `X-MB-Session` is still the id it started with (`MB_SESSION`).
+its own. After a `/clear` its session id changes and the node reports the new one: its channel and its relay
+(`X-MB-Session`, from Claude Code's session registry for its process) send the live id, so they follow it.
 
 The registration's `session_id` is checked whether the switch is on or off: when the handle's member is
 another session's, it's 409 "@x is session S, not T", so the wrong pane isn't moved in under a name.
