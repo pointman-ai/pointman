@@ -64,10 +64,15 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
     """A node's resident sessions, as it sees them now (POST /v1/node/agent/resident): one per agent,
     {handle, state, session_id, since, state_since}; replaces its last report. Each keeps when it last
     changed state (the node's `state_since`, else when core first saw that state), so one session's
-    change never resets another's idle clock."""
+    change never resets another's idle clock. An open one's session is its agent's one session from then on
+    (keep_session), when the agent's registered on this machine: a session `pointman agents move` resumed has no
+    run to keep it by, and a session's id changes on /clear, so its next wake after it's put away resumes the
+    conversation it was in (MB-418)."""
     t = db.now()
     before = {r["handle"]: (r["state"], r["state_since"]) for r in conn.execute(
         "SELECT handle, state, state_since FROM resident_sessions WHERE machine = ?", (machine,))}
+    here = {r[0] for r in conn.execute("""SELECT m.handle FROM agent_settings s JOIN members m ON m.id = s.member_id
+                                          WHERE s.machine = ? AND m.despawned_at IS NULL""", (machine,))}
     after = {str(s["handle"])[:64]: str(s.get("state") or "missing")[:16] for s in sessions[:500] if s.get("handle")}
     was = {k: v[0] for k, v in before.items()}
     moved = {k for k in set(was) | set(after) if was.get(k) != after.get(k)
@@ -95,6 +100,8 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
                                 state_since = excluded.state_since, updated_at = excluded.updated_at""",
                          (machine, handle, state, (str(s["session_id"])[:64] if s.get("session_id") else None),
                           s.get("since"), min(since, t), t))
+            if s.get("session_id") and state in OPEN and handle in here:
+                keep_session(conn, handle, str(s["session_id"])[:64])
         db.work_updated(conn, changed)
 
 

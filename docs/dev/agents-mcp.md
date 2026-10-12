@@ -366,7 +366,9 @@ the live id) and lookups follow it, but `X-MB-Session` is still the id it starte
 The registration's `session_id` is checked whether the switch is on or off: when the handle's member is
 another session's, it's 409 "@x is session S, not T", so the wrong pane isn't moved in under a name.
 Otherwise it's kept as the agent's one session (`agent_sessions`), so core's wakes resume it after its node
-puts it away. The node's side, step by step, is in [sessions.md](sessions.md).
+puts it away. Without one, the node's resident report keeps it: an open resident session's id is its agent's
+one session from then on, when the agent's registered on that machine (`waking.report`; after a `/clear`, the
+new id). The node's side, step by step, is in [sessions.md](sessions.md).
 
 ---
 
