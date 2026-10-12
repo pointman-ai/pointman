@@ -484,7 +484,7 @@ struct SignInSection: View {
                 Label { Text("Asking \(form.machine) for a sign-in link…") } icon: { MarkLoader().controlSize(.small) }
             case "code":
                 if let url = now?.url.flatMap(URL.init(string:)) {
-                    Button { openURL(url) } label: { Label("Open the sign-in page", systemImage: "safari") }
+                    Button { openPage(url) } label: { Label("Open the sign-in page", systemImage: "safari") }
                         .accessibilityIdentifier("sign-in-open")
                 }
                 SecureField("Code from the page", text: $code)
@@ -580,7 +580,7 @@ struct SignInSection: View {
         now = s
         if s.state == "code", let link = s.url, opened != link, let url = URL(string: link) {
             opened = link
-            openURL(url)
+            openPage(url)
         }
         if s.state == "done" {
             if let link = opened {
@@ -590,6 +590,24 @@ struct SignInSection: View {
             onDone(s)
         }
     }
+
+    /// The sign-in's page, named for the extension it's for (SignInPages).
+    private func openPage(_ url: URL) {
+        SignInPages.opened(url, by: form.ext)
+        openURL(url)
+    }
+}
+
+/// The pages sign-ins opened, by link, and the extension each is for: the Mac's page panel showing one is
+/// named for it ("Rota"), not for the sign-in site's host (James, Rota thread 8028 [8035]).
+@MainActor
+enum SignInPages {
+    private static var names: [String: String] = [:]
+
+    static func opened(_ url: URL, by ext: String) { names[url.absoluteString] = ext.capitalized }
+
+    /// The extension's name for a page opened with this link; nil for any other page.
+    static func title(for link: String?) -> String? { link.flatMap { names[$0] } }
 }
 
 extension Notification.Name {

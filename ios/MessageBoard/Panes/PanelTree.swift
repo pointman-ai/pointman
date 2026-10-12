@@ -62,7 +62,7 @@ struct PanelContent: Codable, Hashable {
     var version: Int? = nil
     /// the accounts' telemetry panel (`rota/accounts@mac-m4`); nil: the first there is
     var source: String? = nil
-    /// a file's or an artifact's name, for its strip before it loads
+    /// a file's or an artifact's name, for its strip before it loads; a sign-in page's extension, its name
     var title: String? = nil
     /// a terminal panel's session (TerminalSession.id), while one is open in it
     var session: String? = nil

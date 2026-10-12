@@ -791,6 +791,20 @@ Task { @MainActor in
           && nav.panels.focusedPanel?.content?.url == example.absoluteString,
           "browser handled \(inBrowser), pane handled \(inPane), pages \(pagesBefore) → \(pages())")
     check("a mailto: link stays the system's", !nav.handle(URL(string: "mailto:a@b.c")!, links: .pane))
+    // a sign-in's page is named for its extension, not the sign-in site (James, Rota thread 8028 [8035]); the page
+    // panel then shows the example again, as the checks after this one had it
+    let signIn = URL(string: "https://claude.ai/oauth/authorize?code=true&state=smoke")!
+    SignInPages.opened(signIn, by: "rota")
+    _ = nav.handle(signIn, links: .pane)
+    await settle(0.3)
+    let signInPage = nav.panels.focusedPanel?.content
+    _ = nav.handle(example, links: .pane)
+    await settle(0.3)
+    let pageAgain = nav.panels.focusedPanel?.content
+    check("a sign-in's page panel is titled Rota; another page by its host",
+          signInPage?.url == signIn.absoluteString && PanelTitles.title(signInPage, model: model) == "Rota"
+          && pageAgain?.url == example.absoluteString && PanelTitles.title(pageAgain, model: model) == "example.com",
+          "\(PanelTitles.title(signInPage, model: model)) for \(signInPage?.url ?? "-"), then \(PanelTitles.title(pageAgain, model: model))")
 
     // 10. Today by keys (docs/dev/today.md; James, 5179 [5994]): ⌃⌘N goes to Today and types a todo, ⇧⌘Y opens the
     // todos' history and Esc closes it

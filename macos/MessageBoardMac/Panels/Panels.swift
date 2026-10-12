@@ -121,9 +121,11 @@ final class Panels: TileTree {
 
     /// A page from a link in a thread (James, 649 [4330]): in a panel on the thread's right, or in
     /// the page panel that thread opened before (the new page in it). The page takes the focus (James,
-    /// 649 [6610]: it stayed on the thread), as a panel opened any other way does.
+    /// 649 [6610]: it stayed on the thread), as a panel opened any other way does. A sign-in's page is
+    /// named for its extension (SignInPages).
     func openPage(_ url: URL, from thread: Int) {
-        let content = PanelContent(kind: .page, thread: thread, url: url.absoluteString)
+        let content = PanelContent(kind: .page, thread: thread, title: SignInPages.title(for: url.absoluteString),
+                                   url: url.absoluteString)
         if let there = tree.leaves.first(where: { $0.content?.kind == .page && $0.content?.thread == thread }) {
             tree.set(there.id, content: content)
             webPages[there.id]?.show(url)

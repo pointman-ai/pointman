@@ -172,7 +172,7 @@ enum PanelTitles {
         case .terminal:
             return content.session.flatMap { id in model.terminals.first { $0.id.uuidString == id } }
                 .map { "Terminal · \($0.target.machine)" } ?? content.kind.title
-        case .page: return content.url.flatMap { URL(string: $0)?.host() } ?? content.kind.title
+        case .page: return content.title ?? content.url.flatMap { URL(string: $0)?.host() } ?? content.kind.title
         case .pane: return paneTitle(content, model: model)
         case .project: return content.project.map { model.connectedProjects.project($0)?.name ?? $0 } ?? content.kind.title
         default: return content.kind.title
@@ -428,7 +428,7 @@ private struct PanelBody: View {
             // Add to Chat puts what's picked in the thread the page was opened from; a page with none (a
             // layout's, or a GitHub pane saved before github 0.6.0: James, Github thread 8446) in the open one
             if let open = nav.panels.webPage(panel) {
-                PagePane(thread: panel.content?.thread ?? nav.thread ?? 0, open: open, inPanel: true)
+                PagePane(thread: panel.content?.thread ?? nav.thread ?? 0, open: open, inPanel: true, title: panel.content?.title)
                     .id(ObjectIdentifier(open))             // its own web view and delegate, per page
             }
         case .pane?:
