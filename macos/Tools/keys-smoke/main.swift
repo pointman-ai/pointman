@@ -31,6 +31,53 @@ func stop(_ why: String) -> Never {
     exit(1)
 }
 
+/// The main thread's pulse (a timer beating on it), for the paste checks: the longest it went without a beat, and
+/// while armed, a main thread held up past `limit` is sampled to a file and the run ends there as a failure.
+final class Pulse: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last = DispatchTime.now().uptimeNanoseconds
+    private var longest: UInt64 = 0
+    private var armed = false
+    /// `KEYS_SMOKE_STALL=2` samples a shorter stall, to see what it's in
+    static let limit = Double(ProcessInfo.processInfo.environment["KEYS_SMOKE_STALL"] ?? "") ?? 30
+
+    @MainActor func start() {
+        let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in self?.beat() }
+        RunLoop.main.add(timer, forMode: .common)
+        Thread.detachNewThread { [weak self] in
+            while let self {
+                Thread.sleep(forTimeInterval: 0.25)
+                self.watch()
+            }
+        }
+    }
+
+    func arm(_ on: Bool) { lock.withLock { armed = on; last = DispatchTime.now().uptimeNanoseconds; longest = 0 } }
+    var longestMs: Double { lock.withLock { Double(longest) / 1e6 } }
+
+    private func beat() {
+        lock.withLock {
+            let now = DispatchTime.now().uptimeNanoseconds
+            longest = max(longest, now - last)
+            last = now
+        }
+    }
+
+    private func watch() {
+        let held = lock.withLock { armed ? Double(DispatchTime.now().uptimeNanoseconds - last) / 1e9 : 0 }
+        guard held > Self.limit else { return }
+        let out = NSTemporaryDirectory() + "keys-smoke-stall-\(getpid()).txt"
+        let sample = Process()
+        sample.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+        sample.arguments = [String(getpid()), "3", "-file", out]
+        try? sample.run()
+        sample.waitUntilExit()
+        print("FAIL the main thread held up over \(Int(Self.limit)) s; its sample: \(out)")
+        exit(1)
+    }
+}
+let pulse = Pulse()
+
 var results: [(String, Bool, String)] = []
 func check(_ what: String, _ ok: Bool, _ detail: String = "") {
     results.append((what, ok, detail))
@@ -371,6 +418,98 @@ Task { @MainActor in
     await settle(0.6)
     nav.replyFocus = true
     await settle(0.6)
+
+    // 1d. pasting into the reply box (James, thread 1018 [4410]: the app froze on a paste there, most likely of the
+    // install line below): long lines, a word wider than the box, many lines, at the end and mid-text, plain and as
+    // a post's copied text (rich). Each goes in whole, and a long text is set in lines once for each width it's
+    // measured at, not for each of SwiftUI's asks (WrappingFields.Measures: 18,000 characters held the app up for
+    // seconds); and so for resizing the window around it, typing after it and ⇧↩ in it. Held up 3 s: a failure,
+    // with a stall of 30 s sampled (Pulse). A pasteboard of its own: never the clipboard you use
+    let shellLine = #"PATH="$HOME/.cargo/bin:$PATH" sh /private/tmp/claude-501/-Users-jamesbriggs-Documents-message-board/7a3f4116-69be-412b-b4d3-2cdb380e6321/scratchpad/wt-install/node/packaging/install-macos.sh --with-wakes --with-terminals"#
+    let pastes: [(String, String)] = [
+        ("the install line", shellLine),
+        ("it 12 times on one line", Array(repeating: shellLine, count: 12).joined(separator: " ")),
+        ("a 4,000-letter word", String(repeating: "aB3/-x9Q", count: 500)),
+        ("80 lines", (1...80).map { "line \($0): \(shellLine)" }.joined(separator: "\n")),
+        ("Windows line ends and tabs", (1...20).map { "\t\($0)\tcol\tcol" }.joined(separator: "\r\n")),
+    ]
+    let board = NSPasteboard.withUniqueName()
+    @MainActor func paste(_ text: String, rich: Bool) -> Bool {
+        guard let box = replyBox() else { return false }
+        board.clearContents()
+        if rich {                                        // as selected text in a post copies: styled, with a link
+            let styled = NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 15),
+                                                                        .link: URL(string: "https://example.com")!])
+            if let rtf = try? styled.data(from: NSRange(location: 0, length: styled.length),
+                                          documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]) {
+                board.setData(rtf, forType: .rtf)
+            }
+        }
+        board.setString(text, forType: .string)
+        return box.readSelection(from: board)            // what ⌘V does with the clipboard
+    }
+    func plain(_ s: String) -> String { s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n") }
+    var made: Int { WrappingFields.Measures.made }
+    pulse.start()
+    for (name, text) in pastes {
+        for rich in [false, true] {
+            refill("hi ")
+            await settle(0.2)
+            let before = made
+            pulse.arm(true)
+            let took = paste(text, rich: rich)
+            await settle(0.8)
+            let held = pulse.longestMs
+            pulse.arm(false)
+            let got = replyBox()?.string ?? "", set = made - before
+            check("pasting \(name)\(rich ? ", copied from a post" : ""): all of it goes in, set in lines a few times at most",
+                  took && plain(got) == plain("hi " + text) && set <= 6 && held < 3000,
+                  "pasted \(took), \(got.count) of \(3 + text.count) characters, set in lines \(set) times, held up \(Int(held)) ms at most")
+        }
+    }
+    // the install line at every window width over 400 pt (a layout loop needs the text to wrap differently at two
+    // widths a hair apart): no width holds the main thread up
+    refill("hi " + shellLine)
+    await settle(0.4)
+    pulse.arm(true)
+    var slowest = (width: 0.0, ms: 0.0)
+    for step in 0..<200 {
+        let width = size.width - Double(step) * 2
+        pulse.arm(true)
+        window.setContentSize(NSSize(width: width, height: size.height))
+        await settle(0.03)
+        if pulse.longestMs > slowest.ms { slowest = (width, pulse.longestMs) }
+    }
+    pulse.arm(false)
+    window.setContentSize(size)
+    await settle(0.4)
+    check("the install line in the box, the window 1400 to 1002 pt wide in 2 pt steps: never held up 3 s",
+          slowest.ms < 3000, "slowest at \(Int(slowest.width)) pt, \(Int(slowest.ms)) ms")
+    refill("start end")
+    replyBox()?.setSelectedRange(NSRange(location: 6, length: 0))
+    let madeBefore = made
+    pulse.arm(true)
+    let midTook = paste(pastes[3].1, rich: false)
+    await settle(0.8)
+    for width in [size.width - 500, size.width] {        // the box narrower and back, with 80 long lines in it
+        window.setContentSize(NSSize(width: width, height: size.height))
+        await settle(0.6)
+    }
+    await press("z", window: window)
+    let typedAfter = replyBox()?.string ?? ""
+    replyBox()?.setSelectedRange(NSRange(location: 2, length: 0))
+    await press("shift+enter", window: window)
+    let brokenAfter = replyBox()?.string ?? ""
+    let heldMid = pulse.longestMs
+    pulse.arm(false)
+    let setMid = made - madeBefore
+    check("pasting 80 lines mid-text, resizing the window, typing and ⇧↩ after: in place, set in lines once a width or a change",
+          midTook && plain(typedAfter) == plain("start " + pastes[3].1 + "zend") && brokenAfter.hasPrefix("st\nart ") && setMid <= 80
+          && heldMid < 3000,
+          "pasted \(midTook), \(typedAfter.count) characters, starts \(String(brokenAfter.prefix(8)).debugDescription), set in lines \(setMid) times, held up \(Int(heldMid)) ms at most")
+    window.setContentSize(size)
+    await settle(0.4)
+    board.releaseGlobally()
     refill(before)
 
     // 2. the thread list
