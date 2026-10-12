@@ -411,8 +411,9 @@ on `packaging/install-linux.sh`, which runs it as a systemd user service).
 Core can't make a node open a shell, type into a session or press an answer: those need a signature from
 a device the person pinned **at this machine**.
 
-- **Pinning:** `pointman init` pins your network's first device (the one that's in without being let in),
-  after you compare its fingerprint with Settings › This device on it. It asks core for the workspace
+- **Pinning:** `pointman init` pins your network's first device (the one that's in without being let in and
+  is pinned on every machine; init asks while that isn't settled), after you compare its fingerprint with
+  Settings › This device on it. It asks core for the workspace
   owners' devices (`GET /v1/node/devices`, with the node's token), works out each listed key's fingerprint
   itself, and pins the one that matches, with the workspace it signs for: `devices = [{name, key,
   fingerprint, handle, added}]` and `workspace` in node-allow.toml. Core can list a key of its own, but

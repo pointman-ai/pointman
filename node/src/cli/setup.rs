@@ -372,9 +372,11 @@ fn set_name(path: &Path, name: &str) -> Result<()> {
 /// `pointman init`'s devices (MB-324; James, 1018 [8579], [8580], [8605]): your devices are one network, and a
 /// machine trusts it through the one device it pins itself, your network's first device, so core can't add
 /// one. Core lists the workspace owners' devices; init asks once to compare the first device's fingerprint
-/// with Settings › This device on it, and pins it on a yes. With none in yet, the devices are offered one at a
-/// time until a yes, and that one becomes the first device. `--trust-device FP` names it without asking.
-/// False when one named wasn't pinned.
+/// with Settings › This device on it, and pins it on a yes. While which is the first device isn't settled (no
+/// device that's in without a join is pinned on every machine, or several are: shipwright, 8284 [8667]), it
+/// says so and offers them in turn, never picking one itself. With none in yet, the devices are offered in
+/// turn, and the one pinned becomes the first device. `--trust-device FP` names it without asking. False when
+/// one named wasn't pinned.
 fn trust_devices(
     named: &[String],
     allow_file: &Path,
@@ -382,7 +384,7 @@ fn trust_devices(
     out: &mut dyn Write,
     trust: Trust,
 ) -> Result<bool> {
-    use super::devices::{fingerprint_of, first_device};
+    use super::devices::{fingerprint_of, first_device, unsettled, First};
     if !named.is_empty() {
         // every one, even after one fails
         let pinned: Vec<bool> = named.iter().map(|fp| (trust.pin)(fp)).collect();
@@ -402,62 +404,77 @@ fn trust_devices(
         let name = d["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("a device").to_string();
         fingerprint_of(d).map(|fp| (fp, name))
     };
-    if let Some((fp, name)) = first_device(&listed).and_then(named_fp) {
-        if pinned.contains(&fp) {
-            return Ok(true);
-        }
-        if !m.tty() {
+    let (offered, intro, none) = match first_device(&listed) {
+        First::Is(first) => {
+            let Some((fp, name)) = named_fp(first) else { return Ok(true) };
+            if pinned.contains(&fp) {
+                return Ok(true);
+            }
+            if !m.tty() {
+                writeln!(
+                    out,
+                    "Your devices work here once this machine trusts your network's first device, {name} ({fp}). \
+                     Compare its fingerprint with Settings › This device on it, then: pointman init --trust-device \
+                     {fp}"
+                )?;
+                return Ok(true);
+            }
             writeln!(
                 out,
-                "Your devices work here once this machine trusts your network's first device, {name} ({fp}). \
-                 Compare its fingerprint with Settings › This device on it, then: pointman init --trust-device {fp}"
+                "Your devices work here once this machine trusts your network's first device. Compare this \
+                 fingerprint with Settings › This device on {name}."
             )?;
+            out.flush()?;
+            let said = m.ask(&format!("Trust {name} ({fp}) here? [y/N] ")).unwrap_or_default();
+            if !(matches!(said.trim().to_lowercase().as_str(), "y" | "yes") && (trust.pin)(&fp)) {
+                writeln!(out, "Not pinned: nothing from your devices opens here until init pins {name}")?;
+            }
             return Ok(true);
         }
-        writeln!(
-            out,
-            "Your devices work here once this machine trusts your network's first device. Compare this \
-             fingerprint with Settings › This device on {name}."
-        )?;
-        out.flush()?;
-        let said = m.ask(&format!("Trust {name} ({fp}) here? [y/N] ")).unwrap_or_default();
-        if !(matches!(said.trim().to_lowercase().as_str(), "y" | "yes") && (trust.pin)(&fp)) {
-            writeln!(out, "Not pinned: nothing from your devices opens here until init pins {name}")?;
+        First::Unsettled { unjoined, everywhere } => {
+            let candidates: Vec<(String, String)> = if everywhere.is_empty() { &unjoined } else { &everywhere }
+                .iter()
+                .filter_map(|d| named_fp(d))
+                .collect();
+            if candidates.iter().any(|(fp, _)| pinned.contains(fp)) {
+                return Ok(true);
+            }
+            let intro = format!(
+                "{}. Pin the one that is: compare its fingerprint with Settings › This device on it.",
+                unsettled(&everywhere)
+            );
+            (candidates, intro, "None pinned: nothing from your devices opens here until init pins your first device")
         }
-        return Ok(true);
-    }
-    // none in yet: the one pinned here becomes the network's first device
-    if !pinned.is_empty() {
-        return Ok(true); // core hears of it in this node's next heartbeat
-    }
-    let devices: Vec<(String, String)> = listed.iter().filter_map(named_fp).collect();
-    if devices.is_empty() {
-        writeln!(
-            out,
-            "No phone or Mac of yours has its app set up yet. Once one has, pointman init --trust-device \
-             <fingerprint> pins it here (it's under Settings › This device)"
-        )?;
-        return Ok(true);
-    }
+        First::NoneIn => {
+            if !pinned.is_empty() {
+                return Ok(true); // core hears of it in this node's next heartbeat
+            }
+            let devices: Vec<(String, String)> = listed.iter().filter_map(named_fp).collect();
+            if devices.is_empty() {
+                writeln!(
+                    out,
+                    "No phone or Mac of yours has its app set up yet. Once one has, pointman init --trust-device \
+                     <fingerprint> pins it here (it's under Settings › This device)"
+                )?;
+                return Ok(true);
+            }
+            let intro = "None of your devices is in yet: the one you trust here becomes your network's first device, \
+                         and the rest join from it. Compare the fingerprint with Settings › This device on that phone \
+                         or Mac."
+                .to_string();
+            (devices, intro, "None pinned: nothing from your devices opens here until init pins one")
+        }
+    };
     if !m.tty() {
-        writeln!(
-            out,
-            "None of your devices is in yet. The one pinned here becomes your network's first device, and the \
-             rest join from it. Compare its fingerprint with Settings › This device on it, then: pointman init \
-             --trust-device <fingerprint>"
-        )?;
-        for (fp, name) in &devices {
+        writeln!(out, "{intro} Then: pointman init --trust-device <fingerprint>")?;
+        for (fp, name) in &offered {
             writeln!(out, "  {fp}  {name}")?;
         }
         return Ok(true);
     }
-    writeln!(
-        out,
-        "None of your devices is in yet: the one you trust here becomes your network's first device, and the \
-         rest join from it. Compare the fingerprint with Settings › This device on that phone or Mac."
-    )?;
+    writeln!(out, "{intro}")?;
     out.flush()?;
-    for (fp, name) in &devices {
+    for (fp, name) in &offered {
         let said = m.ask(&format!("Trust {name} ({fp}) here? [y/N] ")).unwrap_or_default();
         if matches!(said.trim().to_lowercase().as_str(), "y" | "yes") && (trust.pin)(fp) {
             writeln!(
@@ -467,7 +484,7 @@ fn trust_devices(
             return Ok(true);
         }
     }
-    writeln!(out, "None pinned: nothing from your devices opens here until init pins one")?;
+    writeln!(out, "{none}")?;
     Ok(true)
 }
 
@@ -2129,25 +2146,27 @@ mod tests {
     }
 
     /// A device as core lists it, with a real key: its fingerprint is worked out from that.
-    fn listed_device(seed: u8, name: &str, state: &str, by: Option<&str>) -> (Value, String) {
+    fn listed_device(seed: u8, name: &str, state: &str, by: Option<&str>, on: &[&str]) -> (Value, String) {
         use base64::Engine;
         let sk = p256::ecdsa::SigningKey::from_slice(&[seed; 32]).unwrap();
         let key =
             base64::engine::general_purpose::STANDARD.encode(sk.verifying_key().to_encoded_point(false).as_bytes());
         let fp = crate::signed::fingerprint(&key).unwrap();
-        (json!({"fingerprint": "0000-0000-0000-0000", "key": key, "name": name, "state": state, "approved_by": by}), fp)
+        let d = json!({"fingerprint": "0000-0000-0000-0000", "key": key, "name": name, "state": state,
+                       "approved_by": by, "roots_on": on});
+        (d, fp)
     }
 
     #[test]
     fn init_pins_your_networks_first_device() {
         let home = scratch("trust");
         let allow = home.join("node-allow.toml");
-        // core's order, oldest first: the first device is the oldest that's in and wasn't let in
-        let (old, _) = listed_device(1, "Old iPad", "waiting", None);
-        let (mac, mac_fp) = listed_device(2, "Mac", "root", None);
-        let (phone, _) = listed_device(3, "iPhone", "joined", Some(&mac_fp));
-        let (by_hand, _) = listed_device(4, "iPhone 2", "root", None);
-        let network = vec![old.clone(), mac, phone, by_hand];
+        // the first device: in, with no join, and pinned on every machine (core lists them oldest first)
+        let (old, _) = listed_device(1, "Old iPad", "waiting", None, &[]);
+        let (by_hand, by_hand_fp) = listed_device(4, "iPhone 2", "root", None, &["mac-m4"]);
+        let (mac, mac_fp) = listed_device(2, "Mac", "root", None, &["nixos", "mac-m4"]);
+        let (phone, _) = listed_device(3, "iPhone", "joined", Some(&mac_fp), &[]);
+        let network = vec![old.clone(), by_hand.clone(), mac.clone(), phone];
         let pinned = std::cell::RefCell::new(Vec::<String>::new());
         let mut pin = |fp: &str| {
             pinned.borrow_mut().push(fp.to_string());
@@ -2187,9 +2206,45 @@ mod tests {
         assert_eq!(m.asked.len(), 1);
         assert!(text(out).ends_with("Not pinned: nothing from your devices opens here until init pins Mac\n"));
 
+        // two pinned on every machine with no join: not settled, so both are offered and neither picked
+        let (both, both_fp) = listed_device(4, "iPhone 2", "root", None, &["mac-m4", "nixos"]);
+        let mut two = || Some(vec![both.clone(), mac.clone()]);
+        let mut m = Fake { tty: true, typed: vec!["n".into(), "y".into()], ..Default::default() };
+        let mut out = Vec::new();
+        pinned.borrow_mut().clear();
+        assert!(trust_devices(&[], &allow, &mut m, &mut out, Trust { listed: &mut two, pin: &mut pin }).unwrap());
+        assert_eq!(
+            m.asked,
+            [format!("Trust iPhone 2 ({both_fp}) here? [y/N] "), format!("Trust Mac ({mac_fp}) here? [y/N] ")]
+        );
+        assert_eq!(*pinned.borrow(), [mac_fp.as_str()]);
+        let said = text(out);
+        assert!(
+            said.starts_with(
+                "iPhone 2 and Mac are each pinned on every machine without being let in, so your network's first \
+                 device isn't settled. Pin the one that is: compare its fingerprint with Settings › This device on \
+                 it.\n"
+            ),
+            "{said}"
+        );
+        // none pinned everywhere: each that's in without a join is offered; nobody there, listed
+        let (apart, _) = listed_device(2, "Mac", "root", None, &["nixos"]);
+        let mut split = || Some(vec![old.clone(), by_hand.clone(), apart.clone()]);
+        let mut m = Fake::default();
+        let mut out = Vec::new();
+        assert!(trust_devices(&[], &allow, &mut m, &mut out, Trust { listed: &mut split, pin: &mut pin }).unwrap());
+        assert_eq!(
+            text(out),
+            format!(
+                "No device of yours is pinned on every machine yet, so your network's first device isn't settled. \
+                 Pin the one that is: compare its fingerprint with Settings › This device on it. Then: pointman \
+                 init --trust-device <fingerprint>\n  {by_hand_fp}  iPhone 2\n  {mac_fp}  Mac\n"
+            )
+        );
+
         // none in yet: offered in turn until a yes, which becomes the first device
-        let (a, _) = listed_device(5, "", "waiting", None);
-        let (b, b_fp) = listed_device(6, "iPhone", "waiting", None);
+        let (a, _) = listed_device(5, "", "waiting", None, &[]);
+        let (b, b_fp) = listed_device(6, "iPhone", "waiting", None, &[]);
         let mut fresh = || Some(vec![a.clone(), b.clone()]);
         let mut m = Fake { tty: true, typed: vec!["".into(), "yes".into()], ..Default::default() };
         let mut out = Vec::new();
@@ -2217,19 +2272,22 @@ mod tests {
             .unwrap());
         assert!(text(out).starts_with("No phone or Mac of yours has its app set up yet."));
 
-        // the first device pinned here already: nothing to ask
+        // the first device pinned here already: nothing to ask; nor while unsettled, with one of them pinned
         std::fs::write(
             &allow,
             format!(
                 "workspace = \"ws_1\"\n[[devices]]\nname = \"Mac\"\nkey = \"{}\"\nfingerprint = \"{mac_fp}\"\n",
-                network[1]["key"].as_str().unwrap()
+                mac["key"].as_str().unwrap()
             ),
         )
         .unwrap();
-        let mut m = Fake { tty: true, typed: vec!["y".into()], ..Default::default() };
-        let mut out = Vec::new();
-        assert!(trust_devices(&[], &allow, &mut m, &mut out, Trust { listed: &mut l, pin: &mut pin }).unwrap());
-        assert!(out.is_empty() && m.asked.is_empty());
+        for list in [network.clone(), vec![both.clone(), mac.clone()]] {
+            let mut m = Fake { tty: true, typed: vec!["y".into()], ..Default::default() };
+            let mut out = Vec::new();
+            let mut l = || Some(list.clone());
+            assert!(trust_devices(&[], &allow, &mut m, &mut out, Trust { listed: &mut l, pin: &mut pin }).unwrap());
+            assert!(out.is_empty() && m.asked.is_empty());
+        }
     }
 
     #[test]

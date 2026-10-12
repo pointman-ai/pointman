@@ -4,7 +4,7 @@
 //! device `pointman init` pins, your network's first device. Core can't add one. A machine that's in lets a
 //! device in itself (`sudo pointman devices add`, [8608], [8628]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -64,10 +64,53 @@ pub fn is_in(d: &Value) -> bool {
     matches!(d["state"].as_str(), Some("root" | "joined"))
 }
 
-/// Your network's first device: the oldest that's in without being let in (core lists them oldest first). Every
-/// other device's joins lead back to it, so it's the one a machine pins (James, 1018 [8580]).
-pub fn first_device(devices: &[Value]) -> Option<&Value> {
-    devices.iter().find(|d| is_in(d) && d["approved_by"].is_null())
+/// What's known of your network's first device, the one a machine pins (James, 1018 [8580]; shipwright, 8284
+/// [8587], [8667]): the device that's in without being let in and is pinned on every machine, as the apps read
+/// it. Every other device's joins lead back to it.
+pub enum First<'a> {
+    /// That device.
+    Is(&'a Value),
+    /// None of the devices that are in without a join is pinned on every machine, or more than one is: which is
+    /// the first device isn't settled, and it's asked, never guessed. Those devices, and the ones of them pinned
+    /// everywhere.
+    Unsettled { unjoined: Vec<&'a Value>, everywhere: Vec<&'a Value> },
+    /// None of your devices is in yet: the one a machine pins first becomes the first device.
+    NoneIn,
+}
+
+/// The machines that pinned a device (core's `roots_on`).
+fn roots_on(d: &Value) -> BTreeSet<&str> {
+    d["roots_on"].as_array().map(Vec::as_slice).unwrap_or_default().iter().filter_map(Value::as_str).collect()
+}
+
+/// In without a join, and pinned on every machine any device is pinned on: nothing lets such a device in.
+fn pinned_everywhere(devices: &[Value], d: &Value) -> bool {
+    let every: BTreeSet<&str> = devices.iter().flat_map(roots_on).collect();
+    is_in(d) && d["approved_by"].is_null() && !every.is_empty() && roots_on(d).is_superset(&every)
+}
+
+pub fn first_device(devices: &[Value]) -> First<'_> {
+    let unjoined: Vec<&Value> = devices.iter().filter(|d| is_in(d) && d["approved_by"].is_null()).collect();
+    if unjoined.is_empty() {
+        return First::NoneIn;
+    }
+    let everywhere: Vec<&Value> = unjoined.iter().copied().filter(|d| pinned_everywhere(devices, d)).collect();
+    match everywhere.as_slice() {
+        [one] => First::Is(one),
+        _ => First::Unsettled { unjoined, everywhere },
+    }
+}
+
+/// Why the first device isn't settled, as a sentence's start, for `devices` and `init`.
+pub fn unsettled(everywhere: &[&Value]) -> String {
+    let names: Vec<&str> = everywhere.iter().map(|d| d["name"].as_str().unwrap_or("a device")).collect();
+    match names.as_slice() {
+        [] => "No device of yours is pinned on every machine yet, so your network's first device isn't settled".into(),
+        _ => format!(
+            "{} are each pinned on every machine without being let in, so your network's first device isn't settled",
+            names.join(" and ")
+        ),
+    }
 }
 
 /// A device's fingerprint, from its key: never core's word for it.
@@ -113,7 +156,7 @@ pub fn pin(file: &Path, fingerprint: &str) -> Result<String> {
         format!("{} (@{}, {}) is pinned here, for workspace {ws}", device.name, device.handle, device.fingerprint);
     let devices = got["devices"].as_array().map(Vec::as_slice).unwrap_or_default();
     Ok(match first_device(devices) {
-        Some(first) if fingerprint_of(first).as_deref() != Some(device.fingerprint.as_str()) => format!(
+        First::Is(first) if fingerprint_of(first).as_deref() != Some(device.fingerprint.as_str()) => format!(
             "{pinned}. Your network's first device is {} ({}): with it pinned, every device of yours that's in \
              works here",
             first["name"].as_str().unwrap_or("a device"),
@@ -191,8 +234,13 @@ pub fn join(
     if !d["approved_by"].is_null() {
         bail!("{name} is in already");
     }
-    if first_device(devices).is_some_and(|f| fingerprint_of(f).as_deref() == Some(fp.as_str())) {
-        bail!("{name} is your network's first device: it lets the others in, and nothing lets it in");
+    if pinned_everywhere(devices, d) {
+        match first_device(devices) {
+            First::Is(_) => {
+                bail!("{name} is your network's first device: it lets the others in, and nothing lets it in")
+            }
+            _ => bail!("{name} is pinned on every machine: nothing lets it in"),
+        }
     }
     let Some(id) = d["id"].as_str().filter(|i| !i.is_empty()) else { bail!("core didn't say {name}'s id") };
     let payload: BTreeMap<&str, Value> = BTreeMap::from([
@@ -227,13 +275,17 @@ pub fn list(file: &Path, listed: Result<&Value, String>) -> Result<Vec<String>> 
                 let fp = signed::normalize(fp);
                 devices.iter().find(|(f, _)| *f == fp).and_then(|(_, d)| d["name"].as_str()).map_or(fp, str::to_string)
             };
-            let first = first_device(all).and_then(fingerprint_of);
+            let first = first_device(all);
+            let first_fp = match &first {
+                First::Is(d) => fingerprint_of(d),
+                _ => None,
+            };
             for (fp, d) in &devices {
                 let (name, handle) = (d["name"].as_str().unwrap_or("a device"), d["handle"].as_str().unwrap_or(""));
                 let state = match d["approved_by"].as_str() {
                     _ if !is_in(d) => "Waiting: let it in from Settings › Devices on one that's in".to_string(),
                     Some(by) => format!("In, let in by {}", name_of(by)),
-                    None if first.as_deref() == Some(fp.as_str()) => "In, your network's first device".to_string(),
+                    None if first_fp.as_deref() == Some(fp.as_str()) => "In, your network's first device".to_string(),
                     None => "In".to_string(),
                 };
                 lines.push(format!("  {fp}  {name} (@{handle})  {state}"));
@@ -242,13 +294,17 @@ pub fn list(file: &Path, listed: Result<&Value, String>) -> Result<Vec<String>> 
             if known.is_empty() {
                 lines.push("  (core lists none: a device's app adds it once it's paired)".into());
             }
-            match &first {
-                Some(fp) if !pinned(fp) => footer.push(format!(
+            match (&first, &first_fp) {
+                (First::Is(_), Some(fp)) if !pinned(fp) => footer.push(format!(
                     "This machine doesn't trust your network yet: pointman init pins your network's first device, \
                      {} ({fp})",
                     name_of(fp)
                 )),
-                None if allow.devices.is_empty() && !known.is_empty() => footer.push(
+                (First::Unsettled { everywhere, .. }, _) => {
+                    let ask = if allow.devices.is_empty() { ": pointman init asks which it is" } else { "" };
+                    footer.push(format!("{}{ask}", unsettled(everywhere)));
+                }
+                (First::NoneIn, _) if allow.devices.is_empty() && !known.is_empty() => footer.push(
                     "None of your devices is in yet: the one pointman init pins here becomes your network's \
                      first device"
                         .into(),
@@ -305,16 +361,17 @@ mod tests {
         let file = dir.join("allow.toml");
         let (mac, phone, ipad) = (device(1, "Mac"), device(2, "iPhone"), device(4, "iPad"));
         let (by_hand, old) = (device(5, "iPhone 2"), device(3, "Mac (old key)"));
-        let row = |d: &signed::Device, state: &str, by: Value| {
+        let row = |d: &signed::Device, state: &str, by: Value, on: Value| {
             json!({"fingerprint": d.fingerprint, "key": d.key, "name": d.name, "handle": "james",
-                   "state": state, "approved_by": by, "roots_on": ["studio"]})
+                   "state": state, "approved_by": by, "roots_on": on})
         };
         let core = json!({"ws": "ws_1", "devices": [
-            row(&mac, "root", Value::Null),
+            // pinned on every machine, with no join: the first device
+            row(&mac, "root", Value::Null, json!(["studio", "nixos"])),
             // approved_by as core writes it, lower case: named by the key's fingerprint
-            row(&phone, "joined", json!(mac.fingerprint.to_lowercase())),
-            // pinned by hand before the network was one, and not let in yet
-            row(&by_hand, "root", Value::Null),
+            row(&phone, "joined", json!(mac.fingerprint.to_lowercase()), json!([])),
+            // pinned by hand on one machine before the network was one, and not let in yet
+            row(&by_hand, "root", Value::Null, json!(["studio"])),
             // core's fingerprint is never the one used: the key's is
             {"fingerprint": "0000-0000-0000-0000", "key": ipad.key, "name": "iPad", "handle": "james",
              "state": "waiting", "approved_by": null, "roots_on": []}]});
@@ -362,8 +419,26 @@ mod tests {
         assert!(remove(&file, &old.fingerprint.to_lowercase()).unwrap().contains("(1 left)"));
         assert!(remove(&file, &old.fingerprint).unwrap_err().to_string().contains("no device"));
 
+        // two pinned on every machine with no join, or none: not settled, and never guessed
+        let two = json!({"ws": "ws_1", "devices": [row(&mac, "root", Value::Null, json!(["studio", "nixos"])),
+            row(&by_hand, "root", Value::Null, json!(["nixos", "studio"]))]});
+        let lines = list(&dir.join("none.toml"), Ok(&two)).unwrap();
+        assert_eq!(lines[1], format!("  {}  Mac (@james)  In", mac.fingerprint));
+        assert_eq!(
+            lines[3],
+            "Mac and iPhone 2 are each pinned on every machine without being let in, so your network's first device \
+             isn't settled: pointman init asks which it is"
+        );
+        let apart = json!({"ws": "ws_1", "devices": [row(&mac, "root", Value::Null, json!(["studio"])),
+            row(&by_hand, "root", Value::Null, json!(["nixos"]))]});
+        let lines = list(&file, Ok(&apart)).unwrap();
+        assert_eq!(
+            lines[3],
+            "No device of yours is pinned on every machine yet, so your network's first device isn't settled"
+        );
+
         // none in yet: pinning one makes it the first device
-        let waiting = json!({"ws": "ws_1", "devices": [row(&ipad, "waiting", Value::Null)]});
+        let waiting = json!({"ws": "ws_1", "devices": [row(&ipad, "waiting", Value::Null, json!([]))]});
         let empty = dir.join("empty.toml");
         let lines = list(&empty, Ok(&waiting)).unwrap();
         assert_eq!(
@@ -381,8 +456,9 @@ mod tests {
         let (mac, ipad, twin, phone) =
             (device(1, "Mac"), device(4, "James's iPad"), device(5, "Twin"), device(2, "iPhone"));
         let row = |d: &signed::Device, id: &str, state: &str, by: Value| {
+            let on = if d.name == "Mac" { json!(["mac-m4", "nixos"]) } else { json!([]) };
             json!({"id": id, "fingerprint": "", "key": d.key, "name": d.name, "handle": "james", "state": state,
-                   "approved_by": by, "kind": "app", "roots_on": []})
+                   "approved_by": by, "kind": "app", "roots_on": on})
         };
         let mut studio = row(&mac, "dev_9", "joined", json!(mac.fingerprint));
         studio["key"] = json!(super::super::machine::public_key(&machine));
@@ -422,6 +498,19 @@ mod tests {
         assert_eq!(refused("iphone"), "iPhone is in already");
         assert_eq!(refused("Twin"), "2 devices are called Twin: name one by its fingerprint (pointman devices)");
         assert_eq!(refused("nobody"), "no device nobody among your devices: pointman devices lists them");
+
+        // a second root pinned everywhere isn't let in either; a root on one machine only is (D8B2, 8284 [8667])
+        let (mac2, d8) = (device(6, "Mac 2"), device(7, "D8"));
+        let mut two = core.clone();
+        let list = two["devices"].as_array_mut().unwrap();
+        list.push(json!({"id": "dev_6", "key": mac2.key, "name": "Mac 2", "state": "root", "approved_by": null,
+                         "roots_on": ["nixos", "mac-m4"]}));
+        list.push(json!({"id": "dev_7", "key": d8.key, "name": "D8", "state": "root", "approved_by": null,
+                         "roots_on": ["mac-m4"]}));
+        let refused = |which: &str| join(&two, which, &machine, 1, &"00".repeat(16)).unwrap_err().to_string();
+        assert_eq!(refused("Mac 2"), "Mac 2 is pinned on every machine: nothing lets it in");
+        assert_eq!(refused("Mac"), "Mac is pinned on every machine: nothing lets it in");
+        assert_eq!(join(&two, "d8", &machine, 1, &"00".repeat(16)).unwrap().0, "/v1/node/devices/dev_7/join");
     }
 
     #[test]

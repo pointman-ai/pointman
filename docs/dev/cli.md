@@ -86,10 +86,12 @@ Sets this machine up as a node, in three steps:
    kept unless you pass `--force`.
 2. **Pins your network's first device.** Your devices are one network (terminals-signing.md, "One check
    per device"): a device that's in works on every machine, and a machine trusts the network through the
-   one device it pins, your network's first device (the one that's in without being let in). init shows
-   its name and fingerprint once: compare it with Settings › This device on it, then say yes. With none of
-   your devices in yet, it offers them one at a time, and the one you pin becomes the first device. A
-   machine that pins it already isn't asked. `--trust-device FP` pins it without asking.
+   one device it pins, your network's first device: the one that's in without being let in and is pinned
+   on every machine. init shows its name and fingerprint once: compare it with Settings › This device on
+   it, then say yes. While that isn't settled (no such device, or two), init says so and offers the
+   candidates in turn rather than picking one. With none of your devices in yet, it offers them one at a
+   time, and the one you pin becomes the first device. A machine that pins it already isn't asked.
+   `--trust-device FP` pins it without asking.
 3. **Starts the node as a background service** (launchd on a Mac, a systemd user unit on Linux), which
    runs at login and restarts it if it stops. `--no-service` skips it.
 4. **Makes the machine's key,** with `sudo pointman machine key` (sudo asks for your password; with
@@ -144,11 +146,12 @@ pointman devices remove 3F2A-91C0-77DE-1B44   # unpin a device pinned here
 ```
 
 - **`list`** (the default) reads `GET /v1/node/devices` with this machine's token. It says if this machine
-  doesn't pin your first device yet, and shows a pinned key core no longer has (an old key after a
-  reinstall), with the command that removes it.
+  doesn't pin your first device yet, or that which it is isn't settled, and shows a pinned key core no
+  longer has (an old key after a reinstall), with the command that removes it.
 - **`add`** lets a waiting device in from this machine, as **Let in** does on a phone or Mac. It signs
   `device.join` with the machine's key (`pointman machine key`), so it needs sudo, and sudo's password is
-  the check. The machine must be in itself. The first device is never let in: it lets the others in.
+  the check. The machine must be in itself. A device pinned on every machine, like the first device, is
+  never let in: it lets the others in.
 - **`remove`** only unpins here: to take a device out everywhere, Remove it under Settings › Devices.
 
 Like `allow`, agents can't run these without asking.
