@@ -304,6 +304,8 @@ pub struct Options {
     pub state_dir: PathBuf,
     /// Signed requests' nonces, shared with terminals and answers.
     pub nonces: Arc<Nonces>,
+    /// The devices that joined the network (joined.rs).
+    pub joined: Arc<crate::joined::Joined>,
 }
 
 pub struct Permissions {
@@ -322,10 +324,16 @@ impl Permissions {
     }
 
     pub async fn perform(&self, cmd: &Command) -> Outcome {
+        // the devices a signature may come from: pinned here, and the signer if it joined
+        let devices = match (cmd.params.get("signed").filter(|v| !v.is_null()), Allow::load(&self.opts.allow_file)) {
+            (Some(signed), Ok(allow)) => self.opts.joined.devices(signed, &allow).await,
+            (_, Ok(allow)) => allow.devices,
+            _ => vec![],
+        };
         let done = match cmd.kind.as_str() {
             LIST_KIND => self.list(cmd),
-            FOLDER_KIND => self.allow_folder(cmd),
-            _ => self.add(cmd),
+            FOLDER_KIND => self.allow_folder(cmd, &devices),
+            _ => self.add(cmd, &devices),
         };
         match done {
             Ok((message, result)) => Outcome { status: "done", message, result: Some(result) },
@@ -350,7 +358,7 @@ impl Permissions {
     /// `folder.allow`: a folder a spawn asked for, allowed on a person's device. Checked as `permission.add`
     /// is (the signature, the request once), then made and added to node-allow.toml's folders. Never `/` or
     /// the home folder itself: an agent there could reach everything.
-    fn allow_folder(&self, cmd: &Command) -> Result<(String, Value), String> {
+    fn allow_folder(&self, cmd: &Command, devices: &[signed::Device]) -> Result<(String, Value), String> {
         let m = &self.opts.machine;
         if let Some(other) = cmd.machine.as_deref().filter(|x| x != m) {
             return Err(format!("this is for machine {other}; this node is on {m}"));
@@ -373,7 +381,7 @@ impl Permissions {
             .get("signed")
             .filter(|v| !v.is_null())
             .ok_or_else(|| format!("allowing a folder has to be signed by a device {m} trusts"))?;
-        let here = Here { machine: m, workspace: allow.workspace.as_deref(), devices: &allow.devices };
+        let here = Here { machine: m, workspace: allow.workspace.as_deref(), devices };
         let v = signed::verify(signed, FOLDER_KIND, &here, &self.opts.nonces)?;
         v.matches(&[("request", field("request")), ("folder", field("folder"))])?;
         let request =
@@ -410,7 +418,7 @@ impl Permissions {
     }
 
     /// `permission.add`: checked (module docs), then written.
-    fn add(&self, cmd: &Command) -> Result<(String, Value), String> {
+    fn add(&self, cmd: &Command, devices: &[signed::Device]) -> Result<(String, Value), String> {
         let m = &self.opts.machine;
         if let Some(other) = cmd.machine.as_deref().filter(|x| x != m) {
             return Err(format!("this is for machine {other}; this node is on {m}"));
@@ -441,7 +449,7 @@ impl Permissions {
             .get("signed")
             .filter(|v| !v.is_null())
             .ok_or_else(|| format!("adding a permission rule has to be signed by a device {m} trusts"))?;
-        let here = Here { machine: m, workspace: allow.workspace.as_deref(), devices: &allow.devices };
+        let here = Here { machine: m, workspace: allow.workspace.as_deref(), devices };
         let v = signed::verify(signed, KIND, &here, &self.opts.nonces)?;
         v.matches(&[
             ("request", field("request")),
@@ -610,6 +618,7 @@ mod tests {
             settings: dir.join("home/.claude/settings.json"),
             state_dir: dir.join("state"),
             nonces: Arc::new(Nonces::default()),
+            joined: crate::joined::Joined::none(),
         });
         Fixture { perms, sk, fp, dir }
     }
@@ -657,6 +666,7 @@ mod tests {
             settings: f.dir.join("home/.claude/settings.json"),
             state_dir: f.dir.join("state"),
             nonces: Arc::new(Nonces::default()),
+            joined: crate::joined::Joined::none(),
         });
         let out = reloaded.perform(&job(3, Value::Null, |_| {})).await;
         assert_eq!(out.status, "done", "{}", out.message);
@@ -695,7 +705,7 @@ mod tests {
         let out = f.perms.perform(&job(20, sign(&f.sk, &f.fp, &p), |j| j["file"] = p["file"].clone())).await;
         assert!(out.message.contains("only in"), "{}", out.message);
         // signed as another op, machine, or too long ago
-        for (i, (k, v)) in [("op", json!("device.allow")), ("machine", json!("nixos")), ("ts", json!(now() - 600))]
+        for (i, (k, v)) in [("op", json!("terminal.open")), ("machine", json!("nixos")), ("ts", json!(now() - 600))]
             .into_iter()
             .enumerate()
         {
@@ -710,7 +720,7 @@ mod tests {
         // a device that isn't pinned here
         let (other, odev) = device(9);
         let out = f.perms.perform(&job(40, sign(&other, &odev.fingerprint, &payload(&n(40))), |_| {})).await;
-        assert!(out.message.contains("doesn't trust"), "{}", out.message);
+        assert!(out.message.contains("hasn't joined"), "{}", out.message);
         // a signature that isn't the device's, and a nonce used before
         let mut forged = sign(&f.sk, &f.fp, &payload(&n(50)));
         forged["signature"] = json!("AAAA");

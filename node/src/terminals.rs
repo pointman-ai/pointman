@@ -87,10 +87,8 @@ use crate::stream::Stream;
 use crate::termkeep::{self, FromKeeper};
 use crate::wakes::{self, Allow};
 
-/// The command kinds this module answers.
-/// `terminal.open`, and a trusted device approving or removing another (`device.allow`, `device.remove`):
-/// both checked against the same pinned devices.
-pub const KINDS: [&str; 4] = ["terminal.open", "terminal.drive", "device.allow", "device.remove"];
+/// The command kinds this module answers: opening a terminal, and an agent driving one.
+pub const KINDS: [&str; 2] = ["terminal.open", "terminal.drive"];
 
 pub fn is_terminal_kind(kind: &str) -> bool {
     KINDS.contains(&kind)
@@ -945,6 +943,8 @@ pub struct Options {
     pub max_life: Duration,
     /// Signed requests' nonces, shared with the questions' answers.
     pub nonces: Arc<Nonces>,
+    /// The devices that joined the network, asked of core and checked here (joined.rs).
+    pub joined: Arc<crate::joined::Joined>,
     /// The direct listener's port, on every interface (agent.toml's `[terminals] direct_port`); 0: none.
     pub direct_port: u16,
     /// Listen only here instead (tests: `127.0.0.1:0`).
@@ -1271,10 +1271,12 @@ impl Terminals {
         if let Err(e) = allow.check_terminal(kind.as_str()) {
             return Err(hung_up(&mut to, e).await);
         }
-        let trusted =
-            |fp: &str| allow.devices.iter().any(|d| signed::normalize(&d.fingerprint) == signed::normalize(fp));
+        let trusted = match &held.signer {
+            Some(fp) => self.opts.joined.trusts(fp, &allow).await,
+            None => true,
+        };
         match &held.signer {
-            Some(fp) if !trusted(fp) => return Err(hung_up(&mut to, format!("{fp} isn't trusted here any more")).await),
+            Some(fp) if !trusted => return Err(hung_up(&mut to, format!("{fp} isn't trusted here any more")).await),
             None if allow.requires(kind.as_str()) => {
                 return Err(hung_up(
                     &mut to,
@@ -1999,15 +2001,6 @@ impl Terminals {
                 }
             };
         }
-        if cmd.kind != "terminal.open" {
-            return match self.device_change(cmd).await {
-                Ok((message, result)) => Outcome { status: "done", message, result: Some(result) },
-                Err(why) => {
-                    warn!("{} refused: {why}", cmd.kind);
-                    Outcome { status: "failed", message: why, result: None }
-                }
-            };
-        }
         let (term, mut result) = match self.open_one(cmd).await {
             Ok(open) => open,
             Err(why) => {
@@ -2044,83 +2037,6 @@ impl Terminals {
         }
     }
 
-    /// `device.allow` / `device.remove` (D1 of "Approving a device from one the machine trusts",
-    /// terminals-signing.md): a device pinned here signs, in the app behind Face ID or Touch ID, that this
-    /// machine should trust another, or stop. Core only relays it: what's signed is checked as a
-    /// terminal's open is, and only the fingerprint is signed, so the key comes from core's list and is
-    /// pinned only if its fingerprint is that one. The last device can't be removed.
-    async fn device_change(&self, cmd: &Command) -> Result<(String, Value), String> {
-        let m = &self.opts.machine;
-        if let Some(other) = cmd.machine.as_deref().filter(|x| x != m) {
-            return Err(format!("this is for machine {other}; this node is on {m}"));
-        }
-        let op = cmd.kind.as_str();
-        let allow = Allow::load(&self.opts.allow_file)?;
-        let signed = cmd
-            .params
-            .get("signed")
-            .filter(|v| !v.is_null())
-            .ok_or_else(|| format!("{op} has to be signed by a device {m} trusts"))?;
-        let here = Here { machine: m, workspace: allow.workspace.as_deref(), devices: &allow.devices };
-        let v = signed::verify(signed, op, &here, &self.opts.nonces)?;
-        let fp = v
-            .payload
-            .get("device")
-            .and_then(Value::as_str)
-            .map(signed::normalize)
-            .filter(|f| f.len() == 19)
-            .ok_or_else(|| format!("what {} signed names no device", v.device.fingerprint))?;
-        let fingerprints =
-            |ds: &[signed::Device]| -> Vec<String> { ds.iter().map(|d| d.fingerprint.clone()).collect() };
-        if op == "device.remove" {
-            let Some(gone) = allow.devices.iter().find(|d| signed::normalize(&d.fingerprint) == fp) else {
-                return Err(format!("{m} doesn't trust {fp}"));
-            };
-            if allow.devices.len() == 1 {
-                return Err(format!("{} is the last device {m} trusts: trust another first", gone.name));
-            }
-            let name = gone.name.clone();
-            let left = crate::wakes::unpin_device(&self.opts.allow_file, &fp)?;
-            return Ok((
-                format!("{m} no longer trusts {name} ({fp})"),
-                json!({"device": fp, "devices": fingerprints(&left)}),
-            ));
-        }
-        // the key from the workspace owners' devices core lists, taken only if it's the one signed
-        let reply = self
-            .stream
-            .call("GET", "/v1/node/devices", &Map::new(), &BTreeMap::new(), None)
-            .await
-            .map_err(|e| format!("asking core for the devices: {e}"))?;
-        let got: Value = reply.body.as_deref().and_then(|b| serde_json::from_str(b.get()).ok()).unwrap_or(Value::Null);
-        if reply.status >= 300 {
-            return Err(format!("core answered {} for the devices", reply.status));
-        }
-        let ws = got["ws"].as_str().filter(|w| !w.is_empty()).ok_or("core didn't say this machine's workspace")?;
-        let listed = got["devices"].as_array().map(Vec::as_slice).unwrap_or_default();
-        let d = listed
-            .iter()
-            .find(|d| d["key"].as_str().and_then(|k| signed::fingerprint(k).ok()).as_deref() == Some(fp.as_str()))
-            .ok_or_else(|| format!("no device {fp} among the workspace owners' devices"))?;
-        let device = signed::Device {
-            name: d["name"].as_str().unwrap_or("a device").to_string(),
-            key: d["key"].as_str().unwrap_or_default().to_string(),
-            fingerprint: fp.clone(),
-            handle: d["handle"].as_str().unwrap_or_default().to_string(),
-            added: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|t| t.as_secs() as i64)
-                .unwrap_or(0),
-            added_by: Some(v.device.fingerprint.clone()),
-        };
-        let all = crate::wakes::pin_device(&self.opts.allow_file, device.clone(), ws)?;
-        info!("{m} trusts {} ({fp}) now, approved by {}", device.name, v.device.fingerprint);
-        Ok((
-            format!("{m} trusts {} ({fp}) now, approved by {}", device.name, v.device.name),
-            json!({"device": fp, "devices": fingerprints(&all)}),
-        ))
-    }
-
     async fn open_one(self: &Arc<Self>, cmd: &Command) -> Result<(Arc<Term>, Value), String> {
         if let Some(m) = cmd.machine.as_deref().filter(|m| *m != self.opts.machine) {
             return Err(format!("this terminal is for machine {m}; this node is on {}", self.opts.machine));
@@ -2129,10 +2045,11 @@ impl Terminals {
         let kind = open.kind.as_str();
         let allow = Allow::load(&self.opts.allow_file)?;
         allow.check_terminal(kind)?;
-        // signed by a device pinned here (MB-269), and for exactly this open
+        // signed by a device pinned here (MB-269), or one that joined (terminals-signing.md, "One check per
+        // device"), and for exactly this open
         if let Some(signed) = cmd.params.get("signed").filter(|v| !v.is_null()) {
-            let here =
-                Here { machine: &self.opts.machine, workspace: allow.workspace.as_deref(), devices: &allow.devices };
+            let devices = self.opts.joined.devices(signed, &allow).await;
+            let here = Here { machine: &self.opts.machine, workspace: allow.workspace.as_deref(), devices: &devices };
             let v = signed::verify(signed, "terminal.open", &here, &self.opts.nonces)?;
             let raw = B64.decode(open.sealed_key.trim()).map_err(|_| "the terminal's key isn't base64".to_string())?;
             let field = |k: &str| cmd.params.get(k).cloned().unwrap_or(Value::Null);
@@ -2159,7 +2076,7 @@ impl Terminals {
             open.signer = Some(v.device.fingerprint.clone());
         } else if allow.requires(kind) {
             return Err(format!(
-                "this machine opens a {kind} only when a device pinned here signs it (`pointman devices add`)"
+                "this machine opens a {kind} only when one of your devices signs it"
             ));
         }
         if open.signer.is_none() && open.driver.take().is_some() {

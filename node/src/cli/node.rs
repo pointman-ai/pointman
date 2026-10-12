@@ -83,7 +83,6 @@ pub fn device_from_core(core: &Core, fingerprint: &str) -> Result<(String, crate
                 fingerprint: fp,
                 handle: d["handle"].as_str().unwrap_or_default().to_string(),
                 added: SystemTime::now().duration_since(UNIX_EPOCH).map(|t| t.as_secs() as i64).unwrap_or(0),
-                added_by: None,
             };
             return Ok((ws.to_string(), device));
         }

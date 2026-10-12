@@ -97,6 +97,9 @@ pub struct MockVault {
     pub seals: std::collections::BTreeMap<(i64, String), String>,
     /// The workspace owners' devices core lists for `GET /v1/node/devices`: `{name, key, handle}`.
     pub devices: Vec<Value>,
+    /// Each device's chain of joins for `GET /v1/node/devices/{fingerprint}/chain`, by fingerprint; 404 for
+    /// any other.
+    pub chains: std::collections::BTreeMap<String, Value>,
 }
 
 impl Default for Opts {
@@ -426,6 +429,12 @@ fn answer(
     if method == "GET" && path == "/api/devices" {
         let devices = vault.lock().unwrap().devices.clone();
         return Some((Duration::ZERO, 200, json!({"ws": "ws_1", "devices": devices})));
+    }
+    if let Some(fp) = path.strip_prefix("/api/devices/").and_then(|r| r.strip_suffix("/chain")).filter(|_| method == "GET") {
+        return Some(match vault.lock().unwrap().chains.get(fp) {
+            Some(chain) => (Duration::ZERO, 200, chain.clone()),
+            None => (Duration::ZERO, 404, json!({"error": {"code": "not_found", "message": "that device hasn't joined"}})),
+        });
     }
     // a spawn's token and its ready (spawning.py). Request ids from 900 stand for one cancelled while the
     // node set it up (its ready refused), from 950 for one cancelled before (its token refused too).

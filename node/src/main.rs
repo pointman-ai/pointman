@@ -20,6 +20,7 @@ mod footprint;
 mod gc;
 mod health;
 mod irohpaths;
+mod joined;
 mod jobs;
 mod logs;
 mod lookups;
@@ -1100,6 +1101,7 @@ async fn run(a: RunArgs) -> Result<()> {
         h
     });
     let nonces = std::sync::Arc::new(signed::Nonces::default());
+    let joined = joined::Joined::new(stream.clone());
     let terminals = terminals::Terminals::new(
         terminals::Options {
             allow_file: allow_file.clone(),
@@ -1109,6 +1111,7 @@ async fn run(a: RunArgs) -> Result<()> {
             idle: Duration::from_secs(a.terminal_idle_secs.max(1)),
             max_life: terminals::MAX_LIFE,
             nonces: nonces.clone(),
+            joined: joined.clone(),
             direct_port,
             direct_listen,
             iroh: iroh_mode,
@@ -1143,6 +1146,7 @@ async fn run(a: RunArgs) -> Result<()> {
         allow_file.clone(),
         machine_name.clone(),
         nonces.clone(),
+        joined.clone(),
         Duration::from_millis(700),
     );
     tokio::spawn(questions.clone().watch());
@@ -1152,6 +1156,7 @@ async fn run(a: RunArgs) -> Result<()> {
         settings: permissions::settings_file(),
         state_dir: socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home),
         nonces: nonces.clone(),
+        joined: joined.clone(),
     });
     let ctx = jobs::Ctx {
         name: cfg.name.into(),

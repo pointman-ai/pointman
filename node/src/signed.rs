@@ -1,10 +1,11 @@
 //! Requests signed by a person's device (MB-269, step S3; docs/dev/terminals-signing.md): a terminal's
 //! open and an answer to an agent's question carry `signed: {device, payload, signature}`, made by a
-//! key in the person's phone or Mac that only Face ID or Touch ID unlocks. Core passes it through; it
-//! can't make one. The node does what it says only when:
+//! key in the person's phone or Mac. Core passes it through; it can't make one. The node does what it
+//! says only when:
 //!
 //! 1. the device is one pinned on this machine (node-allow.toml's `devices`, added at the machine with
-//!    `pointman devices add <fingerprint>`, never by core);
+//!    `pointman init` or `pointman devices add <fingerprint>`, never by core), or one that joined, with a
+//!    chain of signed joins back to a pinned one (joined.rs; "One check per device");
 //! 2. the signature verifies: ECDSA P-256 with SHA-256, over `"pointman-sig-v1\n" + payload`, raw r‖s;
 //! 3. the payload is for this machine and its workspace, `ts` is within 60 s of this clock, and its
 //!    `nonce` hasn't been seen in the last 10 minutes;
@@ -49,9 +50,6 @@ pub struct Device {
     /// When it was pinned (unix seconds).
     #[serde(default)]
     pub added: i64,
-    /// The pinned device that approved it from the app (`device.allow`); none when pinned at the machine.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub added_by: Option<String>,
 }
 
 /// A device key's fingerprint: the first 16 hex characters (uppercase) of SHA-256 over its 65 bytes,
@@ -132,23 +130,29 @@ pub struct Here<'a> {
     pub devices: &'a [Device],
 }
 
-/// Checks a request's `signed` ({device, payload, signature}) for `op` (1–3 above); the caller checks
-/// the rest against the job with [`Signed::matches`].
-/// Why a device isn't trusted here, and what would make it so: approving it from a device this machine
-/// trusts (named), or pinning it at the machine (D1 of "Approving a device", terminals-signing.md).
+/// Why a device isn't trusted here, and what would make it so: letting it in from a device that's in
+/// (named), once, for every machine ("One check per device", terminals-signing.md); or, on a machine
+/// with no device pinned yet, `pointman init` there.
 pub fn untrusted(here: &Here, fp: &str) -> String {
     let m = here.machine;
     if here.devices.is_empty() {
-        return format!("{m} trusts no device yet: run `pointman init` or `pointman devices add {fp}` on {m}");
+        return format!("{m} has no device pinned yet: run `pointman init` on {m}");
     }
     let names: Vec<&str> = here.devices.iter().map(|d| d.name.as_str()).collect();
-    format!(
-        "{m} doesn't trust this device ({fp}) yet: approve it from {} in the app (Settings › Devices), or run \
-         `pointman devices add {fp}` on {m}",
-        names.join(" or ")
-    )
+    format!("this device ({fp}) hasn't joined: let it in from {} (Settings › Devices)", names.join(" or "))
 }
 
+/// Whether `signature` (base64 of r‖s) is `key`'s (base64, X9.63) over [`PREFIX`] + `payload`.
+pub fn signature_checks(key: &str, payload: &str, signature: &str) -> bool {
+    let Some(key) = B64.decode(key.trim()).ok().and_then(|k| VerifyingKey::from_sec1_bytes(&k).ok()) else { return false };
+    let Some(sig) = B64.decode(signature).ok().and_then(|s| Signature::from_slice(&s).ok()) else { return false };
+    // CryptoKit's S may be either half; the same signature either way
+    let sig = sig.normalize_s().unwrap_or(sig);
+    key.verify(format!("{PREFIX}{payload}").as_bytes(), &sig).is_ok()
+}
+
+/// Checks a request's `signed` ({device, payload, signature}) for `op` (1–3 above); the caller checks
+/// the rest against the job with [`Signed::matches`].
 pub fn verify(signed: &Value, op: &str, here: &Here, nonces: &Nonces) -> Result<Signed, String> {
     verify_at(signed, op, here, nonces, now())
 }
@@ -221,7 +225,6 @@ pub mod tests {
                 fingerprint: fp,
                 handle: "james".into(),
                 added: 0,
-                added_by: None,
             },
         )
     }
@@ -272,7 +275,7 @@ pub mod tests {
         // the same again: its nonce was used
         assert!(refused(sign(&sk, &d.fingerprint, &payload(at, &nonce(1))), at).contains("used before"));
         // a device that isn't pinned here, even with a good signature
-        assert!(refused(sign(&other_sk, &other.fingerprint, &payload(at, &nonce(2))), at).contains("doesn't trust"));
+        assert!(refused(sign(&other_sk, &other.fingerprint, &payload(at, &nonce(2))), at).contains("hasn't joined"));
         // another key's signature under the pinned device's name
         assert!(refused(sign(&other_sk, &d.fingerprint, &payload(at, &nonce(3))), at).contains("doesn't verify"));
         // a payload changed after signing

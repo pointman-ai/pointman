@@ -310,6 +310,8 @@ pub struct Questions {
     /// This machine's name, which a signed answer names.
     machine: String,
     nonces: Arc<Nonces>,
+    /// The devices that joined the network (joined.rs).
+    joined: Arc<crate::joined::Joined>,
     poll: Duration,
     /// By handle: an agent has one session.
     sent: Mutex<HashMap<String, Sent>>,
@@ -323,6 +325,7 @@ impl Questions {
         allow_file: PathBuf,
         machine: String,
         nonces: Arc<Nonces>,
+        joined: Arc<crate::joined::Joined>,
         poll: Duration,
     ) -> Arc<Self> {
         Arc::new(Questions {
@@ -331,6 +334,7 @@ impl Questions {
             allow_file,
             machine,
             nonces,
+            joined,
             poll,
             sent: Mutex::default(),
             serial: AtomicU64::new(0),
@@ -535,15 +539,15 @@ impl Questions {
         // signed by a device pinned here (MB-269), for this question, pane and option
         let signer = match p.get("signed").filter(|v| !v.is_null()) {
             Some(signed) => {
-                let here =
-                    Here { machine: &self.machine, workspace: allow.workspace.as_deref(), devices: &allow.devices };
+                let devices = self.joined.devices(signed, &allow).await;
+                let here = Here { machine: &self.machine, workspace: allow.workspace.as_deref(), devices: &devices };
                 let v = signed::verify(signed, "session.answer", &here, &self.nonces)?;
                 let pane = self.sent.lock().unwrap().get(&k).map(|s| s.pane.clone());
                 v.matches(&[("question", json!(id)), ("pane", json!(pane)), ("key", json!(key))])?;
                 Some(v.device.fingerprint)
             }
             None if allow.requires("answer") => {
-                return Err("this machine takes an answer only when a device pinned here signs it".into())
+                return Err("this machine takes an answer only when one of your devices signs it".into())
             }
             None => None,
         };

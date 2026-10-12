@@ -451,7 +451,7 @@ pub(crate) const RUST_UNIT: &str = "pointman-rust-node";
 /// the vault's, wakes, terminals and agents' questions, devices and permissions, then spawning agents,
 /// health checks and extension installs from the apps. `--kinds all` is these, so a build with a new kind
 /// takes it once it runs, with no service file to change (thread 6653 [7761]).
-pub(crate) const NODE_KINDS: [&str; 24] = [
+pub(crate) const NODE_KINDS: [&str; 22] = [
     "node_ping",
     "secret_read",
     "secret_save",
@@ -463,8 +463,6 @@ pub(crate) const NODE_KINDS: [&str; 24] = [
     "terminal.open",
     "terminal.drive",
     "session.answer",
-    "device.allow",
-    "device.remove",
     "permission.add",
     "permission.list",
     "folder.allow",

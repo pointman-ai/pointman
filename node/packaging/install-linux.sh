@@ -67,7 +67,7 @@ if [ "$ALONE" = yes ] && [ -z "${POINTMAN_SWITCHING:-}" ] && grep -qE '(pointman
 fi
 KINDS=${1:-node_ping,secret_read,secret_save,secret_reseal}
 if [ "$WAKES" = yes ]; then KINDS="$KINDS,agent.wake,agent.prompt,agent.stop,agent.run"; fi
-if [ "$TERMINALS" = yes ]; then KINDS="$KINDS,terminal.open,terminal.drive,session.answer,device.allow,device.remove,permission.add,permission.list,folder.allow"; fi
+if [ "$TERMINALS" = yes ]; then KINDS="$KINDS,terminal.open,terminal.drive,session.answer,permission.add,permission.list,folder.allow"; fi
 FLAGS=""
 if [ "$ALONE" = yes ]; then
     KINDS="$KINDS,spawn,despawn,rename_agent,health.check,health.fix,extension.install,extension.remove"

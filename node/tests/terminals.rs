@@ -862,7 +862,7 @@ async fn shells_open_only_when_a_pinned_device_signs() {
     // unsigned
     let mut cmd = signed_shell(0, "term_g1", &app, &folder, oid, Value::Null);
     cmd["params"].as_object_mut().unwrap().remove("signed");
-    refused(&mut core, &ctl, 1101, cmd, "only when a device pinned here signs it").await;
+    refused(&mut core, &ctl, 1101, cmd, "only when one of your devices signs it").await;
     // a device that isn't pinned here
     let app = App::new(&dir.path("secret.key"), 81, "shell");
     refused(
@@ -870,7 +870,7 @@ async fn shells_open_only_when_a_pinned_device_signs() {
         &ctl,
         1102,
         signed_shell(0, "term_g2", &app, &folder, oid, stranger.sign(&open_payload(&app, oid, &folder, 1))),
-        "doesn't trust this device",
+        "hasn't joined",
     )
     .await;
     // the stranger's signature under the phone's name
@@ -989,7 +989,7 @@ async fn answers_need_a_pinned_devices_signature() {
     assert!(report(&mut core, 1301).await["message"]
         .as_str()
         .unwrap()
-        .contains("only when a device pinned here signs"));
+        .contains("only when one of your devices signs"));
     let mut cmd = answer(1302, "q_1", "1");
     cmd["params"]["signed"] = phone.sign(&pay("3", 1));
     ctl.send(Ctl::Send(cmd)).unwrap();
@@ -1002,82 +1002,49 @@ async fn answers_need_a_pinned_devices_signature() {
     assert_eq!(herdr.lock().unwrap().keys, [["down", "down", "enter"]]);
 }
 
-/// D1 of "Approving a device from one the machine trusts" (terminals-signing.md): a pinned device approves
-/// another in the app (`device.allow`) or takes one off (`device.remove`). Refused unsigned, signed by a
-/// device this machine doesn't trust, for another machine, out of date, for another op, for a key core
-/// swapped in, replayed, and removing the last device.
+/// "One check per device" (terminals-signing.md): a device that isn't pinned here opens a shell once core
+/// shows a chain of joins from it back to one that is, checked here; with no chain, or one core made up (a
+/// join signed by a device that isn't in), it's refused.
 #[tokio::test]
-async fn a_trusted_device_approves_another_and_removes_one() {
-    let dir = Scratch::new("tdevice");
+async fn a_device_that_joined_opens_a_shell_and_one_core_made_up_doesnt() {
+    let dir = Scratch::new("tjoin");
     let opts = Opts::default();
     let vault = opts.vault.clone();
     let mut core = Mock::start(opts).await;
-    let (mac, phone, swapped) = (Phone::new(21), Phone::new(22), Phone::new(23));
+    let (mac, phone, stranger) = (Phone::new(21), Phone::new(22), Phone::new(23));
     let (key, allow) =
         (dir.path("secret.key").to_string_lossy().into_owned(), pinned(&dir, r#"["shell"]"#, false, &[&mac]));
     let _node = Node::start(
         &dir,
         &core.url(),
         TOKEN,
-        &[
-            "--kinds",
-            "terminal.open,device.allow,device.remove",
-            "--machine",
-            MACHINE,
-            "--key-file",
-            &key,
-            "--allow-file",
-            &allow,
-            "--shell",
-            "/bin/sh",
-        ],
+        &["--kinds", "terminal.open", "--machine", MACHINE, "--key-file", &key, "--allow-file", &allow, "--shell", "/bin/sh"],
     );
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
-    let pay = |op: &str, device: &str, n: u32, machine: &str, ts: i64| json!({"op": op, "ws": "ws_1", "machine": machine, "ts": ts, "nonce": format!("{n:032x}"), "device": device});
-    let cmd = |kind: &str, signed: Value| json!({"t": "command", "kind": kind, "params": {"signed": signed}});
-    let now = unix_now();
+    let (folder, oid) = (dir.0.clone(), "open-0123456789abcdef");
+    let join = |by: &Phone| {
+        by.sign(&json!({"op": "device.join", "ws": "ws_1", "device": phone.fp, "key": phone.key, "name": "James's iPhone",
+                        "ts": unix_now(), "nonce": format!("{:032x}", 77)}))
+    };
+    let chain = |by: &Phone| json!({"chain": [{"device": phone.fp, "key": phone.key, "name": "James's iPhone", "join": join(by)}]});
 
-    // core swapped another key in under the phone's name: its fingerprint isn't the one signed
-    vault.lock().unwrap().devices = vec![json!({"name": "James's iPhone", "key": swapped.key, "handle": "james"})];
-    let to_phone = mac.sign(&pay("device.allow", &phone.fp, 1, MACHINE, now));
-    refused(&mut core, &ctl, 1, cmd("device.allow", to_phone), "no device").await;
-    vault.lock().unwrap().devices = vec![json!({"name": "James's iPhone", "key": phone.key, "handle": "james"})];
-
-    refused(&mut core, &ctl, 2, json!({"t": "command", "kind": "device.allow", "params": {}}), "has to be signed")
-        .await;
-    let by_itself = phone.sign(&pay("device.allow", &phone.fp, 2, MACHINE, now));
-    refused(&mut core, &ctl, 3, cmd("device.allow", by_itself), "doesn't trust this device").await;
-    let elsewhere = mac.sign(&pay("device.allow", &phone.fp, 3, "studio-x", now));
-    refused(&mut core, &ctl, 4, cmd("device.allow", elsewhere), "another machine").await;
-    let stale = mac.sign(&pay("device.allow", &phone.fp, 4, MACHINE, now - 600));
-    refused(&mut core, &ctl, 5, cmd("device.allow", stale), "clock").await;
-    let other_op = mac.sign(&pay("terminal.open", &phone.fp, 5, MACHINE, now));
-    refused(&mut core, &ctl, 6, cmd("device.allow", other_op), "isn't a device.allow").await;
-    let last = mac.sign(&pay("device.remove", &mac.fp, 6, MACHINE, now));
-    refused(&mut core, &ctl, 7, cmd("device.remove", last), "last device").await;
-
-    // the Mac approves the phone: pinned, with who approved it, and the same signature again is a replay
-    let ok = mac.sign(&pay("device.allow", &phone.fp, 7, MACHINE, unix_now()));
-    let mut job = cmd("device.allow", ok.clone());
-    job["id"] = json!(8);
-    ctl.send(Ctl::Send(job)).unwrap();
-    let r = report(&mut core, 8).await;
-    assert_eq!(r["status"], "done", "{r}");
-    assert!(r["message"].as_str().unwrap().contains("trusts James's iPhone"), "{r}");
-    let text = std::fs::read_to_string(&allow).unwrap();
-    assert!(text.contains(&phone.fp) && text.contains(&format!("added_by = \"{}\"", mac.fp)), "{text}");
-    refused(&mut core, &ctl, 9, cmd("device.allow", ok), "used before").await;
-
-    // the phone, trusted now, takes the Mac off
-    let mut job = cmd("device.remove", phone.sign(&pay("device.remove", &mac.fp, 8, MACHINE, unix_now())));
-    job["id"] = json!(10);
-    ctl.send(Ctl::Send(job)).unwrap();
-    let r = report(&mut core, 10).await;
-    assert_eq!(r["status"], "done", "{r}");
-    let pinned: toml::Value = toml::from_str(&std::fs::read_to_string(&allow).unwrap()).unwrap();
-    let fps: Vec<&str> =
-        pinned["devices"].as_array().unwrap().iter().map(|d| d["fingerprint"].as_str().unwrap()).collect();
-    assert_eq!(fps, [phone.fp.as_str()]);
+    // core knows of no join
+    let app = App::new(&dir.path("secret.key"), 90, "shell");
+    let open = phone.sign(&open_payload(&app, oid, &folder, 1));
+    refused(&mut core, &ctl, 1301, signed_shell(0, "term_j1", &app, &folder, oid, open), "hasn't joined").await;
+    // a join core made up: signed by a device that isn't in
+    vault.lock().unwrap().chains.insert(phone.fp.clone(), chain(&stranger));
+    let app = App::new(&dir.path("secret.key"), 91, "shell");
+    let open = phone.sign(&open_payload(&app, oid, &folder, 2));
+    refused(&mut core, &ctl, 1302, signed_shell(0, "term_j2", &app, &folder, oid, open), "hasn't joined").await;
+    // the Mac, pinned here, let the phone in: it opens
+    vault.lock().unwrap().chains.insert(phone.fp.clone(), chain(&mac));
+    let mut app = App::new(&dir.path("secret.key"), 92, "shell");
+    let open = phone.sign(&open_payload(&app, oid, &folder, 3));
+    ctl.send(Ctl::Send(signed_shell(1303, "term_j3", &app, &folder, oid, open))).unwrap();
+    ctl_frame(&mut core, "term_j3", "opened", 5.0).await;
+    ctl.send(Ctl::Send(app.frame_bytes("term_j3", b"\x00echo JOINED_$((1+1))\n"))).unwrap();
+    Screen::new().until(&mut core, &app, "term_j3", "JOINED_2", 10.0).await.unwrap();
 }
 
 // ------------------------------------------------------------------------------- permission rules (MB-335)
@@ -1125,7 +1092,7 @@ async fn a_permission_rule_goes_in_only_when_a_pinned_device_signs_it() {
     let untouched = std::fs::read_to_string(&settings).unwrap();
 
     refused(&mut core, &ctl, 1, cmd("perm_1", Value::Null), "has to be signed").await;
-    refused(&mut core, &ctl, 2, cmd("perm_1", stranger.sign(&pay(1, "perm_1", unix_now()))), "doesn't trust").await;
+    refused(&mut core, &ctl, 2, cmd("perm_1", stranger.sign(&pay(1, "perm_1", unix_now()))), "hasn't joined").await;
     refused(&mut core, &ctl, 3, cmd("perm_2", mac.sign(&pay(2, "perm_1", unix_now()))), "doesn't match").await;
     refused(&mut core, &ctl, 4, cmd("perm_1", mac.sign(&pay(3, "perm_1", unix_now() - 600))), "clock").await;
     assert_eq!(std::fs::read_to_string(&settings).unwrap(), untouched);

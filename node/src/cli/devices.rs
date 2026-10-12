@@ -126,7 +126,6 @@ mod tests {
             key: k,
             handle: "james".into(),
             added: 0,
-            added_by: None,
         }
     }
 
