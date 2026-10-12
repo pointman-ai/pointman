@@ -87,7 +87,7 @@ struct ExtensionsSection: View {
         } catch let e as BoardV1.Failure where e.status == 404 {
             missing = true                              // a core from before API v1
         } catch {
-            failure = "Can't load them: \(error.localizedDescription)"
+            failure = "Can't load them: \(LoadFailure(error).message)"
         }
     }
 }
