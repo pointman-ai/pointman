@@ -302,7 +302,7 @@ impl Moves {
         let plan = self.waker.plan_move(&Self::spec(ask, &found)).await?;
         Ok(json!({"ok": true, "machine": self.machine, "herdr_session": self.sessions.herdr_session(),
                   "session_id": found.session_id, "folder": plan.folder, "state": sessions::map_status(found.status).as_str(),
-                  "servers": plan.servers}))
+                  "servers": plan.servers, "left_out": plan.left_out}))
     }
 
     /// Checks, then moves it in the background: the answer is its first steps.
@@ -337,10 +337,15 @@ impl Moves {
                 found.session_id, ask.pane, ask.herdr_session, found.folder
             ),
         );
+        let without = if plan.left_out.is_empty() {
+            String::new()
+        } else {
+            format!(" (not {}: core hasn't granted it those)", plan.left_out.join(", "))
+        };
         self.step(
             &handle,
             format!(
-                "it can start in the node's herdr session {} with {}",
+                "it can start in the node's herdr session {} with {}{without}",
                 self.sessions.herdr_session(),
                 plan.servers.join(", ")
             ),

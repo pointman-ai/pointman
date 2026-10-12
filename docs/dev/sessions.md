@@ -132,7 +132,7 @@ session it can't: the session ends once this turn is over, so the CLI hands the 
 
 | op | Params | Answer |
 |---|---|---|
-| `agent.move.check` | `handle`, `herdr_session`, `pane`, `session_id` (optional) | `{ok, machine, herdr_session, session_id, folder, state, servers}`, changing nothing |
+| `agent.move.check` | `handle`, `herdr_session`, `pane`, `session_id` (optional) | `{ok, machine, herdr_session, session_id, folder, state, servers, left_out}`, changing nothing: `left_out` is the servers of this machine's Claude Code config for its folder it wouldn't have (core hasn't granted it those) |
 | `agent.move` | as above, and `model`, `mcp`, `mcp_servers`, `permissions` (core's answer), `wait_secs` | `{ok, state: "waiting", steps}`, then it goes on alone |
 | `agent.move.status` | `handle` | `{ok, state, steps: [{at, text}], pane, new_pane, why}`: `waiting`, `moving`, `done`, `failed`, `cancelled` or `none` |
 | `agent.move.cancel` | `handle` | `{ok, cancelled, state}`: only while `waiting` |

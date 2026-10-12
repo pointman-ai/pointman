@@ -310,6 +310,15 @@ pub fn move_agent(
             text("herdr_session"),
             servers.join(", ")
         )?;
+        let left: Vec<&str> =
+            found["left_out"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+        if !left.is_empty() {
+            writeln!(
+                out,
+                "Not {}, from your Claude Code config: core hasn't granted it those (it asks with request_access).",
+                left.join(", ")
+            )?;
+        }
         writeln!(
             out,
             "Dry run: nothing changed. Without --dry-run, @{h} is registered with core (as you), then once it's idle \
@@ -527,7 +536,8 @@ mod tests {
                     Some(why) => bail!("{why}"),
                     None => Ok(json!({"ok": true, "machine": "studio", "herdr_session": "board", "session_id": SID,
                                       "folder": "/w/spark", "state": "idle",
-                                      "servers": ["pointman", "pointman-agent-channel"]})),
+                                      "servers": ["pointman", "pointman-agent-channel"],
+                                      "left_out": ["google-workspace"]})),
                 },
                 "agent.move" => Ok(json!({"ok": true, "state": "waiting", "steps": [step("found it"), step("it can start")]})),
                 "agent.move.status" => {
@@ -643,6 +653,7 @@ mod tests {
         assert!(r.is_ok() && put.is_empty() && n.asked.borrow().len() == 1, "{said}");
         assert!(said.contains(&format!("@spark-triage: session {SID} in pane w9:p5 of herdr session nvim (idle), in /w/spark.")));
         assert!(said.contains("It can start in the node's herdr session board on studio, with pointman, pointman-agent-channel."));
+        assert!(said.contains("Not google-workspace, from your Claude Code config: core hasn't granted it those"));
         assert!(said.contains("Dry run: nothing changed."));
         // nowhere to look
         let n = node(None, "done");

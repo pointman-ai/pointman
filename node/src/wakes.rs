@@ -1113,11 +1113,23 @@ impl MoveSpec {
     }
 }
 
-/// What a move's check found: where it would start, and the MCP servers it would have.
+/// What a move's check found: where it would start, the MCP servers it would have, and those of this machine's
+/// Claude Code config for its folder it wouldn't (it has what core granted it, as a woken one does).
 #[derive(Debug, Clone, PartialEq)]
 pub struct MovePlan {
     pub folder: PathBuf,
     pub servers: Vec<String>,
+    pub left_out: Vec<String>,
+}
+
+/// The servers of this machine's config a session wouldn't have: neither its own nor the board's under any
+/// name (a person's `pointman-channel` is the board's channel, which it has as [`CHANNEL`]).
+fn left_out(machine: &[String], servers: &[String]) -> Vec<String> {
+    machine
+        .iter()
+        .filter(|m| !servers.contains(m) && !BOARD_NAMES.contains(&m.as_str()) && !m.starts_with("pointman-"))
+        .cloned()
+        .collect()
 }
 
 /// A resident command line (`argv`, prompt first) to resume its session: the same, without the prompt,
@@ -1747,8 +1759,13 @@ impl Waker {
                 status["pane"].as_str().unwrap_or("?")
             ));
         }
-        let c = crate::runs::off_runtime(|| self.configure(wake, false))?;
-        Ok(MovePlan { folder: c.folder, servers: c.servers })
+        let (c, machine) = crate::runs::off_runtime(|| {
+            let c = self.configure(wake, false)?;
+            let machine = machine_servers(&self.opts.board.claude_json, &c.folder);
+            Ok::<_, String>((c, machine))
+        })?;
+        let left_out = left_out(&machine, &c.servers);
+        Ok(MovePlan { folder: c.folder, servers: c.servers, left_out })
     }
 
     /// Starts a moved session in the node's herdr session as a resident one: `claude --resume <id>` with no
@@ -2169,6 +2186,14 @@ mod tests {
             assert!(!t.contains(&format!("Bash(pointman {c}:*)")));
         }
         assert!(!t.iter().any(|x| x == "Bash(pointman:*)" || x == "Bash(mb:*)"));
+    }
+
+    #[test]
+    fn a_moved_session_says_which_of_the_machines_servers_it_goes_without() {
+        let machine: Vec<String> =
+            ["google-workspace", "pointman", "pointman-channel", "spacesheep", "linear"].map(String::from).to_vec();
+        let servers: Vec<String> = ["linear", "pointman", "pointman-agent-channel"].map(String::from).to_vec();
+        assert_eq!(left_out(&machine, &servers), ["google-workspace", "spacesheep"]);
     }
 
     #[test]
