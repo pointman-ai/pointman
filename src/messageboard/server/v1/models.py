@@ -674,7 +674,8 @@ class EventOut(BaseModel):
                                   "member's name, handle, picture, description, kind or role changed, or an agent "
                                   "was taken away or brought back: `member`) | node.updated (a node came or went, "
                                   "or its version, disk or extensions' states changed: `node`) | "
-                                  "needs_you.changed (yours: what's waiting on you changed: `needs_you`)")
+                                  "needs_you.changed (yours: what's waiting on you changed: `needs_you`) | "
+                                  "today.updated (Today's sections changed: `today` names them)")
     at: str
     workspace: str
     channel: str | None = None
@@ -712,6 +713,8 @@ class EventOut(BaseModel):
     node: "NodeOut | None" = Field(None, description="node.updated: the node as GET …/nodes lists it now")
     needs_you: "list[NeedsYouItem] | None" = Field(None, description="needs_you.changed (yours): what's waiting on "
                                                                     "you now, as GET …/needs-you lists it")
+    today: "TodayUpdated | None" = Field(None, description="today.updated: which of Today's sections changed, and "
+                                                         "its version now")
 
 
 class EventCounts(BaseModel):
@@ -1738,6 +1741,106 @@ class ConnectProject(BaseModel):
     source: Any = Field("native", description='"native", or {extension, open, target} from a board pane\'s `targets`')
 
 
+class TodoOut(BaseModel):
+    """One of your todos (docs/dev/today.md): open until it's ticked."""
+    id: str = Field(examples=["todo_12"])
+    text: str
+    link: str | None = Field(None, description="what it's about: a messageboard:// link (a thread, post or task) or "
+                                               "an https:// one")
+    position: float = Field(description="its place in your list, lowest first")
+    created_at: str
+    done_at: str | None = Field(None, description="when it was ticked; null while it's open")
+
+
+class TodoDayOut(BaseModel):
+    """Your todos on a day: today, every open one (whenever it was made) and those done today; a past day, those
+    open at its end and those done in it. Each in your order."""
+    day: str = Field(examples=["2026-10-12"])
+    open: list[TodoOut]
+    done: list[TodoOut]
+
+
+class TodoDayCount(BaseModel):
+    """A day in your todos' history: how many were done that day, and how many were open at its end."""
+    day: str = Field(examples=["2026-10-11"])
+    done: int
+    open: int
+
+
+class NewTodo(BaseModel):
+    text: str = Field(min_length=1, max_length=500, description="one line")
+    link: str | None = Field(None, max_length=2000, description="messageboard://… or https://…")
+    after: str | None = Field(None, description="put it after this todo of yours (else after the last)")
+
+
+class TodoChanges(BaseModel):
+    """Only what's given changes."""
+    text: str | None = Field(None, min_length=1, max_length=500)
+    link: str | None = Field(None, max_length=2000, description="null clears it")
+    done: bool | None = Field(None, description="true ticks it, false unticks it")
+    before: str | None = Field(None, description="move it before this todo of yours")
+    after: str | None = Field(None, description="move it after this todo of yours")
+
+
+class TodayPane(BaseModel):
+    """An extension's section: the blocks pane the app opens for it (POST …/panes), drawn short in Today."""
+    extension: str = Field(examples=["github"])
+    pane: str = Field(examples=["reviews"], description="one of its [[panes]]")
+    target: dict[str, Any] = Field(default_factory=dict, description="what that pane is opened on")
+
+
+class TodaySection(BaseModel):
+    """One of Today's sections (docs/dev/today.md): core's come with their `blocks` (blocks v2, docs/dev/panes.md,
+    with today.md's additions); an extension's with `pane`."""
+    id: str = Field(examples=["todos", "ext:github/reviews"], description="rings | needs_you | todos | done, or "
+                                                                           "ext:<extension>/<id>")
+    title: str | None = Field(None, description="its headline (none for the rings)")
+    blocks: list[dict[str, Any]] | None = None
+    pane: TodayPane | None = None
+
+
+class TodayAvailable(BaseModel):
+    """A section you could put in Today."""
+    id: str
+    title: str | None = None
+    from_: str = Field(alias="from", description="core, or the extension it comes from")
+
+    model_config = {"populate_by_name": True}
+
+
+class TodayOut(BaseModel):
+    """Today as sections, in your order (app.today.sections)."""
+    day: str = Field(examples=["2026-10-12"], description="today where you are (`tz`)")
+    version: int = Field(description="moves with any change to what Today shows: the newest today.updated you "
+                                     "can see, read before the sections were")
+    sections: list[TodaySection]
+    available: list[TodayAvailable] | None = Field(None, description="with available=1: every section you could "
+                                                                     "add, core's and your machines' extensions'")
+
+
+class TodayInputEvent(BaseModel):
+    """What you did on a section's block, as panes.md's inputs: check, uncheck, delete {item}; add {text, after?};
+    edit {item, text}; move {item, before? | after?}; swipe {item, action}."""
+    kind: Literal["check", "uncheck", "add", "edit", "move", "delete", "swipe"]
+    item: str | None = Field(None, description="the row's id (todo_12, post_812)")
+    text: str | None = Field(None, max_length=500)
+    before: str | None = None
+    after: str | None = None
+    action: str | None = Field(None, description="swipe: the swipe's id (done)")
+
+
+class TodayInput(BaseModel):
+    section: str = Field(examples=["todos"])
+    block: str = Field(examples=["todos"], description="the block's id in the section")
+    input: TodayInputEvent
+
+
+class TodayUpdated(BaseModel):
+    """Which of Today's sections changed: read just those again (GET …/today?sections=)."""
+    sections: list[str] = Field(examples=[["rings", "needs_you"]])
+    version: int = Field(description="Today's version now (this event's own number)")
+
+
 EventOut.model_rebuild()
 EventPage.model_rebuild()
 SearchOut.model_rebuild()
@@ -1878,3 +1981,4 @@ class DeviceOut(BaseModel):
     current: bool = Field(False, description="registered by the app making this request")
     shares: bool = Field(False, description="shares its panes with the person's other devices that share (PUT "
                                             "/v1/me/devices/{id})")
+

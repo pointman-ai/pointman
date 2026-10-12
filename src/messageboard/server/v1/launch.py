@@ -20,12 +20,12 @@ from pydantic import BaseModel, Field
 
 from .. import board
 from .. import themes as person_themes
-from . import agents, config, conversations, events, extensions, items, panes, people, project_files
+from . import agents, config, conversations, events, extensions, items, panes, people, project_files, today
 from .common import ApiError, Workspace, conn, encode, moment, person, workspace
 from .conversations import actor, core
 from .docs import DocOut, list_docs
 from .models import (AgentOut, ChannelOut, ConfigOut, ConnectedProject, InboxPage, ItemOut, LayoutOut, MachineKeyOut,
-                     MemberOut, MeOut, NeedsYouItem, NodeOut, Page, RunOut, StatusOut, ThemesVersion,
+                     MemberOut, MeOut, NeedsYouItem, NodeOut, Page, RunOut, StatusOut, ThemesVersion, TodayOut,
                      WorkspaceExtensionOut)
 
 router = APIRouter()
@@ -55,6 +55,7 @@ class LaunchOut(BaseModel):
     docs: list[DocOut] | None = Field(None, description="…/docs")
     extensions: list[WorkspaceExtensionOut] | None = Field(None, description="…/extensions")
     projects: list[ConnectedProject] | None = Field(None, description="…/projects")
+    today: TodayOut | None = Field(None, description="…/today, in your time zone: null without `tz`")
     errors: dict[str, str] = Field(default_factory=dict, description="each part that failed (it's null), and why")
 
 
@@ -66,6 +67,8 @@ def launch(request: Request,
            only: str | None = Query(None, description="just these parts, comma separated; the rest are null"),
            since: str | None = Query(None, description="ISO 8601, the app's local midnight: `inbox`, `runs` and "
                                      "`closed` are what's happened since then"),
+           tz: str | None = Query(None, description="your time zone, an IANA one (Europe/London): `today` is Today "
+                                  "there"),
            w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
            x=Depends(core)):
     """Everything an app's first screen needs, in one answer (thread 7376): each part as its own route
@@ -96,6 +99,7 @@ def launch(request: Request,
         "docs": lambda: list_docs(w, c),
         "extensions": lambda: extensions.list_workspace_extensions(request, w, p, c),
         "projects": lambda: project_files.list_projects(w, p, c),
+        "today": lambda: today.build(c, x, w, person(p), tz) if tz else None,
     }
     out = LaunchOut(cursor=cursor)
     for part in dict.fromkeys(want):

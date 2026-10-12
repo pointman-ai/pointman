@@ -233,6 +233,8 @@ def example(k) -> str:
         return "miami"
     if k.type == "keys":
         return "ctrl+cmd+d" if k.default else "shift+cmd+e"
+    if k.type == "sections":
+        return "todos,needs_you,done"
     return "…"
 
 
@@ -244,6 +246,8 @@ def takes(k) -> str | None:
         return "auto, or a theme's id"
     if k.type == "keys":
         return "keys, like cmd+d, opt+cmd+up or ctrl+w>h ([] for none): keys/keys.toml has the format"
+    if k.type == "sections":
+        return "Today's sections in order: rings, needs_you, todos, done, or ext:<extension>/<id>"
     return None
 
 

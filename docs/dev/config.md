@@ -131,14 +131,16 @@ its own. The devices from before this got theirs once from their names.
 | `app.panes.terminal.theme` | `auto`, or a theme's id | `auto` | Whose colours terminals take: the Pointman theme showing, or a theme's own `[terminal]`, a built-in one like `miami` or one of yours |
 | `app.vignette` | a number, 0 to 1 | `0` | How strongly the background darkens toward the window's edges, to black at 1 (for VR or AR glasses: no edges, just panels floating). Only the theme's sky and scene; panels, cards and text stay as they are |
 | `app.compose.vim` | true, false | false | Vim keys in the Mac's reply box: Esc for normal mode (motions, operators, counts, visual), `i` to type again, Return sends in either |
+| `app.today.sections` | Today's section ids, in order | `["rings", "needs_you", "todos", "done"]` | Today's sections in the order shown: core's `rings`, `needs_you`, `todos` and `done`, and an extension's as `ext:<extension>/<id>` (today.md). One not listed isn't shown. Set it here or with `pointman config set`; `GET …/today?available=1` lists the ids you can use. Core reads it to build Today (`GET …/today`) |
 
 There are no other routes for these: the panes switch that was `/v1/me/panes` is these two settings, and its
 rows moved here once (James, [5634]: a full switch, no old routes).
 
-The table follows settings/app.toml. Core reads three of them itself: `app.panes.agents` and `app.panes.blocked`
-(whether agents may arrange your panes), and `app.links.open` (whether an agent may open a web page in one). It
-reads them as the list says: unset is yes, nobody blocked and `pane`, a value of another kind is the default, a
-handle with or without its @ in any case.
+The table follows settings/app.toml. Core reads four of them itself: `app.panes.agents` and `app.panes.blocked`
+(whether agents may arrange your panes), `app.links.open` (whether an agent may open a web page in one) and
+`app.today.sections` (Today's sections, in your order). It reads them as the list says: unset is yes, nobody
+blocked, `pane` and core's four sections, a value of another kind is the default, a handle with or without its @ in
+any case, and a section that isn't there now (an extension no machine runs) is left out.
 
 ### The apps' keys: `app.keys.*`
 

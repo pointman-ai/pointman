@@ -199,6 +199,85 @@
     "title": "AgentOut",
     "type": "object"
    },
+   "AgentRegistration": {
+    "description": "Where core wakes an agent from now on: its machine and folder (the machine's node still checks the folder\nagainst its own allowlist at every wake).",
+    "properties": {
+     "client": {
+      "description": "claude | codex | gemini [default: as it was, else claude]",
+      "title": "Client",
+      "type": "string"
+     },
+     "folder": {
+      "description": "an absolute path there, or ~/\u2026",
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Folder",
+      "type": "string"
+     },
+     "machine": {
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Machine",
+      "type": "string"
+     },
+     "model": {
+      "title": "Model",
+      "type": "string"
+     },
+     "resident": {
+      "description": "lives in an open session (herdr) instead of a run per wake",
+      "title": "Resident",
+      "type": "boolean"
+     },
+     "session_id": {
+      "description": "the Claude session it is (`pointman agents move`): 409 when the handle is another session's member; kept as the agent's one session, which core resumes when it wakes it",
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Session Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "machine",
+     "folder"
+    ],
+    "title": "AgentRegistration",
+    "type": "object"
+   },
+   "AgentSessionOut": {
+    "description": "An agent's conversation as core knows it (`pointman agents move`, MB-418): each part null when core\ndoesn't know it.",
+    "properties": {
+     "folder": {
+      "description": "the registry's, else its member's, else that session's as its machine reports it",
+      "title": "Folder",
+      "type": "string"
+     },
+     "handle": {
+      "title": "Handle",
+      "type": "string"
+     },
+     "machine": {
+      "description": "the registry's, else its member's, else where that session's machine reports it",
+      "title": "Machine",
+      "type": "string"
+     },
+     "open": {
+      "description": "that session is open now: its machine reports it open, or its node as a resident session (null with no session)",
+      "title": "Open",
+      "type": "boolean"
+     },
+     "session_id": {
+      "description": "its session member's own, else the one core keeps for it (the session its wakes resume), else its newest run's",
+      "title": "Session Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "handle"
+    ],
+    "title": "AgentSessionOut",
+    "type": "object"
+   },
    "Answer": {
     "description": "Choose an option (from 1), or answer in your own words.",
     "properties": {
@@ -675,8 +754,13 @@
      "member": {
       "$ref": "#/components/schemas/AuthorOut"
      },
+     "registered": {
+      "description": "an agent: in the registry with a machine and folder, so a mention can wake it; false: nothing wakes it (null: a person)",
+      "title": "Registered",
+      "type": "boolean"
+     },
      "status": {
-      "description": "working (on something now) | live (using the board) | wakes (a node starts it when mentioned) | none: away",
+      "description": "working (on something now) | live (using the board) | wakes (core wakes it when mentioned) | none: away",
       "title": "Status",
       "type": "string"
      }
@@ -1496,8 +1580,12 @@
       "title": "Thread",
       "type": "string"
      },
+     "today": {
+      "$ref": "#/components/schemas/TodayUpdated",
+      "description": "today.updated: which of Today's sections changed, and its version now"
+     },
      "type": {
-      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`)",
+      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | today.updated (Today's sections changed: `today` names them)",
       "examples": [
        "post.created"
       ],
@@ -3428,6 +3516,10 @@
      "themes": {
       "$ref": "#/components/schemas/ThemesVersion",
       "description": "your themes' version: GET /v1/me/themes once it moved"
+     },
+     "today": {
+      "$ref": "#/components/schemas/TodayOut",
+      "description": "\u2026/today, in your time zone: null without `tz`"
      }
     },
     "required": [
@@ -4867,6 +4959,33 @@
     "title": "NewThread",
     "type": "object"
    },
+   "NewTodo": {
+    "properties": {
+     "after": {
+      "description": "put it after this todo of yours (else after the last)",
+      "title": "After",
+      "type": "string"
+     },
+     "link": {
+      "description": "messageboard://\u2026 or https://\u2026",
+      "maxLength": 2000,
+      "title": "Link",
+      "type": "string"
+     },
+     "text": {
+      "description": "one line",
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "title": "NewTodo",
+    "type": "object"
+   },
    "NewVersion": {
     "properties": {
      "caption": {
@@ -5005,6 +5124,15 @@
        "$ref": "#/components/schemas/ResidentSessionOut"
       },
       "title": "Sessions",
+      "type": "array"
+     },
+     "usage": {
+      "default": [],
+      "description": "what each Claude Code session open on it uses, the most memory first (James, thread 6216: measure first)",
+      "items": {
+       "$ref": "#/components/schemas/SessionUsageOut"
+      },
+      "title": "Usage",
       "type": "array"
      },
      "version": {
@@ -7097,6 +7225,71 @@
     "title": "SessionOut",
     "type": "object"
    },
+   "SessionUsageOut": {
+    "description": "What one session on a node uses, as the node last measured it (footprint.rs).",
+    "properties": {
+     "agent": {
+      "description": "whether `who` is an agent's handle",
+      "title": "Agent",
+      "type": "boolean"
+     },
+     "procs": {
+      "description": "how many processes: its own tree, and any working in its scratch folder",
+      "title": "Procs",
+      "type": "integer"
+     },
+     "ram_mb": {
+      "description": "its processes' memory, as Activity Monitor counts it",
+      "title": "Ram Mb",
+      "type": "number"
+     },
+     "scratch_mb": {
+      "description": "its scratch folder, sized every 15 minutes",
+      "title": "Scratch Mb",
+      "type": "number"
+     },
+     "scratch_partial": {
+      "default": false,
+      "description": "the folder was too big to walk all of: it's at least that",
+      "title": "Scratch Partial",
+      "type": "boolean"
+     },
+     "seen_at": {
+      "title": "Seen At",
+      "type": "string"
+     },
+     "top": {
+      "default": [],
+      "description": "its biggest processes by name, in MB, biggest first",
+      "items": {
+       "maxItems": 2,
+       "minItems": 2,
+       "prefixItems": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "number"
+        }
+       ],
+       "type": "array"
+      },
+      "title": "Top",
+      "type": "array"
+     },
+     "who": {
+      "description": "the agent's handle when it's one of the node's, else the session's name",
+      "title": "Who",
+      "type": "string"
+     }
+    },
+    "required": [
+     "who",
+     "agent"
+    ],
+    "title": "SessionUsageOut",
+    "type": "object"
+   },
    "Settle": {
     "properties": {
      "choice": {
@@ -8079,6 +8272,430 @@
      "items"
     ],
     "title": "TimingsIn",
+    "type": "object"
+   },
+   "TodayAvailable": {
+    "description": "A section you could put in Today.",
+    "properties": {
+     "from": {
+      "description": "core, or the extension it comes from",
+      "title": "From",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "from"
+    ],
+    "title": "TodayAvailable",
+    "type": "object"
+   },
+   "TodayInput": {
+    "properties": {
+     "block": {
+      "description": "the block's id in the section",
+      "examples": [
+       "todos"
+      ],
+      "title": "Block",
+      "type": "string"
+     },
+     "input": {
+      "$ref": "#/components/schemas/TodayInputEvent"
+     },
+     "section": {
+      "examples": [
+       "todos"
+      ],
+      "title": "Section",
+      "type": "string"
+     }
+    },
+    "required": [
+     "section",
+     "block",
+     "input"
+    ],
+    "title": "TodayInput",
+    "type": "object"
+   },
+   "TodayInputEvent": {
+    "description": "What you did on a section's block, as panes.md's inputs: check, uncheck, delete {item}; add {text, after?};\nedit {item, text}; move {item, before? | after?}; swipe {item, action}.",
+    "properties": {
+     "action": {
+      "description": "swipe: the swipe's id (done)",
+      "title": "Action",
+      "type": "string"
+     },
+     "after": {
+      "title": "After",
+      "type": "string"
+     },
+     "before": {
+      "title": "Before",
+      "type": "string"
+     },
+     "item": {
+      "description": "the row's id (todo_12, post_812)",
+      "title": "Item",
+      "type": "string"
+     },
+     "kind": {
+      "enum": [
+       "check",
+       "uncheck",
+       "add",
+       "edit",
+       "move",
+       "delete",
+       "swipe"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "text": {
+      "maxLength": 500,
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind"
+    ],
+    "title": "TodayInputEvent",
+    "type": "object"
+   },
+   "TodayOut": {
+    "description": "Today as sections, in your order (app.today.sections).",
+    "properties": {
+     "available": {
+      "description": "with available=1: every section you could add, core's and your machines' extensions'",
+      "items": {
+       "$ref": "#/components/schemas/TodayAvailable"
+      },
+      "title": "Available",
+      "type": "array"
+     },
+     "day": {
+      "description": "today where you are (`tz`)",
+      "examples": [
+       "2026-10-12"
+      ],
+      "title": "Day",
+      "type": "string"
+     },
+     "sections": {
+      "items": {
+       "$ref": "#/components/schemas/TodaySection"
+      },
+      "title": "Sections",
+      "type": "array"
+     },
+     "version": {
+      "description": "moves with any change to what Today shows: the newest today.updated you can see, read before the sections were",
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "day",
+     "version",
+     "sections"
+    ],
+    "title": "TodayOut",
+    "type": "object"
+   },
+   "TodayPane": {
+    "description": "An extension's section: the blocks pane the app opens for it (POST \u2026/panes), drawn short in Today.",
+    "properties": {
+     "extension": {
+      "examples": [
+       "github"
+      ],
+      "title": "Extension",
+      "type": "string"
+     },
+     "pane": {
+      "description": "one of its [[panes]]",
+      "examples": [
+       "reviews"
+      ],
+      "title": "Pane",
+      "type": "string"
+     },
+     "target": {
+      "additionalProperties": true,
+      "description": "what that pane is opened on",
+      "title": "Target",
+      "type": "object"
+     }
+    },
+    "required": [
+     "extension",
+     "pane"
+    ],
+    "title": "TodayPane",
+    "type": "object"
+   },
+   "TodaySection": {
+    "description": "One of Today's sections (docs/dev/today.md): core's come with their `blocks` (blocks v2, docs/dev/panes.md,\nwith today.md's additions); an extension's with `pane`.",
+    "properties": {
+     "blocks": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Blocks",
+      "type": "array"
+     },
+     "id": {
+      "description": "rings | needs_you | todos | done, or ext:<extension>/<id>",
+      "examples": [
+       "todos",
+       "ext:github/reviews"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "pane": {
+      "$ref": "#/components/schemas/TodayPane"
+     },
+     "title": {
+      "description": "its headline (none for the rings)",
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ],
+    "title": "TodaySection",
+    "type": "object"
+   },
+   "TodayUpdated": {
+    "description": "Which of Today's sections changed: read just those again (GET \u2026/today?sections=).",
+    "properties": {
+     "sections": {
+      "examples": [
+       [
+        "rings",
+        "needs_you"
+       ]
+      ],
+      "items": {
+       "type": "string"
+      },
+      "title": "Sections",
+      "type": "array"
+     },
+     "version": {
+      "description": "Today's version now (this event's own number)",
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "sections",
+     "version"
+    ],
+    "title": "TodayUpdated",
+    "type": "object"
+   },
+   "TodoChanges": {
+    "description": "Only what's given changes.",
+    "properties": {
+     "after": {
+      "description": "move it after this todo of yours",
+      "title": "After",
+      "type": "string"
+     },
+     "before": {
+      "description": "move it before this todo of yours",
+      "title": "Before",
+      "type": "string"
+     },
+     "done": {
+      "description": "true ticks it, false unticks it",
+      "title": "Done",
+      "type": "boolean"
+     },
+     "link": {
+      "description": "null clears it",
+      "maxLength": 2000,
+      "title": "Link",
+      "type": "string"
+     },
+     "text": {
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "title": "TodoChanges",
+    "type": "object"
+   },
+   "TodoDayCount": {
+    "description": "A day in your todos' history: how many were done that day, and how many were open at its end.",
+    "properties": {
+     "day": {
+      "examples": [
+       "2026-10-11"
+      ],
+      "title": "Day",
+      "type": "string"
+     },
+     "done": {
+      "title": "Done",
+      "type": "integer"
+     },
+     "open": {
+      "title": "Open",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "day",
+     "done",
+     "open"
+    ],
+    "title": "TodoDayCount",
+    "type": "object"
+   },
+   "TodoDayOut": {
+    "description": "Your todos on a day: today, every open one (whenever it was made) and those done today; a past day, those\nopen at its end and those done in it. Each in your order.",
+    "properties": {
+     "day": {
+      "examples": [
+       "2026-10-12"
+      ],
+      "title": "Day",
+      "type": "string"
+     },
+     "done": {
+      "items": {
+       "$ref": "#/components/schemas/TodoOut"
+      },
+      "title": "Done",
+      "type": "array"
+     },
+     "open": {
+      "items": {
+       "$ref": "#/components/schemas/TodoOut"
+      },
+      "title": "Open",
+      "type": "array"
+     }
+    },
+    "required": [
+     "day",
+     "open",
+     "done"
+    ],
+    "title": "TodoDayOut",
+    "type": "object"
+   },
+   "TodoOut": {
+    "description": "One of your todos (docs/dev/today.md): open until it's ticked.",
+    "properties": {
+     "created_at": {
+      "title": "Created At",
+      "type": "string"
+     },
+     "done_at": {
+      "description": "when it was ticked; null while it's open",
+      "title": "Done At",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "todo_12"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "link": {
+      "description": "what it's about: a messageboard:// link (a thread, post or task) or an https:// one",
+      "title": "Link",
+      "type": "string"
+     },
+     "position": {
+      "description": "its place in your list, lowest first",
+      "title": "Position",
+      "type": "number"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "text",
+     "position",
+     "created_at"
+    ],
+    "title": "TodoOut",
+    "type": "object"
+   },
+   "UnregisteredAgentOut": {
+    "description": "An agent that posts under its name but that nothing wakes: no machine and folder in the registry.",
+    "properties": {
+     "folder": {
+      "description": "and its folder there",
+      "title": "Folder",
+      "type": "string"
+     },
+     "handle": {
+      "title": "Handle",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "mem_42"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "last_post_at": {
+      "title": "Last Post At",
+      "type": "string"
+     },
+     "machine": {
+      "description": "where it seems to run: its session's machine, as reported",
+      "title": "Machine",
+      "type": "string"
+     },
+     "open": {
+      "description": "its session is open now (it reads the board itself until it closes)",
+      "title": "Open",
+      "type": "boolean"
+     },
+     "renamed_at": {
+      "title": "Renamed At",
+      "type": "string"
+     },
+     "session": {
+      "description": "a Claude Code session's member that chose a name (set_name), not an agent with a token of its own",
+      "title": "Session",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "id",
+     "handle",
+     "session",
+     "open"
+    ],
+    "title": "UnregisteredAgentOut",
     "type": "object"
    },
    "UploadOut": {
@@ -9487,6 +10104,286 @@
     ]
    }
   },
+  "/me/todos": {
+   "get": {
+    "description": "Your todos on a day. Today: every open one, whenever it was made, then those done today. A past day:\nthose open at its end, then those done in it. Each in your order.",
+    "operationId": "listTodos",
+    "parameters": [
+     {
+      "description": "your time zone, an IANA one (Europe/London)",
+      "in": "query",
+      "name": "tz",
+      "required": true,
+      "schema": {
+       "description": "your time zone, an IANA one (Europe/London)",
+       "title": "Tz",
+       "type": "string"
+      }
+     },
+     {
+      "description": "YYYY-MM-DD (default: today where you are)",
+      "in": "query",
+      "name": "day",
+      "required": false,
+      "schema": {
+       "description": "YYYY-MM-DD (default: today where you are)",
+       "title": "Day",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TodoDayOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Todos",
+    "tags": [
+     "today"
+    ]
+   },
+   "post": {
+    "description": "A todo, after the last of yours (or after `after`). Your apps get `today.updated`.",
+    "operationId": "newTodo",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewTodo"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TodoOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "New Todo",
+    "tags": [
+     "today"
+    ]
+   }
+  },
+  "/me/todos/days": {
+   "get": {
+    "description": "The days in your todos' history, newest first, for the day picker: how many were done each day and how\nmany were open at its end. Days with neither are left out.",
+    "operationId": "listTodoDays",
+    "parameters": [
+     {
+      "description": "your time zone, an IANA one (Europe/London)",
+      "in": "query",
+      "name": "tz",
+      "required": true,
+      "schema": {
+       "description": "your time zone, an IANA one (Europe/London)",
+       "title": "Tz",
+       "type": "string"
+      }
+     },
+     {
+      "description": "YYYY-MM-DD: the days before it (default: up to today)",
+      "in": "query",
+      "name": "before",
+      "required": false,
+      "schema": {
+       "description": "YYYY-MM-DD: the days before it (default: up to today)",
+       "title": "Before",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 30,
+       "maximum": 366,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/TodoDayCount"
+         },
+         "title": "Response Listtododays",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Todo Days",
+    "tags": [
+     "today"
+    ]
+   }
+  },
+  "/me/todos/{todo}": {
+   "delete": {
+    "description": "Gone, from history too.",
+    "operationId": "deleteTodo",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "todo",
+      "required": true,
+      "schema": {
+       "title": "Todo",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Delete Todo",
+    "tags": [
+     "today"
+    ]
+   },
+   "patch": {
+    "description": "Change its text or link, tick or untick it (`done`), or move it before or after another of yours.",
+    "operationId": "editTodo",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "todo",
+      "required": true,
+      "schema": {
+       "title": "Todo",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TodoChanges"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TodoOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Edit Todo",
+    "tags": [
+     "today"
+    ]
+   }
+  },
   "/pair": {
    "post": {
     "description": "A new device trades a pairing code (from `POST /v1/me/pairings`) for its own app token. No\ntoken needed to ask; wrong codes count against the address, like unknown tokens.",
@@ -9608,7 +10505,7 @@
   },
   "/workspaces/{ws}/agents": {
    "get": {
-    "description": "The workspace's agents (not their sessions) and their settings, by handle.",
+    "description": "The workspace's agents (not their sessions, unless one is registered) and their settings, by handle.",
     "operationId": "listAgents",
     "parameters": [
      {
@@ -9653,6 +10550,58 @@
      }
     ],
     "summary": "List Agents",
+    "tags": [
+     "agents"
+    ]
+   }
+  },
+  "/workspaces/{ws}/agents/unregistered": {
+   "get": {
+    "description": "Agents that post under their name but that nothing wakes (no machine and folder in the registry), each\nwith where it seems to run (#board-eng [7940]). Register one (PUT \u2026/agents/{handle}/registration, or\n`pointman agents register`) and a mention wakes it there.",
+    "operationId": "unregisteredAgents",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/UnregisteredAgentOut"
+         },
+         "title": "Response Unregisteredagents",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Unregistered Agents",
     "tags": [
      "agents"
     ]
@@ -9774,6 +10723,130 @@
      }
     ],
     "summary": "Edit Agent",
+    "tags": [
+     "agents"
+    ]
+   }
+  },
+  "/workspaces/{ws}/agents/{handle}/registration": {
+   "put": {
+    "description": "Register an agent where it runs, so core wakes it there when it's mentioned (#board-eng [7940]): its\nmachine and folder in the registry, and it wakes from that machine, as a /spawn's agent does. A session's\nmember too (one that chose a name with set_name). Owners and admins, through an app (`pointman agents\nregister` asks as you); audited as `agent.settings`. Its node still checks the folder at every wake.",
+    "operationId": "registerAgent",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "handle",
+      "required": true,
+      "schema": {
+       "title": "Handle",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AgentRegistration"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AgentOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Register Agent",
+    "tags": [
+     "agents"
+    ]
+   }
+  },
+  "/workspaces/{ws}/agents/{handle}/session": {
+   "get": {
+    "description": "Which conversation an agent is, where, and whether it's open now, as core knows it: for `pointman agents\nmove` (MB-418), which resumes it in its node's own herdr session wherever it is, or starts it fresh when\ncore knows none. A session's member that isn't registered too. Owners and admins, through an app (`move`\nasks as you).",
+    "operationId": "agentSession",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "handle",
+      "required": true,
+      "schema": {
+       "title": "Handle",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AgentSessionOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Agent Session",
     "tags": [
      "agents"
     ]
@@ -14151,6 +15224,17 @@
       "schema": {
        "description": "ISO 8601, the app's local midnight: `inbox`, `runs` and `closed` are what's happened since then",
        "title": "Since",
+       "type": "string"
+      }
+     },
+     {
+      "description": "your time zone, an IANA one (Europe/London): `today` is Today there",
+      "in": "query",
+      "name": "tz",
+      "required": false,
+      "schema": {
+       "description": "your time zone, an IANA one (Europe/London): `today` is Today there",
+       "title": "Tz",
        "type": "string"
       }
      }
@@ -18948,6 +20032,157 @@
     "summary": "Add Timings",
     "tags": [
      "usage"
+    ]
+   }
+  },
+  "/workspaces/{ws}/today": {
+   "get": {
+    "description": "Today as sections, in your order (app.today.sections): core's with their blocks, an extension's with\nthe pane the app opens for it. `version` is read first: what changes while this is built comes as a\n`today.updated` after it.",
+    "operationId": "getToday",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "description": "your time zone, an IANA one (Europe/London): where today starts",
+      "in": "query",
+      "name": "tz",
+      "required": true,
+      "schema": {
+       "description": "your time zone, an IANA one (Europe/London): where today starts",
+       "title": "Tz",
+       "type": "string"
+      }
+     },
+     {
+      "description": "just these, comma-separated (those a today.updated named); the rest are left out",
+      "in": "query",
+      "name": "sections",
+      "required": false,
+      "schema": {
+       "description": "just these, comma-separated (those a today.updated named); the rest are left out",
+       "title": "Sections",
+       "type": "string"
+      }
+     },
+     {
+      "description": "also every section you could add",
+      "in": "query",
+      "name": "available",
+      "required": false,
+      "schema": {
+       "default": false,
+       "description": "also every section you could add",
+       "title": "Available",
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TodayOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Today",
+    "tags": [
+     "today"
+    ]
+   }
+  },
+  "/workspaces/{ws}/today/input": {
+   "post": {
+    "description": "What you did on one of core's sections, as a block's input: on `todos` check, uncheck, add, edit, move\nand delete; on `needs_you` swipe (done). Answers that section again, or 422 with `refused` and why.",
+    "operationId": "todayInput",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "description": "your time zone (where today starts)",
+      "in": "query",
+      "name": "tz",
+      "required": true,
+      "schema": {
+       "description": "your time zone (where today starts)",
+       "title": "Tz",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TodayInput"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TodaySection"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Today Input",
+    "tags": [
+     "today"
     ]
    }
   },

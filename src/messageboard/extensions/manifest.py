@@ -183,6 +183,15 @@ class Pane(_Strict):
                                                   "{targets: [{target, name, key}]}: the Project pane's Add (a board's)")
 
 
+class TodaySection(_Strict):
+    """A section it adds to Today (docs/dev/today.md; thread 7945): one of its blocks panes, opened on `target` and
+    drawn short there. The section is `ext:<extension id>/<id>`; its node reports it with the extension."""
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
+    title: str = Field(min_length=1, max_length=60)
+    pane: str = Field(description="one of its [[panes]], a blocks one")
+    target: dict = Field(default_factory=dict, description="what that pane is opened on")
+
+
 class Tool(_Strict):
     name: str = Field(pattern=r"^[a-z][a-z0-9_]{1,63}$", description="<extension id>_<what it does>")
     command: str = Field(description="the command kind a call makes a request of")
@@ -330,6 +339,7 @@ class Manifest(_Strict):
     credentials: list[Credential] = []
     panels: list[Panel] = []
     panes: list[Pane] = []
+    today: list[TodaySection] = Field(default=[], max_length=8)
 
     @property
     def service(self) -> bool:
@@ -364,6 +374,13 @@ class Manifest(_Strict):
         for pn in self.panes:
             if pn.targets is not None and pn.targets not in {c.kind for c in self.commands}:
                 raise ValueError(f"panes {pn.id}: targets names {pn.targets}, which isn't one of its commands")
+        _unique([t.id for t in self.today], "today id")
+        blocks = {pn.id for pn in self.panes if pn.format == "blocks"}
+        for t in self.today:
+            if t.pane not in blocks:
+                raise ValueError(f"today {t.id}: pane names {t.pane}, which isn't one of its blocks [[panes]]")
+            if len(json.dumps(t.target, separators=(",", ":"), sort_keys=True, ensure_ascii=False)) > 4096:
+                raise ValueError(f"today {t.id}: target is more than 4096 bytes as JSON")
         _unique([c.id for c in self.credentials], "credentials id")
         for c in self.credentials:
             if not c.item.startswith(f"{ext}."):

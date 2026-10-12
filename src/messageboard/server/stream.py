@@ -125,7 +125,25 @@ def _kinds(value) -> list[str]:
 
 def _extensions(value) -> list[dict]:
     return [{"id": str(e.get("id"))[:64], "version": str(e.get("version") or "")[:32],
-             "state": str(e.get("state") or "")[:16]} for e in (value or []) if isinstance(e, dict) and e.get("id")][:64]
+             "state": str(e.get("state") or "")[:16], **({"today": t} if (t := _today(e.get("today"))) else {})}
+            for e in (value or []) if isinstance(e, dict) and e.get("id")][:64]
+
+
+def _today(value) -> list[dict]:
+    """An extension's sections for Today (docs/dev/today.md), as its node checked them from its `[[today]]`:
+    {id, title, pane, target}, at most 8. One that doesn't check is left out, as the node leaves it out."""
+    out, seen = [], set()
+    for t in value if isinstance(value, list) else []:
+        if not isinstance(t, dict):
+            continue
+        sid, title, pane, target = t.get("id"), t.get("title"), t.get("pane"), t.get("target", {})
+        if (isinstance(sid, str) and panes.NAME.fullmatch(sid) and sid not in seen
+                and isinstance(title, str) and 1 <= len(title) <= 60
+                and isinstance(pane, str) and panes.NAME.fullmatch(pane)
+                and isinstance(target, dict) and len(panes.compact(target)) <= panes.MAX_TARGET):
+            seen.add(sid)
+            out.append({"id": sid, "title": title, "pane": pane, "target": target})
+    return out[:8]
 
 
 def is_node(p) -> bool:
