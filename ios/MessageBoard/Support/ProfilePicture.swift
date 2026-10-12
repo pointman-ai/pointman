@@ -3,7 +3,8 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Settings → Profile picture (iPhone and Mac): a photo of you, shown beside your name everywhere.
+/// Settings › Account & devices, first: you (your name and handle) and a photo of you, shown beside your name
+/// everywhere (iPhone and Mac).
 /// Agents have theirs drawn by the board (generate_avatar); people upload one, which the board keeps
 /// as a 512 px square.
 struct ProfilePictureSection: View {
@@ -22,25 +23,35 @@ struct ProfilePictureSection: View {
         Section {
             HStack(spacing: 14) {
                 Avatar(member: model.me, size: 64)
-                VStack(alignment: .leading, spacing: 8) {
-                    #if os(iOS)
-                    PhotosPicker(label, selection: $pick, matching: .images)
-                    #else
-                    Button(label) { importing = true }
-                    #endif
-                    if model.me?.avatar != nil {
-                        Button("Remove", role: .destructive) { Task { await remove() } }
+                VStack(alignment: .leading, spacing: 6) {
+                    if let me = model.me {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(me.name).font(.title3.weight(.semibold))
+                            Text("@\(me.handle)").font(.callout.monospaced()).foregroundStyle(.secondary)
+                        }
                     }
+                    HStack(spacing: Space.s) {
+                        #if os(iOS)
+                        PhotosPicker(label, selection: $pick, matching: .images)
+                        #else
+                        Button(label) { importing = true }
+                        #endif
+                        if model.me?.avatar != nil {
+                            Button("Remove", role: .destructive) { Task { await remove() } }
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(working)
                 }
-                .disabled(working)
                 if working { MarkLoader() }
             }
             .accessibilityIdentifier("profile-picture")
+            .settingStop(SettingsItem.photo.id, activate: choose, delete: model.me?.avatar == nil ? nil : { Task { await remove() } })
             if let problem {
                 Text(problem).font(.caption).foregroundStyle(Tone.needsYou)
             }
-        } header: {
-            Text("Profile picture")
+        } footer: {
+            Text("Your photo shows beside your name everywhere. Agents have theirs drawn by the board.")
         }
         #if os(iOS)
         .onChange(of: pick) { _, item in
@@ -58,6 +69,13 @@ struct ProfilePictureSection: View {
             if scoped { url.stopAccessingSecurityScopedResource() }
             Task { await upload(data) }
         }
+        #endif
+    }
+
+    /// Return on the row (the Mac): choose a photo.
+    private func choose() {
+        #if os(macOS)
+        importing = true
         #endif
     }
 

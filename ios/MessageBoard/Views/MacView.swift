@@ -21,6 +21,11 @@ struct MachinesView: View {
                 ForEach(model.machineProblems) { p in
                     if let route = p.route {
                         RouteLink(route: route) { MachineProblemRow(problem: p) }
+                    } else if p.kind == .keys {          // approved in Settings › Privacy & Security
+                        Button { SettingsNav.shared.open(.security, item: SettingsItem.machineKeys.id) } label: {
+                            MachineProblemRow(problem: p)
+                        }
+                        .tint(.primary)
                     } else if p.machineLink, model.agent != nil {
                         NavigationLink { MacView() } label: { MachineProblemRow(problem: p) }
                     } else {

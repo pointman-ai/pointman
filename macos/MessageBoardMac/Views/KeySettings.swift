@@ -12,6 +12,11 @@ import SwiftUI
 struct KeySettings: View {
     @Environment(AppModel.self) private var model
     @FocusState private var focus: String?
+    /// on Settings › Keys: the page's stops. The page has the focus and its rows are stops in its order (↑ from the
+    /// first action goes to the reply box's, ← to the sidebar); off a page, each row takes the focus itself.
+    @Environment(\.settingStops) private var stops
+    /// the action the keys are on
+    private var here: String? { stops?.current.wrappedValue ?? focus }
     /// the action a key's being recorded for, and whether as one more
     @State private var recording: (id: String, adding: Bool)?
     /// modifiers held while recording
@@ -54,13 +59,16 @@ struct KeySettings: View {
                 }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .settingsKeys)) { _ in focus = order.first }
+        .onReceive(NotificationCenter.default.publisher(for: .settingsKeys)) { _ in
+            if let stops { stops.current.wrappedValue = order.first } else { focus = order.first }
+        }
         .onDisappear(perform: stop)
     }
 
     private func row(_ action: KeyAction, _ order: [String]) -> some View {
         let keys = Keys.shared.keys(action.id)
-        let on = focus == action.id || shownFocus == action.id
+        // on a page, the page draws the keys' place (SettingStop)
+        let on = (stops == nil && focus == action.id) || shownFocus == action.id
         let recordingHere = recording?.id == action.id
         return VStack(alignment: .leading, spacing: Space.xs) {
             HStack(spacing: Space.s) {
@@ -94,20 +102,14 @@ struct KeySettings: View {
         .help(action.doc)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("keys-\(action.id)")
-        .focusable()
-        .focused($focus, equals: action.id)
-        .focusEffectDisabled()
-        .onTapGesture(count: 2) { focus = action.id; record(action, adding: false) }
-        .onTapGesture { focus = action.id }
-        .onKeyPress(.downArrow) { move(action.id, 1, order) }
-        .onKeyPress(.upArrow) { move(action.id, -1, order) }
-        .onKeyPress(.return) { record(action, adding: false); return .handled }
-        .onKeyPress(keys: [.delete, .deleteForward]) { _ in save(action, []); return .handled }
-        .onKeyPress(characters: CharacterSet(charactersIn: "+dD")) { press in
+        .rowKeys(stops != nil, focus: $focus, id: action.id, order: order,
+                 record: { record(action, adding: $0) }, save: { save(action, $0) }, tapped: { pick(action.id) })
+        .settingStop(action.id, activate: { record(action, adding: false) }, delete: { save(action, []) }, key: { press in
+            guard press.characters == "+" || press.characters.lowercased() == "d" else { return .ignored }
             if press.characters == "+" { record(action, adding: true) } else { save(action, nil) }
             return .handled
-        }
-        .onChange(of: focus) { _, now in if now != recording?.id { stop() } }
+        })
+        .onChange(of: here) { _, now in if now != recording?.id { stop() } }
     }
 
     private func cap(_ text: String, recording: Bool = false) -> some View {
@@ -117,10 +119,9 @@ struct KeySettings: View {
             .background(RoundedRectangle(cornerRadius: Radius.chip).fill(recording ? Tone.working : Color.secondary.opacity(0.14)))
     }
 
-    private func move(_ id: String, _ by: Int, _ order: [String]) -> KeyPress.Result {
-        guard let i = order.firstIndex(of: id), order.indices.contains(i + by) else { return .ignored }
-        focus = order[i + by]
-        return .handled
+    /// A click on an action: the keys go there.
+    private func pick(_ id: String) {
+        if let stops { stops.current.wrappedValue = id } else { focus = id }
     }
 
     /// The next key pressed is the action's (or one more of its keys): taken here before any menu sees it.
@@ -180,6 +181,43 @@ struct KeySettings: View {
             if let said = await model.setKeys(action.id, keys) { problems[action.id] = said }
         }
     }
+}
+
+extension View {
+    /// An action's own keys, off a Settings page (on one, the page has them, through its stop): the row takes the
+    /// focus; ↑↓ move, Return records in place of its keys, + records one more, ⌫ none, D its own. A click puts the
+    /// keys there, a double click records.
+    @ViewBuilder
+    fileprivate func rowKeys(_ onPage: Bool, focus: FocusState<String?>.Binding, id: String, order: [String],
+                             record: @escaping (Bool) -> Void, save: @escaping ([KeyTrigger]?) -> Void,
+                             tapped: @escaping () -> Void) -> some View {
+        if onPage {
+            self
+                .onTapGesture(count: 2) { tapped(); record(false) }
+                .onTapGesture(perform: tapped)
+        } else {
+            self
+                .focusable()
+                .focused(focus, equals: id)
+                .focusEffectDisabled()
+                .onTapGesture(count: 2) { tapped(); record(false) }
+                .onTapGesture(perform: tapped)
+                .onKeyPress(.downArrow) { move(focus, id, 1, order) }
+                .onKeyPress(.upArrow) { move(focus, id, -1, order) }
+                .onKeyPress(.return) { record(false); return .handled }
+                .onKeyPress(keys: [.delete, .deleteForward]) { _ in save([]); return .handled }
+                .onKeyPress(characters: CharacterSet(charactersIn: "+dD")) { press in
+                    if press.characters == "+" { record(true) } else { save(nil) }
+                    return .handled
+                }
+        }
+    }
+}
+
+private func move(_ focus: FocusState<String?>.Binding, _ id: String, _ by: Int, _ order: [String]) -> KeyPress.Result {
+    guard let i = order.firstIndex(of: id), order.indices.contains(i + by) else { return .ignored }
+    focus.wrappedValue = order[i + by]
+    return .handled
 }
 
 extension Notification.Name {

@@ -1,0 +1,361 @@
+import SwiftUI
+#if os(iOS)
+import UserNotifications
+#endif
+
+/// One Settings page's sections, the same on the Mac and on iOS (thread 649 [9176]; the before → after table is
+/// in board-docs/settings/proposal.md). The Mac draws them beside its sidebar, iOS on a page pushed from its list.
+struct SettingsPageContent: View {
+    let page: SettingsPage
+
+    var body: some View {
+        switch page {
+        case .account:
+            ProfilePictureSection()
+            BoardSection()
+            DevicesPageSections()
+            SignOutSection()
+        case .general:
+            GeneralSection()
+            NotificationsSection()
+            SharePanesSection()
+        case .appearance:
+            #if os(macOS)
+            ThemeSettings(style: .grid)
+            #else
+            ThemeSettings()
+            #endif
+            PaneLookSection()
+        case .keys:
+            #if os(macOS)
+            ReplyBoxSection()
+            #endif
+            KeySettings()
+        case .terminals:
+            #if os(macOS)
+            TerminalAppSection()
+            #endif
+            TerminalSettingsSection()
+        case .agents:
+            AgentPanesSection()
+            ExtensionsSection()
+        case .security:
+            MachinesSection()
+            VaultSection()
+        case .advanced:
+            ConnectionSection()
+            StorageSection()
+            SettingsFilesSection()
+            AboutSection()
+        }
+    }
+}
+
+// MARK: - Account & devices
+
+/// Settings › Account & devices › Board: which board you're signed in to, and whether it's live.
+struct BoardSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Section {
+            LabeledContent("Board") {
+                HStack(spacing: Space.s) {
+                    Text(model.api?.baseURL.host() ?? "Not connected")
+                    Circle().fill(model.liveUpdates ? Tone.done : Tone.warm).frame(width: 7, height: 7)
+                        .accessibilityLabel(model.liveUpdates ? "Live" : "Polling")
+                }
+            }
+            .settingStop(SettingsItem.board.id)
+            PairDeviceRow()
+        }
+    }
+}
+
+/// Pair a Device: the code another device scans (Settings › Pair a device, as the sign-out message says).
+struct PairDeviceRow: View {
+    #if os(macOS)
+    @State private var pairing = false
+    #endif
+
+    var body: some View {
+        #if os(macOS)
+        Button("Pair a Device…") { pairing = true }
+            .settingStop(SettingsItem.pair.id, activate: { pairing = true })
+            .accessibilityIdentifier("settings-pair")
+            .sheet(isPresented: $pairing) {
+                NavigationStack {
+                    PairDeviceView()
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { pairing = false } } }
+                }
+                .frame(width: 520)
+            }
+        #else
+        NavigationLink {
+            PairDeviceView()
+        } label: {
+            Label("Pair a Device", systemImage: "qrcode")
+        }
+        .accessibilityIdentifier("settings-pair")
+        #endif
+    }
+}
+
+/// This device, then your devices (Let in, Remove), then the apps signed in as you. One row per device, its key
+/// and its sign-in together, waits for core to say which sign-in is which device's (AppOut.device_id).
+struct DevicesPageSections: View {
+    var body: some View {
+        ThisDeviceSection()                // MB-271: what signs shells, keys and answers
+        DevicesSection()                   // N3: Let in / Remove, signed here
+        SignedInAppsSection()
+    }
+}
+
+/// Sign Out of this device, last on the page; it asks first.
+struct SignOutSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var confirming = false
+
+    private var what: String {
+        #if os(macOS)
+        "This Mac"
+        #else
+        UIDevice.current.userInterfaceIdiom == .pad ? "This iPad" : "This iPhone"
+        #endif
+    }
+
+    var body: some View {
+        if model.api != nil {
+            Section {
+                Button("Sign Out of \(what)…", role: .destructive) { confirming = true }
+                    .settingStop(SettingsItem.signOut.id, activate: { confirming = true })
+                    .accessibilityIdentifier("settings-sign-out")
+                    .confirmationDialog("Sign out of this board?", isPresented: $confirming, titleVisibility: .visible) {
+                        Button("Sign Out", role: .destructive) {
+                            SettingsNav.shared.shown = false
+                            model.unpair()
+                        }
+                    } message: {
+                        Text("To connect again, pair from another of your devices (Settings › Account & devices › Pair a Device) or with `pointman pair`.")
+                    }
+            }
+        }
+    }
+}
+
+// MARK: - General
+
+/// Settings › General: where web links open, Today's sections, and (on the Mac) the app's zoom.
+struct GeneralSection: View {
+    @Environment(AppModel.self) private var model
+    #if os(macOS)
+    @AppStorage(AppZoom.key) private var zoom = 1.0
+    #endif
+
+    var body: some View {
+        Section {
+            let settings = model.config ?? AppConfig()
+            let pick = { (open: AppConfig.LinksOpen) in model.saveConfig { _ in [AppConfig.linksKey: .string(open.rawValue)] } }
+            Picker(selection: Binding(get: { settings.linksOpen }, set: pick)) {
+                Text("A pane beside the thread").tag(AppConfig.LinksOpen.pane)
+                Text("Your browser").tag(AppConfig.LinksOpen.browser)
+            } label: { SettingName("Open web links in", settings.file(AppConfig.linksKey)) }
+            .settingStop(SettingsItem.links.id, change: { by in
+                if let next = cycled(settings.linksOpen, in: [.pane, .browser], by: by) { pick(next) }
+            })
+            .accessibilityIdentifier("general-links")
+            TodaySectionsRow()
+            #if os(macOS)
+            let now = AppZoom.clamped(zoom)
+            Picker("Zoom", selection: Binding(get: { AppZoom.steps.min { abs($0 - now) < abs($1 - now) } ?? 1 },
+                                              set: { zoom = $0 })) {
+                ForEach(AppZoom.steps, id: \.self) { Text($0, format: .percent.precision(.fractionLength(0))).tag($0) }
+            }
+            .settingStop(SettingsItem.zoom.id, change: { by in if let next = AppZoom.step(by, from: now) { zoom = next } })
+            .accessibilityIdentifier("general-zoom")
+            #endif
+        } footer: {
+            #if os(macOS)
+            Text("Agents open web pages in a pane to show you, unless they open in your browser. Zoom is this Mac's, as View › Zoom In (⌘+) and Zoom Out (⌘−) set it.")
+            #else
+            Text("Agents open web pages in a pane to show you, unless they open in your browser.")
+            #endif
+        }
+    }
+}
+
+/// Settings › General › Notifications: on the Mac, banners for what needs you; on iOS, whether they're on.
+struct NotificationsSection: View {
+    #if os(macOS)
+    @State private var on = Notifier.enabled
+    #else
+    @State private var status: UNAuthorizationStatus = .notDetermined
+    #endif
+
+    var body: some View {
+        Section {
+            #if os(macOS)
+            Toggle("Banners for mentions, DMs and replies in your threads", isOn: $on)
+                .onChange(of: on) { _, on in Notifier.enabled = on }
+                .settingStop(SettingsItem.notifications.id, activate: { on.toggle() })
+                .accessibilityIdentifier("general-notifications")
+            #else
+            Group {
+                switch status {
+                case .authorized, .provisional, .ephemeral:
+                    LabeledContent("Notifications") { Label("On", systemImage: "bell.badge.fill") }
+                case .denied:
+                    Button("Turned off: open Settings") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }
+                default:
+                    Button("Turn on notifications") { Task { await request() } }
+                }
+            }
+            .accessibilityIdentifier("general-notifications")
+            #endif
+        } header: {
+            Text("Notifications")
+        } footer: {
+            #if os(iOS)
+            Text("Pointman checks for new messages in the background and tells you when something lands. With a paid developer account and APNs keys on the server, notifications arrive instantly instead.")
+            #endif
+        }
+        #if os(iOS)
+        .task { await load() }
+        #endif
+    }
+
+    #if os(iOS)
+    private func load() async {
+        status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+
+    private func request() async {
+        let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])) ?? false
+        if granted { UIApplication.shared.registerForRemoteNotifications() }
+        BackgroundRefresh.schedule()
+        await load()
+    }
+    #endif
+}
+
+// MARK: - Keys
+
+#if os(macOS)
+/// Settings › Keys › Reply box: vim keys in the Mac's reply box (`app.compose.vim`; James, thread 649 [6925]).
+struct ReplyBoxSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let settings = model.config ?? AppConfig()
+        let set = { (on: Bool) in model.saveConfig { _ in [AppConfig.vimKey: .bool(on)] } }
+        Section {
+            Toggle(isOn: Binding(get: { settings.composeVim }, set: set)) {
+                SettingName("Vim keys", settings.file(AppConfig.vimKey))
+            }
+            .settingStop(SettingsItem.vim.id, activate: { set(!settings.composeVim) })
+            .accessibilityIdentifier("keys-vim")
+        } header: {
+            Text("Reply box")
+        } footer: {
+            Text("Esc goes to normal mode (motions, operators, counts, visual), i back to typing; Return sends in either.")
+        }
+    }
+}
+#endif
+
+// MARK: - Advanced
+
+/// Settings › Advanced › Connection: the board, how it keeps up, and the versions.
+struct ConnectionSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Section("Connection") {
+            if let api = model.api {
+                LabeledContent("Board", value: api.baseURL.absoluteString)
+                    .textSelection(.enabled)
+                    .settingStop(SettingsItem.connection.id)
+                LabeledContent("Updates", value: model.liveUpdates ? "Live" : "Polling")
+                if let status = model.status {
+                    LabeledContent("Core's version", value: status.server.version)
+                    #if os(macOS)
+                    LabeledContent("This Mac's node", value: model.macOnline ? "Online" : "Offline")
+                    #endif
+                }
+                #if os(iOS)
+                LabeledContent("This device's name", value: model.deviceName)
+                #endif
+            } else {
+                Text("Not connected.").foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// Settings › Advanced › Storage: what this device keeps, and clearing it.
+struct StorageSection: View {
+    @State private var sizes: (images: Int64, offline: Int64)?
+
+    var body: some View {
+        Section {
+            if let sizes {
+                LabeledContent("Images", value: ByteCountFormatter.string(fromByteCount: sizes.images, countStyle: .file))
+                LabeledContent("Downloaded files", value: ByteCountFormatter.string(fromByteCount: sizes.offline, countStyle: .file))
+            }
+            Button("Clear Images") { Task { await clear(offline: false) } }
+                .settingStop(SettingsItem.storage.id, activate: { Task { await clear(offline: false) } })
+                .accessibilityIdentifier("storage-clear-images")
+            Button("Clear Everything, Downloads Too", role: .destructive) { Task { await clear(offline: true) } }
+                .settingStop("advanced.storage.all", activate: { Task { await clear(offline: true) } })
+                .accessibilityIdentifier("storage-clear-all")
+        } header: {
+            Text("Storage")
+        } footer: {
+            Text("Images come back as you scroll to them. Downloaded files are kept to open offline.")
+        }
+        .task { await load() }
+    }
+
+    private func load() async { sizes = await MediaCache.shared.sizes() }
+
+    private func clear(offline: Bool) async {
+        await MediaCache.shared.clear(offline: offline)
+        await load()
+    }
+}
+
+/// Settings › Advanced › Settings files: where your settings live and what this device's own file is.
+struct SettingsFilesSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Section {
+            LabeledContent("Yours", value: "~/.config/pointman/app.toml")
+                .textSelection(.enabled)
+                .settingStop(SettingsItem.files.id)
+            if let device = model.config?.device {
+                LabeledContent("This device's", value: "app.\(device).toml")
+                    .textSelection(.enabled)
+            }
+        } header: {
+            Text("Settings files")
+        } footer: {
+            Text("Your settings follow you to every device and to app.toml on each of your machines (`pointman config` edits them there). A group's file (app.desktop.toml, app.mobile.toml) or a device's sets one for those alone; a setting set there says so under its name. Theme, scene, zoom and where terminals open are this device's own.")
+        }
+    }
+}
+
+/// Settings › Advanced › About: the lockup and the version.
+struct AboutSection: View {
+    var body: some View {
+        Section {
+            AboutHeader()
+                .settingStop(SettingsItem.about.id)
+        }
+        #if os(iOS)
+        .listRowBackground(Color.clear)
+        #endif
+    }
+}

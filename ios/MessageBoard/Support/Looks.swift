@@ -744,17 +744,52 @@ struct ThemeKeyMap: Equatable {
     }
 }
 
-/// Settings › Theme's keys: its page's stops (or its own, outside a page) and how the arrows go.
+/// Settings › Theme's keys and how the arrows go. On a Settings page, the page's stops: the page takes the keys
+/// as one and asks the stop they're on first (SwiftUI's focus doesn't land on a row of the Mac's grouped form;
+/// settingsux, 9175 [9259]). Off a page, a focus of its own, a stop each.
 struct ThemeKeys {
-    let stops: SettingStops
+    let page: SettingStops?
+    let focus: FocusState<String?>.Binding
     let map: ThemeKeyMap
+
+    /// puts the keys on the stop `id`
+    @MainActor func go(_ id: String) {
+        if let page { page.current.wrappedValue = id } else { focus.wrappedValue = id }
+    }
+
+    /// Where an arrow goes from `stop`: the map's next stop, else past its ends the page's row before its first
+    /// stop or after its last (Vignette, under Motion); ← from a tile with none before it in its row, the sidebar.
+    /// Ignored: a picker's ← and → (its `change`), and a switch's.
+    @MainActor func press(_ arrow: ThemeKeyMap.Arrow, from stop: ThemeKeyStop) -> KeyPress.Result {
+        let tile = map.tiles.contains(stop)
+        if let next = map.step(from: stop, arrow) {
+            go(next.id)
+            return .handled
+        }
+        switch arrow {
+        case .up, .down:
+            let down = arrow == .down
+            if let page, let edge = down ? map.order.last : map.order.first,
+               let next = page.order.next(after: edge.id, by: down ? 1 : -1) {
+                go(next)
+            }
+            return .handled                                // the page's ends: stay
+        case .left where tile:
+            page?.back()
+            return .handled
+        case .right where tile:
+            return .handled
+        default:
+            return .ignored
+        }
+    }
 }
 
 extension View {
     /// A stop of Settings › Theme's keys on the Mac (James, 5179 [5994]: everything by keyboard): the arrows
     /// move as `ThemeKeyMap` says, and past its ends to the page's next row; Return and Space `activate` it
     /// (pick a theme, flip a switch, the next choice of a picker); ← and → `change` a picker's choice. The stop
-    /// you're on is drawn in the keys' highlight, as a page's rows are. Nothing on iOS.
+    /// the keys are on is drawn in the keys' highlight, as a page's rows are. Nothing on iOS.
     func themeStop(_ stop: ThemeKeyStop, _ keys: ThemeKeys, activate: @escaping () -> Void,
                    change: ((Int) -> Void)? = nil) -> some View {
         modifier(ThemeStopKeys(stop: stop, keys: keys, activate: activate, change: change))
@@ -769,58 +804,49 @@ private struct ThemeStopKeys: ViewModifier {
 
     func body(content: Content) -> some View {
         #if os(macOS)
-        let stops = keys.stops, isStop = keys.map.order.contains(stop), on = stops.focus.wrappedValue == stop.id
-        let tile = keys.map.tiles.contains(stop)
-        content
-            .background {
-                RoundedRectangle(cornerRadius: Radius.control)
-                    .fill(on ? Tone.working.opacity(Fill.chip) : .clear)
-                    .padding(.horizontal, tile ? -Space.xs : -Space.s).padding(.vertical, -Space.xs)
-            }
-            .contentShape(Rectangle())
-            .focusable(isStop)
-            .focused(stops.focus, equals: stop.id)
-            .focusEffectDisabled()
-            .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { stops.order.set(stop.id, isStop ? $0 : nil) }
-            .onDisappear { stops.order.set(stop.id, nil) }
-            .onKeyPress(.downArrow) { move(.down) }
-            .onKeyPress(.upArrow) { move(.up) }
-            .onKeyPress(.leftArrow) { across(.left, tile: tile) }
-            .onKeyPress(.rightArrow) { across(.right, tile: tile) }
-            .onKeyPress(keys: [.return, .space]) { _ in
-                activate()
-                return .handled
-            }
+        if !keys.map.order.contains(stop) {
+            content                                        // locked or broken: never a stop
+        } else if keys.page != nil {
+            content.settingStop(stop.id, activate: activate, change: change, key: { press in
+                guard press.modifiers.subtracting([.shift, .numericPad, .function]).isEmpty else { return .ignored }
+                switch press.key {
+                case .downArrow: return keys.press(.down, from: stop)
+                case .upArrow: return keys.press(.up, from: stop)
+                case .leftArrow: return keys.press(.left, from: stop)
+                case .rightArrow: return keys.press(.right, from: stop)
+                default: return .ignored
+                }
+            })
+        } else {
+            let on = keys.focus.wrappedValue == stop.id
+            content
+                .background {
+                    RoundedRectangle(cornerRadius: Radius.control)
+                        .fill(on ? Tone.working.opacity(Fill.chip) : .clear)
+                        .padding(.horizontal, -Space.s).padding(.vertical, -Space.xs)
+                }
+                .contentShape(Rectangle())
+                .focusable()
+                .focused(keys.focus, equals: stop.id)
+                .focusEffectDisabled()
+                .onKeyPress(.downArrow) { keys.press(.down, from: stop) }
+                .onKeyPress(.upArrow) { keys.press(.up, from: stop) }
+                .onKeyPress(.leftArrow) { side(-1) ?? keys.press(.left, from: stop) }
+                .onKeyPress(.rightArrow) { side(1) ?? keys.press(.right, from: stop) }
+                .onKeyPress(keys: [.return, .space]) { _ in
+                    activate()
+                    return .handled
+                }
+        }
         #else
         content
         #endif
     }
 
-    /// ↑ and ↓: the map's next stop, else the page's row before Settings › Theme's first or after its last
-    /// (Vignette, under Motion); at the page's ends, stay.
-    private func move(_ arrow: ThemeKeyMap.Arrow) -> KeyPress.Result {
-        let stops = keys.stops
-        if let next = keys.map.step(from: stop, arrow) {
-            stops.focus.wrappedValue = next.id
-        } else if let edge = arrow == .down ? keys.map.order.last : keys.map.order.first,
-                  let next = stops.order.next(after: edge.id, by: arrow == .down ? 1 : -1) {
-            stops.focus.wrappedValue = next
-        }
-        return .handled
-    }
-
-    /// ← and →: a picker's choice; in the grid, the tile before or after. ← with neither goes back to the
-    /// sidebar, as a page's rows do.
-    private func across(_ arrow: ThemeKeyMap.Arrow, tile: Bool) -> KeyPress.Result {
-        if let change {
-            change(arrow == .right ? 1 : -1)
-        } else if tile, let next = keys.map.step(from: stop, arrow) {
-            keys.stops.focus.wrappedValue = next.id
-        } else if arrow == .left {
-            keys.stops.back()
-        } else if !tile {
-            return .ignored
-        }
+    /// ← and → on a picker: its next choice
+    private func side(_ by: Int) -> KeyPress.Result? {
+        guard let change else { return nil }
+        change(by)
         return .handled
     }
 }
@@ -930,16 +956,14 @@ struct ThemeSettings: View {
     #endif
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
-    /// the page's stops, when it's on one; else its own
+    /// the page's stops, when it's on one (its keys start in its sidebar); else a focus of its own
     @Environment(\.settingStops) private var page
     @AppStorage(Look.key) private var look = Look.automatic
     @AppStorage(ThemeProgress.earnedKey) private var earnedList = ""
     @State private var progress: ThemeProgress?
     @FocusState private var focus: String?
-    @State private var order = SettingStopOrder()
 
     var body: some View {
-        let stops = page ?? SettingStops(focus: $focus, order: order, back: {})
         let earned = ThemeProgress.earned(earnedList)
         let registry = ThemeRegistry.shared
         let entries = ThemeEntry.grid(registry)
@@ -950,7 +974,7 @@ struct ThemeSettings: View {
         case .grid: ThemeKeyMap.grid(entries, look: picked, open: open, background: background, columns: ThemeGrid.columns)
         case .strip: ThemeKeyMap(order: ThemeKeyStop.order(ThemeEntry.list(registry), look: picked, open: open, background: background))
         }
-        let keys = ThemeKeys(stops: stops, map: map)
+        let keys = ThemeKeys(page: page, focus: $focus, map: map)
         Section {
             switch style {
             case .grid: ThemeGrid(entries: entries, progress: progress, earned: earned, keys: keys)
@@ -967,7 +991,6 @@ struct ThemeSettings: View {
         } footer: {
             if style == .grid, let words = ThemeEntry.footer(entries, open: open, families: true) { Text(words) }
         }
-        .environment(\.settingStops, stops)
         .task { await loadProgress() }
         .onAppear {
             #if os(macOS)
@@ -981,7 +1004,6 @@ struct ThemeSettings: View {
         } header: {
             Text("Scene")
         }
-        .environment(\.settingStops, stops)
     }
 
     private func loadProgress() async {

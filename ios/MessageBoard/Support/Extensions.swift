@@ -19,11 +19,13 @@ struct ExtensionsSection: View {
     var body: some View {
         if !missing {
             Section {
+                let first = ExtensionList.ordered(extensions).first?.id
                 ForEach(ExtensionList.ordered(extensions), id: \.id) { e in
                     if e.id == "github" {
-                        gitHub(e)
+                        gitHub(e, first: e.id == first)
                     } else {
-                        ExtensionRow(ext: e, canEdit: canEdit, machines: machines) { change in
+                        ExtensionRow(ext: e, canEdit: canEdit, machines: machines,
+                                     stop: e.id == first ? SettingsItem.extensions.id : nil) { change in
                             try await apply(change, to: e)
                         } reload: {
                             await follow(e) { ExtensionList.signedIn($0) != nil }
@@ -62,7 +64,7 @@ struct ExtensionsSection: View {
     }
 
     /// GitHub opens its own screen: accounts to connect, and which channel follows which repo.
-    @ViewBuilder private func gitHub(_ e: BoardV1.Extension) -> some View {
+    @ViewBuilder private func gitHub(_ e: BoardV1.Extension, first: Bool) -> some View {
         #if os(iOS)
         NavigationLink {
             GitHubSettingsView().onDisappear { Task { await load() } }
@@ -70,7 +72,7 @@ struct ExtensionsSection: View {
             ExtensionRow(ext: e).accessibilityElement(children: .combine)
         }
         #else
-        ExtensionRow(ext: e, manage: { gitHubOpen = true })
+        ExtensionRow(ext: e, stop: first ? SettingsItem.extensions.id : nil, manage: { gitHubOpen = true })
         #endif
     }
 
@@ -279,6 +281,8 @@ struct ExtensionRow: View {
     var canEdit = false
     /// online machines (an Add's choices)
     var machines: [String] = []
+    /// its stop on the Mac's page (Return: its first action; ⌫: Remove from its one machine), if not by its id
+    var stop: String? = nil
     var change: (ExtensionList.Change) async throws -> Void = { _ in }
     /// reads the list again for a while (after a sign-in page opens)
     var reload: () async -> Void = {}
@@ -327,6 +331,7 @@ struct ExtensionRow: View {
             Spacer(minLength: Space.s)
             actions
         }
+        .settingStop(stop ?? "agents.extension.\(ext.id)", activate: primary, delete: removeOnly)
         .accessibilityElement(children: .contain)
         .contextMenu {
             if canEdit {
@@ -375,6 +380,23 @@ struct ExtensionRow: View {
                 addButton
             }
         }
+    }
+
+    /// Return on the row (the Mac): the first of its buttons, as they're shown.
+    private var primary: (() -> Void)? {
+        if let manage { return manage }
+        if ExtensionList.offersSignIn(ext), !signingIn { return { Task { await signIn() } } }
+        if let form = model.extensionForms.first(where: { $0.ext == ext.id }) { return { account = SecretDraft(form: form) } }
+        let addable = ExtensionList.addable(ext, machines: machines)
+        if canEdit, working == nil, offersAdd, addable.count == 1 { return { Task { await run(.add(addable[0]), "Adding on \(addable[0])…") } } }
+        return nil
+    }
+
+    /// ⌫ on the row (the Mac): Remove from the one machine it's on, asking first.
+    private var removeOnly: (() -> Void)? {
+        let on = ExtensionList.installedOn(ext)
+        guard canEdit, on.count == 1 else { return nil }
+        return { removing = on[0] }
     }
 
     /// On no machine, not one a machine already has the app for (the suggestion says so), not in

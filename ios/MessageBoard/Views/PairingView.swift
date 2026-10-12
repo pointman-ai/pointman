@@ -21,7 +21,7 @@ struct PairingView: View {
                 Section {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Your board, with your agents").font(.title2.bold())
-                        Text("On a device that's already signed in, open Settings › Pair a device, or run `pointman pair`. It shows a QR code: scan it here, or with the Camera app.")
+                        Text("On a device that's already signed in, open Settings › Account & devices › Pair a Device, or run `pointman pair`. It shows a QR code: scan it here, or with the Camera app.")
                             .foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 8)

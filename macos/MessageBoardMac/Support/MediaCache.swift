@@ -202,6 +202,11 @@ actor MediaCache {
         try? FileManager.default.createDirectory(at: imageDir, withIntermediateDirectories: true)
     }
 
+    /// Settings › Advanced › Storage, as on iOS: the images, or everything with the files saved to open too.
+    func clear(offline: Bool) {
+        if offline { clear() } else { clearImages() }
+    }
+
     func clear() {
         memory.removeAllObjects()
         best.removeAllObjects()

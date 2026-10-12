@@ -19,6 +19,7 @@ struct RootView: View {
         }
         .vignetteWindow((model.config ?? AppConfig()).vignette)   // the background fading to black at the edges
         .onOpenURL { url in
+            if SettingsNav.shared.open(url) { return }   // pointman://settings/<page>[#<item>]
             if let link = model.handle(url: url) { pairing = link }
         }
         .sheet(item: $pairing) { request in
@@ -46,6 +47,7 @@ struct RootView: View {
         .environment(\.openURL, OpenURLAction { url in
             let scheme = url.scheme?.lowercased()
             if scheme == "http" || scheme == "https", (model.config ?? AppConfig()).linksOpen == .browser { return .systemAction }
+            if SettingsNav.shared.open(url) { return .handled }     // pointman://settings/<page>[#<item>]
             if let page = Docs.page(for: url) {           // our docs, rendered in the app
                 read(page)
                 return .handled
@@ -84,7 +86,6 @@ struct MainTabs: View {
     @Environment(TouchTiles.self) private var tiles
     @Environment(\.scenePhase) private var phase
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @State private var showSettings = false
     /// the panes' pages moving (PaneStackView.swift)
     @State private var cards = PaneCards()
 
@@ -160,8 +161,11 @@ struct MainTabs: View {
         .environment(cards)
         .onChange(of: tiles.front) { old, new in cards.follow(from: old, to: new, in: tiles.cards) }
         .sensoryFeedback(.impact(weight: .light), trigger: cards.moved)
-        .sheet(isPresented: $showSettings) { SettingsView() }
-        .environment(\.showSettings, { showSettings = true })
+        .sheet(isPresented: Bindable(SettingsNav.shared).shown) { SettingsView() }
+        .environment(\.showSettings, {
+            SettingsNav.shared.path = []
+            SettingsNav.shared.shown = true
+        })
         // a terminal (MB-265): its sheet; while the sheet is away, its live banner (over the tab bar, or the columns)
         .animation(.snappy(duration: 0.25), value: model.terminalShown)
         .terminalPresentation(model)

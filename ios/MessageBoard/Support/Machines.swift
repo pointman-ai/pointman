@@ -13,6 +13,7 @@ struct MachinesSection: View {
         Section {
             if machines.isEmpty {
                 Text("None yet").foregroundStyle(.secondary)
+                    .settingStop(SettingsItem.machineKeys.id)
             }
             ForEach(machines) { m in
                 VStack(alignment: .leading, spacing: 6) {
@@ -40,13 +41,16 @@ struct MachinesSection: View {
                     }
                 }
                 .padding(.vertical, 2)
+                .settingStop(m.id == machines.first?.id ? SettingsItem.machineKeys.id : "security.machine.\(m.machine)",
+                             activate: m.status == "approved" ? nil : { asking = m },
+                             delete: m.status == "approved" ? nil : { Task { await reject(m) } })
                 .accessibilityIdentifier("machine-\(m.machine)")
             }
             if let problem {
                 Text(problem).font(.caption).foregroundStyle(Tone.needsYou)
             }
         } header: {
-            Text("Machines")
+            Text("Machine keys")
         } footer: {
             Text("Machines whose agents can hold secrets. Approve one only if its fingerprint matches what it shows: its agent's log, or `pointman machine fingerprint` on it.")
         }

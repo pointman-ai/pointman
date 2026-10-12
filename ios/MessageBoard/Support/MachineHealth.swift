@@ -73,7 +73,7 @@ enum MachineHealth {
             out.append(MachineProblem(kind: .keys, id: "keys", title: waiting.count == 1
                                           ? "\(waiting[0].machine) is waiting for approval"
                                           : "\(waiting.count) machines are waiting for approval",
-                                      detail: "Approve in Settings → Machines once the fingerprint matches what the machine shows."))
+                                      detail: "Approve in Settings › Privacy & Security once the fingerprint matches what the machine shows."))
         }
         return out.sorted { $0.kind < $1.kind }
     }

@@ -447,7 +447,7 @@ final class RenderTests: XCTestCase {
 
         var body: some View {
             ThemeList(progress: ThemeProgress(daysOnBoard: 18, daysInARow: 5, decisionsAnswered: 41), earned: [],
-                      keys: ThemeKeys(stops: SettingStops(focus: $focus, order: SettingStopOrder(), back: {}), map: ThemeKeyMap(order: [])))
+                      keys: ThemeKeys(page: nil, focus: $focus, map: ThemeKeyMap(order: [])))
         }
     }
 
@@ -545,7 +545,7 @@ final class RenderTests: XCTestCase {
         try render("uploads", view)
     }
 
-    /// Settings › Panes on screen with values from a group's file and this device's (docs/dev/config.md, "Per
+    /// Panes' settings (Appearance, Terminals, Agents) on screen with values from a group's file and this device's (docs/dev/config.md, "Per
     /// device and per group"): each says which, small, under its name, and app.toml's and defaults say nothing.
     /// Read back off the screen (the PNG's path is printed).
     func testSettingsSayWhereAValueComesFrom() async throws {
@@ -558,7 +558,9 @@ final class RenderTests: XCTestCase {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.windowLevel = .alert + 1
-        window.rootViewController = UIHostingController(rootView: NavigationStack { Form { PanesSection() } }.environment(model))
+        window.rootViewController = UIHostingController(rootView: NavigationStack {
+            Form { PaneLookSection(); TerminalSettingsSection(); AgentPanesSection() }
+        }.environment(model))
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         try await Task.sleep(for: .seconds(1))
@@ -653,7 +655,7 @@ final class RenderTests: XCTestCase {
         // and Settings › Panes, where they're set
         model.config = AppConfig(version: 1, values: [AppConfig.opacityKey: .number(0.8), AppConfig.terminalOpacityKey: .number(0.6),
                                                       AppConfig.terminalThemeKey: .string("outrun")])
-        window.rootViewController = UIHostingController(rootView: NavigationStack { Form { PanesSection() }.lookSky() }
+        window.rootViewController = UIHostingController(rootView: NavigationStack { Form { PaneLookSection(); TerminalSettingsSection() }.lookSky() }
             .environment(model).lookScheme())
         try await Task.sleep(for: .seconds(1))
         let settings = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in

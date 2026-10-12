@@ -362,6 +362,7 @@ struct KeyMapSheet: View {
                 Spacer()
                 Button("Change Keys…") {
                     dismiss()
+                    SettingsNav.shared.page = .keys
                     openSettings()
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {     // once Settings is open
                         NotificationCenter.default.post(name: .settingsKeys, object: nil)

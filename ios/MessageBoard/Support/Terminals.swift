@@ -1288,7 +1288,7 @@ extension AppModel {
             let keys = try await v1.machineKeys(in: ws)
             guard let key = keys.first(where: { $0.machine == target.machine })?.key,
                   let fingerprint = MachineTrust.fingerprint(ofKey: key) else {
-                throw TerminalProblem("\(target.machine)'s vault key isn't approved yet (Settings › Machines), so nothing can be sealed to it.")
+                throw TerminalProblem("\(target.machine)'s vault key isn't approved yet (Settings › Privacy & Security), so nothing can be sealed to it.")
             }
             if !MachineTrust.isTrusted(fingerprint, for: target.machine) {
                 guard await confirmMachineKey(target.machine, fingerprint: fingerprint) else { return }
