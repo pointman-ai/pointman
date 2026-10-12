@@ -84,6 +84,10 @@ struct ThreadView: View {
     /// the newest post kept in view as the posts are drawn (followsNewest, JumpToLatest.swift): from the
     /// start when the thread opens at its end, and again once you stop scrolling at the end
     @State private var following = true
+    /// the posts' rows on screen, out of SwiftUI's sight (a row coming or going redraws nothing), and the lazy
+    /// stack's identity: a new one when it has stopped drawing them (checkDrawn)
+    @State private var drawn = DrawnRows()
+    @State private var stack = 0
     /// the newest post core gave (not ones sent from here or drawn from events): a new post's reload
     /// asks only for what's after it; and a tick per run change, for one fetch of the runs after a burst
     @State private var loadedThrough: Int?
@@ -128,7 +132,12 @@ struct ThreadView: View {
                                 }
                         }
                         .id(m.id)
+                        .onDisappear {
+                            drawn.ids.remove(m.id)
+                            if drawn.ids.isEmpty { checkDrawn() }
+                        }
                         .onAppear {                   // from the click (Navigator.show) to its newest post drawn (MB-307)
+                            drawn.ids.insert(m.id)
                             if m.id == posts.last?.id {
                                 Perf.end("thread-\(threadId)", PerfDrawn.thread(threadId, posts, shown: posts.count - start), from: opening, as: "thread")
                             }
@@ -145,9 +154,11 @@ struct ThreadView: View {
                     }
                     Color.clear.frame(height: 9).id("bottom")     // the margin below the posts: scrolling to it is the very end
                 }
+                .id(stack)
             }
-            // where it opens, and where a short thread sits; not where it goes as the posts are drawn (followsNewest)
-            .defaultScrollAnchor(focus == nil && lead == nil ? .bottom : .top, for: .initialOffset)
+            // where a short thread sits. Not where it opens: at the newest post, followsNewest scrolls there. Opened at
+            // the bottom of the stack's estimate, the stack drew a few rows, dropped them, and drew none again until
+            // the width changed (macaudit's harness, 9175 [9280]: 9 of 24 opens, 0 rows drawn; none without it)
             .defaultScrollAnchor(focus == nil && lead == nil ? .bottom : .top, for: .alignment)
             .scrollPosition($position)
             // earlier posts put in above leave the ones on screen where they were (MB-200, ThreadScroll)
@@ -369,6 +380,19 @@ struct ThreadView: View {
                 try? await Task.sleep(for: .seconds(1))
                 if !Task.isCancelled { await loadRuns() }
             }
+    }
+
+    /// The last post's row went: in a moment, if none came back while the thread is on screen with posts, the
+    /// lazy stack has stopped drawing them (blank until a send, James, 1018 [9028]), so it starts over. Three
+    /// times at most; a task card's thread can show no post (its card fills the view).
+    private func checkDrawn() {
+        guard lead == nil, drawn.rebuilds < 3 else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard shown, !posts.isEmpty, drawn.ids.isEmpty, drawn.rebuilds < 3 else { return }
+            drawn.rebuilds += 1
+            stack += 1
+        }
     }
 
     /// The post you were sent to, once it's loaded (it can be further back than the newest page).
@@ -893,4 +917,10 @@ struct MessageAttachmentsView: View {
         .navigationTitle("\(message?.attachmentCount ?? 0) files")
         .task { message = try? await model.api?.message(messageId) }
     }
+}
+
+/// A thread's post rows on screen, and how often its lazy stack was started over for drawing none (ThreadView.checkDrawn).
+final class DrawnRows {
+    var ids = Set<Int>()
+    var rebuilds = 0
 }
