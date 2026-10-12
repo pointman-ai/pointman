@@ -385,3 +385,99 @@ def test_a_moved_agent_put_away_before_any_post_resumes_its_own_conversation(tmp
             assert m["params"]["handle"] == "movetest"
             assert m["params"]["session"] == {"id": "S-move", "how": "resume"}
         conn.close()
+
+
+def channel_in_flight(core):
+    """@scene's own session (a run of it) with its channel open: (its member id, the cursor its poll waits after,
+    and a function that waits until the next poll has attached)."""
+    c, conn, james, scene = core["c"], core["conn"], core["james"], core["scene"]
+    general = channel_id(c, james, "general")
+    post = c.post(f"/api/channels/{general}/messages", headers=james, json={"body": "@scene hi"}).json()
+    open_run(core["data"], "scene", post["id"], "R1")
+    start = c.get("/api/channel/next", headers=scene, params={"session_id": "R1", "wait": 0}).json()
+    scene_id = member_id(conn, "scene")
+    conn.execute("UPDATE members SET channel_until = NULL WHERE id = ?", (scene_id,))
+
+    def attached():
+        deadline = time.monotonic() + 5
+        while not sessions.attached(conn, scene_id):
+            assert time.monotonic() < deadline, "the poll never attached"
+            time.sleep(0.05)
+    return scene_id, start["cursor"], attached
+
+
+def not_taken(core, scene_id, post_id):
+    """Still in its inbox (the cursor short of it, no 👀 from it), where the waker finds it."""
+    conn = core["conn"]
+    assert (conn.execute("SELECT inbox_cursor FROM members WHERE id = ?", (scene_id,)).fetchone()[0] or 0) < post_id
+    assert conn.execute("SELECT COUNT(*) FROM reactions WHERE message_id = ? AND member_id = ?",
+                        (post_id, scene_id)).fetchone()[0] == 0
+    assert post_id in [r["id"] for r, _ in board.inbox(conn, scene_id, since=post_id - 1, limit=50)]
+
+
+def test_a_channels_poll_takes_nothing_once_its_channel_has_closed(core):
+    """The poll in flight when a session exits took the next post, which then went nowhere: a resident session put
+    away lost the first post after it (nodemove, thread 8162 [8196]). Once its channel's closed, the poll stops
+    and the post stays in the agent's inbox for the waker."""
+    c, james, scene = core["c"], core["james"], core["scene"]
+    scene_id, cursor, attached = channel_in_flight(core)
+    got = {}
+    poll = threading.Thread(target=lambda: got.update(r=c.get("/api/channel/next", headers=scene, params={
+        "session_id": "R1", "after": cursor, "wait": 10})))
+    started = time.monotonic()
+    poll.start()
+    attached()
+    assert c.delete("/api/channel/R1", headers=scene).status_code == 200
+    general = channel_id(c, james, "general")
+    dm = c.post(f"/api/channels/{general}/messages", headers=james, json={"body": "@scene still there?"}).json()
+    poll.join(timeout=15)
+    assert got["r"].status_code == 200 and got["r"].json()["items"] == [], got["r"].text
+    assert time.monotonic() - started < 8                 # it stopped at the post, not at the end of its wait
+    not_taken(core, scene_id, dm["id"])
+
+
+def test_a_channels_poll_takes_nothing_once_its_client_has_gone(core):
+    """The same when the client's gone but the channel never said so (killed with its session): the poll sees the
+    disconnect before it takes anything."""
+    import json
+
+    import anyio
+
+    c, james, scene = core["c"], core["james"], core["scene"]
+    scene_id, cursor, attached = channel_in_flight(core)
+    holder = {}                                # the client's going, made on the app's loop
+
+    async def poll():
+        holder["gone"] = gone_event = anyio.Event()
+        first, sent = [True], []
+
+        async def receive():
+            if first[0]:
+                first[0] = False
+                return {"type": "http.request", "body": b"", "more_body": False}
+            if not gone_event.is_set():     # (is_disconnected looks without waiting: no await once it's gone)
+                await gone_event.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            sent.append(message)
+
+        await c.app({"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET",
+                     "scheme": "http", "path": "/api/channel/next", "raw_path": b"/api/channel/next", "root_path": "",
+                     "query_string": f"session_id=R1&after={cursor}&wait=10".encode(),
+                     "headers": [(b"host", b"testserver"), (b"authorization", scene["Authorization"].encode())],
+                     "client": ("testclient", 50000), "server": ("testserver", 80),
+                     "state": dict(getattr(c, "app_state", {}))}, receive, send)
+        return sent
+
+    started = time.monotonic()
+    done = c.portal.start_task_soon(poll)
+    attached()
+    c.portal.call(holder["gone"].set)                       # the session's process is gone, its channel with it
+    general = channel_id(c, james, "general")
+    dm = c.post(f"/api/channels/{general}/messages", headers=james, json={"body": "@scene still there?"}).json()
+    sent = done.result(timeout=15)
+    body = json.loads(b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body"))
+    assert body["items"] == [], body
+    assert time.monotonic() - started < 8
+    not_taken(core, scene_id, dm["id"])
