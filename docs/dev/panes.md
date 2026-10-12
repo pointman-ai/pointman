@@ -42,10 +42,10 @@ spec; keep the two in step.
 
    ```json
    POST /v1/workspaces/{ws}/panes
-   {"extension": "github", "machine": "mac-m4", "open": "view", "target": {"url": "https://github.com/…/pull/42"},
+   {"extension": "linear", "machine": "mac-m4", "open": "board", "target": {"project": "ALA"},
     "context": {"thread": "thr_4159", "item": "item_326"}}
-   → 201 {"id": "pane_12", "extension": "github", "machine": "mac-m4", "state": "opening",
-          "snapshot": {"format": "blocks", "title": "PR 42", "as_of": "…", "blocks": {…}}}
+   → 201 {"id": "pane_12", "extension": "linear", "machine": "mac-m4", "state": "opening",
+          "snapshot": {"format": "board", "title": "ALA", "as_of": "…", "board": {…}}}
    ```
 
    - `open` names one of the extension's `[[panes]]` (below).
@@ -243,7 +243,7 @@ GET/PUT /v1/workspaces/{ws}/layout
   {"title": "Panes", "root": {"split": "h", "ratio": 0.6, "children": [
     {"pane": {"kind": "thread", "thread": "thr_4815"}},
     {"split": "v", "children": [
-      {"pane": {"extension": "github", "open": "view", "target": {"item": "MB-286"}}},
+      {"pane": {"kind": "page", "url": "https://github.com/pointman-ai/pointman/pull/42", "thread": "thr_4815"}},
       {"pane": {"kind": "terminal", "terminal": {"kind": "session", "handle": "shipwright"}}}]}]}},
   {"title": "Spark", "root": {"pane": {"extension": "linear", "open": "board", "target": {"project": "ALA"}}}}]}]}
 ```
@@ -406,8 +406,8 @@ terminal app they already use, beside Pointman and linked to it.
 James, 5179 [5202]–[5213]: the CLI is one more client, drawing each format in text, and extensions
 don't change.
 
-- `pointman open github https://github.com/…/pull/42` opens github's pane (its only one, or its
-  first); `pointman open github:board ALA` names one; `pointman open <url>` finds the extension by its
+- `pointman open linear ALA` opens linear's pane (its only one, or its first); `pointman open
+  linear:board ALA` names one; `pointman open <url>` finds the extension by its
   `[[links]]`, as the apps' link pills do.
 - blocks draw as text (headings, tables, lists, coloured diffs and code, charts as bars), live as
   patches arrive, with buttons and rows as keys; a board as a text kanban whose arrow keys send `move`;
@@ -485,7 +485,7 @@ JSON-RPC over the extension's stdio (`extensions/host`), as its commands are:
 
 | Today | Becomes |
 |---|---|
-| The GitHub viewer (MB-300, GitHub-specific Swift) | The `github` extension's `view` pane: `diff`, `code` and `timeline` blocks. The Swift goes, and the blocks are drawn once for everyone (GitLab, a local `git diff`, an agent's changes) |
+| The GitHub viewer (MB-300, GitHub-specific Swift) | GitHub's own page in a `page` panel (James, thread 8446). The github extension's `view` pane that replaced the viewer went in github 0.6.0; the `diff`, `code` and `timeline` blocks stay, drawn once for everyone (GitLab, a local `git diff`, an agent's changes) |
 | Rota's panel and telemetry panels | Blocks panes (`meter`, `stat`, `actions`). Telemetry panels stay as they are until then |
 | The Spacesheep page beside a thread | A `page` pane from the `spacesheep` extension |
 | Linear, GitHub Projects and Jira boards | `board` panes from each tracker's extension, drawn by the native board |

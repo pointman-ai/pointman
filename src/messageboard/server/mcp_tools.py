@@ -1607,7 +1607,7 @@ def build(ctx) -> MCPServer:
                         at: str | None = None, split: str = "h", new_tab: str | None = None) -> str:
         """Open a pane on a screen of the person you're working for (whoever's post woke you), to show
         them what you're talking about: an extension's pane (extension, pane = which of its [[panes]],
-        target as it takes it, like {"url": "https://github.com/…/pull/42"}), a thread (thread_id), a project's
+        target as it takes it, like {"project": "ALA"} for linear's board), a thread (thread_id), a project's
         board (project = its key, like MB or a Linear team's), a terminal on an agent's session (terminal_of =
         its handle), or a web page (page = its https:// link, like a Spacesheep page you made: anything on the
         web you'd show them, unless they open links in their browser, when it says so), or a shell you type in
