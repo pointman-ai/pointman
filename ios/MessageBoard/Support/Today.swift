@@ -182,6 +182,11 @@ struct TodayView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .padding(.horizontal, Space.l).padding(.top, Space.s)
             }
+            // one of your devices waiting to be let in, with Let in right here (N3)
+            DeviceWaitingCards()
+                .padding(.horizontal, Space.l).padding(.top, Space.s)
+                .frame(maxWidth: 640, alignment: .leading)
+                .frame(maxWidth: .infinity)
             TodayContent(page: store.shown ?? .waiting, order: order, loaded: store.loaded, refusal: store.refusal,
                          send: { section, input in store.send(section, input, model) },
                          openPane: { opened = $0 })

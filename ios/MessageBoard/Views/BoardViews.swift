@@ -1271,6 +1271,9 @@ struct InboxView: View {
 
     var body: some View {
         List {
+            if !model.waitingDevices.isEmpty {        // one of your devices waiting to be let in (N3)
+                Section { DeviceWaitingCards().listRowBackground(Color.clear) }
+            }
             if !needs.isEmpty {                       // what's waiting on you, until you answer or mark it Done
                 Section {
                     ForEach(needs) { item in

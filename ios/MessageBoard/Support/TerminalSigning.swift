@@ -1,6 +1,5 @@
 import CryptoKit
 import Foundation
-import LocalAuthentication
 import Security
 import SwiftUI
 
@@ -63,10 +62,10 @@ enum TerminalSigning {
                                now: now, nonce: nonce)
     }
 
-    /// Signs a payload with this device's key, through `context` (just through Face ID: no second ask).
-    static func sign(_ payload: String, context: LAContext?) throws -> SignedRequest {
+    /// Signs a payload with this device's key, asking for nothing (N3).
+    static func sign(_ payload: String) throws -> SignedRequest {
         let fingerprint = try DeviceKey.fingerprint()
-        return SignedRequest(device: fingerprint, payload: payload, signature: try DeviceKey.sign(payload, context: context))
+        return SignedRequest(device: fingerprint, payload: payload, signature: try DeviceKey.sign(payload))
     }
 }
 

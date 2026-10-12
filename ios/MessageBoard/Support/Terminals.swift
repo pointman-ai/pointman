@@ -1,6 +1,5 @@
 import CryptoKit
 import Foundation
-import LocalAuthentication
 import SwiftUI
 
 // Terminals from the apps (MB-259, MB-265; James, thread 2800 [3738]): an agent's session to watch,
@@ -9,7 +8,7 @@ import SwiftUI
 // key only this app and the machine's node hold. The app makes a fresh
 // key, seals it to the machine's vault key with the vault's construction in a domain of its own
 // (Support/Secrets.swift; thread 2800 [3956]), and core relays the frames by id without ever being
-// able to read them (docs/dev/terminals.md). Owners only, behind Face ID or Touch ID, and each machine
+// able to read them (docs/dev/terminals.md). Owners only, signed by a device that's in, and each machine
 // opts in through its node-allow.toml. Shared with the Mac; Ghostty draws it (Support/TerminalGhostty.swift)
 // in each app's views.
 
@@ -73,13 +72,6 @@ struct TerminalTarget: Hashable, Identifiable {
         }
     }
 
-    /// What Face ID says it's for.
-    var unlockReason: String {
-        switch kind {
-        case .session: return "Watch @\(handle ?? "the agent")'s session on \(machine)"
-        case .shell: return "Open a shell on \(machine)"
-        }
-    }
 }
 
 /// A terminal's frames: ChaCha20-Poly1305 under a fresh 32-byte key. The nonce is the direction (a
@@ -216,96 +208,6 @@ enum TermKey: String, CaseIterable, Identifiable {
         case .left: return "arrow.left"
         case .right: return "arrow.right"
         case .esc, .tab: return nil
-        }
-    }
-}
-
-/// Face ID or Touch ID before a terminal opens (MB-259 safety), the device's passcode if those aren't
-/// set up. Debug builds skip it with `-MBSkipUnlock YES`, for UI tests and renders.
-enum TerminalGate {
-    /// What the device key takes, then the context it was done in, so the key signs with it and
-    /// doesn't ask again: Face ID when the key needs it (then the passcode doesn't count, and while it's
-    /// off the gate says why rather than take a passcode the key would refuse, MB-303), otherwise
-    /// whatever unlocks the device (a Mac: Touch ID, its password or a Watch).
-    @discardableResult
-    static func unlock(_ reason: String) async throws -> LAContext {
-        let context = LAContext()
-        context.localizedReason = reason
-        #if DEBUG
-        if UserDefaults.standard.bool(forKey: "MBSkipUnlock") { return context }
-        #endif
-        if DeviceKey.enclave && !DeviceKey.asks { return context }   // a Mac's key signs unasked (4841 [4941])
-        var off: NSError?
-        let biometry = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &off)
-        if !biometry, DeviceKey.enclave, DeviceKey.needsBiometry,
-           let code = off.flatMap({ LAError.Code(rawValue: $0.code) }), let why = offReason(code) {
-            throw TerminalProblem(why)
-        }
-        let policy: LAPolicy = biometry && DeviceKey.enclave && DeviceKey.needsBiometry
-            ? .deviceOwnerAuthenticationWithBiometrics : .deviceOwnerAuthentication
-        var error: NSError?
-        guard context.canEvaluatePolicy(policy, error: &error) else {
-            throw TerminalProblem("Terminals need Face ID, Touch ID or a passcode on this device.")
-        }
-        do {
-            _ = try await context.evaluatePolicy(policy, localizedReason: reason)
-        } catch let e as LAError where [.userCancel, .appCancel, .systemCancel].contains(e.code) {
-            throw CancellationError()
-        } catch {
-            throw TerminalProblem("\(name) didn't confirm it's you, so nothing was opened.")
-        }
-        return context
-    }
-
-    /// " Asks for Touch ID first." for the hints of what signs, or nothing where the key doesn't ask (a Mac).
-    static var asksFirst: String { DeviceKey.asks ? " Asks for \(name) first." : "" }
-
-    /// "Face ID", "Touch ID" or "Passcode" ("Password" on a Mac), for the buttons that ask for it.
-    /// Asked once: the sensor a device has doesn't change, and every terminal button and hint reads
-    /// this as it's drawn, so asking each time was a round trip to coreauthd per draw (1018 [4611])
-    static let name: String = {
-        let context = LAContext()
-        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
-        switch context.biometryType {
-        case .faceID: return "Face ID"
-        case .touchID: return "Touch ID"
-        case .opticID: return "Optic ID"
-        default:
-            #if os(macOS)
-            return "Password"
-            #else
-            return "Passcode"
-            #endif
-        }
-    }()
-
-    /// Why Face ID or Touch ID can't be used right now though the device has it, or nil when it can
-    /// (or there's none set up).
-    static var biometryOff: String? {
-        var error: NSError?
-        guard !LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error),
-              let code = error.flatMap({ LAError.Code(rawValue: $0.code) }) else { return nil }
-        return offReason(code)
-    }
-
-    /// What to say for canEvaluatePolicy's error when the sensor is there but off for now: nil for
-    /// the rest (none set up, none at all), where the passcode is what the key takes.
-    static func offReason(_ code: LAError.Code) -> String? {
-        switch code {
-        #if os(macOS)
-        case .systemCancel:                       // macOS says -4 while the lid is closed (clamshell)
-            return "Touch ID is off while the lid is closed: open the lid, or use a keyboard with Touch ID."
-        case .biometryDisconnected, .biometryNotPaired:
-            return "This Mac's Touch ID keyboard isn't connected: connect it, or open the lid."
-        #endif
-        case .biometryLockout:
-            #if os(macOS)
-            return "Touch ID is locked after too many tries: lock the Mac and unlock it with your password, then try again."
-            #else
-            return "\(name) is locked after too many tries: lock the device and unlock it with your passcode, then try again."
-            #endif
-        default:
-            return nil
         }
     }
 }
@@ -1368,8 +1270,8 @@ extension AppModel {
     /// Only a workspace's owners open terminals (core refuses others with 403).
     var canOpenTerminals: Bool { workspaceRole == "owner" }
 
-    /// The entry points' one way in: Face ID or Touch ID, the machine's vault key, then the terminal
-    /// opens in the sheet (iPhone, iPad) or the pane (Mac). One at a time: a new one closes the last.
+    /// The entry points' one way in: the machine's vault key, the open signed by this device, then the
+    /// terminal opens in its panel or tile (Mac, iPad) or the sheet (iPhone), beside the others.
     /// `opened`: the session once it's made, before it connects (a Mac panel takes it as its own).
     func openTerminal(_ target: TerminalTarget, opened: ((TerminalSession) -> Void)? = nil) async {
         guard let api else { return }
@@ -1392,8 +1294,7 @@ extension AppModel {
                 guard await confirmMachineKey(target.machine, fingerprint: fingerprint) else { return }
                 MachineTrust.trust(fingerprint, for: target.machine)
             }
-            // 2. Face ID, then the open signed with this device's key in the same go (S4)
-            let context = try await TerminalGate.unlock(target.unlockReason)
+            // 2. the open, signed with this device's key, asking for nothing (S4; N3)
             let signing = DeviceKey.available
             let session = TerminalSession(target, signed: signing)
             #if os(macOS)
@@ -1405,7 +1306,7 @@ extension AppModel {
             let grant = target.driver == nil ? nil : TerminalDriver.until()       // an agent asked to type: an hour
             let signature = try openID.map {
                 try TerminalSigning.sign(try TerminalSigning.openPayload(target, ws: ws, sealedKey: sealed, openID: $0,
-                                                                          driverUntil: grant), context: context)
+                                                                          driverUntil: grant))
             }
             // 3. open it: beside the others, in its panel or tile, or the sheet, which shows one at a time
             terminals.append(session)                          // beside the others, on every device (James, 6653 [7829])
@@ -1424,7 +1325,7 @@ extension AppModel {
         } catch is CancellationError {
             return
         } catch {
-            notice = LoadFailure(error).message                  // before anything opened: the key, Face ID, signing
+            notice = LoadFailure(error).message                  // before anything opened: the key, signing
         }
     }
 }
@@ -1643,7 +1544,7 @@ struct LiveDot: View {
     }
 }
 
-/// Open session / Open terminal: owners only, each asking for Face ID first. A label that says so.
+/// Open session / Open terminal: owners only.
 /// Why a terminal closed, and each command the reason names in backticks (a node's "run `pointman devices
 /// add …` on mac-m4") on a row of its own with Copy, so the fix is a paste away (James, 4841 [5169]).
 /// White on the terminal's dark, in both apps.
@@ -1697,7 +1598,6 @@ struct TerminalButtonLabel: View {
 
     var body: some View {
         Label { Text(title) } icon: { Image(systemName: symbol) }
-            .accessibilityHint(TerminalGate.asksFirst.trimmingCharacters(in: .whitespaces))
     }
 }
 
@@ -1734,7 +1634,7 @@ extension AppModel {
     }
 }
 
-/// The terminal icon on a working agent's row: its session, read-only first, behind Face ID. Owners only.
+/// The terminal icon on a working agent's row: its session, read-only first. Owners only.
 struct OpenSessionButton: View {
     @Environment(AppModel.self) private var model
     let handle: String
@@ -1752,16 +1652,16 @@ struct OpenSessionButton: View {
             .buttonStyle(.plain).foregroundStyle(.secondary)
             #if os(macOS)
             .hoverTarget()
-            .help(DeviceKey.asks ? "Open its session (asks for \(TerminalGate.name))" : "Open its session")
+            .help("Open its session")
             #endif
             .accessibilityLabel("Open session")
-            .accessibilityHint("Watch its terminal, read-only until you take the keys." + TerminalGate.asksFirst)
+            .accessibilityHint("Watch its terminal, read-only until you take the keys.")
             .accessibilityIdentifier("open-session-\(handle)")
         }
     }
 }
 
-/// "Open terminal" on a machine: a shell in a folder you name (home if empty), behind Face ID.
+/// "Open terminal" on a machine: a shell in a folder you name (home if empty).
 /// Owners only. Disabled, with why, while no node of the machine takes terminals.
 struct OpenTerminalRow: View {
     @Environment(AppModel.self) private var model
@@ -1790,7 +1690,7 @@ struct OpenTerminalRow: View {
                         .accessibilityIdentifier("open-terminal-\(machine.machine)")
                 }
                 Text(machine.takesTerminals
-                     ? "A shell on \(machine.machine), sealed between this device and it." + TerminalGate.asksFirst
+                     ? "A shell on \(machine.machine), sealed between this device and it."
                      : "\(machine.machine)'s node doesn't take terminals yet: it needs the Rust node on the stream, with terminals allowed in its node-allow.toml.")
                     .font(.caption).foregroundStyle(.secondary)
             }

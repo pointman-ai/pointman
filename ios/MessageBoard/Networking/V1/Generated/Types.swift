@@ -128,16 +128,17 @@ internal protocol APIProtocol: Sendable {
     func putConfig(_ input: Operations.PutConfig.Input) async throws -> Operations.PutConfig.Output
     /// List Devices
     ///
-    /// Your devices' keys, oldest first.
+    /// Your devices' keys, oldest first, each with whether it's in: a root (pinned on a machine), joined
+    /// (let in by one that's in) or waiting. A change is a `device.updated` event.
     ///
     /// - Remark: HTTP `GET /me/devices`.
     /// - Remark: Generated from `#/paths//me/devices/get(listDevices)`.
     func listDevices(_ input: Operations.ListDevices.Input) async throws -> Operations.ListDevices.Output
     /// Add Device
     ///
-    /// This app's own key, made in its Secure Enclave (only its public half comes here): a node trusts it
-    /// once it's pinned on that machine by its fingerprint. The same key again is the same device. A device's
-    /// app only; audited.
+    /// This app's own key, made in its Secure Enclave (only its public half comes here): it waits until a
+    /// device that's in lets it in (POST …/join), or a machine pins it. The same key again is the same device.
+    /// A device's app only; audited.
     ///
     /// - Remark: HTTP `POST /me/devices`.
     /// - Remark: Generated from `#/paths//me/devices/post(addDevice)`.
@@ -154,12 +155,38 @@ internal protocol APIProtocol: Sendable {
     func setDevice(_ input: Operations.SetDevice.Input) async throws -> Operations.SetDevice.Output
     /// Remove Device
     ///
-    /// Forget one of your devices' keys here. Nodes that pinned it keep it until it's unpinned there
-    /// (`pointman devices remove`). A device's app only; audited.
+    /// Forget one of your devices' keys here. Whatever it let in leaves with it. Nodes that pinned it keep
+    /// it until it's unpinned there (`pointman devices remove`). A device's app only; audited.
     ///
     /// - Remark: HTTP `DELETE /me/devices/{device}`.
     /// - Remark: Generated from `#/paths//me/devices/{device}/delete(removeDevice)`.
     func removeDevice(_ input: Operations.RemoveDevice.Input) async throws -> Operations.RemoveDevice.Output
+    /// Join Device
+    ///
+    /// Let one of your devices with no join yet in (waiting, or a root on some machines that was never let
+    /// in), from another that's in: `signed` is `device.join` with its `ws`,
+    /// `device` (the fingerprint), `key` and `name`, and no `machine`: it holds on every machine. Core checks
+    /// the signature and that the signer is one of your devices that's in (a root on one of the workspace's
+    /// machines, or joined), then keeps the join; each node checks the chain of joins back to one of its own
+    /// roots (GET /v1/node/devices/{fingerprint}/chain). 409 once it has a join. A join signed by the same
+    /// sign-in's old key is a key replaced: the new device takes the old one's layouts, `share_panes`, kind and
+    /// name in pane addresses and settings, and the old one stays, unused. Owners only, through a device's app;
+    /// audited.
+    ///
+    /// - Remark: HTTP `POST /me/devices/{device}/join`.
+    /// - Remark: Generated from `#/paths//me/devices/{device}/join/post(joinDevice)`.
+    func joinDevice(_ input: Operations.JoinDevice.Input) async throws -> Operations.JoinDevice.Output
+    /// Leave Device
+    ///
+    /// Take one of your devices out everywhere (a lost phone, say): `signed` is `device.leave` with its `ws`
+    /// and `device`, from any of your devices that's in, this one too. Its join goes, and every join that hangs
+    /// from it, so nothing it let in stays in; each one is a `device.updated`. A device pinned on a machine stays
+    /// a root there until it's unpinned (`pointman devices remove`). 409 when there's nothing to take out. Owners
+    /// only, through a device's app; audited.
+    ///
+    /// - Remark: HTTP `POST /me/devices/{device}/leave`.
+    /// - Remark: Generated from `#/paths//me/devices/{device}/leave/post(leaveDevice)`.
+    func leaveDevice(_ input: Operations.LeaveDevice.Input) async throws -> Operations.LeaveDevice.Output
     /// New Pairing
     ///
     /// A one-time code to sign a new device in as you (an iPad, a second phone): show `link` as a QR.
@@ -887,27 +914,6 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/machines/{machine}/approve`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/approve/post(approveMachine)`.
     func approveMachine(_ input: Operations.ApproveMachine.Input) async throws -> Operations.ApproveMachine.Output
-    /// Trust Device
-    ///
-    /// Trust one of your devices on a machine, from a device that machine trusts already: `signed` is
-    /// `device.allow` with the new device's fingerprint, signed behind Face ID or Touch ID. The machine's
-    /// node checks the signature, fetches the key by that fingerprint and pins it. The answer is the job:
-    /// follow it as any job (GET …/jobs/{job}, `job.updated` events); its result says what the node did.
-    /// Owners only, through a device's app; audited. 409 while the machine's node isn't on the stream taking
-    /// device approvals (a signature is good for a minute, so it can't wait).
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/machines/{machine}/devices`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/devices/post(trustDevice)`.
-    func trustDevice(_ input: Operations.TrustDevice.Input) async throws -> Operations.TrustDevice.Output
-    /// Untrust Device
-    ///
-    /// Stop trusting a device on a machine (a lost phone, say), from one it trusts: `signed` is
-    /// `device.remove` with that fingerprint. The node unpins it, unless it's the last one there. Answered,
-    /// and refused, as trusting one is.
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/machines/{machine}/devices/{fingerprint}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/devices/{fingerprint}/delete(untrustDevice)`.
-    func untrustDevice(_ input: Operations.UntrustDevice.Input) async throws -> Operations.UntrustDevice.Output
     /// List Permissions
     ///
     /// The rules in a machine's ~/.claude/settings.json: its node reads the five lists now (never anything
@@ -1690,7 +1696,8 @@ extension APIProtocol {
     }
     /// List Devices
     ///
-    /// Your devices' keys, oldest first.
+    /// Your devices' keys, oldest first, each with whether it's in: a root (pinned on a machine), joined
+    /// (let in by one that's in) or waiting. A change is a `device.updated` event.
     ///
     /// - Remark: HTTP `GET /me/devices`.
     /// - Remark: Generated from `#/paths//me/devices/get(listDevices)`.
@@ -1699,9 +1706,9 @@ extension APIProtocol {
     }
     /// Add Device
     ///
-    /// This app's own key, made in its Secure Enclave (only its public half comes here): a node trusts it
-    /// once it's pinned on that machine by its fingerprint. The same key again is the same device. A device's
-    /// app only; audited.
+    /// This app's own key, made in its Secure Enclave (only its public half comes here): it waits until a
+    /// device that's in lets it in (POST …/join), or a machine pins it. The same key again is the same device.
+    /// A device's app only; audited.
     ///
     /// - Remark: HTTP `POST /me/devices`.
     /// - Remark: Generated from `#/paths//me/devices/post(addDevice)`.
@@ -1736,8 +1743,8 @@ extension APIProtocol {
     }
     /// Remove Device
     ///
-    /// Forget one of your devices' keys here. Nodes that pinned it keep it until it's unpinned there
-    /// (`pointman devices remove`). A device's app only; audited.
+    /// Forget one of your devices' keys here. Whatever it let in leaves with it. Nodes that pinned it keep
+    /// it until it's unpinned there (`pointman devices remove`). A device's app only; audited.
     ///
     /// - Remark: HTTP `DELETE /me/devices/{device}`.
     /// - Remark: Generated from `#/paths//me/devices/{device}/delete(removeDevice)`.
@@ -1748,6 +1755,52 @@ extension APIProtocol {
         try await removeDevice(Operations.RemoveDevice.Input(
             path: path,
             headers: headers
+        ))
+    }
+    /// Join Device
+    ///
+    /// Let one of your devices with no join yet in (waiting, or a root on some machines that was never let
+    /// in), from another that's in: `signed` is `device.join` with its `ws`,
+    /// `device` (the fingerprint), `key` and `name`, and no `machine`: it holds on every machine. Core checks
+    /// the signature and that the signer is one of your devices that's in (a root on one of the workspace's
+    /// machines, or joined), then keeps the join; each node checks the chain of joins back to one of its own
+    /// roots (GET /v1/node/devices/{fingerprint}/chain). 409 once it has a join. A join signed by the same
+    /// sign-in's old key is a key replaced: the new device takes the old one's layouts, `share_panes`, kind and
+    /// name in pane addresses and settings, and the old one stays, unused. Owners only, through a device's app;
+    /// audited.
+    ///
+    /// - Remark: HTTP `POST /me/devices/{device}/join`.
+    /// - Remark: Generated from `#/paths//me/devices/{device}/join/post(joinDevice)`.
+    internal func joinDevice(
+        path: Operations.JoinDevice.Input.Path,
+        headers: Operations.JoinDevice.Input.Headers = .init(),
+        body: Operations.JoinDevice.Input.Body
+    ) async throws -> Operations.JoinDevice.Output {
+        try await joinDevice(Operations.JoinDevice.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Leave Device
+    ///
+    /// Take one of your devices out everywhere (a lost phone, say): `signed` is `device.leave` with its `ws`
+    /// and `device`, from any of your devices that's in, this one too. Its join goes, and every join that hangs
+    /// from it, so nothing it let in stays in; each one is a `device.updated`. A device pinned on a machine stays
+    /// a root there until it's unpinned (`pointman devices remove`). 409 when there's nothing to take out. Owners
+    /// only, through a device's app; audited.
+    ///
+    /// - Remark: HTTP `POST /me/devices/{device}/leave`.
+    /// - Remark: Generated from `#/paths//me/devices/{device}/leave/post(leaveDevice)`.
+    internal func leaveDevice(
+        path: Operations.LeaveDevice.Input.Path,
+        headers: Operations.LeaveDevice.Input.Headers = .init(),
+        body: Operations.LeaveDevice.Input.Body
+    ) async throws -> Operations.LeaveDevice.Output {
+        try await leaveDevice(Operations.LeaveDevice.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// New Pairing
@@ -3292,47 +3345,6 @@ extension APIProtocol {
         body: Operations.ApproveMachine.Input.Body
     ) async throws -> Operations.ApproveMachine.Output {
         try await approveMachine(Operations.ApproveMachine.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Trust Device
-    ///
-    /// Trust one of your devices on a machine, from a device that machine trusts already: `signed` is
-    /// `device.allow` with the new device's fingerprint, signed behind Face ID or Touch ID. The machine's
-    /// node checks the signature, fetches the key by that fingerprint and pins it. The answer is the job:
-    /// follow it as any job (GET …/jobs/{job}, `job.updated` events); its result says what the node did.
-    /// Owners only, through a device's app; audited. 409 while the machine's node isn't on the stream taking
-    /// device approvals (a signature is good for a minute, so it can't wait).
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/machines/{machine}/devices`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/devices/post(trustDevice)`.
-    internal func trustDevice(
-        path: Operations.TrustDevice.Input.Path,
-        headers: Operations.TrustDevice.Input.Headers = .init(),
-        body: Operations.TrustDevice.Input.Body
-    ) async throws -> Operations.TrustDevice.Output {
-        try await trustDevice(Operations.TrustDevice.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Untrust Device
-    ///
-    /// Stop trusting a device on a machine (a lost phone, say), from one it trusts: `signed` is
-    /// `device.remove` with that fingerprint. The node unpins it, unless it's the last one there. Answered,
-    /// and refused, as trusting one is.
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/machines/{machine}/devices/{fingerprint}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/devices/{fingerprint}/delete(untrustDevice)`.
-    internal func untrustDevice(
-        path: Operations.UntrustDevice.Input.Path,
-        headers: Operations.UntrustDevice.Input.Headers = .init(),
-        body: Operations.UntrustDevice.Input.Body
-    ) async throws -> Operations.UntrustDevice.Output {
-        try await untrustDevice(Operations.UntrustDevice.Input(
             path: path,
             headers: headers,
             body: body

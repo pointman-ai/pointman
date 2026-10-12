@@ -168,7 +168,7 @@ struct FolderCard: View {
 
     private var asker: String { f.askedBy.map { "@\($0)" } ?? "Someone" }
 
-    /// Allow (signed, behind Touch ID or Face ID) and Not now. A device with no key can't sign, so it says
+    /// Allow (signed by this device) and Not now. A device with no key can't sign, so it says
     /// where to allow it instead of offering a button that can't work.
     @ViewBuilder
     private var buttons: some View {
@@ -186,7 +186,7 @@ struct FolderCard: View {
                 .buttonStyle(.borderedProminent).tint(Tone.warm)
                 .disabled(sending)
                 .help("Adds \(f.folder) on \(f.machine) for agents, signed by this device. Keyboard: select the post, then A")
-                .accessibilityHint("Signs it with this device's key. Asks for \(TerminalGate.name) first")
+                .accessibilityHint("Signs it with this device's key")
                 .accessibilityIdentifier("folder-allow")
                 Button("Not now") { Task { await decline() } }
                     .buttonStyle(.bordered)
@@ -212,13 +212,12 @@ struct FolderCard: View {
         let v1 = BoardV1(api)
         do {
             guard let ws = try await model.workspaceID(v1) else { return }
-            // signed by this device, so the node adds it only for a device pinned there
-            let context = try await TerminalGate.unlock("Let agents run in \(f.folder) on \(f.machine)")
-            let signed = try TerminalSigning.sign(try FolderSigning.allowPayload(f, ws: ws), context: context)
+            // signed by this device, so the node adds it only for a device that's in
+            let signed = try TerminalSigning.sign(try FolderSigning.allowPayload(f, ws: ws))
             answered = try await v1.allowFolder(f.id, signed: signed, in: ws)
             late = nil
         } catch is CancellationError {
-            return                                               // Touch ID cancelled: nothing sent
+            return
         } catch let e as BoardV1.Failure where e.status == 409 {
             await settled(v1, message: e.message)
         } catch {

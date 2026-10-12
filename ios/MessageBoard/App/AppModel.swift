@@ -137,6 +137,8 @@ final class AppModel {
     /// your layout as core has it last (Panes/PaneLayout.swift): read at launch, saved, and moved on by
     /// layout.updated when another of your apps or an agent changes it
     var paneLayout: PaneLayout?
+    /// your devices and whether each is in (Support/TrustedDevices.swift, N3): nil until read
+    var myDevices: [MyDevice]?
     /// your settings as core has them last (Support/AppConfig.swift): nil until read, or kept on this device
     /// from the last launch, so the first frame has them. Your keys follow them.
     var config: AppConfig? {
@@ -830,6 +832,8 @@ final class AppModel {
                 status = s
                 checkMachines()
             }
+        case "device.updated":                              // one of yours registered, let in or removed (N3)
+            Task { await refreshDevices() }
         case "needs_you.changed":
             guard let list = e.needsYou else { return true }
             needsYouInEvents = true

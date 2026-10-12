@@ -92,7 +92,7 @@ writes it, in the same transaction as the change.
 4. `term` frames go both ways through core as they are, by id.
 5. Either side sends `term_ctl close`. Core passes it on, and the apps get `closed`.
 
-**Opening.** After Face ID or Touch ID, the app sends:
+**Opening.** The app signs the open with its device key, with no prompt (N3), and sends:
 
 ```json
 POST /v1/workspaces/{ws}/terminals
@@ -426,7 +426,8 @@ running there can read it (review B2), so being a person's app isn't enough.
 The plan is [terminals-signing.md](terminals-signing.md). Core's part: device keys, and checking and
 passing on signatures. The node's check is the one that counts (MB-273), and the apps sign (MB-271, MB-274).
 
-**Device keys.** Each app makes a P-256 key in its Secure Enclave and registers the public half:
+**Device keys.** Each app makes a P-256 key in its Secure Enclave that signs with no prompt while the
+device is unlocked (N3), and registers the public half:
 
 - `POST /v1/me/devices {name, key}` → `DeviceOut {id: "dev_3", name, key, fingerprint, created_at,
   current, state, approved_by, roots_on}`: 201, or 200 for a key already registered (the same device).
@@ -507,7 +508,7 @@ checked once, when it joins; after that every machine trusts it:
   (or that sent its key). `GET …/machines` lists the workspace's machines only, approving or rejecting
   another's is 404, and a terminal or answer needs a node of the workspace.
 - **Per machine, at the node:** `node-allow.toml`'s `terminals` switches it on, off by default (MB-263).
-- **Face ID or Touch ID** in the app before the POST (MB-265).
+- **A device that's in** signs the open: pinned on the machine, or let in by one that is (N3; terminals-signing.md).
 - **Core never sees content:** the key is sealed to the machine, frames are encrypted end to end, and
   core keeps no frame, logs none, and checks none beyond its shape.
 - **The audit** (`GET /v1/workspaces/{ws}/audit`) has `terminal.opened`, `terminal.closed` and

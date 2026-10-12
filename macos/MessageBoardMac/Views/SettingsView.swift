@@ -37,7 +37,7 @@ struct SettingsView: View {
             MachinesSection()
             SignedInAppsSection()
             ThisDeviceSection()                // MB-271: what signs shells, keys and answers
-            TrustedDevicesSection()            // MB-323: Trust on … / Remove from …, signed here
+            DevicesSection()                   // N3: Let in / Remove, signed here
             ExtensionsSection()
             TerminalAppSection()               // P9: terminals in Pointman or your own app
             PanesSection()                     // MB-345: may agents arrange your panes

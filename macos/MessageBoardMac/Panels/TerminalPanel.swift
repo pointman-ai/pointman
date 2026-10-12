@@ -2,7 +2,7 @@ import SwiftUI
 
 // A terminal as a panel (Tiles; James, 649 [4311]): its own session (Support/Terminals.swift), so a
 // window has as many as you open (James, 4841 [4843]). With none, it offers each machine's Open
-// terminal, as the Machines page does: owners only, behind Touch ID, and only where a node takes
+// terminal, as the Machines page does: owners only, and only where a node takes
 // terminals. A session opened elsewhere gets a panel of its own (Panels.placeTerminal).
 
 struct TerminalPanel: View {

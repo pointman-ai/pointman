@@ -73,44 +73,14 @@ final class DeviceKeyTests: XCTestCase {
         XCTAssertFalse(other.publicKey.isValidSignature(signature, for: Data((DeviceKey.domain + payload).utf8)))
     }
 
-    /// MB-303: what a key was made to ask for is kept beside it; one made before that was kept took
-    /// biometry wherever the device has a sensor.
-    func testWhatTheKeyNeeds() {
-        XCTAssertTrue(DeviceKey.needsBiometry(kept: "biometry", biometryType: .none))
-        XCTAssertFalse(DeviceKey.needsBiometry(kept: "presence", biometryType: .touchID))
-        XCTAssertTrue(DeviceKey.needsBiometry(kept: nil, biometryType: .touchID))
-        XCTAssertFalse(DeviceKey.needsBiometry(kept: nil, biometryType: .none))
-        XCTAssertFalse(DeviceKey.needsBiometry(kept: "none", biometryType: .touchID))
-    }
-
-    /// 4841 [4941]: a Mac's key asks for nothing, so the gate doesn't either; an older Mac key that
-    /// asks (or a phone's) still does until it's retired.
-    func testAMacKeyDoesntAsk() {
-        XCTAssertFalse(DeviceKey.asks(kept: "none", new: "none", hasKey: true))
-        XCTAssertTrue(DeviceKey.asks(kept: "presence", new: "none", hasKey: true), "made before: asks until retired")
-        XCTAssertTrue(DeviceKey.asks(kept: nil, new: "none", hasKey: true), "made before needs were kept")
-        XCTAssertFalse(DeviceKey.asks(kept: nil, new: "none", hasKey: false), "the next one is made asking nothing")
-        XCTAssertTrue(DeviceKey.asks(kept: nil, new: "biometry", hasKey: false))
-        for needs in ["biometry", "presence", "none"] { XCTAssertNotNil(DeviceKey.accessControl(needs: needs), needs) }
-        #if os(macOS)
-        XCTAssertEqual(DeviceKey.newKeyNeeds, "none")
-        #endif
-    }
-
-    /// MB-303: with the sensor off for now the gate says why, not "Face ID was cancelled"; with none
-    /// set up it takes the passcode, as before.
-    func testBiometryOffSaysWhy() {
-        XCTAssertNil(TerminalGate.offReason(.biometryNotEnrolled))
-        XCTAssertNil(TerminalGate.offReason(.biometryNotAvailable))
-        XCTAssertNil(TerminalGate.offReason(.userCancel))
-        XCTAssertNotNil(TerminalGate.offReason(.biometryLockout))
-        #if os(macOS)
-        XCTAssertEqual(TerminalGate.offReason(.systemCancel),
-                       "Touch ID is off while the lid is closed: open the lid, or use a keyboard with Touch ID.")
-        XCTAssertNotNil(TerminalGate.offReason(.biometryDisconnected))
-        #endif
-        XCTAssertEqual(DeviceKey.Problem.biometryOff("why").errorDescription, "why")
-        XCTAssertEqual(DeviceKey.Problem.cancelled.errorDescription, "Not signed: \(TerminalGate.name) was cancelled.")
+    /// N3: a key signs with no prompt while the device is unlocked. One kept as asking for Face ID, Touch ID
+    /// or the passcode (or kept before that was written down) is replaced before it's ever used, so it
+    /// never prompts, and the new one registers and waits to be let in.
+    func testAKeyThatAskedIsReplaced() {
+        XCTAssertFalse(DeviceKey.retires(kept: "none"))
+        for asked in ["biometry", "presence", nil] { XCTAssertTrue(DeviceKey.retires(kept: asked), "\(asked ?? "nil")") }
+        XCTAssertEqual(DeviceKey.signsUnasked, "none")
+        XCTAssertNotNil(DeviceKey.accessControl())
     }
 
     /// On a simulator (no enclave) a debug build keeps a stand-in key: the same one each time.
