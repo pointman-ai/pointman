@@ -36,6 +36,70 @@ A change is a `config.updated` event for your apps only (with `config`, your set
 audit row (`config.set`), and a `{"t": "config", "version": n}` frame to the nodes of the machines you
 approved, which then read them.
 
+## Per device and per group
+
+James, thread 7945 ([8125], [8128], [8129]): a setting can differ by device, as git, Ghostty and docker compose
+layer config: one file per device or group, each with app.toml's shape, read on top of app.toml. No new syntax;
+keys and their checks stay as they are.
+
+```
+~/.config/pointman/app.toml               every device; and [groups]
+~/.config/pointman/app.mobile.toml        iPhones and iPads (built in)
+~/.config/pointman/app.desktop.toml       Macs and Linux machines (built in)
+~/.config/pointman/app.work.toml          a group of your own
+~/.config/pointman/app.iphone.toml        one device
+```
+
+```toml
+# app.mobile.toml
+[today]
+sections = ["needs_you", "todos"]
+```
+
+- **Devices** go by the name core gives each one (the name in pane addresses: `iphone`, `ipad`, `macbook-pro-3`).
+- **Built-in groups:** `mobile` is your iPhones and iPads, and `desktop` is your Macs and Linux machines, from
+  each device's kind. There's nothing to set up.
+- **Your own groups** are listed once, in app.toml only:
+  ```toml
+  [groups]
+  work = ["macbook-pro-3", "nixos"]
+  studio = ["ipad", "macbook-pro-3"]
+  ```
+  A group's name is 1–32 lowercase letters, digits and `-`, and can't be a device's name, `mobile` or `desktop`.
+- **The order a device reads, key by key:**
+  1. app.toml;
+  2. its built-in group;
+  3. your groups that hold it, in the order `[groups]` lists them;
+  4. its own file.
+
+  A later file wins. On `macbook-pro-3` above, `studio` beats `work`.
+- **An unknown key or a bad value** is an error in any of the files, as it is in app.toml.
+
+### Core
+
+Core keeps each value with its **`on`**: none (every device), a group, or a device. `[groups]` is kept as the
+setting `groups`.
+
+| Route | What |
+|---|---|
+| `GET /v1/me/config` | Your settings as the asking device ends up with them (core knows the device from the token), each with `from`: `app.toml`, `app.mobile.toml`, … |
+| `GET /v1/me/config?on=<device or group>` | The same, as that device or group sees it, for the CLI |
+| `GET /v1/me/config?layers=1` | Every layer as it's stored, `{on, values}` each, for the node to write the files |
+| `PUT /v1/me/config` | `{version, values, on?}`: those keys on that layer (every device when `on` is left out); `null` removes a key from that layer. A group that isn't defined, or a device you don't have, is a 400 |
+
+`config.updated` goes to each of your apps with **its own** settings, and `{"t": "config"}` to the nodes, as now.
+
+### Who writes where
+
+- **The node** writes every file from core's layers, and sends an edit of any file back to core with that
+  file's `on`.
+- **The CLI:**
+  - `pointman config set <key> <value> --on <device|group>` writes to that layer (left out: every device);
+  - `pointman config get <key> --on <device>` prints the value that device ends up with and the file it came from;
+  - `pointman config list --on <device|group>` lists that view.
+- **An app** shows its own resolved values. Changing one in its Settings writes to **the layer the value comes
+  from** (so it changes what the device sees), or to every device when it's at its default.
+
 ## Keys
 
 | Key | Takes | Default | What it does |

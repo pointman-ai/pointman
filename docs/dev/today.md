@@ -5,7 +5,7 @@ so what isn't done carries over; Today built from sections you choose and order;
 their own; and everything on it drawn with the blocks the blocks pane draws (panes.md, "Blocks, version 2").
 
 This is the contract the three parts build to: core (todos, Today's sections, inputs), the apps (drawing it,
-Edit Today, history) and extensions (sections of their own). A change to it is made here first.
+history) and extensions (sections of their own). A change to it is made here first.
 
 ## Todos
 
@@ -100,9 +100,11 @@ The header (the date) is the app's own, above the sections. When every core sect
 ### Your order (`app.today.sections`)
 
 A person setting (settings/app.toml, config.md): a list of section ids, in the order shown. Not set means
-`["rings", "needs_you", "todos", "done"]`. A section that isn't in the list isn't shown. Edit Today (the apps)
-writes it. `GET …/today?available=1` adds `"available": [{id, title, from}]`: every section you could add, core's
-and those of the extensions on your machines.
+`["rings", "needs_you", "todos", "done"]`. A section that isn't in the list isn't shown. It's set in
+app.toml or with `pointman config set app.today.sections …`, and can differ by device or group (config.md, "Per
+device and per group"): a phone can show fewer. There's no Edit Today in the apps (James, [8129]); Today follows the
+setting as it changes. `GET …/today?available=1` adds `"available": [{id, title, from}]`: every section id you can
+use, core's and those of the extensions on your machines, for the CLI to list.
 
 ### Inputs
 
