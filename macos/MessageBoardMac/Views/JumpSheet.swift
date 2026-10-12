@@ -267,7 +267,9 @@ struct JumpSheet: View {
     }
 }
 
-/// One result: a face or an icon, what it is, where; the highlighted one is filled, with ↵.
+/// One result: a face or an icon, what it is, where; the highlighted one is filled, with ↵. Filled in the theme's
+/// accent with its ink throughout: on the system accent a sheet gets (graphite here), Night's near-black ink title was
+/// dark on grey, with the rest in white.
 struct JumpRow: View {
     let item: JumpItem
     let on: Bool
@@ -278,16 +280,16 @@ struct JumpRow: View {
                 Avatar(member: m, size: 24)
             } else {
                 Image(systemName: item.icon).font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(on ? .white : .secondary).frame(width: 24, height: 24)
+                    .foregroundStyle(on ? Tone.ink : .secondary).frame(width: 24, height: 24)
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 10) {
                     Text(item.title).lineLimit(1)
-                    Text(item.detail).font(.callout).foregroundStyle(on ? .white.opacity(0.8) : .secondary).lineLimit(1)
+                    Text(item.detail).font(.callout).foregroundStyle(on ? Tone.ink.opacity(0.8) : .secondary).lineLimit(1)
                 }
                 if let e = item.excerpt {
                     (Text(e.who + ": ") + Text(BoardSearch.snippet(e.body, words: e.words, matchColor: on ? nil : .primary)))
-                        .font(.callout).foregroundStyle(on ? .white.opacity(0.85) : .secondary).lineLimit(1)
+                        .font(.callout).foregroundStyle(on ? Tone.ink.opacity(0.85) : .secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
@@ -295,7 +297,7 @@ struct JumpRow: View {
         }
         .foregroundStyle(on ? Tone.ink : .primary)
         .padding(.horizontal, 10).padding(.vertical, 7)
-        .background(on ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 7))
+        .background(on ? Tone.new : .clear, in: RoundedRectangle(cornerRadius: 7))
     }
 }
 
