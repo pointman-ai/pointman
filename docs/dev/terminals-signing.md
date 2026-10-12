@@ -102,8 +102,8 @@ jobs and `POST`/`DELETE …/machines/{machine}/devices`), which are removed.
   machine. Each machine trusts the network through its **first device**: the one device that's in without a
   join, which every other device's chain of joins leads back to (James's Mac). `pointman init` pins that
   device in node-allow.toml's `devices`, after the person checks its fingerprint; it's the only device a
-  machine pins, and there's no `pointman devices add` (James, [8605]). The apps never show machines beside a
-  device: it's **In** or **Waiting**.
+  machine pins. `pointman devices add` doesn't pin anything: it lets a device into the network from this
+  machine (James, [8605], [8628]). The apps never show machines beside a device: it's **In** or **Waiting**.
 - **Devices pinned by hand before this** (roots on only some machines with no join, like James's iPhone on
   mac-m4) are let in once, automatically: the app on a device pinned on **every** machine (the first device;
   `roots_on` names them all) signs their joins at its next launch. A device pinned everywhere is never let in
@@ -158,7 +158,7 @@ somewhere should also be unpinned there (`pointman devices remove`).
 - **On a phone or Mac:** **Let in** and **Remove** ask Face ID, Touch ID or the device's passcode first
   (LocalAuthentication's device-owner check), then sign with no further prompt. Terminals, answers and
   permissions never ask.
-- **On a machine:** `sudo pointman devices let-in <device>` (a fingerprint or a name). sudo's password, or
+- **On a machine:** `sudo pointman devices add <device>` (a fingerprint or a name). sudo's password, or
   Touch ID where the Mac's sudo takes it, is the check.
 
 ### Machines in the network
@@ -170,7 +170,7 @@ Any device **or machine** that's in can let a new device in (James, 1018 [8588])
 - **It joins once, like a device:** the node registers its public half as one of its owner's devices, kind
   `machine`, named after the machine (`POST /v1/node/devices {name, key}`, node token). It waits, the owner's
   devices get the push ("Let studio in?"), and one Let in takes it in.
-- **Letting in from it:** `sudo pointman devices let-in <device>` signs `device.join` with the machine's key
+- **Letting in from it:** `sudo pointman devices add <device>` signs `device.join` with the machine's key
   and sends `POST /v1/node/devices/{device}/join {signed}` (node token). Core checks that the signer is this
   node's own machine key and that it's in, then keeps the join as from any device. Chains run through
   machines as through devices: a node checks keys, not kinds.
