@@ -1,0 +1,156 @@
+# Today: sections of blocks, and your todos
+
+James, thread 7945 ([7946], [7950], [7953]): todos you write in Today, kept so you can look back at past days and
+so what isn't done carries over; Today built from sections you choose and order; extensions adding sections of
+their own; and everything on it drawn with the blocks the blocks pane draws (panes.md, "Blocks, version 2").
+
+This is the contract the three parts build to: core (todos, Today's sections, inputs), the apps (drawing it,
+Edit Today, history) and extensions (sections of their own). A change to it is made here first.
+
+## Todos
+
+Yours, in core, the same on every device.
+
+| Field | Type | |
+|---|---|---|
+| `id` | `todo_<n>` | |
+| `text` | 1–500 characters, one line | |
+| `link` | optional URL: `messageboard://…` (a thread, post or task) or `https://…` | What it's about |
+| `position` | number | Order in the list, lowest first. A move sets it between its new neighbours |
+| `created_at` | time | |
+| `done_at` | time or null | When it was ticked. Unticking sets it back to null |
+
+Deleting removes it (not shown in history). No other states: a todo is open or done.
+
+**Days are yours:** every read that's about a day takes `tz`, an IANA zone (`Europe/London`), and core works out
+that day's midnight in it. A bad zone is a 422.
+
+- **Today's todos:** every open todo, whatever day it was made (so yesterday's unfinished ones are simply still
+  there: nothing is copied), and those done today, in `position` order with the done ones after the open.
+- **A past day** (history): the todos done that day, and those that were open at its end (made by then, not done
+  by then, not deleted).
+
+### REST (`/v1/me/todos`)
+
+- `GET /v1/me/todos?day=YYYY-MM-DD&tz=…` → `{day, open: [Todo], done: [Todo]}` for that day as above. Without
+  `day`, today.
+- `GET /v1/me/todos/days?tz=…&before=YYYY-MM-DD&limit=30` → `[{day, done, open}]` counts per day, newest first,
+  for the history's day picker (days with none left out).
+- `POST /v1/me/todos` `{text, link?, after?}` → the todo. At the end of the open ones, or after `after`.
+- `PATCH /v1/me/todos/{id}` `{text?, link?, done?, before? | after?}` → the todo.
+- `DELETE /v1/me/todos/{id}` → 204.
+
+Each change sends the event `today.updated` `{sections: ["todos"]}` to your apps (events.read, as other events).
+
+## Today
+
+`GET /v1/workspaces/{ws}/today?tz=…` → Today as sections, in your order:
+
+```json
+{"day": "2026-10-12", "version": 31,
+ "sections": [
+   {"id": "rings", "title": null, "blocks": [ … ]},
+   {"id": "needs_you", "title": "Waiting on you", "blocks": [ … ]},
+   {"id": "todos", "title": "Todos", "blocks": [ … ]},
+   {"id": "done", "title": "Done today", "blocks": [ … ]},
+   {"id": "ext:github/reviews", "title": "Reviews", "pane": {"extension": "github", "pane": "reviews", "target": {}}}
+ ]}
+```
+
+- **Core's own sections** come with their `blocks`, built by core from what it has (blocks as panes.md has them,
+  plus the additions below).
+- **An extension's section** comes with `pane` instead: the app opens it as it opens a blocks pane (PaneHub, the
+  node draws it) and puts it in Today. Its title is the extension's.
+- **`version`** moves with any change to what Today shows; `today.updated` names the sections that changed, and
+  the app reads Today again.
+- **In the launch:** `GET …/launch` includes `today` as above (it takes `tz` too), so the first screen is still
+  one request.
+
+### Core's sections
+
+| id | Blocks | What it shows (as Today does now) |
+|---|---|---|
+| `rings` | a `stack` (h) of three `ring` | Needs you (count, decisions/requests/questions; link `messageboard://inbox`), Agents at work (busy of today's; link `messageboard://working`), Machines (online of all; link `messageboard://machines`) |
+| `needs_you` | a `list` | What's waiting on you, first 3: each opens its post, swipes to Done; `empty` when none |
+| `todos` | a `checklist` | Your todos for today (above), with Add |
+| `done` | a `list` with `limit: 5` | Today's ✅ results to you and tasks closed today, newest first |
+
+The header (the date) is the app's own, above the sections. When every core section is empty, the app shows
+"Nothing's waiting on you." as now.
+
+### Your order (`app.today.sections`)
+
+A person setting (settings/app.toml, config.md): a list of section ids, in the order shown. Not set means
+`["rings", "needs_you", "todos", "done"]`. A section that isn't in the list isn't shown. Edit Today (the apps)
+writes it. `GET …/today?available=1` adds `"available": [{id, title, from}]`: every section you could add, core's
+and those of the extensions on your machines.
+
+### Inputs
+
+What you do on a section goes to core as a block input (panes.md's input shapes), never a section of its own:
+
+`POST /v1/workspaces/{ws}/today/input` `{section, block, input}` → 200 with that section again (its blocks), or
+422 with `refused` (as panes.md's `refused`) when core says no.
+
+| Section | Input | Does |
+|---|---|---|
+| `todos` | `check {item}`, `uncheck {item}` | `done_at` set or cleared |
+| `todos` | `add {text, after?}` | A new todo |
+| `todos` | `edit {item, text}` | Its text |
+| `todos` | `move {item, before? \| after?}` | Its place |
+| `todos` | `delete {item}` | Gone |
+| `needs_you` | `swipe {item, action: "done"}` | As `POST …/needs-you/{post}/done` |
+
+The app shows each input's effect at once and keeps it unless core refuses (then puts it back and says why).
+Opening a link is the app's alone and never goes to core.
+
+## Blocks added (panes.md, "Blocks, version 2")
+
+Any extension's pane can use these too.
+
+- **`ring`** `{value, of?, fill (0–1), tone, title, detail, link?}`: a number in a ring filled by `fill`, its title
+  and a line under it. Tapping opens `link`.
+- **`checklist`** `{items: [{id, text, done, link?}], add: {placeholder} | null, reorder: bool}`: rows with a tick.
+  Inputs: `check`, `uncheck`, `add`, `edit`, `move`, `delete` (as in the table above). With `add`, a field at the
+  end adds one; with `reorder`, rows drag. A row's `link` opens with a tap on its text.
+- **`list`**, more for each item: `link` (opens it), `avatar` (a handle, drawn as their face), `swipe: [{id, title,
+  tone}]` (at most 2; a swipe or the context menu sends `swipe {item, action}`). And on the list, `limit`: the
+  first `limit` items, then "Show all N" (the app's, no input).
+
+**Links:** `messageboard://thread/<id>?post=<id>`, `…/message/<id>`, `…/item/<id>`, and three new places:
+`messageboard://inbox`, `…/working` (who's working now) and `…/machines`. `https://` links open as
+`app.links.open` says.
+
+## Extensions' sections
+
+An extension adds a section to Today with `[[today]]` in its manifest, naming one of its `[[panes]]`:
+
+```toml
+[[today]]
+id = "reviews"           # the section is "ext:<extension id>/reviews"
+title = "Reviews"
+pane = "reviews"         # one of this extension's [[panes]]
+target = {}              # what that pane is opened on
+```
+
+The node reports each extension's `[[today]]` with its catalogue (as it reports `[[panes]]`), and core lists them
+in `available`. Drawn in Today, the pane is short: at most its first screen, then "Open" opens it as a pane.
+
+## The look stays Today's
+
+James ([7955]): Today keeps the look it has now; building it from blocks mustn't change it.
+- **Same look:** the blocks Today uses are drawn exactly as Today draws these things now. `ring` is TodayRing,
+  in its row as now (stacked at accessibility sizes). `needs_you`'s rows are NeedsYouRow's cards on LookSurface, with
+  SwipeToDone. `done`'s rows are TodayDoneRow and TodayClosedRow, with "Show all N". Section titles are Today's
+  headlines, with the count beside Done today. The spacing and the 640 pt column are as now.
+- **The same views:** the existing views are what draw these blocks (in panes too); there's no second, generic look
+  for Today. An extension's section sits in that column with Today's spacing and headline.
+- **The check:** renders of Today with the same state, before and after (light and dark, iPhone and iPad, the
+  largest text size), match.
+
+## Offline and speed
+
+- The app keeps the last Today it drew on disk, and draws it at once at launch; the launch's `today` replaces it.
+  Past midnight it keeps only what isn't the day's own (as Today does now: needs you, the machines).
+- Inputs made offline wait and go in order once core is back.
+- Today's p95 to the first frame with a cached Today stays where it is now.
