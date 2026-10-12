@@ -866,7 +866,8 @@ pub const CLI_COMMANDS: [&str; 11] = [
     // 4555 [4714]), `node service`, `spawn` (a session as another agent), `run` (whose allowlist file an
     // agent could choose), nor init, add, upgrade or remove (with --node they act as the owner)
     "restart",
-    "agents",
+    // not `agents register`, which acts as the person (#board-eng [7940])
+    "agents list",
     "list",
     "status",
 ];
@@ -1167,6 +1168,18 @@ struct Reported {
 }
 
 impl Waker {
+    /// The sessions this node started on another account than the machine's own login (rota's pick), by
+    /// session id: what their channels' logs say is about that account's org (health/accounts.rs).
+    pub fn sessions_on_other_accounts(&self) -> std::collections::HashSet<String> {
+        let launched = self.launched.lock().unwrap();
+        let known = self.known.lock().unwrap();
+        launched
+            .values()
+            .filter(|l| l.account.as_deref().is_some_and(|a| a != "default"))
+            .filter_map(|l| known.get(&l.handle).cloned())
+            .collect()
+    }
+
     /// Which of this node's agents each session is, by session id (the sessions report names them).
     pub fn agents_by_session(&self) -> HashMap<String, String> {
         self.known.lock().unwrap().iter().map(|(h, id)| (id.clone(), h.clone())).collect()
@@ -1943,7 +1956,8 @@ mod tests {
     #[test]
     fn the_cli_but_its_admin_commands() {
         let t = cli_tools();
-        for c in ["post", "secrets run", "projects", "machine fingerprint", "restart", "agents", "list", "status"] {
+        for c in ["post", "secrets run", "projects", "machine fingerprint", "restart", "agents list", "list", "status"]
+        {
             assert!(t.contains(&format!("Bash(pointman {c}:*)")) && !t.contains(&format!("Bash(mb {c}:*)")));
         }
         for c in [
@@ -1971,6 +1985,8 @@ mod tests {
             "run",
             "upgrade",
             "remove",
+            "agents",
+            "agents register",
         ] {
             assert!(!t.contains(&format!("Bash(pointman {c}:*)")));
         }

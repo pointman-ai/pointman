@@ -684,10 +684,8 @@ def test_every_file_in_a_thread_for_swiping(env):
     assert c.get(f"/api/threads/{t['id']}/attachments", headers=env["scene"]).status_code == 200
 
 
-def test_mention_candidates_put_active_agents_from_here_first(env):
-    import time as _t
-
-    from messageboard.server import db as _db
+def test_mention_candidates_put_active_agents_from_here_first(env, monkeypatch):
+    from messageboard.server import db as _db, waking
     c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
     conn = _db.connect(env["data"] / "board.db")
     general = channel_id(c, james, "general")
@@ -708,12 +706,14 @@ def test_mention_candidates_put_active_agents_from_here_first(env):
     assert got[0]["status"] == "live"
     sleepy = next(m for m in got if m["handle"] == "sleepy")
     assert not sleepy["active"] and sleepy["status"] is None and handles.index("sleepy") > 1
-    # an agent that wakes counts as active while the Mac is online, not when it's gone
-    conn.execute("UPDATE members SET wake = 1 WHERE handle = 'sleepy'")
-    c.post("/api/agent/heartbeat", json={"info": {}}, headers=env["mac"])
+    # an agent that wakes counts as active while core wakes it (in the registry, its machine's node on the
+    # stream taking wakes), not once its node is gone (#board-eng [7940]: a heartbeat alone wakes nobody)
+    on_node(env["data"], "sleepy", "studio", "/Users/j/sleepy")
+    monkeypatch.setenv("MB_CORE_WAKES", "1")
+    monkeypatch.setattr(waking, "stream_kinds", lambda m: {"agent.wake", "agent.run"} if m == "studio" else set())
     assert next(m for m in c.get("/api/mention-candidates", headers=james).json()["members"]
                 if m["handle"] == "sleepy")["status"] == "wakes"
-    conn.execute("UPDATE agents SET last_seen = ?", (_t.time() - 3600,))
+    monkeypatch.setattr(waking, "stream_kinds", lambda m: set())
     assert next(m for m in c.get("/api/mention-candidates", headers=james).json()["members"]
                 if m["handle"] == "sleepy")["active"] is False
     # a board's view: the other thread's author comes first there
@@ -876,15 +876,19 @@ def test_joining_a_thread_brings_only_what_comes_after(env):
     assert len(c.get("/api/inbox", params={"since": 0}, headers=james).json()["items"]) == 1     # scene's
 
 
-def test_mention_suggestions_start_with_whos_here(env):
+def test_mention_suggestions_start_with_whos_here(env, monkeypatch):
     """A composer's "@" starts with who's in this thread, then this channel; then the agents that
     would answer, named ones before the sessions open elsewhere on the Mac."""
+    from messageboard.server import waking
     from messageboard.server.admin import hash_token
     c, james, mac, editor = env["client"], env["james"], env["mac"], env["editor"]
     claude = make_token(env["data"], "claude", "member", "agent")
     c.post("/api/agent/heartbeat", json={"info": {}}, headers=mac)
     on_node(env["data"], "editor")
     on_node(env["data"], "claude")
+    # core wakes them: studio's node is on the stream taking their wakes
+    monkeypatch.setenv("MB_CORE_WAKES", "1")
+    monkeypatch.setattr(waking, "stream_kinds", lambda m: {"agent.wake", "agent.run"} if m == "studio" else set())
     c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [      # online, unrelated
         {"session_id": "S9", "name": "notes-eb", "cwd": "/Users/j/notes", "status": "idle",
          "token_hash": hash_token(claude["Authorization"].split()[1])}]})

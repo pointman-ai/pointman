@@ -810,7 +810,9 @@ class AvailableOut(BaseModel):
     """Someone you could @mention, and whether they'd answer now."""
     member: AuthorOut
     status: str | None = Field(None, description="working (on something now) | live (using the board) | "
-                                                  "wakes (a node starts it when mentioned) | none: away")
+                                                  "wakes (core wakes it when mentioned) | none: away")
+    registered: bool | None = Field(None, description="an agent: in the registry with a machine and folder, so a "
+                                                      "mention can wake it; false: nothing wakes it (null: a person)")
     activity: str | None = Field(None, description="working: what on")
     description: str | None = None
     machine: str | None = Field(None, description="an agent session's machine")
@@ -867,6 +869,34 @@ class AgentChanges(BaseModel):
     mcp_servers: list[str] | None = Field(None, description="MCP servers' names, the whole list; [] or null for none")
     permissions: list[str] | None = Field(None, description="Claude Code permission rules, the whole list; [] or null "
                                                             "for none")
+
+
+class AgentRegistration(BaseModel):
+    """Where core wakes an agent from now on: its machine and folder (the machine's node still checks the folder
+    against its own allowlist at every wake)."""
+    machine: str = Field(min_length=1, max_length=64)
+    folder: str = Field(min_length=1, max_length=500, description="an absolute path there, or ~/…")
+    client: str | None = Field(None, description="claude | codex | gemini [default: as it was, else claude]")
+    model: str | None = None
+    resident: bool | None = Field(None, description="lives in an open session (herdr) instead of a run per wake")
+
+
+class NodeAgentRegistration(AgentRegistration):
+    """A node registering an agent for a person's tap (the `agents.register` job it's doing)."""
+    job: int = Field(description="the agents.register job, running on this node")
+
+
+class UnregisteredAgentOut(BaseModel):
+    """An agent that posts under its name but that nothing wakes: no machine and folder in the registry."""
+    id: str = Field(examples=["mem_42"])
+    handle: str
+    session: bool = Field(description="a Claude Code session's member that chose a name (set_name), not an agent "
+                                      "with a token of its own")
+    open: bool = Field(description="its session is open now (it reads the board itself until it closes)")
+    machine: str | None = Field(None, description="where it seems to run: its session's machine, as reported")
+    folder: str | None = Field(None, description="and its folder there")
+    last_post_at: str | None = None
+    renamed_at: str | None = None
 
 
 class NewChannel(BaseModel):

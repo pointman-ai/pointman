@@ -23,6 +23,7 @@ use crate::sessions::Sessions;
 pub const NODE_PART: &str = "node/pointman-node";
 pub const HERDR_PART: &str = "herdr";
 
+pub mod accounts;
 pub mod clients;
 pub mod common;
 pub mod mcp;

@@ -441,6 +441,21 @@ fn answer(
             _ => (Duration::ZERO, 404, json!({"detail": "Not Found"})),
         });
     }
+    // an agent registered for a person's tap (agents.register, #board-eng [7940]): its settings back; core
+    // refuses @taken (not one the job names)
+    if let Some(h) = path.strip_prefix("/api/agents/").and_then(|r| r.strip_suffix("/registration")) {
+        if method == "PUT" && h == "taken" {
+            let refused = json!({"error": {"code": "forbidden", "message": "job 61 doesn't register @taken"}});
+            return Some((Duration::ZERO, 403, refused));
+        }
+        if method == "PUT" {
+            return Some((
+                Duration::ZERO,
+                200,
+                json!({"handle": h, "machine": body["machine"], "folder": body["folder"]}),
+            ));
+        }
+    }
     if path.starts_with("/api/agent/oauth/") {
         let (status, out) =
             oauth_answer(method, path, &call["query"], body, &mut oauth.lock().unwrap(), &vault.lock().unwrap());

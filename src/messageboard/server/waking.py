@@ -21,7 +21,7 @@ import logging
 import time
 import uuid
 
-from . import board, db, otel
+from . import board, db, otel, settings
 
 log = logging.getLogger("messageboard.waking")
 
@@ -103,6 +103,20 @@ def core_woken(agents: list[dict], kinds_on) -> dict[str, dict]:
     they're resident or that node takes RUNS too (`agents` from resident_agents(conn, every=True))."""
     return {a["handle"]: a for a in agents
             if "agent.wake" in (k := kinds_on(a.get("machine"))) and (a.get("resident", True) or RUNS in k)}
+
+
+# the request kinds the stream nodes on a machine take now (app.py sets it to Streams.kinds_on), for wakeable()
+stream_kinds = lambda machine: set()  # noqa: E731
+
+
+def wakeable(conn) -> set[str]:
+    """The handles a mention wakes now (who_is_available's "wakes when mentioned"): core wakes agents
+    (MB_CORE_WAKES) and core_woken() has them, so they're in the registry with a folder and their machine's
+    node is on the stream taking their wakes. Nothing else wakes an agent (#board-eng [7940]: unregistered
+    agents were shown as waking, and their posts waited unread)."""
+    if not settings.on("CORE_WAKES"):
+        return set()
+    return set(core_woken(resident_agents(conn, every=True), stream_kinds))
 
 
 def create_run(conn, member_id: int, trigger: dict, session_id: str, taken_through: int | None) -> int:

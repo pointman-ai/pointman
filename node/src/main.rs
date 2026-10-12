@@ -7,6 +7,7 @@
 mod appconfig;
 mod behaviors;
 mod bench;
+mod claude_logs;
 mod cli;
 mod config;
 mod codex;
@@ -27,6 +28,7 @@ mod media;
 mod permissions;
 mod proto;
 mod questions;
+mod register;
 mod relay;
 mod reports;
 mod runs;
@@ -166,7 +168,7 @@ enum Cmd {
     },
     /// Same as /despawn: no more sessions; its posts stay
     Despawn { name: String },
-    /// Agents this node wakes when mentioned: add, list, remove, grant, revoke
+    /// Agents: register the ones that post under a name nothing wakes (as you); this node's wake.toml: add, list, remove, grant, revoke
     Agents(AgentsArgs),
     /// This node: connected?, its agents and runs, the queue (--node: another's)
     Status {
@@ -234,18 +236,44 @@ struct InitArgs {
 
 #[derive(Args)]
 struct AgentsArgs {
-    /// grant|revoke HANDLE SERVER: an MCP server from your Claude Code config for its runs too
-    #[arg(value_parser = ["add", "list", "remove", "grant", "revoke"])]
-    action: String,
-    handle: Option<String>,
-    /// grant|revoke: the MCP server's name, as in your Claude Code config
-    server: Option<String>,
-    /// Folder the agent's sessions run in
-    #[arg(long)]
-    dir: Option<String>,
-    /// Model for this agent's sessions [default: Claude Code's]
-    #[arg(long)]
-    model: Option<String>,
+    #[command(subcommand)]
+    cmd: AgentsCmd,
+}
+
+#[derive(Subcommand)]
+enum AgentsCmd {
+    /// Agents that post under a name nothing wakes, registered where they run so a mention wakes them there
+    /// (as you; no handle: list them and ask before registering them all)
+    Register {
+        handles: Vec<String>,
+        /// The machine it runs on, for one agent [default: where core saw it]
+        #[arg(long)]
+        machine: Option<String>,
+        /// Its folder there, for one agent [default: its session's]
+        #[arg(long)]
+        folder: Option<String>,
+        /// Register every one listed without asking
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// This node's wake.toml
+    List,
+    /// Into this node's wake.toml: HANDLE --dir FOLDER [--model M]
+    Add {
+        handle: Option<String>,
+        /// Folder the agent's sessions run in
+        #[arg(long)]
+        dir: Option<String>,
+        /// Model for this agent's sessions [default: Claude Code's]
+        #[arg(long)]
+        model: Option<String>,
+    },
+    /// Out of this node's wake.toml
+    Remove { handle: Option<String> },
+    /// HANDLE SERVER: an MCP server from your Claude Code config for its runs too
+    Grant { handle: Option<String>, server: Option<String> },
+    /// HANDLE SERVER: no longer
+    Revoke { handle: Option<String>, server: Option<String> },
 }
 // (end of P2)
 
@@ -678,13 +706,27 @@ fn main() -> Result<()> {
         Cmd::Node(NodeArgs { cmd: NodeCmd::Service { action } }) => cli::setup::service_here(&action),
         Cmd::Restart { node } => cli::setup::restart_here(node.as_deref()),
         Cmd::Status { node } => cli::setup::status_here(node.as_deref()),
-        Cmd::Agents(a) => cli::setup::agents_here(&cli::setup::Agents {
-            action: &a.action,
-            handle: a.handle.as_deref(),
-            server: a.server.as_deref(),
-            dir: a.dir.as_deref(),
-            model: a.model.as_deref(),
-        }),
+        Cmd::Agents(AgentsArgs { cmd: AgentsCmd::Register { handles, machine, folder, yes } }) => {
+            cli::agents::register_here(&cli::agents::Register {
+                handles: &handles,
+                machine: machine.as_deref(),
+                folder: folder.as_deref(),
+                yes,
+            })
+        }
+        Cmd::Agents(AgentsArgs { cmd }) => {
+            let (action, handle, server, dir, model) = match &cmd {
+                AgentsCmd::List => ("list", None, None, None, None),
+                AgentsCmd::Add { handle, dir, model } => {
+                    ("add", handle.as_deref(), None, dir.as_deref(), model.as_deref())
+                }
+                AgentsCmd::Remove { handle } => ("remove", handle.as_deref(), None, None, None),
+                AgentsCmd::Grant { handle, server } => ("grant", handle.as_deref(), server.as_deref(), None, None),
+                AgentsCmd::Revoke { handle, server } => ("revoke", handle.as_deref(), server.as_deref(), None, None),
+                AgentsCmd::Register { .. } => unreachable!("matched above"),
+            };
+            cli::setup::agents_here(&cli::setup::Agents { action, handle, server, dir, model })
+        }
         Cmd::Spawn { name, rest, node, no_open } => {
             cli::setup::spawn_here(&cli::setup::Spawn { name: &name, rest: &rest, node: node.as_deref(), no_open })
         }
@@ -1003,6 +1045,12 @@ async fn run(a: RunArgs) -> Result<()> {
             server: server.clone(),
             token: token.clone(),
             exe: std::env::current_exe().unwrap_or_default(),
+            claude_logs: claude_logs::cache_root(&config::home()),
+            other_accounts: Some({
+                let w = waker.clone();
+                let other: health::report::OtherAccounts = std::sync::Arc::new(move || w.sessions_on_other_accounts());
+                other
+            }),
         });
         h.start();
         h
@@ -1071,6 +1119,7 @@ async fn run(a: RunArgs) -> Result<()> {
         permissions: Some(permissions),
         spawns: Some(spawns),
         health,
+        register: Some(register::Register::new(allow_file.clone(), machine_name.clone(), stream.clone())),
     };
     tokio::spawn(jobs::run(ctx, cmd_rx));
     if takes_secrets {

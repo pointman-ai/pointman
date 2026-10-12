@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import re
 
-from . import board, db
+from . import board, db, sessions
 
 CLIENTS = ("claude", "codex", "gemini")
 MCP_MODES = ("board", "all")
@@ -195,3 +195,72 @@ def edit(conn, member_id: int, workspace_id: int, editor_id: int, changes: dict)
                      f"WHERE member_id = ?", (*changes.values(), db.now(), editor_id, member_id))
     new = conn.execute("SELECT * FROM agent_settings WHERE member_id = ?", (member_id,)).fetchone()
     return before, {k: new[k] for k in FIELDS}
+
+
+# ---------------------------------------------------------------- registering agents nothing wakes (#board-eng [7940])
+
+UNREGISTERED_DAYS = 14     # an agent that posted (or was renamed) this recently and that nothing wakes is listed
+
+
+def register(conn, member_id: int, workspace_id: int, editor_id: int, machine: str, folder: str,
+             client: str | None = None, model: str | None = None, resident: bool | None = None) -> tuple[dict, dict]:
+    """An agent core wakes from now on: its machine and folder in the registry (edit(), checked and audited by
+    the caller), and woken on that machine as spawning.ready does for a spawned one. A session's member too: a
+    session that chose a name posts under it, and once it's registered a mention wakes it there when its
+    session is closed. Returns (before, after)."""
+    if not machine or not folder:
+        raise Invalid("machine and folder: where it runs")
+    changes = {"machine": machine, "folder": folder}
+    changes |= {k: v for k, v in (("client", client), ("model", model), ("resident", resident)) if v is not None}
+    before, after = edit(conn, member_id, workspace_id, editor_id, changes)
+    conn.execute("UPDATE members SET wake = 1, wake_machine = ? WHERE id = ?", (after["machine"], member_id))
+    return before, after
+
+
+def unregistered(conn, workspace_id: int) -> list[dict]:
+    """Agents that post under a name nothing wakes (James, #board-eng [7940]: shipwright and spark-triage lost
+    their posts): the workspace's agent members, not despawned, with no folder in the registry, that posted in
+    the last UNREGISTERED_DAYS days or were renamed then. Only agents that speak for themselves: a session's
+    member once it has chosen a name (one still on its automatic one, message-board-56, is someone's passing
+    session), or an agent with a token of its own (not @board or @github, which core posts as, nor a node's).
+
+    Each is {member_id, handle, session_id, machine, folder, last_post_at, renamed_at, open}: where it seems to
+    run, from its session as its machine reports it (machine_sessions, not one of a node's agents), else the
+    member's own machine and folder, else (an agent's own token) its newest session's or post's machine. Either
+    can be None when nothing says."""
+    since = db.now() - UNREGISTERED_DAYS * 86400
+    rows = conn.execute("""
+        SELECT m.id, m.handle, m.session_id, m.machine, m.cwd, m.renamed_at, m.session_status, m.wake_machine,
+               (SELECT x.created_at FROM messages x WHERE x.id = (SELECT MAX(y.id) FROM messages y
+                                                                  WHERE y.author_id = m.id AND y.deleted = 0))
+                   AS last_post_at,
+               (SELECT x.machine FROM messages x WHERE x.id = (SELECT MAX(y.id) FROM messages y
+                                                              WHERE y.author_id = m.id AND y.machine IS NOT NULL))
+                   AS post_machine
+        FROM members m LEFT JOIN agent_settings s ON s.member_id = m.id
+        WHERE m.kind = 'agent' AND m.despawned_at IS NULL AND s.folder IS NULL
+          AND m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)
+          AND (CASE WHEN m.session_id IS NOT NULL THEN m.renamed_at IS NOT NULL
+                    ELSE EXISTS (SELECT 1 FROM tokens t WHERE t.member_id = m.id AND t.kind = 'agent') END)
+        ORDER BY m.handle""", (workspace_id,)).fetchall()
+    out = []
+    for r in rows:
+        if not ((r["last_post_at"] or 0) > since or (r["renamed_at"] or 0) > since):
+            continue
+        machine, folder = None, None
+        if r["session_id"]:
+            s = conn.execute("""SELECT machine, cwd FROM machine_sessions WHERE session_id = ? AND handle IS NULL
+                                ORDER BY seen_at DESC LIMIT 1""", (r["session_id"],)).fetchone()
+            machine, folder = (s["machine"], s["cwd"]) if s else (None, None)
+        else:
+            # an agent with a token of its own: the newest session that spoke as it (one of its sessions' members)
+            s = conn.execute("""SELECT machine, cwd FROM members WHERE parent_id = ? AND session_id IS NOT NULL
+                                AND cwd IS NOT NULL ORDER BY COALESCE(session_seen, created_at) DESC LIMIT 1""",
+                             (r["id"],)).fetchone()
+            machine, folder = (s["machine"], s["cwd"]) if s else (None, None)
+        machine = machine or r["machine"] or r["wake_machine"] or r["post_machine"]
+        folder = folder or r["cwd"]
+        out.append({"member_id": r["id"], "handle": r["handle"], "session_id": r["session_id"], "machine": machine,
+                    "folder": folder, "last_post_at": r["last_post_at"], "renamed_at": r["renamed_at"],
+                    "open": bool(r["session_id"]) and r["session_status"] in sessions.OPEN})
+    return out

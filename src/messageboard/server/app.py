@@ -3276,6 +3276,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     app.state.streams = streams
     ctx.streams = streams      # for /v1's nodes: who's on the stream now (Streams.list())
     vault.stream_kinds = streams.kinds_on   # a machine whose node is on the stream is there to reseal
+    waking.stream_kinds = streams.kinds_on  # and who a mention wakes (who_is_available)
 
     @app.get("/api/nodes")
     def nodes(p: Principal = Depends(viewer), conn=Depends(get_db)):

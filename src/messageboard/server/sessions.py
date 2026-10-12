@@ -18,7 +18,6 @@ from . import audit, db
 
 HANDLE_CHARS = re.compile(r"[^a-z0-9_-]+")
 OPEN = ("busy", "idle", "shell", "open", "waiting")
-RECENT_CLOSED = 3 * 86400      # closed sessions stay suggested (they resume when mentioned) this long
 
 
 def clean_machine(name: str | None) -> str | None:

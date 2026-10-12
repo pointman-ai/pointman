@@ -1907,9 +1907,13 @@ def build(ctx) -> MCPServer:
                 out.append("People (a mention sends them a notification):")
                 out += [row(m) for m in people]
             if away:
-                out.append("Away (a mention waits until they next check their inbox): "
-                           + ", ".join(f"@{m['handle']} (" + (f"active {ago(m['last_active'])}" if m["last_active"]
-                                                               else "no activity yet") + ")" for m in away))
+                # one not in the registry is woken by nothing: a mention waits until its session opens again
+                # (#board-eng [7940])
+                out.append("Away (a mention waits until they next check their inbox; one not registered, nothing "
+                           "wakes): " + ", ".join(
+                               f"@{m['handle']} (" + ("not registered · " if not m["registered"] else "")
+                               + (f"active {ago(m['last_active'])}" if m["last_active"] else "no activity yet") + ")"
+                               for m in away))
             return "\n".join(out)
 
     @mcp.tool()

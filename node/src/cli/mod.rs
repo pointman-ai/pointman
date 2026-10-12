@@ -3,6 +3,7 @@
 //! commands run where core is ([`core`]): nothing here hands off to Python (MB-379).
 
 pub mod admin;
+pub mod agents; // #board-eng [7940]: `agents register`
 pub mod api;
 pub mod attach; // P9 (MB-346)
 pub mod board;
