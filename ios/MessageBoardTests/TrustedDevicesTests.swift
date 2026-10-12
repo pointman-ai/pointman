@@ -63,7 +63,13 @@ final class TrustedDevicesTests: XCTestCase {
 
     func testWhatEachSays() {
         let net = DeviceNetwork(devices: [Self.mac, Self.ipad, Self.phone])
-        XCTAssertEqual(net.stateLine(Self.mac), "In · root on mac-m4, nixos")
+        XCTAssertEqual(net.stateLine(Self.mac), "In on mac-m4 and nixos only, until it's let in", "never read as everywhere (1018 [8557])")
+        XCTAssertTrue(net.inOnlyWherePinned(Self.mac))
+        XCTAssertTrue(net.canLetIn(MyDevice(id: "dev_7", name: "James's iPhone", key: "k", fingerprint: "D8B2-3032-8BB5-B46F",
+                                            state: .root, rootsOn: ["mac-m4"])), "Let in right beside it")
+        XCTAssertEqual(net.stateLine(MyDevice(id: "dev_7", name: "James's iPhone", key: "k", fingerprint: "D8B2-3032-8BB5-B46F",
+                                              state: .root, rootsOn: ["mac-m4"])), "In on mac-m4 only, until it's let in")
+        XCTAssertEqual(DeviceNetwork.list(["mac-m4", "nixos", "studio"]), "mac-m4, nixos and studio")
         XCTAssertEqual(net.stateLine(Self.ipad), "In · let in by James's MacBook Pro", "the approver by name, however its fingerprint is written")
         XCTAssertEqual(net.stateLine(Self.phone), "Waiting to be let in")
         var stranger = Self.ipad
@@ -71,7 +77,8 @@ final class TrustedDevicesTests: XCTestCase {
         XCTAssertEqual(net.stateLine(stranger), "In · let in by 9999-0000-1111-2222")
         var both = Self.mac
         both.approvedBy = "1A2B3C4D5E6F7A8B"
-        XCTAssertEqual(net.stateLine(both), "In · root on mac-m4, nixos · let in by James's iPad")
+        XCTAssertEqual(net.stateLine(both), "In · root on mac-m4 and nixos · let in by James's iPad")
+        XCTAssertFalse(net.inOnlyWherePinned(both))
         XCTAssertTrue(DevicesSection.footer(net).hasPrefix("A device you let in is trusted on every machine"))
         XCTAssertEqual(DevicesSection.footer(DeviceNetwork(devices: [MyDevice(id: "dev_1", name: "Mac", key: "k", fingerprint: "AAAA-BBBB-CCCC-DDDD", current: true)])),
                        "This board doesn't say yet which of your devices are in.")

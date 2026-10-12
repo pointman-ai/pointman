@@ -130,18 +130,30 @@ struct DeviceNetwork: Equatable {
     /// Another of your devices that's in: where to let this one in from.
     var letInFrom: MyDevice? { devices.first { $0.isIn && !$0.current } }
 
-    /// "In · root on mac-m4, nixos", "In · let in by James's MacBook Pro", both for a root that was let in
+    /// "In on mac-m4 only, until it's let in", "In · let in by James's MacBook Pro", both for a root that was let in
     /// too, or "Waiting to be let in"
     func stateLine(_ d: MyDevice) -> String {
         let by = d.approvedBy.map { fp in "let in by " + (devices.first { DeviceJoin.same($0.fingerprint, fp) }?.name ?? DeviceJoin.plain(fp)) }
         switch d.state {
         case .root:
-            let root = d.rootsOn.isEmpty ? "pinned on a machine" : "root on \(d.rootsOn.joined(separator: ", "))"
-            return (["In", root] + [by].compactMap { $0 }).joined(separator: " · ")
+            let on = d.rootsOn.isEmpty ? "the machine that pinned it" : Self.list(d.rootsOn)
+            // pinned there, but trusted nowhere else until it's let in: never read as everywhere (as the
+            // CLI says it; shipwright, 1018 [8557])
+            guard let by else { return "In on \(on) only, until it's let in" }
+            return "In · root on \(on) · \(by)"
         case .joined: return (["In"] + [by].compactMap { $0 }).joined(separator: " · ")
         case .waiting: return "Waiting to be let in"
         case nil: return ""
         }
+    }
+
+    /// A root with no join: in only where it's pinned, until another device lets it in.
+    func inOnlyWherePinned(_ d: MyDevice) -> Bool { d.state == .root && d.approvedBy == nil }
+
+    /// "mac-m4", "mac-m4 and nixos", "mac-m4, nixos and studio"
+    static func list(_ names: [String]) -> String {
+        guard names.count > 1 else { return names.first ?? "" }
+        return names.dropLast().joined(separator: ", ") + " and " + names.last!
     }
 
     /// This device first, then those that are in, then the waiting ones, each by name.
@@ -379,8 +391,9 @@ struct DeviceRow: View {
             .font(.callout)
             Text(DeviceJoin.plain(device.fingerprint)).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
             if device.state != nil {
-                Label(net.stateLine(device), systemImage: device.isIn ? "checkmark.shield" : "hourglass")
-                    .font(.caption).foregroundStyle(device.isIn ? Tone.done : Tone.needsYou)
+                let partly = net.inOnlyWherePinned(device)
+                Label(net.stateLine(device), systemImage: partly ? "shield.lefthalf.filled" : device.isIn ? "checkmark.shield" : "hourglass")
+                    .font(.caption).foregroundStyle(device.isIn && !partly ? Tone.done : Tone.needsYou)
             }
             if net.isOldKeyOfThis(device) {
                 Text("This device's old key: it let the new one in, and isn't used any more. Removing it takes this device out too.")
