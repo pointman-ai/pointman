@@ -152,6 +152,8 @@ final class AppModel {
     var keyCheck: MachineKeyCheck?
     /// a device a push asked to let in ("Let James's iPad in?"; Support/TrustedDevices.swift, LetInSheet)
     var letInAsked: LetInAsked?
+    /// devices this one has let in by itself since launch (Support/TrustedDevices.swift, letInPinnedByHand)
+    @ObservationIgnored var pinnedTried = Set<String>()
     private var following: URL?
 
     var status: ServerStatus?

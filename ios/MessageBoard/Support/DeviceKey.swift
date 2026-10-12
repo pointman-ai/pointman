@@ -323,7 +323,6 @@ extension AppModel {
         await DeviceRegistration.replaceAskingKey(api: api, ws: ws)
         await DeviceRegistration.ensure(api)
         await refreshDevices()
-        await letInPinnedByHand(ws: ws)
     }
 }
 

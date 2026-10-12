@@ -275,17 +275,26 @@ extension DeviceRegistration {
 extension AppModel {
     /// Your devices again, from core: at launch, on `device.updated`, and as Settings › Devices shows.
     func refreshDevices() async {
-        guard let api, canOpenTerminals, DeviceKey.available else { return }
-        if let all = try? await DeviceRegistration.mine(api: api), all != myDevices { myDevices = all }
+        guard let api, canOpenTerminals, DeviceKey.available,
+              let all = try? await DeviceRegistration.mine(api: api) else { return }
+        if all != myDevices { myDevices = all }
+        await letInPinnedByHand(all, api: api)
     }
 
-    /// On the first device, at launch: lets in the devices pinned by hand before the network was one,
-    /// with no prompt and no card. One that fails is tried again next launch.
-    func letInPinnedByHand(ws: String) async {
-        guard let api else { return }
-        let pinned = DeviceNetwork(devices: myDevices ?? []).pinnedByHand
+    /// On the first device: lets in the devices pinned by hand before the network was one, with no prompt
+    /// and no card, whenever the list shows one. Not only at launch: core learns which machines pinned
+    /// what from their heartbeats, so just after core or a node restarts no device may count as first yet,
+    /// and `device.updated` comes once a machine's roots do (8284 [8666]). Each is tried once a launch.
+    private func letInPinnedByHand(_ all: [MyDevice], api: API) async {
+        let pinned = DeviceNetwork(devices: all).pinnedByHand.filter { !pinnedTried.contains($0.id) }
+        guard !pinned.isEmpty else { return }
+        pinnedTried.formUnion(pinned.map(\.id))
+        guard let ws = (try? await workspaceID(BoardV1(api))) ?? nil else {
+            pinnedTried.subtract(pinned.map(\.id))
+            return
+        }
         for d in pinned { try? await DeviceRegistration.letIn(d, ws: ws, api: api) }
-        if !pinned.isEmpty { await refreshDevices() }
+        await refreshDevices()
     }
 
     /// Your devices waiting to be let in, when this one can let them in.
