@@ -67,6 +67,7 @@
 		466D3044638BD7E20139AD27 /* Client.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EE394A172E2A0C68B7FE56A /* Client.swift */; };
 		48677CE5C0B89C1A902E03F8 /* OpenAPIURLSession in Frameworks */ = {isa = PBXBuildFile; productRef = 00C86D8B2183E90468FFA773 /* OpenAPIURLSession */; };
 		49C43976D49B273F9BFB2685 /* AttachRelayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8810E0737A02E83E74440D7 /* AttachRelayTests.swift */; };
+		49CD9C2FD4C5A9AC71738606 /* TodayOrder.swift in Sources */ = {isa = PBXBuildFile; fileRef = CED9DA99BFA98966D4471C13 /* TodayOrder.swift */; };
 		4A7440FCD88BCF1377C68B79 /* ProfilePicture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 108AFF9AAEFCA5EF5B7272D1 /* ProfilePicture.swift */; };
 		4A808E14B27D1EB8FF1BAE76 /* AppZoom.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D8A92D945EE30888C39A7E6 /* AppZoom.swift */; };
 		4D26C1CD1ED49D3166D2223E /* ExtensionBlocks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A66B9D549F4A8AD84B3BABB /* ExtensionBlocks.swift */; };
@@ -131,6 +132,7 @@
 		8C8290044533D5CA92D04911 /* JumpToLatest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DDC374EB112072F42430DCE /* JumpToLatest.swift */; };
 		8CCBE04E8F4F45F879259931 /* PagePanelCornerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E44118B289CF8E22F29EE954 /* PagePanelCornerTests.swift */; };
 		8F61F7F22E8E4D7E8466927C /* SettingsPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC02C56028A77A94EDA0507C /* SettingsPages.swift */; };
+		91471B6182D634FE076D7F54 /* EditToday.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11A75FD89CB03E376709328 /* EditToday.swift */; };
 		9637C434088D4AF694600422 /* KeySettingsTouch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8AB4C33B32398AA603A00FEF /* KeySettingsTouch.swift */; };
 		967A2A349116DB0B17F2A598 /* FolderCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BABFAB792DA17BA502A1921 /* FolderCard.swift */; };
 		9C0DB0C360D316D44BE1059A /* Dots.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9A8E21B4A327701154CFAC5 /* Dots.swift */; };
@@ -432,6 +434,7 @@
 		BFFB47D4AC834B517636F91A /* PaneBarTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneBarTests.swift; sourceTree = "<group>"; };
 		C038C1D7C34390054130CD27 /* PaneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneView.swift; sourceTree = "<group>"; };
 		C11768EF4491D63C2EB99872 /* TodayStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayStore.swift; sourceTree = "<group>"; };
+		C11A75FD89CB03E376709328 /* EditToday.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditToday.swift; sourceTree = "<group>"; };
 		C20D8D4E09BFA140B5A782B8 /* Types+Components+Parameters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Types+Components+Parameters.swift"; sourceTree = "<group>"; };
 		C39513EFB0CEFAED3EF5240A /* Machines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Machines.swift; path = ../ios/MessageBoard/Support/Machines.swift; sourceTree = "<group>"; };
 		C5AB8EBAD191E69BB0DB9876 /* PlayerModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PlayerModel.swift; path = ../ios/MessageBoard/Viewers/PlayerModel.swift; sourceTree = "<group>"; };
@@ -442,6 +445,7 @@
 		CC14D27A8AE25D466F75CE8A /* TodaySectionsRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodaySectionsRow.swift; sourceTree = "<group>"; };
 		CC9DCA68AEA039490169EF07 /* TerminalDirect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TerminalDirect.swift; path = ../ios/MessageBoard/Support/TerminalDirect.swift; sourceTree = "<group>"; };
 		CE8DF62818F06742EDAD29B6 /* KeyPickerRenderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyPickerRenderTests.swift; sourceTree = "<group>"; };
+		CED9DA99BFA98966D4471C13 /* TodayOrder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayOrder.swift; sourceTree = "<group>"; };
 		CF9C76FC3BA7DBB7ED2BCEB9 /* PanePatchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanePatchTests.swift; sourceTree = "<group>"; };
 		CFB84C68601C5846A2D4D22B /* Backdrops.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Backdrops.swift; path = ../ios/MessageBoard/Support/Backdrops.swift; sourceTree = "<group>"; };
 		D006AD0F239A67F0300AC18B /* Types+Components+Responses.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Types+Components+Responses.swift"; sourceTree = "<group>"; };
@@ -888,7 +892,9 @@
 		DF35356F61BD7F29CFA4D66D /* Today */ = {
 			isa = PBXGroup;
 			children = (
+				C11A75FD89CB03E376709328 /* EditToday.swift */,
 				3DA1C680E8980815A9165D98 /* TodayBlocks.swift */,
+				CED9DA99BFA98966D4471C13 /* TodayOrder.swift */,
 				36B04D19827DBCB6101BBC6E /* TodayPage.swift */,
 				AA68553F851FC67735B6ED57 /* TodaySource.swift */,
 				C11768EF4491D63C2EB99872 /* TodayStore.swift */,
@@ -1129,6 +1135,7 @@
 				E555ED8B2695A276560CF2A0 /* Docs.swift in Sources */,
 				9C0DB0C360D316D44BE1059A /* Dots.swift in Sources */,
 				A95BE9A17DA886304B28D92E /* Drafts.swift in Sources */,
+				91471B6182D634FE076D7F54 /* EditToday.swift in Sources */,
 				221CFF3AB52F3E15F7C87CF8 /* Estimate.swift in Sources */,
 				4D26C1CD1ED49D3166D2223E /* ExtensionBlocks.swift in Sources */,
 				E5DE3E2E0F957BFD02505847 /* ExtensionForms.swift in Sources */,
@@ -1244,6 +1251,7 @@
 				6A85388CAA7C7B6830327718 /* Timings.swift in Sources */,
 				E4E21EE692C71DED55215E52 /* Today.swift in Sources */,
 				FBDBAD35FBEA743A510A14EC /* TodayBlocks.swift in Sources */,
+				49CD9C2FD4C5A9AC71738606 /* TodayOrder.swift in Sources */,
 				663F66D90A9DF15DF7C9DD61 /* TodayPage.swift in Sources */,
 				5584DDB408E7A64C2AE3C9A9 /* TodaySectionsRow.swift in Sources */,
 				40B9141239F910864A95D458 /* TodaySource.swift in Sources */,
