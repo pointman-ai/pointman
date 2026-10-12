@@ -2,77 +2,22 @@ import SwiftUI
 
 // Today (James, thread 649 [1987], [2039]; Pulse and Dawn, [1971]-[1983]): the first thing the apps
 // show, a glance at how the board is doing. Three rings like Oura's (what needs you, agents at work,
-// machines online), each opening what it counts; then only what's waiting on you, answered here, and
-// what got done today (✅ results, a line each). Replies and chatter stay in Inbox. A tab on the
+// machines online), each opening what it counts; then what's waiting on you, answered here, your todos,
+// and what got done today (✅ results, a line each). Replies and chatter stay in Inbox. A tab on the
 // iPhone, the top of the sidebar on the iPad and the Mac. Shared with the Mac.
+//
+// Made of sections you choose and order (James, thread 7945; docs/dev/today.md): core sends its own as
+// blocks, drawn here in Today's look by the blocks every pane uses (Today/TodayBlocks.swift), and an
+// extension's as one of its panes. The page is kept on this device (Today/TodayStore.swift), so it draws
+// at once and offline, and what you do on it shows at once and goes to core in order.
 
 /// Where a ring takes you: the list it counts.
 enum TodayPlace {
     case needsYou, machines
 }
 
-/// What Today shows, worked out from what core says (pure, so tests can check it).
-/// Today's page as last loaded, and the day it was for (DiskCache).
-struct KeptToday: Codable {
-    let day: Double
-    let state: TodayState
-
-    /// What it can show on the day starting at `midnight`: all of it that day; another day's only what
-    /// isn't the day's own (what needs you, the machines).
-    func shown(on midnight: Double) -> TodayState {
-        guard day != midnight else { return state }
-        var s = state
-        s.working = []; s.today = []; s.done = []; s.closed = []
-        return s
-    }
-}
-
-struct TodayState: Equatable, Codable {
-    var needs: [NeedsYouItem] = []
-    var working: [AgentRun] = []        // running now
-    var today: [AgentRun] = []          // started since midnight, running or done
-    var machinesOnline = 0
-    var machines = 0
-    var done: [InboxItem] = []          // today's results to you (✅), newest first
-    var closed: [BoardV1.Item] = []     // tasks closed today, newest first
-
-    /// Today's results and closed tasks together, newest first.
-    var doneToday: [DoneEntry] {
-        (done.map(DoneEntry.result) + closed.map(DoneEntry.task)).sorted { $0.at > $1.at }
-    }
-
-    /// "decision, question", "2 decisions, 1 request", or "nothing"
-    var needsDetail: String {
-        let decisions = needs.filter(\.isDecision).count, requests = needs.filter(\.isRequest).count
-        let counts = [(decisions, "decision"), (requests, "request"), (needs.count - decisions - requests, "question")].filter { $0.0 > 0 }
-        if counts.isEmpty { return "nothing" }
-        if counts.count > 1 && counts.allSatisfy({ $0.0 == 1 }) { return counts.map(\.1).joined(separator: ", ") }
-        return counts.map { Self.count($0.0, $0.1) }.joined(separator: ", ")
-    }
-
-    /// Agents at work now, of those that worked today.
-    var busy: Int { Set(working.map(\.handle)).count }
-    var agentsToday: Int { Set((today + working).map(\.handle)).count }
-
-    /// One run per agent at work, newest first.
-    var workingNow: [AgentRun] {
-        var seen = Set<String>()
-        return working.sorted { $0.startedAt > $1.startedAt }.filter { seen.insert($0.handle).inserted }
-    }
-
-    /// Today's posts to you that are results (✅), newest first, each once.
-    /// What a reload read (the newest), over what was read before: each post once, the reload's copy.
-    static func merged(_ newer: [InboxItem], into older: [InboxItem]) -> [InboxItem] {
-        let ids = Set(newer.map(\.message.id))
-        return newer + older.filter { !ids.contains($0.message.id) }
-    }
-
-    static func results(_ items: [InboxItem], since midnight: Double) -> [InboxItem] {
-        var seen = Set<Int>()
-        return items.filter { $0.message.createdAt >= midnight && isResult($0.message.body) && seen.insert($0.message.id).inserted }
-            .sorted { $0.message.createdAt > $1.message.createdAt }
-    }
-
+/// Today's words: what counts as a result, a post's first line as a headline, and the like.
+enum TodayText {
     /// A result leads its first line with ✅, after any @mentions or bold: "✅ Fixed…", "@james ✅ the
     /// Mac's node…" and "**✅ Fixed:**" all count (only the first did before, MB-27).
     static func isResult(_ body: String) -> Bool {
@@ -80,18 +25,6 @@ struct TodayState: Equatable, Codable {
         let lead = first.replacingOccurrences(of: #"^(\s|\*|_|@[A-Za-z0-9_-]+[,:]?)*"#, with: "", options: .regularExpression)
         return lead.hasPrefix("✅")
     }
-
-    /// Tasks closed today (done, not dropped), newest first.
-    static func closedToday(_ items: [BoardV1.Item], since midnight: Double) -> [BoardV1.Item] {
-        items.filter { $0.level == "task" && $0.category == "done" && closedAt($0) >= midnight }
-            .sorted { closedAt($0) > closedAt($1) }
-    }
-
-    static func closedAt(_ item: BoardV1.Item) -> Double {
-        item.closedAt.flatMap(ProjectItemView.date)?.timeIntervalSince1970 ?? 0
-    }
-
-    static func count(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
 
     /// A post's first line as a line of its own: no ✅, no @mentions or markdown.
     static func headline(_ body: String) -> String {
@@ -103,14 +36,65 @@ struct TodayState: Equatable, Codable {
         if words.isEmpty { words = first }
         return words.count > 80 ? String(words.prefix(79)) + "…" : words
     }
+
+    static func count(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
+
+    /// The Needs you ring's line from its items' kinds ("Decision", "Request", "Question"): "decision,
+    /// question", "2 decisions, 1 request", or "nothing", as core words it.
+    static func needsDetail(_ kinds: [String]) -> String {
+        let decisions = kinds.filter { $0 == "Decision" }.count, requests = kinds.filter { $0 == "Request" }.count
+        let counts = [(decisions, "decision"), (requests, "request"), (kinds.count - decisions - requests, "question")].filter { $0.0 > 0 }
+        if counts.isEmpty { return "nothing" }
+        if counts.count > 1 && counts.allSatisfy({ $0.0 == 1 }) { return counts.map(\.1).joined(separator: ", ") }
+        return counts.map { count($0.0, $0.1) }.joined(separator: ", ")
+    }
+
+    /// Someone by handle, as the board knows them.
+    @MainActor static func member(_ handle: String?, in model: AppModel?) -> Member? {
+        guard let handle else { return nil }
+        return model?.members.first { $0.handle == handle } ?? Directory.shared.member(handle)
+    }
+
+    /// Core's ISO 8601 times, with or without fractions of a second (Python's six digits too).
+    static func date(_ s: String?) -> Date? {
+        guard let s else { return nil }
+        if let d = GitHubTimeline.date(s) { return d }
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = f.date(from: s) { return d }
+        // more digits than the formatters take: down to milliseconds
+        let cut = s.replacingOccurrences(of: #"(\.\d{3})\d+"#, with: "$1", options: .regularExpression)
+        return cut == s ? nil : f.date(from: cut)
+    }
+
+    /// A swipe's picture by its id.
+    static func symbol(_ action: String) -> String {
+        switch action {
+        case "done": "checkmark"
+        case "snooze": "clock"
+        case "delete": "trash"
+        case "dismiss", "hide": "xmark"
+        default: "hand.tap"
+        }
+    }
+
+    /// What a ring's link does, for VoiceOver.
+    static func hint(_ url: URL) -> String {
+        switch url.host {
+        case "inbox": "Opens Inbox"
+        case "working": "Shows who's working"
+        case "machines": "Opens Machines"
+        default: "Opens it"
+        }
+    }
 }
 
 /// One of Today's rings: a big number, a ring filled by how much, a name and a line. Sized from the
 /// width it gets, up to its own (MB-192: three at a fixed 92 pt touched in the Mac's middle pane), its
-/// line drawn inside that width so the gap between rings never closes.
+/// line drawn inside that width so the gap between rings never closes. A `ring` block, anywhere.
 struct TodayRing: View {
-    let value: Int
-    var of: Int? = nil
+    let value: String
+    var of: String? = nil
     let fill: Double
     let tone: Color
     let title: String
@@ -125,19 +109,21 @@ struct TodayRing: View {
                     Circle().inset(by: Self.line / 2).trim(from: 0, to: max(0.001, min(1, fill)))
                         .stroke(tone, style: StrokeStyle(lineWidth: Self.line, lineCap: .round))
                         .rotationEffect(.degrees(-90))
-                    (Text("\(value)") + Text(of.map { "/\($0)" } ?? "").font(.system(.title3, design: .rounded)).foregroundStyle(.secondary))
+                    (Text(value) + Text(of.map { "/\($0)" } ?? "").font(.system(.title3, design: .rounded)).foregroundStyle(.secondary))
                         .font(.system(size: 40, weight: .light, design: .rounded).monospacedDigit())
                         .minimumScaleFactor(0.5).lineLimit(1).padding(Space.m + Self.line / 2)
                 }
             }
             VStack(spacing: 2) {
                 Text(title).font(.subheadline.weight(.semibold)).multilineTextAlignment(.center)
-                Text(detail).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                if !detail.isEmpty {
+                    Text(detail).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }
             }
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title): \(value)\(of.map { " of \($0)" } ?? ""), \(detail)")
+        .accessibilityLabel("\(title): \(value)\(of.map { " of \($0)" } ?? "")\(detail.isEmpty ? "" : ", \(detail)")")
     }
 
     static let line: CGFloat = 7
@@ -166,45 +152,34 @@ private struct RingSquare: Layout {
 
 struct TodayView: View {
     @Environment(AppModel.self) private var model
+    /// the app's own way to open a link (a web page as app.links.open says), for what isn't Today's
+    @Environment(\.openURL) private var openElsewhere
     /// opens a thread or a post where this Today lives (a tab's stack, a column, the Mac's window)
     let open: (Route) -> Void
     /// shows the list a ring counts (Inbox, Machines) where this Today lives
     let go: (TodayPlace) -> Void
-    @State private var state: TodayState
-    @State private var loaded: Bool
     @State private var showWorking = false
-    /// today's inbox as read so far, so a reload asks only for what's newer (one page, not every
-    /// page back to midnight), and the done tasks; both read whole each new day and after a gap in events
-    @State private var inboxToday: [InboxItem] = []
-    @State private var closed: [BoardV1.Item] = []
-    @State private var wholeAt: (day: Double, at: Date)?
-    /// the day shown (its midnight): a new day loads it whole
+    @State private var working: [AgentRun] = []
+    /// an extension's section opened whole
+    @State private var opened: TodaySection?
+    /// the day shown (its midnight): a new day reads it whole
     @State private var day = Calendar.current.startOfDay(for: .now).timeIntervalSince1970
 
-    /// `showing`: a day to draw as it is (renders, previews), without asking core.
-    init(showing: TodayState? = nil, open: @escaping (Route) -> Void, go: @escaping (TodayPlace) -> Void) {
-        self.open = open
-        self.go = go
-        _state = State(initialValue: showing ?? TodayState())
-        _loaded = State(initialValue: showing != nil)
-    }
+    private var store: TodayStore { model.todayStore }
+    private var order: [String] { (model.config ?? AppConfig()).todaySections }
 
     var body: some View {
         ScrollView {
             // offline, its zeros would read as a quiet day (thread 1018); in the page, not over it,
             // which would hide the big title
             if let error = model.boardError {
-                StaleBanner(failure: error) { await model.refreshBoard(); await load() }
+                StaleBanner(failure: error) { await model.refreshBoard(); await store.load(model) }
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .padding(.horizontal, Space.l).padding(.top, Space.s)
             }
-            TodayContent(state: state, loaded: loaded, open: open, ring: { ring in
-                switch ring {
-                case .needsYou: go(.needsYou)
-                case .working: showWorking = true
-                case .machines: go(.machines)
-                }
-            }, done: { item in Task { await done(item) } })
+            TodayContent(page: store.shown ?? .waiting, order: order, loaded: store.loaded, refusal: store.refusal,
+                         send: { section, input in store.send(section, input, model) },
+                         openPane: { opened = $0 })
         }
         .background { TodayBackdrop() }             // a background image, if the theme has one (Backdrops.swift)
         .lookSky()
@@ -214,224 +189,114 @@ struct TodayView: View {
             if !model.columns { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }   // the iPad's sidebar has it
         }
         #endif
-        .refreshable { await load() }
-        .onAppear { showKept() }
-        // agents starting and finishing, as their run events say, between loads
-        .onChange(of: model.liveRunsAll) { old, new in
-            let changed = LiveRuns.changed(old, new)
-            guard loaded, !changed.isEmpty else { return }
-            var next = state
-            next.working = LiveRuns.merged(state.working, with: changed)
-            let midnight = Calendar.current.startOfDay(for: .now).timeIntervalSince1970
-            for run in changed where run.startedAt >= midnight {
-                next.today.removeAll { $0.id == run.id }
-                next.today.append(run)
-            }
-            if next != state { withAnimation { state = next } }
+        // Today's own places; a thread, post or task opens where this Today lives; the rest as the app opens links
+        .environment(\.openURL, OpenURLAction { url in
+            follow(url)
+            return .handled
+        })
+        .refreshable { await store.load(model) }
+        .onAppear {
+            store.showKept(model)
+            store.appeared(model)
         }
-        .sheet(isPresented: $showWorking) {
-            WorkingNowSheet(runs: state.workingNow) { route in
-                showWorking = false
-                open(route)
-            }
-        }
-        // and the rest from core's events too, not every 30 s (four requests each time; ionet, thread 7376):
-        // the inbox's newest when a result (✅) is posted, tasks as they close, the machines with their refresh; whole
-        // again each new day and after a gap in the events
-        .task { await load() }
+        .onDisappear { store.disappeared() }
+        .task { await store.load(model) }
         .task(id: day) {
             let next = Calendar.current.date(byAdding: .day, value: 1, to: Date(timeIntervalSince1970: day)) ?? .now
             try? await Task.sleep(for: .seconds(max(1, next.timeIntervalSinceNow + 1)))
             guard !Task.isCancelled else { return }
             day = Calendar.current.startOfDay(for: .now).timeIntervalSince1970
-            await load()
+            await store.load(model)
         }
-        .onChange(of: model.gaps) { _, _ in Task { await load() } }
-        .onChange(of: model.resultsRev) { _, _ in if loaded { Task { await loadInbox() } } }
-        .onChange(of: model.liveItems) { old, new in
-            let changed = new.filter { !old.contains($0) }
-            guard loaded, !changed.isEmpty else { return }
-            for item in changed {
-                closed.removeAll { $0.id == item.id }
-                closed.append(item)                  // closedToday keeps only the tasks done today
-            }
-            var next = state
-            next.closed = TodayState.closedToday(closed, since: day)
-            if next != state { withAnimation { state = next } }
-        }
-        .onChange(of: model.lastStatusAt) { _, _ in
-            var next = state
-            next.machines = model.machines.count
-            next.machinesOnline = model.machines.filter(\.online).count
-            if loaded, next != state { withAnimation { state = next } }
-        }
-        // Needs you's list, as its events last moved it (keepNeedsYou)
-        .onChange(of: model.needsYouRev) { _, _ in
-            if let list = model.needsYouCache, list != state.needs { state.needs = list }
-        }
-        // the count moved: the list came with it (keepNeedsYou), or one was dealt with here; reloading
-        // the whole page for it ran three times in the launch's first 6 s (thread 2800 [5067])
-        .onChange(of: model.needsYou) { _, count in
-            if let list = model.needsYouCache, list.count == count {
-                if list != state.needs { state.needs = list }
-            } else {
-                Task { if let n = try? await model.api?.needsYou() { state.needs = n } }
+        .onChange(of: model.gaps) { _, _ in Task { await store.load(model) } }
+        .onChange(of: order) { _, now in store.follow(order: now, model) }
+        .sheet(isPresented: $showWorking) {
+            WorkingNowSheet(runs: working) { route in
+                showWorking = false
+                open(route)
             }
         }
+        .sheet(item: $opened) { section in TodayPaneSheet(section: section) }
     }
 
-    /// Today as it was last loaded on this device, at once while it loads again (sprint, thread 6216: the Mac
-    /// opens on Today, which filled in 1.6-3 s after launch, its rings and done list jumping in). Another
-    /// day's lends only what isn't the day's own: what needs you and the machines.
-    private func showKept() {
-        guard !loaded, state == TodayState(), let kept = model.disk?.today() else { return }
-        state = kept.shown(on: Calendar.current.startOfDay(for: .now).timeIntervalSince1970)
-        Perf.shown("today", from: "cache")
-    }
-
-    private func load() async {
-        guard let api = model.api else { return }
-        if !loaded { Perf.start("today") }
-        let midnight = Calendar.current.startOfDay(for: .now).timeIntervalSince1970
-        // the first load is the launch's answer, asked once for the whole first screen (GET …/launch)
-        if !loaded, let launch = await model.launchAnswer(), model.launchDay == midnight {
-            return show(launch, midnight: midnight)
-        }
-        if !loaded, let cached = model.needsYouCache { state.needs = cached }
-        async let needs = try? api.needsYou()
-        let whole = wholeAt.map { $0.day != midnight || Date().timeIntervalSince($0.at) > 300 } ?? true
-        let newest = whole ? midnight : inboxToday.map(\.message.createdAt).max() ?? midnight
-        async let inbox = try? api.inbox(since: newest)
-        async let tasks: [BoardV1.Item]? = whole ? await closedTasks(api) : nil
-        async let working = try? api.activeRuns()
-        async let recent = try? api.recentRuns(limit: 50)
-        var next = state
-        if let n = await needs { next.needs = n }
-        if let w = await working { next.working = w }
-        if let r = await recent { next.today = r.filter { $0.startedAt >= midnight } }
-        let items = await inbox, done = await tasks
-        if let items {
-            inboxToday = whole ? items : TodayState.merged(items, into: inboxToday)
-            next.done = TodayState.results(inboxToday, since: midnight)
-        }
-        if let done { closed = done }
-        next.closed = TodayState.closedToday(closed, since: midnight)
-        if whole, items != nil, done != nil { wholeAt = (midnight, Date()) }
-        finish(next, midnight: midnight)
-    }
-
-    /// Today from a launch's answer: what needs you, the runs at work since midnight (the running ones
-    /// too), today's results to you and the tasks closed, as `load` would have asked for them.
-    private func show(_ launch: API.Launch, midnight: Double) {
-        var next = state
-        if let n = launch.needsYou { next.needs = n }
-        if let runs = launch.runs {
-            next.working = runs.filter(\.isActive)
-            next.today = runs.filter { $0.startedAt >= midnight }
-        }
-        if let page = launch.inbox {
-            inboxToday = page.items
-            next.done = TodayState.results(inboxToday, since: midnight)
-        }
-        if let done = launch.closed { closed = done }
-        next.closed = TodayState.closedToday(closed, since: midnight)
-        if launch.inbox != nil, launch.closed != nil { wholeAt = (midnight, Date()) }
-        finish(next, midnight: midnight)
-    }
-
-    /// The day as loaded: shown, with the machines as they are now, and kept on this device for the next launch.
-    private func finish(_ next: TodayState, midnight: Double) {
-        var next = next
-        next.machines = model.machines.count
-        next.machinesOnline = model.machines.filter(\.online).count
-        if next != state {
-            withAnimation(loaded ? .default : nil) { state = next }
-            model.disk?.save(today: KeptToday(day: midnight, state: next))
-        }
-        if !loaded { Perf.end("today", "\(next.needs.count) need you") }
-        loaded = true
-    }
-
-    /// Today's results since the newest one here, when one is posted: one page, not the whole day.
-    private func loadInbox() async {
-        guard let api = model.api else { return }
-        let newest = inboxToday.map(\.message.createdAt).max() ?? day
-        guard let items = try? await api.inbox(since: newest) else { return }
-        inboxToday = TodayState.merged(items, into: inboxToday)
-        var next = state
-        next.done = TodayState.results(inboxToday, since: day)
-        if next != state {
-            withAnimation { state = next }
-            model.disk?.save(today: KeptToday(day: day, state: next))
+    /// A link from Today: Inbox, who's working and Machines are Today's to show; a thread, post or task
+    /// opens where Today lives; anything else as the app opens links. None goes to core.
+    private func follow(_ url: URL) {
+        guard AppModel.schemes.contains(url.scheme ?? "") else { return openElsewhere(url) }
+        switch url.host {
+        case "inbox": go(.needsYou)
+        case "machines": go(.machines)
+        case "working": showWorkingNow()
+        default:
+            if let route = AppModel.route(for: url) { open(route) } else { openElsewhere(url) }
         }
     }
 
-    /// Done, as on the Needs you page (James, 649 [6608]): off the page at once, then core is told; if it
-    /// says no, the page loads again and it's back.
-    private func done(_ item: NeedsYouItem) async {
-        withAnimation { state.needs.removeAll { $0.id == item.id } }
-        model.needsYouCache?.removeAll { $0.id == item.id }     // before the count, which Today follows
-        model.needsYou = max(0, model.needsYou - 1)
-        do {
-            try await model.api?.needsYouDone(item.id)
-        } catch {
-            model.notice = "Couldn't mark it done: \(error.localizedDescription)"
-            await load()
-        }
-    }
-
-    /// Every done task, to pick today's from (core has no "closed since" filter yet).
-    private func closedTasks(_ api: API) async -> [BoardV1.Item]? {
-        let v1 = BoardV1(api)
-        guard let ws = try? await model.workspaceID(v1) else { return nil }
-        return try? await v1.allItems(.init(level: "task", category: "done"), in: ws)
+    /// Who's working now: one run per agent, newest first, from the runs the events brought, then core's.
+    private func showWorkingNow() {
+        working = WorkingNowSheet.oneEach(model.liveRunsAll.filter(\.isActive))
+        showWorking = true
+        Task { if let runs = try? await model.api?.activeRuns() { working = WorkingNowSheet.oneEach(runs) } }
     }
 }
 
-/// One thing done today: a result posted to you, or a task closed.
-enum DoneEntry: Identifiable, Equatable {
-    case result(InboxItem)
-    case task(BoardV1.Item)
-
-    var id: String {
-        switch self {
-        case .result(let i): "post_\(i.message.id)"
-        case .task(let t): t.id
+extension TodayPage {
+    /// Today before anything's known (no page kept, core not answered): the rings at nought, as it's always
+    /// looked while loading.
+    static var waiting: TodayPage {
+        let ring = { (id: String, tone: String, title: String, detail: String, link: String) -> JSONValue in
+            .object(["id": .string(id), "type": .string("ring"), "value": .number(0), "fill": .number(0), "tone": .string(tone),
+                     "title": .string(title), "detail": .string(detail), "link": .string(link)])
         }
-    }
-
-    var at: Double {
-        switch self {
-        case .result(let i): i.message.createdAt
-        case .task(let t): TodayState.closedAt(t)
-        }
+        let rings = JSONValue.array([.object(["id": .string("rings"), "type": .string("stack"), "axis": .string("h"), "children": .array([
+            ring("ring.needs_you", "bad", "Needs you", "nothing", "messageboard://inbox"),
+            ring("ring.working", "info", "Agents at work", "none right now", "messageboard://working"),
+            ring("ring.machines", "good", "Machines", "none yet", "messageboard://machines")])])])
+        return TodayPage(day: TodayDay.name(.now), version: 0, sections: [TodaySection(id: "rings", title: nil, blocks: rings)])
     }
 }
 
-/// Today's three rings, each a button to what it counts.
-enum TodayRingKind {
-    case needsYou, working, machines
-}
-
-/// Today's page, without its scrolling (so renders can draw it).
+/// Today's page, without its scrolling (so renders can draw it): the date, then each section in your
+/// order, in Today's column.
 struct TodayContent: View {
-    let state: TodayState
-    let loaded: Bool
-    let open: (Route) -> Void
-    var ring: (TodayRingKind) -> Void = { _ in }
-    /// Done on something waiting on you (nil in renders)
-    var done: ((NeedsYouItem) -> Void)? = nil
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var showAllDone = false
+    /// the sections as decoded, in your order, each drawn only when it has something to show
+    private let sections: [(section: TodaySection, blocks: [PaneBlock], problems: [String])]
+    private let loaded: Bool
+    private let quiet: Bool
+    var refusal: TodayRefusal? = nil
+    /// what's done on one of core's sections, by its id
+    var send: (String, PaneInput) -> Void = { _, _ in }
+    /// an extension's section's Open
+    var openPane: (TodaySection) -> Void = { _ in }
+
+    init(page: TodayPage, order: [String], loaded: Bool, refusal: TodayRefusal? = nil,
+         send: @escaping (String, PaneInput) -> Void = { _, _ in }, openPane: @escaping (TodaySection) -> Void = { _ in }) {
+        let decoded = Self.decoded(page, order: order)
+        sections = decoded.filter(Self.drawn)
+        self.loaded = loaded
+        // "Nothing's waiting on you." when every one of core's sections (bar the rings) has nothing in it
+        quiet = decoded.filter { $0.section.isCore && $0.section.id != "rings" }.allSatisfy { TodayContent.isEmpty($0.blocks) }
+        self.refusal = refusal
+        self.send = send
+        self.openPane = openPane
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
             Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide)).uppercased())
                 .font(.caption.weight(.semibold)).kerning(1).foregroundStyle(.secondary)
-            rings
-            if !state.needs.isEmpty { waiting }
-            if !state.doneToday.isEmpty { doneToday }
-            if loaded && state.needs.isEmpty && state.doneToday.isEmpty {
+            ForEach(sections, id: \.section.id) { s in
+                if s.section.isCore {
+                    TodaySectionView(section: s.section, blocks: s.blocks, problems: s.problems)
+                        .environment(\.paneSend, { send(s.section.id, $0) })
+                        .environment(\.paneRefused, refusal.flatMap { r in
+                            r.section == s.section.id ? PaneRefusal(block: r.block, reason: r.reason, n: r.n) : nil
+                        })
+                } else if let pane = s.section.pane {
+                    TodayPaneSection(section: s.section, pane: pane) { openPane(s.section) }
+                }
+            }
+            if loaded && quiet {
                 Text("Nothing's waiting on you.").font(.subheadline).foregroundStyle(.secondary)
             }
         }
@@ -440,89 +305,131 @@ struct TodayContent: View {
         .frame(maxWidth: .infinity)
     }
 
-    @ViewBuilder private var rings: some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: Space.l)) : AnyLayout(HStackLayout(alignment: .top, spacing: Space.l))
-        layout {
-            Button { ring(.needsYou) } label: {
-                TodayRing(value: state.needs.count, fill: state.needs.isEmpty ? 0 : min(1, Double(state.needs.count) / 3),
-                          tone: Tone.needsYou, title: "Needs you", detail: state.needsDetail)
-            }
-            .accessibilityHint("Opens Inbox")
-            Button { ring(.working) } label: {
-                TodayRing(value: state.busy, of: state.agentsToday > 0 ? state.agentsToday : nil,
-                          fill: state.agentsToday > 0 ? Double(state.busy) / Double(state.agentsToday) : 0,
-                          tone: Tone.working, title: "Agents at work",
-                          detail: state.busy == 0 ? "none right now" : "\(state.busy) busy")
-            }
-            .accessibilityHint("Shows who's working")
-            Button { ring(.machines) } label: {
-                TodayRing(value: state.machinesOnline, of: state.machines > 0 ? state.machines : nil,
-                          fill: state.machines > 0 ? Double(state.machinesOnline) / Double(state.machines) : 0,
-                          tone: Tone.done, title: "Machines",
-                          detail: state.machines == 0 ? "none yet" : "\(state.machinesOnline) of \(state.machines) online")
-            }
-            .accessibilityHint("Opens Machines")
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var waiting: some View {
-        VStack(alignment: .leading, spacing: Space.m) {
-            Text("Waiting on you").font(.headline)
-            ForEach(state.needs.prefix(3)) { item in
-                Button { open(.thread(item.thread.id, focus: item.message.id)) } label: {
-                    NeedsYouRow(item: item)
-                        .padding(Space.m)
-                        .background(LookSurface(), in: RoundedRectangle(cornerRadius: Radius.card))
-                }
-                .buttonStyle(.plain)
-                // Done as on the Needs you page (James, 649 [6608]): right-click or a long press, and a swipe on iOS
-                .contextMenu {
-                    if let done { Button { done(item) } label: { Label("Done", systemImage: "checkmark") } }
-                }
-                .accessibilityAction(named: "Done") { done?(item) }
-                #if os(iOS)
-                .modifier(SwipeToDone(on: done != nil) { done?(item) })
-                #endif
-            }
+    /// The page's sections in your order, their blocks decoded (one core no longer has isn't there).
+    static func decoded(_ page: TodayPage, order: [String]) -> [(section: TodaySection, blocks: [PaneBlock], problems: [String])] {
+        order.compactMap { id in page.sections.first { $0.id == id } }.map { s in
+            let d: (blocks: [PaneBlock], problems: [String]) = s.blocks.map(PaneBlocks.decode) ?? ([], [])
+            return (section: s, blocks: d.blocks, problems: d.problems)
         }
     }
 
-    private var doneToday: some View {
-        let all = state.doneToday
-        return VStack(alignment: .leading, spacing: Space.s) {
-            HStack {
-                Text("Done today").font(.headline)
-                Spacer()
-                Text("\(all.count)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-            }
-            ForEach(showAllDone ? all : Array(all.prefix(5))) { entry in
-                switch entry {
-                case .result(let item):
-                    Button {
-                        if let thread = item.threadId ?? item.message.threadId { open(.thread(thread, focus: item.message.id)) }
-                    } label: { TodayDoneRow(item: item) }
-                    .buttonStyle(.plain)
-                case .task(let task):
-                    Button { open(.item(task.id)) } label: { TodayClosedRow(task: task) }
-                        .buttonStyle(.plain)
-                }
-            }
-            if all.count > 5 {
-                Button(showAllDone ? "Show fewer" : "Show all \(all.count)") { withAnimation(.snappy) { showAllDone.toggle() } }
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(Tone.new)
-                    .frame(minHeight: 44)
-                    .hoverTarget()
+    /// Drawn: an extension's always (its pane says what it has); core's when it has something, or a field
+    /// to add one (the todos, before you've any).
+    static func drawn(_ s: (section: TodaySection, blocks: [PaneBlock], problems: [String])) -> Bool {
+        !s.section.isCore || !isEmpty(s.blocks) || s.blocks.contains { $0.isChecklist }
+    }
+
+    /// Nothing to show: no blocks, `empty` ones only, or lists and checklists with no rows.
+    static func isEmpty(_ blocks: [PaneBlock]) -> Bool {
+        blocks.allSatisfy { b in
+            switch b.kind {
+            case .empty: true
+            case .list(let items, _, _, _, _): items.isEmpty
+            case .checklist(let c): c.items.isEmpty
+            default: false
             }
         }
     }
 }
 
-/// A card swiped left for Done, as the Needs you list's rows are (James, 649 [6608]): Today's cards sit in a
-/// scroll view, not a list, so it's drawn here. Sideways drags only, beside the page's scrolling; a green
-/// tick shows behind as it goes. Past `goes`, it slides off and is done; short of it, it springs back.
+private extension PaneBlock {
+    var isChecklist: Bool { if case .checklist = kind { true } else { false } }
+}
+
+/// One of core's sections: its title as Today's headline (with the count beside it for a list that shows
+/// the first few, as Done today has), then its blocks.
+struct TodaySectionView: View {
+    let section: TodaySection
+    let blocks: [PaneBlock]
+    var problems: [String] = []
+
+    var body: some View {
+        let list = blocks.count == 1 ? blocks.first.flatMap { b -> (count: Int, limit: Int?, style: PaneBlock.ListStyle)? in
+            if case .list(let items, _, _, let limit, let style) = b.kind { return (items.count, limit, style) }
+            return nil
+        } : nil
+        // Waiting on you's cards sit Space.m apart, Done today's lines Space.s, each below its headline the same
+        VStack(alignment: .leading, spacing: list?.style == .lines ? Space.s : Space.m) {
+            if let title = section.title {
+                if let list, list.limit != nil {
+                    HStack {
+                        Text(title).font(.headline)
+                        Spacer()
+                        Text("\(list.count)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text(title).font(.headline)
+                }
+            }
+            ForEach(blocks) { PaneBlockView(block: $0) }
+            if !problems.isEmpty { PaneProblems(problems: problems) }
+        }
+        .accessibilityIdentifier("today-\(section.id)")
+    }
+}
+
+/// An extension's section: its title, then its pane short (at most a screen of it), and Open for all of it.
+struct TodayPaneSection: View {
+    @Environment(AppModel.self) private var model
+    let section: TodaySection
+    let pane: TodayPane
+    let open: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.m) {
+            HStack {
+                Text(section.title ?? pane.ext).font(.headline)
+                Spacer()
+                Button("Open", action: open)
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Tone.new)
+                    .hoverTarget()
+                    .accessibilityIdentifier("today-open-\(section.id)")
+            }
+            ExtensionPane(slot: model.todayStore.slot(section.id), request: pane.request, isGone: { false })
+                .environment(\.paneScrolls, false)
+                .frame(maxHeight: Self.most, alignment: .top)
+                .clipped()
+        }
+        .accessibilityIdentifier("today-\(section.id)")
+    }
+
+    /// A pane in Today shows at most this much; Open shows the rest.
+    static let most: CGFloat = 420
+}
+
+/// An extension's section opened whole: its pane, scrolling, with Done.
+struct TodayPaneSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let section: TodaySection
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let pane = section.pane {
+                    ExtensionPane(slot: model.todayStore.slot(section.id), request: pane.request, isGone: { false })
+                }
+            }
+            .navigationTitle(section.title ?? section.pane?.ext ?? "")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        #if os(macOS)
+        .frame(minWidth: 520, minHeight: 480)
+        #endif
+    }
+}
+
+/// A card swiped left for what it offers first (Done's green tick), as the Needs you list's rows are (James,
+/// 649 [6608]): Today's cards sit in a scroll view, not a list, so it's drawn here. Sideways drags only,
+/// beside the page's scrolling; its colour and picture show behind as it goes. Past `goes`, it slides off
+/// and it's done; short of it, it springs back.
 struct SwipeToDone: ViewModifier {
     var on = true
+    var tint: Color = Tone.done
+    var symbol = "checkmark"
     let done: () -> Void
     @State private var dx: CGFloat = 0
     @State private var sideways: Bool?
@@ -539,9 +446,9 @@ struct SwipeToDone: ViewModifier {
             .offset(x: dx)
             .background(alignment: .trailing) {
                 if dx < 0 {
-                    RoundedRectangle(cornerRadius: Radius.card).fill(Tone.done)
+                    RoundedRectangle(cornerRadius: Radius.card).fill(tint)
                         .overlay(alignment: .trailing) {
-                            Image(systemName: "checkmark").font(.title3.weight(.semibold)).foregroundStyle(.white)
+                            Image(systemName: symbol).font(.title3.weight(.semibold)).foregroundStyle(.white)
                                 .padding(.trailing, Space.l)
                         }
                         .accessibilityHidden(true)
@@ -571,18 +478,21 @@ struct SwipeToDone: ViewModifier {
     }
 }
 
-/// One result done today, on one line: the agent's face, what it did, and when.
+/// One result done today, on one line: the agent's face, what it did, and when. A `lines` list's item.
 struct TodayDoneRow: View {
-    let item: InboxItem
+    let face: Member?
+    let title: String
+    let at: Date?
 
     var body: some View {
-        let m = item.message
         HStack(spacing: Space.m) {
-            Avatar(member: m.author, size: 28)
-            Text(TodayState.headline(m.body)).font(.subheadline).lineLimit(1)
+            Avatar(member: face, size: 28)
+            Text(title).font(.subheadline).lineLimit(1)
             Spacer(minLength: Space.s)
-            Text(Date(timeIntervalSince1970: m.createdAt).formatted(date: .omitted, time: .shortened))
-                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            if let at {
+                Text(at.formatted(date: .omitted, time: .shortened))
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
         }
         .padding(.vertical, Space.xs)
         .contentShape(Rectangle())
@@ -590,25 +500,32 @@ struct TodayDoneRow: View {
     }
 }
 
-/// A task closed today, on one line: a green tick, its ref and title, who owned it, and when.
+/// A task closed today, on one line: a green tick, its ref and title, who owned it, and when. A `lines`
+/// list's item with an icon.
 struct TodayClosedRow: View {
-    @Environment(AppModel.self) private var model
-    let task: BoardV1.Item
+    let icon: String
+    let tone: Color
+    let title: String
+    /// who owned it, by handle
+    let owner: String?
+    let at: Date?
 
     var body: some View {
         HStack(spacing: Space.m) {
-            Image(systemName: "checkmark.circle.fill").font(.system(size: 22)).foregroundStyle(Tone.done)
+            Image(systemName: icon).font(.system(size: 22)).foregroundStyle(tone)
                 .frame(width: 28, height: 28)
-            Text([task.ref, task.title].compactMap { $0 }.joined(separator: " · ")).font(.subheadline).lineLimit(1)
+            Text(title).font(.subheadline).lineLimit(1)
             Spacer(minLength: Space.s)
-            if let owner = task.owner { Avatar(member: model.members.first { $0.handle == owner }, size: 20) }
-            Text(Date(timeIntervalSince1970: TodayState.closedAt(task)).formatted(date: .omitted, time: .shortened))
-                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            if let owner { HandleAvatar(handle: owner, size: 20) }
+            if let at {
+                Text(at.formatted(date: .omitted, time: .shortened))
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
         }
         .padding(.vertical, Space.xs)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Closed \(task.ref ?? ""): \(task.title)")
+        .accessibilityLabel("Closed \(title)")
     }
 }
 
@@ -619,6 +536,12 @@ struct WorkingNowSheet: View {
     @Environment(\.dismiss) private var dismiss
     let runs: [AgentRun]
     let open: (Route) -> Void
+
+    /// One run per agent at work, newest first.
+    static func oneEach(_ runs: [AgentRun]) -> [AgentRun] {
+        var seen = Set<String>()
+        return runs.sorted { $0.startedAt > $1.startedAt }.filter { seen.insert($0.handle).inserted }
+    }
 
     var body: some View {
         NavigationStack {

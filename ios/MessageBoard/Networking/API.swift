@@ -130,6 +130,8 @@ struct API {
         var projects: [ConnectedProject]?
         /// tasks done since `since`
         var closed: [BoardV1.Item]?
+        /// Today's sections in your order, for your day (docs/dev/today.md)
+        var today: TodayPage?
         /// the parts core couldn't make, and why
         var errors: [String: String]
     }
@@ -812,7 +814,8 @@ struct API {
     func todayInput(section: String, block: String, input: JSONValue) async throws -> TodayAnswer {
         let body = try JSONEncoder().encode(JSONValue.object(["section": .string(section), "block": .string(block), "input": input]))
         let ws = try await ws()
-        let (data, response) = try await Wire.shared.data(for: request("POST", "/v1/workspaces/\(ws)/today/input", body: body))
+        let (data, response) = try await Wire.shared.data(for: request("POST", "/v1/workspaces/\(ws)/today/input",
+                                                                       query: ["tz": TimeZone.current.identifier], body: body))
         if (response as? HTTPURLResponse)?.statusCode == 422,
            let error = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? [String: Any],
            let reason = (error["refused"] as? [String: Any])?["reason"] as? String ?? error["message"] as? String {

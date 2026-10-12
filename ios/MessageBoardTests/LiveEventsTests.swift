@@ -91,15 +91,16 @@ final class LiveEventsTests: XCTestCase {
         XCTAssertEqual(model.needsYou, 0)
     }
 
-    /// Today's tasks done move with their items' events.
-    func testItemEventsAreKeptForToday() throws {
+    /// Today reads its sections again when core says they moved (today.updated), while it's on screen.
+    func testTodayUpdatedReadsTodayAgain() async throws {
         let model = try model()
-        let item: [String: Any] = ["id": "item_5", "title": "Fix it", "kind": "item", "level": "task", "state": "Done",
-                                   "category": "done", "rank": "a", "ready": true, "revision": 2, "project": "MB",
-                                   "created_at": "2026-10-10T10:00:00Z", "updated_at": "2026-10-10T16:00:00Z",
-                                   "closed_at": "2026-10-10T16:00:00Z"]
-        model.apply([try event(["type": "item.updated", "item": item])])
-        XCTAssertEqual(model.liveItems.map(\.id), ["item_5"])
+        let core = FakeTodayCore(page: TodayFake.page(TodayStateBefore()))
+        model.todayStore.core = { _ in core }
+        model.todayStore.appeared(model)
+        model.apply([try event(["type": "today.updated", "cursor": "ev_4"])])
+        for _ in 0..<100 where core.reads.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(core.reads.count, 1)
+        XCTAssertEqual(model.todayStore.base?.sections.map(\.id), ["rings", "needs_you", "todos", "done"])
     }
 
     /// The first screen in one request (GET …/launch), each part in the apps' own models. Needs a board:

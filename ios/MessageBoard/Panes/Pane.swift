@@ -7,7 +7,7 @@ import Foundation
 // What's in this folder:
 // - Pane.swift: the shared words (formats, inputs) the session and the renderers both use.
 // - PaneSession.swift: one open pane on the stream: set, patch, input, refused, title, closed.
-// - PaneBlocks.swift, PanePatch.swift, PaneBlocksView.swift: blocks v2 (16 types), patches by id
+// - PaneBlocks.swift, PanePatch.swift, PaneBlocksView.swift: blocks v2 (18 types), patches by id
 //   (`/b/<id>/…`, `/i/<id>/…`), and their drawing on the Mac, iPhone and iPad.
 // Shared with the Mac.
 
@@ -37,11 +37,21 @@ enum PaneInput: Hashable {
     /// a new card (its `title`, `state` and anything `edit` takes), and a comment on one (patchbay, 5179 [6065])
     case create(fields: [String: JSONValue])
     case comment(item: String, body: String)
+    /// a `checklist`'s row ticked or unticked, added (after a row, else at the end), its text changed, moved
+    /// just before or after another, or deleted; and a `list` item swiped (or its menu): the swipe's id
+    case check(block: String, item: String, done: Bool)
+    case add(block: String, text: String, after: String? = nil)
+    case editText(block: String, item: String, text: String)
+    case reorder(block: String, item: String, before: String? = nil, after: String? = nil)
+    case delete(block: String, item: String)
+    case swipe(block: String, item: String, action: String)
 
     /// the block that sent it (nil for a board's gestures, which name an item)
     var block: String? {
         switch self {
         case .tap(let b, _), .submit(let b, _), .select(let b, _), .scrollEnd(let b): return b
+        case .check(let b, _, _), .add(let b, _, _), .editText(let b, _, _), .reorder(let b, _, _, _), .delete(let b, _),
+             .swipe(let b, _, _): return b
         case .move, .rank, .open, .edit, .create, .comment: return nil
         }
     }
@@ -63,6 +73,22 @@ enum PaneInput: Hashable {
         case .edit(let i, let f): return .object(["kind": .string("edit"), "item": .string(i), "fields": .object(f)])
         case .create(let f): return .object(["kind": .string("create"), "fields": .object(f)])
         case .comment(let i, let b): return .object(["kind": .string("comment"), "item": .string(i), "body": .string(b)])
+        case .check(let b, let i, let done):
+            return .object(["kind": .string(done ? "check" : "uncheck"), "block": .string(b), "item": .string(i)])
+        case .add(let b, let text, let after):
+            var e: [String: JSONValue] = ["kind": .string("add"), "block": .string(b), "text": .string(text)]
+            if let after { e["after"] = .string(after) }
+            return .object(e)
+        case .editText(let b, let i, let text):
+            return .object(["kind": .string("edit"), "block": .string(b), "item": .string(i), "text": .string(text)])
+        case .reorder(let b, let i, let before, let after):
+            var e: [String: JSONValue] = ["kind": .string("move"), "block": .string(b), "item": .string(i)]
+            if let before { e["before"] = .string(before) }
+            if let after { e["after"] = .string(after) }
+            return .object(e)
+        case .delete(let b, let i): return .object(["kind": .string("delete"), "block": .string(b), "item": .string(i)])
+        case .swipe(let b, let i, let action):
+            return .object(["kind": .string("swipe"), "block": .string(b), "item": .string(i), "action": .string(action)])
         }
     }
 }

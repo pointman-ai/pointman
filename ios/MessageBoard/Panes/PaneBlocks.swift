@@ -1,10 +1,11 @@
 import Foundation
 
 // Blocks, version 2 (docs/dev/panes.md, "Blocks, version 2"; MB-342): what a `blocks` pane shows, as
-// its node sent it in a `set` frame and the patches since (PanePatch.swift). Sixteen types, each with
+// its node sent it in a `set` frame and the patches since (PanePatch.swift). Eighteen types, each with
 // an id unique in the pane; `stack` and `tabs` hold more. A type this app doesn't know is drawn as
 // `empty` with its type. A block that doesn't check is left out, and `problems` say why, so its
-// author sees it. Drawn by PaneBlocksView.swift. Shared with the Mac.
+// author sees it. Drawn by PaneBlocksView.swift. Today is drawn with them too (docs/dev/today.md):
+// `ring`, `checklist` and the list's styles are Today's own looks, wherever they're used. Shared with the Mac.
 
 struct PaneBlock: Identifiable, Hashable {
     let id: String
@@ -19,7 +20,11 @@ struct PaneBlock: Identifiable, Hashable {
         case stat(label: String, value: String, delta: String?, tone: PaneTone?)
         case meter(label: String, value: Double, max: Double, tone: PaneTone?, note: String?)
         case table(columns: [Column], rows: [Row], tap: Bool)
-        case list(items: [Item], tap: Bool, more: Bool)
+        case list(items: [Item], tap: Bool, more: Bool, limit: Int? = nil, style: ListStyle = .rows)
+        /// a number in a ring, as Today's (TodayRing)
+        case ring(Ring)
+        /// rows with a tick: Today's todos
+        case checklist(Checklist)
         case chart(ChartSpec)
         case code(Code)
         case diff(files: [DiffFile], lines: [Int]?)
@@ -61,6 +66,62 @@ struct PaneBlock: Identifiable, Hashable {
         /// an SF Symbol's name
         var icon: String? = nil
         var tone: PaneTone? = nil
+        /// what a tap opens: a board link (messageboard://…) or a web page
+        var link: String? = nil
+        /// a handle, drawn as their face
+        var avatar: String? = nil
+        /// ISO 8601: a card says how long ago, a line the time of day
+        var at: String? = nil
+        /// where it is, after the badge on a card (`#board-eng`, `DM`)
+        var context: String? = nil
+        /// a quieter last line (a decision's options)
+        var note: String? = nil
+        /// what a swipe (the first) or the context menu does to it: `swipe {item, action}`
+        var swipe: [Swipe] = []
+    }
+
+    /// How a list's rows look: in a box (as lists were), each a card (Today's Waiting on you), or a line
+    /// each (Today's Done today).
+    enum ListStyle: String, Hashable {
+        case rows, cards, lines
+    }
+
+    struct Swipe: Identifiable, Hashable {
+        let id: String
+        let title: String
+        var tone: PaneTone? = nil
+    }
+
+    /// The most a list item's swipe offers.
+    static let maxSwipes = 2
+
+    /// A number in a ring filled by `fill` (0 to 1), its title and a line under it; a tap opens `link`.
+    struct Ring: Hashable {
+        /// as written ("3", "1,204")
+        let value: String
+        /// "of" so many, after the number
+        var of: String? = nil
+        let fill: Double
+        var tone: PaneTone? = nil
+        let title: String
+        var detail: String = ""
+        var link: String? = nil
+    }
+
+    /// Rows with a tick; with `add`, a field at the end (its placeholder) adds one; with `reorder`, rows move.
+    struct Checklist: Hashable {
+        let items: [Check]
+        /// the add field's placeholder; nil: no field
+        var add: String? = nil
+        var reorder = false
+    }
+
+    struct Check: Identifiable, Hashable {
+        let id: String
+        let text: String
+        let done: Bool
+        /// opens with a tap on its text
+        var link: String? = nil
     }
 
     struct Code: Hashable {
@@ -264,14 +325,53 @@ private struct Reading {
             var items: [PaneBlock.Item] = []
             for (i, x) in try f.need("items", \.list, "a list").enumerated() {
                 let item = try f.each(x, "items[\(i)]")
+                var swipes: [PaneBlock.Swipe] = []
+                for (j, w) in (try item.may("swipe", \.list, "a list") ?? []).enumerated() {
+                    let swipe = try f.each(w, "items[\(i)].swipe[\(j)]")
+                    swipes.append(PaneBlock.Swipe(id: try swipe.need("id", \.string, "a string"), title: try swipe.need("title", \.string, "a string"),
+                                                  tone: try swipe.tone()))
+                }
+                guard swipes.count <= PaneBlock.maxSwipes else {
+                    throw Unfit(why: "items[\(i)]: \(swipes.count) swipes: at most \(PaneBlock.maxSwipes)")
+                }
+                try f.unique(swipes.map(\.id), "items[\(i)]: swipe")
                 items.append(PaneBlock.Item(id: try item.need("id", \.string, "a string"), title: try item.need("title", \.string, "a string"),
                                             subtitle: try item.may("subtitle", \.string, "a string"),
                                             badge: try item.may("badge", \.shown, "a string or a number"),
-                                            icon: try item.may("icon", \.string, "an SF Symbol's name"), tone: try item.tone()))
+                                            icon: try item.may("icon", \.string, "an SF Symbol's name"), tone: try item.tone(),
+                                            link: try item.may("link", \.string, "a link"), avatar: try item.may("avatar", \.string, "a handle"),
+                                            at: try item.may("at", \.string, "an ISO 8601 time"),
+                                            context: try item.may("context", \.string, "a string"), note: try item.may("note", \.string, "a string"),
+                                            swipe: swipes))
             }
             try f.unique(items.map(\.id), "item")
+            let limit = try f.may("limit", \.wholeInt, "a whole number")
+            guard limit.map({ $0 >= 1 }) ?? true else { throw Unfit(why: "limit must be 1 or more") }
             return .list(items: items, tap: try f.may("tap", \.bool, "true or false") ?? false,
-                         more: try f.may("more", \.bool, "true or false") ?? false)
+                         more: try f.may("more", \.bool, "true or false") ?? false, limit: limit,
+                         // a style from a newer vocabulary: rows, not a fault
+                         style: try f.may("style", \.string, "rows, cards or lines").map { PaneBlock.ListStyle(rawValue: $0) ?? .rows } ?? .rows)
+        case "ring":
+            let fill = try f.need("fill", \.double, "a number from 0 to 1")
+            guard fill.isFinite else { throw Unfit(why: "fill must be a number from 0 to 1") }
+            return .ring(PaneBlock.Ring(value: try f.need("value", \.shown, "a string or a number"), of: try f.may("of", \.shown, "a string or a number"),
+                                        fill: min(1, max(0, fill)), tone: try f.tone(), title: try f.need("title", \.string, "a string"),
+                                        detail: try f.may("detail", \.string, "a string") ?? "", link: try f.may("link", \.string, "a link")))
+        case "checklist":
+            var checks: [PaneBlock.Check] = []
+            for (i, x) in try f.need("items", \.list, "a list").enumerated() {
+                let item = try f.each(x, "items[\(i)]")
+                checks.append(PaneBlock.Check(id: try item.need("id", \.string, "a string"), text: try item.need("text", \.string, "a string"),
+                                              done: try item.may("done", \.bool, "true or false") ?? false,
+                                              link: try item.may("link", \.string, "a link")))
+            }
+            try f.unique(checks.map(\.id), "item")
+            // `add: {placeholder}` puts a field at the end; null or none, no field
+            let add: String? = try f.may("add", { $0 }, "{placeholder} or null").map { v in
+                guard case .object(let o) = v else { throw Unfit(why: "add must be {placeholder} or null") }
+                return o["placeholder"]?.string ?? "Add"
+            }
+            return .checklist(PaneBlock.Checklist(items: checks, add: add, reorder: try f.may("reorder", \.bool, "true or false") ?? false))
         case "chart":
             let spec = try f.need("spec", { $0 }, "a chart/v1 spec")
             guard let data = try? JSONEncoder().encode(spec), let chart = try? JSONDecoder().decode(ChartSpec.self, from: data) else {
