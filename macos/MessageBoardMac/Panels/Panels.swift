@@ -396,6 +396,9 @@ extension EnvironmentValues {
     @Entry var inPanel = false
     /// how the panel's strip shows (`app.panes.bar`): `.always` is a strip above it, the rest leave it the panel's top
     @Entry var panelBar: AppConfig.Bar = .hidden
+    /// several panels may go up into the window's header: nothing of the window's is over them there
+    /// (the traffic lights are over the sidebar or the list, no terminal banner sits under the header)
+    @Entry var panelsReachTop = false
 }
 
 extension View {
