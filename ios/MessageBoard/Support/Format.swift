@@ -52,13 +52,14 @@ enum Fmt {
         return ByteCountFormatter.string(fromByteCount: Int64(n), countStyle: .file)
     }
 
+    /// "1 hr ago", its words held together (no-break spaces): at a line's end it broke as "· 1" over "hr ago"
     static func ago(_ t: Double?) -> String {
         guard let t, t > 0 else { return "never" }
         let d = Date(timeIntervalSince1970: t)
-        if Date().timeIntervalSince(d) < 45 { return "just now" }
+        if Date().timeIntervalSince(d) < 45 { return "just\u{00A0}now" }
         let f = RelativeDateTimeFormatter()
         f.unitsStyle = .short
-        return f.localizedString(for: d, relativeTo: Date())
+        return f.localizedString(for: d, relativeTo: Date()).replacingOccurrences(of: " ", with: "\u{00A0}")
     }
 
     static func day(_ d: Date) -> String {
