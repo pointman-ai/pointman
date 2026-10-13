@@ -24,10 +24,6 @@ def b(tmp_path):
     for h in ("james", "scene", "editor"):
         c.execute("INSERT INTO workspace_members (workspace_id, member_id, role, joined_at) VALUES (1, ?, 'member', 0) "
                   "ON CONFLICT DO NOTHING", (ids[h],))
-    # engage's table (recsys/engage): made here until that branch is in
-    c.execute("""CREATE TABLE IF NOT EXISTS nav_counters (subject_kind text NOT NULL, subject_id bigint NOT NULL,
-                 query_key text NOT NULL, good double precision NOT NULL DEFAULT 0, bad double precision NOT NULL DEFAULT 0,
-                 updated_at double precision NOT NULL, PRIMARY KEY (subject_kind, subject_id, query_key))""")
     return c, ids
 
 
@@ -220,11 +216,6 @@ def test_the_items_outbox_keeps_the_service_current(b):
 def test_ranked_on_v1_and_api(env):
     c, james = env["client"], env["james"]
     base = "/v1/workspaces/ws_1"
-    with db.connect(env["data"] / "board.db") as conn:
-        conn.execute("""CREATE TABLE IF NOT EXISTS nav_counters (subject_kind text NOT NULL, subject_id bigint NOT NULL,
-                        query_key text NOT NULL, good double precision NOT NULL DEFAULT 0,
-                        bad double precision NOT NULL DEFAULT 0, updated_at double precision NOT NULL,
-                        PRIMARY KEY (subject_kind, subject_id, query_key))""")
     general = c.get(f"{base}/channels", headers=james).json()[0]["id"]
     t = c.post(f"{base}/channels/{general}/threads", json={"title": "Herdr", "text": "where does herdr run"},
                headers=james)
