@@ -19,6 +19,14 @@ struct ProjectItemView: View {
     @State private var openingIssue = false
     /// why Open on GitHub didn't work, in core's words
     @State private var issueProblem: String?
+    /// the bottom of a card with no comments yet is on screen (its visit's read to the end)
+    @State private var endShown = false
+    #if os(iOS)
+    /// the Board's tabs are under a pane's card (PaneStackView): the card's off screen too
+    @Environment(\.underCards) private var underCards
+    #else
+    private let underCards = false
+    #endif
 
     private var item: BoardV1.Item? { model.projects.items[id] }
 
@@ -55,6 +63,7 @@ struct ProjectItemView: View {
         .refreshable { await load() }
         .keepsDraft($text, place: "item-\(id)")             // the first comment, before its thread exists
         .keepsDraftFiles($pending, place: "item-\(id)")
+        .engagement(id, onScreen: !underCards)          // a visit for the engagement log; its thread says where its end is
     }
 
     // MARK: the card
@@ -259,8 +268,12 @@ struct ProjectItemView: View {
                 ForEach(events.sorted { $0.at < $1.at }) { $0.view }
                 Text("No comments yet").font(.subheadline).foregroundStyle(.secondary)
                     .padding(.horizontal, Self.inset).padding(.vertical, Space.m)
+                Color.clear.frame(height: 1)
+                    .onAppear { endShown = true }
+                    .onDisappear { endShown = false }
             }
         }
+        .readToEnd(endShown)
         .background { SkyBackground() }
         .navigationTitle(item.ref ?? item.title)
         #if os(iOS)

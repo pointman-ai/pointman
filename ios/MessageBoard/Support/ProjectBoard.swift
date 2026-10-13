@@ -54,7 +54,7 @@ struct ProjectBoardView: View {
     private var key: String { scope.project ?? home ?? projects.projects.first?.ref ?? "" }
 
     /// the kanban's source: this project's cards, its moves through core
-    private var board: CoreBoard { CoreBoard(projects: projects, key: key, opens: open, drops: drop) }
+    private var board: CoreBoard { CoreBoard(projects: projects, key: key, opens: listed, drops: drop) }
 
     private var wide: Bool {
         #if os(iOS)
@@ -127,7 +127,7 @@ struct ProjectBoardView: View {
     /// A on the iPad, the Mac and a sideways iPhone (B past Quarter, but not on the iPhone); C upright.
     @ViewBuilder private var gantt: some View {
         if upright {
-            GanttSchedule(key: key, open: open)
+            GanttSchedule(key: key, open: listed)
         } else {
             GanttChart(scope: $scope, days: $days, home: home, names: wide && !phone, allowsRoadmap: !phone,
                        open: openRow, failed: { failed = $0 })
@@ -142,8 +142,14 @@ struct ProjectBoardView: View {
                 days = GanttStop.quarter.days
             }
         } else {
-            open(id)
+            listed(id)
         }
+    }
+
+    /// A card opens, from a list (the engagement log).
+    private func listed(_ id: String) {
+        model.engagements.note(.item(id), .list)
+        open(id)
     }
 
     /// Board, and the Timeline (the Schedule upright); the Timeline's zoom beside it.

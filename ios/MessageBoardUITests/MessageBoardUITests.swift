@@ -921,6 +921,28 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "live-reply")
     }
 
+    /// The engagement log (thread 9495): a thread's row in its channel's list still opens it now its tap also says
+    /// where the visit came from, and the thread is there again after the background (core logs a visit from the
+    /// list closed on going away, and one after; its engagement table says so, outside this test).
+    func testThreadFromTheListOpens() throws {
+        let title = "Visit \(stamp())"
+        try api(try v1("channels/ch_1/threads"), ["title": title, "text": "read me through"])
+        let app = try launch()
+        openGeneral(app)
+        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10))
+        app.staticTexts[title].tap()
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 10), "the list's row opens its thread")
+        sleep(6)
+        XCUIDevice.shared.press(.home)
+        sleep(3)
+        app.activate()
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 10))
+        sleep(2)
+        app.navigationBars.buttons.element(boundBy: 0).tap()       // back to the list: the visit's over
+        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10))
+        sleep(2)
+    }
+
     /// Away and back: replies posted while the app was in the background (its events stopped) are in the
     /// open thread soon after it's back, and a reply after that arrives live as before (iobugs, thread 7376).
     func testRepliesWhileAwayShowOnReturn() throws {

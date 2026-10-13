@@ -246,6 +246,7 @@ struct JumpSheet: View {
             nav.open(.channel(id))
         case .thread(let id, let channel, let focus):
             if let channel { nav.sidebar = .channel(channel) }
+            model.engagements.note(.thread(id), .search, query: query)     // found by its words
             nav.show(thread: id, focus: focus)
             nav.replyFocus = focus == nil            // a thread you jumped to: you're there to reply
         case .profile(let handle):

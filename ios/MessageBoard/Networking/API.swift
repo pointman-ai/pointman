@@ -303,6 +303,16 @@ struct API {
         V1Models.search(try await v1.search(q, in: try await ws(), limit: limit))
     }
 
+    /// A visit to a thread or a task starts (Support/Engagements.swift): its id, for the close.
+    func openEngagement(_ subject: String, from source: BoardV1.EngageSource, query: String?) async throws -> String {
+        try await v1.openEngagement(subject, from: source, query: query, in: try await ws())
+    }
+
+    /// The visit ends: seconds on screen, and whether the end was seen.
+    func closeEngagement(_ id: String, dwell: Double, readToEnd: Bool) async throws {
+        try await v1.closeEngagement(id, dwell: dwell, readToEnd: readToEnd, in: try await ws())
+    }
+
     /// Who to suggest after "@" here: those in this thread, then this channel, then who'd answer now.
     func mentionCandidates(thread: Int? = nil, channel: Int? = nil, asset: Int? = nil) async throws -> [MentionCandidate] {
         try await v1.available(in: try await ws(), thread: thread.map { "thr_\($0)" }, channel: channel.map { "ch_\($0)" })

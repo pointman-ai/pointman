@@ -95,6 +95,8 @@ struct ThreadView: View {
     @State private var loadedAt = Date.distantPast
     @State private var readMark: Task<Void, Never>?
     @State private var runsChanged = 0
+    /// the bottom of the posts is on screen (the visit's read to the end, Support/Engagements.swift)
+    @State private var endShown = false
 
     private var mine: Bool { thread?.author?.id == model.me?.id }
     private var start: Int { PostEntry.start(posts, earliest: earliest, keeping: [focus, firstUnread, selected]) }
@@ -153,6 +155,8 @@ struct ThreadView: View {
                                     onDelete: { _ = model.unqueue(post.id, in: threadId) })
                     }
                     Color.clear.frame(height: 9).id("bottom")     // the margin below the posts: scrolling to it is the very end
+                        .onAppear { endShown = true }
+                        .onDisappear { endShown = false }
                 }
                 .id(stack)
             }
@@ -332,6 +336,10 @@ struct ThreadView: View {
         // what the app has, drawn before the first frame rather than after it (MB-309); then core's
         .onAppear { Perf.startIfNeeded("thread-\(threadId)"); opening = model.openingFrom(threadId); showCached(); shown = true }
         .onDisappear { shown = false }
+        // a visit for the engagement log, read to the end once its newest post from core was on screen; a task's
+        // thread is its item's visit (ProjectItemView)
+        .readToEnd(endShown && loadedThrough != nil)
+        .engagement(lead == nil ? "thr_\(threadId)" : nil)
         .task { await load() }
         .modifier(LiveThreadState(thread: threadId, status: $status, present: $present))
         .onChange(of: model.arrived[threadId]) { _, arrived in      // shown at once; the reload fills in the rest

@@ -99,7 +99,7 @@ struct BoardSearchView: View {
                     if !hits.isEmpty {
                         Section {
                             ForEach(hits, id: \.self) { hit in          // by value: thread 1 and file 1 were one row (as on the Mac)
-                                RouteLink(route: .thread(hit.thread, focus: hit.focus)) {
+                                RouteLink(route: .thread(hit.thread, focus: hit.focus), from: .search, query: shownFor) {
                                     SearchHitRow(hit: hit, words: words, channel: channel(hit.channelId), me: model.me)
                                 }
                                 .listRowBackground(Color.clear)
@@ -257,7 +257,7 @@ struct CategoryView: View {
                     .listRowBackground(Color.clear)
             }
             ForEach(threads) { t in
-                RouteLink(route: .thread(t.id)) { ThreadRow(thread: t) }
+                RouteLink(route: .thread(t.id), from: .list) { ThreadRow(thread: t) }
                     .listRowBackground(model.isOpen(.thread(t.id)) ? Tone.highlight.opacity(Fill.chip)
                                        : t.id == focus ? Tone.highlight.opacity(0.08) : Color.clear)
                     .onAppear { if t.id == threads.first?.id { Perf.end("channel", "\(threads.count) threads") } }
@@ -572,6 +572,8 @@ struct ThreadView: View {
     @State private var appearedBefore = false
     /// the read mark waiting for a burst of posts to pass (markRead)
     @State private var readMark: Task<Void, Never>?
+    /// the bottom of the posts is on screen (the visit's read to the end, Support/Engagements.swift)
+    @State private var endShown = false
 
     private var mine: Bool { thread?.author?.id == model.me?.id }
 
@@ -714,6 +716,10 @@ struct ThreadView: View {
         .onAppear { if appearedBefore { Task { await load() } }; appearedBefore = true; appeared = true }
         .onDisappear { appeared = false }
         .onChange(of: underCards) { _, under in if !under && appeared { Task { await load() } } }   // back from the panes
+        // a visit for the engagement log, read to the end once its newest post from core was on screen; a task's
+        // thread is its item's visit (ProjectItemView)
+        .readToEnd(endShown && loadedThrough != nil)
+        .engagement(lead == nil ? "thr_\(threadId)" : nil, onScreen: !underCards)
         // and no timer: core's events say what changes here, a gap in them when to load it all (livePosts)
     }
 
@@ -780,6 +786,8 @@ struct ThreadView: View {
                         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
                 Color.clear.frame(height: 9).id("bottom")     // the margin below the posts: scrolling to it is the very end
+                    .onAppear { endShown = true }
+                    .onDisappear { endShown = false }
             }
         }
         .defaultScrollAnchor(focus == nil && lead == nil ? .bottom : .top)
@@ -1386,11 +1394,15 @@ struct InboxView: View {
     private func threadId(_ item: InboxItem) -> Int { item.threadId ?? item.message.threadId ?? item.message.id }
 
     private func open(_ item: InboxItem) {
-        model.open(.thread(threadId(item), focus: item.message.id), in: .inbox)
+        let route = Route.thread(threadId(item), focus: item.message.id)
+        model.engagements.note(route, .mention)
+        model.open(route, in: .inbox)
     }
 
     private func open(_ item: NeedsYouItem) {
-        model.open(.thread(item.thread.id, focus: item.message.id), in: .inbox)
+        let route = Route.thread(item.thread.id, focus: item.message.id)
+        model.engagements.note(route, .mention)
+        model.open(route, in: .inbox)
     }
 
     /// Off the list (dealt with somewhere else); back on it if the board didn't take it.

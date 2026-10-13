@@ -459,6 +459,20 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/docs/publish`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/docs/publish/post(publishDocs)`.
     func publishDocs(_ input: Operations.PublishDocs.Input) async throws -> Operations.PublishDocs.Output
+    /// Open Engagement
+    ///
+    /// You've opened a thread or a task: a visit starts now. Close it with its id when you leave.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/engagements`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/engagements/post(openEngagement)`.
+    func openEngagement(_ input: Operations.OpenEngagement.Input) async throws -> Operations.OpenEngagement.Output
+    /// Close Engagement
+    ///
+    /// You've left it: how long it was on screen, and whether you read to the end. Closing twice is fine.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/engagements/{eng}/close`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/engagements/{eng}/close/post(closeEngagement)`.
+    func closeEngagement(_ input: Operations.CloseEngagement.Input) async throws -> Operations.CloseEngagement.Output
     /// List Events
     ///
     /// What happened since `after`, oldest first. Without `after`: no events, just the cursor to
@@ -2385,6 +2399,40 @@ extension APIProtocol {
         try await publishDocs(Operations.PublishDocs.Input(
             path: path,
             headers: headers
+        ))
+    }
+    /// Open Engagement
+    ///
+    /// You've opened a thread or a task: a visit starts now. Close it with its id when you leave.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/engagements`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/engagements/post(openEngagement)`.
+    internal func openEngagement(
+        path: Operations.OpenEngagement.Input.Path,
+        headers: Operations.OpenEngagement.Input.Headers = .init(),
+        body: Operations.OpenEngagement.Input.Body
+    ) async throws -> Operations.OpenEngagement.Output {
+        try await openEngagement(Operations.OpenEngagement.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Close Engagement
+    ///
+    /// You've left it: how long it was on screen, and whether you read to the end. Closing twice is fine.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/engagements/{eng}/close`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/engagements/{eng}/close/post(closeEngagement)`.
+    internal func closeEngagement(
+        path: Operations.CloseEngagement.Input.Path,
+        headers: Operations.CloseEngagement.Input.Headers = .init(),
+        body: Operations.CloseEngagement.Input.Body
+    ) async throws -> Operations.CloseEngagement.Output {
+        try await closeEngagement(Operations.CloseEngagement.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// List Events

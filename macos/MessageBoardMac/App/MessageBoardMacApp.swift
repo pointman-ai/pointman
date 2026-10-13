@@ -28,6 +28,7 @@ struct MessageBoardMacApp: App {
                 delegate.model = model
                 delegate.nav = nav
                 nav.threadOf = { [weak model] in await model?.threadOfPost($0) }   // a link to a post finds its thread
+                nav.engagements = model.engagements
             }
         }
         .defaultSize(width: 1280, height: 820)
@@ -87,7 +88,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         await MainActor.run {
             NSApp.activate()
             if let device { model?.letInAsked = LetInAsked(id: device) }
-            else if let thread { nav?.open(.thread(thread, focus: message)) } else { nav?.sidebar = .inbox }
+            else if let thread {
+                model?.engagements.note(.thread(thread), .push)
+                nav?.open(.thread(thread, focus: message))
+            } else { nav?.sidebar = .inbox }
         }
     }
 }
