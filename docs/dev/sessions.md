@@ -200,6 +200,23 @@ The CLI follows the job and prints its messages: the same short lines, with the 
 nixos, suspended outside herdr.`, `@rtx-render lives in the node on nixos now.`). Cancelling the job cancels a
 move still waiting.
 
+**To another node** (James, #board-eng 7940 [9504], [9510]): `pointman agents move <name> --node <node>`, from any
+machine. Core's `…/move` takes `{from, to, folder, dry_run}`. When the agent's machine (S) isn't `to` (D), core
+makes two `agents.move` jobs and wakes the agent nowhere while either is open:
+1. **On S** (`to` and `to_key`, D's machine key): the node ends the session as a move ends it (put away if it's
+   in its own herdr, `/exit` in a pane once it's idle, ended if suspended), then seals its conversation's file to
+   D's key (`pointman_vault::seal_conversation`, age, bound to the agent and the conversation, its own domain:
+   nothing sealed as a secret opens as one) and uploads it (`POST /v1/node/uploads`). Core only ever holds the
+   ciphertext. Its result is `{sealed, size, folder, home, session_id}`, and core's next job is in `next`.
+2. **On D** (`conversation: {url, sha256}`, `from_folder`, `from_home`, `folder`): the node checks it can start
+   there (its folder: `folder`, else S's folder with S's home swapped for this one's), fetches the file, opens it
+   with this machine's key, writes it into Claude Code's folder for that project (an older copy kept beside it,
+   `.before-move-<time>`), with its lines' `cwd` moved to the new folder, takes a token of the agent's own from
+   core when it has one (`GET /v1/node/agents/{handle}/token?job=`; a session's member uses this machine's own
+   board entry), resumes it and registers it through the job.
+If the second job fails, nothing's lost: the conversation was copied, not moved, and the agent stays registered
+where it was, so its next wake resumes it there.
+
 **Suspended outside herdr:** a session stopped with ^Z outside herdr (rtx-render, in a Ghostty tab since 4 Oct)
 can't be mid-turn, and its conversation is saved, so the node ends it (SIGTERM, then SIGCONT so it takes it),
 waits for it to go, and moves it as one that isn't running. One that's running outside herdr is still refused:

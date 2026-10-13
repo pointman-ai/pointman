@@ -298,7 +298,9 @@ one still waiting, and `--pane P --herdr-session S` moves the session in that pa
 
 It works from any machine: an agent core saw on another one is moved by that machine's node, through core (an
 `agents.move` job), and the lines say where (`@rtx-render is on nixos, suspended outside herdr.`, then
-`@rtx-render lives in the node on nixos now.`). `--node M` names the machine when core doesn't know it. A
+`@rtx-render lives in the node on nixos now.`). `--from M` names the machine it's on when core doesn't know.
+`--node N` moves it to another node: the node it's on ends it and hands its conversation over sealed to N's
+machine key, and N resumes it (in `--folder F`, else its folder with N's home folder). A
 session suspended (^Z) outside herdr is ended and moved; one running outside herdr has to be ended there first.
 
 The rest are this machine's wake.toml, which the node used to wake agents from:
