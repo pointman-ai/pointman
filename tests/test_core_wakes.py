@@ -164,6 +164,68 @@ def test_posts_from_two_threads_go_into_the_one_run_going(core):
         assert [r["id"] for r in runs] == [run]
 
 
+def test_the_loop_guard_holds_agents_posts_but_never_a_persons(core):
+    """The loop guard (most runs an hour) is for agents waking each other in a loop: it holds only wakes agents'
+    posts make, says so once in the thread without waking the agent, and a person's post always wakes it and
+    doesn't count (James, thread 1018 [9446]: his own replies filled an agent's 12, and his answer sat unheard)."""
+    import json
+
+    from messageboard.server import db
+
+    c, mac, james = core["c"], core["mac"], core["james"]
+    core["agents"][0]["max_runs_per_hour"] = 2
+    editor = make_token(core["data"], "editor", "admin", "agent")
+    ch = general(c, james)
+
+    def wakes() -> list[dict]:
+        conn = db.connect(core["data"] / "board.db")
+        try:
+            return [json.loads(r[0]) for r in conn.execute("SELECT params FROM requests WHERE kind = 'agent.wake' ORDER BY id")]
+        finally:
+            conn.close()
+
+    def said(tid) -> list[str]:
+        conn = db.connect(core["data"] / "board.db")
+        try:
+            return [r[0] for r in conn.execute("""SELECT m.body FROM messages m JOIN members a ON a.id = m.author_id
+                                                  WHERE a.handle = 'board' AND m.thread_id = ? ORDER BY m.id""", (tid,))]
+        finally:
+            conn.close()
+
+    def agent_says(text, root):
+        assert c.post(f"/api/channels/{ch}/messages", headers=editor,
+                      json={"body": text, "thread_id": root}).status_code == 200
+
+    with node(c, mac) as ws:
+        c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "warming up"})   # first sight: baseline
+        time.sleep(0.3)
+        root = thread(c, james, ch, "Loop", "the agents' thread")["id"]
+        for i in range(2):
+            agent_says(f"@scene round {i}", root)
+            wake = command(ws)
+            assert wake["kind"] == "agent.wake", queue(core, wake)
+            c.patch(f"/api/runs/{wake['params']['run_id']}", headers=mac, json={"status": "done"})
+        # a third from an agent: held, and said once in the thread, naming scene without waking it
+        agent_says("@scene round 2", root)
+        time.sleep(1.0)
+        assert len(wakes()) == 2
+        notes = said(root)
+        assert len(notes) == 1 and "`@scene`" in notes[0] and "loop guard" in notes[0], notes
+        agent_says("@scene round 3", root)
+        time.sleep(1.0)
+        assert len(wakes()) == 2 and len(said(root)) == 1
+        # a person's post wakes it at once, with what was held
+        c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene what's going on?", "thread_id": root})
+        wake = command(ws)
+        assert wake["kind"] == "agent.wake", queue(core, wake)
+        assert "round 2" in wake["params"]["prompt"] and "what's going on?" in wake["params"]["prompt"]
+        c.patch(f"/api/runs/{wake['params']['run_id']}", headers=mac, json={"status": "done"})
+        # and it didn't count: an agent's post is still held (2 of 2), and not said again
+        agent_says("@scene round 4", root)
+        time.sleep(1.0)
+        assert len(wakes()) == 3 and len(said(root)) == 1
+
+
 def test_a_wake_or_prompt_its_node_refuses_gives_its_posts_back(core):
     """patchbay's run 1964 (thread 6216 [6324]): the node refused every wake and prompt for over an hour, and
     each had moved the agent's inbox past the posts it carried, so they were lost. Refused, they're the

@@ -30,6 +30,7 @@ KINDS = ("agent.wake", "agent.prompt", "agent.stop")
 # wakes every agent on its machine, not only resident ones (James, thread 649 [4328]: Rust-only)
 RUNS = "agent.run"
 FRESH = 600      # seconds: on an agent's first sight, posts older than this are a backlog
+RUNS_PER_HOUR = 24   # the loop guard's default: runs an hour an agent's woken for by agents' posts (James, 1018 [9451])
 NAMESPACE = uuid.UUID("6f1c2a52-3a0e-4c7e-9a35-8b1f0d2a9e11")   # the waker's, so ids look alike
 OPEN = ("working", "idle", "blocked")
 
@@ -53,7 +54,7 @@ def resident_agents(conn, every: bool = False) -> list[dict]:
                     "resident": bool(r["resident"]),
                     "client": r["client"] or "claude", "model": r["model"], "mcp": r["mcp"] or "board",
                     "idle_minutes": limits.get("idle_minutes", 30),
-                    "max_runs_per_hour": limits.get("max_runs_per_hour") or 12,
+                    "max_runs_per_hour": limits.get("max_runs_per_hour") or RUNS_PER_HOUR,
                     "behaviors": db.loads(r["behaviors"], []) or [],
                     "mcp_servers": db.loads(r["mcp_servers"], []) or [],
                     "permissions": db.loads(r["permissions"], []) or []})
@@ -201,6 +202,30 @@ def keep_session(conn, handle: str, session_id: str) -> None:
                     WHERE agent_sessions.session_id != excluded.session_id""", (handle, session_id, db.now()))
 
 
+def hold(conn, handle: str, woke: dict, since: float) -> None:
+    """The loop guard holds an agent's wake, its hour's runs counted from `since`: said once in the thread of the
+    post it holds, by @board, naming the agent without waking it (a mention would only be held too). Logged each
+    time."""
+    until = since + 3600
+    log.info("waking: @%s held by the loop guard until %s (post %s)", handle,
+             time.strftime("%H:%M:%S", time.gmtime(until)), woke["id"])
+    row = conn.execute("SELECT held_at FROM core_wakes WHERE handle = ?", (handle,)).fetchone()
+    if row is not None and row["held_at"] is not None and row["held_at"] >= since:
+        return                  # said already, for this hour's runs
+    from . import thread_status
+
+    with db.transaction(conn):
+        me = thread_status.board_member(conn)
+        if me is None:
+            return
+        root = board.message(conn, _root(woke))
+        board.post(conn, root["channel_id"], me,
+                   f"⏸ `@{handle}` has started its most runs an hour from other agents' posts (the loop guard), so this "
+                   f"waits until {time.strftime('%H:%M', time.gmtime(until))} UTC. A person's post wakes it now.",
+                   thread_id=root["id"])
+        conn.execute("UPDATE core_wakes SET held_at = ? WHERE handle = ?", (db.now(), handle))
+
+
 def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> list[tuple[str, str, int]]:
     """One look: for each agent core wakes, what's new for it, and what to send its node. Returns what
     it queued: (handle, kind, request id)."""
@@ -257,8 +282,14 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
             done.append((handle, "agent.prompt", rid))
             continue
         starts = [t for t in json.loads(row["starts"] or "[]") if now - t < 3600]
-        if len(starts) >= int(a.get("max_runs_per_hour") or 12):
-            continue                  # waking each other in a loop: it waits (the Python waker posts why)
+        # the loop guard: agents waking each other in a loop wait, so it counts and holds only wakes agents'
+        # posts make. A person's post always wakes, and doesn't count (James, thread 1018 [9446]: his own replies
+        # to an agent that runs one turn a post filled its 12, and his answer sat unheard)
+        by_person = any(i.get("author_kind") == "human" for i in items)
+        cap = int(a.get("max_runs_per_hour") or RUNS_PER_HOUR)
+        if not by_person and len(starts) >= cap:
+            hold(conn, handle, woke, sorted(starts)[-cap])
+            continue
         trigger = woke
         root = _root(trigger)       # the run's thread (its record, and 👀): the session is the agent's, not the thread's
         open_ = conn.execute(f"""SELECT session_id FROM resident_sessions WHERE machine = ? AND handle = ?
@@ -290,8 +321,12 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
                     # the same session
                     "resident": a.get("resident", True)}
             rid = _queue(conn, kind, params, a.get("machine"), m["id"], items[0]["id"])
-            conn.execute("UPDATE core_wakes SET last_id = ?, starts = ?, given_back = NULL WHERE handle = ?",
-                         (through, json.dumps(starts + [now]), handle))
+            # a person's wake doesn't count, nor end a hold the thread was told of; an agent's does
+            if by_person:
+                conn.execute("UPDATE core_wakes SET last_id = ?, given_back = NULL WHERE handle = ?", (through, handle))
+            else:
+                conn.execute("""UPDATE core_wakes SET last_id = ?, starts = ?, given_back = NULL, held_at = NULL
+                                WHERE handle = ?""", (through, json.dumps(starts + [now]), handle))
         posted = conn.execute("SELECT created_at FROM messages WHERE id = ?", (trigger["id"],)).fetchone()
         if posted:
             otel.woke(handle, db.now() - posted[0])

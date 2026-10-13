@@ -1347,6 +1347,8 @@ CREATE TABLE IF NOT EXISTS core_wakes (
     given_back bigint                   -- the first post a refused wake or prompt gave back (waking.give_back)
 );
 ALTER TABLE core_wakes ADD COLUMN IF NOT EXISTS given_back bigint;
+-- when the loop guard last said in a thread that it's holding the agent's wake (waking.hold), so it says so once
+ALTER TABLE core_wakes ADD COLUMN IF NOT EXISTS held_at double precision;
 
 -- the agent registry (agent_registry.py): each agent's settings, and an agent.updated event (a
 -- workspace's, in no channel) when they change

@@ -56,18 +56,23 @@ def test_a_failed_run_says_why_and_the_nodes_own_posts_wake_no_one(world):
 
 
 def test_runs_per_hour_cap(world):
-    """Agents waking each other in a loop: past its runs an hour (core's registry), an agent waits."""
+    """Agents waking each other in a loop: past its runs an hour (core's registry), an agent woken by agents'
+    posts waits. A person's post never does (James, thread 1018 [9446])."""
     from tests.fake_waker import on_node
 
     http, james, node = world["http"], world["james"], world["node"]
+    editor = make_token(world["data"], "editor", "admin", "agent")
     on_node(world["data"], "scene", "studio", "~/scene-project", limits={"max_runs_per_hour": 3})
     ch = general(http, james)
     for i in range(4):
-        post(http, james, ch, f"@scene task {i}")
+        post(http, editor, ch, f"@scene task {i}")
         if i < 3:
             node.finish(node.take("agent.wake")["params"]["run_id"])
     node.quiet()                       # the fourth is held back
     assert len(runs(http, james)) == 3
+    post(http, james, ch, "@scene and this one")            # a person's: woken at once, with the held one
+    prompt = node.take("agent.wake")["params"]["prompt"]
+    assert "and this one" in prompt and "task 3" in prompt
 
 
 def test_stopping_a_run_from_the_app(world):
