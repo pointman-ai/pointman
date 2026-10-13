@@ -280,8 +280,9 @@ def run_row(c: sqlite3.Connection, w: Workspace, p, run: str) -> sqlite3.Row:
 @router.get("/workspaces/{ws}/available", response_model=list[AvailableOut], tags=["agents"])
 def list_available(thread: str | None = None, channel: str | None = None, w: Workspace = Depends(workspace),
                    p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
-    """Everyone you could @mention, best first: whoever's in the thread (or channel) you name, then
-    agents that would answer now (working, live, or woken by a node when mentioned), then the rest."""
+    """Everyone you could @mention, best first by `score`: whoever's in the thread (or channel) you name,
+    who you and everyone mention and answer, who posted lately, and agents that would answer now
+    (working, live, or woken by a node when mentioned)."""
     thread_id = thread_row(c, w, p, thread)["id"] if thread else None
     channel_id = visible(c, w, p, decode("channel", channel))["id"] if channel else None
     return available_out(c, w, p, thread_id, channel_id)
@@ -306,7 +307,7 @@ def available_out(c: sqlite3.Connection, w: Workspace, p, thread_id: int | None,
             in_thread_at=iso(m["last_in_thread"]), in_channel_at=iso(m["last_in_channel"]),
             last_post=LastSeenOut(channel=encode("channel", last["channel_id"]), thread=encode("thread", last["thread_id"]),
                                   title=last["title"], at=iso(last["at"]))
-            if last and last["channel_id"] in channels else None))
+            if last and last["channel_id"] in channels else None, score=m["score"]))
     return out
 
 

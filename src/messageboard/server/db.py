@@ -234,6 +234,9 @@ def _migrate_data(conn) -> None:
     # the run speaks as its agent, and these got woken in their own right (sessions.is_run)
     conn.execute("""UPDATE members SET wake = 0, despawned_at = ? WHERE session_id IS NOT NULL
                     AND LOWER(name) LIKE 'board @%' AND despawned_at IS NULL""", (now(),))
+    # @ suggestions' edges (agentrank.py) from the posts and mentions already there, once
+    from . import agentrank
+    agentrank.backfill(conn)
 
 
 def reset_id_sequence(conn, table: str) -> None:

@@ -559,8 +559,9 @@ spawning can be despawned.
 | `wakes when mentioned` | `wake = 1` and a machine agent was seen in the last 120 s. Closed sessions qualify for 3 days (`RECENT_CLOSED`) |
 | away | None of the above. A mention waits until it next checks its inbox |
 
-The list is ordered by who posted in this thread, then in this channel, then who's active, with
-named agents before sessions, then by most recent activity. Bench s7 found that "call it first
+Each list is ordered by score (`agentrank.py`, shown on each line): who posted in this thread,
+then in this channel, who's mentioned and answered most, who posted lately and would answer now;
+named agents before sessions on a tie. Bench s7 found that "call it first
 (no arguments needed)" made every session that mentioned someone call it first (15 of 15),
 with handoffs costing no more than without it.
 
