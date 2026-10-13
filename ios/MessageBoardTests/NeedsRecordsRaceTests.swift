@@ -195,6 +195,33 @@ final class NeedsRecordsRaceTests: XCTestCase {
         XCTAssertFalse(kept.contains(doneID), "A's records kept in B's cache: \(kept)")
     }
 
+    /// The same, held earlier (ss-oai, [9392]): board A's refresh waits on its members, the app signs in to board B
+    /// meanwhile, and only then asks A for the records. They're still A's, asked by A's refresh: dropped.
+    func testAFallbackRefreshHeldBeforeItsRecordsIsDropped() async throws {
+        defer { cleanUp() }
+        UserDefaults.standard.set(false, forKey: "MBLiveEvents")
+        let (urlA, tokenA) = board(), (urlB, tokenB) = board()
+        let a = API(baseURL: urlA, token: tokenA)
+        let coreA = BoardCore(name: "a", records: NeedsRecordsTests.core, held: ["/members"])
+        BoardV1.answer(a, with: coreA)
+        BoardV1.answer(API(baseURL: urlB, token: tokenB), with: BoardCore(name: "b", records: otherList))
+        let model = AppModel(api: a)
+        XCTAssertTrue(model.members.isEmpty, "the refresh waits for the members first")
+        let refreshing = Task { await model.refreshBoard() }
+        try await until("A's members asked for") { coreA.sent.contains { $0.hasSuffix("/members") } }
+        XCTAssertFalse(coreA.sent.contains { $0.hasSuffix("/needs-you/records") }, "A's records not asked for yet")
+        try await model.pair(url: urlB, token: tokenB, name: "race")
+        await model.loadNeedsRecords()
+        XCTAssertEqual(model.needsRecords.map(\.id), ["nixos/health/disk"])
+        coreA.release("/members")
+        await refreshing.value
+        XCTAssertTrue(coreA.sent.contains { $0.hasSuffix("/needs-you/records") }, "A's refresh went on to ask for its records")
+        XCTAssertEqual(model.needsRecords.map(\.id), ["nixos/health/disk"], "A's records, asked after B's list")
+        XCTAssertEqual(model.needsYou, 1)
+        let kept = try await cached(model.api, has: doneID)
+        XCTAssertFalse(kept.contains(doneID), "A's records kept in B's cache: \(kept)")
+    }
+
     /// The fallback refresh's records, overtaken by an event core sent while they were on their way: the event's
     /// list stays.
     func testANewerEventDefeatsTheFallbackRefresh() async throws {
@@ -214,8 +241,8 @@ final class NeedsRecordsRaceTests: XCTestCase {
     }
 }
 
-/// A board for the events and refresh tests: you, your workspace and its launch (cursor `<name>_1`), the channels
-/// and inbox a refresh asks for, the records, and pages of events, in order (then it waits). A path holding one of
+/// A board for the events and refresh tests: you, your workspace and its launch (cursor `<name>_1`), the channels,
+/// agents and inbox a refresh asks for, the records, and pages of events, in order (then it waits). A path holding one of
 /// `held` waits until the test releases it.
 private final class BoardCore: ClientTransport, @unchecked Sendable {
     private let lock = NSLock()
@@ -252,6 +279,7 @@ private final class BoardCore: ClientTransport, @unchecked Sendable {
         case let p where p.hasSuffix("/launch"): return ok(#"{"cursor": "\#(name)_1"}"#)
         case let p where p.hasSuffix("/needs-you/records"): return ok(records)
         case let p where p.hasSuffix("/channels"): return ok("[]")
+        case let p where p.hasSuffix("/agents"): return ok("[]")       // beside the members, which a refresh may hold
         case let p where p.hasSuffix("/inbox"): return ok(#"{"items": [], "unread": 0}"#)
         case let p where p.hasSuffix("/events"):
             if let next = lock.withLock({ pages.isEmpty ? nil : pages.removeFirst() }) { return ok(next) }

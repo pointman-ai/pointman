@@ -508,6 +508,7 @@ final class AppModel {
 
     private func loadBoard() async {
         guard let api else { return }
+        let asked = recordsAsk                          // the board this refresh asks, before anything is awaited
         await flushTimings()
         do {
             // all at once: from far away each request is a round trip (~0.2 s)
@@ -520,7 +521,6 @@ final class AppModel {
             async let chans = api.channels()
             async let unread = api.unreadInbox()
             async let waiting = try? api.needsYou()
-            let asked = recordsAsk
             async let records = Self.liveEventsOff ? (try? await api.needsRecords()) : nil
             async let who = needMe ? (try? await api.whoami())?.member : nil
             let list = try await chans
